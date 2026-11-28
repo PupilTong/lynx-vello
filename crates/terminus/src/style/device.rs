@@ -3,12 +3,14 @@
 
 use euclid::{Scale, Size2D};
 use stylo::context::QuirksMode;
-use stylo::device::servo::FontMetricsProvider;
+use stylo::device::servo::{FontMetricsProvider, MediaData};
 use stylo::font_metrics::FontMetrics;
 use stylo::media_queries::MediaType;
 use stylo::properties::ComputedValues;
 use stylo::properties::style_structs::Font;
-use stylo::queries::values::PrefersColorScheme;
+use stylo::queries::values::{
+    PrefersColorScheme, PrefersContrast, PrefersReducedMotion, PrefersReducedTransparency,
+};
 use stylo::servo::media_features::PointerCapabilities;
 use stylo::values::computed::font::GenericFontFamily;
 use stylo::values::computed::{CSSPixelLength, Length};
@@ -48,7 +50,7 @@ impl Device {
 #[must_use]
 #[expect(
     clippy::too_many_arguments,
-    reason = "mirrors stylo's Device::new minus the locked quirks knob"
+    reason = "the media data of stylo's Device::new minus the locked quirks knob"
 )]
 pub fn standards_device(
     media_type: MediaType,
@@ -63,16 +65,23 @@ pub fn standards_device(
 ) -> Device {
     Device {
         stylo: stylo::device::Device::new(
-            media_type,
-            QuirksMode::NoQuirks,
-            viewport_size,
-            device_size,
-            device_pixel_ratio,
-            font_metrics_provider,
             default_values,
-            prefers_color_scheme,
-            primary_pointer_capabilities,
-            all_pointer_capabilities,
+            font_metrics_provider,
+            "Submit".into(),
+            (0, 0),
+            MediaData {
+                media_type,
+                viewport_size,
+                device_size,
+                device_pixel_ratio,
+                quirks_mode: QuirksMode::NoQuirks,
+                prefers_color_scheme,
+                prefers_contrast: PrefersContrast::NoPreference,
+                prefers_reduced_motion: PrefersReducedMotion::NoPreference,
+                prefers_reduced_transparency: PrefersReducedTransparency::NoPreference,
+                primary_pointer_capabilities,
+                all_pointer_capabilities,
+            },
         ),
     }
 }

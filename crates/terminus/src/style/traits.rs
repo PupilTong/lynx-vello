@@ -23,7 +23,7 @@ use stylo::context::{QuirksMode, SharedStyleContext};
 use stylo::data::{ElementDataMut, ElementDataRef, ElementDataWrapper};
 use stylo::dom::{LayoutIterator, NodeInfo, OpaqueNode, TDocument, TElement, TNode, TShadowRoot};
 use stylo::properties::PropertyDeclarationBlock;
-use stylo::rule_tree::{CascadeLevel, CascadeOrigin};
+use stylo::rule_tree::{CascadeLevel, CascadeOrigin, StyleSourceBorrow};
 use stylo::selector_parser::{AttrValue, Lang, NonTSPseudoClass, PseudoElement, SelectorImpl};
 use stylo::servo::animation::AnimationSetKey;
 use stylo::servo_arc::{Arc, ArcBorrow};
@@ -376,6 +376,10 @@ impl<'a, T: Sync> TElement for &'a Node<T> {
         Node::may_have_animations(self)
     }
 
+    fn set_may_have_animations(&self) {
+        Node::set_may_have_animations(self, true);
+    }
+
     fn has_animations(&self, context: &SharedStyleContext) -> bool {
         let Some(key) = animation_key(self, None) else {
             return false;
@@ -443,16 +447,18 @@ impl<'a, T: Sync> TElement for &'a Node<T> {
         false
     }
 
-    fn synthesize_presentational_hints_for_legacy_attributes<V>(
+    fn synthesize_presentational_hints_for_legacy_attributes<'b, V>(
         &self,
         _visited_handling: VisitedHandlingMode,
         hints: &mut V,
     ) where
-        V: Push<ApplicableDeclarationBlock>,
+        V: Push<ApplicableDeclarationBlock<'b>>,
+        Self: 'b,
     {
-        if let Some(block) = &self.presentational_hints {
+        let node: &'a Node<T> = self;
+        if let Some(block) = &node.presentational_hints {
             hints.push(ApplicableDeclarationBlock::from_declarations(
-                block.clone(),
+                StyleSourceBorrow::from_declarations(block.borrow_arc()),
                 CascadeLevel::new(CascadeOrigin::PresHints),
                 LayerOrder::root(),
             ));

@@ -9,10 +9,11 @@
 use stylo::computed_values::{
     direction, flex_direction, flex_wrap, linear_direction, relative_center, relative_layout_once,
 };
+use stylo::values::computed::length::FitTolerance;
 use stylo::values::computed::lynx_layout::{RelativeAlign, RelativeReference};
 use stylo::values::computed::{
-    FitTolerance, FlexBasis, GridAutoFlow, GridLine, GridTemplateComponent, ImplicitGridTracks,
-    JustifyItems, NonNegativeNumber,
+    FlexBasis, GridAutoFlow, GridLine, GridTemplateComponent, ImplicitGridTracks, JustifyItems,
+    NonNegativeNumber,
 };
 
 use crate::geometry::Edges;
@@ -64,7 +65,7 @@ style_protocol! {
     pub trait GridLanesStyle: GridStyle {
         defaults(style) {
             fit_tolerance -> &FitTolerance =
-                &style.computed_values().get_position().fit_tolerance,
+                &style.computed_values().get_box().fit_tolerance,
             font_size -> f32 =
                 style.computed_values().get_font().slow_clone_font_size().computed_size().px(),
         }

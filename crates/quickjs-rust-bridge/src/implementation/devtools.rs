@@ -24,7 +24,7 @@
 //!   property.
 //! - `prototype`: `None` for a null prototype.
 //! - `describe`: `JS_PrintValue`'s text, under `DescribeLimits` (0 is no limit; a depth of 0 is
-//!   `QuickJS`'s own maximum).
+//!   `QuickJS`'s own maximum); a symbol is `Symbol(description)`, as browsers write it.
 //!
 //! `json_stringify` (the intrinsic `JSON.stringify`, not the realm's `JSON`
 //! binding; `None` when the value has no JSON text), `json_parse` and

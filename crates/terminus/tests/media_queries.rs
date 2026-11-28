@@ -7,7 +7,6 @@ mod common;
 
 use common::{device, device_with, rgb, url_data};
 use stylo::context::QuirksMode;
-use stylo::custom_properties::AttrTaint;
 use stylo::media_queries::{MediaList, MediaType};
 use stylo::parser::ParserContext;
 use stylo::properties::ComputedValues;
@@ -15,6 +14,7 @@ use stylo::properties::style_structs::Font;
 use stylo::queries::values::PrefersColorScheme;
 use stylo::servo::media_features::PointerCapabilities;
 use stylo::stylesheets::{CssRuleType, Origin};
+use stylo::substitution::AttrTaint;
 use stylo::values::computed::{CSSPixelLength, Length};
 use stylo_traits::{CSSPixel, DevicePixel, ParsingMode, ToCss};
 use terminus::link::{Device, Document, StylesheetOrigin, standards_device};
@@ -216,13 +216,14 @@ fn aspect_ratio_feature() {
 }
 
 #[test]
-fn deprecated_device_aspect_ratio_never_matches() {
-    for query in [
-        "(min-device-aspect-ratio: 1/3)",
-        "(device-aspect-ratio: 16/9)",
-    ] {
-        assert!(!matches(query), "query `{query}`");
-    }
+fn deprecated_device_aspect_ratio_reads_the_device_size() {
+    assert!(matches("(min-device-aspect-ratio: 1/3)"));
+    assert!(matches("(max-device-aspect-ratio: 1/2)"));
+    assert!(!matches("(device-aspect-ratio: 16/9)"));
+    assert!(matches_dev(
+        device(1024.0, 768.0),
+        "(device-aspect-ratio: 4/3)"
+    ));
 }
 
 #[test]

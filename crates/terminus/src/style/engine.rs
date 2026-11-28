@@ -8,7 +8,6 @@ use cssparser::Parser;
 use rustc_hash::FxHashSet;
 use stylo::author_styles::AuthorStyles;
 use stylo::context::QuirksMode;
-use stylo::custom_properties::AttrTaint;
 use stylo::device::Device;
 use stylo::font_face::{FontFaceRule, Source as StyloFontFaceSource, parse_font_face_block};
 use stylo::invalidation::stylesheets::StylesheetInvalidationSet;
@@ -30,6 +29,7 @@ use stylo::stylesheets::{
     StyleRule, Stylesheet, StylesheetContents, StylesheetInDocument, UrlExtraData,
 };
 use stylo::stylist::Stylist;
+use stylo::substitution::AttrTaint;
 use stylo::values::{KeyframesName, SourceLocation};
 use stylo_atoms::Atom;
 use stylo_traits::ParsingMode;

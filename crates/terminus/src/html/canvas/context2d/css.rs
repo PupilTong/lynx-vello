@@ -121,6 +121,8 @@ pub(super) fn parse_font(text: &str) -> Option<ParsedFont> {
         font_kerning: &longhands.font_kerning,
         font_feature_settings: &longhands.font_feature_settings,
         font_language_override: &longhands.font_language_override,
+        font_size_adjust: Some(&longhands.font_size_adjust),
+        font_variant_emoji: Some(&longhands.font_variant_emoji),
     };
     let mut css = String::new();
     serialize.to_css(&mut CssWriter::new(&mut css)).ok()?;

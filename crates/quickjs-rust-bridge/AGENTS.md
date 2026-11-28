@@ -361,7 +361,8 @@ no JavaScript for any input — no getter, no `Proxy` trap, no
 - `prototype(object) -> Reflected<Option<Value>>`.
 - `describe(value, DescribeLimits) -> String`: `JS_PrintValue`, which reads
   object shapes, array storage and Map/Set records directly; a limit of 0 is
-  none.
+  none. A symbol is written `Symbol(description)`, as browsers write it, not
+  `JS_PrintValue`'s `Symbol("description")`.
 
 **A `Proxy` is recognised before anything reads it**, by its class ID, and the
 three object reads then answer `Reflected::Proxy`. `quickjs.h` does not export

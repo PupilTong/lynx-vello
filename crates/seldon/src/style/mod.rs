@@ -52,16 +52,16 @@ pub use stylo::computed_values::{
 };
 pub use stylo::logical_geometry::PhysicalAxis;
 pub use stylo::values::DashedIdent;
-pub use stylo::values::computed::length::NonNegativeLengthPercentageOrNormal;
+pub use stylo::values::computed::length::{FitTolerance, NonNegativeLengthPercentageOrNormal};
 pub use stylo::values::computed::lynx_layout::{RelativeAlign, RelativeReference};
 pub use stylo::values::computed::{
     AspectRatio, Au, BorderSideWidth, Contain, ContainIntrinsicSize, ContainerType,
-    ContentDistribution, ContentVisibility, Display, FitTolerance, FlexBasis, FontFamily,
-    FontFeatureSettings, FontStyle, FontVariationSettings, FontWeight, GridAutoFlow, GridLine,
-    GridTemplateComponent, ImplicitGridTracks, Inset, ItemPlacement, JustifyItems,
-    LengthPercentage, LetterSpacing, LineHeight, Margin, MaxSize, NonNegativeLengthPercentage,
-    NonNegativeNumber, Overflow, PositionArea, PositionProperty, PositionTryOrder, SelfAlignment,
-    Size as StyleSize, TextAlign, TextIndent, WordBreak,
+    ContentDistribution, ContentVisibility, Display, FlexBasis, FontFamily, FontFeatureSettings,
+    FontStyle, FontVariationSettings, FontWeight, GridAutoFlow, GridLine, GridTemplateComponent,
+    ImplicitGridTracks, Inset, ItemPlacement, JustifyItems, LengthPercentage, LetterSpacing,
+    LineHeight, Margin, MaxSize, NonNegativeLengthPercentage, NonNegativeNumber, Overflow,
+    PositionArea, PositionProperty, PositionTryOrder, SelfAlignment, Size as StyleSize, TextAlign,
+    TextIndent, WordBreak,
 };
 pub use stylo::values::generics::position::TreeScoped;
 pub use stylo::values::specified::align::AlignFlags;

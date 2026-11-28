@@ -4259,15 +4259,50 @@ int qjs_devtools_prototype(QjsContext *context, const QjsValue *object,
     return *prototype == NULL ? QJS_REFLECT_EXCEPTION : QJS_REFLECT_READ;
 }
 
+/* A symbol as `Symbol.prototype.toString` and the browsers write it,
+   `Symbol(description)`; `JS_PrintValue` quotes the description. */
+static void qjs_devtools_describe_symbol(JSContext *raw, JSValueConst symbol,
+                                         JSPrintValueWrite *write,
+                                         void *opaque) {
+    JSAtom atom = JS_ValueToAtom(raw, symbol);
+    JSValue description;
+    const char *text = NULL;
+    size_t length = 0;
+
+    if (atom != JS_ATOM_NULL) {
+        description = JS_AtomToString(raw, atom);
+        JS_FreeAtom(raw, atom);
+        if (!JS_IsException(description)) {
+            text = JS_ToCStringLen(raw, &length, description);
+        }
+        JS_FreeValue(raw, description);
+    }
+    if (text == NULL) {
+        JS_FreeValue(raw, JS_GetException(raw));
+    }
+    write(opaque, "Symbol(", 7);
+    if (text != NULL) {
+        write(opaque, text, length);
+        JS_FreeCString(raw, text);
+    }
+    write(opaque, ")", 1);
+}
+
 /* `JS_PrintValue`, which reads shapes, array storage and Map and Set
    records directly and runs no JavaScript. A limit of 0 is no limit (the
-   depth is then QuickJS's own maximum). */
+   depth is then QuickJS's own maximum). A symbol is written by
+   `qjs_devtools_describe_symbol`. */
 void qjs_devtools_describe(QjsContext *context, const QjsValue *value,
                            uint32_t depth, uint32_t string_length,
                            uint32_t item_count, JSPrintValueWrite *write,
                            void *opaque) {
     JSPrintValueOptions options;
 
+    if (JS_IsSymbol(value->value)) {
+        qjs_devtools_describe_symbol(context->raw, value->value, write,
+                                     opaque);
+        return;
+    }
     JS_PrintValueSetDefaultOptions(&options);
     options.max_depth = depth;
     options.max_string_length = string_length;
