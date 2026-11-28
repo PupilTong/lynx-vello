@@ -127,7 +127,16 @@ impl IsolatedSvg {
             reason = "a whole-px natural size, far below f32's integer range"
         )]
         let (width, height) = (parsed.natural.0 as f32, parsed.natural.1 as f32);
-        let mut document = Document::new(Device::new(width, height, 1.0), "svg-image", ());
+        let mut document = Document::new(
+            Device::new(
+                width,
+                height,
+                1.0,
+                euclid::default::Size2D::new(width, height),
+            ),
+            "svg-image",
+            (),
+        );
         document.sync_animation_clock(now);
         document.add_svg_user_agent_stylesheet();
         document.add_svg_image_stylesheet();

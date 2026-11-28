@@ -494,21 +494,12 @@ impl StyleEngine {
     }
 
     pub(crate) fn set_viewport(&mut self, width: f32, height: f32) -> StyleInvalidation {
-        self.update_device(|device| {
-            let dpr = device.device_pixel_ratio().get();
-            device.set_viewport_size(euclid::Size2D::new(width, height));
-            device.set_device_size(euclid::Size2D::new(width * dpr, height * dpr));
-        })
+        self.update_device(|device| device.set_viewport_size(euclid::Size2D::new(width, height)))
     }
 
     pub(crate) fn set_device_pixel_ratio(&mut self, device_pixel_ratio: f32) -> StyleInvalidation {
         self.update_device(|device| {
             device.set_device_pixel_ratio(euclid::Scale::new(device_pixel_ratio));
-            let viewport = device.viewport_size();
-            device.set_device_size(euclid::Size2D::new(
-                viewport.width * device_pixel_ratio,
-                viewport.height * device_pixel_ratio,
-            ));
         })
     }
 

@@ -227,6 +227,32 @@ fn deprecated_device_aspect_ratio_reads_the_device_size() {
 }
 
 #[test]
+fn the_device_size_is_the_screen_and_a_viewport_change_keeps_it() {
+    let screen = terminus::link::Size2D::new(1170.0, 2532.0);
+    let mut doc: Document<()> = Document::new(Device::new(390.0, 600.0, 3.0, screen), "page", ());
+    doc.add_stylesheet(
+        "@media (device-width: 390px) and (device-height: 844px) { .probe { color: rgb(1, 2, 3) } }
+         @media (device-width: 585px) and (device-height: 1266px) { .probe { color: rgb(4, 5, 6) } }",
+        StylesheetOrigin::Author,
+    );
+    let root = doc.document_element().id();
+    let probe = doc.create_element("view", ());
+    doc.add_class(probe, "probe");
+    doc.append_child(root, probe);
+    let color = |doc: &mut Document<()>| {
+        doc.layout();
+        doc.get(probe)
+            .and_then(terminus::link::Node::computed_style)
+            .map(|style| style.get_color().solid_color())
+    };
+    assert_eq!(color(&mut doc), Some(rgb(1, 2, 3)));
+    doc.set_viewport(800.0, 300.0);
+    assert_eq!(color(&mut doc), Some(rgb(1, 2, 3)));
+    doc.set_device_pixel_ratio(2.0);
+    assert_eq!(color(&mut doc), Some(rgb(4, 5, 6)));
+}
+
+#[test]
 fn hover_and_pointer_features() {
     let capable = PointerCapabilities::FINE | PointerCapabilities::HOVER;
     let rows: &[(&str, bool)] = &[

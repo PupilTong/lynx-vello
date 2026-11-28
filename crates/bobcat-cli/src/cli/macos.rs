@@ -208,10 +208,8 @@ impl MacApplication {
             .current_monitor()
             .or_else(|| event_loop.primary_monitor())
             .as_ref()
-            .map_or_else(
-                || ScreenMetrics::for_viewport(css_width, css_height, scale_factor),
-                screen_metrics,
-            );
+            .map(screen_metrics)
+            .ok_or_else(|| CliError::Window("no monitor reports a screen size".to_owned()))?;
         let sources = program.sources(screen, &self.locale);
         let view = group
             .create_lynx_view(

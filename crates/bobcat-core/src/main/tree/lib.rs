@@ -148,7 +148,7 @@ pub(crate) use self::text::{SelectionReports, is_text, report_selection_changes}
 pub(crate) use self::text_field::focus_delegate;
 pub use self::ua_sheet::PageConfig;
 pub(crate) use self::video::{Videos, apply_reports as apply_video_reports};
-pub(crate) use crate::view::Viewport;
+pub(crate) use crate::view::{ScreenMetrics, Viewport};
 
 pub(crate) fn layout_change_target(document: &LynxDocument, element: NodeId) -> NodeId {
     overlay::dialog_of(document, element).unwrap_or(element)
@@ -165,13 +165,15 @@ pub(crate) const SELECTION_CHANGE: &str = "selectionchange";
 #[must_use]
 pub(crate) fn new_document(
     viewport: Viewport,
+    screen: ScreenMetrics,
     config: PageConfig,
     events: ComponentEvents,
     autoplays: Autoplays,
     images: ImageSources,
     videos: Videos,
 ) -> LynxDocument {
-    let mut document = Document::new(viewport.device(), PAGE_TAG, ());
+    let screen_pixels = terminus::link::Size2D::new(screen.pixel_width, screen.pixel_height);
+    let mut document = Document::new(viewport.device(screen_pixels), PAGE_TAG, ());
     document.set_queued_event_sink(Rc::new(events.clone()));
     blur_view::define(&mut document);
     image::define(&mut document, events.clone(), images.clone());
@@ -428,5 +430,35 @@ mod tests {
             .expect("the page is laid out after the pass");
         assert!((layout.size.width - 393.0).abs() < f32::EPSILON);
         assert!((layout.size.height - 727.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn the_media_device_is_the_embedders_screen_not_the_viewport() {
+        let mut document = super::new_document(
+            super::Viewport::new(393.0, 727.0).with_device_pixel_ratio(3.0),
+            super::ScreenMetrics {
+                pixel_ratio: 3.0,
+                pixel_width: 1290.0,
+                pixel_height: 2796.0,
+            },
+            super::PageConfig::default(),
+            super::ComponentEvents::default(),
+            super::Autoplays::default(),
+            super::ImageSources::default(),
+            super::Videos::default(),
+        );
+        document.add_stylesheet(
+            "@media (device-width: 430px) and (device-height: 932px) { .probe { width: 42px } }",
+            terminus::link::StylesheetOrigin::Author,
+        );
+        let page = document.document_element().id();
+        let probe = document.create_element("view", ());
+        document.set_classes(probe, "probe");
+        document.append_child(page, probe);
+        document.layout();
+        let layout = document
+            .rounded_layout(probe)
+            .expect("the probe is laid out");
+        assert!((layout.size.width - 42.0).abs() < f32::EPSILON);
     }
 }

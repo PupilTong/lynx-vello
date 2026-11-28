@@ -36,6 +36,7 @@ pub(in crate::main) fn with_image_sources(
     (
         new_document(
             Viewport::new(393.0, 727.0),
+            crate::ScreenMetrics::for_viewport(393.0, 727.0, 1.0),
             config,
             events.clone(),
             Autoplays::default(),
@@ -53,6 +54,7 @@ pub(in crate::main) fn with_videos() -> (LynxDocument, ComponentEvents, Videos) 
     (
         new_document(
             Viewport::new(393.0, 727.0),
+            crate::ScreenMetrics::for_viewport(393.0, 727.0, 1.0),
             PageConfig::default(),
             events.clone(),
             Autoplays::default(),
@@ -69,6 +71,7 @@ pub(in crate::main) fn with_autoplays() -> (LynxDocument, Autoplays) {
     (
         new_document(
             Viewport::new(393.0, 727.0),
+            crate::ScreenMetrics::for_viewport(393.0, 727.0, 1.0),
             PageConfig::default(),
             ComponentEvents::default(),
             autoplays.clone(),

@@ -703,6 +703,7 @@ impl Deliveries {
 
 struct DocumentSlot {
     ingredients: Option<DocumentIngredients>,
+    screen: ScreenMetrics,
     sheets: Vec<StartupSource>,
     failed_sheet: Option<String>,
     document: Option<LynxDocument>,
@@ -763,12 +764,14 @@ const DOCUMENT_EXISTS: &str = "the boot module creates the document before any c
 impl DocumentSlot {
     fn new(
         ingredients: DocumentIngredients,
+        screen: ScreenMetrics,
         sheets: Vec<StartupSource>,
         metrics: watch::Receiver<Option<Viewport>>,
         outbox: ViewOutbox,
     ) -> Rc<RefCell<Self>> {
         Rc::new(RefCell::new(Self {
             ingredients: Some(ingredients),
+            screen,
             sheets,
             failed_sheet: None,
             document: None,
@@ -840,8 +843,10 @@ impl DocumentSlot {
         let autoplays = self.autoplays.clone();
         let images = self.image_sources.clone();
         let videos = self.videos.clone();
+        let screen = self.screen;
         let document = construction_phase("building the page", || {
-            let mut document = new_document(viewport, config, events, autoplays, images, videos);
+            let mut document =
+                new_document(viewport, screen, config, events, autoplays, images, videos);
             if let Some(pool) = style_pool {
                 document.set_style_pool(pool);
             }
@@ -1441,7 +1446,7 @@ impl MainThreadRuntime {
     > {
         let config = ingredients.config;
         let sheets = std::mem::take(&mut startup.sheets);
-        let slot = DocumentSlot::new(ingredients, sheets, metrics, outbox.clone());
+        let slot = DocumentSlot::new(ingredients, startup.screen, sheets, metrics, outbox.clone());
         let host = outbox.host_outbox(outbox.token().clone());
         let (view_workers, incoming) = workers.view(outbox.clone());
         let workers = view_workers.owner(None);

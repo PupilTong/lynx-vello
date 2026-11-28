@@ -85,8 +85,13 @@ impl Viewport {
     }
 
     #[must_use]
-    pub fn device(self) -> Device {
-        Device::new(self.width, self.height, self.device_pixel_ratio)
+    pub fn device(self, screen_pixels: euclid::default::Size2D<f32>) -> Device {
+        Device::new(
+            self.width,
+            self.height,
+            self.device_pixel_ratio,
+            screen_pixels,
+        )
     }
 }
 

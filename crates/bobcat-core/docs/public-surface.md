@@ -18,7 +18,8 @@ fetcher the same base), `PageConfig`, owned font containers, an optional
 default font family, author stylesheet URLs, the entry MTS module URL
 (relative allowed), optional
 `init_data` and `global_props` JSON text only the realm parses, and the
-required `screen` metrics `SystemInfo` reports
+required `screen` metrics `SystemInfo` reports and the document's `device-*`
+media features read
 and the required BCP-47 `locale` of its text
 (`ViewSources::new(base_url, entry, screen, locale)`; a host with no screen — a
 headless or offscreen capture — names `ScreenMetrics::for_viewport` of its

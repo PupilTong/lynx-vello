@@ -24,14 +24,16 @@ pub struct Device {
 
 impl Device {
     #[must_use]
-    pub fn new(width: f32, height: f32, device_pixel_ratio: f32) -> Self {
+    pub fn new(
+        width: f32,
+        height: f32,
+        device_pixel_ratio: f32,
+        screen_pixels: euclid::default::Size2D<f32>,
+    ) -> Self {
         standards_device(
             MediaType::screen(),
             Size2D::<f32, CSSPixel>::new(width, height),
-            Size2D::<f32, DevicePixel>::new(
-                width * device_pixel_ratio,
-                height * device_pixel_ratio,
-            ),
+            screen_pixels.cast_unit::<DevicePixel>(),
             Scale::<f32, CSSPixel, DevicePixel>::new(device_pixel_ratio),
             Box::new(FallbackFontMetrics),
             ComputedValues::initial_values_with_font_override(Font::initial_values()),

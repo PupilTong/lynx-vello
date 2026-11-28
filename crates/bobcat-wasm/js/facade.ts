@@ -123,7 +123,7 @@ function hardwareConcurrency(): number {
  * This thread is the page's main thread, the only one `screen` exists on, so
  * it is measured here and sent to the Render Worker rather than read there.
  * Read once, like web-core's. A browser that answers for neither gets `NaN`s,
- * which the engine refuses in favour of each view's own metrics.
+ * which the engine refuses: the renderer does not start.
  */
 function screenPixels(): { height: number; width: number } {
   const screen = globalThis.screen

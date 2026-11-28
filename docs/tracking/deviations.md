@@ -1639,6 +1639,21 @@ consequential choice about whether to follow the spec or the quirk.
   evaluation now**, ahead of the wire format, with the C++ NG evaluator as
   the behavioral reference; the format extension itself stays future work.
   See [docs/style-assumptions.md](../style-assumptions.md) §C.10.
+- **`device-width`, `device-height` and `device-aspect-ratio` read the
+  viewport natively** — the C++ NG evaluator handles each `device-*` feature
+  in the same `case` as its `width`/`height`/`aspect-ratio` counterpart, so
+  all three read the viewport
+  (`lynx/core/renderer/css/ng/media_query/media_query_evaluator.cc:237-275`).
+  Media Queries 4 Appendix A defines them against the output device's whole
+  rendering surface, and the browsers web-core runs in read the screen. These
+  are W3C features, so lynx-vello implements the spec: the document's device
+  size is the screen the embedder passes in `ViewSources::screen` (the same
+  `pixelWidth`/`pixelHeight` `SystemInfo` reports, in device pixels), never
+  derived from the viewport, and a viewport or device-pixel-ratio change
+  leaves it as it is. On the wasm target that screen is web-core's
+  `SystemInfo` measurement, `screen.availWidth`/`availHeight`, so it is the
+  screen less the OS's reserved bars, where the browser's own `device-width`
+  reads `screen.width`.
 - **`@supports`** — parser and evaluator exist in the C++ engine but have
   **zero production call sites** (confirmed by grep); `selector()`,
   `font-tech()`, `font-format()`, and `at-rule()` all unconditionally return

@@ -313,9 +313,11 @@ on the page's own main thread: `devicePixelRatio`, and `screen.availWidth` and
 `screen.availHeight` multiplied by it — web-core's own algorithm. They cross
 the Worker boundary once, as `InitMessage.screenPixelWidth`/`screenPixelHeight`
 and then two `f32`s to `BobcatRenderer::create`, and every view the renderer
-builds reports them. They describe the screen rather than the canvas, so
-resizing the canvas does not change them, and a host that can read neither
-leaves each view deriving the three numbers from its own metrics.
+builds reports them and gives its document as the device size the `device-*`
+media features read. They describe the screen rather than the canvas, so
+resizing the canvas does not change them. `BobcatRenderer::create` refuses a
+screen size that is not positive and finite, so a host that can read neither
+fails to start instead of reporting its canvas as the screen.
 
 ## Native modules and page data
 

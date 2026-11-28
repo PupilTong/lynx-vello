@@ -428,7 +428,11 @@ mod tests {
     const BROKEN: &str = r#"<svg xmlns="http://www.w3.org/2000/svg"><rect></svg>"#;
 
     fn page() -> (Document<()>, NodeId) {
-        let mut document = Document::new(Device::new(200.0, 200.0, 1.0), "page", ());
+        let mut document = Document::new(
+            Device::new(200.0, 200.0, 1.0, terminus::link::Size2D::new(200.0, 200.0)),
+            "page",
+            (),
+        );
         let root = document.document_element().id();
         let image = document.create_element("image", ());
         document.append_child(root, image);

@@ -70,7 +70,8 @@ export interface InitMessage {
    * and `screen.availHeight` multiplied by `devicePixelRatio`, which is
    * web-core's own algorithm. Measured on the page's main thread, the one
    * thread `screen` exists on, and `NaN` where it does not — the engine then
-   * derives each view's numbers from its own metrics instead.
+   * refuses to start. Each view's document also takes it as the device size
+   * of the `device-*` media features.
    */
   screenPixelWidth: number
   screenPixelHeight: number

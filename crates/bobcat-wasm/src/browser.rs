@@ -203,7 +203,9 @@ impl BobcatRenderer {
         let style_threads = usize::try_from(hardware_concurrency)
             .map_or(StyleThreads::Sequential, StyleThreads::for_parallelism);
         let screen = measured_screen(device_pixel_ratio, screen_pixel_width, screen_pixel_height)
-            .unwrap_or_else(|| ScreenMetrics::for_viewport(width, height, device_pixel_ratio));
+            .ok_or_else(|| {
+            js_error("the screen size must be a positive, finite pixel count")
+        })?;
         if RENDERER_CREATED.swap(true, Ordering::AcqRel) {
             return Err(js_error(
                 "one Bobcat Wasm instance supports exactly one renderer; load another page into the existing renderer to replace its native view",
