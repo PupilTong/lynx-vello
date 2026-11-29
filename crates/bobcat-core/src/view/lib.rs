@@ -60,6 +60,19 @@ impl ScreenMetrics {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DeviceSize {
+    pub width: f32,
+    pub height: f32,
+}
+
+impl DeviceSize {
+    #[must_use]
+    pub const fn new(width: f32, height: f32) -> Self {
+        Self { width, height }
+    }
+}
+
 #[derive(Clone, Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum EngineError {
@@ -246,6 +259,7 @@ pub struct ViewSources {
     pub global_props: Option<String>,
     pub initial_processor: String,
     pub screen: ScreenMetrics,
+    pub device: DeviceSize,
     #[cfg(feature = "devtools")]
     pub devtools: bool,
 }
@@ -256,6 +270,7 @@ impl ViewSources {
         base_url: impl Into<String>,
         entry: impl Into<String>,
         screen: ScreenMetrics,
+        device: DeviceSize,
         locale: impl Into<String>,
     ) -> Self {
         Self {
@@ -273,6 +288,7 @@ impl ViewSources {
             global_props: None,
             initial_processor: String::new(),
             screen,
+            device,
             #[cfg(feature = "devtools")]
             devtools: false,
         }
@@ -618,6 +634,16 @@ impl<F: ResourceFetcher + 'static> LynxView<F> {
         self.seat
             .commands
             .send(ToMain::Edit(command))
+            .map_err(|_| EngineError::NotReady)
+    }
+
+    pub fn set_device_size(&self, device: DeviceSize) -> Result<(), EngineError> {
+        if self.cancel.is_cancelled() {
+            return Err(EngineError::NotReady);
+        }
+        self.seat
+            .commands
+            .send(ToMain::DeviceSize(device))
             .map_err(|_| EngineError::NotReady)
     }
 

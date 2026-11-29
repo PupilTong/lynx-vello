@@ -50,6 +50,14 @@ the window's own display: while `Painter::owes_frame` holds, a `CVDisplayLink`
 on the window's monitor posts one wakeup per refresh and stops when nothing is
 owed.
 
+The window's monitor is its screen. `ViewSources::screen` is the monitor in
+physical pixels and `ViewSources::device` is its logical size, what a browser's
+`device-width` reads; no monitor is a start failure, never a fallback to the
+viewport. A move or a scale-factor change that lands the window on a monitor of
+another size sends that size through `LynxView::set_device_size`; `SystemInfo`
+keeps the startup monitor. The headless CLI and `bobcat-server` pass their
+capture size as both.
+
 It renders one page: one group, one `create_lynx_view` given the author CSS and
 entry MTS URL as a `ViewSources`, and the preserved `ScriptFinished` edge
 consumed through `view.pump()`. Only an event for which `EngineEvent::is_fatal`

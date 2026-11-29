@@ -42,7 +42,7 @@ pub(crate) fn device_with(
     standards_device(
         MediaType::screen(),
         Size2D::<f32, CSSPixel>::new(width, height),
-        Size2D::<f32, DevicePixel>::new(width * device_pixel_ratio, height * device_pixel_ratio),
+        Size2D::<f32, CSSPixel>::new(width, height),
         Scale::<f32, CSSPixel, DevicePixel>::new(device_pixel_ratio),
         Box::new(TestFontMetricsProvider),
         ComputedValues::initial_values_with_font_override(Font::initial_values()),

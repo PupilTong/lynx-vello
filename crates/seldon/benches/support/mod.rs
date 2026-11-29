@@ -69,7 +69,7 @@ fn device(viewport: Size<f32>) -> terminus::link::Device {
     terminus::link::standards_device(
         MediaType::screen(),
         Size2D::<f32, CSSPixel>::new(viewport.width, viewport.height),
-        Size2D::<f32, DevicePixel>::new(viewport.width, viewport.height),
+        Size2D::<f32, CSSPixel>::new(viewport.width, viewport.height),
         Scale::<f32, CSSPixel, DevicePixel>::new(1.0),
         Box::new(BenchFontMetrics),
         ComputedValues::initial_values_with_font_override(Font::initial_values()),

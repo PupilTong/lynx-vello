@@ -22,6 +22,7 @@ use vant::artifact::Artifacts;
 
 const SCREEN: bobcat_core::ScreenMetrics =
     bobcat_core::ScreenMetrics::for_viewport(120.0, 120.0, 1.0);
+const DEVICE: bobcat_core::DeviceSize = bobcat_core::DeviceSize::new(120.0, 120.0);
 
 const MARKER: &str = "props-render green 3 retained 3 3";
 
@@ -81,7 +82,7 @@ async fn boot(dir: &Path) -> Vec<u8> {
     );
     page.register_with(&resources);
     resources.set_base_url(Some(input));
-    let mut sources = page.view_sources(SCREEN, "en-US");
+    let mut sources = page.view_sources(SCREEN, DEVICE, "en-US");
     sources.global_props = Some(json!({"seed":3,"color":"green","keep":"retained"}).to_string());
     let group = LynxGroup::new(Arc::new(NoWakeup), StyleThreads::Auto)
         .await

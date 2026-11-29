@@ -114,7 +114,7 @@ pub use terminus::link::{
 #[cfg(target_arch = "wasm32")]
 pub use view::configure_wasm_workers;
 pub use view::{
-    DrawTarget, EngineError, EngineEvent, EventRequester, FrameSize, LynxGroup, LynxView,
-    LynxViewError, NoWakeup, PainterError, ScreenMetrics, Screenshot, ScriptSource, StyleThreads,
-    ViewSources, WindowTarget, WorkerId, preload_system_fonts,
+    DeviceSize, DrawTarget, EngineError, EngineEvent, EventRequester, FrameSize, LynxGroup,
+    LynxView, LynxViewError, NoWakeup, PainterError, ScreenMetrics, Screenshot, ScriptSource,
+    StyleThreads, ViewSources, WindowTarget, WorkerId, preload_system_fonts,
 };

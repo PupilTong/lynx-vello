@@ -14,6 +14,7 @@ use support::{FetcherDouble, solo_view, tick, wait_for_script};
 
 const SCREEN: bobcat_core::ScreenMetrics =
     bobcat_core::ScreenMetrics::for_viewport(32.0, 24.0, 1.0);
+const DEVICE: bobcat_core::DeviceSize = bobcat_core::DeviceSize::new(32.0, 24.0);
 
 struct HostWakeup(flume::Sender<()>);
 impl EventRequester for HostWakeup {
@@ -95,7 +96,7 @@ async fn resource_completion_reaches_main_without_another_painter_turn() {
         1.0,
         DrawTarget::Offscreen,
         |_reports| fetcher,
-        ViewSources::new("app:///", "app:///main.js", SCREEN, "en-US"),
+        ViewSources::new("app:///", "app:///main.js", SCREEN, DEVICE, "en-US"),
     )
     .await
     .expect("startup completes");
@@ -242,7 +243,7 @@ async fn dropping_loading_view_cancels_resource_and_reaps_main_body() {
         1.0,
         DrawTarget::Offscreen,
         |_reports| fetcher,
-        ViewSources::new("app:///", "app:///main.js", SCREEN, "en-US"),
+        ViewSources::new("app:///", "app:///main.js", SCREEN, DEVICE, "en-US"),
     )
     .await
     .expect("creation returns a loading view even when the fetch never answers");
@@ -290,7 +291,7 @@ async fn metrics_that_arrive_before_the_document_are_what_it_is_created_at() {
             1.0,
             DrawTarget::Offscreen,
             |_| Rc::clone(&fetcher),
-            ViewSources::new("app:///", "app:///main.js", SCREEN, "en-US"),
+            ViewSources::new("app:///", "app:///main.js", SCREEN, DEVICE, "en-US"),
         )
         .await
         .expect("creation returns a loading view");
@@ -347,7 +348,7 @@ async fn an_unknown_font_family_fails_construction_without_fetching() {
             |_| fetcher.clone(),
             ViewSources {
                 default_font_family: Some("no-such-family".to_owned()),
-                ..ViewSources::new("app:///", "app:///main.js", SCREEN, "en-US")
+                ..ViewSources::new("app:///", "app:///main.js", SCREEN, DEVICE, "en-US")
             },
         )
         .await
@@ -373,17 +374,17 @@ async fn an_unresolvable_url_fails_construction_without_fetching() {
         let cases = [
             (
                 "not a URL",
-                ViewSources::new("not a URL", "main.js", SCREEN, "en-US"),
+                ViewSources::new("not a URL", "main.js", SCREEN, DEVICE, "en-US"),
             ),
             (
                 "http://[",
-                ViewSources::new("app:///", "http://[", SCREEN, "en-US"),
+                ViewSources::new("app:///", "http://[", SCREEN, DEVICE, "en-US"),
             ),
             (
                 "http://[",
                 ViewSources {
                     background_entry: Some("http://[".to_owned()),
-                    ..ViewSources::new("app:///", "main.js", SCREEN, "en-US")
+                    ..ViewSources::new("app:///", "main.js", SCREEN, DEVICE, "en-US")
                 },
             ),
         ];
@@ -428,7 +429,7 @@ async fn a_resolution_failure_is_one_event_whatever_else_failed() {
         |_| fetcher.clone(),
         ViewSources {
             style_sheets: vec!["first.css".into(), "second.css".into()],
-            ..ViewSources::new("app:///", "app:///main.js", SCREEN, "en-US")
+            ..ViewSources::new("app:///", "app:///main.js", SCREEN, DEVICE, "en-US")
         },
     )
     .await
@@ -495,7 +496,7 @@ async fn a_pending_view_does_not_block_a_sibling_in_the_same_group() {
                 1.0,
                 |_| Rc::clone(&fetcher),
                 Vec::new(),
-                ViewSources::new("app:///", "app:///pending.js", SCREEN, "en-US"),
+                ViewSources::new("app:///", "app:///pending.js", SCREEN, DEVICE, "en-US"),
             )
             .expect("pending view");
         started
@@ -509,7 +510,7 @@ async fn a_pending_view_does_not_block_a_sibling_in_the_same_group() {
                 1.0,
                 |_| FetcherDouble::new(Vec::new()),
                 Vec::new(),
-                ViewSources::new("app:///", "app:///sibling.js", SCREEN, "en-US"),
+                ViewSources::new("app:///", "app:///sibling.js", SCREEN, DEVICE, "en-US"),
             )
             .expect("sibling view");
         let mut sibling_painter = bobcat_core::Painter::new(DrawTarget::Offscreen, 32.0, 24.0, 1.0)
@@ -648,7 +649,7 @@ fn dropping_the_group_joins_both_of_its_threads() {
                                 })
                             },
                             Vec::new(),
-                            ViewSources::new("app:///", "app:///main.js", SCREEN, "en-US"),
+                            ViewSources::new("app:///", "app:///main.js", SCREEN, DEVICE, "en-US"),
                         )
                         .expect("the view is created");
                     let mut painter =

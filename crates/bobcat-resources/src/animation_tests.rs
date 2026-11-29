@@ -653,7 +653,11 @@ fn a_painter_draws_two_frames_of_one_file_with_no_commit_between() {
         .register(SRC, fixture, Some("image/png"))
         .expect("register");
 
-    let mut document = Document::new(Device::new(48.0, 32.0, 1.0), "page", ());
+    let mut document = Document::new(
+        Device::new(48.0, 32.0, 1.0, terminus::link::Size2D::new(48.0, 32.0)),
+        "page",
+        (),
+    );
     document.add_stylesheet(
         "image { position: absolute; top: 8px; width: 16px; height: 16px; } \
          .left { left: 6px; } .right { left: 26px; }",

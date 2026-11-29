@@ -22,15 +22,15 @@ use stylo::computed_values::{
     relative_layout_once,
 };
 use stylo::typed_om::NumericBaseType;
-use stylo::values::computed::length::NonNegativeLengthPercentageOrNormal;
+use stylo::values::computed::length::{FitTolerance, NonNegativeLengthPercentageOrNormal};
 use stylo::values::computed::length_percentage::{CalcNode, CalcPercentageLeaf, ComputedLeaf};
 use stylo::values::computed::lynx_layout::{RelativeAlign, RelativeReference};
 use stylo::values::computed::{
     AspectRatio, Au, BorderSideWidth, Contain, ContainIntrinsicSize, ContainerType,
-    ContentDistribution, ContentVisibility, Display, FitTolerance, FlexBasis, GridAutoFlow,
-    GridLine, GridTemplateComponent, ImplicitGridTracks, Inset, ItemPlacement, JustifyItems,
-    Length, LengthPercentage, Margin, MaxSize, NonNegativeLengthPercentage, NonNegativeNumber,
-    Overflow, Percentage, PositionArea, PositionProperty, PositionTryOrder, Ratio, SelfAlignment,
+    ContentDistribution, ContentVisibility, Display, FlexBasis, GridAutoFlow, GridLine,
+    GridTemplateComponent, ImplicitGridTracks, Inset, ItemPlacement, JustifyItems, Length,
+    LengthPercentage, Margin, MaxSize, NonNegativeLengthPercentage, NonNegativeNumber, Overflow,
+    Percentage, PositionArea, PositionProperty, PositionTryOrder, Ratio, SelfAlignment,
     Size as StyleSize,
 };
 use stylo::values::generics::position::PreferredRatio;

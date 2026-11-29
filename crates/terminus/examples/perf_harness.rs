@@ -60,6 +60,10 @@ fn commit(doc: &mut Document<()>) {
     black_box(doc.render());
 }
 
+fn device() -> Device {
+    Device::new(390.0, 844.0, 3.0, terminus::link::Size2D::new(390.0, 844.0))
+}
+
 fn main() {
     let mode = std::env::args().nth(2).unwrap_or_default();
     if mode == "create" {
@@ -69,7 +73,7 @@ fn main() {
             .unwrap_or(100);
         let create_start = Instant::now();
         for _ in 0..n {
-            let device = Device::new(390.0, 844.0, 3.0);
+            let device = device();
             let mut doc = Document::new(device, "page", ());
             let root = doc.document_element().id();
             for _ in 0..1024 {
@@ -85,7 +89,7 @@ fn main() {
         );
         let create_only = Instant::now();
         for _ in 0..n {
-            let device = Device::new(390.0, 844.0, 3.0);
+            let device = device();
             let mut doc = Document::new(device, "page", ());
             for _ in 0..1024 {
                 black_box(doc.create_element("view", ()));
@@ -99,7 +103,7 @@ fn main() {
         return;
     }
     if mode == "single" {
-        let device = Device::new(390.0, 844.0, 3.0);
+        let device = device();
         let mut doc = Document::new(device, "page", ());
         doc.define("text", Box::new(TextKind));
         doc.add_stylesheet(CSS, StylesheetOrigin::Author);
@@ -138,7 +142,7 @@ fn main() {
         return;
     }
     if mode == "tail" {
-        let device = Device::new(390.0, 844.0, 3.0);
+        let device = device();
         let mut doc = Document::new(device, "page", ());
         doc.define("text", Box::new(TextKind));
         doc.add_stylesheet(CSS, StylesheetOrigin::Author);
@@ -188,7 +192,7 @@ fn main() {
         .unwrap_or(1);
 
     for _ in 0..iterations {
-        let device = Device::new(390.0, 844.0, 3.0);
+        let device = device();
         let mut doc = Document::new(device, "page", ());
         doc.define("text", Box::new(TextKind));
         doc.add_stylesheet(CSS, StylesheetOrigin::Author);

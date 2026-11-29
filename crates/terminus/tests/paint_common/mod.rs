@@ -45,7 +45,7 @@ pub(super) fn device(width: f32, height: f32) -> Device {
     standards_device(
         MediaType::screen(),
         Size2D::<f32, CSSPixel>::new(width, height),
-        Size2D::<f32, DevicePixel>::new(width, height),
+        Size2D::<f32, CSSPixel>::new(width, height),
         Scale::<f32, CSSPixel, DevicePixel>::new(1.0),
         Box::new(TestFontMetricsProvider),
         ComputedValues::initial_values_with_font_override(Font::initial_values()),

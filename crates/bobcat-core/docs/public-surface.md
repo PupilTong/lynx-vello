@@ -18,11 +18,21 @@ fetcher the same base), `PageConfig`, owned font containers, an optional
 default font family, author stylesheet URLs, the entry MTS module URL
 (relative allowed), optional
 `init_data` and `global_props` JSON text only the realm parses, and the
-required `screen` metrics `SystemInfo` reports
-and the required BCP-47 `locale` of its text
-(`ViewSources::new(base_url, entry, screen, locale)`; a host with no screen — a
-headless or offscreen capture — names `ScreenMetrics::for_viewport` of its
-capture size explicitly) — plus a builder
+required `screen` metrics `SystemInfo` reports, the required `device` size
+(`DeviceSize`, in CSS pixels) the document's `device-width`, `device-height` and
+`device-aspect-ratio` media features read, and the required BCP-47 `locale` of
+its text (`ViewSources::new(base_url, entry, screen, device, locale)`; a host
+with no screen — a headless or offscreen capture — names
+`ScreenMetrics::for_viewport` and a `DeviceSize` of its capture size
+explicitly). The two are separate inputs because the embedder decides each:
+the browsers web-core runs in report `screen.availWidth`×`devicePixelRatio` in
+`SystemInfo` and match `device-*` against `screen.width`, and Lynx native
+reports the screen in `SystemInfo` and matches `device-*` against the LynxView.
+Nothing in the engine derives either from the viewport, and
+`LynxView::set_device_size` (`ToMain::DeviceSize`) replaces the device size of
+a running view, for a foldable or a window moved to another screen; the
+document restyles in the job that applies it. `SystemInfo` keeps the values
+it started with, as web-core's does. — plus a builder
 turning the view's `ImageReports` into its `ResourceFetcher`; both go to
 `LynxGroup::create_lynx_view` with device metrics.
 

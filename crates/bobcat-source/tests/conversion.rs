@@ -7,6 +7,7 @@ use bobcat_source::web::css_property::{CssPropertyId, token_types};
 
 const SCREEN: bobcat_core::ScreenMetrics =
     bobcat_core::ScreenMetrics::for_viewport(32.0, 24.0, 1.0);
+const DEVICE: bobcat_core::DeviceSize = bobcat_core::DeviceSize::new(32.0, 24.0);
 
 const SECTION_ROUTE: u8 = 10;
 const SECTION_CONFIG: u8 = 6;
@@ -557,7 +558,7 @@ fn external_page_entry_must_be_selected_explicitly() {
     let page = bobcat_source::PageSource::from_native_bundle(&url, &bytes, "library__main-thread")
         .unwrap();
     assert!(page.config().enable_css_selector);
-    assert_ne!(page.view_sources(SCREEN, "en-US").entry, "");
+    assert_ne!(page.view_sources(SCREEN, DEVICE, "en-US").entry, "");
 }
 
 #[test]
@@ -735,7 +736,7 @@ async fn named_lepus_chunks_load_and_run_on_every_call() {
             1.0,
             resources.builder(),
             Vec::new(),
-            page.view_sources(SCREEN, "en-US"),
+            page.view_sources(SCREEN, DEVICE, "en-US"),
         )
         .unwrap();
     let mut painter =
@@ -793,7 +794,7 @@ async fn named_css_is_loaded_by_url_after_native_web_conversion() {
         ])]);
         for web in [false, true] {
             let page = default_page(&native, web);
-            let mut sources = page.view_sources(SCREEN, "en-US");
+            let mut sources = page.view_sources(SCREEN, DEVICE, "en-US");
             sources.style_sheets.clear();
             let resources = Resources::new(ResourcesConfig::default(), || {});
             page.register_with(&resources);
@@ -856,7 +857,7 @@ fn native_js_data_processor_requires_a_boolean_and_survives_web_conversion() {
         for web in [false, true] {
             assert_eq!(
                 default_page(&native, web)
-                    .view_sources(SCREEN, "en-US")
+                    .view_sources(SCREEN, DEVICE, "en-US")
                     .config
                     .enable_js_data_processor,
                 expected,

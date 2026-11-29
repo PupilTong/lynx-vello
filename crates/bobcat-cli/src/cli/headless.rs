@@ -20,7 +20,9 @@ use std::time::{Duration, Instant};
 
 use bobcat_core::editing::{Command as EditCommand, TextInputState};
 use bobcat_core::input::{InputEvent, KeyPhase, Modifiers, Point2D, PointerKind, PointerPhase};
-use bobcat_core::{DrawTarget, EngineEvent, EventRequester, LynxView, Painter, ScreenMetrics};
+use bobcat_core::{
+    DeviceSize, DrawTarget, EngineEvent, EventRequester, LynxView, Painter, ScreenMetrics,
+};
 use bobcat_resources::ViewResources;
 use flume::RecvTimeoutError;
 
@@ -62,7 +64,7 @@ pub(crate) fn run(program: &Program, options: &Options) -> Result<(), CliError> 
         options.device_pixel_ratio,
     );
     let screen = ScreenMetrics::for_viewport(width, height, ratio);
-    let sources = program.sources(screen, &options.locale);
+    let sources = program.sources(screen, DeviceSize::new(width, height), &options.locale);
     let mut view = group
         .create_lynx_view(
             width,

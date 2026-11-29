@@ -314,8 +314,21 @@ on the page's own main thread: `devicePixelRatio`, and `screen.availWidth` and
 the Worker boundary once, as `InitMessage.screenPixelWidth`/`screenPixelHeight`
 and then two `f32`s to `BobcatRenderer::create`, and every view the renderer
 builds reports them. They describe the screen rather than the canvas, so
-resizing the canvas does not change them, and a host that can read neither
-leaves each view deriving the three numbers from its own metrics.
+resizing the canvas does not change them. `BobcatRenderer::create` refuses a
+screen size that is not positive and finite, so a host that can read neither
+fails to start instead of reporting its canvas as the screen.
+
+The device size the `device-width`, `device-height` and `device-aspect-ratio`
+media features read is a second measurement: `screen.width` and
+`screen.height` in CSS pixels, what the browser's own `device-width` reads. It
+crosses as `InitMessage.deviceWidth`/`deviceHeight`, `create` refuses one that
+is not positive and finite, and every view the renderer builds takes it as its
+`ViewSources::device`. The page decides it afterwards:
+`BobcatCanvas.setDeviceSize(width, height)` (the `setDeviceSize` request, then
+`BobcatRenderer::setDeviceSize`) replaces it for the current view and the
+views the renderer builds later. The facade does not follow screen changes by
+itself; a page that wants the browser's answer after a move to another screen,
+or Lynx native's answer (the viewport), calls it.
 
 ## Native modules and page data
 

@@ -123,7 +123,7 @@ function hardwareConcurrency(): number {
  * This thread is the page's main thread, the only one `screen` exists on, so
  * it is measured here and sent to the Render Worker rather than read there.
  * Read once, like web-core's. A browser that answers for neither gets `NaN`s,
- * which the engine refuses in favour of each view's own metrics.
+ * which the engine refuses: the renderer does not start.
  */
 function screenPixels(): { height: number; width: number } {
   const screen = globalThis.screen
@@ -135,6 +135,20 @@ function screenPixels(): { height: number; width: number } {
     height: screen.availHeight * ratio,
     width: screen.availWidth * ratio,
   }
+}
+
+/**
+ * The device size of the `device-*` media features, in CSS pixels: the
+ * browser's own, `screen.width` by `screen.height`. Measured here for the same
+ * reason as `screenPixels`, and `NaN` where `screen` does not exist, which the
+ * engine refuses. `BobcatCanvas.setDeviceSize` replaces it later.
+ */
+function deviceSize(): { height: number; width: number } {
+  const screen = globalThis.screen
+  if (!screen) {
+    return { height: Number.NaN, width: Number.NaN }
+  }
+  return { height: screen.height, width: screen.width }
 }
 
 function asError(error: unknown): Error {
@@ -1032,6 +1046,7 @@ export class BobcatCanvas {
     }
 
     const screen = screenPixels()
+    const device = deviceSize()
 
     const offscreen = canvas.transferControlToOffscreen()
     let client: RenderWorkerClient | undefined
@@ -1047,7 +1062,9 @@ export class BobcatCanvas {
           type: 'bobcat-init',
           canvas: offscreen,
           config,
+          deviceHeight: device.height,
           devicePixelRatio,
+          deviceWidth: device.width,
           height,
           hardwareConcurrency: hardwareConcurrency(),
           measureFrameRate: options.onFrameRate !== undefined,
@@ -1261,6 +1278,27 @@ export class BobcatCanvas {
     this.#pointerInput.resize(width, height)
     this.#textInput.reposition()
     await this.#request('resize', { devicePixelRatio, height, width })
+  }
+
+  /**
+   * Replaces the device size the `device-width`, `device-height` and
+   * `device-aspect-ratio` media features evaluate against, in CSS pixels.
+   * The page decides it: the browser's screen, which `create` measures, the
+   * viewport, as Lynx native evaluates them, or any other size. `SystemInfo`
+   * keeps the values it started with.
+   */
+  async setDeviceSize(width: number, height: number): Promise<void> {
+    if (
+      !Number.isFinite(width) ||
+      !Number.isFinite(height) ||
+      width <= 0 ||
+      height <= 0
+    ) {
+      throw new TypeError(
+        'BobcatCanvas.setDeviceSize requires a finite, positive width and height',
+      )
+    }
+    await this.#request('setDeviceSize', { height, width })
   }
 
   /** Releases pointer capture/listeners and terminates the Render Worker. */

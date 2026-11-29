@@ -14,6 +14,7 @@ use url::Url;
 
 const SCREEN: bobcat_core::ScreenMetrics =
     bobcat_core::ScreenMetrics::for_viewport(120.0, 120.0, 1.0);
+const DEVICE: bobcat_core::DeviceSize = bobcat_core::DeviceSize::new(120.0, 120.0);
 
 #[derive(Default)]
 struct Observed {
@@ -33,7 +34,7 @@ async fn compiled_processors_feed_initial_data_updates_reset_and_reload() {
         .unwrap();
         let resources = Resources::new(ResourcesConfig::default(), || {});
         page.register_with(&resources);
-        let mut sources = page.view_sources(SCREEN, "en-US");
+        let mut sources = page.view_sources(SCREEN, DEVICE, "en-US");
         sources.initial_processor = processor.to_owned();
         sources.init_data = Some(r#"{"rawSeed":0,"rawColor":"first","rawKeep":"retained"}"#.into());
         let group = LynxGroup::new(Arc::new(NoWakeup), StyleThreads::Sequential)

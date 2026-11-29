@@ -59,8 +59,9 @@ use std::time::{Duration, Instant};
 use bobcat_core::editing::Command;
 use bobcat_core::input::{InputEvent, KeyPhase, Modifiers, PointerKind, PointerPhase};
 use bobcat_core::{
-    DrawTarget, EngineError, EngineEvent, LynxGroup, LynxView, ModuleCall, NativeModule, NoWakeup,
-    Painter, PreparsedDeclaration, PreparsedRule, PreparsedStyleSheet, ScreenMetrics, StyleThreads,
+    DeviceSize, DrawTarget, EngineError, EngineEvent, LynxGroup, LynxView, ModuleCall,
+    NativeModule, NoWakeup, Painter, PreparsedDeclaration, PreparsedRule, PreparsedStyleSheet,
+    ScreenMetrics, StyleThreads,
 };
 use bobcat_resources::{Resources, ResourcesConfig, ViewResources};
 use bobcat_source::{BundleInstaller, PageSource};
@@ -306,7 +307,7 @@ impl Card {
         mount_bundles(&resources);
 
         let (width, height) = VIEWPORT;
-        let mut sources = page.view_sources(screen(case), "en-US");
+        let mut sources = page.view_sources(screen(case), DeviceSize::new(width, height), "en-US");
         sources.init_data = Some(INIT_DATA.to_owned());
         sources.global_props = Some(GLOBAL_PROPS.to_owned());
         if case == "api-inject-style-rules" {

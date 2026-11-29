@@ -182,6 +182,7 @@ pub(crate) enum ToMain {
     Vsync(f64),
     Edit(terminus::link::editing::Command),
     TextInputSource(crate::editing::TextInputSource),
+    DeviceSize(crate::view::DeviceSize),
     Posted,
     ImageEvents(Vec<terminus::link::ImageEvent>),
     ModuleCallback {

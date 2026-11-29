@@ -27,6 +27,7 @@ use support::{FetcherDouble, tick, wait_for_script};
 
 const SCREEN: bobcat_core::ScreenMetrics =
     bobcat_core::ScreenMetrics::for_viewport(32.0, 24.0, 1.0);
+const DEVICE: bobcat_core::DeviceSize = bobcat_core::DeviceSize::new(32.0, 24.0);
 
 const STYLE_URL: &str = "app:///author.css";
 const VIEWS: usize = 3;
@@ -83,7 +84,7 @@ fn fetcher(entry_url: &str, color: &str) -> Rc<FetcherDouble> {
 fn sources(entry_url: &str) -> ViewSources {
     ViewSources {
         style_sheets: vec![STYLE_URL.to_owned()],
-        ..ViewSources::new("app:///", entry_url, SCREEN, "en-US")
+        ..ViewSources::new("app:///", entry_url, SCREEN, DEVICE, "en-US")
     }
 }
 
@@ -256,7 +257,7 @@ async fn a_job_parked_on_one_views_host_holds_up_a_siblings_frame_without_blocki
                 1.0,
                 |_reports| fetcher,
                 Vec::new(),
-                ViewSources::new("app:///", entry_url, SCREEN, "en-US"),
+                ViewSources::new("app:///", entry_url, SCREEN, DEVICE, "en-US"),
             )
             .expect("the view is built on the group's thread");
         let mut painter = Painter::new(DrawTarget::Offscreen, 32.0, 24.0, 1.0)

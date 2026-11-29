@@ -108,7 +108,7 @@ fn witness_device(provider: WitnessProvider) -> Device {
     standards_device(
         MediaType::screen(),
         Size2D::<f32, CSSPixel>::new(800.0, 600.0),
-        Size2D::<f32, DevicePixel>::new(800.0, 600.0),
+        Size2D::<f32, CSSPixel>::new(800.0, 600.0),
         Scale::<f32, CSSPixel, DevicePixel>::new(1.0),
         Box::new(provider),
         ComputedValues::initial_values_with_font_override(Font::initial_values()),

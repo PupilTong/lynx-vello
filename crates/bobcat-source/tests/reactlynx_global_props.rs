@@ -24,6 +24,7 @@ use support::{DelayedBackground, PendingSource};
 
 const SCREEN: bobcat_core::ScreenMetrics =
     bobcat_core::ScreenMetrics::for_viewport(120.0, 120.0, 1.0);
+const DEVICE: bobcat_core::DeviceSize = bobcat_core::DeviceSize::new(120.0, 120.0);
 
 #[tokio::test]
 async fn default_global_props_initialize_module_and_state_then_rerender() {
@@ -104,7 +105,7 @@ impl PropsView {
         let resources = Resources::new(ResourcesConfig::default(), || {});
         page.register_with(&resources);
         resources.set_base_url(Some(input));
-        let mut sources = page.view_sources(SCREEN, "en-US");
+        let mut sources = page.view_sources(SCREEN, DEVICE, "en-US");
         sources.global_props =
             Some(json!({"seed":3,"color":"green","keep":"retained"}).to_string());
         let background = sources.background_entry.clone().unwrap();

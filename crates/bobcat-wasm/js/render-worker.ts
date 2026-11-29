@@ -188,6 +188,8 @@ async function initialize(message: InitMessage): Promise<void> {
     message.devicePixelRatio,
     message.screenPixelWidth,
     message.screenPixelHeight,
+    message.deviceWidth,
+    message.deviceHeight,
     message.workerUrl,
     message.hardwareConcurrency,
     message.config.defaultDisplayLinear,
@@ -500,6 +502,10 @@ async function dispatchRequest(message: RequestMessage): Promise<void> {
       break
     case 'registerFallbackFonts':
       renderer.registerFallbackFonts(message.bytes)
+      postResponse(request, true)
+      break
+    case 'setDeviceSize':
+      renderer.setDeviceSize(message.width, message.height)
       postResponse(request, true)
       break
     case 'setLocale':

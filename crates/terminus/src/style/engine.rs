@@ -8,7 +8,6 @@ use cssparser::Parser;
 use rustc_hash::FxHashSet;
 use stylo::author_styles::AuthorStyles;
 use stylo::context::QuirksMode;
-use stylo::custom_properties::AttrTaint;
 use stylo::device::Device;
 use stylo::font_face::{FontFaceRule, Source as StyloFontFaceSource, parse_font_face_block};
 use stylo::invalidation::stylesheets::StylesheetInvalidationSet;
@@ -30,6 +29,7 @@ use stylo::stylesheets::{
     StyleRule, Stylesheet, StylesheetContents, StylesheetInDocument, UrlExtraData,
 };
 use stylo::stylist::Stylist;
+use stylo::substitution::AttrTaint;
 use stylo::values::{KeyframesName, SourceLocation};
 use stylo_atoms::Atom;
 use stylo_traits::ParsingMode;
@@ -256,6 +256,7 @@ fn font_face_request(rule: &FontFaceRule) -> Option<FontFaceRequest> {
 
 pub(crate) struct StyleEngine {
     stylist: Stylist,
+    device_size: euclid::Size2D<f32, stylo_traits::CSSPixel>,
     lock: StdArc<SharedRwLock>,
     url_data: UrlExtraData,
     font_faces_dirty: bool,
@@ -277,9 +278,14 @@ impl std::fmt::Debug for StyleEngine {
 
 impl StyleEngine {
     #[must_use]
-    pub(crate) fn new(device: Device, url_data: UrlExtraData) -> Self {
+    pub(crate) fn new(
+        device: Device,
+        device_size: euclid::Size2D<f32, stylo_traits::CSSPixel>,
+        url_data: UrlExtraData,
+    ) -> Self {
         Self {
             stylist: Stylist::new(device, QuirksMode::NoQuirks),
+            device_size,
             lock: StdArc::new(SharedRwLock::new()),
             url_data,
             font_faces_dirty: false,
@@ -494,22 +500,26 @@ impl StyleEngine {
     }
 
     pub(crate) fn set_viewport(&mut self, width: f32, height: f32) -> StyleInvalidation {
-        self.update_device(|device| {
-            let dpr = device.device_pixel_ratio().get();
-            device.set_viewport_size(euclid::Size2D::new(width, height));
-            device.set_device_size(euclid::Size2D::new(width * dpr, height * dpr));
-        })
+        self.update_device(|device| device.set_viewport_size(euclid::Size2D::new(width, height)))
     }
 
     pub(crate) fn set_device_pixel_ratio(&mut self, device_pixel_ratio: f32) -> StyleInvalidation {
+        let ratio = euclid::Scale::new(device_pixel_ratio);
+        let device_size = self.device_size * ratio;
         self.update_device(|device| {
-            device.set_device_pixel_ratio(euclid::Scale::new(device_pixel_ratio));
-            let viewport = device.viewport_size();
-            device.set_device_size(euclid::Size2D::new(
-                viewport.width * device_pixel_ratio,
-                viewport.height * device_pixel_ratio,
-            ));
+            device.set_device_pixel_ratio(ratio);
+            device.set_device_size(device_size);
         })
+    }
+
+    pub(crate) const fn device_size(&self) -> euclid::Size2D<f32, stylo_traits::CSSPixel> {
+        self.device_size
+    }
+
+    pub(crate) fn set_device_size(&mut self, width: f32, height: f32) -> StyleInvalidation {
+        self.device_size = euclid::Size2D::new(width, height);
+        let device_size = self.device_size * self.stylist.device().device_pixel_ratio();
+        self.update_device(|device| device.set_device_size(device_size))
     }
 
     fn parse_stylesheet(&self, css: &str, origin: Origin) -> Stylesheet {
@@ -812,6 +822,15 @@ impl<T> Document<T> {
 
     pub fn set_device_pixel_ratio(&mut self, device_pixel_ratio: f32) {
         self.change_device(|engine| engine.set_device_pixel_ratio(device_pixel_ratio));
+    }
+
+    #[must_use]
+    pub fn device_size(&self) -> euclid::default::Size2D<f32> {
+        self.style_engine().device_size().to_untyped()
+    }
+
+    pub fn set_device_size(&mut self, width: f32, height: f32) {
+        self.change_device(|engine| engine.set_device_size(width, height));
     }
 
     pub fn add_stylesheet(&mut self, css: &str, origin: Origin) {

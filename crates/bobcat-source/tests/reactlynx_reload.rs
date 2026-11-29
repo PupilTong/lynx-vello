@@ -25,6 +25,7 @@ use support::{DelayedBackground, PendingSource};
 
 const SCREEN: bobcat_core::ScreenMetrics =
     bobcat_core::ScreenMetrics::for_viewport(120.0, 120.0, 1.0);
+const DEVICE: bobcat_core::DeviceSize = bobcat_core::DeviceSize::new(120.0, 120.0);
 
 #[tokio::test]
 async fn native_reload_recreates_state_and_effects_without_reexecuting_the_entry() {
@@ -172,7 +173,7 @@ async fn prepare_view(before_background: bool, development: bool) -> ReloadView 
     let resources = Resources::new(ResourcesConfig::default(), || {});
     page.register_with(&resources);
     resources.set_base_url(Some(input));
-    let mut sources = page.view_sources(SCREEN, "en-US");
+    let mut sources = page.view_sources(SCREEN, DEVICE, "en-US");
     sources.init_data = Some(json!({"seed":0,"keep":"retained"}).to_string());
     let background = sources.background_entry.clone().unwrap();
     let released = Rc::new(Cell::new(!before_background));

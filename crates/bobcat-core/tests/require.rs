@@ -16,6 +16,7 @@ use bobcat_core::{
 
 const SCREEN: bobcat_core::ScreenMetrics =
     bobcat_core::ScreenMetrics::for_viewport(32.0, 24.0, 1.0);
+const DEVICE: bobcat_core::DeviceSize = bobcat_core::DeviceSize::new(32.0, 24.0);
 
 const MAIN_URL: &str = "app:///main.js";
 const BACKGROUND_URL: &str = "app:///background.js";
@@ -173,7 +174,7 @@ async fn logs_of(
     let group = LynxGroup::new(Arc::new(NoWakeup), StyleThreads::Sequential)
         .await
         .expect("the group starts");
-    let mut sources = ViewSources::new("app:///", main, SCREEN, "en-US");
+    let mut sources = ViewSources::new("app:///", main, SCREEN, DEVICE, "en-US");
     sources.background_entry = Some(background.to_owned());
     let mut view = group
         .create_lynx_view(

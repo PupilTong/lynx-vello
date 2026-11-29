@@ -31,7 +31,8 @@ use crate::script::ScriptError;
 use crate::test_support::{IntersectionWatcher, WatcherLog, take_watched};
 use crate::threads::platform_script_error;
 use crate::view::{
-    EventRequester, NoWakeup, ScreenMetrics, StartupSource, StartupSources, resolve_startup_urls,
+    DeviceSize, EventRequester, NoWakeup, ScreenMetrics, StartupSource, StartupSources,
+    resolve_startup_urls,
 };
 
 const TURNS: usize = 512;
@@ -115,6 +116,7 @@ fn metrics_of(viewport: Viewport) -> (u32, u32, u32) {
 
 const SCREEN: ScreenMetrics =
     ScreenMetrics::for_viewport(CREATE_VIEWPORT.width, CREATE_VIEWPORT.height, 1.0);
+const DEVICE: DeviceSize = DeviceSize::new(CREATE_VIEWPORT.width, CREATE_VIEWPORT.height);
 
 fn ingredients() -> DocumentIngredients {
     DocumentIngredients::for_test(CREATE_VIEWPORT, PageConfig::default())
@@ -138,7 +140,7 @@ impl Harness {
         Self::serving(
             context,
             workers,
-            ViewSources::new("app:///", "app:///main.js", SCREEN, "en-US"),
+            ViewSources::new("app:///", "app:///main.js", SCREEN, DEVICE, "en-US"),
         )
     }
 
@@ -146,7 +148,7 @@ impl Harness {
         Self::binding(
             context,
             workers,
-            ViewSources::new("app:///", "app:///main.js", SCREEN, "en-US"),
+            ViewSources::new("app:///", "app:///main.js", SCREEN, DEVICE, "en-US"),
             None,
         )
     }
@@ -1181,6 +1183,50 @@ fn layout_changes_are_delivered_by_an_entry_after_the_commit() {
     });
 }
 
+async fn box_width_under(page: &Rc<Page>, css: Option<&'static str>) -> f32 {
+    let (answer, read) = std::sync::mpsc::channel();
+    page.apply(vec![ToMain::Probe(Box::new(move |document| {
+        if let Some(css) = css {
+            document.add_stylesheet(css, terminus::link::StylesheetOrigin::Author);
+        }
+        document.layout();
+        let width = document
+            .document_element()
+            .first_child()
+            .and_then(|child| document.rounded_layout(child.id()))
+            .map(|layout| layout.size.width);
+        let _ = answer.send(width);
+    }))])
+    .await;
+    read.try_recv()
+        .expect("the probe ran")
+        .expect("the card rendered its box")
+}
+
+#[test]
+fn a_device_size_command_restyles_the_page_against_the_new_device() {
+    on_a_js_thread(|thread| async move {
+        let (context, _workers) = group(&thread);
+        let mut owned = OwnedPage::new(context);
+        owned.boot(ONE_BOX).await;
+        let css = "view { width: 10px; height: 10px }
+                   @media (device-width: 600px) and (device-height: 900px) { view { width: 20px } }";
+        assert_eq!(box_width_under(&owned.page, Some(css)).await, 10.0);
+
+        owned
+            .page
+            .apply(vec![ToMain::DeviceSize(DeviceSize::new(600.0, 900.0))])
+            .await;
+        assert_eq!(box_width_under(&owned.page, None).await, 20.0);
+
+        owned
+            .page
+            .apply(vec![ToMain::DeviceSize(DeviceSize::new(900.0, 600.0))])
+            .await;
+        assert_eq!(box_width_under(&owned.page, None).await, 10.0);
+    });
+}
+
 #[test]
 fn a_resumed_exposure_is_delivered_by_an_entry_of_its_own() {
     on_a_js_thread(|thread| async move {
@@ -1695,7 +1741,7 @@ fn page_data_reaches_the_realm_it_was_given_to() {
             ViewSources {
                 init_data: Some(r#"{"boxes": 2}"#.to_owned()),
                 global_props: Some(r#"{"theme": "dark"}"#.to_owned()),
-                ..ViewSources::new("app:///", "app:///main.js", SCREEN, "en-US")
+                ..ViewSources::new("app:///", "app:///main.js", SCREEN, DEVICE, "en-US")
             },
         );
         harness
@@ -2565,7 +2611,7 @@ fn an_svg_load_settled_before_the_first_commit_waits_for_it() {
             workers,
             ViewSources {
                 style_sheets: vec!["app:///a.css".to_owned()],
-                ..ViewSources::new("app:///", "app:///main.js", SCREEN, "en-US")
+                ..ViewSources::new("app:///", "app:///main.js", SCREEN, DEVICE, "en-US")
             },
         );
         harness
@@ -3600,7 +3646,7 @@ fn a_view_that_already_failed_still_reports_a_task_that_traps() {
 fn script_finished_is_published_once_without_any_bts_acknowledgement() {
     on_a_js_thread(|thread| async move {
         let (context, workers) = group(&thread);
-        let mut sources = ViewSources::new("app:///", "app:///main.js", SCREEN, "en-US");
+        let mut sources = ViewSources::new("app:///", "app:///main.js", SCREEN, DEVICE, "en-US");
         sources.background_entry = Some("app:///background.js".into());
         let mut harness = Harness::serving(context, workers, sources);
         harness
@@ -3765,7 +3811,7 @@ lynx.getJSContext().addEventListener('after', () => {
 fn a_bts_worker_that_fails_reports_worker_ended_and_leaves_boot_alone() {
     on_a_js_thread(|thread| async move {
         let (context, workers) = group(&thread);
-        let mut sources = ViewSources::new("app:///", "app:///main.js", SCREEN, "en-US");
+        let mut sources = ViewSources::new("app:///", "app:///main.js", SCREEN, DEVICE, "en-US");
         sources.background_entry = Some("app:///background.js".into());
         let mut harness = Harness::serving(context, workers, sources);
         harness
@@ -3892,7 +3938,7 @@ fn a_card_url_is_what_the_card_is_named_by() {
             workers,
             ViewSources {
                 card_url: Some("cards/card.bundle".to_owned()),
-                ..ViewSources::new("app:///", "app:///main.js", SCREEN, "en-US")
+                ..ViewSources::new("app:///", "app:///main.js", SCREEN, DEVICE, "en-US")
             },
         );
         harness
@@ -3947,7 +3993,7 @@ fn a_card_url_is_what_the_card_is_named_by() {
 fn a_card_url_that_does_not_resolve_is_an_invalid_url() {
     let mut sources = ViewSources {
         card_url: Some("https://[".to_owned()),
-        ..ViewSources::new("app:///", "app:///main.js", SCREEN, "en-US")
+        ..ViewSources::new("app:///", "app:///main.js", SCREEN, DEVICE, "en-US")
     };
     let error = resolve_startup_urls(&mut sources).expect_err("the card URL does not resolve");
     assert!(
@@ -4142,7 +4188,7 @@ fn author_sheets_cascade_in_listed_order_and_boot_waits_for_all_of_them() {
             workers,
             ViewSources {
                 style_sheets: vec!["app:///a.css".to_owned(), "app:///b.css".to_owned()],
-                ..ViewSources::new("app:///", "app:///main.js", SCREEN, "en-US")
+                ..ViewSources::new("app:///", "app:///main.js", SCREEN, DEVICE, "en-US")
             },
         );
         harness
@@ -4189,7 +4235,7 @@ fn boot_publishes_nothing_until_a_withheld_sheet_arrives() {
             workers,
             ViewSources {
                 style_sheets: vec!["app:///a.css".to_owned()],
-                ..ViewSources::new("app:///", "app:///main.js", SCREEN, "en-US")
+                ..ViewSources::new("app:///", "app:///main.js", SCREEN, DEVICE, "en-US")
             },
         );
         harness
@@ -4252,7 +4298,7 @@ fn a_listed_sheet_that_fails_to_load_fails_the_boot_naming_it() {
             workers,
             ViewSources {
                 style_sheets: vec!["app:///a.css".to_owned()],
-                ..ViewSources::new("app:///", "app:///main.js", SCREEN, "en-US")
+                ..ViewSources::new("app:///", "app:///main.js", SCREEN, DEVICE, "en-US")
             },
         );
         harness
@@ -4304,7 +4350,7 @@ fn a_listed_sheet_that_app_code_settles_first_still_fails_the_boot() {
                 workers,
                 ViewSources {
                     style_sheets: vec!["app:///a.css".to_owned()],
-                    ..ViewSources::new("app:///", "app:///main.js", SCREEN, "en-US")
+                    ..ViewSources::new("app:///", "app:///main.js", SCREEN, DEVICE, "en-US")
                 },
             );
             harness
@@ -4371,7 +4417,7 @@ fn an_entry_a_worker_event_resumes_reports_its_throw_before_boots_failure() {
             workers,
             ViewSources {
                 style_sheets: vec!["app:///a.css".to_owned()],
-                ..ViewSources::new("app:///", "app:///main.js", SCREEN, "en-US")
+                ..ViewSources::new("app:///", "app:///main.js", SCREEN, DEVICE, "en-US")
             },
         );
         harness
@@ -4463,7 +4509,7 @@ fn a_synchronous_adoption_parks_javascript_and_leaves_a_siblings_tasks_running()
             context,
             ViewSources {
                 style_sheets: vec!["app:///b.css".to_owned()],
-                ..ViewSources::new("app:///", "app:///b.js", SCREEN, "en-US")
+                ..ViewSources::new("app:///", "app:///b.js", SCREEN, DEVICE, "en-US")
             },
         );
         loading

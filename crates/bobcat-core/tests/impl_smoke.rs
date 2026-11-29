@@ -12,6 +12,7 @@ use support::{FetcherDouble, solo_view, wait_for_script};
 
 const SCREEN: bobcat_core::ScreenMetrics =
     bobcat_core::ScreenMetrics::for_viewport(32.0, 24.0, 1.0);
+const DEVICE: bobcat_core::DeviceSize = bobcat_core::DeviceSize::new(32.0, 24.0);
 
 const ENTRY: &str = "app:///main.js";
 
@@ -44,7 +45,7 @@ async fn host_capabilities_compose_into_the_opaque_view() {
                     .serving(sink),
             )
         },
-        ViewSources::new("app:///", ENTRY, SCREEN, "en-US"),
+        ViewSources::new("app:///", ENTRY, SCREEN, DEVICE, "en-US"),
     )
     .await
     .expect("opaque view");
@@ -69,7 +70,7 @@ async fn a_default_family_nothing_provides_fails_construction() {
     let unusable = ViewSources {
         fonts: vec![FontBlob::from_static(b"not a font")],
         default_font_family: Some("Ahem".to_owned()),
-        ..ViewSources::new("app:///", ENTRY, SCREEN, "en-US")
+        ..ViewSources::new("app:///", ENTRY, SCREEN, DEVICE, "en-US")
     };
     let host = Rc::new(FetcherDouble::new(Vec::new()));
     let error = view(

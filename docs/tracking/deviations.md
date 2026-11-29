@@ -1639,6 +1639,40 @@ consequential choice about whether to follow the spec or the quirk.
   evaluation now**, ahead of the wire format, with the C++ NG evaluator as
   the behavioral reference; the format extension itself stays future work.
   See [docs/style-assumptions.md](../style-assumptions.md) §C.10.
+- **`device-width`, `device-height` and `device-aspect-ratio` read the
+  viewport natively** — the C++ NG evaluator handles each `device-*` feature
+  in the same `case` as its `width`/`height`/`aspect-ratio` counterpart
+  (`lynx/core/renderer/css/ng/media_query/media_query_evaluator.cc:237-260`,
+  `:272-280`, `:350-365`), and its size inputs are the LynxView's viewport
+  when that is definite and the screen otherwise
+  (`lynx/core/renderer/dom/style_resolver.cc:814-836`). `resolution` and
+  `-webkit-device-pixel-ratio` read the environment's device pixel ratio
+  (`media_query_evaluator.cc:263-271`, `:299-307`). The browsers web-core runs
+  in match `device-*` against the screen (`screen.width`), as Media Queries 4
+  Appendix A defines them, while web-core's `SystemInfo` reports
+  `screen.availWidth`×`devicePixelRatio`
+  (`lynx-stack/packages/web-platform/web-core/ts/client/mainthread/LynxViewInstance.ts:55-57`).
+  A running view's screen is updated natively by `updateScreenMetrics`
+  (Android `LynxView.java:422-444`, iOS `LynxView.h:233-243`, embedder
+  `lynx_view.h:266-275`), which changes the screen size, the `rpx` base and,
+  when the ratio changed, `SystemInfo.pixelRatio` in both realms, never
+  `pixelWidth`/`pixelHeight` (`lynx/core/shell/lynx_shell.cc:980-997`,
+  `lynx/core/renderer/template_assembler.cc:2600-2665`); web-core has no
+  update API and freezes `SystemInfo`.
+  **Decision (user-confirmed, 2026-11-29): the embedder decides the device
+  size.** `ViewSources::device` (`DeviceSize`, CSS pixels) is an input of its
+  own, separate from the `ViewSources::screen` `SystemInfo` reports, and
+  required; the engine never derives it from the viewport. An embedder passes
+  the screen for web-core's answer, its viewport (replaced on each resize) for
+  Lynx native's, or any other size. `LynxView::set_device_size` replaces it on
+  a running view, for a foldable or a move to another screen; it does not touch
+  `SystemInfo`, which stays frozen as web-core's does. The media features'
+  device pixel ratio stays the one the painter renders at, which stylo also
+  snaps borders to. The bundled embedders choose web-core's answer: the macOS
+  window passes its monitor's logical size and follows the monitor it moves
+  to, the wasm facade passes `screen.width`/`screen.height` and leaves later
+  changes to `BobcatCanvas.setDeviceSize`, and the headless CLI and
+  bobcat-server pass their capture size.
 - **`@supports`** — parser and evaluator exist in the C++ engine but have
   **zero production call sites** (confirmed by grep); `selector()`,
   `font-tech()`, `font-format()`, and `at-rule()` all unconditionally return

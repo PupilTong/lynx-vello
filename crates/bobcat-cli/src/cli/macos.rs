@@ -37,7 +37,9 @@ use std::sync::Arc;
 
 use bobcat_core::editing::{Command as EditCommand, TextInputState};
 use bobcat_core::input::{InputEvent, KeyPhase, Modifiers, Point2D, PointerKind, PointerPhase};
-use bobcat_core::{DrawTarget, EngineEvent, EventRequester, LynxView, Painter, ScreenMetrics};
+use bobcat_core::{
+    DeviceSize, DrawTarget, EngineEvent, EventRequester, LynxView, Painter, ScreenMetrics,
+};
 use bobcat_resources::ViewResources;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
@@ -112,6 +114,7 @@ struct MacApplication {
     vsync: Option<DisplayLink>,
     painter: Option<Painter>,
     view: Option<LynxView<ViewResources>>,
+    device: Option<DeviceSize>,
     event_requester: Arc<ProxyWakeup>,
     window: Option<Arc<Window>>,
     console: Console,
@@ -154,6 +157,7 @@ impl MacApplication {
             vsync: None,
             painter: None,
             view: None,
+            device: None,
             event_requester,
             window: None,
             console,
@@ -204,15 +208,12 @@ impl MacApplication {
             &self.preload_scripts,
             &program.input,
         )?;
-        let screen = window
+        let monitor = window
             .current_monitor()
             .or_else(|| event_loop.primary_monitor())
-            .as_ref()
-            .map_or_else(
-                || ScreenMetrics::for_viewport(css_width, css_height, scale_factor),
-                screen_metrics,
-            );
-        let sources = program.sources(screen, &self.locale);
+            .ok_or_else(|| CliError::Window("no monitor reports a screen size".to_owned()))?;
+        let device = device_size(&monitor);
+        let sources = program.sources(screen_metrics(&monitor), device, &self.locale);
         let view = group
             .create_lynx_view(
                 css_width,
@@ -237,6 +238,7 @@ impl MacApplication {
 
         self.painter = Some(painter);
         self.view = Some(view);
+        self.device = Some(device);
         self.vsync = window.current_monitor().and_then(|monitor| {
             let requester = Arc::clone(&self.event_requester);
             DisplayLink::new(monitor.native_id(), move || {
@@ -263,6 +265,22 @@ impl MacApplication {
             .expect("the painter is installed with the window")
             .resize(css_width, css_height, scale_factor)?;
         Ok(())
+    }
+
+    fn follow_monitor(&mut self) -> Result<(), CliError> {
+        let device = self
+            .window()
+            .and_then(|window| window.current_monitor())
+            .as_ref()
+            .map(device_size);
+        let (Some(device), Some(view)) = (device, &self.view) else {
+            return Ok(());
+        };
+        if self.device == Some(device) {
+            return Ok(());
+        }
+        self.device = Some(device);
+        view.set_device_size(device).map_err(CliError::Engine)
     }
 
     fn command(&mut self, event_loop: &ActiveEventLoop, command: Command) {
@@ -555,8 +573,9 @@ impl ApplicationHandler<UserEvent> for MacApplication {
                     .window()
                     .expect("the event belongs to the current window")
                     .inner_size();
-                self.resize(size)
+                self.resize(size).and_then(|()| self.follow_monitor())
             }
+            WindowEvent::Moved(_) => self.follow_monitor(),
             WindowEvent::Occluded(occluded) => {
                 if let Some(painter) = self.painter.as_mut() {
                     painter.set_occluded(occluded);
@@ -656,6 +675,16 @@ fn wheel_delta_css(delta: MouseScrollDelta, scale_factor: f64) -> (f32, f32) {
         ),
         MouseScrollDelta::LineDelta(x, y) => (-x * WHEEL_LINE_CSS_PX, -y * WHEEL_LINE_CSS_PX),
     }
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "stylo and layout use f32 CSS coordinates; winit's finite display scale and the \
+              16384px target cap are far inside f32's useful range"
+)]
+fn device_size(monitor: &MonitorHandle) -> DeviceSize {
+    let size = monitor.size().to_logical::<f64>(monitor.scale_factor());
+    DeviceSize::new(size.width as f32, size.height as f32)
 }
 
 #[allow(

@@ -70,10 +70,17 @@ export interface InitMessage {
    * and `screen.availHeight` multiplied by `devicePixelRatio`, which is
    * web-core's own algorithm. Measured on the page's main thread, the one
    * thread `screen` exists on, and `NaN` where it does not — the engine then
-   * derives each view's numbers from its own metrics instead.
+   * refuses to start.
    */
   screenPixelWidth: number
   screenPixelHeight: number
+  /**
+   * The device size of the `device-*` media features, in CSS pixels:
+   * `screen.width` and `screen.height`, the browser's own. `NaN` where
+   * `screen` does not exist, which the engine refuses.
+   */
+  deviceWidth: number
+  deviceHeight: number
   workerUrl: string
   width: number
 }
@@ -217,6 +224,10 @@ export interface RequestFields {
   }
   setLocale: {
     tag: string
+  }
+  setDeviceSize: {
+    height: number
+    width: number
   }
   resize: {
     devicePixelRatio: number

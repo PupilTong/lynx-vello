@@ -17,8 +17,8 @@ use std::time::Duration;
 
 use bobcat_core::resource::ResourceFetcher;
 use bobcat_core::{
-    DrawTarget, EngineEvent, EventRequester, ImageReports, LynxGroup, LynxView, Painter,
-    ScreenMetrics, Screenshot, StyleThreads, ViewSources,
+    DeviceSize, DrawTarget, EngineEvent, EventRequester, ImageReports, LynxGroup, LynxView,
+    Painter, ScreenMetrics, Screenshot, StyleThreads, ViewSources,
 };
 use bobcat_resources::{Resources, ResourcesConfig};
 use bobcat_source::{DeferredPage, PageSource, ZipSource};
@@ -390,6 +390,7 @@ where
             f32::from(request.height),
             DEVICE_PIXEL_RATIO,
         ),
+        DeviceSize::new(f32::from(request.width), f32::from(request.height)),
         "en-US",
     );
     drop(page);

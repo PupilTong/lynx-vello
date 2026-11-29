@@ -7,7 +7,6 @@ mod common;
 
 use common::{device, device_with, rgb, url_data};
 use stylo::context::QuirksMode;
-use stylo::custom_properties::AttrTaint;
 use stylo::media_queries::{MediaList, MediaType};
 use stylo::parser::ParserContext;
 use stylo::properties::ComputedValues;
@@ -15,6 +14,7 @@ use stylo::properties::style_structs::Font;
 use stylo::queries::values::PrefersColorScheme;
 use stylo::servo::media_features::PointerCapabilities;
 use stylo::stylesheets::{CssRuleType, Origin};
+use stylo::substitution::AttrTaint;
 use stylo::values::computed::{CSSPixelLength, Length};
 use stylo_traits::{CSSPixel, DevicePixel, ParsingMode, ToCss};
 use terminus::link::{Device, Document, StylesheetOrigin, standards_device};
@@ -51,7 +51,7 @@ fn pointer_device(capabilities: PointerCapabilities) -> Device {
     standards_device(
         MediaType::screen(),
         Size2D::<f32, CSSPixel>::new(375.0, 812.0),
-        Size2D::<f32, DevicePixel>::new(375.0, 812.0),
+        Size2D::<f32, CSSPixel>::new(375.0, 812.0),
         Scale::<f32, CSSPixel, DevicePixel>::new(1.0),
         Box::new(common::TestFontMetricsProvider),
         ComputedValues::initial_values_with_font_override(Font::initial_values()),
@@ -216,13 +216,43 @@ fn aspect_ratio_feature() {
 }
 
 #[test]
-fn deprecated_device_aspect_ratio_never_matches() {
-    for query in [
-        "(min-device-aspect-ratio: 1/3)",
-        "(device-aspect-ratio: 16/9)",
-    ] {
-        assert!(!matches(query), "query `{query}`");
-    }
+fn deprecated_device_aspect_ratio_reads_the_device_size() {
+    assert!(matches("(min-device-aspect-ratio: 1/3)"));
+    assert!(matches("(max-device-aspect-ratio: 1/2)"));
+    assert!(!matches("(device-aspect-ratio: 16/9)"));
+    assert!(matches_dev(
+        device(1024.0, 768.0),
+        "(device-aspect-ratio: 4/3)"
+    ));
+}
+
+#[test]
+fn the_device_size_changes_only_when_set() {
+    let device = terminus::link::Size2D::new(390.0, 844.0);
+    let mut doc: Document<()> = Document::new(Device::new(390.0, 600.0, 3.0, device), "page", ());
+    doc.add_stylesheet(
+        "@media (device-width: 390px) and (device-height: 844px) { .probe { color: rgb(1, 2, 3) } }
+         @media (device-width: 844px) and (device-height: 390px) { .probe { color: rgb(4, 5, 6) } }",
+        StylesheetOrigin::Author,
+    );
+    let root = doc.document_element().id();
+    let probe = doc.create_element("view", ());
+    doc.add_class(probe, "probe");
+    doc.append_child(root, probe);
+    let color = |doc: &mut Document<()>| {
+        doc.layout();
+        doc.get(probe)
+            .and_then(terminus::link::Node::computed_style)
+            .map(|style| style.get_color().solid_color())
+    };
+    assert_eq!(color(&mut doc), Some(rgb(1, 2, 3)));
+    doc.set_viewport(800.0, 300.0);
+    assert_eq!(color(&mut doc), Some(rgb(1, 2, 3)));
+    doc.set_device_pixel_ratio(2.0);
+    assert_eq!(color(&mut doc), Some(rgb(1, 2, 3)));
+    doc.set_device_size(844.0, 390.0);
+    assert_eq!(doc.device_size(), terminus::link::Size2D::new(844.0, 390.0));
+    assert_eq!(color(&mut doc), Some(rgb(4, 5, 6)));
 }
 
 #[test]

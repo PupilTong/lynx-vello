@@ -123,6 +123,20 @@ number in both realms. A worker at any URL other than `bobcat:bts` that
 imports `bobcat:bts-runtime` is posted no `initialize`, and its `SystemInfo`
 is the runtime constants alone.
 
+`ViewSources::device` is a separate input: the `DeviceSize`, in CSS pixels,
+the document's `device-width`, `device-height` and `device-aspect-ratio` media
+features read. The embedder decides it. The browser and macOS embedders pass
+the screen in CSS pixels (`screen.width`/`screen.height`, the monitor's
+logical size), which is what the browsers web-core runs in match against; an
+embedder that wants Lynx native's answer passes its viewport and replaces it
+on each resize; a headless or offscreen capture passes its capture size. The
+media features' resolution and `-webkit-device-pixel-ratio` stay the
+document's device pixel ratio, the one the painter renders at, so a ratio
+change keeps the device size in CSS pixels and a viewport change does not
+touch it. `LynxView::set_device_size` sends `ToMain::DeviceSize`; the job that
+applies it stores the size for a document not yet built and restyles the one
+that exists, and its epilogue commits. It does not touch `SystemInfo`.
+
 `ViewSources::init_data` and `global_props` are optional JSON text, and Rust
 never reads it. `MainThreadRuntime::new` puts each behind a
 `bobcat-internal:host` member of its own, `initData` and `globalProps`, which

@@ -1173,11 +1173,12 @@ fn without_animations<T: Sync>(
     let Some(rules) = style.rules.as_ref() else {
         return style.clone();
     };
-    if !rules.has_animation_or_transition_rules() {
+    let without = stylist.rule_tree().remove_animation_rules(rules);
+    if without == *rules {
         return style.clone();
     }
     let mut inputs = stylo::context::CascadeInputs::new_from_style(style);
-    inputs.rules = Some(stylist.rule_tree().remove_animation_rules(rules));
+    inputs.rules = Some(without);
     inputs.visited_rules = None;
     let parent = node.flat_parent().filter(|parent| parent.is_element());
     let parent_style = parent.and_then(Node::computed_style);

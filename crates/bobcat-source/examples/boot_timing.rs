@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bobcat_core::{
-    DrawTarget, EngineEvent, LynxGroup, NoWakeup, Painter, ScreenMetrics, StyleThreads,
+    DeviceSize, DrawTarget, EngineEvent, LynxGroup, NoWakeup, Painter, ScreenMetrics, StyleThreads,
 };
 use bobcat_resources::{Resources, ResourcesConfig};
 use bobcat_source::{BundleInstaller, ContainerSources, PageSource};
@@ -40,12 +40,13 @@ struct Boot {
 
 async fn boot(input: &Url, bytes: &[u8], deferred: bool) -> Boot {
     let screen = ScreenMetrics::for_viewport(393.0, 727.0, 1.0);
+    let device = DeviceSize::new(393.0, 727.0);
     let start = Instant::now();
     let resources = resources(input);
     let registered = Arc::new(Mutex::new(None));
     let sources = if deferred {
         let page = PageSource::defer(input, bytes.to_vec()).expect("the card defers");
-        let sources = page.view_sources(screen, "en-US");
+        let sources = page.view_sources(screen, device, "en-US");
         let (url, bytes, done) = (input.clone(), bytes.to_vec(), Arc::clone(&registered));
         resources.register_in_background(input, move |registrar| {
             let result = ContainerSources::from_bytes(&url, &bytes)
@@ -60,7 +61,7 @@ async fn boot(input: &Url, bytes: &[u8], deferred: bool) -> Boot {
         let page = PageSource::from_bytes(input, bytes).expect("the card decodes");
         page.register_with(&resources);
         *registered.lock().unwrap() = Some(start.elapsed());
-        page.view_sources(screen, "en-US")
+        page.view_sources(screen, device, "en-US")
     };
     let group = LynxGroup::new(Arc::new(NoWakeup), StyleThreads::Auto)
         .await

@@ -10,6 +10,7 @@ use support::{FetcherDouble, solo_view};
 
 const SCREEN: bobcat_core::ScreenMetrics =
     bobcat_core::ScreenMetrics::for_viewport(32.0, 24.0, 1.0);
+const DEVICE: bobcat_core::DeviceSize = bobcat_core::DeviceSize::new(32.0, 24.0);
 
 fn fixtures() -> [(&'static str, &'static [u8]); 2] {
     [
@@ -42,7 +43,7 @@ async fn run(config: PageConfig, source: &str, resolved_url: &str) -> Result<(),
         |_reports| fetcher,
         ViewSources {
             config,
-            ..ViewSources::new("app:///", "app:///main.js", SCREEN, "en-US")
+            ..ViewSources::new("app:///", "app:///main.js", SCREEN, DEVICE, "en-US")
         },
     )
     .await

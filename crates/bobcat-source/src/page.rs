@@ -59,7 +59,7 @@
 
 use std::sync::Arc;
 
-use bobcat_core::{PageConfig, PreparsedStyleSheet, ScreenMetrics, ViewSources};
+use bobcat_core::{DeviceSize, PageConfig, PreparsedStyleSheet, ScreenMetrics, ViewSources};
 use bytes::Bytes;
 use thiserror::Error;
 use url::Url;
@@ -304,7 +304,12 @@ impl PageSource {
     }
 
     #[must_use]
-    pub fn view_sources(&self, screen: ScreenMetrics, locale: &str) -> ViewSources {
+    pub fn view_sources(
+        &self,
+        screen: ScreenMetrics,
+        device: DeviceSize,
+        locale: &str,
+    ) -> ViewSources {
         let input = self.input_url.to_string();
         match &self.page {
             Page::Container(container) => {
@@ -320,7 +325,7 @@ impl PageSource {
                         .into_iter()
                         .collect(),
                     card_url: Some(container.url().to_string()),
-                    ..ViewSources::new(input, entry.to_string(), screen, locale)
+                    ..ViewSources::new(input, entry.to_string(), screen, device, locale)
                 }
             }
             Page::Xml(xml) => ViewSources {
@@ -332,7 +337,7 @@ impl PageSource {
                     .map(|(url, _)| url.to_string())
                     .into_iter()
                     .collect(),
-                ..ViewSources::new(input, xml.entry.0.to_string(), screen, locale)
+                ..ViewSources::new(input, xml.entry.0.to_string(), screen, device, locale)
             },
         }
     }
@@ -407,9 +412,14 @@ impl DeferredPage {
     }
 
     #[must_use]
-    pub fn view_sources(&self, screen: ScreenMetrics, locale: &str) -> ViewSources {
+    pub fn view_sources(
+        &self,
+        screen: ScreenMetrics,
+        device: DeviceSize,
+        locale: &str,
+    ) -> ViewSources {
         match &self.page {
-            Deferred::Decoded(page) => page.view_sources(screen, locale),
+            Deferred::Decoded(page) => page.view_sources(screen, device, locale),
             Deferred::Web {
                 config,
                 has_style_info,
@@ -431,6 +441,7 @@ impl DeferredPage {
                         crate::container::named_chunk_url(input, crate::container::ROOT)
                             .to_string(),
                         screen,
+                        device,
                         locale,
                     )
                 }
@@ -729,11 +740,11 @@ mod tests {
     }
 
     fn entry_script(page: &PageSource) -> &str {
-        script_at(page, &page.view_sources(SCREEN, "en-US").entry)
+        script_at(page, &page.view_sources(SCREEN, DEVICE, "en-US").entry)
     }
 
     fn background_script(page: &PageSource) -> Option<&str> {
-        page.view_sources(SCREEN, "en-US")
+        page.view_sources(SCREEN, DEVICE, "en-US")
             .background_entry
             .map(|url| script_at(page, &url))
     }
@@ -746,6 +757,7 @@ mod tests {
     }
 
     const SCREEN: ScreenMetrics = ScreenMetrics::for_viewport(32.0, 24.0, 1.0);
+    const DEVICE: DeviceSize = DeviceSize::new(32.0, 24.0);
 
     fn resources() -> Resources {
         Resources::new(
@@ -840,7 +852,7 @@ mod tests {
                 enable_css_inheritance: false,
             }
         );
-        let sources = page.view_sources(SCREEN, "en-US");
+        let sources = page.view_sources(SCREEN, DEVICE, "en-US");
         assert_eq!(sources.base_url, page.input_url().as_str());
         assert_eq!(sources.config, page.config());
         assert_eq!(
@@ -875,7 +887,7 @@ mod tests {
         let page = PageSource::from_template_with_background(&input, template, BundleTarget::Web)
             .expect("a manifest page");
 
-        let sources = page.view_sources(SCREEN, "en-US");
+        let sources = page.view_sources(SCREEN, DEVICE, "en-US");
         assert_eq!(
             sources.background_entry.as_deref(),
             Some("https://cdn.example/app/card.web.bundle#background-thread")
@@ -1219,7 +1231,7 @@ mod tests {
                     1.0,
                     resources.builder(),
                     Vec::new(),
-                    page.view_sources(SCREEN, "en-US"),
+                    page.view_sources(SCREEN, DEVICE, "en-US"),
                 )
                 .unwrap();
             let mut painter = binding_painter().await;
@@ -1333,7 +1345,7 @@ mod tests {
         }));
         let page =
             PageSource::from_template_with_background(&input, template, BundleTarget::Web).unwrap();
-        let sources = page.view_sources(SCREEN, "en-US");
+        let sources = page.view_sources(SCREEN, DEVICE, "en-US");
         assert_eq!(
             sources.entry,
             "https://cdn.test/app/card.web.bundle/root.js?rev=1"
@@ -1387,7 +1399,7 @@ mod tests {
 
             assert_eq!(page.config().enable_css_inheritance, expected, "{config}");
             assert_eq!(
-                page.view_sources(SCREEN, "en-US")
+                page.view_sources(SCREEN, DEVICE, "en-US")
                     .config
                     .enable_css_inheritance,
                 expected,
@@ -1429,8 +1441,12 @@ mod tests {
             background_script(&page),
             Some(bts_module_source(BundleTarget::Web, "").as_str())
         );
-        assert!(page.view_sources(SCREEN, "en-US").card_url.is_none());
-        let sources = page.view_sources(SCREEN, "en-US");
+        assert!(
+            page.view_sources(SCREEN, DEVICE, "en-US")
+                .card_url
+                .is_none()
+        );
+        let sources = page.view_sources(SCREEN, DEVICE, "en-US");
         assert_eq!(sources.base_url, page.input_url().as_str());
         assert_eq!(sources.config, page.config());
         assert_eq!(sources.entry, "bobcat-memory://lynx-xml/main-thread.js");
@@ -1505,12 +1521,12 @@ mod tests {
         assert!(xml(&page).style.is_none());
         assert!(xml(&page).background.is_none());
         assert!(
-            page.view_sources(SCREEN, "en-US")
+            page.view_sources(SCREEN, DEVICE, "en-US")
                 .background_entry
                 .is_none()
         );
         assert_eq!(
-            page.view_sources(SCREEN, "en-US").entry,
+            page.view_sources(SCREEN, DEVICE, "en-US").entry,
             "bobcat-memory://lynx-xml/main-thread.js"
         );
     }
@@ -1631,11 +1647,11 @@ mod tests {
                 continue;
             };
             let deferred = PageSource::defer(&input, bytes).expect("a page defers");
-            let mut expected = page.view_sources(screen, "en-US");
+            let mut expected = page.view_sources(screen, DEVICE, "en-US");
             let empty_style_info = page.container().unwrap().style_info().is_none();
             if empty_style_info
                 && !deferred
-                    .view_sources(screen, "en-US")
+                    .view_sources(screen, DEVICE, "en-US")
                     .style_sheets
                     .is_empty()
             {
@@ -1643,7 +1659,7 @@ mod tests {
                     vec!["https://cdn.test/app/card.web.bundle/style-info.css?rev=1".to_string()];
             }
             assert_eq!(
-                format!("{:?}", deferred.view_sources(screen, "en-US")),
+                format!("{:?}", deferred.view_sources(screen, DEVICE, "en-US")),
                 format!("{expected:?}"),
                 "{path}"
             );
@@ -1717,7 +1733,10 @@ mod tests {
         let deferred = PageSource::defer(&input, bytes.to_vec()).unwrap();
         let screen = ScreenMetrics::for_viewport(32.0, 24.0, 1.0);
         let sheet = "https://cdn.test/app/basic-bindtap.web.bundle/style-info.css";
-        assert_eq!(deferred.view_sources(screen, "en-US").style_sheets, [sheet]);
+        assert_eq!(
+            deferred.view_sources(screen, DEVICE, "en-US").style_sheets,
+            [sheet]
+        );
 
         let resources = quiet_resources();
         deferred.register_in_background(&resources);
@@ -1747,7 +1766,11 @@ mod tests {
         });
         assert!(notes[0].contains("invalid StyleInfo section"), "{notes:?}");
         let entry = deferred
-            .view_sources(ScreenMetrics::for_viewport(1.0, 1.0, 1.0), "en-US")
+            .view_sources(
+                ScreenMetrics::for_viewport(1.0, 1.0, 1.0),
+                DeviceSize::new(1.0, 1.0),
+                "en-US",
+            )
             .entry;
         assert!(!resources.unregister(&entry));
     }

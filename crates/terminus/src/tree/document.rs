@@ -92,7 +92,8 @@ impl<T: fmt::Debug> fmt::Debug for Document<T> {
 impl<T> Document<T> {
     #[must_use]
     pub fn new(device: crate::style::device::Device, root_tag: &str, root_payload: T) -> Self {
-        let style_engine = StyleEngine::new(device.into_stylo(), about_blank_url_data());
+        let (device, device_size) = device.into_parts();
+        let style_engine = StyleEngine::new(device, device_size, about_blank_url_data());
         let lock = style_engine.lock();
         let url_data = style_engine.url_data();
         let mut tree = ArenaBox::new();
