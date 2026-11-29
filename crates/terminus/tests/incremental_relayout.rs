@@ -92,12 +92,7 @@ impl terminus::link::CustomElement<()> for TextKind {
 
 fn doc() -> Document<()> {
     let mut doc = Document::new(
-        Device::new(
-            390.0,
-            844.0,
-            2.0,
-            terminus::link::Size2D::new(780.0, 1688.0),
-        ),
+        Device::new(390.0, 844.0, 2.0, terminus::link::Size2D::new(390.0, 844.0)),
         "page",
         (),
     );

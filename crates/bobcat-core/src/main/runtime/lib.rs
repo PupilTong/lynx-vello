@@ -67,7 +67,9 @@ use crate::realm::policy::context_of;
 use crate::realm::{RealmCore, RealmId, RealmNames, open_realm, string_argument};
 use crate::script::ScriptError;
 use crate::timers::run_due_timers;
-use crate::view::{LynxViewError, ScreenMetrics, ScriptSource, StartupSource, Viewport};
+use crate::view::{
+    DeviceSize, LynxViewError, ScreenMetrics, ScriptSource, StartupSource, Viewport,
+};
 
 const BOOT_MODULE_SPECIFIER: &str = "bobcat:boot";
 
@@ -653,6 +655,7 @@ impl DocumentIngredients {
 pub(crate) struct RealmStartup {
     pub(crate) sheets: Vec<StartupSource>,
     pub(crate) screen: ScreenMetrics,
+    pub(crate) device: DeviceSize,
     pub(crate) entry: String,
     pub(crate) card: Option<String>,
     pub(crate) background_entry: Option<String>,
@@ -671,6 +674,7 @@ impl Default for RealmStartup {
                 pixel_width: 0.0,
                 pixel_height: 0.0,
             },
+            device: DeviceSize::new(0.0, 0.0),
             entry: String::new(),
             card: None,
             background_entry: None,
@@ -703,7 +707,7 @@ impl Deliveries {
 
 struct DocumentSlot {
     ingredients: Option<DocumentIngredients>,
-    screen: ScreenMetrics,
+    device: DeviceSize,
     sheets: Vec<StartupSource>,
     failed_sheet: Option<String>,
     document: Option<LynxDocument>,
@@ -764,14 +768,14 @@ const DOCUMENT_EXISTS: &str = "the boot module creates the document before any c
 impl DocumentSlot {
     fn new(
         ingredients: DocumentIngredients,
-        screen: ScreenMetrics,
+        device: DeviceSize,
         sheets: Vec<StartupSource>,
         metrics: watch::Receiver<Option<Viewport>>,
         outbox: ViewOutbox,
     ) -> Rc<RefCell<Self>> {
         Rc::new(RefCell::new(Self {
             ingredients: Some(ingredients),
-            screen,
+            device,
             sheets,
             failed_sheet: None,
             document: None,
@@ -843,10 +847,10 @@ impl DocumentSlot {
         let autoplays = self.autoplays.clone();
         let images = self.image_sources.clone();
         let videos = self.videos.clone();
-        let screen = self.screen;
+        let device = self.device;
         let document = construction_phase("building the page", || {
             let mut document =
-                new_document(viewport, screen, config, events, autoplays, images, videos);
+                new_document(viewport, device, config, events, autoplays, images, videos);
             if let Some(pool) = style_pool {
                 document.set_style_pool(pool);
             }
@@ -1446,7 +1450,7 @@ impl MainThreadRuntime {
     > {
         let config = ingredients.config;
         let sheets = std::mem::take(&mut startup.sheets);
-        let slot = DocumentSlot::new(ingredients, startup.screen, sheets, metrics, outbox.clone());
+        let slot = DocumentSlot::new(ingredients, startup.device, sheets, metrics, outbox.clone());
         let host = outbox.host_outbox(outbox.token().clone());
         let (view_workers, incoming) = workers.view(outbox.clone());
         let workers = view_workers.owner(None);
@@ -2016,6 +2020,20 @@ impl MainThreadRuntime {
         message: crate::background::WorkerMessage,
     ) {
         self.workers.post(key, message);
+    }
+
+    pub(crate) fn set_device_size(&mut self, device: DeviceSize) {
+        let mut slot = self.slot.borrow_mut();
+        slot.device = device;
+        let Some(document) = slot.document.as_mut() else {
+            return;
+        };
+        let current = document.device_size();
+        if current.width.to_bits() != device.width.to_bits()
+            || current.height.to_bits() != device.height.to_bits()
+        {
+            document.set_device_size(device.width, device.height);
+        }
     }
 
     pub(crate) fn with_document<T>(&mut self, probe: impl FnOnce(&mut LynxDocument) -> T) -> T {

@@ -390,6 +390,7 @@ impl Page {
                 }
             }
             ToMain::TextInputSource(source) => runtime.set_text_input_source(source),
+            ToMain::DeviceSize(device) => runtime.set_device_size(device),
             ToMain::Vsync(milliseconds) => {
                 if let Err(error) = runtime.vsync(js, milliseconds) {
                     policy::report(self, Scene::Frame, error.into_script_error());
@@ -752,6 +753,7 @@ pub(super) async fn serve_view(context: Rc<GroupContext>, view: AttachedView, ou
         initial_processor,
         global_props,
         screen,
+        device,
         #[cfg(feature = "devtools")]
             devtools: _,
     } = sources;
@@ -770,6 +772,7 @@ pub(super) async fn serve_view(context: Rc<GroupContext>, view: AttachedView, ou
             RealmStartup {
                 sheets,
                 screen,
+                device,
                 entry: entry_url,
                 card: card_url,
                 background_entry,

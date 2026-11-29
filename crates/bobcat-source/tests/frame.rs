@@ -34,6 +34,7 @@ const HEIGHT: u16 = 852;
 
 const SCREEN: bobcat_core::ScreenMetrics =
     bobcat_core::ScreenMetrics::for_viewport(393.0, 852.0, 1.0);
+const DEVICE: bobcat_core::DeviceSize = bobcat_core::DeviceSize::new(393.0, 852.0);
 
 const INNER_CARD: &str = "react-frame-inner";
 
@@ -76,7 +77,7 @@ fn registered(host: &str, inner: Option<&str>) -> (bobcat_core::ViewSources, Res
             )
             .expect("the inner card's URL is a URL");
     }
-    (page.view_sources(SCREEN, "en-US"), resources)
+    (page.view_sources(SCREEN, DEVICE, "en-US"), resources)
 }
 
 fn pixel(pixels: &[u8], x: u16, y: u16) -> [u8; 4] {

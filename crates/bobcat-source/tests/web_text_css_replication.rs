@@ -128,6 +128,7 @@ use url::Url;
 
 const SCREEN: bobcat_core::ScreenMetrics =
     bobcat_core::ScreenMetrics::for_viewport(32.0, 24.0, 1.0);
+const DEVICE: bobcat_core::DeviceSize = bobcat_core::DeviceSize::new(32.0, 24.0);
 
 fn one_token(property: &str, token_type: u8, value: &str) -> ParsedDeclaration {
     tokenized(property, &[(token_type, value)])
@@ -428,7 +429,7 @@ fn registered_style_sheet(style_info: &StyleInfo) -> Option<String> {
     card.register_with(&resources);
 
     let url = card
-        .view_sources(SCREEN, "en-US")
+        .view_sources(SCREEN, DEVICE, "en-US")
         .style_sheets
         .first()
         .cloned();
@@ -856,7 +857,9 @@ fn a_lynx_xml_envelope_carries_its_style_section_verbatim() {
     let url = Url::parse("bobcat-test://card/app.lynx.xml").expect("a valid URL");
     let card = PageSource::from_bytes(&url, source.as_bytes()).expect("the card decodes");
     assert_eq!(
-        card.view_sources(SCREEN, "en-US").style_sheets.len(),
+        card.view_sources(SCREEN, DEVICE, "en-US")
+            .style_sheets
+            .len(),
         1,
         "the card registers its author stylesheet"
     );

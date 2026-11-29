@@ -18,6 +18,7 @@ use url::Url;
 
 const SCREEN: bobcat_core::ScreenMetrics =
     bobcat_core::ScreenMetrics::for_viewport(393.0, 727.0, 1.0);
+const DEVICE: bobcat_core::DeviceSize = bobcat_core::DeviceSize::new(393.0, 727.0);
 
 const ORIGIN: &str = "https://cdn.test";
 
@@ -41,7 +42,7 @@ fn registered(name: &str) -> (bobcat_core::ViewSources, Resources) {
             .register(&format!("{ORIGIN}/{chunk}"), *bytes, None)
             .expect("a chunk URL is a URL");
     }
-    (page.view_sources(SCREEN, "en-US"), resources)
+    (page.view_sources(SCREEN, DEVICE, "en-US"), resources)
 }
 
 const LAZY_BOX: &[((usize, usize), [u8; 4])] = &[((40, 40), [0, 0, 255, 255])];

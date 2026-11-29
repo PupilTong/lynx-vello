@@ -20,6 +20,7 @@ use support::{FetcherDouble, solo_view, wait_for_script};
 
 const SCREEN: bobcat_core::ScreenMetrics =
     bobcat_core::ScreenMetrics::for_viewport(32.0, 24.0, 1.0);
+const DEVICE: bobcat_core::DeviceSize = bobcat_core::DeviceSize::new(32.0, 24.0);
 
 const SCRIPT_URL: &str = "app:///main-thread.js";
 const SHEET_URL: &str = "app:///author.css";
@@ -68,7 +69,7 @@ fn basic_sheet() -> PreparsedStyleSheet {
 fn sources(style_sheets: &[&str]) -> ViewSources {
     ViewSources {
         style_sheets: style_sheets.iter().map(|url| (*url).to_owned()).collect(),
-        ..ViewSources::new("app:///", SCRIPT_URL, SCREEN, "en-US")
+        ..ViewSources::new("app:///", SCRIPT_URL, SCREEN, DEVICE, "en-US")
     }
 }
 

@@ -61,12 +61,7 @@ fn commit(doc: &mut Document<()>) {
 }
 
 fn device() -> Device {
-    Device::new(
-        390.0,
-        844.0,
-        3.0,
-        terminus::link::Size2D::new(1170.0, 2532.0),
-    )
+    Device::new(390.0, 844.0, 3.0, terminus::link::Size2D::new(390.0, 844.0))
 }
 
 fn main() {

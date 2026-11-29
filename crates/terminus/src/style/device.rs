@@ -20,6 +20,7 @@ use stylo_traits::{CSSPixel, DevicePixel};
 #[derive(Debug)]
 pub struct Device {
     stylo: stylo::device::Device,
+    device_size: Size2D<f32, CSSPixel>,
 }
 
 impl Device {
@@ -28,12 +29,12 @@ impl Device {
         width: f32,
         height: f32,
         device_pixel_ratio: f32,
-        screen_pixels: euclid::default::Size2D<f32>,
+        device_size: euclid::default::Size2D<f32>,
     ) -> Self {
         standards_device(
             MediaType::screen(),
             Size2D::<f32, CSSPixel>::new(width, height),
-            screen_pixels.cast_unit::<DevicePixel>(),
+            device_size.cast_unit::<CSSPixel>(),
             Scale::<f32, CSSPixel, DevicePixel>::new(device_pixel_ratio),
             Box::new(FallbackFontMetrics),
             ComputedValues::initial_values_with_font_override(Font::initial_values()),
@@ -43,8 +44,8 @@ impl Device {
         )
     }
 
-    pub(crate) fn into_stylo(self) -> stylo::device::Device {
-        self.stylo
+    pub(crate) fn into_parts(self) -> (stylo::device::Device, Size2D<f32, CSSPixel>) {
+        (self.stylo, self.device_size)
     }
 }
 
@@ -57,7 +58,7 @@ impl Device {
 pub fn standards_device(
     media_type: MediaType,
     viewport_size: Size2D<f32, CSSPixel>,
-    device_size: Size2D<f32, DevicePixel>,
+    device_size: Size2D<f32, CSSPixel>,
     device_pixel_ratio: Scale<f32, CSSPixel, DevicePixel>,
     font_metrics_provider: Box<dyn FontMetricsProvider>,
     default_values: stylo::servo_arc::Arc<ComputedValues>,
@@ -74,7 +75,7 @@ pub fn standards_device(
             MediaData {
                 media_type,
                 viewport_size,
-                device_size,
+                device_size: device_size * device_pixel_ratio,
                 device_pixel_ratio,
                 quirks_mode: QuirksMode::NoQuirks,
                 prefers_color_scheme,
@@ -85,6 +86,7 @@ pub fn standards_device(
                 all_pointer_capabilities,
             },
         ),
+        device_size,
     }
 }
 

@@ -83,12 +83,7 @@ fn report(label: &str, base: usize) {
 
 fn main() {
     let start = LIVE.load(Ordering::Relaxed);
-    let device = Device::new(
-        390.0,
-        844.0,
-        3.0,
-        terminus::link::Size2D::new(1170.0, 2532.0),
-    );
+    let device = Device::new(390.0, 844.0, 3.0, terminus::link::Size2D::new(390.0, 844.0));
     let mut doc = Document::new(device, "page", ());
     doc.define("text", Box::new(TextKind));
     doc.add_stylesheet(CSS, StylesheetOrigin::Author);

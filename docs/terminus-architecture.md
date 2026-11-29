@@ -105,11 +105,14 @@ Mutation APIs follow a let-it-crash contract (`debug_assert` + panic on stale
 handles rather than silent no-ops).
 
 The embedder-facing `terminus::link::Device` profile exposes exactly the inputs that vary
-between views — `Device::new(width, height, device_pixel_ratio, screen_pixels)`:
-the viewport in CSS pixels, its device pixel ratio, and the screen in device
+between views — `Device::new(width, height, device_pixel_ratio, device_size)`:
+the viewport in CSS pixels, its device pixel ratio, and the device size in CSS
 pixels, which the `device-width`, `device-height` and `device-aspect-ratio`
-media features read and which `set_viewport` and `set_device_pixel_ratio`
-leave as they are — and locks the rest: screen media type, standards (no-quirks) mode, light color scheme,
+media features read. The embedder chooses the device size; terminus never
+derives it from the viewport. The style engine keeps it in CSS pixels and
+gives stylo that size multiplied by the current ratio, so `set_viewport` and
+`set_device_pixel_ratio` leave the three features' answers as they are, and
+only `Document::set_device_size` changes them — and locks the rest: screen media type, standards (no-quirks) mode, light color scheme,
 coarse touch pointers, CSS-values-4 fallback font metrics. Quirks stays
 hard-wired in matching, the `Stylist` and the doc-hidden `standards_device`
 test seam, so neither the quirks knob nor any stylo device vocabulary exists

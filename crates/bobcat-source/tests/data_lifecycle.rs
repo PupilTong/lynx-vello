@@ -21,6 +21,7 @@ use support::DelayedBackground;
 
 const SCREEN: bobcat_core::ScreenMetrics =
     bobcat_core::ScreenMetrics::for_viewport(100.0, 100.0, 1.0);
+const DEVICE: bobcat_core::DeviceSize = bobcat_core::DeviceSize::new(100.0, 100.0);
 
 #[derive(Default)]
 struct Observed {
@@ -120,7 +121,7 @@ async fn public_updates_require_mts_boot_then_preserve_order() {
     page.register_with(&resources);
     let released = Rc::new(Cell::new(false));
     let pending = Rc::default();
-    let mut sources = page.view_sources(SCREEN, "en-US");
+    let mut sources = page.view_sources(SCREEN, DEVICE, "en-US");
     sources.init_data = Some(json!({"raw":1}).to_string());
     sources.global_props = Some(json!({"theme":"light","keep":1}).to_string());
     let background = sources.background_entry.clone().unwrap();

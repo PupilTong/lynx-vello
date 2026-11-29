@@ -31,6 +31,7 @@ use url::Url;
 
 const SCREEN: bobcat_core::ScreenMetrics =
     bobcat_core::ScreenMetrics::for_viewport(100.0, 100.0, 1.0);
+const DEVICE: bobcat_core::DeviceSize = bobcat_core::DeviceSize::new(100.0, 100.0);
 
 fn rgb(property: &str, arguments: &str) -> ParsedDeclaration {
     let token = |token_type, value: &str| ValueToken {
@@ -213,7 +214,7 @@ async fn css_id_selects_the_fragment_an_element_matches() {
             1.0,
             resources.builder(),
             Vec::new(),
-            page.view_sources(SCREEN, "en-US"),
+            page.view_sources(SCREEN, DEVICE, "en-US"),
         )
         .expect("a view");
     let mut painter = Painter::new(DrawTarget::Offscreen, 100.0, 100.0, 1.0)

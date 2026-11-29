@@ -480,6 +480,7 @@ impl TestViewSpec {
                 BASE,
                 ENTRY,
                 crate::ScreenMetrics::for_viewport(width, height, 1.0),
+                crate::DeviceSize::new(width, height),
                 "en-US",
             )
         };

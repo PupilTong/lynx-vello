@@ -26,7 +26,7 @@ use bobcat_core::editing::{Rect, TextInputSource, TextInputState};
 use bobcat_core::input::{InputEvent, KeyPhase, Modifiers, Point2D, PointerKind, PointerPhase};
 use bobcat_core::performance::{EntryTypes, ExtraTiming, PerformanceEntry, TimeOrigin};
 use bobcat_core::{
-    DrawTarget, EngineEvent, EventRequester, FontBlob, FrameSize, LynxGroup, LynxView,
+    DeviceSize, DrawTarget, EngineEvent, EventRequester, FontBlob, FrameSize, LynxGroup, LynxView,
     NativeModule, PageConfig, Painter, ScreenMetrics, StyleThreads, ViewSources, WindowTarget,
     configure_wasm_workers,
 };
@@ -145,6 +145,7 @@ pub struct BobcatRenderer {
     height: f32,
     device_pixel_ratio: f32,
     screen: ScreenMetrics,
+    device: DeviceSize,
     fonts: Vec<FontBlob>,
     default_font_family: Option<String>,
     fallback_fonts: Vec<FontBlob>,
@@ -186,6 +187,8 @@ impl BobcatRenderer {
         device_pixel_ratio: f32,
         screen_pixel_width: f32,
         screen_pixel_height: f32,
+        device_width: f32,
+        device_height: f32,
         worker_url: String,
         hardware_concurrency: u32,
         default_display_linear: bool,
@@ -206,6 +209,7 @@ impl BobcatRenderer {
             .ok_or_else(|| {
             js_error("the screen size must be a positive, finite pixel count")
         })?;
+        let device = measured_device(device_width, device_height)?;
         if RENDERER_CREATED.swap(true, Ordering::AcqRel) {
             return Err(js_error(
                 "one Bobcat Wasm instance supports exactly one renderer; load another page into the existing renderer to replace its native view",
@@ -269,6 +273,7 @@ impl BobcatRenderer {
                 height,
                 device_pixel_ratio,
                 screen,
+                device,
                 fonts: Vec::new(),
                 default_font_family: None,
                 fallback_fonts: Vec::new(),
@@ -305,7 +310,13 @@ impl BobcatRenderer {
             config: self.config,
             style_sheets: style_sheet_urls,
             background_entry: background_entry_url,
-            ..ViewSources::new(entry_url.clone(), entry_url, self.screen, &self.locale)
+            ..ViewSources::new(
+                entry_url.clone(),
+                entry_url,
+                self.screen,
+                self.device,
+                &self.locale,
+            )
         };
         self.load_sources(sources, global_props).await
     }
@@ -321,8 +332,11 @@ impl BobcatRenderer {
         let input = Url::parse(&url).map_err(js_error)?;
         let page = PageSource::defer(&input, bytes).map_err(js_error)?;
         page.register_in_background(&self.resources);
-        self.load_sources(page.view_sources(self.screen, &self.locale), global_props)
-            .await
+        self.load_sources(
+            page.view_sources(self.screen, self.device, &self.locale),
+            global_props,
+        )
+        .await
     }
 
     #[wasm_bindgen(js_name = loadZip)]
@@ -340,8 +354,11 @@ impl BobcatRenderer {
             .register_with(&self.resources, &input)
             .map_err(js_error)?;
         page.register_with(&self.resources);
-        self.load_sources(page.view_sources(self.screen, &self.locale), global_props)
-            .await
+        self.load_sources(
+            page.view_sources(self.screen, self.device, &self.locale),
+            global_props,
+        )
+        .await
     }
 
     #[wasm_bindgen(js_name = registerScript)]
@@ -422,6 +439,17 @@ impl BobcatRenderer {
     pub fn register_fallback_fonts(&mut self, bytes: Vec<u8>) -> Result<(), JsValue> {
         self.ensure_running()?;
         self.fallback_fonts.push(FontBlob::new(bytes));
+        Ok(())
+    }
+
+    #[wasm_bindgen(js_name = setDeviceSize)]
+    pub fn set_device_size(&mut self, width: f32, height: f32) -> Result<(), JsValue> {
+        self.ensure_running()?;
+        let device = measured_device(width, height)?;
+        self.device = device;
+        if let Some(view) = self.view.as_ref() {
+            view.set_device_size(device).map_err(js_error)?;
+        }
         Ok(())
     }
 
@@ -917,6 +945,12 @@ fn measured_screen(pixel_ratio: f32, pixel_width: f32, pixel_height: f32) -> Opt
             pixel_width,
             pixel_height,
         })
+}
+
+fn measured_device(width: f32, height: f32) -> Result<DeviceSize, JsValue> {
+    (width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0)
+        .then_some(DeviceSize::new(width, height))
+        .ok_or_else(|| js_error("the device size must be a positive, finite CSS pixel size"))
 }
 
 fn set_canvas_size(canvas: &OffscreenCanvas, size: FrameSize) {

@@ -26,6 +26,7 @@ use bobcat_core::{
 
 const SCREEN: bobcat_core::ScreenMetrics =
     bobcat_core::ScreenMetrics::for_viewport(32.0, 24.0, 1.0);
+const DEVICE: bobcat_core::DeviceSize = bobcat_core::DeviceSize::new(32.0, 24.0);
 
 const MAIN_URL: &str = "app:///main.js";
 const BACKGROUND_URL: &str = "app:///background.js";
@@ -202,7 +203,7 @@ async fn logs_of(wanted: usize) -> (Vec<String>, usize) {
     let group = LynxGroup::new(Arc::new(NoWakeup), StyleThreads::Sequential)
         .await
         .expect("the group starts");
-    let mut sources = ViewSources::new("app:///", MAIN_URL, SCREEN, "en-US");
+    let mut sources = ViewSources::new("app:///", MAIN_URL, SCREEN, DEVICE, "en-US");
     sources.background_entry = Some(BACKGROUND_URL.to_owned());
     let lazy_requests = Arc::new(AtomicUsize::new(0));
     let counting = Arc::clone(&lazy_requests);

@@ -23,6 +23,7 @@ use terminus::link::input::InputEvent;
 
 const SCREEN: bobcat_core::ScreenMetrics =
     bobcat_core::ScreenMetrics::for_viewport(32.0, 24.0, 1.0);
+const DEVICE: bobcat_core::DeviceSize = bobcat_core::DeviceSize::new(32.0, 24.0);
 
 const SCRIPT_URL: &str = "app:///main.js";
 
@@ -55,7 +56,7 @@ async fn booted() -> (LynxView<Rc<FetcherDouble>>, Painter) {
         1.0,
         DrawTarget::Offscreen,
         |_reports| fetcher,
-        ViewSources::new("app:///", SCRIPT_URL, SCREEN, "en-US"),
+        ViewSources::new("app:///", SCRIPT_URL, SCREEN, DEVICE, "en-US"),
     )
     .await
     .expect("view construction fetches and boots the entry script");

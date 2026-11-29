@@ -19,6 +19,7 @@ use bobcat_core::{
 
 const SCREEN: bobcat_core::ScreenMetrics =
     bobcat_core::ScreenMetrics::for_viewport(32.0, 24.0, 1.0);
+const DEVICE: bobcat_core::DeviceSize = bobcat_core::DeviceSize::new(32.0, 24.0);
 
 const MAIN_URL: &str = "app:///main.js";
 const MAIN_CALLER_URL: &str = "app:///main-caller.js";
@@ -388,7 +389,7 @@ impl NativeModule for Twin {
 }
 
 fn sources(background: &str) -> ViewSources {
-    let mut sources = ViewSources::new("app:///", MAIN_URL, SCREEN, "en-US");
+    let mut sources = ViewSources::new("app:///", MAIN_URL, SCREEN, DEVICE, "en-US");
     sources.background_entry = Some(background.to_owned());
     sources
 }
@@ -481,7 +482,7 @@ async fn a_main_thread_call_is_answered_back_to_the_main_thread() {
             1.0,
             |_reports| Entries,
             vec![Box::new(Shared(Rc::clone(&echo))) as Box<dyn NativeModule>],
-            ViewSources::new("app:///", MAIN_CALLER_URL, SCREEN, "en-US"),
+            ViewSources::new("app:///", MAIN_CALLER_URL, SCREEN, DEVICE, "en-US"),
         )
         .expect("the view is built");
     let mut painter = Painter::new(DrawTarget::Offscreen, 32.0, 24.0, 1.0)
@@ -778,7 +779,7 @@ async fn the_main_thread_does_not_load_a_native_es_module() {
     let (mut view, _painter) = esm_view(
         &group,
         vec![Box::new(WithEsm::new("Echo", ECHO_ESM, false))],
-        ViewSources::new("app:///", MAIN_LYNX_URL, SCREEN, "en-US"),
+        ViewSources::new("app:///", MAIN_LYNX_URL, SCREEN, DEVICE, "en-US"),
     )
     .await;
     let (source, message) = first_console_output(&mut view);

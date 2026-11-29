@@ -114,11 +114,7 @@ device_pixel_ratio)` of its capture size explicitly (`pixel_ratio` is that
 ratio, and the two sizes are the CSS size multiplied by it), and nothing in
 the engine derives one on a host's behalf. It reaches the boot module as three
 JavaScript number literals; nothing updates it afterwards, so a painter that
-binds at other metrics leaves it alone. The same `pixel_width` and
-`pixel_height` are the document's device size, in device pixels: the
-`device-width`, `device-height` and `device-aspect-ratio` media features read
-them, over the document's current device pixel ratio for the two lengths, and a
-viewport or device-pixel-ratio change leaves them as they are. The BTS realm gets the MTS realm's
+binds at other metrics leaves it alone. The BTS realm gets the MTS realm's
 own `SystemInfo`: `__BobcatConnectBackground` posts it to the BTS in the
 `initialize` message, and `bobcat:bts-runtime` builds its `SystemInfo` out of
 it before it imports the BTS entry. The numbers are the ones the boot
@@ -126,6 +122,20 @@ module's literals read as, so a ratio an `f32` cannot hold exactly is the same
 number in both realms. A worker at any URL other than `bobcat:bts` that
 imports `bobcat:bts-runtime` is posted no `initialize`, and its `SystemInfo`
 is the runtime constants alone.
+
+`ViewSources::device` is a separate input: the `DeviceSize`, in CSS pixels,
+the document's `device-width`, `device-height` and `device-aspect-ratio` media
+features read. The embedder decides it. The browser and macOS embedders pass
+the screen in CSS pixels (`screen.width`/`screen.height`, the monitor's
+logical size), which is what the browsers web-core runs in match against; an
+embedder that wants Lynx native's answer passes its viewport and replaces it
+on each resize; a headless or offscreen capture passes its capture size. The
+media features' resolution and `-webkit-device-pixel-ratio` stay the
+document's device pixel ratio, the one the painter renders at, so a ratio
+change keeps the device size in CSS pixels and a viewport change does not
+touch it. `LynxView::set_device_size` sends `ToMain::DeviceSize`; the job that
+applies it stores the size for a document not yet built and restyles the one
+that exists, and its epilogue commits. It does not touch `SystemInfo`.
 
 `ViewSources::init_data` and `global_props` are optional JSON text, and Rust
 never reads it. `MainThreadRuntime::new` puts each behind a

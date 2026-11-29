@@ -10,7 +10,7 @@
 //! on the resource system's blocking pool from [`Program::resources`] on,
 //! while the group, the view and the painter are built.
 
-use bobcat_core::{ScreenMetrics, ViewSources};
+use bobcat_core::{DeviceSize, ScreenMetrics, ViewSources};
 use bobcat_resources::{DiskCacheConfig, NativePlatform, Resources, ResourcesConfig};
 use bobcat_source::{DeferredPage, PageSource};
 use url::Url;
@@ -45,8 +45,13 @@ impl Program {
         })
     }
 
-    pub(crate) fn sources(&self, screen: ScreenMetrics, locale: &str) -> ViewSources {
-        self.source.view_sources(screen, locale)
+    pub(crate) fn sources(
+        &self,
+        screen: ScreenMetrics,
+        device: DeviceSize,
+        locale: &str,
+    ) -> ViewSources {
+        self.source.view_sources(screen, device, locale)
     }
 
     pub(crate) fn resources(&self, wakeup: impl Fn() + Send + Sync + 'static) -> Resources {
@@ -100,7 +105,11 @@ mod tests {
         assert_eq!(resources.base_url(), Some(input_url()));
         let screen = ScreenMetrics::for_viewport(32.0, 24.0, 1.0);
         assert_eq!(
-            Some(program.sources(screen, "en-US").base_url),
+            Some(
+                program
+                    .sources(screen, DeviceSize::new(32.0, 24.0), "en-US")
+                    .base_url
+            ),
             resources.base_url().map(String::from)
         );
         assert!(resources.unregister("bobcat-memory://lynx-xml/main-thread.js"));

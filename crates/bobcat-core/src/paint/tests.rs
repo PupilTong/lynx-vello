@@ -17,7 +17,7 @@ use crate::view::{EngineEvent, EventRequester, FrameSize, NoWakeup};
 fn document() -> LynxDocument {
     new_document(
         Viewport::new(393.0, 727.0),
-        crate::ScreenMetrics::for_viewport(393.0, 727.0, 1.0),
+        crate::DeviceSize::new(393.0, 727.0),
         PageConfig::default(),
         ComponentEvents::default(),
         Autoplays::default(),

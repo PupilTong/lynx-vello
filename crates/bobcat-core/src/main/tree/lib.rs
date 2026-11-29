@@ -148,7 +148,7 @@ pub(crate) use self::text::{SelectionReports, is_text, report_selection_changes}
 pub(crate) use self::text_field::focus_delegate;
 pub use self::ua_sheet::PageConfig;
 pub(crate) use self::video::{Videos, apply_reports as apply_video_reports};
-pub(crate) use crate::view::{ScreenMetrics, Viewport};
+pub(crate) use crate::view::{DeviceSize, Viewport};
 
 pub(crate) fn layout_change_target(document: &LynxDocument, element: NodeId) -> NodeId {
     overlay::dialog_of(document, element).unwrap_or(element)
@@ -165,15 +165,15 @@ pub(crate) const SELECTION_CHANGE: &str = "selectionchange";
 #[must_use]
 pub(crate) fn new_document(
     viewport: Viewport,
-    screen: ScreenMetrics,
+    device: DeviceSize,
     config: PageConfig,
     events: ComponentEvents,
     autoplays: Autoplays,
     images: ImageSources,
     videos: Videos,
 ) -> LynxDocument {
-    let screen_pixels = terminus::link::Size2D::new(screen.pixel_width, screen.pixel_height);
-    let mut document = Document::new(viewport.device(screen_pixels), PAGE_TAG, ());
+    let device = terminus::link::Size2D::new(device.width, device.height);
+    let mut document = Document::new(viewport.device(device), PAGE_TAG, ());
     document.set_queued_event_sink(Rc::new(events.clone()));
     blur_view::define(&mut document);
     image::define(&mut document, events.clone(), images.clone());
@@ -433,14 +433,10 @@ mod tests {
     }
 
     #[test]
-    fn the_media_device_is_the_embedders_screen_not_the_viewport() {
+    fn the_media_device_is_the_device_size_the_embedder_passes() {
         let mut document = super::new_document(
             super::Viewport::new(393.0, 727.0).with_device_pixel_ratio(3.0),
-            super::ScreenMetrics {
-                pixel_ratio: 3.0,
-                pixel_width: 1290.0,
-                pixel_height: 2796.0,
-            },
+            super::DeviceSize::new(430.0, 932.0),
             super::PageConfig::default(),
             super::ComponentEvents::default(),
             super::Autoplays::default(),
