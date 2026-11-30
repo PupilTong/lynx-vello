@@ -425,7 +425,12 @@ async function dispatchRequest(message: RequestMessage): Promise<void> {
       await replaceNativeView(
         request,
         () =>
-          renderer!.loadZip(message.url, message.bytes, message.globalProps),
+          renderer!.loadZip(
+            message.url,
+            message.bytes,
+            message.initData,
+            message.globalProps,
+          ),
         message.timing,
         prepare(),
       )
@@ -436,7 +441,12 @@ async function dispatchRequest(message: RequestMessage): Promise<void> {
       await replaceNativeView(
         request,
         () =>
-          renderer!.loadTemplate(entry.url, entry.bytes, message.globalProps),
+          renderer!.loadTemplate(
+            entry.url,
+            entry.bytes,
+            message.initData,
+            message.globalProps,
+          ),
         message.timing,
         prepare(),
       )
@@ -461,7 +471,13 @@ async function dispatchRequest(message: RequestMessage): Promise<void> {
       await replaceNativeView(
         request,
         () =>
-          renderer!.load(entryUrl, styleSheetUrls, undefined, message.globalProps),
+          renderer!.load(
+            entryUrl,
+            styleSheetUrls,
+            undefined,
+            message.initData,
+            message.globalProps,
+          ),
         message.timing,
         prepare(),
       )
@@ -485,6 +501,7 @@ async function dispatchRequest(message: RequestMessage): Promise<void> {
             mainThreadScriptUrl,
             styleSheetUrl === null ? [] : [styleSheetUrl],
             backgroundThreadScriptUrl,
+            message.initData,
             message.globalProps,
           ),
         message.timing,

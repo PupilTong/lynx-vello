@@ -10,6 +10,7 @@ import type {
   KeyMessage,
   LoadTimingFields,
   Operation,
+  PageDataFields,
   PointerDevice,
   PointerFields,
   PointerMessage,
@@ -89,6 +90,12 @@ export interface BobcatCanvasOptions {
 
 /** What one load hands the page it builds. */
 export interface LoadOptions {
+  /**
+   * This page's init data — what `useInitData()` and `lynx.__initData` read,
+   * after the card's data processor: any JSON-serializable value, which the
+   * engine carries as text and never reads.
+   */
+  initData?: unknown
   /**
    * `lynx.__globalProps` for this page: any JSON-serializable value, which
    * the engine carries as text and never reads.
@@ -198,11 +205,14 @@ function validateMetrics(
 }
 
 /**
- * Serializes one load's `globalProps` into the text the engine carries.
- * `undefined` means the page gets none; anything JSON refuses is the caller's
- * mistake, reported before the load crosses the Worker boundary.
+ * Serializes one load's `initData` or `globalProps` into the text the engine
+ * carries. `undefined` means the page gets none; anything JSON refuses is the
+ * caller's mistake, reported before the load crosses the Worker boundary.
  */
-function globalPropsText(value: unknown): string | undefined {
+function pageDataText(
+  name: keyof PageDataFields,
+  value: unknown,
+): string | undefined {
   if (value === undefined) {
     return undefined
   }
@@ -211,19 +221,15 @@ function globalPropsText(value: unknown): string | undefined {
     text = JSON.stringify(value)
   } catch (error) {
     throw new TypeError(
-      `Bobcat globalProps must be JSON-serializable: ${errorMessage(error)}`,
+      `Bobcat ${name} must be JSON-serializable: ${errorMessage(error)}`,
     )
   }
   if (text === undefined) {
-    throw new TypeError('Bobcat globalProps must be JSON-serializable')
+    throw new TypeError(`Bobcat ${name} must be JSON-serializable`)
   }
   return text
 }
 
-/**
- * The `globalProps` field a load message carries, or no field at all: a page
- * given none and a page given `undefined` are the same page.
- */
 /** A `Date.now()` reading as the protocol carries one: `NaN` for none. */
 function unixMillis(value: number | undefined): number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0
@@ -231,12 +237,21 @@ function unixMillis(value: number | undefined): number {
     : Number.NaN
 }
 
-function globalPropsFields(options: LoadOptions): { globalProps?: string } {
+/**
+ * The page data fields a load message carries. One the page is given none of
+ * is left out: a page given none and a page given `undefined` are the same
+ * page.
+ */
+function pageDataFields(options: LoadOptions): PageDataFields {
   if (options === null || typeof options !== 'object') {
     throw new TypeError('Bobcat load options must be an object')
   }
-  const globalProps = globalPropsText(options.globalProps)
-  return globalProps === undefined ? {} : { globalProps }
+  const initData = pageDataText('initData', options.initData)
+  const globalProps = pageDataText('globalProps', options.globalProps)
+  return {
+    ...(initData === undefined ? {} : { initData }),
+    ...(globalProps === undefined ? {} : { globalProps }),
+  }
 }
 
 /**
@@ -1136,8 +1151,8 @@ export class BobcatCanvas {
    * previous page running if the fetch was what failed. Relative URLs resolve
    * against this document's base URL. Nothing here imposes a deadline.
    *
-   * `options.globalProps` becomes the page's `lynx.__globalProps`, and
-   * `options.openTime` its Lynx `openTime`.
+   * `options.initData` becomes the page's init data, `options.globalProps`
+   * its `lynx.__globalProps`, and `options.openTime` its Lynx `openTime`.
    */
   async load(
     url: string | URL,
@@ -1150,7 +1165,7 @@ export class BobcatCanvas {
     this.#pointerInput.reset()
     this.#textInput.reset()
     await this.#request('load', {
-      ...globalPropsFields(options),
+      ...pageDataFields(options),
       styleSheetUrls: styleSheetUrls.map(documentUrl),
       timing: this.#loadTiming(options),
       url: documentUrl(url),
@@ -1173,7 +1188,7 @@ export class BobcatCanvas {
     this.#pointerInput.reset()
     this.#textInput.reset()
     await this.#request('loadLynxXml', {
-      ...globalPropsFields(options),
+      ...pageDataFields(options),
       timing: this.#loadTiming(options),
       url: documentUrl(url),
     })
@@ -1189,7 +1204,7 @@ export class BobcatCanvas {
     this.#pointerInput.reset()
     this.#textInput.reset()
     await this.#request('loadTemplate', {
-      ...globalPropsFields(options),
+      ...pageDataFields(options),
       timing: this.#loadTiming(options),
       url: documentUrl(url),
     })
@@ -1216,7 +1231,7 @@ export class BobcatCanvas {
     this.#pointerInput.reset()
     this.#textInput.reset()
     await this.#request('loadZip', {
-      ...globalPropsFields(options),
+      ...pageDataFields(options),
       bytes: new Uint8Array(data),
       timing: this.#loadTiming(options),
       url: String(entryUrl),

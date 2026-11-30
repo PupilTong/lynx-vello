@@ -50,7 +50,9 @@ toolchain and testing. Read this file before reading or changing code under
   `lib` package shares between them.
 - `packages/github-pages` — the rsbuild site published to GitHub Pages, built
   by `pnpm build:github-pages`, which builds `bobcat-wasm` and the Explorer
-  homepage first and then this package over both.
+  homepage first and then this package over both. Its source panel edits the
+  `initData` and `globalProps` a load passes (`src/page-data.ts`); which loads
+  pass which is in `docs/browser-wasm.md`.
 - `examples/` — `lynx-stack`'s own examples, adapted so their `workspace:*`
   dependencies name published package versions and they install independently
   of the `lynx-stack` source tree. See `examples/README.md` for the TypeScript

@@ -258,33 +258,52 @@ test('the init message carries no native module table', async (t) => {
   await canvas.dispose()
 })
 
-test('a load carries globalProps as JSON text, and refuses what JSON cannot take', async (t) => {
+test('a load carries its page data as JSON text, and refuses what JSON cannot take', async (t) => {
   const { canvas, worker } = await createCanvas(t)
 
-  await canvas.loadTemplate('card.web.bundle', {
-    globalProps: { screenWidth: 390, theme: 'Dark' },
+  const globalProps = { screenWidth: 390, theme: 'Dark' }
+  const initData = { items: [1, 2], title: 'Hello' }
+  await canvas.load('entry.js', [], { globalProps, initData })
+  await canvas.loadLynxXml('card.lynx.xml', { initData })
+  await canvas.loadTemplate('card.web.bundle', { globalProps })
+  await canvas.loadZip(new Uint8Array(1), 'zip:///main.web.bundle', {
+    globalProps,
+    initData,
   })
-  await canvas.loadTemplate('plain.web.bundle')
+  await canvas.loadTemplate('plain.web.bundle', {
+    globalProps: undefined,
+    initData: undefined,
+  })
 
+  const globalPropsText = '{"screenWidth":390,"theme":"Dark"}'
+  const initDataText = '{"items":[1,2],"title":"Hello"}'
+  const pageDataOf = (message: object): object =>
+    Object.fromEntries(
+      Object.entries(message).filter(([name]) =>
+        ['globalProps', 'initData'].includes(name),
+      ),
+    )
   assert.deepEqual(
     worker.messages
       .filter(({ type }) => type === 'bobcat-request')
-      .map((message) => ({
-        globalProps: (message as { globalProps?: string }).globalProps,
-        hasField: Object.hasOwn(message, 'globalProps'),
-      })),
+      .map(pageDataOf),
     [
-      { globalProps: '{"screenWidth":390,"theme":"Dark"}', hasField: true },
-      { globalProps: undefined, hasField: false },
+      { globalProps: globalPropsText, initData: initDataText },
+      { initData: initDataText },
+      { globalProps: globalPropsText },
+      { globalProps: globalPropsText, initData: initDataText },
+      {},
     ],
   )
 
   const cycle: Record<string, unknown> = {}
   cycle['self'] = cycle
-  await assert.rejects(
-    canvas.loadTemplate('card.web.bundle', { globalProps: cycle }),
-    TypeError,
-  )
+  for (const name of ['globalProps', 'initData']) {
+    await assert.rejects(
+      canvas.loadTemplate('card.web.bundle', { [name]: cycle }),
+      { name: 'TypeError', message: new RegExp(`^Bobcat ${name} must be`, 'u') },
+    )
+  }
 
   await canvas.dispose()
 })

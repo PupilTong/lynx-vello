@@ -251,7 +251,7 @@ moves and selects all; the facade prevents the textarea's own handling of
 those keys and sends a key the input method is composing with as
 `'Process'`.
 
-**Native modules are Rust; `globalProps` is the page's.** A view's
+**Native modules are Rust; `initData` and `globalProps` are the page's.** A view's
 `NativeModules` are `impl bobcat_core::NativeModule`, which
 `BobcatRenderer` hands every view it builds (`native_modules` in
 `src/browser.rs`) and which run inside `LynxView::pump` on the Render Worker;
@@ -278,8 +278,9 @@ turns each message into an `ExplorerRequest` (`kind` `openSchema`, `store` or
 `onPerformanceEntry` has: a message whose fields are not the protocol's is
 dropped with a warning, a callback that throws is `console.error`ed, and a
 canvas without the callback drops them. `load`/`loadLynxXml`/`loadTemplate`/
-`loadZip` each take an optional `{ globalProps }`, JSON-stringified on the
-facade and written into `ViewSources::global_props` unread.
+`loadZip` each take an optional `{ initData, globalProps }`, each
+JSON-stringified on the facade and written into `ViewSources::init_data` and
+`ViewSources::global_props` unread.
 `packages/github-pages` passes `onExplorerRequest` for the
 `@explorer/homepage` bundle it loads first: an `openSchema` request resolves
 an absolute URL, a relative path, or `file://lynx?local://<path>[?query]`
@@ -295,12 +296,14 @@ its manifest, pnpm's layout keeping them under its own `node_modules`. A
 the named file once if that rejects — which is how the demos shipping only a
 source-based `.lynx.bundle` open, while a bytecode one fails both. A `store`
 request writes `localStorage` under a `bobcat-explorer:` prefix, and the two
-notices set the upload status. The page passes **no `globalProps`**
-deliberately: web-core's Explorer hands its view a `theme`, but the homepage
-also reads `screenWidth`/`screenHeight` and flips to a two-column landscape
-layout when the width exceeds the height, which is the wrong shape for this
-preview canvas — with the field absent the page keeps its portrait
-single-column layout and default theme.
+notices set the upload status. The page passes the `initData` and
+`globalProps` typed into its source panel (`docs/browser-wasm.md`); an
+`openSchema` load passes the `globalProps` and no `initData`. It sets **no
+`globalProps` of its own** deliberately: web-core's Explorer hands its view a
+`theme`, but the homepage also reads `screenWidth`/`screenHeight` and flips to
+a two-column landscape layout when the width exceeds the height, which is the
+wrong shape for this preview canvas — with the field absent the page keeps its
+portrait single-column layout and default theme.
 
 The facade exposes no
 create/append/drop/flush, document, tree, or engine API, and does not decode

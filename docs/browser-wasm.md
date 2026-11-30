@@ -47,7 +47,7 @@ out at the canvas's.
 The UI thread never instantiates Wasm and never owns an engine, document,
 tree, scene, GPU object, or Rust session registry. Its public operations are
 limited to canvas creation with `PageConfig` and its observation callbacks,
-URL-based page loads with their `globalProps`, font and
+URL-based page loads with their `initData` and `globalProps`, font and
 default-family registration, resize, error observation, disposal, and
 automatic pointer and wheel forwarding from the attached HTML canvas.
 
@@ -376,9 +376,10 @@ and a canvas created without the callback drops every request. The module is
 the same for every page the canvas loads.
 
 `load`, `loadLynxXml`, `loadTemplate` and `loadZip` each take an optional
-`{ globalProps }`: any JSON-serializable value, which the facade stringifies
-(a `TypeError` if JSON refuses it) and the engine hands the page as
-`lynx.__globalProps` without reading. `undefined` means the page gets none.
+`{ initData, globalProps }`: each any JSON-serializable value, which the facade
+stringifies (a `TypeError` if JSON refuses it) and the engine hands the page
+without reading, as its init data and as `lynx.__globalProps`. `undefined`
+means the page gets none.
 
 `packages/github-pages` passes `onExplorerRequest` for the Lynx Explorer
 homepage it loads first. An `openSchema` request resolves what the page asked
@@ -409,14 +410,32 @@ nothing reads it back. The `emptySchema` notice shows "The page asked to open
 an empty URL" in the upload status, and the `noScanner` notice says there that
 the browser demo has no camera scanner.
 
-It passes **no `globalProps` yet**, deliberately. web-core's Explorer hands its
-view a `theme`, but the homepage also reads `screenWidth`/`screenHeight` and
-switches to a two-column landscape layout whenever the width exceeds the
-height, which is the wrong shape for this preview canvas. With the field
-absent the page renders its portrait single-column layout and its default
-theme, so the demo exercises the load option's absence rather than its
-content; the facade, Render Worker and `ViewSources::global_props` path is
-there and tested for the embedder that wants it.
+The page passes its loads the page data typed into the source panel's
+**initData** and **globalProps** tabs (`src/page-data.ts`), beside the page
+source in both workspaces. Each editor takes a JSON object or nothing. A load
+with any other text does not start, and shows the editor with its error;
+Lynx native reads JSON that is not an object as an empty one
+(`LynxViewDataManager::ParseData`). The two are scoped as they are in Lynx:
+
+- `initData` belongs to one page. A load from the panel passes it, and the
+  navigation stack keeps its text with the page it was passed to, so back and
+  forward pass it again and show it in the editor. An `openSchema` request
+  passes none, and empties the editor.
+- `globalProps` belong to the host. Every load passes what the editor holds
+  when it starts: the panel's, the navigation stack's and `openSchema`'s.
+
+A tab's mark compares its editor with what the page on the canvas was given:
+filled for the same value, hollow for one that needs a load, and an
+exclamation mark for text that is not a JSON object. Data reaches a page only
+through a load. Loading the URL on show again replaces its navigation entry,
+so trying several values leaves one entry.
+
+Both editors start empty and nothing stores them. web-core's Explorer hands
+its view a `theme`, but the homepage also reads `screenWidth`/`screenHeight`
+and switches to a two-column landscape layout whenever the width exceeds the
+height, which is the wrong shape for this preview canvas. With no
+`globalProps` the page renders its portrait single-column layout and its
+default theme.
 
 ## Pointer and wheel input
 

@@ -14,6 +14,13 @@
 // for, so the load entry reports `totalFcp`; the facade adds the canvas's
 // `containerInit` marks and the Render Worker the `prepareTemplate` marks
 // around its fetch.
+//
+// The source panel's tabs hold the page source and the two pieces of page
+// data a load hands its page, each edited as a JSON object. They are scoped
+// as they are in Lynx. initData belongs to one page: a load from this panel
+// passes it, the navigation stack keeps it with the page it was passed to,
+// and a page opened from the canvas gets none. globalProps belong to the
+// host: every page the canvas loads is given what the editor holds.
 
 import './styles.css';
 
@@ -21,6 +28,7 @@ import type {
   BobcatCanvas,
   ExplorerRequest,
   FcpBreakdown,
+  LoadOptions,
   LynxPaintEntry,
   LynxPerformanceEntry,
   LynxPerformanceMetric,
@@ -31,6 +39,13 @@ import type {
   PerformanceTimeline,
   Waterfall,
 } from 'bobcat-wasm';
+
+import {
+  PageDataEditor,
+  parsePageData,
+  type PageDataElements,
+  type PageDataName,
+} from './page-data.ts';
 
 const MAX_LYNX_XML_BYTES = 16 * 1024 * 1024;
 const RELOAD_MARKER = `bobcat-coi-reload:${new URL('.', document.baseURI).pathname}`;
@@ -58,6 +73,8 @@ const PERFORMANCE_ROW_CAP = 200;
 type IndicatorState = 'pending' | 'ok' | 'error';
 type SourceState = 'idle' | 'pending' | 'ok' | 'error';
 type WorkspaceTab = 'canvas' | 'lynx-xml';
+/** The source panel's tabs: the page source, then its page data. */
+type SourceView = PageDataName | 'source';
 
 interface Indicator {
   readonly value: HTMLElement;
@@ -98,7 +115,12 @@ interface Shell {
   readonly navigationPosition: HTMLElement;
   readonly backButton: HTMLButtonElement;
   readonly forwardButton: HTMLButtonElement;
-  readonly uploadPanel: HTMLFormElement;
+  readonly sourceForm: HTMLFormElement;
+  readonly sourceTitle: HTMLElement;
+  readonly sourceTabs: readonly HTMLButtonElement[];
+  readonly pageData: Readonly<Record<PageDataName, PageDataElements>>;
+  readonly templateParts: readonly HTMLElement[];
+  readonly xmlParts: readonly HTMLElement[];
   readonly entryInput: HTMLInputElement;
   readonly loadButton: HTMLButtonElement;
   readonly uploadStatus: HTMLElement;
@@ -108,12 +130,9 @@ interface Shell {
   readonly canvasHost: HTMLElement;
   readonly canvasSize: HTMLElement;
   readonly editor: HTMLTextAreaElement;
-  readonly editorForm: HTMLFormElement;
   readonly isolation: Indicator;
   readonly message: HTMLElement;
   readonly previewTitle: HTMLElement;
-  readonly renderButton: HTMLButtonElement;
-  readonly renderButtonLabel: HTMLElement;
   readonly renderer: Indicator;
   readonly sourceMetrics: HTMLElement;
   readonly sourceStatus: HTMLElement;
@@ -148,6 +167,42 @@ function indicator(root: ParentNode, name: string): Indicator {
   return {
     root: element,
     value: requiredElement<HTMLElement>(element, '.status-value'),
+  };
+}
+
+/** The panel of one page-data tab, whose elements' ids start with `id`. */
+function pageDataView(
+  id: string,
+  name: PageDataName,
+  help: string,
+  example: string,
+): string {
+  return `
+              <div class="page-data" id="${id}-view" role="tabpanel" aria-labelledby="${id}-tab" hidden>
+                <p class="field-help" id="${id}-help">${help}</p>
+                <textarea
+                  id="${id}-editor"
+                  class="code-editor"
+                  aria-describedby="${id}-help ${id}-status"
+                  aria-label="${name} as a JSON object"
+                  autocomplete="off"
+                  autocapitalize="off"
+                  placeholder='Example: ${example}'
+                  spellcheck="false"
+                ></textarea>
+                <div class="page-data-footer">
+                  <output class="field-help" id="${id}-status" for="${id}-editor" aria-live="polite"></output>
+                  <button class="secondary-button" id="${id}-format" type="button" title="Indent the JSON" disabled>Format</button>
+                </div>
+              </div>`;
+}
+
+function pageDataElements(root: ParentNode, id: string): PageDataElements {
+  return {
+    editor: requiredElement<HTMLTextAreaElement>(root, `#${id}-editor`),
+    format: requiredElement<HTMLButtonElement>(root, `#${id}-format`),
+    status: requiredElement<HTMLOutputElement>(root, `#${id}-status`),
+    tab: requiredElement<HTMLButtonElement>(root, `#${id}-tab`),
   };
 }
 
@@ -215,56 +270,62 @@ function mountShell(): Shell {
                 </select>
               </div>
             </section>
-            <form class="upload-panel" id="canvas-source-panel" aria-labelledby="canvas-source-title">
+            <form class="source-form" id="source-form" aria-labelledby="source-title">
               <div class="pane-heading">
                 <div>
                   <p class="panel-kicker">SOURCE</p>
-                  <h3 id="canvas-source-title">Canvas source</h3>
+                  <h3 id="source-title">Canvas source</h3>
                 </div>
-                <button id="load-template" class="primary-button" type="submit" disabled>Load template</button>
+                <button id="load-source" class="primary-button" type="submit" disabled>Load template</button>
               </div>
-              <div class="upload-fields">
-                <div class="source-field">
-                  <label for="canvas-zip">Local ZIP file (optional)</label>
-                  <p id="zip-help" class="field-help">Optionally choose a ZIP archive to provide local templates and resources.</p>
-                  <input id="canvas-zip" type="file" accept=".zip,application/zip,application/x-zip-compressed" aria-describedby="zip-help zip-status">
-                  <output id="zip-status" class="field-help" aria-live="polite">No ZIP selected</output>
-                </div>
-                <div class="source-field">
-                  <label for="entry-template-url">Entry template URL</label>
-                  <input id="entry-template-url" type="text" required value="${HOMEPAGE_TEMPLATE}" placeholder="https://example.com/main.web.bundle" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="template-loading-note">
-                </div>
-                <p id="template-loading-note" class="field-help">Enter a template URL to load directly. With a ZIP selected, use zip:///dist/main.web.bundle, a path from the ZIP root, or a full URL whose pathname matches an archive entry. Supports .lynx.xml, binary .web.bundle, and source-based .lynx.bundle templates.</p>
+              <div class="source-tabs" role="tablist" aria-label="Page source and page data">
+                <button class="source-tab" id="source-tab" type="button" role="tab" data-source-view="source" aria-controls="source-view">Template</button>
+                <button class="source-tab" id="init-data-tab" type="button" role="tab" data-source-view="initData" aria-controls="init-data-view">initData</button>
+                <button class="source-tab" id="global-props-tab" type="button" role="tab" data-source-view="globalProps" aria-controls="global-props-view">globalProps</button>
               </div>
+              <div id="source-view" role="tabpanel" aria-labelledby="source-tab">
+                <div class="upload-fields" data-source-for="canvas">
+                  <div class="source-field">
+                    <label for="canvas-zip">Local ZIP file (optional)</label>
+                    <p id="zip-help" class="field-help">Optionally choose a ZIP archive to provide local templates and resources.</p>
+                    <input id="canvas-zip" type="file" accept=".zip,application/zip,application/x-zip-compressed" aria-describedby="zip-help zip-status">
+                    <output id="zip-status" class="field-help" aria-live="polite">No ZIP selected</output>
+                  </div>
+                  <div class="source-field">
+                    <label for="entry-template-url">Entry template URL</label>
+                    <input id="entry-template-url" type="text" value="${HOMEPAGE_TEMPLATE}" placeholder="https://example.com/main.web.bundle" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="template-loading-note">
+                  </div>
+                  <p id="template-loading-note" class="field-help">Enter a template URL to load directly. With a ZIP selected, use zip:///dist/main.web.bundle, a path from the ZIP root, or a full URL whose pathname matches an archive entry. Supports .lynx.xml, binary .web.bundle, and source-based .lynx.bundle templates.</p>
+                </div>
+                <textarea
+                  id="lynx-xml-editor"
+                  class="code-editor"
+                  data-source-for="lynx-xml"
+                  aria-describedby="source-status source-metrics"
+                  aria-label="Lynx XML source"
+                  autocomplete="off"
+                  autocapitalize="off"
+                  placeholder="Loading demo.lynx.xml…"
+                  spellcheck="false"
+                  wrap="off"
+                ></textarea>
+              </div>
+              ${pageDataView(
+                'init-data',
+                'initData',
+                'This page’s initial data, read with <code>useInitData()</code> or <code>lynx.__initData</code>. It is kept with this page in the navigation stack. A page opened from the canvas starts without it.',
+                '{ "title": "Hello" }',
+              )}
+              ${pageDataView(
+                'global-props',
+                'globalProps',
+                'The host’s values, read as <code>lynx.__globalProps</code>. Every page this canvas loads is given them, including one opened from the canvas and one in the navigation stack.',
+                '{ "theme": "Dark" }',
+              )}
               <div class="editor-footer">
-                <output id="upload-status" class="field-help" aria-live="polite">Enter a template URL. A local ZIP is optional.</output>
-              </div>
-            </form>
-
-            <form class="editor-panel" id="lynx-xml-panel" hidden>
-              <div class="pane-heading editor-heading">
-                <div>
-                  <p class="panel-kicker">SOURCE</p>
-                  <h3>Lynx XML editor</h3>
-                </div>
-                <button id="render-xml" type="submit" disabled>
-                  <span id="render-xml-label">Submit XML</span>
-                  <span class="button-arrow" aria-hidden="true">↗</span>
-                </button>
-              </div>
-              <textarea
-                id="lynx-xml-editor"
-                aria-describedby="source-status source-metrics"
-                aria-label="Lynx XML source"
-                autocomplete="off"
-                autocapitalize="off"
-                placeholder="Loading demo.lynx.xml…"
-                spellcheck="false"
-                wrap="off"
-              ></textarea>
-              <div class="editor-footer">
-                <output id="source-status" data-state="idle" aria-live="polite">Loading demo…</output>
-                <span id="source-metrics">—</span>
+                <output id="upload-status" class="field-help" data-source-for="canvas" aria-live="polite">Enter a template URL. A local ZIP is optional.</output>
+                <output id="source-status" data-source-for="lynx-xml" data-state="idle" aria-live="polite">Loading demo…</output>
+                <span id="source-metrics" data-source-for="lynx-xml">—</span>
               </div>
             </form>
 
@@ -370,9 +431,17 @@ function mountShell(): Shell {
     navigationPosition: requiredElement<HTMLElement>(root, '#navigation-position'),
     backButton: requiredElement<HTMLButtonElement>(root, '#navigate-back'),
     forwardButton: requiredElement<HTMLButtonElement>(root, '#navigate-forward'),
-    uploadPanel: requiredElement<HTMLFormElement>(root, '#canvas-source-panel'),
+    sourceForm: requiredElement<HTMLFormElement>(root, '#source-form'),
+    sourceTitle: requiredElement<HTMLElement>(root, '#source-title'),
+    sourceTabs: Array.from(root.querySelectorAll<HTMLButtonElement>('[data-source-view]')),
+    pageData: {
+      globalProps: pageDataElements(root, 'global-props'),
+      initData: pageDataElements(root, 'init-data'),
+    },
+    templateParts: Array.from(root.querySelectorAll<HTMLElement>('[data-source-for="canvas"]')),
+    xmlParts: Array.from(root.querySelectorAll<HTMLElement>('[data-source-for="lynx-xml"]')),
     entryInput: requiredElement<HTMLInputElement>(root, '#entry-template-url'),
-    loadButton: requiredElement<HTMLButtonElement>(root, '#load-template'),
+    loadButton: requiredElement<HTMLButtonElement>(root, '#load-source'),
     uploadStatus: requiredElement<HTMLElement>(root, '#upload-status'),
     zipInput: requiredElement<HTMLInputElement>(root, '#canvas-zip'),
     zipStatus: requiredElement<HTMLElement>(root, '#zip-status'),
@@ -380,12 +449,9 @@ function mountShell(): Shell {
     canvasHost: requiredElement<HTMLElement>(root, '#canvas-host'),
     canvasSize: requiredElement<HTMLElement>(root, '#canvas-size'),
     editor: requiredElement<HTMLTextAreaElement>(root, '#lynx-xml-editor'),
-    editorForm: requiredElement<HTMLFormElement>(root, '#lynx-xml-panel'),
     isolation: indicator(root, 'isolation'),
     message: requiredElement<HTMLElement>(root, '#runtime-message'),
     previewTitle: requiredElement<HTMLElement>(root, '#canvas-title'),
-    renderButton: requiredElement<HTMLButtonElement>(root, '#render-xml'),
-    renderButtonLabel: requiredElement<HTMLElement>(root, '#render-xml-label'),
     renderer: indicator(root, 'renderer'),
     sourceMetrics: requiredElement<HTMLElement>(root, '#source-metrics'),
     sourceStatus: requiredElement<HTMLElement>(root, '#source-status'),
@@ -413,19 +479,85 @@ function tabUrl(tab: WorkspaceTab): URL {
   return url;
 }
 
+/** The workspace tab on show, which is what the source form loads. */
+function activeTab(shell: Shell): WorkspaceTab {
+  return workspaceTab(shell.workspace.dataset['activeTab']);
+}
+
+function updateLoadButton(shell: Shell): void {
+  if (shell.sourceForm.getAttribute('aria-busy') === 'true') {
+    shell.loadButton.textContent = 'Loading…';
+  } else {
+    shell.loadButton.textContent =
+      activeTab(shell) === 'lynx-xml' ? 'Submit XML' : 'Load template';
+  }
+}
+
+function selectSourceView(shell: Shell, view: SourceView): void {
+  for (const tab of shell.sourceTabs) {
+    const selected = tab.dataset['sourceView'] === view;
+    tab.setAttribute('aria-selected', String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+    requiredElement<HTMLElement>(
+      shell.sourceForm,
+      `#${tab.getAttribute('aria-controls')!}`,
+    ).hidden = !selected;
+  }
+}
+
+// The WAI-ARIA tabs pattern: one tab stop, and the arrow keys, Home and End
+// move between the tabs and select the one they reach.
+function installSourceTabs(shell: Shell): void {
+  const tabs = shell.sourceTabs;
+  for (const [index, tab] of tabs.entries()) {
+    const targets: Readonly<Record<string, HTMLButtonElement | undefined>> = {
+      ArrowLeft: tabs.at(index - 1),
+      ArrowRight: tabs[(index + 1) % tabs.length],
+      End: tabs.at(-1),
+      Home: tabs[0],
+    };
+    tab.addEventListener('click', () => {
+      selectSourceView(shell, tab.dataset['sourceView'] as SourceView);
+    });
+    tab.addEventListener('keydown', (event) => {
+      const next = targets[event.key];
+      if (next !== undefined) {
+        event.preventDefault();
+        next.focus();
+        next.click();
+      }
+    });
+  }
+  selectSourceView(shell, 'source');
+}
+
 function createTabRouter(shell: Shell): TabRouter {
   const listeners = new Set<() => void>();
   let expanded = false;
+  installSourceTabs(shell);
 
   const apply = (): void => {
     const active = workspaceTab(
       new URL(window.location.href).searchParams.get(TAB_PARAMETER),
     );
+    if (active !== activeTab(shell)) {
+      // The tab just opened shows its own source, whatever the last one did.
+      selectSourceView(shell, 'source');
+    }
     shell.workspace.dataset['activeTab'] = active;
     shell.workspace.dataset['expanded'] = String(expanded);
     shell.sourcePanel.hidden = expanded;
-    shell.editorForm.hidden = expanded || active !== 'lynx-xml';
-    shell.uploadPanel.hidden = expanded || active !== 'canvas';
+    for (const part of shell.templateParts) {
+      part.hidden = active !== 'canvas';
+    }
+    for (const part of shell.xmlParts) {
+      part.hidden = active !== 'lynx-xml';
+    }
+    shell.sourceTitle.textContent =
+      active === 'lynx-xml' ? 'Lynx XML editor' : 'Canvas source';
+    requiredElement<HTMLElement>(shell.sourceForm, '#source-tab').textContent =
+      active === 'lynx-xml' ? 'XML' : 'Template';
+    updateLoadButton(shell);
     shell.expandButton.setAttribute('aria-pressed', String(expanded));
     shell.expandButton.title = expanded
       ? 'Restore canvas and show source panel'
@@ -761,7 +893,7 @@ function nextAnimationFrame(): Promise<void> {
  * the canvas exists and the loader before anything can be rendered.
  */
 interface TemplateLoader {
-  load?: (label: string, template?: boolean) => Promise<void>;
+  load?: (url: string) => Promise<void>;
 }
 
 /**
@@ -812,9 +944,9 @@ function storeExplorerValue(key: string, value: string): void {
  *
  * Nothing here answers the homepage: its `readFromLocalStorage` and
  * `getSettingInfo` return nothing, so the stored preferences are not read
- * back, and this demo passes its pages no `globalProps` at all, so the
- * homepage sees no `preferredTheme` and lays itself out in its portrait
- * default.
+ * back. Unless the globalProps editor holds some, the page passes no
+ * `globalProps` either, so the homepage sees no `preferredTheme` and lays
+ * itself out in its portrait default.
  */
 function createExplorerRequestHandler(
   shell: Shell,
@@ -833,16 +965,12 @@ function createExplorerRequestHandler(
       console.warn('Bobcat is not ready to open', requested);
       return;
     }
-    shell.zipInput.value = '';
-    shell.zipStatus.textContent = 'No ZIP selected';
     void (async (): Promise<void> => {
       for (const [index, url] of urls.entries()) {
-        // The same load the "Load template" button runs, from the same
-        // fields, so its status, busy state and error text are the ones the
-        // page already has.
-        shell.entryInput.value = url;
+        // The load the "Load template" button runs, so its status, busy
+        // state and error text are the ones the page already has.
         try {
-          await load(url, true);
+          await load(url);
           return;
         } catch (error) {
           // The last candidate's failure is the one the page keeps.
@@ -1363,8 +1491,7 @@ class PreviewRenderer {
     window.addEventListener('resize', this.#windowResize, { passive: true });
   }
 
-  /** `openTime` is Lynx's: when the render was asked for (`Date.now()`). */
-  async render(source: string, openTime: number): Promise<void> {
+  async render(source: string, options: LoadOptions): Promise<void> {
     if (source.trim().length === 0) {
       throw new Error('Lynx XML source cannot be empty');
     }
@@ -1377,13 +1504,13 @@ class PreviewRenderer {
 
     const sourceUrl = URL.createObjectURL(sourceBlob);
     try {
-      await this.#load((view) => view.loadLynxXml(sourceUrl, { openTime }));
+      await this.#load((view) => view.loadLynxXml(sourceUrl, options));
     } finally {
       URL.revokeObjectURL(sourceUrl);
     }
   }
 
-  async renderTemplate(entry: string, file: File | undefined, openTime: number): Promise<void> {
+  async renderTemplate(entry: string, file: File | undefined, options: LoadOptions): Promise<void> {
     if (entry.trim() === '') {
       throw new Error('Enter a template URL');
     }
@@ -1395,18 +1522,16 @@ class PreviewRenderer {
       if (entryUrl.protocol === 'zip:') {
         throw new Error('Choose a ZIP file to load a zip:/// template URL');
       }
-      await this.#load((view) => view.loadTemplate(entryUrl, { openTime }));
+      await this.#load((view) => view.loadTemplate(entryUrl, options));
       return;
     }
     if (file.size > 64 * 1024 * 1024) {
       throw new Error('ZIP exceeds the 64 MiB upload limit');
     }
     const bytes = await file.arrayBuffer();
-    await this.#load((view) => view.loadZip(bytes, entryUrl, { openTime }));
+    await this.#load((view) => view.loadZip(bytes, entryUrl, options));
   }
 
-  // This demo hands its pages no `globalProps`; see
-  // `createExplorerRequestHandler`.
   async #load(load: (view: BobcatCanvas) => Promise<void>): Promise<void> {
     const generation = ++this.#generation;
     let view = this.#view;
@@ -1579,19 +1704,46 @@ function setSourceStatus(
   shell.sourceStatus.dataset['state'] = state;
 }
 
+/** One page of the navigation stack, with the initData it was given. */
+interface NavigationEntry {
+  /** The editor's text. */
+  readonly initData: string;
+  readonly url: string;
+}
+
+interface SourceRequest {
+  /** The initData text to pass; the editor's, unless given. */
+  readonly initData?: string;
+  /** What the status calls the page. A template's is its URL. */
+  readonly label: string;
+  /**
+   * A page opened from the canvas: it is given no initData, and is not read
+   * from the selected ZIP.
+   */
+  readonly opened?: boolean;
+  /** The navigation stack entry this load goes back or forward to. */
+  readonly target?: number;
+  /** Loads the entry template rather than the XML editor's source. */
+  readonly template?: boolean;
+}
+
 function installSources(
   shell: Shell,
   renderer: PreviewRenderer,
   performancePanel: PerformancePanel,
-): (label: string, template?: boolean) => Promise<void> {
+): (request: SourceRequest) => Promise<void> {
   let rendering = false;
-  const entries: string[] = [];
+  const pageData = {
+    globalProps: new PageDataEditor('globalProps', shell.pageData.globalProps),
+    initData: new PageDataEditor('initData', shell.pageData.initData),
+  };
+  const entries: NavigationEntry[] = [];
   let position = -1;
 
   const updateNavigation = (): void => {
     shell.navigation.replaceChildren(...(entries.length === 0
       ? [new Option('No pages yet')]
-      : entries.map((url, index) => {
+      : entries.map(({ url }, index) => {
         const label = url.startsWith(document.baseURI) ? url.slice(document.baseURI.length) : url;
         return new Option(`${index + 1}. ${label}`, String(index));
       })));
@@ -1599,34 +1751,84 @@ function installSources(
     shell.forwardButton.disabled = rendering || position >= entries.length - 1;
     shell.navigation.disabled = rendering || entries.length === 0;
     shell.navigation.selectedIndex = Math.max(0, position);
-    shell.navigation.title = entries[position] ?? '';
+    shell.navigation.title = entries[position]?.url ?? '';
     shell.navigationPosition.textContent = `${position + 1} / ${entries.length}`;
   };
 
-  const renderSource = async (label: string, template = false, target?: number): Promise<void> => {
+  // An editor whose text a load cannot pass is shown, with its error under it,
+  // since the load may have been asked for with another tab selected.
+  const readPageData = (
+    name: PageDataName,
+    text: string,
+  ): Record<string, unknown> | undefined => {
+    try {
+      return parsePageData(text);
+    } catch (error) {
+      selectSourceView(shell, name);
+      shell.pageData[name].editor.focus();
+      throw new TypeError(`${name}: ${errorMessage(error)}`, { cause: error });
+    }
+  };
+
+  const setBusy = (busy: boolean): void => {
+    rendering = busy;
+    updateNavigation();
+    shell.sourceForm.setAttribute('aria-busy', String(busy));
+    updateLoadButton(shell);
+    shell.loadButton.disabled = busy;
+    shell.zipInput.disabled = busy;
+    shell.entryInput.disabled = busy;
+    shell.editor.readOnly = busy;
+    pageData.initData.readOnly = busy;
+    pageData.globalProps.readOnly = busy;
+  };
+
+  const renderSource = async ({
+    label,
+    opened = false,
+    initData = opened ? '' : pageData.initData.text,
+    target,
+    template = false,
+  }: SourceRequest): Promise<void> => {
     if (rendering) {
       return;
     }
     // Lynx's `openTime`: the instant the page was asked for, before anything
     // of the load has run.
     const openTime = Date.now();
-    rendering = true;
-    updateNavigation();
-    const entry = shell.entryInput.value.trim();
+    const entry = label.trim();
     const status = template ? shell.uploadStatus : shell.sourceStatus;
     const setStatus = (value: string, state: SourceState): void => {
       status.textContent = value;
       status.dataset['state'] = state;
     };
-    shell.editor.readOnly = true;
-    shell.editorForm.setAttribute('aria-busy', 'true');
-    shell.renderButton.disabled = true;
-    shell.loadButton.disabled = true;
-    shell.loadButton.textContent = template ? 'Loading…' : 'Load template';
-    shell.zipInput.disabled = true;
-    shell.entryInput.disabled = true;
-    shell.uploadPanel.setAttribute('aria-busy', 'true');
-    shell.renderButtonLabel.textContent = 'Rendering…';
+    let options: LoadOptions;
+    try {
+      options = {
+        initData: readPageData('initData', initData),
+        globalProps: readPageData('globalProps', pageData.globalProps.text),
+        openTime,
+      };
+    } catch (error) {
+      const message = errorMessage(error);
+      setStatus(`Not loaded: ${message}`, 'error');
+      // The source panel, and so the status, may be hidden.
+      shell.message.textContent = `${label} was not loaded: ${message}`;
+      // Puts the stack's list back on the page still shown.
+      updateNavigation();
+      throw error;
+    }
+    // Only a load that starts changes the source, and all of it, so a URL is
+    // never left beside another page's initData.
+    if (template) {
+      shell.entryInput.value = label;
+    }
+    if (opened) {
+      shell.zipInput.value = '';
+      shell.zipStatus.textContent = 'No ZIP selected';
+    }
+    pageData.initData.text = initData;
+    setBusy(true);
     setStatus(`Rendering ${label}…`, 'pending');
     setIndicator(shell.renderer, 'Rendering…', 'pending');
     shell.message.textContent = `Preparing the native Lynx view for ${label}…`;
@@ -1634,20 +1836,34 @@ function installSources(
     performancePanel.begin(template ? entry : label);
     try {
       if (template) {
-        await renderer.renderTemplate(entry, shell.zipInput.files?.[0], openTime);
-        if (target === undefined) {
-          entries.splice(position + 1, entries.length, entry);
-          position = entries.length - 1;
-        } else {
+        await renderer.renderTemplate(entry, shell.zipInput.files?.[0], options);
+        if (target !== undefined) {
           position = target;
+        } else if (entries[position]?.url === entry) {
+          // Loading the page on show again, as each edit of its page data
+          // does, replaces its entry.
+          entries[position] = { initData, url: entry };
+        } else {
+          entries.splice(position + 1, entries.length, { initData, url: entry });
+          position = entries.length - 1;
         }
       } else {
-        await renderer.render(shell.editor.value, openTime);
+        await renderer.render(shell.editor.value, options);
         // Submitted XML has no reloadable URL.
         entries.length = 0;
         position = -1;
       }
-      setStatus(`Rendered ${label}`, 'ok');
+      pageData.initData.markPassed();
+      pageData.globalProps.markPassed();
+      const passed = (['initData', 'globalProps'] as const).filter(
+        (name) => options[name] !== undefined,
+      );
+      setStatus(
+        passed.length === 0
+          ? `Rendered ${label}`
+          : `Rendered ${label} with ${passed.join(' and ')}`,
+        'ok',
+      );
       setIndicator(shell.renderer, 'Offscreen WebGPU', 'ok');
       shell.message.textContent =
         'Render complete. The Render Worker, canvas, and Wasm instance stay warm for the next submission.';
@@ -1658,26 +1874,16 @@ function installSources(
       shell.message.textContent = `Unable to render ${label}: ${message}`;
       throw error;
     } finally {
-      rendering = false;
-      updateNavigation();
-      shell.editor.readOnly = false;
-      shell.editorForm.removeAttribute('aria-busy');
-      shell.renderButton.disabled = false;
-      shell.loadButton.disabled = false;
-      shell.loadButton.textContent = 'Load template';
-      shell.zipInput.disabled = false;
-      shell.entryInput.disabled = false;
-      shell.uploadPanel.removeAttribute('aria-busy');
-      shell.renderButtonLabel.textContent = 'Submit XML';
+      setBusy(false);
     }
   };
 
   const navigate = (target: number): void => {
-    const url = entries[target];
-    if (url === undefined || target === position || rendering) return;
-    shell.entryInput.value = url;
+    const next = entries[target];
+    if (next === undefined || target === position || rendering) return;
+    const { initData, url } = next;
     shell.tabLinks.find((link) => link.dataset['workspaceTab'] === 'canvas')?.click();
-    void renderSource(url, true, target).catch((error: unknown) => console.error(error));
+    void renderSource({ initData, label: url, target, template: true }).catch((error: unknown) => console.error(error));
   };
   shell.backButton.addEventListener('click', () => navigate(position - 1));
   shell.forwardButton.addEventListener('click', () => navigate(position + 1));
@@ -1689,22 +1895,20 @@ function installSources(
       setSourceStatus(shell, 'Changes ready to submit', 'idle');
     }
   });
-  shell.editor.addEventListener('keydown', (event) => {
+  // From any editor of the form; Enter alone is a line break there.
+  shell.sourceForm.addEventListener('keydown', (event) => {
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
       event.preventDefault();
-      shell.editorForm.requestSubmit();
+      shell.sourceForm.requestSubmit();
     }
   });
-  shell.editorForm.addEventListener('submit', (event) => {
+  shell.sourceForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    void renderSource('submitted XML').catch((error: unknown) => {
-      console.error(error);
-    });
-  });
-
-  shell.uploadPanel.addEventListener('submit', (event) => {
-    event.preventDefault();
-    void renderSource(shell.entryInput.value, true).catch((error: unknown) => {
+    const request: SourceRequest =
+      activeTab(shell) === 'lynx-xml'
+        ? { label: 'submitted XML' }
+        : { label: shell.entryInput.value, template: true };
+    void renderSource(request).catch((error: unknown) => {
       console.error(error);
     });
   });
@@ -1784,14 +1988,15 @@ async function start(shell: Shell, router: TabRouter): Promise<void> {
   );
   router.subscribe(() => renderer.scheduleResize());
   const renderSource = installSources(shell, renderer, performancePanel);
-  loader.load = renderSource;
+  loader.load = (url) =>
+    renderSource({ label: url, opened: true, template: true });
   const initialTab = workspaceTab(
     new URL(window.location.href).searchParams.get(TAB_PARAMETER),
   );
   if (initialTab === 'lynx-xml') {
-    await renderSource('demo.lynx.xml');
+    await renderSource({ label: 'demo.lynx.xml' });
   } else {
-    await renderSource(HOMEPAGE_TEMPLATE, true);
+    await renderSource({ label: HOMEPAGE_TEMPLATE, template: true });
   }
 }
 
