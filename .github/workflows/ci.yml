@@ -558,7 +558,9 @@ jobs:
         # `cargo build --benches` underneath, in the bench profile: fat LTO
         # and one codegen unit per crate, so every library sets `bench = false`
         # to keep this to the `benches/` targets and their dependencies.
-        run: cargo codspeed build -m memory ${{ steps.shard.outputs.benches }}
+        # `-j1`: one fat-LTO link can take about 10 GiB, so two at once do not
+        # fit in this runner's memory (docs/lto.md).
+        run: cargo codspeed build -m memory -j1 ${{ steps.shard.outputs.benches }}
         env:
           RUSTC_WRAPPER: sccache
           SCCACHE_GHA_ENABLED: "true"

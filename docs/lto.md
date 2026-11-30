@@ -104,6 +104,12 @@ With Apple's Clang, relinking one bench binary with `-j1` peaked at 2.4 GB
 binaries measured. Links run in parallel up to Cargo's job count, so a machine
 with many cores and little memory may need a lower `-j`.
 
+`cargo codspeed build -m memory` takes more. On the same Mac, a build of
+`paint` and `script_boundary` peaked at 17.7 GiB over all its processes, with
+two links running: their linkers held 9.0 and 6.8 GiB, and their rustc
+processes 1.9 GiB together. CI's memory benchmark job therefore builds with
+`-j1`. Linux was not measured.
+
 Speed, as instructions retired and cycles:
 
 - Rust fat LTO against ThinLTO: `seldon`'s `flexbox` −1.4% and −1.9%,
