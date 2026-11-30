@@ -490,7 +490,8 @@ jobs:
           token: ${{ secrets.CODSPEED_TOKEN }}
 
   # The build was 22 of this job's 26 minutes when it ran unsharded: 23 bench
-  # binaries, each a thin-LTO link, on a 4-vCPU runner. Each shard builds and
+  # binaries, each a thin-LTO link then, on a 4-vCPU runner. They are fat-LTO
+  # links now, which take more time and memory. Each shard builds and
   # runs the bench targets `.github/scripts/ci-shards.py` assigns it. The
   # package selection stays the whole workspace, so every unit keeps the
   # features it has in an unsharded `cargo codspeed build` and the measured
@@ -554,7 +555,7 @@ jobs:
           version: v0.18.0
 
       - name: Build benchmarks (CodSpeed, memory)
-        # `cargo build --benches` underneath, in the bench profile: thin LTO
+        # `cargo build --benches` underneath, in the bench profile: fat LTO
         # and one codegen unit per crate, so every library sets `bench = false`
         # to keep this to the `benches/` targets and their dependencies.
         run: cargo codspeed build -m memory ${{ steps.shard.outputs.benches }}

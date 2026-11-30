@@ -179,6 +179,9 @@ whose crates.io release otherwise forwards nested spawns to a parent protocol
 handler an explicit embedder Worker does not have; Chrome 135 supports the
 resulting nested module Worker.
 
+The library target is `cdylib` alone. With an `rlib` beside it Cargo leaves out
+the profile's LTO without a message (`docs/lto.md`, "Wasm").
+
 Page sources arrive through the Render Worker's own `fetch`: it registers the
 raw stylesheet and entry-MTS bytes with the `bobcat-resources` system it owns
 and calls `BobcatRenderer::load(entry_url, style_sheet_urls)`; the entry's

@@ -1,3 +1,5 @@
+cargo-features = ["profile-rustflags"]
+
 [workspace]
 resolver = "3"
 members = ["crates/*"]
@@ -170,9 +172,19 @@ module_name_repetitions = "allow"
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
 
+# Production builds (`release`, and `bench`, which inherits it) use
+# cross-language fat LTO: rustc merges the Rust crates into one bitcode module,
+# and the linker optimizes it together with QuickJS's C objects, which
+# `quickjs-rust-bridge`'s build script compiles to full-LTO bitcode in this
+# profile. `dev` and `test` use neither. docs/lto.md has the requirements.
 [profile.release]
-lto = "thin"
+lto = "fat"
 codegen-units = 1
+rustflags = ["-Clinker-plugin-lto"]
+
+# Build scripts and proc macros are linked without LTO.
+[profile.release.build-override]
+rustflags = []
 
 # Debug info is most of a dev `target`: on macOS it stays in the object files,
 # which Cargo then keeps beside every artifact. Workspace crates keep line

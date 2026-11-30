@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::{env, fs};
 
 fn main() {
@@ -186,6 +187,46 @@ fn configure_target(build: &mut cc::Build, target: &str, clang_target_feature_fl
             build.flag(flag);
         }
     }
+    configure_lto(build);
+}
+
+fn configure_lto(build: &mut cc::Build) {
+    if env::var("PROFILE").as_deref() != Ok("release")
+        || env::var_os("CARGO_FEATURE_BUILD_SCRIPT").is_some()
+    {
+        return;
+    }
+    if !build.get_compiler().is_like_clang() {
+        println!(
+            "cargo::warning=the C compiler is not Clang, so QuickJS is built without \
+             cross-language LTO (docs/lto.md)"
+        );
+        return;
+    }
+    build.flag("-flto=full");
+    if env::var("CARGO_CFG_TARGET_VENDOR").as_deref() == Ok("apple") {
+        build.flag("-fno-stack-check").archiver(toolchain_llvm_ar());
+    }
+}
+
+fn toolchain_llvm_ar() -> PathBuf {
+    let rustc = env::var_os("RUSTC").expect("Cargo always provides RUSTC");
+    let host = env::var("HOST").expect("Cargo always provides HOST");
+    let output = Command::new(rustc)
+        .args(["--print", "sysroot"])
+        .output()
+        .expect("rustc must print its sysroot");
+    let sysroot = String::from_utf8(output.stdout).expect("the sysroot must be UTF-8");
+    let llvm_ar = Path::new(sysroot.trim())
+        .join("lib/rustlib")
+        .join(host)
+        .join("bin/llvm-ar");
+    assert!(
+        llvm_ar.is_file(),
+        "{} is missing: install the `llvm-tools-preview` component",
+        llvm_ar.display()
+    );
+    llvm_ar
 }
 
 fn clang_target_feature_flags_from_cargo() -> Vec<String> {

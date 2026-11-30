@@ -1,3 +1,15 @@
+# C objects are compiled for the deployment target rustc uses. Without this,
+# cc-rs takes the SDK's version, and a production build would merge C and Rust
+# bitcode for different macOS versions (docs/lto.md).
+[env]
+MACOSX_DEPLOYMENT_TARGET = "11.0"
+
+[target.aarch64-apple-darwin]
+linker = ".cargo/macos-linker.sh"
+
+[target.x86_64-apple-darwin]
+linker = ".cargo/macos-linker.sh"
+
 [target.wasm32-unknown-unknown]
 # This section configures Rust and rust-lld. QuickJS's C objects are compiled
 # separately by cc-rs; `crates/bobcat-wasm/scripts/build.ts` probes and exports
