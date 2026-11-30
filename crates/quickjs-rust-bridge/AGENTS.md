@@ -125,6 +125,13 @@ and the audited C gaps route to Rust, stack and basic memory operations remain
 compiler builtins, and the bridge-unexposed `FILE`/standard-stream diagnostic
 API is compiled out rather than modelled as a platform ABI.
 
+In the `release` and `bench` profiles `build.rs` compiles the C sources to
+full-LTO bitcode, which the linker optimizes together with the Rust code. The
+`build-script` feature keeps them machine code for a copy that is linked into a
+build script, as `bobcat-core`'s is: a crate with this one in its
+`[build-dependencies]` must turn it on. `docs/lto.md` has the rules and what
+fails without them.
+
 The realm deliberately does not install JavaScript shared-memory primitives:
 both `Atomics` and `SharedArrayBuffer` are absent, while ordinary
 `ArrayBuffer`, typed arrays, and `DataView` remain available. This does not

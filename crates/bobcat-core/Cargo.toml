@@ -65,7 +65,7 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "ti
 # `build.rs` compiles the built-in modules to QuickJS bytecode with the same
 # bridge the engine runs them on, built for the build machine.
 [build-dependencies]
-quickjs-rust-bridge = { workspace = true }
+quickjs-rust-bridge = { workspace = true, features = ["build-script"] }
 
 [[bench]]
 name = "script_boundary"

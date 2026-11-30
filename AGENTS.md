@@ -285,6 +285,10 @@ section is the only place the absolute paths are spelled out.
   a host build of `quickjs-rust-bridge` — including for Wasm targets.
 - `cargo clippy`, `cargo test`, `cargo bench` (CodSpeed-compatible `divan`
   benches).
+- The `release` and `bench` profiles link with fat LTO across Rust and
+  QuickJS's C code; `dev` and `test` do not. It needs Clang and LLD: read
+  `docs/lto.md` before changing a profile, a linker or a C build, or when a
+  release link fails.
 - **Formatting: `cargo fmt -p <crate>` for the crates you touched, then
   `./.github/scripts/fmt-check.sh`**, which is what CI runs — it names the
   members from `cargo metadata` rather than from a list someone has to remember
