@@ -184,32 +184,36 @@ export interface LoadTimingFields {
 }
 
 /**
+ * The page data a load carries, each the JSON text the facade serialized and
+ * Rust hands to the page unread: `initData` for the page's init data and
+ * `globalProps` for `lynx.__globalProps`. A field a page is given none of is
+ * absent.
+ */
+export interface PageDataFields {
+  globalProps?: string
+  initData?: string
+}
+
+/**
  * What each operation carries besides `type`, `operation` and `request`.
- *
- * Every load carries an optional `globalProps`: the JSON text the facade
- * serialized for `lynx.__globalProps`, which Rust hands to the page unread,
- * and its `timing`.
+ * Every load carries its `PageDataFields` and its `timing`.
  */
 export interface RequestFields {
-  load: {
-    globalProps?: string
+  load: PageDataFields & {
     styleSheetUrls: string[]
     timing: LoadTimingFields
     url: string
   }
-  loadLynxXml: {
-    globalProps?: string
+  loadLynxXml: PageDataFields & {
     timing: LoadTimingFields
     url: string
   }
-  loadTemplate: {
-    globalProps?: string
+  loadTemplate: PageDataFields & {
     timing: LoadTimingFields
     url: string
   }
-  loadZip: {
+  loadZip: PageDataFields & {
     bytes: Uint8Array
-    globalProps?: string
     timing: LoadTimingFields
     url: string
   }

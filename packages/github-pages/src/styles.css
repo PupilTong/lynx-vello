@@ -259,8 +259,7 @@ h3 {
 }
 
 .source-panel,
-.upload-panel,
-.editor-panel,
+.source-form,
 .preview-panel {
   min-width: 0;
   min-height: 0;
@@ -849,11 +848,111 @@ h3 {
   text-align: center;
 }
 
-.upload-panel,
-.editor-panel {
-  display: grid;
-  grid-template-rows: auto auto auto;
+.source-form {
   background: #10141b;
+}
+
+/* The page source and the two pieces of page data a load passes with it. They
+   sit under the heading, so its load button is in view with any of them. */
+.source-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 0 14px;
+  border-bottom: 1px solid #2b313d;
+  background: #151922;
+}
+
+.source-tab {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 42px;
+  margin-bottom: -1px;
+  padding: 8px 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: #8d95a2;
+  background: none;
+  font-size: 0.8rem;
+  font-weight: 620;
+  cursor: pointer;
+  transition:
+    color 160ms ease,
+    border-color 160ms ease;
+}
+
+.source-tab:hover {
+  color: #f6f0e8;
+}
+
+.source-tab[aria-selected="true"] {
+  border-bottom-color: #c8f560;
+  color: #f6f0e8;
+}
+
+.source-tab:focus-visible {
+  outline-offset: -3px;
+}
+
+/* A page-data tab's mark: filled when the page on the canvas was given the
+   editor's value, hollow when a load is needed to pass it, and an
+   exclamation mark when the text is not a JSON object. */
+.source-tab[data-state="passed"]::after,
+.source-tab[data-state="edited"]::after {
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid #c8f560;
+  border-radius: 50%;
+  content: "";
+}
+
+.source-tab[data-state="passed"]::after {
+  background: #c8f560;
+}
+
+.source-tab[data-state="edited"]::after {
+  border-color: #ffc857;
+}
+
+.source-tab[data-state="error"]::after {
+  width: 15px;
+  border-radius: 50%;
+  color: #0d1017;
+  background: #ff7d52;
+  font-size: 0.68rem;
+  font-weight: 800;
+  line-height: 15px;
+  content: "!";
+}
+
+.page-data > .field-help {
+  padding: 16px 20px;
+}
+
+.page-data code {
+  color: #d9dee7;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.74rem;
+}
+
+.page-data-footer {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 20px;
+}
+
+.page-data-footer [data-state="passed"] {
+  color: #c8f560;
+}
+
+.page-data-footer [data-state="edited"] {
+  color: #ffc857;
+}
+
+.page-data-footer [data-state="error"] {
+  color: #ff7d52;
 }
 
 .upload-fields {
@@ -982,7 +1081,27 @@ h3 {
   white-space: nowrap;
 }
 
-#render-xml,
+.secondary-button {
+  flex: 0 0 auto;
+  min-height: 30px;
+  padding: 4px 12px;
+  border: 1px solid #39404d;
+  border-radius: 8px;
+  color: #f6f0e8;
+  background: #1b202a;
+  font-size: 0.74rem;
+  cursor: pointer;
+}
+
+.secondary-button:enabled:hover {
+  border-color: #c8f560;
+}
+
+.secondary-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 .primary-button {
   display: inline-flex;
   flex: 0 0 auto;
@@ -1006,18 +1125,16 @@ h3 {
     transform 160ms ease;
 }
 
-#render-xml:hover:not(:disabled),
 .primary-button:hover:not(:disabled) {
   background: #d6ff75;
   border-color: #d6ff75;
   transform: translateY(-1px);
 }
 
-#render-xml:active:not(:disabled) {
+.primary-button:active:not(:disabled) {
   transform: translateY(0);
 }
 
-#render-xml:disabled,
 .primary-button:disabled {
   border-color: #2b313d;
   color: #78808e;
@@ -1025,24 +1142,15 @@ h3 {
   cursor: not-allowed;
 }
 
-.editor-panel[aria-busy="true"] #render-xml,
-.upload-panel[aria-busy="true"] .primary-button {
+.source-form[aria-busy="true"] .primary-button {
   border-color: rgb(200 245 96 / 24%);
   color: #c8f560;
   background: rgb(200 245 96 / 7%);
   cursor: progress;
 }
 
-.button-arrow {
-  font-size: 0.94rem;
-  line-height: 1;
-}
-
-.editor-panel[aria-busy="true"] .button-arrow {
-  animation: pending-arrow 900ms ease-in-out infinite alternate;
-}
-
-#lynx-xml-editor {
+.code-editor {
+  display: block;
   width: 100%;
   height: 26rem;
   min-width: 0;
@@ -1063,30 +1171,38 @@ h3 {
   white-space: pre;
 }
 
-#lynx-xml-editor::placeholder {
+.page-data .code-editor {
+  height: 16rem;
+  min-height: 8rem;
+  resize: vertical;
+  border-block: 1px solid #2b313d;
+  white-space: pre-wrap;
+}
+
+.code-editor::placeholder {
   color: #68707e;
 }
 
-#lynx-xml-editor:focus-visible {
+.code-editor:focus-visible {
   outline: 0;
   box-shadow: inset 0 0 0 2px #c8f560;
 }
 
-#lynx-xml-editor[readonly] {
+.code-editor[readonly] {
   color: #a8afbb;
   cursor: progress;
 }
 
-#lynx-xml-editor::-webkit-scrollbar {
+.code-editor::-webkit-scrollbar {
   width: 11px;
   height: 11px;
 }
 
-#lynx-xml-editor::-webkit-scrollbar-track {
+.code-editor::-webkit-scrollbar-track {
   background: #0d1017;
 }
 
-#lynx-xml-editor::-webkit-scrollbar-thumb {
+.code-editor::-webkit-scrollbar-thumb {
   border: 3px solid #0d1017;
   border-radius: 8px;
   background: #39404d;
@@ -1151,6 +1267,10 @@ h3 {
 #source-status[data-state="error"]::before {
   background: #ff7d52;
   box-shadow: 0 0 0 3px rgb(255 125 82 / 11%);
+}
+
+.code-editor[aria-invalid="true"]:focus-visible {
+  box-shadow: inset 0 0 0 2px #ff7d52;
 }
 
 #upload-status[data-state="error"] {
@@ -1231,18 +1351,6 @@ h3 {
   }
 }
 
-@keyframes pending-arrow {
-  from {
-    opacity: 0.5;
-    transform: translate(-2px, 2px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translate(1px, -1px);
-  }
-}
-
 @media (max-width: 900px) {
   .workspace-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -1255,7 +1363,7 @@ h3 {
     border-bottom: 1px solid #2b313d;
   }
 
-  #lynx-xml-editor {
+  .code-editor {
     height: min(66vw, 480px);
     min-height: 340px;
   }
@@ -1354,19 +1462,10 @@ h3 {
     min-height: 78px;
   }
 
-  .editor-heading {
-    align-items: center;
-  }
-
-  #render-xml,
   .primary-button {
     min-height: 36px;
     padding-right: 10px;
     padding-left: 12px;
-  }
-
-  .button-arrow {
-    display: none;
   }
 
   #canvas-size {
@@ -1376,7 +1475,7 @@ h3 {
     text-overflow: ellipsis;
   }
 
-  #lynx-xml-editor {
+  .code-editor {
     min-height: 330px;
     padding: 18px;
     font-size: 0.75rem;

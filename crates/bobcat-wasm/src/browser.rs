@@ -302,6 +302,7 @@ impl BobcatRenderer {
         entry_url: String,
         style_sheet_urls: Vec<String>,
         background_entry_url: Option<String>,
+        init_data: Option<String>,
         global_props: Option<String>,
     ) -> Result<(), JsValue> {
         self.ensure_running()?;
@@ -318,7 +319,7 @@ impl BobcatRenderer {
                 &self.locale,
             )
         };
-        self.load_sources(sources, global_props).await
+        self.load_sources(sources, init_data, global_props).await
     }
 
     #[wasm_bindgen(js_name = loadTemplate)]
@@ -326,6 +327,7 @@ impl BobcatRenderer {
         &mut self,
         url: String,
         bytes: Vec<u8>,
+        init_data: Option<String>,
         global_props: Option<String>,
     ) -> Result<(), JsValue> {
         self.ensure_running()?;
@@ -334,6 +336,7 @@ impl BobcatRenderer {
         page.register_in_background(&self.resources);
         self.load_sources(
             page.view_sources(self.screen, self.device, &self.locale),
+            init_data,
             global_props,
         )
         .await
@@ -344,6 +347,7 @@ impl BobcatRenderer {
         &mut self,
         entry_url: String,
         bytes: Vec<u8>,
+        init_data: Option<String>,
         global_props: Option<String>,
     ) -> Result<(), JsValue> {
         self.ensure_running()?;
@@ -356,6 +360,7 @@ impl BobcatRenderer {
         page.register_with(&self.resources);
         self.load_sources(
             page.view_sources(self.screen, self.device, &self.locale),
+            init_data,
             global_props,
         )
         .await
@@ -745,6 +750,7 @@ impl BobcatRenderer {
     async fn load_sources(
         &mut self,
         mut sources: ViewSources,
+        init_data: Option<String>,
         global_props: Option<String>,
     ) -> Result<(), JsValue> {
         let base_url = Url::parse(&sources.base_url).map_err(js_error)?;
@@ -766,6 +772,7 @@ impl BobcatRenderer {
         sources.default_font_family = self.default_font_family.clone();
         sources.fallback_fonts = self.fallback_fonts.clone();
         sources.locale.clone_from(&self.locale);
+        sources.init_data = init_data;
         sources.global_props = global_props;
         if self
             .painter
