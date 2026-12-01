@@ -21,7 +21,8 @@ const SHEET: &str = "* { display: block; font-family: Ahem; font-size: 10px; lin
                      .scroll { display: flex; flex-direction: column; overflow: scroll; width: 100px; height: 50px; } \
                      .tall { width: 40px; height: 40px; flex-shrink: 0; } \
                      .skip { content-visibility: hidden; } \
-                     .pad { padding: 7px 3px; margin-top: 5px; }";
+                     .pad { padding: 7px 3px; margin-top: 5px; } \
+                     .flex { display: flex; }";
 
 struct Host;
 
@@ -35,6 +36,7 @@ impl AccessibilityHost<()> for Host {
                 semantics.activatable = true;
             }
             Some("img") => semantics.role = Some(Role::Image),
+            Some("tag") => semantics.role = Some(Role::Label),
             _ => {}
         }
         semantics.label = node.attribute("label").map(Into::into);
@@ -45,6 +47,12 @@ impl AccessibilityHost<()> for Host {
             _ => Exposure::Auto,
         };
         semantics.activatable |= node.attribute("onactivate").is_some();
+        semantics.value = node.attribute("ax-value").map(Into::into);
+        semantics.role_description = node.attribute("ax-roledesc").map(Into::into);
+        semantics.disabled = node.attribute("ax-disabled").is_some();
+        semantics.selected = node
+            .attribute("ax-selected")
+            .map(|selected| selected == "true");
         semantics
     }
 }
@@ -165,6 +173,18 @@ fn line(node: &NodeRef, depth: usize, out: &mut String) {
     }
     if node.supports_action(Action::Focus, &|_| FilterResult::Include) {
         out.push_str(" focusable");
+    }
+    if data.supports_action(Action::ScrollIntoView) {
+        out.push_str(" scrolls-into-view");
+    }
+    if let Some(description) = data.role_description() {
+        let _ = write!(out, " role-description={description:?}");
+    }
+    if data.is_disabled() {
+        out.push_str(" disabled");
+    }
+    if let Some(selected) = data.is_selected() {
+        let _ = write!(out, " selected={selected}");
     }
     if data.is_modal() {
         out.push_str(" modal");
@@ -409,7 +429,7 @@ fn html_elements_take_their_roles() {
             r#"
             Document focused
             +Dialog modal
-            ++Button label="OK" click
+            ++Button label="OK" click scrolls-into-view
             +Canvas
             "#
         )
@@ -591,4 +611,186 @@ fn deactivation_drops_state() {
     let again = harness.update().expect("a full update");
     assert!(again.tree.is_some());
     assert_eq!(again.nodes.len(), first.nodes.len());
+}
+
+#[test]
+fn host_states_are_set_and_suppression_drops_them() {
+    let mut harness = Harness::new();
+    let root = harness.root;
+    let states = [
+        ("ax-value", "3 of 5"),
+        ("ax-roledesc", "stepper"),
+        ("ax-disabled", ""),
+        ("ax-selected", "true"),
+    ];
+    harness.element(root, "button", &states);
+    let mut suppressed = states.to_vec();
+    suppressed.push(("exposure", "suppress"));
+    let quiet = harness.element(root, "button", &suppressed);
+    harness.element(root, "div", &[("ax-selected", "false"), ("label", "Off")]);
+    harness.update();
+    assert_eq!(
+        harness.dump(),
+        dedent(
+            r#"
+            Document focused
+            +Button value="3 of 5" click role-description="stepper" disabled selected=true
+            +Group label="Off" selected=false
+            "#
+        )
+    );
+    let tree = harness.tree.as_ref().expect("a tree");
+    let quiet = tree
+        .state()
+        .node_by_tree_local_id(accesskit::NodeId(quiet.to_bits()), accesskit::TreeId::ROOT)
+        .expect("a suppressed node stays in the tree");
+    assert_eq!(quiet.role(), Role::GenericContainer);
+    assert!(quiet.data().value().is_none() && quiet.data().role_description().is_none());
+    assert!(!quiet.data().is_disabled() && quiet.data().is_selected().is_none());
+}
+
+#[test]
+fn a_label_role_reads_its_label_as_its_value() {
+    let mut harness = Harness::new();
+    let root = harness.root;
+    harness.element(root, "tag", &[("label", "Price")]);
+    harness.element(root, "tag", &[("label", "Name"), ("ax-value", "Kept")]);
+    harness.update();
+    assert_eq!(
+        harness.dump(),
+        dedent(
+            r#"
+            Document focused
+            +Label label="Price" value="Price"
+            +Label label="Name" value="Kept"
+            "#
+        )
+    );
+}
+
+#[test]
+fn children_presentational_roles_hide_their_children_and_keep_their_names() {
+    let mut harness = Harness::new();
+    let root = harness.root;
+    let button = harness.element(root, "button", &[]);
+    let row = harness.element(button, "div", &[]);
+    let caption = harness.element(row, "div", &[]);
+    harness.text(caption, "Send");
+    harness.element(row, "img", &[("label", "arrow")]);
+    let image = harness.element(root, "img", &[("label", "Cat")]);
+    let inner = harness.element(image, "button", &[("label", "Inside")]);
+    harness.update();
+    assert_eq!(
+        harness.dump(),
+        dedent(
+            r#"
+            Document focused
+            +Button click
+            +Image label="Cat"
+            "#
+        )
+    );
+    let tree = harness.tree.as_ref().expect("a tree");
+    let node = |id: NodeId| {
+        tree.state()
+            .node_by_tree_local_id(accesskit::NodeId(id.to_bits()), accesskit::TreeId::ROOT)
+            .expect("a node")
+    };
+    assert_eq!(node(button).label().as_deref(), Some("Send arrow"));
+    assert!(node(row).data().is_hidden());
+    assert!(!node(caption).data().is_hidden());
+    assert!(node(caption).is_hidden());
+    assert!(node(inner).data().is_hidden());
+}
+
+#[test]
+fn exposed_nodes_in_a_scroller_scroll_into_view() {
+    let mut harness = Harness::new();
+    let root = harness.root;
+    harness.element(root, "button", &[("label", "Outside")]);
+    let scroller = harness.element(root, "div", &[("class", "scroll")]);
+    let item = harness.element(scroller, "div", &[("class", "tall")]);
+    harness.element(item, "button", &[("label", "Deep")]);
+    let note = harness.element(scroller, "div", &[("class", "tall")]);
+    harness.text(note, "Note");
+    harness.update();
+    assert_eq!(
+        harness.dump(),
+        dedent(
+            r#"
+            Document focused
+            +Button label="Outside" click
+            +Button label="Deep" click scrolls-into-view
+            +Label value="Note" scrolls-into-view
+            "#
+        )
+    );
+    let tree = harness.tree.as_ref().expect("a tree");
+    let item = tree
+        .state()
+        .node_by_tree_local_id(accesskit::NodeId(item.to_bits()), accesskit::TreeId::ROOT)
+        .expect("a node");
+    assert!(!item.data().supports_action(Action::ScrollIntoView));
+}
+
+#[test]
+fn editing_hosts_take_the_role_of_their_type() {
+    let mut harness = Harness::new();
+    let root = harness.root;
+    for kind in ["search", "email", "number", "tel", "url", "date"] {
+        let field = harness.element(root, "div", &[("contenteditable", ""), ("type", kind)]);
+        harness.text(field, "x");
+    }
+    harness.update();
+    assert_eq!(
+        harness.dump(),
+        dedent(
+            r#"
+            Document focused
+            +SearchInput value="x" focusable
+            +EmailInput value="x" focusable
+            +NumberInput value="x" focusable
+            +PhoneNumberInput value="x" focusable
+            +UrlInput value="x" focusable
+            +TextInput value="x" focusable
+            "#
+        )
+    );
+}
+
+#[test]
+fn loose_text_in_anonymous_boxes_is_exposed_in_box_order() {
+    let mut harness = Harness::new();
+    let root = harness.root;
+    let row = harness.element(root, "div", &[("class", "flex"), ("onactivate", "")]);
+    let head = harness.text(row, "Loose");
+    let button = harness.element(row, "button", &[("label", "Mid")]);
+    let contents = harness.element(row, "div", &[("class", "contents")]);
+    harness.text(contents, "Tail");
+    harness.update();
+    assert_eq!(
+        harness.dump(),
+        dedent(
+            r#"
+            Document focused
+            +Label value="Loose" click
+            +Button label="Mid" click
+            +Label value="Tail" click
+            "#
+        )
+    );
+    harness.check_rects();
+
+    let tree = harness.tree.as_ref().expect("a tree");
+    let first = tree.state().root().children().next().expect("the row");
+    let boxes: Vec<_> = first
+        .children()
+        .map(|child| NodeId::from_bits(child.locate().0.0).expect("a node id"))
+        .collect();
+    assert_eq!(boxes[1], button);
+    assert_eq!(harness.doc.accessibility_element(boxes[0]), Some(row));
+    assert_eq!(harness.doc.accessibility_element(button), Some(button));
+
+    harness.doc.set_text_node_data(head, "Moved");
+    assert_eq!(harness.changed(), vec![boxes[0]]);
 }

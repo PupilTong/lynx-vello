@@ -93,6 +93,7 @@
 //!
 //! [`NodeId`]: terminus::link::NodeId
 
+pub(crate) mod accessibility;
 mod base_methods;
 mod blur_view;
 #[cfg(test)]

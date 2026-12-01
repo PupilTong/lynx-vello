@@ -156,6 +156,19 @@ would host it:
   implemented — `lynx.fetchBundle` plus `lynx.loadScript` on both threads,
   registered by the same `ContainerSources` a page is — and so is
   `require`'s own `.json` parse.
+- **The rest of accessibility** (`crates/bobcat-core/docs/accessibility.md`).
+  `bobcat-core` publishes AccessKit tree updates and runs `Click`, `Focus`
+  and `ScrollIntoView`; nothing consumes them yet. Not built: the platform
+  adapters (macOS, Windows, Linux) in `crates/bobcat-cli`, and in
+  `crates/bobcat-wasm` the DOM mirror Chrome's assistive technology would
+  read; the Lynx `accessibility-elements`, `accessibility-elements-a11y`,
+  `accessibility-exclusive-focus`, `accessibility-actions` and `a11y-id`
+  attributes, `LynxAccessibilityModule`, the UI methods
+  `requestAccessibilityFocus`, `fetchAccessibilityTargets` and `innerText`,
+  and the events `activeElement`, `a11y-mutations` and
+  `accessibilityaction`; text runs (`Role::TextRun`, character geometry) in
+  `crates/terminus/src/accessibility/`; and CSS transforms in node
+  rectangles, which follow `bounding_client_rect` and ignore them.
 - **Devtools.** A first Chrome DevTools Protocol backend exists behind the
   `devtools` features of `crates/bobcat-core`, `crates/terminus` and
   `crates/quickjs-rust-bridge` (`docs/devtools-design.md`; the code is

@@ -434,6 +434,7 @@ dependencies = [
 name = "bobcat-core"
 version = "0.1.0"
 dependencies = [
+ "accesskit_consumer",
  "bobcat-source",
  "bytes",
  "codspeed-divan-compat",

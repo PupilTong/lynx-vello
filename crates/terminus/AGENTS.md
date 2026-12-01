@@ -324,9 +324,10 @@ Subsystems:
   (`has_pending_selectionchange`/`take_selectionchange`).
 - `accessibility/` — the accessibility tree as `accesskit::TreeUpdate`
   values (`link::accessibility`, `link::accesskit`):
-  `set_accessibility_active`, and `accessibility_update`, which the owner
+  `set_accessibility_active`, `accessibility_update`, which the owner
   calls after `layout` with an `AccessibilityHost` answering each element's
-  `ElementSemantics`. It walks the whole flat tree on every call and returns
+  `ElementSemantics`, and `accessibility_element`, the element an action on
+  a node id runs at. It walks the whole flat tree on every call and returns
   the nodes that differ from the ones it last returned; while inactive the
   document holds no accessibility state. The rules are in
   `docs/terminus-architecture.md`, "Accessibility tree".

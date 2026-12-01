@@ -181,6 +181,8 @@ pub(crate) enum ToMain {
     },
     Vsync(f64),
     Edit(terminus::link::editing::Command),
+    AccessibilityActive(bool),
+    AccessibilityAction(Box<terminus::link::accesskit::ActionRequest>),
     TextInputSource(crate::editing::TextInputSource),
     DeviceSize(crate::view::DeviceSize),
     Posted,
@@ -249,6 +251,7 @@ pub(crate) enum ViewNotice {
         completion: SourceCompletion,
     },
     TextInputState(Box<terminus::link::editing::TextInputState>),
+    AccessibilityUpdate(Box<terminus::link::accesskit::TreeUpdate>),
     NativeModuleCall {
         caller: Option<WorkerKey>,
         call: u64,

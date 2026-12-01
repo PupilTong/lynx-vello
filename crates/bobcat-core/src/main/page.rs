@@ -390,6 +390,12 @@ impl Page {
                 }
             }
             ToMain::TextInputSource(source) => runtime.set_text_input_source(source),
+            ToMain::AccessibilityActive(active) => runtime.set_accessibility_active(active),
+            ToMain::AccessibilityAction(request) => {
+                for error in runtime.perform_accessibility_action(js, &request) {
+                    policy::report(self, Scene::Listener, error.into_script_error());
+                }
+            }
             ToMain::DeviceSize(device) => runtime.set_device_size(device),
             ToMain::Vsync(milliseconds) => {
                 if let Err(error) = runtime.vsync(js, milliseconds) {
@@ -952,3 +958,7 @@ mod font_face_tests;
 #[cfg(test)]
 #[path = "editing_tests.rs"]
 mod editing_tests;
+
+#[cfg(test)]
+#[path = "accessibility_tests.rs"]
+mod accessibility_tests;
