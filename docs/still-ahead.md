@@ -34,8 +34,9 @@ would host it:
   has no fling or velocity, no `consume-slide-event`, no per-element
   `GestureDetector`/arena relations, no `auxclick` or `contextmenu`, and no
   boundary change for a still pointer that a scroll or a layout change moves
-  under another node (`click`, `dblclick`, `:active`, the compatibility mouse
-  events and the boundary events are built); `tapSlop` is the default 50 px rather than the page config's.
+  under another node (`click`, `dblclick`, `:active`, `:hover`, the
+  compatibility mouse events and the boundary events are built); `tapSlop` is
+  the default 50 px rather than the page config's.
 - **The rest of the `<image>` element surface.** `src`, `placeholder`,
   `mode`, `auto-size` and `blur-radius` work, `load` (with the bitmap's
   natural size) and `error` fire, non-bubbling, through the component-event
