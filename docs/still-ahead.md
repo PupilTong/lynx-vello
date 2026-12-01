@@ -14,21 +14,21 @@ would host it:
   what a UA sheet can say about `list` and `list-item`: the scroll axis, the
   `list-type` layout modes (`flow` = grid, `waterfall` = `grid-lanes`), cells
   virtualized by `content-visibility: auto` with a `100cqh` estimate fallback,
-  and the `span-count`/`column-count`/`sticky-offset`/
-  `estimated-main-axis-size-px` `attr()` declarations. The span registration
+  the `span-count`/`column-count`/`sticky-offset`/
+  `estimated-main-axis-size-px` `attr()` declarations, sticky cells under a
+  `sticky="true"` list (`sticky-top`/`sticky-bottom` on either axis) and
+  `item-snap`/`paging-enabled` scroll snapping. The span registration
   defaults to one; `span-count` takes precedence over `column-count`, and the
   track count is at least one. Sticky offsets are numeric pixels clamped at
-  zero. Cell estimates feed `contain-intrinsic-size` directly through
-  `attr(estimated-main-axis-size-px px, 100cqh)` (`100cqw` horizontally).
-  Estimates require nonnegative numbers; no Rust estimate adapter is needed.
-  Remembered sizes still win through the normal containment path.
-  Underneath it, the data protocol —
-  `__SetAttribute(element, "update-list-info", …)` — delivers a compiled
-  `<list>`'s cells as real element children, which is the only path one
-  receives children on. `<list>` is a `terminus::link::CustomElement` for its UI
-  methods only (`scrollToPosition`, `scrollBy`, `autoScroll`,
-  `getScrollContainerInfo`, `getVisibleCells`): there is no cell recycling,
-  no threshold or scroll events, and no sticky-bottom or snap rules
+  zero. Cell estimates feed `contain-intrinsic-size` directly, require
+  nonnegative numbers, and yield to remembered sizes. Underneath it, the data
+  protocol — `__SetAttribute(element, "update-list-info", …)` — delivers a
+  compiled `<list>`'s cells as real element children. `<list>` is a
+  `terminus::link::CustomElement` with five UI methods and the
+  `scrolltoupper`/`scrolltolower`, `scrolltoupperedge`/`scrolltoloweredge`
+  and `snap` events. Still missing: cell recycling, `layoutcomplete`,
+  `scrollstatechange`, `scroll-event-throttle`, `need-visible-item-info`
+  (`attachedCells`), `getScrollInfo` and the scrollbar rules
   (`docs/tracking/deviations.md`).
 - **Gesture detectors and the arena.** `crates/terminus/src/painter/gesture.rs`
   has no fling or velocity, no `:active` driving, no `consume-slide-event`, no
@@ -79,9 +79,9 @@ would host it:
 - **The text `layout` event.** The per-line ranges `seldon`'s
   `TextBlock::lines` reports have no delivery path.
 - **`rpx`-aware view/device policy** and the rest of the `<list>` component
-  (scroll and threshold events, sticky cells and snapping; the
-  layout mapping and virtualization are UA rules already, and five UI methods
-  are built).
+  (cell recycling, `layoutcomplete`, `scrollstatechange`; the layout mapping,
+  virtualization, sticky cells and snapping are UA rules already, and the
+  scroll events and five UI methods are built).
 - **Animated image frames off macOS.** Only `ImageIO` decodes an animated
   image's frames by index; gdk-pixbuf and the browser's `Image` decoder answer
   the first frame (`docs/picture-source-design.md` step 5 takes up the

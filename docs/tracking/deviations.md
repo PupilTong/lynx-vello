@@ -1367,7 +1367,8 @@ consequential choice about whether to follow the spec or the quirk.
   listener there also hears the next pass and nothing before it.
 - **Lynx scroll-state events (2026-10-20, user ruling)** — Lynx-only
   (bucket 2). `scroll-view` and `list` fire `scrolltoupper` and
-  `scrolltolower`; `x-swiper` `scrollstart`, `change`, `scrollend` and
+  `scrolltolower`; `list` also fires `scrolltoupperedge`,
+  `scrolltoloweredge` and `snap` (2026-12-01); `x-swiper` `scrollstart`, `change`, `scrollend` and
   `transition`; `viewpager`/`x-viewpager-ng` `offsetchange`, `change` and
   `willchange`; `x-refresh-view` `headershow`, `headeroffset`,
   `footeroffset`, `headerreleased`, `footerreleased`, `startrefresh` and
@@ -1400,6 +1401,40 @@ consequential choice about whether to follow the spec or the quirk.
     `upper-threshold-item-count`/`lower-threshold-item-count` is its only
     form (`XListEvents.ts:90-137,186-233`), which is built here too.
     **Flagged for the user**: 0 against native's 50.
+  - *A `list`'s `scrolltoupperedge`/`scrolltoloweredge` fire on entering
+    the edge, from the list's own `scroll`*: two more `ScrollEdges` zones,
+    offset at most 0 and at least the largest offset on the scrolling axis,
+    with the threshold events' gate and `detail`. web-core decides them with
+    the same sentinel observers as the threshold events
+    (`XListEvents.ts:392-438`), so they also fire at the first render and on
+    a layout change that brings a sentinel into view, which these never do.
+    Native sends each on every scroll, diff and layout that finds the list at
+    its edge, not only on entering it, with a zero delta and an
+    `eventSource`, beside a `scrolltonormalstate` when it is at neither edge
+    (`core/list/decoupled_list_event_manager.cc:136-206`); that repetition
+    and `scrolltonormalstate` are not built.
+  - *A `list`'s `snap` is web-core's*: fired at the list's own `scrollend`
+    when the list has `item-snap` and a listener, detail
+    `{position, scrollTop, scrollLeft}`, `position` the index among the
+    list's `list-item` element children of the first cell whose box contains
+    the offset, absent when none does (`XListEvents.ts:440-472`). One
+    difference from web-core: it tests `scrollTop` against each cell's
+    `offsetTop`/`offsetHeight` on a horizontal list too, so a horizontal
+    list there reports the cell at `scrollTop` 0, the first; here the
+    scrolling axis is read, x on a horizontal list. Native's `snap` is
+    another event (Android `UIListContainer.java:670-682`, `UIList.java:1096-1112`,
+    `LynxSnapHelper.java:62-91`; iOS `LynxUICollection+Delegate.m:190`):
+    sent when the snap helper picks its target, before the snap animation,
+    not at rest; its detail is `{position, currentScrollLeft,
+    currentScrollTop, targetScrollLeft, targetScrollTop}`, `position` the
+    target cell; and its `item-snap` is a `{factor, offset}` map that places
+    the target cell at `factor` (0 to 1) of the viewport plus `offset` px,
+    where web-core and this engine read the attribute's presence and align
+    each cell's start. `paging-enabled` is a separate native pager snap
+    (Android `UIList.java:1046-1059`, `PagerSnapHelper`); in web-core and
+    here it only makes the list a mandatory snap container, and with no cell
+    aligned it snaps nothing. Not built: native's detail fields and timing,
+    and the `{factor, offset}` value.
   - *`x-swiper` `change` is decided on every `scroll`*, by the item whose
     snap position is nearest `#content`'s offset on the main axis
     (`scroll_container::nearest_snap_position`, the rule autoplay's turn
@@ -1447,8 +1482,9 @@ consequential choice about whether to follow the spec or the quirk.
     `LynxListEvent.java:21`); web-core has none.
   - *The kernel `scroll` detail's `isDragging` is still `false`* (the
     `scroll`/`scrollend` entry above).
-  - *Cost.* A live `scroll-view` or `list` keeps `scroll` in the names the
-    document's components observe, and a live `x-swiper`, `viewpager` or
+  - *Cost.* A live `scroll-view` keeps `scroll` in the names the
+    document's components observe, a live `list` keeps `scroll` and
+    `scrollend` there, and a live `x-swiper`, `viewpager` or
     `x-refresh-view` keeps `scroll`, `scrollend`, `touchstart`, `touchend`
     and `touchcancel` there (`DocumentSlot::listens`). On any page with one,
     `MainThreadRuntime::adopt_scroll_offsets` therefore queues a kernel
@@ -2161,14 +2197,31 @@ consequential choice about whether to follow the spec or the quirk.
   `full-span` as a placement rule. `span-count`/`column-count`,
   `sticky-offset` and a cell's `estimated-main-axis-size-px` reach the cascade
   through UA `attr()` declarations (2026-09-23); cell estimates require
-  nonnegative numbers and their CSS fallback is the scrollport size. `sticky-top="true"` supplies sticky positioning, the
-  nonnegative inherited offset and `z-index: 1`. Still absent from the sheet:
-  horizontal sticky insets and `sticky-bottom`, `item-snap` /
-  `paging-enabled` scroll snapping, the scrollbar rules, every list event
-  and every list UI method (since
-  2026-10-20 the component decides `scrolltoupper` and `scrolltolower` from
-  the list's `scroll`, with no observer: the Lynx scroll-state events
-  entry) — and cell recycling, which this engine does not do at all: a
+  nonnegative numbers and their CSS fallback is the scrollport size. Sticky cells
+  and scroll snapping are UA rules too (2026-12-01, `x-list.css:104-151`).
+  Sticky is gated on the list, as both references gate it: web-core's rules
+  start at `x-list[sticky="true"]`, and native's list renders sticky cells
+  only while `sticky_enabled_` is set, false by default
+  (`lynx/core/list/decoupled_list_container_impl.h:144`, read at
+  `decoupled_list_layout_manager.cc:338-343`). Under
+  `list[sticky="true"]`, `sticky-top="true"` and `sticky-bottom="true"`
+  supply sticky positioning and `z-index: 1`, a direct cell or one in a
+  direct `wrapper` takes `top` (`bottom`) from the nonnegative inherited
+  offset, and on a horizontal list `left` (`right`) with the vertical inset
+  unset. Where this leaves web-core: the cell attributes are matched by the
+  value `"true"` rather than by presence, as `full-span` is, because
+  `__SetAttribute` stringifies a boolean, and the offset is clamped at 0
+  (`max(0px, …)`). Before this change a `sticky-top="true"` cell was sticky
+  in any list; a card that never writes `sticky` on its list now gets no
+  sticky cells, as on both references. `item-snap` (presence) and
+  `paging-enabled` (unless `"false"`) give `scroll-snap-type: y mandatory`
+  (x when horizontal) and `scroll-snap-stop: always` on the list, and an
+  `item-snap` list's cells `scroll-snap-align: start`; `scroll-snap-stop` on
+  the list governs it only as a snap area of an outer snap container, in
+  web-core as here. Still absent from the sheet: the scrollbar rules. The
+  component decides `scrolltoupper`, `scrolltolower`, `scrolltoupperedge`,
+  `scrolltoloweredge` and `snap` (the Lynx scroll-state events entry) and
+  answers five UI methods — and cell recycling, which this engine does not do at all: a
   virtualized cell keeps its element and skips its contents, which is
   web-core's model too (`components.md` row 23). `initial-scroll-index` is
   built (2026-10-21, next entry).

@@ -879,9 +879,14 @@ and §D.16 with what the wire format actually permits.)*
       the same origin and would lose on specificity, and ReactLynx routinely
       wraps a list's children.
 
-    `sticky-top="true"` selects `position: sticky`, a nonnegative `top` from
-    the list's `attr(sticky-offset px, 0px)`, and `z-index: 1`.
-    Still absent: horizontal sticky insets, `sticky-bottom` and scroll-snap rules.
+    Under `list[sticky="true"]`, `sticky-top="true"` and `sticky-bottom="true"`
+    select `position: sticky` and `z-index: 1`, and a direct cell (or one in a
+    direct `wrapper`) takes a nonnegative `top` (`bottom`) from the list's
+    `attr(sticky-offset px, 0px)`, `left` (`right`) on a horizontal list.
+    `item-snap` and `paging-enabled` (unless `"false"`) select
+    `scroll-snap-type: y mandatory` (x when horizontal) and
+    `scroll-snap-stop: always`; an `item-snap` list's cells are
+    `scroll-snap-align: start` (2026-12-01, `x-list.css:104-151`).
 
     **Numeric attribute grammar (2026-09-23 user ruling).** Text limits and
     lane counts require integers; offsets and size estimates require bare

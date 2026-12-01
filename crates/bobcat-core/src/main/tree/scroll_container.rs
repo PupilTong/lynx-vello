@@ -88,6 +88,11 @@
 //! element, or one that is no scroll container, decides nothing
 //! ([`rendered_scroll_box`]).
 //!
+//! The same table records two more zones, [`Zones`]'s `upper_edge` and
+//! `lower_edge`, behind `scrolltoupperedge` and `scrolltoloweredge`. Only a
+//! `list` sets them ([`super::list`]); a `scroll-view` leaves both false and
+//! fires neither.
+//!
 //! # The initial child
 //!
 //! `initial-scroll-to-index` names the child the view starts scrolled to:
@@ -186,6 +191,10 @@ pub(super) const SCROLL_TO_UPPER_EVENT: &str = "scrolltoupper";
 
 pub(super) const SCROLL_TO_LOWER_EVENT: &str = "scrolltolower";
 
+pub(super) const SCROLL_TO_UPPER_EDGE_EVENT: &str = "scrolltoupperedge";
+
+pub(super) const SCROLL_TO_LOWER_EDGE_EVENT: &str = "scrolltoloweredge";
+
 pub(super) const UPPER_THRESHOLD: &str = "upper-threshold";
 
 pub(super) const LOWER_THRESHOLD: &str = "lower-threshold";
@@ -227,6 +236,7 @@ impl CustomElement<()> for ScrollView {
         let zones = Zones {
             upper: offset <= threshold_px(document, element, UPPER_THRESHOLD),
             lower: offset >= max - threshold_px(document, element, LOWER_THRESHOLD),
+            ..Zones::default()
         };
         self.edges
             .record(document, &self.events, element, scroll_box.offset, zones);
@@ -347,9 +357,15 @@ pub(super) fn parse_int(text: &str) -> Option<f64> {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "four independent zones, each entered on its own"
+)]
 pub(super) struct Zones {
     pub(super) upper: bool,
     pub(super) lower: bool,
+    pub(super) upper_edge: bool,
+    pub(super) lower_edge: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -376,6 +392,8 @@ impl ScrollEdges {
             let entered = Zones {
                 upper: zones.upper && !state.zones.upper,
                 lower: zones.lower && !state.zones.lower,
+                upper_edge: zones.upper_edge && !state.zones.upper_edge,
+                lower_edge: zones.lower_edge && !state.zones.lower_edge,
             };
             let delta = offset - state.offset;
             *state = EdgeState { zones, offset };
@@ -384,6 +402,8 @@ impl ScrollEdges {
         for (name, entered) in [
             (SCROLL_TO_UPPER_EVENT, entered.upper),
             (SCROLL_TO_LOWER_EVENT, entered.lower),
+            (SCROLL_TO_UPPER_EDGE_EVENT, entered.upper_edge),
+            (SCROLL_TO_LOWER_EDGE_EVENT, entered.lower_edge),
         ] {
             if entered && document.has_listener(scroller, name) {
                 events.queue_scroll(scroller, name, delta);
@@ -1452,7 +1472,7 @@ pub(super) mod tests {
             y(0.0),
             Zones {
                 upper: true,
-                lower: false,
+                ..Zones::default()
             },
         );
         assert!(events.is_empty());
@@ -1461,7 +1481,7 @@ pub(super) mod tests {
             Some(&EdgeState {
                 zones: Zones {
                     upper: true,
-                    lower: false,
+                    ..Zones::default()
                 },
                 offset: y(0.0),
             })
