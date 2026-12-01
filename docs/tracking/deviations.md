@@ -4349,7 +4349,8 @@ consequential choice about whether to follow the spec or the quirk.
   which is where this engine reads it (see the next entry). A container built
   by an older encoder still has the rules in `StyleInfo` alone and is not
   answered from there. **Decision (user ruling 2026-12-01): such a container
-  is not supported and will not be**; its CSS is not applied. An adopted sheet is page-wide: two bundles compiled
+  is not supported and will not be**; its CSS is not applied. An adopted
+  sheet is page-wide: two bundles compiled
   unscoped collide on equal selectors, the later adoption winning. The user
   ruled that the expected result (2026-10-13: the isolation between a card's
   sheet and a lazy bundle's has been removed), and `basic-lazy-component-css`

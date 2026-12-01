@@ -7,8 +7,8 @@
 //! Built here: `boundingClientRect` ([`bounding_client_rect`]),
 //! `scrollIntoView` ([`scroll_into_view`]), CSSOM-View's
 //! `Element.scrollTo(options)` and `Element.scrollBy(options)`
-//! ([`scroll_with_options`]), and `focus`/`blur`. A kind's own method of the same name is asked
-//! first and wins, as a subclass method shadows the base's: a
+//! ([`scroll_with_options`]), and `focus`/`blur`. A kind's own method of the
+//! same name is asked first and wins, as a subclass method shadows the base's: a
 //! `scroll-view`'s `scrollTo` and `scrollBy` ([`super::scroll_container`])
 //! and an `x-swiper`'s `scrollTo` ([`super::swiper`]) answer for those
 //! elements, and the base `scrollTo`/`scrollBy` never see them. No kind

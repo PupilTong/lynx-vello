@@ -58,8 +58,8 @@ would host it:
   there fires `error`; on macOS a video's orientation (its track's
   `preferredTransform`) is not applied.
 - **UI methods other than `boundingClientRect`, `scrollIntoView`,
-  `scrollTo`/`scrollBy`, `focus`/`blur`, `selectTab`, a swiper's `scrollTo`, a
-  `scroll-view`'s `scrollTo`/`scrollBy`/`getScrollInfo`, a `list`'s
+  `scrollTo`/`scrollBy`, `focus`/`blur`, `selectTab`, a swiper's `scrollTo`,
+  a `scroll-view`'s `scrollTo`/`scrollBy`/`getScrollInfo`, a `list`'s
   `scrollToPosition`/`scrollBy`/`getScrollContainerInfo`/`getVisibleCells`,
   an `x-refresh-view`'s `finishRefresh`/`finishLoadMore`/`autoStartRefresh`,
   a scroll coordinator's `setFoldExpanded`, a `text`'s `getTextBoundingRect`,
