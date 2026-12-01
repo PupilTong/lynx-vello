@@ -34,6 +34,15 @@
 //! is not a verdict: a pending card may have one, and then has no golden for
 //! any frame of it.
 //!
+//! **The two split-chunk cards also have a test each that takes no golden**,
+//! `the_split_by_experience_card_turns_green` and
+//! `the_split_by_module_card_turns_green`. Their React runtime is in chunks the
+//! background thread loads, and what shows that it ran is the background
+//! thread's one-second timer turning the pink first screen green. Each test
+//! captures the screen from the moment the card opens, and requires pink, then
+//! green for good, and no event reporting a failure on either thread. [`LATE`]
+//! keeps the suite's own picture of these cards until well after that timer.
+//!
 //! **A card is booted the way upstream's shell boots it**
 //! (`web-core-e2e/shell-project/index.ts`): the same page data, the same two
 //! native modules, the injected sheet and the screen the one card each is for,
@@ -45,9 +54,12 @@
 //! *after* reading the case and deciding — and moving it to [`verified!`] in
 //! the same change, or `no_pending_case_has_a_golden` fails.
 //!
-//! Requires the corpus: `pnpm --filter web-core-e2e-fixtures build`. Cards
-//! fetch their own bitmaps and fonts through `file:` URLs the build bakes in,
-//! so nothing has to be served for them to resolve.
+//! Requires the corpus: `pnpm --filter web-core-e2e-fixtures build`. A case's
+//! page is `dist/<case>.web.bundle`, or `dist/<case>/<case>.web.bundle` for a
+//! case with a directory of its own; a directory with no bundle of its own name
+//! holds no page, and a case with a page in both places is an error. Cards
+//! fetch their own bitmaps, fonts and script chunks through `file:` URLs the
+//! build bakes in, so nothing has to be served for them to resolve.
 // These integration tests use native threads and GPU capture.
 #![cfg(not(target_arch = "wasm32"))]
 
@@ -75,6 +87,8 @@ const LATE: &[(&str, u32)] = &[
     ("api-boundingclientrect-lynx-view-relative", 1),
     ("api-getJSModule", 1),
     ("basic-element-text-maxline-with-setData", 2),
+    ("config-splitchunk-split-by-experience", 4),
+    ("config-splitchunk-split-by-module", 4),
 ];
 const RESTLESS: &[&str] = &[
     "basic-element-x-swiper-bindchange",
@@ -96,6 +110,25 @@ fn repository() -> PathBuf {
 
 fn corpus() -> PathBuf {
     repository().join("packages/web-core-e2e-fixtures/dist")
+}
+
+const PAGE_SUFFIX: &str = ".web.bundle";
+
+fn page_path(case: &str) -> Option<PathBuf> {
+    let bundle = format!("{case}{PAGE_SUFFIX}");
+    let top = corpus().join(&bundle);
+    let own = corpus().join(case).join(&bundle);
+    match (top.is_file(), own.is_file()) {
+        (true, true) => panic!(
+            "{case}: two pages, {} and {}; remove the one its group in `groups.js` \
+             does not write",
+            top.display(),
+            own.display()
+        ),
+        (true, false) => Some(top),
+        (false, true) => Some(own),
+        (false, false) => None,
+    }
 }
 
 fn mount_resources(resources: &Resources) {
@@ -275,23 +308,40 @@ struct Card {
     _resources: Resources,
     logged: Vec<String>,
     heard: BTreeSet<usize>,
-    events: Vec<String>,
+    events: Vec<EngineEvent>,
     stable_ticks: usize,
 }
 
 impl Card {
     async fn boot(case: &str) -> Self {
+        let mut card = Self::open(case).await;
+        let deadline = Instant::now() + BOOT_DEADLINE;
+        while !card.turn() {
+            assert!(Instant::now() < deadline, "{case}: the card never booted");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        card.settle().await;
+        let late = LATE
+            .iter()
+            .find_map(|(late, settles)| (*late == case).then_some(*settles));
+        for _ in 0..late.unwrap_or(0) {
+            card.settle().await;
+        }
+        card
+    }
+
+    async fn open(case: &str) -> Self {
         let companion = match COMPANIONS.iter().find(|(card, _)| *card == case) {
             Some((_, first)) => Some(Box::new(Box::pin(Self::boot(first)).await)),
             None => None,
         };
-        let path = corpus().join(format!("{case}.web.bundle"));
-        let bytes = std::fs::read(&path).unwrap_or_else(|error| {
+        let path = page_path(case).unwrap_or_else(|| {
             panic!(
-                "{}: {error}\nrun `pnpm --filter web-core-e2e-fixtures build` first",
-                path.display()
+                "{case}: no page in {}\nrun `pnpm --filter web-core-e2e-fixtures build` first",
+                corpus().display()
             )
         });
+        let bytes = std::fs::read(path).expect("read the compiled card");
         let input = Url::parse(&format!("app:///{case}.web.bundle")).unwrap();
         let page = PageSource::defer(&input, bytes).expect("scan the compiled card");
         let resources = Resources::new(
@@ -343,7 +393,7 @@ impl Card {
             .unwrap();
         painter.attach(&view).unwrap();
 
-        let mut card = Self {
+        Self {
             case: case.to_owned(),
             painter,
             view,
@@ -354,20 +404,7 @@ impl Card {
             heard: BTreeSet::new(),
             events: Vec::new(),
             stable_ticks: STABLE_TICKS,
-        };
-        let deadline = Instant::now() + BOOT_DEADLINE;
-        while !card.turn() {
-            assert!(Instant::now() < deadline, "{case}: the card never booted");
-            tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        card.settle().await;
-        let late = LATE
-            .iter()
-            .find_map(|(late, settles)| (*late == case).then_some(*settles));
-        for _ in 0..late.unwrap_or(0) {
-            card.settle().await;
-        }
-        card
     }
 
     fn group(&self) -> &LynxGroup {
@@ -393,7 +430,7 @@ impl Card {
                 }
                 other => {
                     eprintln!("[event] {other:?}");
-                    self.events.push(format!("{other:?}"));
+                    self.events.push(other);
                 }
             }
         }
@@ -444,6 +481,32 @@ impl Card {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         }
+    }
+
+    fn failures(&self) -> Vec<&EngineEvent> {
+        self.events
+            .iter()
+            .filter(|event| {
+                !matches!(
+                    event,
+                    EngineEvent::TextInputStateChanged(_) | EngineEvent::Performance(_)
+                )
+            })
+            .collect()
+    }
+
+    fn pixel(&mut self, x: usize, y: usize) -> Option<[u8; 4]> {
+        let shot = match self.painter.capture() {
+            Ok(shot) => shot,
+            Err(EngineError::Render(message))
+                if message == "no frame has been rendered to capture" =>
+            {
+                return None;
+            }
+            Err(error) => panic!("{}: capture failed: {error}", self.case),
+        };
+        let at = (y * shot.size.width as usize + x) * 4;
+        shot.pixels[at..at + 4].try_into().ok()
     }
 
     async fn apply(&mut self, step: Step) -> Result<(), String> {
@@ -708,6 +771,51 @@ include!("web_core_e2e/verified.rs");
 include!("web_core_e2e/pending.rs");
 include!("web_core_e2e/driven.rs");
 
+const PINK: [u8; 4] = [255, 192, 203, 255];
+const GREEN: [u8; 4] = [0, 128, 0, 255];
+
+async fn turns_from_pink_to_green(case: &str) {
+    let mut card = Card::open(case).await;
+    let opened = Instant::now();
+    let mut until = BOOT_DEADLINE;
+    let mut seen: Vec<([u8; 4], Duration)> = Vec::new();
+    while opened.elapsed() < until {
+        card.turn();
+        let failures = card.failures();
+        assert!(failures.is_empty(), "{case}: {failures:?}");
+        let last = seen.last().map(|(color, _)| *color);
+        if let Some(color) = card.pixel(50, 50)
+            && last != Some(color)
+        {
+            let at = opened.elapsed();
+            seen.push((color, at));
+            if color == GREEN {
+                until = until.min(at + SETTLE);
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let shown: Vec<([u8; 4], Duration)> = seen
+        .iter()
+        .copied()
+        .skip_while(|(color, _)| ![PINK, GREEN].contains(color))
+        .collect();
+    let [(PINK, pink), (GREEN, green)] = shown[..] else {
+        panic!("{case}: `#target` must be pink, then green and stay green; it was {seen:?}");
+    };
+    eprintln!("{case}: pink at {pink:?}, green at {green:?}");
+}
+
+#[tokio::test]
+async fn the_split_by_experience_card_turns_green() {
+    turns_from_pink_to_green("config-splitchunk-split-by-experience").await;
+}
+
+#[tokio::test]
+async fn the_split_by_module_card_turns_green() {
+    turns_from_pink_to_green("config-splitchunk-split-by-module").await;
+}
+
 #[test]
 fn no_pending_case_has_a_golden() {
     let judged: BTreeSet<String> = VERIFIED
@@ -755,11 +863,10 @@ fn unlisted_cases_are_an_error() {
     let built: BTreeSet<String> = entries
         .flatten()
         .filter_map(|entry| {
-            entry
-                .file_name()
-                .to_str()
-                .and_then(|name| name.strip_suffix(".web.bundle"))
-                .map(str::to_owned)
+            let name = entry.file_name();
+            let name = name.to_str()?;
+            let case = name.strip_suffix(PAGE_SUFFIX).unwrap_or(name);
+            page_path(case).map(|_| case.to_owned())
         })
         .collect();
     let listed: BTreeSet<String> = VERIFIED
@@ -819,7 +926,7 @@ async fn dump_every_rendering() {
             log.push(format!("STOPPED {error}\n"));
         }
         log.extend(card.logged.iter().map(|line| format!("console {line}\n")));
-        log.extend(card.events.iter().map(|event| format!("event {event}\n")));
+        log.extend(card.events.iter().map(|event| format!("event {event:?}\n")));
         std::fs::write(directory.join(format!("{case}.log")), log.concat()).expect("write the log");
     }
 }

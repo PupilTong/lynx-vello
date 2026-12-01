@@ -1,15 +1,24 @@
 // The compile-time configuration each case family is built with.
 //
-// Upstream carries this as 21 rspeedy config files under
-// `packages/web-platform/web-core-e2e/tests/reactlynx/`: six that glob a
-// family, and fifteen that sit next to a single case. This repository builds
+// Upstream carries this as 22 rspeedy config files (counted at its
+// `d07d40d5b`) under `packages/web-platform/web-core-e2e/tests/reactlynx/`:
+// seven at the top level, of which five glob a family and two name one case,
+// and fifteen that sit next to a single case. This repository builds
 // ReactLynx with Rsbuild directly, so the same information lives here as data
 // — one group per distinct compiler configuration, matched by case name.
 //
-// Three of those config files have no group: `config-css-selector-false`,
-// `basic-lazy-component-css-selector-false` and `config-mixed-01` set
-// `enableCSSSelector: false`, and their cases are not vendored (README, "What
-// is not vendored").
+// Six of those config files have no group:
+//
+// - `config-css-selector-false.config.ts`,
+//   `basic-lazy-component-css-selector-false.config.ts` and
+//   `config-mixed-01/rspeedy.config.ts` set `enableCSSSelector: false`, and
+//   their cases are not vendored (README, "What is not vendored");
+// - `config-splitchunk-single-vendor/rspeedy.config.ts`: its case is not
+//   vendored either (same section);
+// - `async-external-env.config.ts`: upstream added it and its case on
+//   2026-11-12, after `src/` was vendored;
+// - `external-bundle.config.ts`: its case is vendored and not built (README,
+//   "What is not built").
 //
 // Keep this table in step with upstream when re-syncing `src/`: a case whose
 // family moved would otherwise be compiled with the wrong switches and fail
@@ -70,15 +79,8 @@ export const groups = [
     name: "default-overflow-visible-unset",
     matches: (name) => name === "config-css-default-overflow-visible-unset",
   },
-  // The three split-chunk cases each own a directory under `dist/`, because
-  // their vendor chunks are separate files the card fetches by relative path.
-  {
-    name: "splitchunk-single-vendor",
-    options: { firstScreenSyncTiming: "jsReady" },
-    matches: (name) => name === "config-splitchunk-single-vendor",
-    ownDirectory: true,
-    splitChunks: { preset: "single-vendor", filename: "[name].[contenthash:8].js" },
-  },
+  // The two split-chunk cases each own a directory under `dist/`, because
+  // their chunks are separate files the card requests under its asset prefix.
   {
     name: "splitchunk-split-by-experience",
     options: { firstScreenSyncTiming: "jsReady" },

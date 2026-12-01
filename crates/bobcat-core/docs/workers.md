@@ -178,8 +178,8 @@ requests, its own script's included, directly to the view's resource host.
 ESM completion and timers
 continue during entry TLA; posted messages wait for entry settlement, and each
 completion shares its worker's cancellation token. ReactLynx compiled module
-execution (`lynx.requireModule` and the `{init}` factory ABI in
-`bobcat:lynx-modules`) and the lazy-bundle APIs (`lynx.fetchBundle`,
+execution (`lynx.requireModule`, `lynx.requireModuleAsync` and the `{init}`
+factory ABI in `bobcat:lynx-modules`) and the lazy-bundle APIs (`lynx.fetchBundle`,
 `lynx.loadScript`) are a layer over this transport; bypassing `lynx_core.js`
 does not require its `requestScript`/`readScript` source-text interfaces
 (`docs/worker-resources-runtime.md`). Without an entry, only the built-in

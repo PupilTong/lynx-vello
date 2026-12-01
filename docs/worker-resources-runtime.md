@@ -70,7 +70,7 @@ read-only `lynx-stack` checkout at `f47d3e6a56200bf07d58fc1656712878ea851a3d`.
 | Required API | Actual caller and observable result |
 | --- | --- |
 | `lynx.requireModule(path, bundleName)` | Generated entry loads an embedded module and synchronously receives its exports. `packages/webpack/template-webpack-plugin/src/LynxEncodePlugin.ts`. **Implemented**: one synchronous load of the URL the path names under the registered container URL — the path as it is, `<container>/<path>` — whether or not the container carried it. |
-| `lynx.requireModuleAsync(url, callback)` | Dynamic JS imports and generated JS chunk loading receive `(error, exports)`. `packages/react/runtime/src/core/lynx/dynamic-import.ts` and `packages/webpack/chunk-loading-webpack-plugin/src/runtime/javascript/chunk-loading.js`. |
+| `lynx.requireModuleAsync(url, callback)` | Dynamic JS imports and generated JS chunk loading receive `(error, exports)`. `packages/react/runtime/src/core/lynx/dynamic-import.ts` and `packages/webpack/chunk-loading-webpack-plugin/src/runtime/javascript/chunk-loading.js`. **Implemented** on BTS only, as in native: the source is requested without waiting, and `requireModule` of the same path runs once it has arrived. |
 | `lynx.fetchBundle(url, {})` | Default asynchronous lazy loading calls the returned handler's `.then(callback)` and reads `code` and `url`. `packages/react/runtime/src/core/lynx/lazy-bundle.ts`. **Implemented**: one `SourceRequest::Fetch` — a plain fetch, which the fetcher may make a container of; the handle is native's `{wait, then}` object over one `bobcat:future` `Future`, not a Promise, and a URL the fetcher's `fetch_probe` already holds settles at once. |
 | `fetchBundle(...).wait(5)` | Only a lazy import explicitly using `mode: 'sync'` takes this path. Ordinary asynchronous lazy loading does not wait synchronously. Same lazy-bundle source. **Implemented**: a number of *seconds*, over `bobcat:future`'s `Future.wait`, which parks the job the way a `require` does. |
 | `lynx.loadScript('background', { bundleName })` | Executes the loaded bundle's BTS section and synchronously returns its result. Same lazy-bundle source. **Implemented** on both threads: one synchronous load of the section URL that `bundleName` names. |
@@ -91,14 +91,19 @@ That caller does not require a separate raw JSON text API.
 
 ## Implementation boundary
 
-The asynchronous APIs above remain unimplemented; the lazy-bundle ones do
-not — see "Lazy containers" below.
-`callLepusMethod` already supplies the message boundary. They should reuse the
-existing resource transport while providing execution results, exports,
-caching, and errors at the required API boundary. An `import()` is the loading
-half and not the API: a Lynx module factory is initialized through its own
-`init({tt})` and cached under the bare path, and a section is answered once per
-entry, none of which the module map does by itself.
+Every API above is implemented; the lazy-bundle ones are described under
+"Lazy containers" below. `callLepusMethod` already supplies the message
+boundary. They reuse the existing resource transport while providing execution
+results, exports, caching, and errors at the required API boundary. An
+`import()` is the loading half and not the API: a Lynx module factory is
+initialized through its own `init({tt})` and cached under the bare path, and a
+section is answered once per entry, none of which the module map does by
+itself.
+
+MTS has neither `lynx.requireModule` nor `lynx.requireModuleAsync`. Native's
+MTS `lynx` has neither: its member table (`Utils::CreateLynx`,
+`lynx/core/runtime/lepusng/bindings/renderer_ng.cc` at `cf73df271`) has
+`loadScript` and `fetchBundle`.
 
 Node's `require` is the *synchronous* primitive beside it, as `bobcat:module`:
 `createRequire(import.meta.url)` resolves through the normalizer imports use,
@@ -205,9 +210,14 @@ what came back:
 - a **module**, which is what a registered body is: its `default` export, or the namespace itself
   when it has no `default` own property, which only a hand-written module has.
 - **JSON**: the value the host parsed.
-- **CommonJS**, which is what a path no container carried normally is: compiled in `module,
-  exports` and nothing else, with `this` undefined — such a file gets none of the Lynx names a
-  registered body has — and answering `module.exports`.
+- **CommonJS**, which is what a path no container carried normally is: compiled with `module`,
+  `exports` and every name `BTS_CHUNK_PREAMBLE` gives a registered body as its parameters
+  (`CHUNK_BINDINGS` in `background-thread-runtime.ts`), each with the value a registered body has
+  for it, `undefined` included, and called with `this` undefined. It answers `module.exports`. A
+  compiled chunk needs this: it names `lynx`, which is no global here. As in web-core's wrapper,
+  the top level of such a file cannot declare one of these names again with `let`, `const` or
+  `class`. MTS's `lynx.loadScript` still compiles a CommonJS file with `module` and `exports`
+  alone.
 
 That value is then the answer, except that a value carrying an `init` function
 is *initialized*: `init.call(value, {tt: app})`, lynx-core's `_$executeInit`
@@ -219,6 +229,41 @@ Nothing is cached until the factory has returned, and the key is the bare
 path, as in lynx-core: a value whose `init` threw is loaded and initialized
 again by the next call — the load answering from the module the realm has
 already evaluated, since a URL is one module per realm.
+
+`lynx.requireModuleAsync(path, callback)` is `requireModule` of the default
+entry's `path`, run once its source has arrived. It shares both of that
+function's tables and all of its code; only the request is its own.
+
+- **The request.** `requestModule(url)` resolves the URL as `loadModuleSync` does, sends one
+  `SourceRequest::Module` in that call and answers the id of a `bobcat:future`. Nothing waits: the
+  realm's other jobs run until the source arrives, and so do those of every other realm on the
+  thread. An engine name and a `lynx:` name are refused without a request, so one the realm has
+  already loaded is answered by `requireModule` alone.
+- **The delivery.** The future settles to the source, which never reaches JavaScript. Its
+  `JobKind::Future` job puts the source in the realm's one slot, calls `__BobcatSettleFuture`, runs
+  the promise jobs that follow, and empties the slot (`future::deliver`). `requireModule` runs in
+  those promise jobs, and its `loadModuleSync` takes the source: no request is made and nothing
+  waits. A source no load takes is dropped there, so it cannot answer a later load.
+- **The answer** is `callback(null, exports)` or `callback(error)`. A path that is already cached is
+  answered inside the call, and what `callback` throws there reaches the caller. Every other answer
+  comes later, also for a `.json` file and for a path that names no URL. When `callback` throws on
+  a success, it is called once more with what it threw, which is how the compiler's chunk loader
+  rejects when `installChunk` throws. Anything `callback` throws when it is called with a failure
+  is reported through the worker's `reportError`, and the calls behind it are still answered. With
+  no `callback`, a success does nothing and a failure goes to `lynx.reportError`.
+- **The error** of a failed load, a 404 included, is an `Error` made at the `requireModuleAsync`
+  call, so its stack names the caller. Its message is the one `requireModule` throws. What the body
+  or its `init` throws is passed on unchanged. Neither is cached.
+- **Calls that overlap** join the load in progress: one request, one execution, and answers in call
+  order. The load is over before the first answer, so a call a callback makes after a failure
+  starts a new load. A `requireModule` that succeeds meanwhile is the answer, and nothing runs
+  again. One that throws changes nothing.
+
+**Known limit.** Only the file itself is requested ahead. A hand-written ES
+module outside a container that has static imports of its own has them linked
+inline by `loadModuleSync`, and each one the realm does not have parks the job,
+as under `requireModule`. Compiled chunks have no static imports, and a
+registered body imports only `bobcat:bts-runtime`.
 
 Which URL is the container is `containerURL(entry)`: the URL
 `__BobcatRegisterBundle` named for that entry, or — for an entry no
@@ -245,12 +290,16 @@ Choices here that are this engine's, not native's: there is no fetch timeout
 (native defaults to 5 s and `requireModule`'s `options` never reaches it
 anyway, its `loadScript` binding reading a timeout only from a *number* third
 argument), a load the host cannot answer carries this engine's own
-`cannot load '<url>'` text, `Card`/`Component` are always in scope for a
-registered body where web-core omits the pair for a React card, and **a body
-evaluates exactly once per realm**, at the first call that asks for it, where
-native re-evaluates per call — see `docs/tracking/deviations.md`.
-`lynx.requireModuleAsync`, `nativeApp.loadScriptAsync` and
-`nativeApp.readScript` are still absent.
+`cannot load '<url>'` text, `Card`/`Component` are always in scope for a body
+where web-core omits the pair for a React card, **a registered body evaluates
+exactly once per realm**, at the first call that asks for it, where native
+re-evaluates per call, and overlapping `requireModuleAsync` calls for one path
+share one load — see `docs/tracking/deviations.md`.
+
+`nativeApp.loadScriptAsync` is not implemented: its one caller is lynx-core's
+own `requireModuleAsync`, and this engine does not run lynx-core.
+`nativeApp.readScript` is absent by design, because source text never becomes
+a JavaScript value.
 
 ## Lazy containers
 
@@ -361,5 +410,5 @@ There is no `ScriptLoad` queue, `SourceRequest::Script` variant, synchronous
 `readScript` binding, or JS source-callback registry, and no API that hands a
 source's text to JavaScript: the host compiles or parses it inside the engine
 and answers with a function or a parsed value. Tests should exercise the existing
-ESM/require/readiness/cancellation path and, when implemented, the actual
-ReactLynx caller contracts rather than reintroducing a private text-read API.
+ESM/require/readiness/cancellation path and the actual ReactLynx caller
+contracts rather than reintroducing a private text-read API.

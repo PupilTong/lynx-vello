@@ -4216,9 +4216,36 @@ consequential choice about whether to follow the spec or the quirk.
   cannot answer carries **this engine's own `cannot load '<url>'` text**, not
   lynx-core's `load failed. path:…,entryName:…` (`app.ts` `_$executeInit`),
   because the host member underneath is where the failure is known. And **`Card`/`Component` are always
-  in scope for a body the container carried**, where web-core omits the pair
+  in scope for a body**, where web-core omits the pair
   for a React card (`createChunkLoading.ts`): a body that does not name them is
-  unaffected either way.
+  unaffected either way. That holds for a body the container carried and, since
+  2026-12-01, for a CommonJS file outside it, which is compiled with every name
+  `BTS_CHUNK_PREAMBLE` gives a registered body, with the same values
+  (`CHUNK_BINDINGS` in `background-thread-runtime.ts`). web-core compiles both
+  with one list.
+- **`lynx.requireModuleAsync` calls back for every failed load** (user
+  decision, 2026-12-01). Native's `loadScriptAsync` hands lynx-core the
+  message, and `requireModuleAsync` calls `callback(error)`. web-core's
+  (`createChunkLoading.ts`) drops the rejection, a 404 included, and never
+  calls back. **Decision: native**, with this engine's `cannot load '<url>'`
+  text, which `requireModule` throws too. A path that names no URL fails the
+  same way, never inside the call. As in lynx-core, the `Error` is made at the
+  `requireModuleAsync` call.
+- **`lynx.requireModuleAsync` loads a `.json` file asynchronously** (user
+  decision, 2026-12-01). lynx-core, which native and web-core both run, reads a
+  `.json` path with `nativeApp.readScript` and calls back inside the call.
+  There is no `readScript` here. The first load of a `.json` file is
+  answered later, like any other; a cached one is answered inside the call. The
+  response URL decides what is JSON, as for `requireModule`.
+- **Overlapping `lynx.requireModuleAsync` calls for one path share one load**
+  (2026-12-01). Native and web-core load the path and run its body once per
+  call until one load has been cached. Here a call made during a load joins
+  it: one request, one execution, and answers in call order with the same
+  exports. A failed load gives each call an `Error` of its own, and a body that
+  throws gives all of them what it threw. A `requireModule` that succeeds
+  during the load is the answer, and the body is not run again. The compiler's
+  chunk loader (`chunk-loading.js`) sees no difference: it asks for each chunk
+  once and shares the result itself.
 - **A compiled bundle's bodies evaluate once per realm; native re-evaluates
   per call** — every body a *BTS* container carries beyond its entry script is
   an ES module here (`ContainerSources`, registered under the container's
