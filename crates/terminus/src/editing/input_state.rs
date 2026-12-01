@@ -43,7 +43,7 @@ pub enum InputType {
 }
 
 impl InputType {
-    fn parse(value: Option<&str>) -> Self {
+    pub(crate) fn parse(value: Option<&str>) -> Self {
         let Some(value) = value else {
             return Self::Text;
         };

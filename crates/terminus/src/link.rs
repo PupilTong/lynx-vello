@@ -13,6 +13,7 @@
 //! reaches fails the build: it is named here or it is `pub(crate)`.
 //! `docs/terminus-link-api.md` records why each item is on the link.
 
+pub use accesskit;
 pub use euclid::default::{Point2D, Rect, Size2D, Vector2D};
 pub use seldon::text::{FontBlob, TextContext};
 pub use stylo;
@@ -74,6 +75,10 @@ pub use crate::visual::{
     AnimationSlot, CommittedFrame, ContentVisibilityChange, HitTarget, SceneRef, ScrollSlot,
     SnapSlot, SnapSlotAxis,
 };
+
+pub mod accessibility {
+    pub use crate::accessibility::{AccessibilityHost, ElementSemantics, Exposure};
+}
 
 pub mod clock {
     pub use crate::clock::{
