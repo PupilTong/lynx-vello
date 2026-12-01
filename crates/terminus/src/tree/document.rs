@@ -62,6 +62,8 @@ pub struct Document<T> {
     relayout_roots: Vec<PendingRelayout>,
     relayout_root_ids: FxHashSet<NodeId>,
     shadow_roots: usize,
+    pub(crate) pointer_states: crate::style::invalidation::PointerStates,
+    pub(crate) shadow_state_dependents: crate::style::invalidation::StateDependents,
     pub(crate) custom_elements: CustomElementRegistry<T>,
     pub(crate) canvases: crate::html::canvas::Canvases,
     animations: crate::style::animation::AnimationDriver,
@@ -120,6 +122,8 @@ impl<T> Document<T> {
             relayout_roots: Vec::new(),
             relayout_root_ids: FxHashSet::default(),
             shadow_roots: 0,
+            pointer_states: crate::style::invalidation::PointerStates::default(),
+            shadow_state_dependents: crate::style::invalidation::StateDependents::default(),
             custom_elements: CustomElementRegistry::default(),
             canvases: crate::html::canvas::Canvases::default(),
             animations: crate::style::animation::AnimationDriver::default(),
@@ -745,8 +749,9 @@ impl<T> Document<T> {
             node.snapshot_present(),
             "the document snapshot queue and node lifecycle flag diverged during removal"
         );
-        if node.is_shadow_root() {
+        if let Some(shadow) = node.shadow_data() {
             self.shadow_roots -= 1;
+            self.forget_shadow_state_dependencies(shadow.state_dependencies);
         }
         if node.is_container_timing_root() {
             self.forget_container_timing_root(id);

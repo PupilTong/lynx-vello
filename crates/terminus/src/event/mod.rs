@@ -38,6 +38,11 @@
 //! leave in the document's one free path; `listeners`' module doc says why
 //! the table sits beside the tree.
 //!
+//! **Boundary changes.** [`Document::boundary_events`] expands one pointer's
+//! change of node into the `out`, `leave`, `over` and `enter` events it owes, in
+//! order, over the same event-path parents [`Document::nearest_common_event_ancestor`]
+//! walks (`boundary`'s module doc has the rules and the spec sections).
+//!
 //! **The walk.** [`Document::event_walk`] starts an [`EventWalk`] over a
 //! path, and [`Document::advance`] visits one step at a time: it runs the
 //! engine component on that step, if any, and reports the step
@@ -119,6 +124,7 @@
 //!   the topmost ancestor for a detached one. A detached target still produces a path, exactly as
 //!   the standard specifies.
 
+mod boundary;
 mod detail;
 mod element;
 pub(crate) mod listeners;
@@ -126,6 +132,7 @@ mod queued;
 
 use smallvec::SmallVec;
 
+pub use self::boundary::{BoundaryEvent, BoundaryEvents, BoundaryKind};
 pub use self::detail::{
     EventDetail, TOUCH_ACTIVE, TOUCH_CHANGED, TOUCH_TARGET, TouchPoint, TouchPoints,
 };
@@ -247,12 +254,7 @@ impl<T> Document<T> {
         if !self.contains_node(a) || !self.contains_node(b) {
             return None;
         }
-        let mut ancestors: SmallVec<[NodeId; INLINE_STEPS]> = SmallVec::new();
-        let mut node = Some(a);
-        while let Some(current) = node {
-            ancestors.push(current);
-            node = self.event_parent(current, true, current);
-        }
+        let ancestors = self.inclusive_event_ancestors(a);
         let mut node = Some(b);
         while let Some(current) = node {
             if ancestors.contains(&current) {
@@ -261,6 +263,16 @@ impl<T> Document<T> {
             node = self.event_parent(current, true, current);
         }
         None
+    }
+
+    fn inclusive_event_ancestors(&self, node: NodeId) -> SmallVec<[NodeId; INLINE_STEPS]> {
+        let mut ancestors = SmallVec::new();
+        let mut current = Some(node);
+        while let Some(id) = current {
+            ancestors.push(id);
+            current = self.event_parent(id, true, id);
+        }
+        ancestors
     }
 
     fn is_shadow_root(&self, node: NodeId) -> bool {

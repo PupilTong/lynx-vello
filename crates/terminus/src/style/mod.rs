@@ -13,7 +13,7 @@ pub(crate) mod damage;
 pub(crate) mod device;
 pub(crate) mod engine;
 pub(crate) mod flush;
-mod invalidation;
+pub(crate) mod invalidation;
 #[cfg(feature = "devtools")]
 pub(crate) mod matched;
 pub(crate) mod pool;

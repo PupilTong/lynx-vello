@@ -900,6 +900,7 @@ impl<T> Document<T> {
             let (engine, shadow) = self.shadow_style_parts(shadow_root);
             engine.add_scoped_sheet(&mut shadow.styles, sheet);
         }
+        self.note_shadow_state_dependencies(shadow_root);
         self.mark_subtree_dirty(host);
     }
 
@@ -920,6 +921,7 @@ impl<T> Document<T> {
             let (engine, shadow) = self.shadow_style_parts(shadow_root);
             engine.replace_scoped_stylesheet(&mut shadow.styles, index, css);
         }
+        self.note_shadow_state_dependencies(shadow_root);
         self.mark_subtree_dirty(host);
     }
 
@@ -932,6 +934,7 @@ impl<T> Document<T> {
             let (engine, shadow) = self.shadow_style_parts(shadow_root);
             engine.append_scoped_rules(&mut shadow.styles, rules);
         }
+        self.note_shadow_state_dependencies(shadow_root);
         self.mark_subtree_dirty(host);
     }
 
@@ -944,6 +947,7 @@ impl<T> Document<T> {
             let (engine, shadow) = self.shadow_style_parts(shadow_root);
             engine.clear_scoped_stylesheets(&mut shadow.styles);
         }
+        self.note_shadow_state_dependencies(shadow_root);
         self.mark_subtree_dirty(host);
     }
 

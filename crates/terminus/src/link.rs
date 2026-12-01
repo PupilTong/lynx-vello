@@ -91,9 +91,10 @@ pub mod editing {
 
 pub mod event {
     pub use crate::event::{
-        ElementEvent, EventDetail, EventPhase, EventStep, EventSteps, EventWalk, ListenerKey,
-        ListenerKinds, QueuedEventSink, RegistrationChange, StepOutcome, TOUCH_ACTIVE,
-        TOUCH_CHANGED, TOUCH_TARGET, TouchPoint, TouchPoints,
+        BoundaryEvent, BoundaryEvents, BoundaryKind, ElementEvent, EventDetail, EventPhase,
+        EventStep, EventSteps, EventWalk, ListenerKey, ListenerKinds, QueuedEventSink,
+        RegistrationChange, StepOutcome, TOUCH_ACTIVE, TOUCH_CHANGED, TOUCH_TARGET, TouchPoint,
+        TouchPoints,
     };
 }
 
