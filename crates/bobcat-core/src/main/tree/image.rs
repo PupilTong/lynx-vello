@@ -218,7 +218,7 @@ const ANIMATION_METHODS: [(&str, PlaybackControl, &str); 4] = [
     ("stopAnimation", PlaybackControl::Stop, "Animation stopped."),
 ];
 
-const IMAGE_TAG: &str = "image";
+pub(super) const IMAGE_TAG: &str = "image";
 const SRC_ATTRIBUTE: &str = "src";
 const PLACEHOLDER_ATTRIBUTE: &str = "placeholder";
 const BLUR_RADIUS_ATTRIBUTE: &str = "blur-radius";

@@ -2093,7 +2093,11 @@ no receiver has to defer one.
   `TextInputState(state)` — the focused editing host's value, selection,
   composition and geometry, sent from a page's epilogue after its commit when
   it differs from the last one sent, which `pump` hands the host as
-  `EngineEvent::TextInputStateChanged` (not once the view has failed). Only
+  `EngineEvent::TextInputStateChanged` (not once the view has failed), and
+  `AccessibilityUpdate(update)` — the accessibility tree's changed nodes,
+  sent from the same point while the view's accessibility is active, which
+  `pump` hands on as `EngineEvent::AccessibilityUpdate`
+  (`crates/bobcat-core/docs/accessibility.md`). Only
   what a host must *act* on rides here.
 - `watch<Published>`, read by any observer and by the painter in particular:
   the newest committed frame, the listener-name set, and the newest serviced

@@ -19,8 +19,8 @@ integration tests, benchmarks and examples — names an item as
 `terminus::link::…` (`terminus::link::Document`,
 `terminus::link::painter::Painter`, `terminus::link::html::dialog::show_modal`).
 The link re-exports each item by name, in submodules that keep the crate's
-module names (`editing`, `event`, `input`, `layout`, `render`, `scroll`,
-`html`, `painter`) with everything else at its top, and
+module names (`accessibility`, `editing`, `event`, `input`, `layout`,
+`render`, `scroll`, `html`, `painter`) with everything else at its top, and
 `#![deny(unreachable_pub)]` keeps it curated: a `pub` item the link does not
 reach fails the build, so it is on the link (a consumer names it, or a link
 item hands it out) or it is `pub(crate)`. A new consumer need is a new name on the link and in its row of
@@ -322,6 +322,15 @@ Subsystems:
   the fixup rule, an applied command that moved it, a value write — sets the
   Selection API's "has scheduled selectionchange event" flag
   (`has_pending_selectionchange`/`take_selectionchange`).
+- `accessibility/` — the accessibility tree as `accesskit::TreeUpdate`
+  values (`link::accessibility`, `link::accesskit`):
+  `set_accessibility_active`, `accessibility_update`, which the owner
+  calls after `layout` with an `AccessibilityHost` answering each element's
+  `ElementSemantics`, and `accessibility_element`, the element an action on
+  a node id runs at. It walks the whole flat tree on every call and returns
+  the nodes that differ from the ones it last returned; while inactive the
+  document holds no accessibility state. The rules are in
+  `docs/terminus-architecture.md`, "Accessibility tree".
 - `input/` and `event/` — the `InputEvent` host seam, `Document::event_steps`,
   which computes a path for a *script* dispatch above,
   `Document::dispatch_element_event_over`, which walks those same steps here

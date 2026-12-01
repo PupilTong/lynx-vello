@@ -160,6 +160,7 @@ pub enum EngineEvent {
         message: String,
     },
     TextInputStateChanged(Box<terminus::link::editing::TextInputState>),
+    AccessibilityUpdate(Box<terminus::link::accesskit::TreeUpdate>),
     ConsoleMessage {
         source: ScriptSource,
         level: String,
@@ -637,6 +638,29 @@ impl<F: ResourceFetcher + 'static> LynxView<F> {
             .map_err(|_| EngineError::NotReady)
     }
 
+    pub fn set_accessibility_active(&self, active: bool) -> Result<(), EngineError> {
+        if self.cancel.is_cancelled() {
+            return Err(EngineError::NotReady);
+        }
+        self.seat
+            .commands
+            .send(ToMain::AccessibilityActive(active))
+            .map_err(|_| EngineError::NotReady)
+    }
+
+    pub fn accessibility_action(
+        &self,
+        request: terminus::link::accesskit::ActionRequest,
+    ) -> Result<(), EngineError> {
+        if self.cancel.is_cancelled() {
+            return Err(EngineError::NotReady);
+        }
+        self.seat
+            .commands
+            .send(ToMain::AccessibilityAction(Box::new(request)))
+            .map_err(|_| EngineError::NotReady)
+    }
+
     pub fn set_device_size(&self, device: DeviceSize) -> Result<(), EngineError> {
         if self.cancel.is_cancelled() {
             return Err(EngineError::NotReady);
@@ -736,6 +760,11 @@ impl<F: ResourceFetcher + 'static> LynxView<F> {
                 ViewNotice::TextInputState(state) => {
                     if self.state != ViewState::Failed && !self.cancel.is_cancelled() {
                         events.push(EngineEvent::TextInputStateChanged(state));
+                    }
+                }
+                ViewNotice::AccessibilityUpdate(update) => {
+                    if self.state != ViewState::Failed && !self.cancel.is_cancelled() {
+                        events.push(EngineEvent::AccessibilityUpdate(update));
                     }
                 }
                 ViewNotice::RequestImages(sources) => requests.images.extend(sources),

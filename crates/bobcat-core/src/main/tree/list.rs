@@ -266,7 +266,7 @@ list[list-type="waterfall"][scroll-orientation="horizontal"] list-item[full-span
 
 pub(super) const LIST_TAG: &str = "list";
 
-const CELL_TAG: &str = "list-item";
+pub(super) const CELL_TAG: &str = "list-item";
 
 const UPPER_THRESHOLD_ITEM_COUNT: &str = "upper-threshold-item-count";
 
