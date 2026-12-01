@@ -312,4 +312,5 @@ verified! {
     basic_element_x_swiper_bindscrollstart => "basic-element-x-swiper-bindscrollstart",
     basic_element_scroll_view_scroll_to_index => "basic-element-scroll-view-scroll-to-index",
     api_frame_bindload => "api-frame-bindload",
+    external_bundle => "external-bundle",
 }

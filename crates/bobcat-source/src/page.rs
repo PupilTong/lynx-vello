@@ -48,8 +48,10 @@
 //!   completion value and which is `export default`'d here ([`bts_module_source`]). An XML page's
 //!   background-thread script is a `Web` body, because web-core runs it through that same chunk
 //!   wrapper.
-//! - A container's `main-thread` or `*__main-thread` section is the same preamble with the body as
-//!   the module's default export, because what `ReactLynx` calls is its value.
+//! - A container's `main-thread` or `*__main-thread` section is the MTS preamble with the body as
+//!   the module's default export, because what `ReactLynx` calls is its value. In a `.web.bundle` a
+//!   `*__main-thread` body is a `CommonJS` file, and takes the `Web` shape above behind the MTS
+//!   preamble.
 //! - Any other named Lepus chunk is wrapped in nothing at all: the realm compiles it as a function
 //!   body, whose parameters are the bindings `MTS_CHUNK_PREAMBLE` gives a card's root, so an
 //!   `import` could not appear in it anyway.
@@ -515,25 +517,17 @@ pub enum BundleTarget {
 
 #[must_use]
 pub fn bts_module_source(target: BundleTarget, body: &str) -> String {
+    match target {
+        BundleTarget::Lynx => [bobcat_core::BTS_CHUNK_PREAMBLE, "export default ", body].concat(),
+        BundleTarget::Web => commonjs_module_source(bobcat_core::BTS_CHUNK_PREAMBLE, body),
+    }
+}
+
+pub(crate) fn commonjs_module_source(preamble: &str, body: &str) -> String {
     const COMMONJS: &str = "const module = {exports: {}}; const exports = module.exports;";
     const EXPORT: &str = "\nexport default module.exports;";
 
-    let mut source = String::with_capacity(
-        bobcat_core::BTS_CHUNK_PREAMBLE.len() + COMMONJS.len() + body.len() + EXPORT.len(),
-    );
-    source.push_str(bobcat_core::BTS_CHUNK_PREAMBLE);
-    match target {
-        BundleTarget::Lynx => {
-            source.push_str("export default ");
-            source.push_str(body);
-        }
-        BundleTarget::Web => {
-            source.push_str(COMMONJS);
-            source.push_str(body);
-            source.push_str(EXPORT);
-        }
-    }
-    source
+    [preamble, COMMONJS, body, EXPORT].concat()
 }
 
 #[must_use]
@@ -1030,7 +1024,7 @@ mod tests {
             .manifest
             .insert("/app-service.js".into(), "module.exports = {};".into());
         template.custom_sections = Some(serde_json::json!({
-            "card__main-thread": {"content": "const a = 1; renderPage();"},
+            "card__main-thread": {"content": "const a = 1; module.exports = a;"},
             "answer": {"content": "module.exports = 42"},
         }));
         let page =
@@ -1040,7 +1034,7 @@ mod tests {
         let section = script_at(&page, "file:///tmp/card.web.bundle/card__main-thread.js");
         assert!(section.starts_with(bobcat_core::MTS_CHUNK_PREAMBLE));
         assert!(
-            section.ends_with("export default const a = 1; renderPage();"),
+            section.ends_with("const a = 1; module.exports = a;\nexport default module.exports;"),
             "{section}"
         );
         assert!(!section.starts_with(bobcat_core::BTS_CHUNK_PREAMBLE));
@@ -1314,12 +1308,50 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn a_container_page_boots_with_the_container_as_its_card() {
+    async fn boots_and_logs(page: &PageSource, resources: &Resources, expected: &str) {
         use std::time::{Duration, Instant};
 
         use bobcat_core::{EngineEvent, LynxGroup, NoWakeup, StyleThreads};
 
+        page.register_with(resources);
+        let group = LynxGroup::new(Arc::new(NoWakeup), StyleThreads::Sequential)
+            .await
+            .unwrap();
+        let mut view = group
+            .create_lynx_view(
+                32.0,
+                24.0,
+                1.0,
+                resources.builder(),
+                Vec::new(),
+                page.view_sources(SCREEN, DEVICE, "en-US"),
+            )
+            .unwrap();
+        let mut painter = binding_painter().await;
+        painter.attach(&view).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let (mut logged, mut finished) = (false, false);
+        while !logged || !finished {
+            for event in view.pump() {
+                match event {
+                    EngineEvent::ScriptFinished => finished = true,
+                    EngineEvent::ConsoleMessage { message, .. } => {
+                        assert_eq!(message, expected);
+                        logged = true;
+                    }
+                    event => panic!("the container card failed: {event:?}"),
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "logged={logged} finished={finished}"
+            );
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_container_page_boots_with_the_container_as_its_card() {
         let input = Url::parse("https://cdn.test/app/card.web.bundle?rev=1").unwrap();
         let mut template = crate::web::decode(&web_bundle(Some(
             r"
@@ -1345,40 +1377,43 @@ mod tests {
         }));
         let page =
             PageSource::from_template_with_background(&input, template, BundleTarget::Web).unwrap();
-        let sources = page.view_sources(SCREEN, DEVICE, "en-US");
         assert_eq!(
-            sources.entry,
+            page.view_sources(SCREEN, DEVICE, "en-US").entry,
             "https://cdn.test/app/card.web.bundle/root.js?rev=1"
         );
+        boots_and_logs(&page, &resources(), "container card checked").await;
+    }
+
+    #[tokio::test]
+    async fn the_main_thread_loads_a_web_librarys_commonjs_exports() {
+        let library = Url::parse("https://cdn.test/lib.web.bundle").unwrap();
+        let mut template = crate::web::decode(&web_bundle(None)).unwrap();
+        template.lepus_code.insert(
+            "lib__main-thread".into(),
+            "\"use strict\";var r={};r.answer=42,r.createView=__CreateView,module.exports=r;"
+                .into(),
+        );
+        let library = ContainerSources::from_template(&library, &template, BundleTarget::Web, None)
+            .expect("a web library");
+        let template = crate::web::decode(&web_bundle(Some(
+            r"
+            const bundleName = 'https://cdn.test/lib.web.bundle';
+            const library = lynx.loadScript('lib__main-thread', {bundleName});
+            if (library.answer !== 42) throw Error('its exports: ' + JSON.stringify(library));
+            if (typeof __CreateView !== 'function' || library.createView !== __CreateView)
+                throw Error('the section was not given the Element PAPI');
+            if (lynx.loadScript('/lib__main-thread', {bundleName}) !== library)
+                throw Error('one section was evaluated twice');
+            console.log('library checked');
+        ",
+        )))
+        .unwrap();
+        let page =
+            PageSource::from_template_with_background(&bundle_url(), template, BundleTarget::Web)
+                .unwrap();
         let resources = resources();
-        page.register_with(&resources);
-        let group = LynxGroup::new(Arc::new(NoWakeup), StyleThreads::Sequential)
-            .await
-            .unwrap();
-        let mut view = group
-            .create_lynx_view(32.0, 24.0, 1.0, resources.builder(), Vec::new(), sources)
-            .unwrap();
-        let mut painter = binding_painter().await;
-        painter.attach(&view).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(20);
-        let (mut checked, mut finished) = (false, false);
-        while !checked || !finished {
-            for event in view.pump() {
-                match event {
-                    EngineEvent::ScriptFinished => finished = true,
-                    EngineEvent::ConsoleMessage { message, .. } => {
-                        assert_eq!(message, "container card checked");
-                        checked = true;
-                    }
-                    event => panic!("the container card failed: {event:?}"),
-                }
-            }
-            assert!(
-                Instant::now() < deadline,
-                "checked={checked} finished={finished}"
-            );
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
+        library.register_with(&resources);
+        boots_and_logs(&page, &resources, "library checked").await;
     }
 
     #[test]

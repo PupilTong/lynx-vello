@@ -164,7 +164,8 @@ The body's own `BTS_CHUNK_PREAMBLE` import of `bobcat:bts-runtime` links to
 the instance the realm already has, and a chunk a card's `init` reaches for is
 another such load. A container's `main-thread`/`*__main-thread` sections are
 not BTS bodies: they are MTS sections — the entry's binding list, then
-`export default <the body>` — which MTS's `lynx.loadScript` loads.
+`export default <the body>`, or, for a `.web.bundle`'s `*__main-thread`, the
+`CommonJS` shape below — which MTS's `lynx.loadScript` loads.
 
 **What a body becomes.** One physical line of preamble, so the body keeps its
 own line numbering; only a column on the body's first line is offset, by the
@@ -305,8 +306,10 @@ because the embedder gives its fetcher the view's base: every embedder
 in this workspace does, the CLI and the server through `PageSource`'s input
 URL and the browser through `load_sources`. A
 `main-thread` section becomes an MTS module — `MTS_CHUNK_PREAMBLE`, the entry's
-own binding list, then `export default <the body>` — and everything else the
-BTS module `bts_module_source` already wrote. A container's `root`, when it
+own binding list, then `export default <the body>` — and a `*__main-thread`
+section the same, except in a `.web.bundle`, where its body is a `CommonJS` file
+between a `module`/`exports` pair and `export default module.exports`.
+Everything else becomes the BTS module `bts_module_source` already wrote. A container's `root`, when it
 has one, is registered at `root.js` as the entry's module, as a page's is.
 The container's *own* StyleInfo is registered too, at `style-info.css`, but
 only a `<frame src>` boot adopts it, into the frame's shadow root: native

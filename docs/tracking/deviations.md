@@ -4384,6 +4384,37 @@ consequential choice about whether to follow the spec or the quirk.
   `__AdoptStyleSheet` and throw. `react-lazy-nested`'s inner container, which
   has no `CSS` section, runs with no report and no stylesheet request
   (`crates/bobcat-source/tests/lazy_bundle.rs`).
+- **A `.web.bundle`'s `*__main-thread` section is a `CommonJS` file; the name
+  `main-thread`, and every such name in a `.lynx.bundle`, is an expression
+  (2026-12-01)** — native's `lynx.loadScript` answers the script's completion
+  value (`lynx/core/runtime/lepus/bindings/renderer_functions.cc:783-833`). The
+  native build of `@lynx-js/lynx-bundle-rslib-config` makes that value
+  `module.exports`: `MainThreadRuntimeWrapperWebpackPlugin` puts the file in a
+  function that declares `module` and `exports`, returns `module.exports` and
+  is called at once. The web build leaves that wrapper out
+  (`externalBundleRslibConfig.ts:831-843`), so its section is the file itself,
+  `"use strict";…;module.exports=r`. web-core puts
+  `var exports=(module.exports={}); ` before every main-thread chunk of a
+  container `lynx.fetchBundle` fetched, whatever the chunk's name
+  (`isExternalBundle: 'true'`, `LynxViewInstance.ts:363`;
+  `decode.worker.ts:361-367`), and answers its `module.exports`. Read as an
+  expression here, such a file made `"use strict"` the default export and then
+  threw `ReferenceError: 'module' is not defined`. This engine registers one
+  text for a section whoever asks for it, a page's container and a fetched one
+  alike, so how a container was fetched cannot choose the shape, and a lazy
+  bundle's `main-thread` body is the function expression `ReactLynx` calls.
+  **Decision (user, 2026-12-01): the target and the name choose.** In a
+  `.web.bundle`, a name that ends in `__main-thread` after one leading `/` is
+  stripped takes `MTS_CHUNK_PREAMBLE` and the `CommonJS` shape a web BTS body
+  has (`commonjs_module_source`): `module` and `exports` before the body,
+  `export default module.exports` after it. Everything else named as a
+  main-thread section is unchanged. Two limits are accepted:
+  - a `CommonJS` section of a `.web.bundle` named exactly `main-thread` is
+    still read as an expression and fails as above;
+  - `native::convert` copies a native body into a web bundle unchanged, so a
+    converted `*__main-thread` body that is an expression is read as
+    `CommonJS` and its value is lost, as a converted BTS body's already is.
+    Only `crates/bobcat-source/examples/convert.rs` and the tests convert.
 - **`NativeModules.<name>` for a module the host does not have** — native's
   `LynxJSIModuleBinding::get` answers `null`
   (`lynx_jsi_module_binding.cc:23`), while web-core builds a plain object out

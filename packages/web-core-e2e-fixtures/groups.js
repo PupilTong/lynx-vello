@@ -1,19 +1,30 @@
 // The compile-time configuration each case family is built with.
 //
-// Upstream carries this as 21 rspeedy config files under
-// `packages/web-platform/web-core-e2e/tests/reactlynx/`: six that glob a
-// family, and fifteen that sit next to a single case. This repository builds
-// ReactLynx with Rsbuild directly, so the same information lives here as data
-// — one group per distinct compiler configuration, matched by case name.
+// At its commit `d07d40d5b`, upstream keeps this in rspeedy config files under
+// `packages/web-platform/web-core-e2e/tests/reactlynx/`, 22 in all. Fifteen
+// are in the directory of the case they build. Of the rest, five build every
+// case a glob matches, and `external-bundle` and `async-external-env` build
+// one case each. This repository builds ReactLynx with Rsbuild directly, so
+// the same information lives here as data — one group per distinct compiler
+// configuration, matched by case name.
 //
-// Three of those config files have no group: `config-css-selector-false`,
+// Four of those config files have no group: `config-css-selector-false`,
 // `basic-lazy-component-css-selector-false` and `config-mixed-01` set
 // `enableCSSSelector: false`, and their cases are not vendored (README, "What
-// is not vendored").
+// is not vendored"); `async-external-env` and its case are newer than `src/`.
 //
 // Keep this table in step with upstream when re-syncing `src/`: a case whose
 // family moved would otherwise be compiled with the wrong switches and fail
 // the suite for a reason that is not the engine's.
+import { pluginExternalBundle } from "@lynx-js/external-bundle-rsbuild-plugin";
+
+// The engine version every card, and the library one of them fetches, is
+// compiled for. It is the one difference from upstream's own build, and it is
+// the point of vendoring the corpus: ReactLynx picks its lazy-bundle
+// implementation at compile time, and only 3.9 and above compile against
+// `lynx.fetchBundle` rather than the legacy `__QueryComponent` path this
+// engine does not implement.
+export const ENGINE_VERSION = "4.1.0";
 
 /** Cases compiled together, in upstream's own grouping. */
 export const groups = [
@@ -106,6 +117,28 @@ export const groups = [
     ownDirectory: true,
     mode: "development",
     assetPrefix: "error://example.com/",
+  },
+  // `external-bundle.config.ts`. The card imports `greeting-lib` from a bundle
+  // it fetches, which `scripts/build.js` builds first from
+  // `external-libs/<externalLibrary>`. The URL is upstream's without its dev
+  // server's host: the suite registers the built library under that path.
+  {
+    name: "external-bundle",
+    matches: (name) => name === "external-bundle",
+    externalLibrary: "greeting",
+    plugins: [
+      pluginExternalBundle({
+        externals: {
+          "greeting-lib": {
+            url: "/resources/external-bundle/greeting.web.bundle",
+            libraryName: "Greeting",
+            background: { sectionPath: "greeting" },
+            mainThread: { sectionPath: "greeting__main-thread" },
+            async: true,
+          },
+        },
+      }),
+    ],
   },
 ];
 

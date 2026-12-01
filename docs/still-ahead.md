@@ -10,6 +10,28 @@ would host it:
   `:not([l-e-name])` guard that would separate it from the host card's rules
   is not synthesized and `__SetCSSId` ignores `entryName`; both land with
   lazy-bundle stylesheet mounting (`docs/tracking/deviations.md`).
+- **The order of the two threads' `lynx.fetchBundle` answers.** Each realm's
+  `lynx.fetchBundle` of one URL starts its own load
+  (`crates/bobcat-resources/src/sources.rs`, `request`). Only a URL this view
+  has already fetched answers at once; a load still in progress is not
+  shared. A ReactLynx card with an asynchronous external fetches it on both
+  threads, and on the main thread the module that waits for the external
+  registers the card's snapshot after that wait. When the main thread's
+  answer comes after the background thread's, the background thread's patch
+  can arrive before that snapshot is registered. In an experiment, the
+  `external-bundle` card fetched its library over HTTP from a server that
+  delayed the first of the two requests. With delays of 0.1 s and 0.3 s, one
+  run each, the background thread reported `Snapshot not found`, and the
+  page was blank when captured after the delayed answer was sent. Which
+  thread made which request is inferred from the order the threads start in,
+  and longer recovery was not tested. This affects ReactLynx cards with an
+  asynchronous external, over a real network; the `web_core_e2e` suite reads
+  the library from the registry and has not hit it. web-core shares one
+  promise per URL between both threads (`#bundleLoadCache`,
+  `LynxViewInstance.ts`). The native code that was read
+  (`TemplateAssembler::FetchBundle`, `LazyBundleLoader::FetchBundle`) reuses
+  only a bundle that has already loaded; the host's loader was not read. No
+  fix has been tried or chosen.
 - **The list surface.** `crates/bobcat-core/src/main/tree/list.rs` carries
   what a UA sheet can say about `list` and `list-item`: the scroll axis, the
   `list-type` layout modes (`flow` = grid, `waterfall` = `grid-lanes`), cells

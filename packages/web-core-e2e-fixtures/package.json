@@ -11,6 +11,8 @@
     "@lynx-js/react": "catalog:"
   },
   "devDependencies": {
+    "@lynx-js/external-bundle-rsbuild-plugin": "catalog:",
+    "@lynx-js/lynx-bundle-rslib-config": "catalog:",
     "@lynx-js/react-rsbuild-plugin": "catalog:",
     "@rsbuild/core": "catalog:"
   }

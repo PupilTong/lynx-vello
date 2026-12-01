@@ -99,7 +99,7 @@ URL, `P` its path (one trailing `/` dropped), `S` its `?#` suffix and names
 | What | URL | Body |
 | --- | --- | --- |
 | Lepus `root` / explicit native entry | `P/root.js S` | `mts_entry_source` |
-| Lepus chunk or string section `main-thread`/`*__main-thread` | `P/<name>.js S` | `MTS_CHUNK_PREAMBLE` + `export default ` + body |
+| Lepus chunk or string section `main-thread`/`*__main-thread` | `P/<name>.js S` | `MTS_CHUNK_PREAMBLE` + `export default ` + body; a `.web.bundle`'s `*__main-thread` is `MTS_CHUNK_PREAMBLE` around a `CommonJS` body |
 | other Lepus chunk | `P/<name>.js S` | verbatim |
 | other string custom section | `P/<name>.js S` | `.json` verbatim, else `bts_module_source` |
 | manifest path `p` | `P/<p> S` (no `.js`; `?`/`#` in `p` escaped) | same choice by name |
@@ -125,8 +125,10 @@ Lepus script, an XML main-thread script) is prefixed with
 takes the `.web.bundle` `CommonJS` shape), each on the body's own first line,
 so a line of the body keeps its number and a column on its first line is
 offset by the prefix's length. A container's `main-thread`/`*__main-thread`
-section is the MTS preamble, `export default ` and the body. Any other named
-Lepus chunk and a `.json` body stay verbatim.
+section is the MTS preamble, `export default ` and the body, except that a
+`.web.bundle`'s `*__main-thread` body is a `CommonJS` file and takes that shape
+(`commonjs_module_source`). Any other named Lepus chunk and a `.json` body stay
+verbatim.
 
 ## Full specs
 

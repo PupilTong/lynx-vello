@@ -24,6 +24,7 @@
 //! |---|---|---|
 //! | the Lepus `root` (or the native entry named explicitly, aliased) | `P/root.js S` | [`mts_entry_source`] |
 //! | a Lepus chunk or string custom section named `main-thread` / `*__main-thread` | `P/<name>.js S` | [`MTS_CHUNK_PREAMBLE`], `export default `, the body |
+//! | the same named `*__main-thread`, in a `.web.bundle` | `P/<name>.js S` | [`MTS_CHUNK_PREAMBLE`] around a `CommonJS` body, in the shape [`bts_module_source`] gives one |
 //! | any other Lepus chunk | `P/<name>.js S` | verbatim |
 //! | any other string custom section | `P/<name>.js S` | a `.json` name verbatim, else [`bts_module_source`] |
 //! | a manifest path `p` | `P/<p> S`, no `.js` appended, a `?`/`#` inside `p` escaped | the same choice by name |
@@ -83,8 +84,8 @@ use vant::registry::{ContainerInstaller, Register, RegisterError};
 
 use crate::page::{
     BundleTarget, SourceError, background_boot_source, bounded_diagnostic, bts_module_source,
-    diagnostic_url, looks_like_lynx_xml, looks_like_native_bundle, looks_like_web_bundle,
-    mts_entry_source,
+    commonjs_module_source, diagnostic_url, looks_like_lynx_xml, looks_like_native_bundle,
+    looks_like_web_bundle, mts_entry_source,
 };
 use crate::web::style_info::{self, AlignedSection};
 use crate::web::{DecodeError, Sections};
@@ -225,7 +226,7 @@ impl ContainerSources {
 
         let mut scripts = Scripts::new(url);
         for (name, body) in &parts.lepus_code {
-            scripts.insert(named_chunk_url(url, name), lepus_source(name, body))?;
+            scripts.insert(named_chunk_url(url, name), lepus_source(target, name, body))?;
         }
         if let Some(name) = entry_name.filter(|name| *name != ROOT) {
             scripts.insert(
@@ -455,12 +456,12 @@ fn is_main_thread(name: &str) -> bool {
     name == MAIN_THREAD_SECTION || name.ends_with(MAIN_THREAD_SUFFIX)
 }
 
-fn lepus_source<'b>(name: &str, body: &'b str) -> Cow<'b, str> {
+fn lepus_source<'b>(target: BundleTarget, name: &str, body: &'b str) -> Cow<'b, str> {
     let name = bare(name);
     if name == ROOT {
         Cow::Owned(mts_entry_source(body))
     } else if is_main_thread(name) {
-        Cow::Owned(main_thread_source(body))
+        Cow::Owned(main_thread_section_source(target, name, body))
     } else {
         Cow::Borrowed(body)
     }
@@ -469,11 +470,19 @@ fn lepus_source<'b>(name: &str, body: &'b str) -> Cow<'b, str> {
 fn body_source<'b>(target: BundleTarget, name: &str, body: &'b str) -> Cow<'b, str> {
     let name = bare(name);
     if is_main_thread(name) {
-        Cow::Owned(main_thread_source(body))
+        Cow::Owned(main_thread_section_source(target, name, body))
     } else if json_path(name) {
         Cow::Borrowed(body)
     } else {
         Cow::Owned(bts_module_source(target, body))
+    }
+}
+
+fn main_thread_section_source(target: BundleTarget, name: &str, body: &str) -> String {
+    if target == BundleTarget::Web && name.ends_with(MAIN_THREAD_SUFFIX) {
+        commonjs_module_source(MTS_CHUNK_PREAMBLE, body)
+    } else {
+        main_thread_source(body)
     }
 }
 
@@ -900,11 +909,78 @@ mod tests {
             body_source(BundleTarget::Lynx, "main-thread", "1"),
             "the suffix a native container sorts a main-thread source by names the same shape"
         );
-        assert_eq!(
-            lepus_source("child__main-thread", "1"),
-            body_source(BundleTarget::Web, "child__main-thread", "1"),
-            "a Lepus chunk and a custom section of one main-thread name are one shape"
+        for name in ["child__main-thread", "/child__main-thread", "main-thread"] {
+            assert_eq!(
+                lepus_source(BundleTarget::Lynx, name, "1"),
+                main_thread_source("1"),
+                "{name}"
+            );
+        }
+        for name in ["main-thread", "/main-thread"] {
+            for source in [
+                lepus_source(BundleTarget::Web, name, "(function (e) {})"),
+                body_source(BundleTarget::Web, name, "(function (e) {})"),
+            ] {
+                assert_eq!(source, main_thread_source("(function (e) {})"), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_web_main_thread_suffix_is_the_mts_preamble_around_a_commonjs_body() {
+        let body = "\"use strict\";first();\nmodule.exports = second;";
+        let expected = format!(
+            "{MTS_CHUNK_PREAMBLE}const module = {{exports: {{}}}}; \
+             const exports = module.exports;{body}\nexport default module.exports;"
         );
+        for name in [
+            "child__main-thread",
+            "/child__main-thread",
+            "__main-thread",
+            "/__main-thread",
+        ] {
+            assert_eq!(lepus_source(BundleTarget::Web, name, body), expected);
+            assert_eq!(
+                body_source(BundleTarget::Web, name, body),
+                expected,
+                "a Lepus chunk and a custom section of one main-thread name are one shape"
+            );
+        }
+        let lines: Vec<&str> = expected.lines().collect();
+        assert!(lines[0].ends_with("\"use strict\";first();"));
+        assert_eq!(
+            lines[1..],
+            ["module.exports = second;", "export default module.exports;"],
+            "every line of the body keeps its number"
+        );
+    }
+
+    #[test]
+    fn one_web_main_thread_name_is_one_shape_wherever_its_container_files_it() {
+        let name = "lib__main-thread";
+        let body = "module.exports = 1;";
+        let sources = ContainerSources::from_template(
+            &url(BUNDLE),
+            &template(
+                &[(name, body)],
+                &[(&format!("/{name}"), body)],
+                serde_json::json!({name: {"content": body}}),
+            ),
+            BundleTarget::Web,
+            None,
+        )
+        .expect("one name with one body is one registration");
+        assert_eq!(
+            script_urls(&sources),
+            [format!("{BUNDLE}/{name}"), format!("{BUNDLE}/{name}.js"),]
+        );
+        for (at, source) in sources.scripts() {
+            assert_eq!(
+                source.as_ref(),
+                commonjs_module_source(MTS_CHUNK_PREAMBLE, body),
+                "{at}"
+            );
+        }
     }
 
     #[test]

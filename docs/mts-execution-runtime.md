@@ -69,8 +69,11 @@ the way a named stylesheet section's is (`named_chunk_url` in
 `crates/bobcat-source/src/container.rs`), any `?`/`#` suffix of the container
 URL kept. Nothing is prepended to it and nothing imports it. A chunk named
 `main-thread` or `*__main-thread` is the exception: it is an MTS *section*,
-registered as `MTS_CHUNK_PREAMBLE`, `export default ` and the body for
-`lynx.loadScript`, so `__LoadLepusChunk` on it reports a `SyntaxError` — a
+registered for `lynx.loadScript` as `MTS_CHUNK_PREAMBLE`, `export default ` and
+the body, or, for a `.web.bundle`'s `*__main-thread`, as `MTS_CHUNK_PREAMBLE`
+around a `CommonJS` body. Either is an ES module, so `__LoadLepusChunk` on one
+that compiles evaluates it and reports a `TypeError`, a module not being
+callable, and on one that does not compile reports a `SyntaxError`; a
 `.lynx.bundle`'s main-thread sources all have such names. The root MTS
 script, at `<container URL path>/root.js`, is the container's own text after
 one line of imports,
@@ -140,7 +143,9 @@ JSON body's parsed value, a `CommonJS` body's `module.exports` — rather than
 run as a function body. A lazy container's `main-thread` section is one
 expression, so what comes back is the function ReactLynx calls
 (`lynx.loadScript('main-thread', {bundleName})(entry)`), and unlike a chunk it
-is evaluated **once per realm**, because a URL is one module per realm.
+is evaluated **once per realm**, because a URL is one module per realm. A web
+library's `*__main-thread` section is a `CommonJS` file, so what comes back is
+its `module.exports`.
 `lynx.fetchBundle` is what installed that container; see
 `docs/worker-resources-runtime.md` "Lazy containers". Data/update/reload
 policy remains separate.

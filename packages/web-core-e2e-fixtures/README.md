@@ -3,7 +3,8 @@
 `lynx-stack`'s web-core end-to-end cards, vendored as ReactLynx source and
 compiled here for the engine version this repository targets.
 
-The cards come from `packages/web-platform/web-core-e2e/tests/reactlynx` and
+The cards come from `packages/web-platform/web-core-e2e/tests/reactlynx`, and
+the library one of them fetches from `external-libs/greeting` beside it. Both
 keep their Apache-2.0 headers; `NOTICE.lynx-stack` and `LICENSE.lynx-stack`
 carry the notice, as they do for `packages/reactlynx-test-fixtures`. Playwright's
 screenshots of web-core rendering these same cards stay upstream, so this
@@ -91,10 +92,13 @@ from upstream will bring the original text back.
 ## Building
 
 ```sh
-pnpm --filter web-core-e2e-fixtures build          # every group
+pnpm --filter web-core-e2e-fixtures build          # the library, then every group
 node scripts/build.js default                      # one group
+node scripts/build.js external-bundle              # the library, then its card
 E2E_GROUP=default npx rsbuild build                # one group, directly
 ```
+
+The last form never builds the library.
 
 Output is `dist/<case>.web.bundle`, the layout upstream's goldens were taken
 against and the one `crates/bobcat-source/tests/web_core_e2e.rs` reads. Two families
@@ -106,6 +110,17 @@ sit elsewhere:
   lazy-bundle containers rather than cards — they carry no `lepusCode.root`,
   and upstream's spec never opens one — so keeping them out of `dist/`'s top
   level is what makes "every `dist/*.web.bundle`" mean "every page".
+
+`external-libs/greeting` is the library the `external-bundle` card fetches. It
+is built with `@lynx-js/lynx-bundle-rslib-config` into
+`dist/external-libs/greeting.web.bundle`, which is outside `dist/`'s top level
+for the same reason. The card asks for upstream's path without its dev server's
+host, `/resources/external-bundle/greeting.web.bundle`, and the suite registers
+the built file there. It is the one card in the corpus that exercises
+`lynx.fetchBundle` against a foreign container rather than a lazy child. The
+library's source is upstream's. Its `rslib.config.ts` differs in where it writes
+and in compiling for this package's engine version instead of `3.5`, which
+changes only the version string the bundle records.
 
 Cards reach their own bitmaps and fonts through `file:` URLs pointing into this
 `dist/`, which the engine's resource transport reads directly — upstream points
@@ -122,10 +137,11 @@ the job that runs tests and nowhere else.
 
 ## `groups.js`
 
-Upstream expresses per-case compiler configuration as 21 rspeedy config files:
-six that glob a family, fifteen that sit beside a single case. This repository
-builds ReactLynx with Rsbuild directly, so that information lives in
-`groups.js` as one entry per distinct configuration, matched by case name —
+Upstream expresses per-case compiler configuration in rspeedy config files. At
+commit `d07d40d5b` there are 22, and `groups.js` starts with what they cover
+and why four of them have no group. This repository builds ReactLynx with
+Rsbuild directly, so that information lives in `groups.js` as one entry per
+distinct configuration, matched by case name —
 `enableRemoveCSSScope: false`,
 `experimental_isLazyBundle: true`, the two `enableCSSInheritance` variants, the
 split-chunk presets, and the development-mode card whose asset prefix points at
@@ -168,12 +184,5 @@ Their three rspeedy config files (`config-css-selector-false.config.ts`,
 `basic-lazy-component-css-selector-false.config.ts`,
 `config-mixed-01.config.ts`) have no entry in `groups.js`. **A re-sync from
 upstream will bring the directories back; delete them again.** With them gone
-the corpus, less those fifteen cards too, is 309 cards.
-
-## What is not built
-
-`external-bundle` needs `external-libs/greeting`, an external bundle upstream
-builds with `@lynx-js/lynx-bundle-rslib-config` and serves from its own
-`resources/`. That library is not vendored here, so the card's source is
-present and unbuilt. It is the one card in the corpus that exercises
-`lynx.fetchBundle` against a foreign container rather than a lazy child.
+the corpus, less those fifteen cards too, is 310 cards: the pages at the top
+level of `dist/` after a full build.

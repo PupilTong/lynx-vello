@@ -5,24 +5,14 @@ import { pathToFileURL } from 'node:url';
 import { pluginReactLynx } from '@lynx-js/react-rsbuild-plugin';
 import { defineConfig } from '@rsbuild/core';
 
-import { groups, groupOf } from './groups.js';
+import { ENGINE_VERSION, groups, groupOf } from './groups.js';
 
-// The engine version every card here is compiled for. It is the one difference
-// from upstream's own build, and it is the point of vendoring the corpus:
-// ReactLynx picks its lazy-bundle implementation at compile time, and only
-// 3.9 and above compile against `lynx.fetchBundle` rather than the legacy
-// `__QueryComponent` path this engine does not implement.
-const ENGINE_VERSION = '4.1.0';
 // Cards resolve their own bitmaps and fonts against this at runtime. Upstream
 // points it at its dev server; here it is this directory on disk, which the
 // engine's resource transport reads directly, so nothing has to be served for
 // a card to find its own assets. `dist/` is never committed, so an absolute
 // path baked into a bundle belongs to the machine that built it.
 const ASSET_PREFIX = pathToFileURL(path.join(import.meta.dirname, 'dist')).href;
-// Built from `external-libs/greeting` upstream, which is not vendored here, so
-// the card that fetches it cannot be built yet. Its source is kept all the
-// same: the gap is the library, not the case.
-const UNBUILDABLE = new Set(['external-bundle']);
 
 // `src/cases` keeps upstream's own depth: a handful of cards import assets
 // as `../../../resources/…`, which from `<package>/src/cases/<case>` is
@@ -34,7 +24,6 @@ function cases() {
   return fs.readdirSync(SOURCE, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
-    .filter((name) => !UNBUILDABLE.has(name))
     .sort();
 }
 
@@ -58,11 +47,13 @@ if (!group) {
   );
 }
 const entries = entriesOf(group);
-// A group's only case can be the one case that is not buildable yet.
 const only = Object.keys(entries).length === 1 ? Object.keys(entries)[0] : undefined;
 
 export default defineConfig({
-  plugins: [pluginReactLynx({ engineVersion: ENGINE_VERSION, ...group.options })],
+  plugins: [
+    pluginReactLynx({ engineVersion: ENGINE_VERSION, ...group.options }),
+    ...(group.plugins ?? []),
+  ],
   mode: group.mode,
   source: { entry: {} },
   output: {

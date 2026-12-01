@@ -41,6 +41,11 @@
 //! Each of those was found by a card that rendered wrong for no reason of the
 //! engine's, so a card that looks wrong is first checked against that file.
 //!
+//! **`the_external_bundle_card_shows_what_its_library_answers` reads one
+//! pixel** of `#target` beside its text. It must be `rgb(1, 2, 3)`, which only
+//! the CSS of the library that card fetches sets. Neither thread may log a
+//! line, and the view may report nothing but the end of the boot.
+//!
 //! Accepting a rendering is `PRIME_RADIANT_UPDATE_SNAPSHOTS=1` on that one test,
 //! *after* reading the case and deciding — and moving it to [`verified!`] in
 //! the same change, or `no_pending_case_has_a_golden` fails.
@@ -115,21 +120,26 @@ fn mount_resources(resources: &Resources) {
 
 fn mount_bundles(resources: &Resources) {
     let dist = corpus();
-    let mut bundles = vec![dist.join("api-frame-inner.web.bundle")];
-    bundles.extend(
-        std::fs::read_dir(dist.join("containers"))
-            .expect("the built lazy containers")
-            .flatten()
-            .map(|entry| entry.path()),
-    );
-    for path in bundles {
+    let mut bundles = vec![("dist", dist.join("api-frame-inner.web.bundle"))];
+    for (mount, directory) in [
+        ("dist", "containers"),
+        ("resources/external-bundle", "external-libs"),
+    ] {
+        bundles.extend(
+            std::fs::read_dir(dist.join(directory))
+                .unwrap_or_else(|error| panic!("the built {directory}: {error}"))
+                .flatten()
+                .map(|entry| (mount, entry.path())),
+        );
+    }
+    for (mount, path) in bundles {
         let name = path
             .file_name()
             .and_then(|name| name.to_str())
             .expect("an ASCII bundle name");
         let bytes = std::fs::read(&path).expect("read the bundle");
         resources
-            .register(&format!("app:///dist/{name}"), bytes, None)
+            .register(&format!("app:///{mount}/{name}"), bytes, None)
             .expect("register the bundle");
     }
 }
@@ -790,6 +800,39 @@ fn unlisted_cases_are_an_error() {
             "{case}: a script pins at least one frame, each under its own label",
         );
     }
+}
+
+#[tokio::test]
+async fn the_external_bundle_card_shows_what_its_library_answers() {
+    let mut card = Card::boot("external-bundle").await;
+    let deadline = Instant::now() + BOOT_DEADLINE;
+    loop {
+        card.turn();
+        assert!(
+            card.events.is_empty() && card.logged.is_empty(),
+            "events {:?}, console {:?}",
+            card.events,
+            card.logged
+        );
+        let shot = card.painter.capture().expect("capture the screen");
+        let at = (8 * shot.size.width as usize + 200) * 4;
+        let color = &shot.pixels[at..at + 4];
+        if color == [1, 2, 3, 255] {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "`#target` beside its text is {color:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    card.settle().await;
+    assert!(
+        card.events.is_empty() && card.logged.is_empty(),
+        "events {:?}, console {:?}",
+        card.events,
+        card.logged
+    );
 }
 
 #[tokio::test]
