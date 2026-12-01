@@ -1368,11 +1368,12 @@ consequential choice about whether to follow the spec or the quirk.
 - **Lynx scroll-state events (2026-10-20, user ruling)** — Lynx-only
   (bucket 2). `scroll-view` and `list` fire `scrolltoupper` and
   `scrolltolower`; `list` also fires `scrolltoupperedge`,
-  `scrolltoloweredge` and `snap` (2026-12-01); `x-swiper` `scrollstart`, `change`, `scrollend` and
-  `transition`; `viewpager`/`x-viewpager-ng` `offsetchange`, `change` and
-  `willchange`; `x-refresh-view` `headershow`, `headeroffset`,
-  `footeroffset`, `headerreleased`, `footerreleased`, `startrefresh` and
-  `startloadmore`. Each is decided by the tag's Rust component
+  `scrolltoloweredge` and `snap` (2026-12-01); `x-swiper` `scrollstart`,
+  `change`, `scrollend` and `transition`; `viewpager`/`x-viewpager-ng`
+  `offsetchange`, `change` and `willchange`; `x-refresh-view` `headershow`,
+  `headeroffset`, `footeroffset`, `headerreleased`, `footerreleased`,
+  `startrefresh` and `startloadmore`. Each is decided by the tag's Rust
+  component
   (`crates/bobcat-core/src/main/tree/{scroll_container,list,swiper,viewpager,refresh_view}.rs`)
   from the W3C `scroll`, `scrollend`, `touchstart`, `touchend` and
   `touchcancel` it names in `CustomElement::observed_events`, with geometry
@@ -1422,8 +1423,9 @@ consequential choice about whether to follow the spec or the quirk.
     `offsetTop`/`offsetHeight` on a horizontal list too, so a horizontal
     list there reports the cell at `scrollTop` 0, the first; here the
     scrolling axis is read, x on a horizontal list. Native's `snap` is
-    another event (Android `UIListContainer.java:670-682`, `UIList.java:1096-1112`,
-    `LynxSnapHelper.java:62-91`; iOS `LynxUICollection+Delegate.m:190`):
+    another event (Android `UIListContainer.java:670-682`,
+    `UIList.java:1096-1112`, `LynxSnapHelper.java:62-91`; iOS
+    `LynxUICollection+Delegate.m:190`):
     sent when the snap helper picks its target, before the snap animation,
     not at rest; its detail is `{position, currentScrollLeft,
     currentScrollTop, targetScrollLeft, targetScrollTop}`, `position` the
@@ -2197,8 +2199,9 @@ consequential choice about whether to follow the spec or the quirk.
   `full-span` as a placement rule. `span-count`/`column-count`,
   `sticky-offset` and a cell's `estimated-main-axis-size-px` reach the cascade
   through UA `attr()` declarations (2026-09-23); cell estimates require
-  nonnegative numbers and their CSS fallback is the scrollport size. Sticky cells
-  and scroll snapping are UA rules too (2026-12-01, `x-list.css:104-151`).
+  nonnegative numbers and their CSS fallback is the scrollport size. Sticky
+  cells and scroll snapping are UA rules too (2026-12-01,
+  `x-list.css:104-151`).
   Sticky is gated on the list, as both references gate it: web-core's rules
   start at `x-list[sticky="true"]`, and native's list renders sticky cells
   only while `sticky_enabled_` is set, false by default
@@ -2221,10 +2224,10 @@ consequential choice about whether to follow the spec or the quirk.
   web-core as here. Still absent from the sheet: the scrollbar rules. The
   component decides `scrolltoupper`, `scrolltolower`, `scrolltoupperedge`,
   `scrolltoloweredge` and `snap` (the Lynx scroll-state events entry) and
-  answers five UI methods — and cell recycling, which this engine does not do at all: a
-  virtualized cell keeps its element and skips its contents, which is
-  web-core's model too (`components.md` row 23). `initial-scroll-index` is
-  built (2026-10-21, next entry).
+  answers five UI methods — and cell recycling, which this engine does not
+  do at all: a virtualized cell keeps its element and skips its contents,
+  which is web-core's model too (`components.md` row 23).
+  `initial-scroll-index` is built (2026-10-21, next entry).
 - **Scroll anchoring is css-scroll-anchoring-1, not native `list`'s anchor
   manager (2026-10-27).** Ruled: web-core's model, which gets anchoring from
   the browser's default `overflow-anchor: auto`

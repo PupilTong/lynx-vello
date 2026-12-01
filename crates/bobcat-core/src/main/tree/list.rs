@@ -461,19 +461,22 @@ impl List {
 fn snapped_cell(document: &LynxDocument, list: NodeId, scroll_box: &ScrollBox) -> Option<usize> {
     let horizontal = is_horizontal(document, list);
     let offset = along(scroll_box.offset, horizontal);
+    cells(document, list).position(|cell| {
+        generates_box(document, cell.id())
+            && rect_in_scroller(document, list, cell.id()).is_some_and(|rect| {
+                let start = along(rect.origin.to_vector(), horizontal);
+                offset >= start && offset < start + along(rect.size.to_vector(), horizontal)
+            })
+    })
+}
+
+fn cells(
+    document: &LynxDocument,
+    list: NodeId,
+) -> impl Iterator<Item = &terminus::link::Node<()>> + '_ {
     element_children(document, list)
-        .filter(|child| {
-            document
-                .get(*child)
-                .is_some_and(|node| node.tag_name() == Some(CELL_TAG))
-        })
-        .position(|cell| {
-            generates_box(document, cell)
-                && rect_in_scroller(document, list, cell).is_some_and(|rect| {
-                    let start = along(rect.origin.to_vector(), horizontal);
-                    offset >= start && offset < start + along(rect.size.to_vector(), horizontal)
-                })
-        })
+        .filter_map(|child| document.get(child))
+        .filter(|node| node.tag_name() == Some(CELL_TAG))
 }
 
 fn is_horizontal(document: &LynxDocument, list: NodeId) -> bool {
@@ -685,9 +688,7 @@ pub(super) fn visible_cells(document: &LynxDocument, list: NodeId) -> Vec<Visibl
         return Vec::new();
     };
     let scrollport = Rect::from_size(scroll_box.scrollport);
-    element_children(document, list)
-        .filter_map(|child| document.get(child))
-        .filter(|node| node.tag_name() == Some(CELL_TAG))
+    cells(document, list)
         .enumerate()
         .filter_map(|(index, node)| {
             if !generates_box(document, node.id()) {
