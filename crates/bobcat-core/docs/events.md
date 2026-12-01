@@ -125,8 +125,9 @@ selects all; a mouse's primary `pointerdown`, or a finger's or pen's tap (the
 (dispatching `focus`/`focusin`, and `blur`/`focusout` at the host that lost
 it — drained from `terminus` right after the press) and places the caret, a second
 and third quick press select the word and the line, and a held mouse drag
-extends. The slot routes those names on an editing account of its own, by
-state (`editing::EditingRoute`), one more term of `DocumentSlot::routes_given`
+extends. The slot routes those names on editing accounts of its own, by
+state (the `Pointer`, `Focus` and `Drag` members of `RouteAccount`, the slot's
+one route-account type), one more term of `DocumentSlot::routes_given`
 beside the listener table and the observed names, whose changes go out through
 `DocumentSlot::change_names` after the waiting last removals: `pointerdown`
 and `click` from the page's first epilogue on (a press selects any text whose
@@ -152,6 +153,39 @@ document node's handle and its `addEventListener` hears it. The `text`
 component's Lynx `selectionchange` (`{start, end, direction}` at `text` and
 `inline-text`, web-core's) is derived from it in the same entry
 (`tree::text::report_selection_changes`).
+
+**Pointer state** (`src/main/runtime/pointer_state.rs`) is `:active`,
+`:hover` and the pointer boundary events with their compatibility mouse
+events. `terminus` decides all of it: the painter's router decides the
+pressed node and each pointer's change of node (`Emission::Active`,
+`Emission::Boundary`; `crates/terminus/src/painter/gesture.rs` has the
+rules), the document sets the element-state chains
+(`Document::set_active_target`, `Document::set_hover_target`) and expands a
+boundary change into its events (`Document::boundary_events`). Each change
+crosses as one command, `ToMain::Active` or `ToMain::Boundary`, sent by the
+painter only while the published name set holds its name: `:active`
+(`link::ACTIVE_ROUTE`, a name no event has) or `pointerover`
+(`link::BOUNDARY_ROUTE`). The slot routes `:active` on the `Active` route
+account and `pointerover` on the `Hover` one, opened from the page's epilogue
+(`DocumentSlot::sync_state_routes`, beside `sync_editing_routes`) while
+`Document::depends_on_element_state` says some style data of the document or
+of a shadow tree selects on `:active` (`:hover`); `pointerover` is also routed
+while any of the eight boundary names is wanted, standing for all eight in the
+published set as `click` stands for `dblclick` (`representative_of`,
+`represented_by`). A page with no such rule and no such listener publishes
+neither name, and no change crosses. `ToMain::Active` sets the document's
+active chain while the `Active` account is open; `ToMain::Boundary`
+(`MainThreadRuntime::deliver_boundary`) sets its hover chain to the node
+entered while the `Hover` account is open, then dispatches `pointerout`,
+`pointerleave`, `pointerover`, `pointerenter` at the nodes
+`Document::boundary_events` names, through `MainThreadRuntime::dispatch` with
+the pointer payload of the event that moved the pointer, and for a mouse then
+`mouseout`, `mouseleave`, `mouseover`, `mouseenter` at the same nodes in the
+same order, all before that event itself (Pointer Events Level 3 §11.2). The
+`leave` (`enter`) expansion is asked for only while a listener or a component
+hears that name. Closing an account clears its chain. There is one hover chain
+per document, the last change winning whichever pointer made it, and no
+`relatedTarget`.
 
 That host side is one function, `MainThreadRuntime::dispatch`, the only place
 an event script hears is delivered. It computes the steps once and drives

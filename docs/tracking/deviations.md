@@ -1195,9 +1195,30 @@ consequential choice about whether to follow the spec or the quirk.
     scrolls** a scroll container here (user ruling 2026-10-13, an engine
     policy in `PointerKind::drags_to_scroll`), unlike every browser; a drag
     that scrolls suppresses `click` and `tap` as a touch drag does, and
-    `mousemove` keeps flowing while it scrolls. Deferred:
-    `pointerover`/`out`/`enter`/`leave`, `mouseover`/`out`/`enter`/`leave`,
-    `auxclick`, `contextmenu`.
+    `mousemove` keeps flowing while it scrolls. Deferred: `auxclick`,
+    `contextmenu`.
+  - **`:active` follows the W3C rule (user ruling 2026-12-01).** The first
+    primary press's node and its flat-tree ancestors are `:active` from the
+    press until its release, a cancel, or a scroll that consumed its drag;
+    movement alone never ends it, however far the pointer travels. Native
+    Lynx ends `:active` once the finger moves past the tap slop
+    (`lynx/platform/android/lynx_android/src/main/java/com/lynx/tasm/behavior/TouchEventDispatcher.java:536-541`).
+  - **Pointer boundary events (2026-12-01).** `pointerover`/`out`/`enter`/
+    `leave` follow Pointer Events Level 3 §4.2, and for a mouse only
+    `mouseover`/`out`/`enter`/`leave` follow them at the same nodes, all
+    before the pointer event that moved the pointer (§11.2); touch and pen
+    produce no compatibility mouse events, as above. Recorded
+    simplifications: one `:hover` chain per document, the last pointer
+    change winning, where a browser keeps one per pointer; no
+    `relatedTarget` on any of the eight; `enter`/`leave` reach elements only,
+    never a shadow root or the document node; a node freed since the change
+    was decided receives nothing and contributes no ancestors; and a pointer
+    that stays still while a scroll or a layout change moves another node
+    under it is not hit-tested again (§4.1.4 asks for boundary events then),
+    so `:hover` and the events wait for its next event. A finger or a pen
+    hovers its down's node from `pointerover` before `pointerdown` to
+    `pointerleave` after `pointerup`, whatever it moves over, as implicit
+    pointer capture (§9.4) gives a browser.
   - **`timestamp` is milliseconds on the view's timeline epoch**, which is
     this engine's time origin — web-core's time-origin semantics, and DOM's
     for `Event.timeStamp`. Native Lynx reports epoch milliseconds instead.
@@ -2937,7 +2958,7 @@ consequential choice about whether to follow the spec or the quirk.
     selection: a selection stays in one paragraph, and the paragraph root's
     used value is what the session needs.
   - *The press and the tap are always routed* to the main thread's default
-    actions once the page exists (`EditingRoute::Pointer`), where before
+    actions once the page exists (`RouteAccount::Pointer`), where before
     this change they were routed only while the document had an editing
     host: with `user-select` resolving at the root there is no document
     state that says nothing can be selected, and a press outside everything

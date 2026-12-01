@@ -493,8 +493,8 @@ pointer/wheel/touch kind was renamed `DETAIL_POSITION` to match the realm's.
   painter forwards an event only when its name is in the published routed
   set. Since #449 that set is derived from `terminus`'s listener table and the
   components' observed names in one function, `DocumentSlot::routes_given`;
-  the editing account (`EditingRoute`, a bit per route in
-  `DocumentSlot::editing_routes`) is one more term of it. A route flipping
+  the editing account (`RouteAccount`, a bit per route in
+  `DocumentSlot::route_accounts`) is one more term of it. A route flipping
   goes out through `DocumentSlot::change_names` after the waiting last
   removals (`apply_pending_last_removals`), the path an observed name's
   change takes, so each name moves only where the union changes, in order
@@ -1221,7 +1221,7 @@ same two `selectionchange` events; `getSelectedText()` and
   the selection (`pointermove` on the drag route). No root found clears the selection, as a press on
   the page's non-selectable area collapses a browser's selection.
 - The slot routes `pointerdown` and `click` on the editing account from the page's first epilogue
-  on (`EditingRoute::Pointer`, which replaces the route that was gated on the editing-host count):
+  on (`RouteAccount::Pointer`, which replaces the route that was gated on the editing-host count):
   `user-select` resolves to `text` at the page, so no document state says nothing can be selected,
   and a press outside everything is what blurs and clears. The press reaches this thread with no
   realm listener, one default-action entry per press. A finger's or pen's tap collapses the

@@ -530,7 +530,7 @@ Files: `devtools/css.rs`, `devtools/css/tests.rs`.
     `OverlayState::inspect` and, through `DevtoolsDocument::route_names` with
     `INSPECT_NAMES`, `Routes::inspecting`. Only `set_inspect` writes either
     field. The painter's name set changes only for a name that no other side
-    routes. The editing route (`EditingRoute::Pointer`) routes `pointerdown`
+    routes. The editing route (`RouteAccount::Pointer`) routes `pointerdown`
     whenever the page has a document (`sync_editing_routes`), so in practice
     the mode adds only `pointermove` and `pointerup`.
 - **While the mode is on**, `input_event` answers `true` for every event that

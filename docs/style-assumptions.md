@@ -242,12 +242,21 @@ the semantics are stylo's.** Everything below refines that sentence.
     cascade authoritative and re-sample on demand rather than let the two
     diverge. Not built.
 
-13. **Dynamic pseudo-classes deferred past v1.** `:hover`/`:active`/`:focus`
-    simply don't match until the event system lands. The reserved
-    architecture is event-pushed element state: the event/gesture layer sets
-    stylo `ElementState` bits and invalidation does targeted restyles (both
-    Lynx's and Firefox's model). Touch→hover mapping policy belongs to the
-    event layer, not the style engine.
+13. **Dynamic pseudo-classes are event-pushed element state.** The
+    event/gesture layer sets stylo `ElementState` bits and invalidation
+    restyles only where a rule selects on the state (both Lynx's and
+    Firefox's model). `:focus` follows the editing focus. `:active` is the
+    first primary press's node and its flat-tree ancestors, from the press to
+    its release, a cancel or a scroll that consumes the drag; movement alone
+    never ends it (the W3C rule; native Lynx ends it past the tap slop,
+    `docs/tracking/deviations.md`). `:hover` is the node under a mouse and its
+    ancestors; a finger or a pen hovers its down's node from the press to the
+    release, as browsers' pointer boundary events do. One hover chain per
+    document: the last pointer change wins. A pointer that stays still while a
+    scroll or a layout change moves another node under it does not move
+    `:hover` until its next event. A page whose style data has no `:active`
+    (`:hover`) rule sends nothing across threads for it
+    (`crates/bobcat-core/docs/events.md`, "Pointer state").
 
 ## D. Integration & configuration
 
