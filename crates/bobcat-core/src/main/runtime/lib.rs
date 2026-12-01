@@ -34,7 +34,9 @@ use std::sync::Arc;
 use quickjs_rust_bridge::{HostArgument, HostValue};
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
-use terminus::link::event::{EventDetail, ListenerKey, ListenerKinds, RegistrationChange};
+use terminus::link::event::{
+    BoundaryKind, EventDetail, ListenerKey, ListenerKinds, RegistrationChange,
+};
 use terminus::link::{MethodCall, MethodError, MethodOutcome, StylePool};
 use tokio::sync::watch;
 
@@ -48,7 +50,7 @@ use crate::esm::{
     BTS_MODULE_SPECIFIER, ELEMENT_MODULE_SPECIFIER, Export, FRAME_MODULE_SPECIFIER,
     HOST_MODULE_SPECIFIER, RUNTIME_MODULE_SPECIFIER, TIMER_MODULE_SPECIFIER,
 };
-use crate::link::{InputEventPayload, ViewNotice, ViewOutbox};
+use crate::link::{ACTIVE_ROUTE, BOUNDARY_ROUTE, InputEventPayload, ViewNotice, ViewOutbox};
 use crate::main::exposure::{Exposure, is_exposure_attribute};
 use crate::main::layout_change::{
     LAYOUT_CHANGE_EVENT, LayoutChangeObserver, LayoutEventRegistration, TEXT_LAYOUT_EVENT,
@@ -89,6 +91,72 @@ const CLICK_EVENT: &str = "click";
 const DOUBLE_CLICK_EVENT: &str = "dblclick";
 
 const DOUBLE_CLICK_MILLISECONDS: f64 = 500.0;
+
+const BOUNDARY_EVENTS: [&str; 8] = [
+    BoundaryKind::Over.pointer_name(),
+    BoundaryKind::Out.pointer_name(),
+    BoundaryKind::Enter.pointer_name(),
+    BoundaryKind::Leave.pointer_name(),
+    BoundaryKind::Over.mouse_name(),
+    BoundaryKind::Out.mouse_name(),
+    BoundaryKind::Enter.mouse_name(),
+    BoundaryKind::Leave.mouse_name(),
+];
+
+fn represented_by(name: &str) -> &'static [&'static str] {
+    match name {
+        CLICK_EVENT => &[DOUBLE_CLICK_EVENT],
+        BOUNDARY_ROUTE => &BOUNDARY_EVENTS,
+        _ => &[],
+    }
+}
+
+fn representative_of(name: &str) -> Option<&'static str> {
+    if name == DOUBLE_CLICK_EVENT {
+        Some(CLICK_EVENT)
+    } else if name != BOUNDARY_ROUTE && BOUNDARY_EVENTS.contains(&name) {
+        Some(BOUNDARY_ROUTE)
+    } else {
+        None
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RouteAccount {
+    Pointer,
+    Focus,
+    Drag,
+    Active,
+    Hover,
+}
+
+impl RouteAccount {
+    const ALL: [Self; 5] = [
+        Self::Pointer,
+        Self::Focus,
+        Self::Drag,
+        Self::Active,
+        Self::Hover,
+    ];
+
+    const fn names(self) -> &'static [&'static str] {
+        match self {
+            Self::Pointer => &["pointerdown", "click"],
+            Self::Focus => &["keydown"],
+            Self::Drag => &["pointermove", "pointerup", "pointercancel"],
+            Self::Active => &[ACTIVE_ROUTE],
+            Self::Hover => &[BOUNDARY_ROUTE],
+        }
+    }
+
+    const fn bit(self) -> u8 {
+        1 << self as u8
+    }
+
+    const fn edits(self) -> bool {
+        matches!(self, Self::Pointer | Self::Focus | Self::Drag)
+    }
+}
 
 const LOAD_EVENT: &str = "load";
 const ERROR_EVENT: &str = "error";
@@ -586,6 +654,7 @@ const INLINE_DECLARATIONS: usize = 16;
 pub(crate) mod devtools;
 mod editing;
 mod pipelines;
+mod pointer_state;
 mod style_sheets;
 
 pub(crate) fn card_entry(body: &str) -> String {
@@ -722,7 +791,7 @@ struct DocumentSlot {
     layout_change: LayoutChangeObserver,
     text_selection_reports: SelectionReports,
     removals: u32,
-    editing_routes: u8,
+    route_accounts: u8,
     observed: FxHashSet<&'static str>,
     scrolling: SmallVec<[terminus::link::NodeId; 4]>,
     timeline_milliseconds: f64,
@@ -790,7 +859,7 @@ impl DocumentSlot {
             layout_change: LayoutChangeObserver::default(),
             text_selection_reports: SelectionReports::default(),
             removals: 0,
-            editing_routes: 0,
+            route_accounts: 0,
             observed: FxHashSet::default(),
             scrolling: SmallVec::new(),
             timeline_milliseconds: 0.0,
@@ -1039,10 +1108,11 @@ impl DocumentSlot {
         if let Some(routed) = self.route_moved(name_str, &before, &after) {
             self.outbox.set_name_routed(name.to_arc(), routed);
         }
-        if name_str == DOUBLE_CLICK_EVENT
-            && let Some(routed) = self.route_moved(CLICK_EVENT, &before, &after)
+        if let Some(representative) = representative_of(name_str)
+            && let Some(routed) = self.route_moved(representative, &before, &after)
         {
-            self.outbox.set_name_routed(Arc::from(CLICK_EVENT), routed);
+            self.outbox
+                .set_name_routed(Arc::from(representative), routed);
         }
     }
 
@@ -1078,8 +1148,8 @@ impl DocumentSlot {
         let mut moved: SmallVec<[(&str, bool); 6]> = SmallVec::new();
         for &name in names {
             moved.push((name, self.routes(name)));
-            if name == DOUBLE_CLICK_EVENT {
-                moved.push((CLICK_EVENT, self.routes(CLICK_EVENT)));
+            if let Some(representative) = representative_of(name) {
+                moved.push((representative, self.routes(representative)));
             }
         }
         change(self);
@@ -1097,39 +1167,54 @@ impl DocumentSlot {
     fn routes_given(&self, name: &str, registered: &impl Fn(&str) -> bool) -> bool {
         let wants = |name: &str| registered(name) || self.observed.contains(name);
         let routed = wants(name)
-            || (name == CLICK_EVENT && wants(DOUBLE_CLICK_EVENT))
-            || self.editing_routes(name);
+            || represented_by(name).iter().any(|&member| wants(member))
+            || self.account_routes(name, |_| true);
         #[cfg(feature = "devtools")]
         let routed = routed || self.devtools_routes.routes(name);
         routed
     }
 
     fn editing_routes(&self, name: &str) -> bool {
-        editing::EditingRoute::ALL
-            .into_iter()
-            .any(|route| self.editing_routes & route.bit() != 0 && route.names().contains(&name))
+        self.account_routes(name, RouteAccount::edits)
     }
 
-    fn set_editing_route(&mut self, route: editing::EditingRoute, open: bool) {
-        if (self.editing_routes & route.bit() != 0) == open {
+    fn account_open(&self, route: RouteAccount) -> bool {
+        self.route_accounts & route.bit() != 0
+    }
+
+    fn account_routes(&self, name: &str, counted: impl Fn(RouteAccount) -> bool) -> bool {
+        RouteAccount::ALL.into_iter().any(|route| {
+            counted(route) && self.account_open(route) && route.names().contains(&name)
+        })
+    }
+
+    fn set_route_account(&mut self, route: RouteAccount, open: bool) {
+        if self.account_open(route) == open {
             return;
         }
         self.apply_pending_last_removals();
         self.change_names(route.names(), |slot| {
             if open {
-                slot.editing_routes |= route.bit();
+                slot.route_accounts |= route.bit();
             } else {
-                slot.editing_routes &= !route.bit();
+                slot.route_accounts &= !route.bit();
             }
         });
+        if !open && let Some(document) = self.document.as_mut() {
+            match route {
+                RouteAccount::Active => document.set_active_target(None),
+                RouteAccount::Hover => document.set_hover_target(None),
+                RouteAccount::Pointer | RouteAccount::Focus | RouteAccount::Drag => {}
+            }
+        }
     }
 
     fn sync_editing_routes(&mut self) {
         let (pointer, focused) = self.document.as_ref().map_or((false, false), |document| {
             (true, document.focused().is_some())
         });
-        self.set_editing_route(editing::EditingRoute::Pointer, pointer);
-        self.set_editing_route(editing::EditingRoute::Focus, focused);
+        self.set_route_account(RouteAccount::Pointer, pointer);
+        self.set_route_account(RouteAccount::Focus, focused);
     }
 
     fn exposure_attribute_changed(&mut self, node: terminus::link::NodeId) {
@@ -1627,6 +1712,7 @@ impl MainThreadRuntime {
         slot.request_documents();
         slot.request_playback();
         slot.sync_editing_routes();
+        slot.sync_state_routes();
         slot.commit_if_dirty();
         slot.queue_instant_scroll_events();
         slot.publish_text_input_state(&mut self.text_input);

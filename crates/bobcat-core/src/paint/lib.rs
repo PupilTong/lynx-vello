@@ -17,7 +17,9 @@
 //! resource protocol is [`crate::LynxView::pump`]'s alone. It adopts what the
 //! view publishes into the presenting painter, sends the events that painter
 //! decides as [`ToMain::DispatchEvent`] commands — only those some listener
-//! in the document is registered for — posts its scroll offsets and frame
+//! in the document is registered for — and the pointer state changes it
+//! decides as [`ToMain::Active`] and [`ToMain::Boundary`] commands, only while
+//! the published name set routes them, posts its scroll offsets and frame
 //! requests into the view's mailbox, and delivers the script frame requests.
 //!
 //! Lynx's gesture vocabulary and thresholds are the policy the presenting
@@ -54,7 +56,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use terminus::link::input::{InputEvent, InputKind};
-use terminus::link::painter::{EmitEvent, GesturePolicy};
+use terminus::link::painter::{Emission, GesturePolicy};
 #[cfg(test)]
 use terminus::link::painter::{FrameClock, GestureRouter, InputDecisions, ScrollIntents};
 use terminus::link::{CommittedFrame, FrameWriter};
@@ -66,7 +68,9 @@ pub(crate) use self::canvas_pictures::CanvasPictures;
 use self::canvas_pictures::ViewImages;
 use crate::background::WorkerKey;
 use crate::clock::ClockInstant;
-use crate::link::{FramePost, InputEventPayload, Published, ToMain, ViewSeat};
+use crate::link::{
+    ACTIVE_ROUTE, BOUNDARY_ROUTE, FramePost, InputEventPayload, Published, ToMain, ViewSeat,
+};
 #[cfg(test)]
 use crate::main::tree::Viewport;
 use crate::resource::ResourceFetcher;
@@ -464,24 +468,38 @@ impl<P: FrameWriter + 'static> Painter<P> {
         }
     }
 
-    fn send_events(&mut self, emits: Vec<EmitEvent>, at_seconds: f64) {
+    fn send_events(&mut self, emits: Vec<Emission>, at_seconds: f64) {
         let timestamp = at_seconds * 1000.0;
-        for event in emits {
-            if !self.published.listeners.contains(event.name) {
-                continue;
-            }
-            self.send(
-                at_seconds,
-                ToMain::DispatchEvent {
-                    target: event.target,
-                    name: event.name,
-                    payload: InputEventPayload {
-                        detail: event.detail,
-                        timestamp,
+        for emission in emits {
+            let (routed, command) = match emission {
+                Emission::Event(event) => (
+                    event.name,
+                    ToMain::DispatchEvent {
+                        target: event.target,
+                        name: event.name,
+                        payload: InputEventPayload {
+                            detail: event.detail,
+                            timestamp,
+                        },
+                        release: event.release,
                     },
-                    release: event.release,
-                },
-            );
+                ),
+                Emission::Active(change) => (ACTIVE_ROUTE, ToMain::Active(change.target)),
+                Emission::Boundary(change) => (
+                    BOUNDARY_ROUTE,
+                    ToMain::Boundary {
+                        from: change.from,
+                        to: change.to,
+                        payload: InputEventPayload {
+                            detail: change.detail,
+                            timestamp,
+                        },
+                    },
+                ),
+            };
+            if self.published.listeners.contains(routed) {
+                self.send(at_seconds, command);
+            }
         }
     }
 

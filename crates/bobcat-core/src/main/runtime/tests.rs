@@ -12535,3 +12535,159 @@ fn the_canvas_replay_state_follows_the_last_canvas_out_and_in() {
     assert_eq!(canvases.settled.get(), 1, "its recorded draws are settled");
     assert!(!canvases.has_pending_draws());
 }
+
+fn pointer_payload(device: terminus::link::input::PointerKind) -> InputEventPayload {
+    InputEventPayload {
+        detail: terminus::link::event::EventDetail::Pointer {
+            position: Point2D::new(7.0, 8.0),
+            id: 1,
+            device,
+            button: -1,
+            buttons: 0,
+        },
+        timestamp: 10.0,
+    }
+}
+
+#[test]
+fn a_boundary_change_dispatches_the_pointer_events_then_a_mouse_its_mouse_events() {
+    use terminus::link::input::PointerKind;
+
+    let (mut js_runtime, mut runtime, _elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            r"
+                globalThis.seen = [];
+                globalThis.renderPage = function () {
+                  const page = __CreatePage('card', 0);
+                  const outer = __CreateView(0);
+                  const a = __CreateView(0);
+                  const inner = __CreateView(0);
+                  const b = __CreateView(0);
+                  __AppendElement(page, outer);
+                  __AppendElement(outer, a);
+                  __AppendElement(a, inner);
+                  __AppendElement(outer, b);
+                  globalThis.held = [page, outer, a, inner, b];
+                  const names = ['pointerover', 'pointerout', 'pointerenter', 'pointerleave',
+                    'mouseover', 'mouseout', 'mouseenter', 'mouseleave'];
+                  for (const [element, label] of [[outer, 'outer'], [a, 'a'], [inner, 'inner'],
+                    [b, 'b']]) {
+                    for (const name of names) {
+                      __AddEventListener(element, name, (event) => {
+                        if (event.pointerType !== undefined && !name.startsWith('pointer')) {
+                          throw new Error('a mouse event with a pointerType');
+                        }
+                        seen.push(event.type + '@' + label);
+                      }, {});
+                    }
+                  }
+                };
+                ",
+            "app:///boundaries.js",
+        )
+        .expect("main-thread script");
+
+    let mut deliver = |from: Option<u64>, to: Option<u64>, device| {
+        let failures = runtime.deliver_boundary(
+            &mut js_runtime,
+            from.map(node_id),
+            to.map(node_id),
+            &pointer_payload(device),
+        );
+        assert!(failures.is_empty(), "delivery: {failures:?}");
+    };
+    deliver(None, Some(5), PointerKind::Mouse);
+    deliver(Some(5), Some(4), PointerKind::Mouse);
+    deliver(Some(4), Some(6), PointerKind::Mouse);
+    deliver(Some(6), None, PointerKind::Mouse);
+    deliver(None, Some(5), PointerKind::Touch);
+    deliver(Some(5), None, PointerKind::Touch);
+    runtime
+        .evaluate_module(
+            &mut js_runtime,
+            r"
+                const into = (kind) => [
+                  `${kind}over@inner`, `${kind}over@a`, `${kind}over@outer`,
+                  `${kind}enter@outer`, `${kind}enter@a`, `${kind}enter@inner`,
+                ];
+                const up = (kind) => [
+                  `${kind}out@inner`, `${kind}out@a`, `${kind}out@outer`, `${kind}leave@inner`,
+                  `${kind}over@a`, `${kind}over@outer`,
+                ];
+                const across = (kind) => [
+                  `${kind}out@a`, `${kind}out@outer`, `${kind}leave@a`,
+                  `${kind}over@b`, `${kind}over@outer`, `${kind}enter@b`,
+                ];
+                const away = (kind) => [
+                  `${kind}out@b`, `${kind}out@outer`, `${kind}leave@b`, `${kind}leave@outer`,
+                ];
+                const away_from_inner = (kind) => [
+                  `${kind}out@inner`, `${kind}out@a`, `${kind}out@outer`,
+                  `${kind}leave@inner`, `${kind}leave@a`, `${kind}leave@outer`,
+                ];
+                const expected = [
+                  ...into('pointer'), ...into('mouse'),
+                  ...up('pointer'), ...up('mouse'),
+                  ...across('pointer'), ...across('mouse'),
+                  ...away('pointer'), ...away('mouse'),
+                  ...into('pointer'), ...away_from_inner('pointer'),
+                ].join('|');
+                if (seen.join('|') !== expected) {
+                  throw new Error('unexpected deliveries: ' + seen.join('|'));
+                }
+                ",
+            "app:///verify.js",
+            "verifying",
+        )
+        .expect("verification");
+}
+
+#[test]
+fn the_painter_names_route_pointer_state_only_for_a_rule_or_a_boundary_listener() {
+    let (mut js_runtime, mut runtime, _elements, mut names) =
+        runtime_over_watching_names(ingredients());
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            r"
+                globalThis.renderPage = function () {
+                  const page = __CreatePage('card', 0);
+                  __AppendElement(page, __CreateView(0));
+                  globalThis.held = [page];
+                };
+                globalThis.listener = () => {};
+                ",
+            "app:///names.js",
+        )
+        .expect("main-thread script");
+    let _ = runtime.settle_entry();
+    let routed = |names: &mut PublishedNames| {
+        [crate::link::ACTIVE_ROUTE, crate::link::BOUNDARY_ROUTE].map(|name| names.contains(name))
+    };
+    assert_eq!(
+        routed(&mut names),
+        [false, false],
+        "no rule selects on :active or :hover and nothing listens: nothing would cross"
+    );
+
+    let mut step = |source: &str| {
+        let source = format!(
+            "import {{ __AddEventListener, __RemoveEventListener }} from 'bobcat:element';
+             const [page] = globalThis.held;
+             {source}"
+        );
+        runtime
+            .evaluate_module(&mut js_runtime, &source, "app:///step.mjs", "a step")
+            .expect("the step runs");
+        let _ = runtime.settle_entry();
+    };
+    step("__AddEventListener(page, 'mouseleave', globalThis.listener, {});");
+    assert_eq!(routed(&mut names), [false, true]);
+    step("__AddEventListener(page, 'pointerover', globalThis.listener, {});");
+    step("__RemoveEventListener(page, 'mouseleave', globalThis.listener, {});");
+    assert_eq!(routed(&mut names), [false, true], "listened for itself");
+    step("__RemoveEventListener(page, 'pointerover', globalThis.listener, {});");
+    assert_eq!(routed(&mut names), [false, false]);
+}

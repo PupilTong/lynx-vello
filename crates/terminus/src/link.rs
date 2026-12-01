@@ -167,8 +167,8 @@ pub mod painter {
         AUTO_SCROLL_MIN_INTERVAL_SECONDS, ScrollIntents, ScrollIntentsTestUtils, WHEEL_REST_SECONDS,
     };
     pub use crate::painter::{
-        DrawTarget, EmitEvent, FrameClock, FrameSize, GesturePolicy, GestureRouter, InputDecision,
-        InputDecisions, Painter, PainterError, PresentedFrame, RouterHost, Screenshot, ScrollEntry,
-        Viewport, WindowFrame, WindowTarget,
+        ActiveChange, BoundaryChange, DrawTarget, Emission, EmitEvent, FrameClock, FrameSize,
+        GesturePolicy, GestureRouter, InputDecision, InputDecisions, Painter, PainterError,
+        PresentedFrame, RouterHost, Screenshot, ScrollEntry, Viewport, WindowFrame, WindowTarget,
     };
 }

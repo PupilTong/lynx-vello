@@ -25,6 +25,12 @@
 //! them wherever the marker stands. The painter's clock rides beside them,
 //! read lock-free at the start of every job.
 //!
+//! A pointer state change the painter decides crosses as one command per
+//! change: [`ToMain::Active`] for the pressed node and [`ToMain::Boundary`]
+//! for a pointer's change of node, each sent only while the published name
+//! set holds its representative name ([`ACTIVE_ROUTE`], which names no event,
+//! and [`BOUNDARY_ROUTE`]).
+//!
 //! The painter's device metrics are observed state too, and
 //! [`ViewSeat::metrics`] is the watch that carries them. They are not a
 //! command: a flush before any painter has bound parks the job it runs in,
@@ -179,6 +185,12 @@ pub(crate) enum ToMain {
         payload: InputEventPayload,
         release: Option<NodeId>,
     },
+    Active(Option<NodeId>),
+    Boundary {
+        from: Option<NodeId>,
+        to: Option<NodeId>,
+        payload: InputEventPayload,
+    },
     Vsync(f64),
     Edit(terminus::link::editing::Command),
     TextInputSource(crate::editing::TextInputSource),
@@ -206,6 +218,10 @@ pub(crate) enum ToMain {
 
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<ToMain>() <= 96);
+
+pub(crate) const ACTIVE_ROUTE: &str = ":active";
+
+pub(crate) const BOUNDARY_ROUTE: &str = terminus::link::event::BoundaryKind::Over.pointer_name();
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct InputEventPayload {

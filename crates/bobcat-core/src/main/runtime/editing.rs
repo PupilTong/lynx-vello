@@ -42,8 +42,9 @@
 //!   supported platforms having no touch screen, and routing `longpress` on this account would make
 //!   the painter suppress every long hold's `tap` on the page (its gate is name-level).
 //! - **The painter routes those names by state.** It forwards an event only when its name is in the
-//!   published routed set, so the slot routes names there on an editing account of its own
-//!   ([`EditingRoute`]), one more term of what the slot routes beside the listener table and the
+//!   published routed set, so the slot routes names there on editing accounts of its own (the
+//!   `Pointer`, `Focus` and `Drag` [`RouteAccount`]s; its `Active` and `Hover` accounts are
+//!   `pointer_state`'s), one more term of what the slot routes beside the listener table and the
 //!   components' observed names, published through the same path an observed name's change takes
 //!   (`DocumentSlot::change_names`): `pointerdown` and `click` from the page's first epilogue on —
 //!   `user-select` resolves to `text` at the page, so there is no document state that says nothing
@@ -67,38 +68,11 @@ use terminus::link::input::{Modifiers, PointerId, PointerKind};
 
 use super::{
     CLICK_EVENT, DOUBLE_CLICK_MILLISECONDS, DocumentSlot, MainThreadError, MainThreadRuntime,
-    ScriptRuntime,
+    RouteAccount, ScriptRuntime,
 };
 use crate::editing::TextInputSource;
 use crate::link::{InputEventPayload, ViewNotice};
 use crate::main::tree::{LynxDocument, SELECTION_CHANGE, focus_delegate};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum EditingRoute {
-    Pointer,
-    Focus,
-    Drag,
-}
-
-impl EditingRoute {
-    pub(super) const ALL: [Self; 3] = [Self::Pointer, Self::Focus, Self::Drag];
-
-    pub(super) const fn names(self) -> &'static [&'static str] {
-        match self {
-            Self::Pointer => &["pointerdown", "click"],
-            Self::Focus => &["keydown"],
-            Self::Drag => &["pointermove", "pointerup", "pointercancel"],
-        }
-    }
-
-    pub(super) const fn bit(self) -> u8 {
-        match self {
-            Self::Pointer => 1,
-            Self::Focus => 2,
-            Self::Drag => 4,
-        }
-    }
-}
 
 #[derive(Debug, Default)]
 pub(super) struct PointerEditing {
@@ -415,7 +389,7 @@ impl MainThreadRuntime {
         self.pointer_editing.pressed = pressed;
         self.slot
             .borrow_mut()
-            .set_editing_route(EditingRoute::Drag, pressed.is_some());
+            .set_route_account(RouteAccount::Drag, pressed.is_some());
     }
 
     fn host_point(
