@@ -256,6 +256,7 @@ impl Harness {
                 | ViewNotice::NativeModuleCall { .. }
                 | ViewNotice::Connection(_)
                 | ViewNotice::TextInputState(_)
+                | ViewNotice::AccessibilityUpdate(_)
                 | ViewNotice::ScriptFrameDemand { .. } => {}
                 ViewNotice::PreloadSource(request) => self.preloads.push(request),
             }

@@ -34,6 +34,10 @@ pub struct ElementSemantics {
     pub hidden: bool,
     pub exposure: Exposure,
     pub activatable: bool,
+    pub value: Option<String>,
+    pub role_description: Option<String>,
+    pub disabled: bool,
+    pub selected: Option<bool>,
 }
 
 pub trait AccessibilityHost<T> {
@@ -50,6 +54,8 @@ pub(crate) struct AccessibilityState {
 struct Visit {
     id: NodeId,
     activatable: bool,
+    in_scroller: bool,
+    presentational: bool,
     origin: Point2D<f32>,
     scroll: Vector2D<f32>,
 }
@@ -92,6 +98,8 @@ impl<T> Document<T> {
         let mut stack = vec![Visit {
             id: root,
             activatable: false,
+            in_scroller: false,
+            presentational: false,
             origin: Point2D::zero(),
             scroll: Vector2D::zero(),
         }];
@@ -138,18 +146,37 @@ impl<T> Document<T> {
         let Some(style) = StyleView::try_of(node) else {
             return;
         };
-        if style.display_mode() == DisplayMode::None || skips_contents(node, style.values()) {
+        if node.is_anonymous_box()
+            || style.display_mode() == DisplayMode::None
+            || skips_contents(node, style.values())
+        {
             return;
         }
-        children.extend(
-            node.flat_children_iter()
-                .filter(|child| {
-                    child.is_element()
-                        && StyleView::try_of(child)
-                            .is_some_and(|style| style.display_mode() != DisplayMode::None)
-                })
-                .map(crate::tree::node::Node::id),
-        );
+        let rendered = |child: &crate::tree::node::Node<T>| {
+            child.is_element()
+                && StyleView::try_of(child)
+                    .is_some_and(|style| style.display_mode() != DisplayMode::None)
+        };
+        if let Some(boxes) = self.arenas().anonymous().layout_children(id) {
+            children.extend(
+                boxes
+                    .iter()
+                    .copied()
+                    .filter(|&child| self.get(child).is_some_and(rendered)),
+            );
+        } else {
+            children.extend(
+                node.flat_children_iter()
+                    .filter(|child| rendered(child))
+                    .map(crate::tree::node::Node::id),
+            );
+        }
+    }
+
+    #[must_use]
+    pub fn accessibility_element(&self, node: NodeId) -> Option<NodeId> {
+        self.get(node)?;
+        Some(self.hit_target(node))
     }
 
     fn accessibility_node(
@@ -159,31 +186,35 @@ impl<T> Document<T> {
         is_root: bool,
     ) -> (accesskit::Node, Visit) {
         let id = visit.id;
-        let semantics = host.semantics(self, id);
         let element = self.get(id);
+        let semantics = if element.is_some_and(crate::tree::node::Node::is_anonymous_box) {
+            ElementSemantics::default()
+        } else {
+            host.semantics(self, id)
+        };
         let visible = self
             .paint_style(id)
             .is_none_or(|style| matches!(*style.get_visibility(), visibility::T::Visible));
         let suppressed = semantics.exposure == Exposure::Suppress || !visible;
         let editing = self.is_editing_host(id);
-        let password = editing
-            && element.is_some_and(|node| {
-                InputType::parse(node.attribute("type").as_deref()) == InputType::Password
-            });
+        let input_type = element
+            .filter(|_| editing)
+            .map(|node| InputType::parse(node.attribute("type").as_deref()));
 
         let mut label = semantics.label.filter(|label| !label.is_empty());
-        let mut value = None;
+        let mut value = semantics.value.filter(|value| !value.is_empty());
+        let mut role_description = semantics
+            .role_description
+            .filter(|description| !description.is_empty());
+        let mut disabled = semantics.disabled;
+        let mut selected = semantics.selected;
         let mut role = semantics
             .role
             .or_else(|| element.and_then(html_role))
             .or(is_root.then_some(Role::Document));
-        if editing {
-            role = Some(if password {
-                Role::PasswordInput
-            } else {
-                Role::TextInput
-            });
-            value = (!password).then(|| self.host_value(id));
+        if let Some(input_type) = input_type {
+            role = Some(input_role(input_type));
+            value = (input_type != InputType::Password).then(|| self.host_value(id));
         }
         let mut role = role.unwrap_or(
             if semantics.exposure == Exposure::Force || label.is_some() {
@@ -196,13 +227,19 @@ impl<T> Document<T> {
             role = Role::GenericContainer;
             label = None;
             value = None;
+            role_description = None;
+            disabled = false;
+            selected = None;
         } else if !editing && let Some(text) = self.accessible_text(id) {
             if role == Role::GenericContainer {
                 role = Role::Label;
-                value = Some(text);
+                value = value.or(Some(text));
             } else if label.is_none() {
                 label = Some(text);
             }
+        }
+        if role == Role::Label && value.is_none() {
+            value.clone_from(&label);
         }
 
         let mut node = accesskit::Node::new(role);
@@ -212,7 +249,16 @@ impl<T> Document<T> {
         if let Some(value) = value {
             node.set_value(value);
         }
-        if semantics.hidden {
+        if let Some(description) = role_description {
+            node.set_role_description(description);
+        }
+        if disabled {
+            node.set_disabled();
+        }
+        if let Some(selected) = selected {
+            node.set_selected(selected);
+        }
+        if semantics.hidden || visit.presentational {
             node.set_hidden();
         }
         if role == Role::Dialog && self.blocks_document(id) {
@@ -222,14 +268,20 @@ impl<T> Document<T> {
             node.add_action(Action::Focus);
         }
         let activatable = visit.activatable || semantics.activatable;
-        if activatable && role != Role::GenericContainer {
-            node.add_action(Action::Click);
+        if role != Role::GenericContainer {
+            if activatable {
+                node.add_action(Action::Click);
+            }
+            if visit.in_scroller {
+                node.add_action(Action::ScrollIntoView);
+            }
         }
 
         let inner = self.place_accessible(
             &mut node,
             Visit {
                 activatable,
+                presentational: presents_children(role),
                 ..visit
             },
             is_root,
@@ -270,6 +322,7 @@ impl<T> Document<T> {
             node.set_transform(transform);
         }
         if let Some(scroll_box) = scroll_box {
+            inner.in_scroller = true;
             let max = scroll_box.max_offset();
             node.set_clips_children();
             node.set_scroll_x(f64::from(scroll.x));
@@ -288,6 +341,39 @@ impl<T> Document<T> {
         text.retain(|character| character != '\u{FFFC}');
         (!text.trim().is_empty()).then_some(text)
     }
+}
+
+fn input_role(input_type: InputType) -> Role {
+    match input_type {
+        InputType::Text => Role::TextInput,
+        InputType::Password => Role::PasswordInput,
+        InputType::Search => Role::SearchInput,
+        InputType::Email => Role::EmailInput,
+        InputType::Number => Role::NumberInput,
+        InputType::Tel => Role::PhoneNumberInput,
+        InputType::Url => Role::UrlInput,
+    }
+}
+
+fn presents_children(role: Role) -> bool {
+    matches!(
+        role,
+        Role::Button
+            | Role::DefaultButton
+            | Role::CheckBox
+            | Role::Image
+            | Role::Math
+            | Role::MenuItemCheckBox
+            | Role::MenuItemRadio
+            | Role::ListBoxOption
+            | Role::ProgressIndicator
+            | Role::RadioButton
+            | Role::ScrollBar
+            | Role::Splitter
+            | Role::Slider
+            | Role::Switch
+            | Role::Tab
+    )
 }
 
 fn html_role<T>(node: &crate::tree::node::Node<T>) -> Option<Role> {

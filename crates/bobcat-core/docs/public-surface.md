@@ -112,7 +112,9 @@ Three cross that link: a `ToMain` mpsc carrying commands in; a `ViewNotice`
 mpsc carrying lifecycle events, resource asks and the focused editing host's
 `TextInputState` back (the last as `ViewNotice::TextInputState`, sent from a
 page's epilogue after its commit when it changed, which `pump` hands on as
-`EngineEvent::TextInputStateChanged`); and one
+`EngineEvent::TextInputStateChanged`, and, beside it, the accessibility
+tree's update as `ViewNotice::AccessibilityUpdate`, which `pump` hands on as
+`EngineEvent::AccessibilityUpdate`, [Accessibility](accessibility.md)); and one
 `watch<Published>` carrying what an observer wants the *latest* of — the newest
 committed frame, the listener-name set, and the newest serviced frame post.
 Commands are a FIFO because their arrival order is what they mean; a frame is

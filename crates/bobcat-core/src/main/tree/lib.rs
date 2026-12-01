@@ -24,6 +24,7 @@
 //!
 //! [`NodeId`]: terminus::link::NodeId
 
+pub(crate) mod accessibility;
 mod base_methods;
 mod blur_view;
 #[cfg(test)]
@@ -65,7 +66,7 @@ use smallvec::SmallVec;
 use terminus::link::event::QueuedEventSink;
 use terminus::link::{Document, NodeId, UserAgentStylesheet};
 
-pub(crate) use self::base_methods::invoke_base_method;
+pub(crate) use self::base_methods::invoke_ui_method;
 pub(crate) use self::frame::{MAX_FRAME_DEPTH, frame_depth, nested_page, reset_frame};
 pub(crate) use self::image_sources::{
     ImageOutcome, ImageSources, START_PLAY_EVENT, apply_image_events,
