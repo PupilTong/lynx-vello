@@ -4,6 +4,7 @@
 //! of once per suite. Select a suite with
 //! `cargo bench -p terminus -- <module>`.
 
+mod accessibility;
 mod animation;
 mod container_units;
 mod css;

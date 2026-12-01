@@ -31,6 +31,7 @@ extern crate self as terminus;
 #[path = "../tests/common/mod.rs"]
 mod test_common;
 
+mod accessibility;
 mod clock;
 mod editing;
 mod event;

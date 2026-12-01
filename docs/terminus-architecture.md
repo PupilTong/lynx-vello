@@ -2113,6 +2113,98 @@ shadow content — the composed `tap` of the one dispatch reaches the host
 retargeted to itself, so only the non-composed one, ending at the shadow
 root, tells the host's component which inner node was tapped.
 
+## Accessibility tree
+
+`src/accessibility/` builds the document's accessibility tree as
+`accesskit::TreeUpdate` values (AccessKit 0.25, data only). Platform adapters
+and the embedder side are not part of this crate. The entry points are on
+`terminus::link::accessibility`: `Document::set_accessibility_active`,
+`accessibility_active` and `accessibility_update(&dyn AccessibilityHost<T>)`.
+A host answers `ElementSemantics` (role, label, `hidden`, `Exposure`
+`Auto`/`Force`/`Suppress`, `activatable`) per element; what a host's tags and
+attributes mean is the host's, and this crate holds no Lynx vocabulary.
+
+While inactive the document holds no state (`Document::accessibility` is
+`None`) and no other pass does accessibility work. Deactivating drops the
+retained state, so the next update after reactivation is a full tree.
+`accessibility_update` reads the last layout: its caller runs
+`Document::layout` first, and it does not flush layout itself. It answers
+`None` while inactive or when nothing differs from the last update it
+returned. The first update after activation holds every node and
+`tree: Some(TreeInfo::new(root))`; later ones hold the new and changed nodes
+only. The tree is `TreeId::ROOT`; a node's id is
+`accesskit::NodeId(NodeId::to_bits())`, with no side table, and since a
+`NodeId` carries a generation, a reused arena slot is a different node.
+
+Each call walks the whole flat tree and builds every node, then compares each
+with the `accesskit::Node` last emitted under its id (an `FxHashMap`) and
+returns the ones that are new or differ. A removed element only leaves its
+parent's new child list and the map; it is never listed. A focus-only change
+returns an update with no nodes. The full walk per call is the first
+version's choice: there is no dirty tracking and no cache.
+
+The rules:
+
+- **Nodes.** The walk starts at the document element, the root, and follows
+  `Node::flat_children_iter`. Every element with a computed style and a
+  display other than `none` gets one node; a `display: none` element and its
+  subtree get none. An element whose contents are skipped (`skips_contents`:
+  `content-visibility: hidden`, or `auto` while not relevant) gets a node and
+  its descendants get none. Text nodes get no node.
+- **Role.** The host's role; when it has none, the HTML default for the
+  elements this crate defines (`dialog` is `Dialog`, `canvas` is `Canvas`,
+  HTML elements only), and `Document` for the root. An editing host is then
+  `TextInput`, or `PasswordInput` when its `type` attribute is `password`
+  (`InputType`, as `TextInputState` reads it), with its value
+  (`host_value`; none for a password host) and `Action::Focus`. The editing
+  module has no single-line host, so no host is `MultilineTextInput`. With
+  no role so far, an element is `GenericContainer`, or `Group` when its
+  exposure is `Force` or its label is non-empty.
+- **Suppress and hidden.** `Exposure::Suppress` makes the node a
+  `GenericContainer` with no label, no value and no `Focus`; its children are
+  unaffected. A computed `visibility` other than `visible` on the element
+  itself is treated as `Suppress`, so a `visibility: visible` descendant stays
+  exposed. `hidden` sets `hidden` on that node only; AccessKit's consumer
+  applies it to the subtree.
+- **Dialog.** A `Dialog` node is `modal` while `Document::blocks_document`
+  holds for its element (`showModal()`).
+- **Activation.** A node gets `Action::Click` when its role is not
+  `GenericContainer` and the element or a flat-tree ancestor is
+  `activatable`.
+- **Text.** An element that owns a committed paragraph whose source text,
+  U+FFFC (one per atomic inline) removed, is not white space only: a
+  `GenericContainer` that is not suppressed becomes `Label` with the text as
+  its value; a node with another role and no label takes the text as its
+  label. An editing host's text is its value and is not used here. Inline
+  boxes in the paragraph are ordinary element nodes with their own
+  rectangle; their text is not repeated. Loose text that an anonymous block
+  box lays out (the text children of a flex, grid, linear or relative
+  element) belongs to no element's own paragraph and is not exposed.
+- **Geometry**, in CSS px. With `abs(E)` = `bounding_client_rect(E)`,
+  `scroll(E)` = `scroll_offset(E)`, and `P` the nearest tree ancestor with a
+  rectangle (the viewport origin for the root): `rel = abs(N).origin −
+  abs(P).origin + scroll(P)`, `transform = translate(rel − scroll(N))`,
+  `bounds = (scroll(N), abs(N).size)`. AccessKit composes transforms through
+  ancestors, so a node's rectangle in the root's space is `abs(N)`, and a
+  scroll changes one node, the scroller. A node with no rectangle (a
+  `display: contents` element among them) has neither, and its children are
+  placed against `P`. The root's transform is additionally
+  `scale(device_pixel_ratio)`, outermost, so the tree's coordinates are device
+  px. A scroll container also gets `clips_children` and `scroll_x`/`scroll_y`
+  with minimum 0 and maximum `ScrollBox::max_offset`.
+- **Focus.** `TreeUpdate::focus` is `Document::focused` when it has a node,
+  else the root.
+
+Limits of this version: CSS transforms are ignored, as
+`bounding_client_rect` ignores them, so a transformed element's rectangle is
+its untransformed one; and the full walk above runs on every call.
+
+The tests (`src/accessibility/tests.rs`) feed every update to an
+`accesskit_consumer::Tree` and compare a text dump of it, filtered by
+`common_filter` as the platform adapters filter it. The `accessibility`
+suite of the `terminus_benches` binary (`benches/accessibility.rs`)
+measures the first update and an unchanged update over 3,001 elements.
+
 ## Text
 
 `DocumentLayoutState` lazily boxes the shared Parley `TextContext`; each
