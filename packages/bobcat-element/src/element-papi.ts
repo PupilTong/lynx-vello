@@ -1788,8 +1788,9 @@ export function __BobcatComputedStyleMap(element: unknown): ComputedStyleMap {
  *
  * `entryName` is ignored. web-core writes it to `l-e-name`, which only its
  * entry-name guard reads; that guard separates a lazy bundle's own
- * `StyleInfo` from its host card's, and a lazy bundle's `StyleInfo` is not
- * mounted here.
+ * `StyleInfo` from its host card's, and a lazy bundle's `StyleInfo` is never
+ * adopted here: its CSS is its `CSS` custom section, which the card adopts
+ * page-wide through `__LoadStyleSheet` and `__AdoptStyleSheet`.
  */
 export function __SetCSSId(
   elements: unknown,

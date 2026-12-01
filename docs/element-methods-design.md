@@ -217,7 +217,7 @@ recorded so the comparison is complete.
 
 | Kind | Methods (web-core names) | Data? |
 | --- | --- | --- |
-| every element (`LynxElement`) | `boundingClientRect`, `scrollIntoView` (built 2026-10-10), `scrollTo`/`scrollBy` (CSSOM-View `ScrollToOptions`, built 2026-10-11) in `tree::base_methods`; `focus`/`blur` not built on every element: only editing hosts are focusable, and the text fields answer them themselves; `takeScreenshot` not built: no pixel readback | rect |
+| every element (`LynxElement`) | `boundingClientRect`, `scrollIntoView` (built 2026-10-10), `scrollTo`/`scrollBy` (CSSOM-View `ScrollToOptions`, built 2026-10-11) in `tree::base_methods`; `focus`/`blur` (built 2026-12-01) over `Document::focus`/`blur`, code 0 on every element and a no-op on one that is not an editing host, since only editing hosts are focusable; the text fields answer them themselves; `takeScreenshot` not built: no pixel readback | rect |
 | `dialog` | `show`, `showModal`, `close`, `requestClose` (built) | — |
 | `viewpager` / `x-viewpager-ng` | `selectTab` (built); `setDragGesture` is iOS/Android-only, undocumented, and left at code 3 (user ruling 2026-10-11) | — |
 | `scroll-view` | `scrollTo` (Lynx overload), `autoScroll` (built 2026-10-13: a painter-driven constant-rate motion, `terminus::link::Document::auto_scroll`), `getScrollInfo` (native) | yes |

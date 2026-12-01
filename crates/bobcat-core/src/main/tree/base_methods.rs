@@ -5,9 +5,9 @@
 //! `scrollTo`/`scrollBy` and `focus`/`blur`).
 //!
 //! Built here: `boundingClientRect` ([`bounding_client_rect`]),
-//! `scrollIntoView` ([`scroll_into_view`]), and CSSOM-View's
+//! `scrollIntoView` ([`scroll_into_view`]), CSSOM-View's
 //! `Element.scrollTo(options)` and `Element.scrollBy(options)`
-//! ([`scroll_with_options`]). A kind's own method of the same name is asked
+//! ([`scroll_with_options`]), and `focus`/`blur`. A kind's own method of the same name is asked
 //! first and wins, as a subclass method shadows the base's: a
 //! `scroll-view`'s `scrollTo` and `scrollBy` ([`super::scroll_container`])
 //! and an `x-swiper`'s `scrollTo` ([`super::swiper`]) answer for those
@@ -16,11 +16,18 @@
 //! every element, as web-core answers it ahead of the element
 //! (`web-core/ts/client/mainthread/elementAPIs/createInvokeUIMethod.ts:16-28`).
 //!
-//! `focus`/`blur` are not built and stay [`MethodOutcome::NotFound`] (code
-//! 3): `terminus` has no focus model, no focused element and no `focus()` step
-//! to run. `takeScreenshot`, which the Lynx docs list on every element, is
-//! code 3 too: it needs a pixel readback from the painter, which does not
-//! exist.
+//! `focus` runs `terminus`'s focus steps (`Document::focus`) and `blur`
+//! blurs the element when it is the focused one (`Document::blur`); both
+//! answer [`MethodOutcome::Done`] on every element, as web-core calls HTML's
+//! `focus()`/`blur()` on every element (`createInvokeUIMethod.ts:29-31`).
+//! Only a connected, rendered editing host (`contenteditable`) is
+//! focusable, so on any other element both are a successful no-op. A text
+//! field's own `focus`/`blur` ([`super::text_field`]) answer for that
+//! field, which focuses its editor. The focus events the steps queue in
+//! `terminus` are dispatched from the entry that delivers component events.
+//! `takeScreenshot`, which the Lynx docs list on every element, is
+//! [`MethodOutcome::NotFound`] (code 3): it needs a pixel readback from the
+//! painter, which does not exist.
 
 use serde_json::{Map, Value};
 use terminus::link::scroll::{
@@ -54,6 +61,16 @@ pub(crate) fn invoke_base_method(
                 Ok(()) => MethodOutcome::Done,
                 Err(InvalidParams) => MethodOutcome::Failed(MethodError::InvalidParams),
             }
+        }
+        "focus" => {
+            document.focus(element);
+            MethodOutcome::Done
+        }
+        "blur" => {
+            if document.focused() == Some(element) {
+                document.blur();
+            }
+            MethodOutcome::Done
         }
         _ => MethodOutcome::NotFound,
     }
@@ -377,16 +394,73 @@ mod tests {
         );
     }
 
+    fn editable() -> (LynxDocument, NodeId, NodeId) {
+        let mut document = document();
+        let host = child(&mut document, "view", "width: 100px; height: 20px");
+        document.set_attribute(host, "contenteditable", "");
+        let other = child(&mut document, "view", "width: 100px; height: 20px");
+        document.set_attribute(other, "contenteditable", "");
+        document.layout();
+        (document, host, other)
+    }
+
     #[test]
-    fn focus_and_blur_are_not_found() {
-        let (mut document, _, items) = scroller();
-        for name in ["focus", "blur", "takeScreenshot"] {
+    fn focus_and_blur_on_a_plain_view_are_done_and_focus_nothing() {
+        let mut document = document();
+        let view = child(&mut document, "view", "width: 10px; height: 10px");
+        document.layout();
+        for name in ["focus", "blur"] {
             assert_eq!(
-                invoke_base_method(&mut document, items[0], MethodCall { name, params: "{}" }),
-                MethodOutcome::NotFound,
+                call(&mut document, view, name, "{}"),
+                MethodOutcome::Done,
                 "{name}"
             );
+            assert_eq!(document.focused(), None, "{name}");
+            assert!(!document.has_focus_events(), "{name}");
         }
+    }
+
+    #[test]
+    fn focus_on_an_editing_host_focuses_it() {
+        let (mut document, host, _) = editable();
+        assert_eq!(
+            call(&mut document, host, "focus", "{}"),
+            MethodOutcome::Done
+        );
+        assert_eq!(document.focused(), Some(host));
+        assert!(document.has_focus_events());
+    }
+
+    #[test]
+    fn blur_blurs_only_the_focused_element() {
+        let (mut document, host, other) = editable();
+        call(&mut document, host, "focus", "{}");
+        document.take_focus_events();
+        assert_eq!(
+            call(&mut document, other, "blur", "{}"),
+            MethodOutcome::Done
+        );
+        assert_eq!(document.focused(), Some(host));
+        assert!(!document.has_focus_events());
+        assert_eq!(call(&mut document, host, "blur", "{}"), MethodOutcome::Done);
+        assert_eq!(document.focused(), None);
+        assert!(document.has_focus_events());
+    }
+
+    #[test]
+    fn take_screenshot_is_not_found() {
+        let (mut document, _, items) = scroller();
+        assert_eq!(
+            invoke_base_method(
+                &mut document,
+                items[0],
+                MethodCall {
+                    name: "takeScreenshot",
+                    params: "{}"
+                }
+            ),
+            MethodOutcome::NotFound
+        );
     }
 
     fn overflowing() -> (LynxDocument, NodeId) {

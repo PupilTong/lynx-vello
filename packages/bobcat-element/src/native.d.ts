@@ -71,12 +71,13 @@ interface BobcatNative {
    * record. Every name is asked of the element's kind first (its
    * component's `terminus::link::CustomElement::invoke`) and, when the kind has no
    * method of that name, of the base set every element has
-   * (`boundingClientRect`, `scrollIntoView`, `scrollTo`, `scrollBy`); the
-   * host matches no name itself:
+   * (`boundingClientRect`, `scrollIntoView`, `scrollTo`, `scrollBy`,
+   * `focus`, `blur`); the host matches no name itself. The base `focus` and
+   * `blur` answer `0` on every element and change nothing on one that is
+   * not a `contenteditable` editing host:
    *
    * - `3` (`METHOD_NOT_FOUND`): neither the element's kind nor the base set
-   *   has a method of that name. `focus`, `blur` and `takeScreenshot` are
-   *   among them.
+   *   has a method of that name. `takeScreenshot` is among them.
    * - `4` (`PARAM_INVALID`): the method refused `params` and did nothing.
    * - `7` (`INVALID_STATE_ERROR`): the element's state refused the method
    *   (a dialog's `InvalidStateError`), and it did nothing.

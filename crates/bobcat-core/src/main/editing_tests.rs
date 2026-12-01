@@ -417,6 +417,50 @@ fn a_press_focuses_the_host_and_places_the_caret_where_it_landed() {
 }
 
 #[test]
+fn the_ui_method_focus_focuses_an_editing_host_and_is_a_no_op_on_a_plain_view() {
+    let mut engine = TestViewSpec::new(
+        r"
+        globalThis.renderPage = function () {
+          const page = __CreatePage('card', 0);
+          const host = __CreateView(0);
+          const plain = __CreateView(0);
+          __AppendElement(page, host);
+          __AppendElement(page, plain);
+          globalThis.held = [page, host, plain];
+          const entries = [];
+          __SetAttribute(host, 'contenteditable', '');
+          __SetInlineStyles(host, 'width:200px;height:40px');
+          __SetInlineStyles(plain, 'width:200px;height:40px');
+          const note = (entry) => {
+            entries.push(entry);
+            __SetAttribute(host, 'log', entries.join('|'));
+          };
+          for (const [element, label] of [[host, 'host'], [plain, 'plain']]) {
+            for (const name of ['focus', 'focusin']) {
+              __AddEventListener(element, name, (event) => {
+                note(label + ':' + event.type + ':' + String(event.relatedTarget && event.relatedTarget.uid));
+              }, {});
+            }
+          }
+          __FlushElementTree();
+          __InvokeUIMethod(plain, 'focus', {}, (result) => note('plain:' + result.code));
+          __InvokeUIMethod(host, 'focus', {}, (result) => note('host:' + result.code));
+        };
+        ",
+    )
+    .boot();
+    wait_for_log(
+        &mut engine,
+        "plain:0|host:0|host:focus:null|host:focusin:null",
+    );
+    let mut states = States::default();
+    engine.dispatch_input(key("a"));
+    states.wait(&mut engine, "with the value a", |state| {
+        state.host == Some(node_id(HOST)) && state.value == "a"
+    });
+}
+
+#[test]
 fn a_touch_drag_that_scrolls_does_not_focus_the_host_and_a_tap_does() {
     let mut engine = TestViewSpec::new(
         r"

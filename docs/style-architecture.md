@@ -258,8 +258,6 @@ What that covers, and what it does not:
 
 **Still open**
 
-- the entry-name CSS guard (`l-e-name`, `:not([l-e-name])`), which only
-  matters once a lazy bundle's own `StyleInfo` is mounted;
 - viewport-relative `rpx`/`ppx` units have no owner;
 - the undeliverable half of `__AddEvent`. Registration, the path walk, both
   `catch` forms and worklet handlers all work; a handler given as a
