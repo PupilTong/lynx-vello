@@ -39,8 +39,9 @@ toolchain and testing. Read this file before reading or changing code under
   rather than `lynx.fetchBundle`. `groups.js` restates the upstream rspeedy
   config files as one entry per distinct compiler configuration, and names
   those it leaves out — re-read them when re-syncing `src/`, or a case
-  compiles with the wrong switches and the suite blames the engine. Its one
-  consumer is
+  compiles with the wrong switches and the suite blames the engine.
+  `external-libs/greeting`, the library the `external-bundle` card fetches, is
+  built first, into `dist/external-libs/`. The package's one consumer is
   `crates/bobcat-source/tests/web_core_e2e.rs`, which reads `dist/` and
   `resources/` at run time; its build (`pnpm --filter web-core-e2e-fixtures
   build`) is separate from the fixtures build every other Rust test depends

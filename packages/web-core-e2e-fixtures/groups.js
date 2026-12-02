@@ -7,7 +7,7 @@
 // ReactLynx with Rsbuild directly, so the same information lives here as data
 // — one group per distinct compiler configuration, matched by case name.
 //
-// Six of those config files have no group:
+// Five of those config files have no group:
 //
 // - `config-css-selector-false.config.ts`,
 //   `basic-lazy-component-css-selector-false.config.ts` and
@@ -16,13 +16,20 @@
 // - `config-splitchunk-single-vendor/rspeedy.config.ts`: its case is not
 //   vendored either (same section);
 // - `async-external-env.config.ts`: upstream added it and its case on
-//   2026-11-12, after `src/` was vendored;
-// - `external-bundle.config.ts`: its case is vendored and not built (README,
-//   "What is not built").
+//   2026-11-12, after `src/` was vendored.
 //
 // Keep this table in step with upstream when re-syncing `src/`: a case whose
 // family moved would otherwise be compiled with the wrong switches and fail
 // the suite for a reason that is not the engine's.
+import { pluginExternalBundle } from "@lynx-js/external-bundle-rsbuild-plugin";
+
+// The engine version every card, and the library one of them fetches, is
+// compiled for. It is the one difference from upstream's own build, and it is
+// the point of vendoring the corpus: ReactLynx picks its lazy-bundle
+// implementation at compile time, and only 3.9 and above compile against
+// `lynx.fetchBundle` rather than the legacy `__QueryComponent` path this
+// engine does not implement.
+export const ENGINE_VERSION = "4.1.0";
 
 /** Cases compiled together, in upstream's own grouping. */
 export const groups = [
@@ -108,6 +115,28 @@ export const groups = [
     ownDirectory: true,
     mode: "development",
     assetPrefix: "error://example.com/",
+  },
+  // `external-bundle.config.ts`. The card imports `greeting-lib` from a bundle
+  // it fetches, which `scripts/build.js` builds first from
+  // `external-libs/<externalLibrary>`. The URL is upstream's without its dev
+  // server's host: the suite registers the built library under that path.
+  {
+    name: "external-bundle",
+    matches: (name) => name === "external-bundle",
+    externalLibrary: "greeting",
+    plugins: [
+      pluginExternalBundle({
+        externals: {
+          "greeting-lib": {
+            url: "/resources/external-bundle/greeting.web.bundle",
+            libraryName: "Greeting",
+            background: { sectionPath: "greeting" },
+            mainThread: { sectionPath: "greeting__main-thread" },
+            async: true,
+          },
+        },
+      }),
+    ],
   },
 ];
 

@@ -1,4 +1,4 @@
-// Builds every case group in turn.
+// Builds the external libraries the cards fetch, then every case group in turn.
 //
 // One Rsbuild run per group rather than one run with many environments: each
 // group is a different compiler configuration, and `pluginReactLynx` takes its
@@ -20,20 +20,36 @@ if (selected.length === 0) {
   process.exit(1);
 }
 
-for (const group of selected) {
-  console.log(`\n=== ${group.name}`);
+/** Runs one build, and exits with its code when it fails. */
+async function run(label, args, env) {
+  console.log(`\n=== ${label}`);
   const code = await new Promise((resolve, reject) => {
-    const child = spawn('npx', ['rsbuild', 'build'], {
+    const child = spawn('npx', args, {
       stdio: 'inherit',
       cwd: root,
       shell: true,
-      env: { ...process.env, E2E_GROUP: group.name, NODE_ENV: group.mode ?? 'production' },
+      env: { ...process.env, ...env },
     });
     child.on('error', reject);
     child.on('exit', resolve);
   });
   if (code !== 0) {
-    console.error(`group ${group.name} failed with ${code}`);
+    console.error(`${label} failed with ${code}`);
     process.exit(code ?? 1);
   }
+}
+
+for (const { externalLibrary } of selected) {
+  if (!externalLibrary) continue;
+  const library = `external-libs/${externalLibrary}`;
+  await run(library, ['rslib', 'build', '--config', `${library}/rslib.config.ts`], {
+    NODE_ENV: 'production',
+  });
+}
+
+for (const group of selected) {
+  await run(`group ${group.name}`, ['rsbuild', 'build'], {
+    E2E_GROUP: group.name,
+    NODE_ENV: group.mode ?? 'production',
+  });
 }

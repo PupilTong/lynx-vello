@@ -314,4 +314,5 @@ verified! {
     api_frame_bindload => "api-frame-bindload",
     config_splitchunk_split_by_experience => "config-splitchunk-split-by-experience",
     config_splitchunk_split_by_module => "config-splitchunk-split-by-module",
+    external_bundle => "external-bundle",
 }

@@ -75,7 +75,8 @@ physical line with the body's first line on it. An error in a body therefore
 reports the line it has in the container, and on any line after the first
 the column too. On the body's first line the column is offset by the
 prefix's length, which for a minified body written on one line is every
-column it has.
+column it has. A `CommonJS` body is followed by one more line, its
+`export default module.exports`, which moves none of the body's lines.
 
 This XML path carries no binary template, so it has no `manifest` scripts. A
 binary template's are registered as ES modules *under* the container URL —
@@ -96,7 +97,7 @@ registers, and `packages/bobcat-element/src/section-url.ts` builds:
 | What | URL | Body |
 | --- | --- | --- |
 | Lepus `root`, or the explicit native entry | `P/root.js S` | `mts_entry_source` |
-| Lepus chunk or string section `main-thread`/`*__main-thread` | `P/<enc name>.js S` | `MTS_CHUNK_PREAMBLE` + `export default ` + body |
+| Lepus chunk or string section `main-thread`/`*__main-thread` | `P/<enc name>.js S` | `MTS_CHUNK_PREAMBLE` + `export default ` + body; a `.web.bundle`'s `*__main-thread` is `MTS_CHUNK_PREAMBLE` around a `CommonJS` body |
 | any other Lepus chunk | `P/<enc name>.js S` | verbatim |
 | any other string custom section | `P/<enc name>.js S` | `.json` verbatim, else `bts_module_source` |
 | manifest path `p` | `P/<p> S`, no `.js`, `?`/`#` in `p` escaped | the same choice by name |
@@ -128,10 +129,13 @@ Accepted consequences, each a change from the two paths this replaced:
   `P/n`; a card that asks by both evaluates it twice.
 - Registering `U` again with new bytes replaces what the new container names
   and leaves any URL only the old one had.
-- A page's non-root Lepus chunk named `*__main-thread` takes the
-  export-default section shape, so `__LoadLepusChunk` on it reports a
-  `SyntaxError`; a `.lynx.bundle`'s main-thread sources are sections, loaded
-  through `lynx.loadScript`.
+- A page's non-root Lepus chunk named `main-thread` or `*__main-thread` takes
+  the section shape, which the host loads as an ES module rather than as a
+  function body. `__LoadLepusChunk` on it therefore evaluates a section that
+  compiles, then reports a `TypeError` because a module is not callable, and
+  reports a `SyntaxError` for one that does not compile. It answers `true`
+  either way, for both section shapes. A `.lynx.bundle`'s main-thread sources
+  are sections, loaded through `lynx.loadScript`.
 - A source-based `.lynx.bundle` loaded as a `<frame>` without an explicit
   entry has no `root.js`, since nothing guesses one.
 

@@ -3,7 +3,8 @@
 `lynx-stack`'s web-core end-to-end cards, vendored as ReactLynx source and
 compiled here for the engine version this repository targets.
 
-The cards come from `packages/web-platform/web-core-e2e/tests/reactlynx` and
+The cards come from `packages/web-platform/web-core-e2e/tests/reactlynx`, and
+the library one of them fetches from `external-libs/greeting` beside it. Both
 keep their Apache-2.0 headers; `NOTICE.lynx-stack` and `LICENSE.lynx-stack`
 carry the notice, as they do for `packages/reactlynx-test-fixtures`. Playwright's
 screenshots of web-core rendering these same cards stay upstream, so this
@@ -91,10 +92,13 @@ from upstream will bring the original text back.
 ## Building
 
 ```sh
-pnpm --filter web-core-e2e-fixtures build          # every group
+pnpm --filter web-core-e2e-fixtures build          # the library, then every group
 node scripts/build.js default                      # one group
+node scripts/build.js external-bundle              # the library, then its card
 E2E_GROUP=default npx rsbuild build                # one group, directly
 ```
+
+The last form never builds the library.
 
 Output is `dist/<case>.web.bundle`, the layout upstream's goldens were taken
 against. Two families sit elsewhere:
@@ -117,6 +121,17 @@ with a page in both places fails the suite. A build removes nothing
 (`cleanDistPath` is false), so delete a case's old output along with the case,
 or `unlisted_cases_are_an_error` reports it.
 
+`external-libs/greeting` is the library the `external-bundle` card fetches. It
+is built with `@lynx-js/lynx-bundle-rslib-config` into
+`dist/external-libs/greeting.web.bundle`, which is outside `dist/`'s top level
+for the same reason. The card asks for upstream's path without its dev server's
+host, `/resources/external-bundle/greeting.web.bundle`, and the suite registers
+the built file there. It is the one card in the corpus that exercises
+`lynx.fetchBundle` against a foreign container rather than a lazy child. The
+library's source is upstream's. Its `rslib.config.ts` differs in where it writes
+and in compiling for this package's engine version instead of `3.5`, which
+changes only the version string the bundle records.
+
 Cards reach their own bitmaps and fonts through `file:` URLs pointing into this
 `dist/`, which the engine's resource transport reads directly — upstream points
 the same setting at its dev server. Nothing has to be served for a card to
@@ -135,7 +150,7 @@ the job that runs tests and nowhere else.
 Upstream expresses per-case compiler configuration as 22 rspeedy config files
 (counted at its `d07d40d5b`): five that glob a family, two that name one case
 each, fifteen that sit beside a single case. The head of `groups.js` names the
-six that have no entry there. This repository builds ReactLynx with Rsbuild
+five that have no entry there. This repository builds ReactLynx with Rsbuild
 directly, so that information lives in `groups.js` as one entry per distinct
 configuration, matched by case name — `enableRemoveCSSScope: false`,
 `experimental_isLazyBundle: true`, the two `enableCSSInheritance` variants, the
@@ -188,7 +203,7 @@ from upstream will bring the directories back; delete them again.**
 
 ## How many cards
 
-A full build writes **312 pages**, one for each card the suite lists: 309 at
+A full build writes **313 pages**, one for each card the suite lists: 310 at
 the top level of `dist/`, and 3 in directories of their own (the two
 split-chunk cards and `config-mode-dev-with-all-in-one`). They come from the
 316 directories of `src/cases`:
@@ -197,14 +212,5 @@ split-chunk cards and `config-mode-dev-with-all-in-one`). They come from the
 | --- | --- |
 | directories of `src/cases` | 316 |
 | `config-lazy-component-*`, which are containers and not pages | −5 |
-| `external-bundle`, which is not built | −1 |
 | `config-css-inheritance-false` and `-default`, built from the directory of `config-css-inheritance-true` | +2 |
-| pages | 312 |
-
-## What is not built
-
-`external-bundle` needs `external-libs/greeting`, an external bundle upstream
-builds with `@lynx-js/lynx-bundle-rslib-config` and serves from its own
-`resources/`. That library is not vendored here, so the card's source is
-present and unbuilt. It is the one card in the corpus that exercises
-`lynx.fetchBundle` against a foreign container rather than a lazy child.
+| pages | 313 |

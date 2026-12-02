@@ -54,7 +54,12 @@ web-core runs it as its bundle's `/app-service.js`, through its chunk wrapper.
 A container's `main-thread`/`*__main-thread` section — a Lepus chunk or a
 string custom section of that name — is the MTS preamble, `export default `
 and the body, because `ReactLynx` calls the expression's value
-(`lynx.loadScript('main-thread', …)(entry)`). Any other named Lepus chunk is
+(`lynx.loadScript('main-thread', …)(entry)`). In a `.web.bundle` a
+`*__main-thread` body is a `CommonJS` file instead, as a web library of
+`@lynx-js/lynx-bundle-rslib-config` writes it, so it is the MTS preamble and
+the `CommonJS` shape a BTS body has there (`commonjs_module_source`); the exact
+name `main-thread`, and every name in a `.lynx.bundle`, stays an expression
+(`docs/tracking/deviations.md`). Any other named Lepus chunk is
 registered verbatim, since the realm compiles it as a function body over those
 same names; a `.json` body is verbatim too, its URL telling the loader to
 parse it.
@@ -72,7 +77,7 @@ with a space as `%20` after one leading `/` is stripped:
 | What | URL | Body |
 | --- | --- | --- |
 | Lepus `root`, or the explicit native entry | `P/root.js S` | `mts_entry_source` |
-| Lepus chunk or string section `main-thread`/`*__main-thread` | `P/<name>.js S` | preamble + `export default ` + body |
+| Lepus chunk or string section `main-thread`/`*__main-thread` | `P/<name>.js S` | preamble + `export default ` + body; a `.web.bundle`'s `*__main-thread`: preamble + `commonjs_module_source`'s shape |
 | any other Lepus chunk | `P/<name>.js S` | verbatim |
 | any other string custom section | `P/<name>.js S` | `.json` verbatim, else `bts_module_source` |
 | manifest path `p` | `P/<p> S` (no `.js`, `?`/`#` in `p` escaped) | the same choice by name |
@@ -95,10 +100,12 @@ source section `n` as both `custom_sections[n]` and manifest `/n`, so its
 body is at `P/n.js` and at `P/n`: two modules, evaluated twice if a card asks
 by both. Re-registering `U` with new bytes replaces what the new container
 names and leaves any URL only the old one had. A page's non-root Lepus chunk
-named `*__main-thread` takes the section shape, so `__LoadLepusChunk` on it
-reports a `SyntaxError`, and a source-based `.lynx.bundle` loaded with no
-explicit entry (a `<frame>`'s) has no `root.js`. These accepted consequences
-are listed in `docs/source-architecture.md` "One container URL rule". XML
+named `main-thread` or `*__main-thread` takes the section shape, an ES module,
+so `__LoadLepusChunk` on it evaluates it and reports a `TypeError`, or a
+`SyntaxError` when it does not compile, and a source-based `.lynx.bundle`
+loaded with no explicit entry (a `<frame>`'s) has no `root.js`. These accepted
+consequences are listed in `docs/source-architecture.md` "One container URL
+rule". XML
 (`bobcat-memory://lynx-xml/*`, the browser's response fragments) and ZIP's
 `bobcat-memory://archive/` are outside this.
 
