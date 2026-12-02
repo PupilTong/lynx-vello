@@ -1161,7 +1161,27 @@ are split into runs, one draw call each. A PNG bitmap glyph glifo decodes
 (`sbix`/`CBDT` emoji) is drawn as such a bitmap, since `vello_gpu` draws no
 pixmap image: the target's replay caches keep its pixels in one blob per
 distinct content (`render::sparse::GlyphBitmaps`, dropped 64 renders after
-its last draw), so the glyph keeps one upload across renders. The render target, readback
+its last draw), so the glyph keeps one upload across renders. A color glyph
+— that bitmap, or a `COLR` glyph — draws in its own colors whatever the run's
+paint is, its alpha included. That is a ruling (user, 2026-12-02), from CSS
+Color 4 §3.2: `color`, including its alpha component, has no effect on color
+glyphs, and only a `COLR` palette entry 0xFFFF takes the foreground color,
+which glifo resolves from the run's paint. A glyph run records how its color
+glyphs draw (`paint::display_list::ColorGlyphs`): `Own`, the default, draws
+them as above, and `Mask` draws each as its alpha filled with the run's paint.
+`paint/text.rs` records `Mask` for every `text-shadow` pass, so a shadow is the
+glyph's shape in the shadow color, as Chromium, Gecko and WebKit draw it, and
+for the ink pass of a gradient `color`, so the gradient fills the emoji's
+shape, as web-core's lowering of that `color` to `background-clip: text` with
+a transparent `color` renders in Chromium. The `text-stroke` pass,
+`background-clip: text` (which reads only the glyphs' alpha) and every canvas
+text draw keep `Own`. The replay (`render::sparse::GlyphMask`) draws a `Mask`
+color glyph into an isolated layer clipped to its area — the bitmap's
+rectangle, or the area glifo clips a `COLR` glyph to at the outermost level of
+its own pushes — and fills the run's paint over that area under a `SrcIn`
+blend layer before the layer closes; `vello_gpu` takes a destructive blend
+only as a layer's blend mode, not as the scene's. Outline glyphs draw the same
+in both. The render target, readback
 buffer, filter bakes and vector raster cache stay per target. `render::blur` is the third seam, and the
 one narrow exception to the floor's DOM-freedom: `FilterTextures::prepare`
 reads a `CommittedFrame`'s filter side table and calls the frame's own
@@ -1460,11 +1480,15 @@ Decisions the standard leaves open, or where this differs from it:
   other.
 - A shadow under a composite operation other than `source-over` and two or more clip paths is
   cast by the shape cut to every clip path but the innermost.
-- A PNG bitmap glyph (`sbix`/`CBDT` emoji) draws as its bitmap, with the bitmap's own colors
-  at full opacity: glifo replaces the run's paint with the bitmap, so `globalAlpha` and the fill
-  style do not apply to it, as they do not to a COLR glyph's palette colors, and `strokeText`
-  fills it as `fillText` does. It adds nothing to `measureText`'s ink bounds, which come from
-  outlines.
+- A color glyph — a `COLR` glyph, or a PNG bitmap glyph (`sbix`/`CBDT` emoji) drawn as its
+  bitmap — draws in its own colors at full opacity. That is a ruling (user, 2026-12-02): CSS
+  Color 4 §3.2 says `color`, alpha included, has no effect on color glyphs, and the ruling
+  carries it to `globalAlpha` and to the fill and stroke styles' alpha. A gradient or pattern
+  style does not apply to one either, as Chromium and Gecko drop the shader for color glyphs; only
+  a `COLR` palette entry 0xFFFF takes a solid style's color. `strokeText` fills a color glyph as
+  `fillText` does. A color glyph adds nothing to `measureText`'s ink bounds, which come from
+  outlines. Chromium's Skia applies a paint's alpha to color glyphs; that difference is recorded in
+  `docs/tracking/deviations.md` ("Color glyphs ignore the alpha of `color`").
 
 The tests are `tests/canvas_draw.rs` and `tests/canvas_text.rs`, against the
 link. The text tests use the Ahem font from `crates/seldon/tests/fixtures`;

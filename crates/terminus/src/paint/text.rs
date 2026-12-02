@@ -15,6 +15,11 @@
 //! - `text-stroke` (`-webkit-text-stroke` semantics): a second glyph pass drawn with
 //!   `StyleRef::Stroke` of the stroke width and color, over the fill (`WebKit` and Lynx native
 //!   convention: fill first, stroke on top).
+//! - Color glyphs (COLR, `sbix`/`CBDT` emoji): the ink and stroke passes draw them in their own
+//!   colors, whatever `color` and its alpha are (CSS Color 4 §3.2). A shadow pass, and the ink pass
+//!   of a gradient `color`, record [`ColorGlyphs::Mask`]: each color glyph draws as its alpha
+//!   filled with the run's paint, the shadow color as browsers draw it, the gradient as web-core's
+//!   `background-clip: text` lowering does.
 //! - Decorations from the element style (`text-decoration-line`/`style`/ thickness defaults): per
 //!   line, per run — underline/line-through rects from `run.metrics()` (offsets are
 //!   baseline-relative); `wavy` builds one sine-period path tiled across the run advance; `double`
@@ -46,12 +51,13 @@ use crate::kurbo::{Affine, BezPath, Line, Rect, Stroke};
 use crate::layout::paragraph::PaintedParagraph;
 use crate::paint::background::{GradientBrush, gradient_brush};
 use crate::paint::convert;
-use crate::paint::display_list::{DisplayList, Glyph, synthesized_outlines};
+use crate::paint::display_list::{ColorGlyphs, DisplayList, Glyph, synthesized_outlines};
 use crate::peniko;
 use crate::peniko::{BrushRef, Color, Fill, StyleRef};
 
 enum TextFill {
     Solid(Color),
+    Shadow(Color),
     Gradient {
         gradient: peniko::Gradient,
         brush_transform: Affine,
@@ -61,17 +67,24 @@ enum TextFill {
 impl TextFill {
     fn brush(&self) -> BrushRef<'_> {
         match self {
-            Self::Solid(color) => BrushRef::Solid(*color),
+            Self::Solid(color) | Self::Shadow(color) => BrushRef::Solid(*color),
             Self::Gradient { gradient, .. } => BrushRef::Gradient(gradient),
         }
     }
 
     const fn brush_transform(&self) -> Option<Affine> {
         match self {
-            Self::Solid(_) => None,
+            Self::Solid(_) | Self::Shadow(_) => None,
             Self::Gradient {
                 brush_transform, ..
             } => Some(*brush_transform),
+        }
+    }
+
+    const fn color_glyphs(&self) -> ColorGlyphs {
+        match self {
+            Self::Solid(_) => ColorGlyphs::Own,
+            Self::Shadow(_) | Self::Gradient { .. } => ColorGlyphs::Mask,
         }
     }
 }
@@ -578,7 +591,7 @@ fn paint_pass(
                                 f64::from(shadow.horizontal.px()),
                                 f64::from(shadow.vertical.px()),
                             )),
-                        TextFill::Solid(color),
+                        TextFill::Shadow(color),
                         None,
                         shadowed,
                     )
@@ -673,6 +686,7 @@ fn draw_glyph_run(
         .hint(false)
         .brush(fill.brush())
         .brush_transform(fill.brush_transform())
+        .color_glyphs(fill.color_glyphs())
         .draw(
             style,
             glyph_run.positioned_glyphs().map(|glyph| Glyph {
@@ -993,6 +1007,56 @@ mod tests {
         let mut scene = DisplayList::new();
         paint(&mut scene, &paragraph, Affine::IDENTITY, &runs);
         assert_eq!(glyph_origins(&scene), [(0.0, 16.0), (10.0, 16.0)]);
+    }
+
+    fn recorded_runs(style: &str) -> Vec<(ColorGlyphs, bool)> {
+        let mut doc =
+            crate::link::Document::new(crate::tree::document::tests::device(), "page", ());
+        crate::test_common::define_lynx_text(&mut doc, "text");
+        doc.register_fonts(crate::link::FontBlob::from_static(AHEM));
+        doc.add_stylesheet(
+            "page { display: flex; align-items: flex-start; font-family: Ahem; \
+             font-size: 10px; line-height: 10px; }",
+            crate::link::StylesheetOrigin::Author,
+        );
+        let root = doc.create_element("text", ());
+        doc.set_inline_style(root, style);
+        doc.append_child(doc.document_element().id(), root);
+        let text = doc.create_text_node("ab", ());
+        doc.append_child(root, text);
+        doc.layout();
+        let paragraph = doc.painted_paragraph(root).expect("a committed paragraph");
+        let gradient_box = Some(Rect::new(0.0, 0.0, 20.0, 10.0));
+        let runs = RunPaints::resolve(&doc, root, &paragraph, gradient_box);
+        let mut scene = DisplayList::new();
+        paint(&mut scene, &paragraph, Affine::IDENTITY, &runs);
+        scene
+            .runs()
+            .iter()
+            .map(|run| {
+                let stroke = matches!(run.style, crate::paint::display_list::GlyphStyle::Stroke(_));
+                (run.color_glyphs, stroke)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn shadows_and_gradient_fills_mask_color_glyphs_and_ink_and_strokes_do_not() {
+        assert_eq!(
+            recorded_runs("text-shadow: 1px 2px 0px red; text-stroke: 1px blue;"),
+            [
+                (ColorGlyphs::Mask, false),
+                (ColorGlyphs::Own, false),
+                (ColorGlyphs::Own, true),
+            ],
+            "the shadow pass, then the ink fill and its stroke"
+        );
+        assert_eq!(
+            recorded_runs("color: linear-gradient(90deg, red, blue); text-stroke: 1px blue;"),
+            [(ColorGlyphs::Mask, false), (ColorGlyphs::Own, true)],
+            "a gradient fill, then its stroke"
+        );
+        assert_eq!(recorded_runs("color: red;"), [(ColorGlyphs::Own, false)]);
     }
 
     fn assert_near(actual: f64, expected: f64) {

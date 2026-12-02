@@ -498,6 +498,49 @@ consequential choice about whether to follow the spec or the quirk.
 - **`background-clip: border-area`** — a genuine Lynx-only value with no CSS
   equivalent (distinct from `border-box`); needs its own behavioral
   spec-mining rather than mapping to any standard box.
+- **Color glyphs ignore the alpha of `color`** — CSS Color 4 §3.2: `color`,
+  including its alpha component, has no effect on color glyphs (the emoji of
+  a color font); only a palette entry that names the foreground color (a
+  `COLR` palette index 0xFFFF) takes it. WebKit keeps the emoji opaque for an
+  alpha between 0 and 1 and hides it at alpha 0; iOS Lynx keeps it opaque.
+  Chromium, and so web-core, applies the alpha: Skia's `calculate_colors`
+  (`src/gpu/ganesh/ops/AtlasTextOp.cpp:96-108` at `14667f80367c`) gives an
+  ARGB glyph the paint's alpha alone. Gecko draws text whose color is not
+  opaque into a group and blends it back at the color's alpha
+  (`BufferAlphaColor`, `gfx/thebes/gfxTextRun.cpp:598-618` at
+  `db7adbb920ca`). Android Lynx puts the color on the `TextPaint`
+  (`platform/android/lynx_android/src/main/java/com/lynx/tasm/behavior/shadow/text/TextHelper.java:76-78`),
+  whose alpha Skia applies. iOS Lynx sets it as the foreground color
+  attribute (`platform/darwin/ios/lynx/base/LynxTextStyle.m:260-264`), and
+  CoreText leaves the emoji opaque under a translucent or transparent
+  foreground color (reported behaviour, not checked on a device).
+  **Decision: follow the spec** (user ruling, 2026-12-02): a `COLR` or PNG
+  bitmap (`sbix`/`CBDT`) glyph draws in its own colors at full opacity under
+  `color: rgba(…, 0.3)` and under `color: transparent`
+  (`crates/terminus/src/render/sparse.rs`). The ruling extends to the canvas
+  `globalAlpha` and the alpha of `fillStyle`/`strokeStyle`
+  (`docs/terminus-architecture.md`, "Canvas 2D context"). WPT's
+  `css/css-text-decor/text-shadow/text-shadow-emoji-transparent.html` expects
+  `color: transparent` to hide an emoji, so it fails here. `text-shadow` is
+  not part of this: a shadow pass draws each color glyph as its alpha in the
+  shadow color, as Chromium, Gecko and WebKit do and as that test's reference
+  shows (`ColorGlyphs::Mask`, `crates/terminus/src/paint/text.rs`).
+- **A gradient `color` fills a color glyph's shape** — web-core lowers a
+  `linear-gradient` `color` to `color: transparent` and
+  `background-clip: text` over the gradient
+  (`web-core/src/style_transformer/rules.rs:276-290`), which Chromium renders
+  as the gradient filling each glyph's coverage, a color glyph's alpha
+  included, with the emoji's own colors gone. Native keeps the emoji's
+  colors on both platforms: iOS skips the gradient for glyphs of Apple Color
+  Emoji (`platform/darwin/ios/lynx/shadow_node/text/LynxTextLayoutManager.m:71-74`),
+  and Android sets the gradient as a shader on the `TextPaint`
+  (`platform/android/lynx_android/src/main/java/com/lynx/tasm/behavior/shadow/text/LynxTextGradientSpan.java:31-38`),
+  which Skia does not apply to color glyphs. **Decision: follow web-core**
+  (user ruling, 2026-12-02): the ink pass of a gradient `color` records
+  `ColorGlyphs::Mask` (`crates/terminus/src/paint/text.rs`), so each color
+  glyph draws as its alpha filled with the run's gradient. A canvas gradient
+  or pattern `fillStyle` is not part of this: it does not apply to color
+  glyphs, as in Chromium and Gecko, which drop the shader for them.
 - **`ease` timing-function keyword** — Lynx maps `ease` to the *same* curve
   as `ease-in-out` (`cubic-bezier(0.42,0,0.58,1.0)`); confirmed deliberate
   (asserted in a unit test), not an oversight, and the spec-correct curve

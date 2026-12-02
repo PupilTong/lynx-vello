@@ -7,7 +7,10 @@
 //! its transform, its paint and the paint's own transform. A clip keeps
 //! whether it has to stay an isolated layer ([`Item::PushClip`]); a layer
 //! keeps its blend mode and alpha; a glyph run keeps its font, size,
-//! transforms and synthetic bold amount ([`GlyphRun::embolden`]); an image
+//! transforms, synthetic bold amount ([`GlyphRun::embolden`]) and how its
+//! color glyphs draw ([`ColorGlyphs`]: in their own colors, or as their
+//! alpha filled with the run's paint, which a `text-shadow` pass and a
+//! gradient `color` record); an image
 //! keeps its pixels' handle
 //! and sampler, a baked texture its id ([`Texture`]); a gradient is shared by
 //! reference, so a list that copies it ([`DisplayList::append`]) copies no
@@ -401,6 +404,12 @@ impl Embolden {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ColorGlyphs {
+    Own,
+    Mask,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct GlyphRun {
     pub(crate) font: FontData,
@@ -412,6 +421,7 @@ pub(crate) struct GlyphRun {
     pub(crate) style: GlyphStyle,
     pub(crate) hint: bool,
     pub(crate) embolden: Embolden,
+    pub(crate) color_glyphs: ColorGlyphs,
     pub(crate) glyphs: Range<u32>,
     pub(crate) coords: Range<u32>,
 }
@@ -945,6 +955,7 @@ impl DisplayList {
                 style: GlyphStyle::Fill,
                 hint: false,
                 embolden: Embolden::default(),
+                color_glyphs: ColorGlyphs::Own,
                 glyphs: 0..0,
                 coords: 0..0,
             },
@@ -1364,6 +1375,7 @@ impl DisplayList {
                     && left.style == right.style
                     && left.hint == right.hint
                     && left.embolden == right.embolden
+                    && left.color_glyphs == right.color_glyphs
                     && self.glyphs_of(left) == other.glyphs_of(right)
                     && self.coords_of(left) == other.coords_of(right)
             }
@@ -1415,6 +1427,11 @@ impl DrawGlyphs<'_> {
 
     pub fn hint(mut self, hint: bool) -> Self {
         self.run.hint = hint;
+        self
+    }
+
+    pub(crate) fn color_glyphs(mut self, color_glyphs: ColorGlyphs) -> Self {
+        self.run.color_glyphs = color_glyphs;
         self
     }
 

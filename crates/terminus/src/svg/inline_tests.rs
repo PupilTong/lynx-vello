@@ -198,6 +198,7 @@ pub(super) fn same_item(
                 && left.style == right.style
                 && left.hint == right.hint
                 && left.embolden == right.embolden
+                && left.color_glyphs == right.color_glyphs
                 && walk.glyphs_of(left) == image.glyphs_of(right)
                 && walk.coords_of(left) == image.coords_of(right)
         }

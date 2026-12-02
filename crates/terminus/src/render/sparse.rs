@@ -29,6 +29,13 @@
 //! bitmap, because `vello_gpu` draws no pixmap image ([`GlyphScene`]); its
 //! pixels are kept across renders under a hash of them ([`GlyphBitmaps`]),
 //! so a glyph drawn again is found in the bitmap table and not uploaded again.
+//! A color glyph (that bitmap, or a COLR glyph) draws in its own colors,
+//! whatever the run's paint and its alpha. A run recorded with
+//! [`ColorGlyphs::Mask`] (a `text-shadow` pass, a gradient `color`) draws
+//! each color glyph as its alpha filled with the run's paint instead
+//! ([`GlyphMask`]): the glyph is drawn into an isolated layer clipped to its
+//! area — the bitmap's rectangle, or the area glifo clips a COLR glyph to —
+//! and the run's paint is filled over that area under `SrcIn`.
 //!
 //! Every target on a device renders through the one `vello_gpu` renderer
 //! of its [`SharedGpu`] ([`SharedRaster`]); each target's
@@ -66,11 +73,12 @@ use super::gpu::SharedGpu;
 use crate::clock::ClockInstant;
 use crate::kurbo::{Affine, BezPath, Diagonal2, Point, Rect, Shape as _};
 use crate::paint::display_list::{
-    BlurredRoundedRect, DisplayList, DropShadow, FILL_TOLERANCE, GlyphRun, GlyphStyle, ImagePaint,
-    ImageRef, Item, Paint, STROKE_TOLERANCE, Shape, Texture, next_texture_id,
+    BlurredRoundedRect, ColorGlyphs, DisplayList, DropShadow, FILL_TOLERANCE, GlyphRun, GlyphStyle,
+    ImagePaint, ImageRef, Item, Paint, STROKE_TOLERANCE, Shape, Texture, next_texture_id,
 };
 use crate::peniko::{
-    BlendMode, Blob, Color, Extend, Fill, ImageAlphaType, ImageData, ImageFormat, ImageSampler,
+    BlendMode, Blob, Color, Compose, Extend, Fill, ImageAlphaType, ImageData, ImageFormat,
+    ImageSampler, Mix,
 };
 use crate::render::image::ImageDescriptor;
 use crate::render::picture::{FrameTarget, FrameWriter, PictureFrame, PictureId};
@@ -355,11 +363,14 @@ pub(crate) fn replay(
                 let run = &list.runs()[*index as usize];
                 if set_paint(scene, &run.paint, run.paint_transform, pictures, &mut stats) {
                     stats.glyph_runs += 1;
+                    let mask = (run.color_glyphs == ColorGlyphs::Mask)
+                        .then(|| GlyphMask::new(scene.paint().clone(), run));
                     let target = GlyphScene {
                         scene,
                         pictures,
                         bitmaps,
                         stats: &mut stats,
+                        mask,
                     };
                     replay_glyphs(target, list, run, glyphs);
                 }
@@ -549,10 +560,65 @@ struct GlyphScene<'a, 'p> {
     pictures: &'a mut Pictures<'p>,
     bitmaps: &'a mut GlyphBitmaps,
     stats: &'a mut Stats,
+    mask: Option<GlyphMask>,
+}
+
+const SOURCE_IN: BlendMode = BlendMode::new(Mix::Normal, Compose::SrcIn);
+
+struct GlyphMask {
+    paint: PaintType,
+    paint_transform: Affine,
+    transform: Affine,
+    depth: u32,
+    bitmap: bool,
+    area: Option<(Rect, Affine)>,
+}
+
+impl GlyphMask {
+    fn new(paint: PaintType, run: &GlyphRun) -> Self {
+        Self {
+            paint,
+            paint_transform: run.transform * run.paint_transform.unwrap_or(Affine::IDENTITY),
+            transform: run.transform,
+            depth: 0,
+            bitmap: false,
+            area: None,
+        }
+    }
+
+    fn fill(&self, scene: &mut Scene, area: &Rect, transform: Affine) {
+        scene.set_transform(transform);
+        scene.set_paint(self.paint.clone());
+        scene.set_paint_transform(transform.inverse() * self.paint_transform);
+        scene.push_blend_layer(SOURCE_IN);
+        scene.fill_rect(area);
+        scene.pop_layer();
+    }
+
+    fn push(&mut self, area: Option<Rect>) -> bool {
+        let opens = self.depth == 0 && area.is_some();
+        if opens {
+            self.area = area.map(|area| (area, self.transform));
+        }
+        self.depth += 1;
+        opens
+    }
+
+    fn pop(&mut self) -> Option<(Rect, Affine)> {
+        self.depth = self.depth.saturating_sub(1);
+        if self.depth == 0 {
+            self.area.take()
+        } else {
+            None
+        }
+    }
 }
 
 impl glifo::DrawSink for GlyphScene<'_, '_> {
     fn set_transform(&mut self, t: Affine) {
+        if let Some(mask) = &mut self.mask {
+            mask.transform = t;
+        }
         glifo::DrawSink::set_transform(self.scene, t);
     }
 
@@ -569,30 +635,66 @@ impl glifo::DrawSink for GlyphScene<'_, '_> {
     }
 
     fn fill_rect(&mut self, rect: &Rect) {
+        if let Some(mask) = &mut self.mask
+            && std::mem::take(&mut mask.bitmap)
+        {
+            self.scene.push_clip_layer(&rect.to_path(FILL_TOLERANCE));
+            self.scene.fill_rect(rect);
+            mask.fill(self.scene, rect, mask.transform);
+            self.scene.pop_layer();
+            return;
+        }
         glifo::DrawSink::fill_rect(self.scene, rect);
     }
 
     fn push_clip_layer(&mut self, clip: &BezPath) {
+        if let Some(mask) = &mut self.mask {
+            mask.push(Some(clip.bounding_box()));
+        }
         glifo::DrawSink::push_clip_layer(self.scene, clip);
     }
 
     fn push_clip_path(&mut self, clip: &BezPath) {
+        if let Some(mask) = &mut self.mask {
+            mask.push(None);
+        }
         glifo::DrawSink::push_clip_path(self.scene, clip);
     }
 
     fn push_clip_rect(&mut self, clip: &Rect) {
+        if let Some(mask) = &mut self.mask
+            && mask.push(Some(*clip))
+        {
+            self.scene.push_clip_layer(&clip.to_path(FILL_TOLERANCE));
+            return;
+        }
         glifo::DrawSink::push_clip_rect(self.scene, clip);
     }
 
     fn push_blend_layer(&mut self, blend_mode: BlendMode) {
+        if let Some(mask) = &mut self.mask {
+            mask.push(None);
+        }
         glifo::DrawSink::push_blend_layer(self.scene, blend_mode);
     }
 
     fn pop_layer(&mut self) {
+        if let Some(mask) = &mut self.mask
+            && let Some((area, transform)) = mask.pop()
+        {
+            mask.fill(self.scene, &area, transform);
+        }
         glifo::DrawSink::pop_layer(self.scene);
     }
 
     fn pop_clip_path(&mut self) {
+        if let Some(mask) = &mut self.mask
+            && let Some((area, transform)) = mask.pop()
+        {
+            mask.fill(self.scene, &area, transform);
+            self.scene.pop_layer();
+            return;
+        }
         glifo::DrawSink::pop_clip_path(self.scene);
     }
 
@@ -625,6 +727,9 @@ impl glifo::GlyphRenderer for GlyphScene<'_, '_> {
             glifo::GlyphRenderer::set_paint_image(self.scene, image);
             return;
         };
+        if let Some(mask) = &mut self.mask {
+            mask.bitmap = true;
+        }
         let paint = ImagePaint {
             image: self.bitmaps.image(pixmap),
             sampler: image.sampler,
@@ -1616,6 +1721,7 @@ impl Drop for SparseBackend {
 #[cfg(test)]
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
+    use std::ops::Range;
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
 
@@ -1623,10 +1729,10 @@ mod tests {
 
     use super::{BitmapLeases, Bitmaps, PINNED_RENDERS, SharedRaster, SparseBackend};
     use crate::kurbo::{Affine, Rect};
-    use crate::paint::display_list::{DisplayList, Glyph};
+    use crate::paint::display_list::{ColorGlyphs, DisplayList, Glyph};
     use crate::peniko::{
-        BlendMode, Blob, Color, Extend, Fill, FontData, ImageAlphaType, ImageBrush, ImageData,
-        ImageFormat, ImageQuality, ImageSampler,
+        BlendMode, Blob, BrushRef, Color, Extend, Fill, FontData, Gradient, ImageAlphaType,
+        ImageBrush, ImageData, ImageFormat, ImageQuality, ImageSampler,
     };
     use crate::render::gpu::SharedGpu;
     use crate::render::image::ImageDescriptor;
@@ -2274,21 +2380,29 @@ mod tests {
         assert!(!uploaded(&rig, &green));
     }
 
-    #[test]
-    fn a_png_bitmap_glyph_draws_from_one_upload() {
-        const EMOJI: &[u8] =
-            include_bytes!("../../../seldon/tests/fixtures/NotoColorEmoji-CBTF-Subset.ttf");
-        let check = FontRef::new(EMOJI)
+    const BITMAP_EMOJI: &[u8] =
+        include_bytes!("../../../seldon/tests/fixtures/NotoColorEmoji-CBTF-Subset.ttf");
+    const COLR_EMOJI: &[u8] =
+        include_bytes!("../../../seldon/tests/fixtures/NotoColorEmoji-Subset.ttf");
+
+    fn check_mark<'b>(
+        font: &[u8],
+        brush: impl Into<BrushRef<'b>>,
+        color_glyphs: ColorGlyphs,
+    ) -> DisplayList {
+        let check = FontRef::new(font)
             .expect("the fixture is a font")
             .charmap()
             .map('\u{2705}')
             .expect("the fixture maps U+2705");
-        let font = FontData::new(Blob::from(EMOJI.to_vec()), 0);
+        let font = FontData::new(Blob::from(font.to_vec()), 0);
         let mut scene = DisplayList::new();
         scene
             .draw_glyphs(&font)
             .font_size(48.0)
             .transform(Affine::translate((16.0, 64.0)))
+            .brush(brush)
+            .color_glyphs(color_glyphs)
             .draw(
                 Fill::NonZero,
                 std::iter::once(Glyph {
@@ -2297,20 +2411,52 @@ mod tests {
                     y: 0.0,
                 }),
             );
+        scene
+    }
+
+    fn counted(pixels: &Pixels, columns: Range<u32>, test: impl Fn([u8; 4]) -> bool) -> usize {
+        (0..96)
+            .flat_map(|y| columns.clone().map(move |x| (x, y)))
+            .filter(|&(x, y)| test(pixels.at(x, y)))
+            .count()
+    }
+
+    fn leads(pixel: [u8; 4], channel: usize, over: [i32; 3]) -> bool {
+        let [r, g, b, _] = pixel.map(i32::from);
+        let rgb = [r, g, b];
+        rgb[channel] > 150
+            && (0..3).all(|other| other == channel || rgb[channel] - rgb[other] >= over[other])
+    }
+
+    fn green(pixel: [u8; 4]) -> bool {
+        leads(pixel, 1, [40, 0, 80])
+    }
+
+    fn red(pixel: [u8; 4]) -> bool {
+        leads(pixel, 0, [0, 80, 40])
+    }
+
+    fn blue(pixel: [u8; 4]) -> bool {
+        leads(pixel, 2, [40, 80, 0])
+    }
+
+    fn assert_white_corners(pixels: &Pixels) {
+        assert_eq!(pixels.at(2, 2), [255; 4]);
+        assert_eq!(pixels.at(92, 92), [255; 4]);
+        assert_eq!(pixels.at(92, 2), [255; 4]);
+        assert_eq!(pixels.at(2, 92), [255; 4]);
+    }
+
+    #[test]
+    fn a_png_bitmap_glyph_draws_from_one_upload() {
+        let scene = check_mark(BITMAP_EMOJI, Color::BLACK, ColorGlyphs::Own);
         let mut rig = Rig::new(96, 96);
         let uploads = rig.gpu.raster.uploads.load(Ordering::Acquire);
         for _ in 0..2 {
             let pixels = rig.render(&scene);
-            let green = (16..72)
-                .flat_map(|y| (16..72).map(move |x| (x, y)))
-                .filter(|&(x, y)| {
-                    let [r, g, b, _] = pixels.at(x, y);
-                    g > 150 && g >= r.saturating_add(40) && g >= b.saturating_add(80)
-                })
-                .count();
+            let green = counted(&pixels, 16..72, green);
             assert!(green > 400, "{green} green pixels in the glyph box");
-            assert_eq!(pixels.at(92, 92), [255; 4]);
-            assert_eq!(pixels.at(2, 2), [255; 4]);
+            assert_white_corners(&pixels);
         }
         assert_eq!(
             rig.gpu.raster.uploads.load(Ordering::Acquire) - uploads,
@@ -2319,6 +2465,61 @@ mod tests {
         );
         assert_eq!(rig.backend.last.images_skipped, 0);
         assert_eq!(rig.backend.last.images_lost, 0);
+    }
+
+    #[test]
+    fn color_glyphs_ignore_the_paint_alpha() {
+        let mut rig = Rig::new(96, 96);
+        for font in [BITMAP_EMOJI, COLR_EMOJI] {
+            let opaque = rig.render(&check_mark(font, Color::BLACK, ColorGlyphs::Own));
+            let green = counted(&opaque, 0..96, green);
+            assert!(green > 400, "{green} green pixels in the glyph");
+            let faint = rig.render(&check_mark(
+                font,
+                Color::BLACK.with_alpha(0.3),
+                ColorGlyphs::Own,
+            ));
+            assert!(
+                faint.rgba == opaque.rgba,
+                "the paint's alpha changed a color glyph"
+            );
+        }
+    }
+
+    #[test]
+    fn a_masked_color_glyph_is_its_alpha_in_the_paint() {
+        let mut rig = Rig::new(96, 96);
+        for font in [BITMAP_EMOJI, COLR_EMOJI] {
+            let pixels = rig.render(&check_mark(
+                font,
+                Color::from_rgb8(255, 0, 0),
+                ColorGlyphs::Mask,
+            ));
+            let red = counted(&pixels, 0..96, red);
+            assert!(red > 400, "{red} red pixels in the glyph");
+            assert_eq!(counted(&pixels, 0..96, green), 0, "green ink of the glyph");
+            assert_white_corners(&pixels);
+            assert_eq!(rig.backend.last.images_skipped, 0);
+        }
+    }
+
+    #[test]
+    fn a_masked_color_glyph_takes_a_gradient_across_it() {
+        let gradient = Gradient::new_linear((0.0, 0.0), (56.0, 0.0))
+            .with_stops([Color::from_rgb8(255, 0, 0), Color::from_rgb8(0, 0, 255)]);
+        let mut rig = Rig::new(96, 96);
+        for font in [BITMAP_EMOJI, COLR_EMOJI] {
+            let pixels = rig.render(&check_mark(font, &gradient, ColorGlyphs::Mask));
+            let (left, right) = (16..34, 54..72);
+            let left_red = counted(&pixels, left.clone(), red);
+            let right_blue = counted(&pixels, right.clone(), blue);
+            assert!(left_red > 100, "{left_red} red pixels at the glyph's left");
+            assert!(right_blue > 100, "{right_blue} blue pixels at its right");
+            assert_eq!(counted(&pixels, left, blue), 0, "blue at the left");
+            assert_eq!(counted(&pixels, right, red), 0, "red at the right");
+            assert_eq!(counted(&pixels, 0..96, green), 0, "green ink of the glyph");
+            assert_white_corners(&pixels);
+        }
     }
 
     #[test]
