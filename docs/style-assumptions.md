@@ -445,8 +445,11 @@ the semantics are stylo's.** Everything below refines that sentence.
     id and reorder ties web-core resolves by source order. **Deliberately
     omitted:** web-core's `l-e-name` attribute and `:not([l-e-name])`
     entry-name guard (they separate a lazy bundle's own `StyleInfo` from its
-    host card's, and that `StyleInfo` is not mounted —
-    `docs/tracking/deviations.md`; `__SetCSSId` ignores `entryName`), and
+    host card's; here a lazy bundle's `StyleInfo` is never adopted, its CSS
+    is its `CSS` custom section adopted page-wide through
+    `__LoadStyleSheet`/`__AdoptStyleSheet`, with no entry-name isolation by
+    user ruling 2026-10-13 — `docs/tracking/deviations.md`; `__SetCSSId`
+    ignores `entryName`), and
     parent-component css-id inheritance through `parentComponentUniqueID`
     (ReactLynx creates the page as `__CreatePage('0', 0)` and every element
     under it, so the inherited id would be 0; `__CreateComponent` is not

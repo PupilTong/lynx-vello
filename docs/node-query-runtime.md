@@ -172,8 +172,13 @@ queue without clearing it. Selection captures its root at select time.
   no box or that is no scroll container they do nothing and succeed, as
   web-core's do. A `scroll-view`'s and an `x-swiper`'s own `scrollTo`,
   and a `scroll-view`'s own `scrollBy`, answer instead, and read their Lynx
-  params, not these. `focus`, `blur` and `takeScreenshot` are code 3: there
-  is no focus model and no pixel readback.
+  params, not these. `focus` runs `terminus`'s `Document::focus` on the
+  element and `blur` runs `Document::blur` when the element is the focused
+  one; both answer code 0 on every element, and on an element that is not a
+  connected, rendered `contenteditable` editing host they change nothing,
+  as web-core's `HTMLElement.prototype.focus`/`blur` do. An `x-input`'s
+  and an `x-textarea`'s own `focus`/`blur` answer for those elements.
+  `takeScreenshot` is code 3: there is no pixel readback.
   Every other method name, and each kind's method on any other element,
   fails with code 3, `METHOD_NOT_FOUND` — web-core's code, where native answers its
   generic 1. A failure without a fail callback is ignored by the production
