@@ -21,7 +21,8 @@ import { loadModuleSync, resolveModuleUrl } from "bobcat-internal:host";
 // in its graph loaded through the same host member. Source text never becomes
 // a value here, the compile is named by the URL the load answered from, and
 // the load parks the job this call runs in — no promise job of this realm's
-// runs while it waits.
+// runs while it waits. Only a load of the source `requestModule` is delivering
+// waits for nothing.
 //
 // # ES modules, as Node 24 requires them
 //

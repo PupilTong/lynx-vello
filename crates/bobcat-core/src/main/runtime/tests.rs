@@ -8241,6 +8241,23 @@ fn a_sync_load_resolves_against_the_views_base() {
 }
 
 #[test]
+fn an_mts_realms_lynx_requires_no_module_either_way() {
+    let (mut js, mut runtime, _elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js,
+            r"
+        for (const name of ['requireModule', 'requireModuleAsync'])
+            if (typeof lynx[name] !== 'undefined') throw Error(name + ' is a BTS member');
+        if (typeof lynx.loadScript !== 'function' || typeof lynx.fetchBundle !== 'function')
+            throw Error('the members MTS does have are missing');
+        ",
+            "app:///no-require-module.js",
+        )
+        .unwrap();
+}
+
+#[test]
 fn a_sync_load_that_does_not_resolve_throws_without_a_request() {
     let (mut js, mut runtime, _elements, far) = runtime_over_watching_names(ingredients());
     let mut notices = far.0.notices;
@@ -8420,7 +8437,7 @@ fn a_frame_realm_declares_the_page_members() {
         .unwrap();
 }
 
-const MTS_HOST_MEMBERS: [&str; 62] = [
+const MTS_HOST_MEMBERS: [&str; 63] = [
     "adoptStyleSheet",
     "attributeNames",
     "bindPipelineTimingFlag",
@@ -8463,6 +8480,7 @@ const MTS_HOST_MEMBERS: [&str; 62] = [
     "removeElement",
     "replaceElement",
     "reportScriptError",
+    "requestModule",
     "requestScriptFrame",
     "resetFrame",
     "resolveModuleUrl",

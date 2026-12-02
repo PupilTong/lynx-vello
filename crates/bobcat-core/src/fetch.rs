@@ -69,7 +69,7 @@ use quickjs_rust_bridge::{HostArgument, HostValue};
 
 use crate::clock::ClockInstant;
 use crate::esm::HOST_MODULE_SPECIFIER;
-use crate::future::FutureTable;
+use crate::future::{FutureTable, Settled};
 use crate::link::HostOutbox;
 use crate::main::quickjs::ScriptEngine;
 use crate::performance::{LazyBundleEntry, Opener};
@@ -123,7 +123,7 @@ pub(crate) fn install(
                 }
             }
             match answer {
-                Ok(Ok(LoadedSource::Fetched(_))) => Ok(HostValue::Undefined),
+                Ok(Ok(LoadedSource::Fetched(_))) => Ok(Settled::Value(HostValue::Undefined)),
                 Ok(Ok(LoadedSource::Module { .. })) => {
                     Err("the fetcher returned a script".to_owned())
                 }

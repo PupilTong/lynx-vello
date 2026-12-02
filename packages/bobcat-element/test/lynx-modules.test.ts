@@ -8,14 +8,18 @@
 // resolves with Node's own `URL`, refusing what the engine's normalizer
 // refuses, and answers a body `PageSource` registered as the `"module"` it is
 // — a namespace object — and a file nothing wrote into a bundle as the
-// `"commonjs"` wrapper `new Function` builds. The real boundary, where the
-// engine itself compiles and evaluates the module, runs in
+// `"commonjs"` wrapper `new Function` builds. `requireModuleAsync` adds
+// `requestModule`, whose future a test delivers with `deliver`. The real
+// boundary, where the engine itself compiles and evaluates the module and the
+// host lends it a requested source, runs in
 // crates/bobcat-core/src/background/tests.rs.
 
 import { beforeEach, describe, expect, it, rstest } from "@rstest/core";
 import * as sectionUrl from "../src/section-url.ts";
 rstest.mockRequire("bobcat:section-url", () => sectionUrl);
-import { createLynxModules } from "../src/lynx-modules.ts";
+import * as future from "../src/future.ts";
+rstest.mockRequire("bobcat:future", () => future);
+import { createLynxModules, type RequireModuleCallback } from "../src/lynx-modules.ts";
 
 // Only the functions this returns read the tables below, and they run when
 // `lynx-modules.ts` calls them: the factory is hoisted above this file's
@@ -25,15 +29,16 @@ rstest.mockRequire("bobcat-internal:host", () => ({
     resolveModuleUrl(base, specifier),
   loadModuleSync: (url: string, parameters: string): LoadedModuleSource =>
     loadModuleSync(url, parameters),
+  requestModule: (url: string): number => requestModule(url),
+  settleFuture: (): undefined => undefined,
 }));
 
 /**
- * The whole parameter list a bundle path is asked for in. It is read only
- * where the response is a plain CommonJS file, which is what a path no
- * container carried normally is: none of the Lynx names a registered body
- * gets from its module's preamble is in scope there.
+ * The whole parameter list a bundle path is asked for in: `module`, `exports`
+ * and the names `environment` binds. It is read only where the response is a
+ * plain CommonJS file, which is what a path no container carried normally is.
  */
-const EXTERNAL_PARAMETERS = "module, exports";
+const EXTERNAL_PARAMETERS = "module, exports, lynx, SystemInfo, window";
 
 /** One file the mock host serves, as one of the three shapes a load answers. */
 type HostFile =
@@ -46,6 +51,11 @@ const files: Map<string, HostFile> = new Map();
 const loads: string[] = [];
 /** The `parameters` argument of every load, in order. */
 const parameterLists: string[] = [];
+
+/** Every URL `requestModule` was asked for, in order. */
+const requests: string[] = [];
+/** The futures no test has delivered, as the URL each requested. */
+const pending: Map<number, string> = new Map();
 
 /** A file nothing wrote into a bundle: plain CommonJS text. */
 function commonjs(text: string): HostFile {
@@ -119,15 +129,75 @@ function loadModuleSync(url: string, parameters: string): LoadedModuleSource {
   };
 }
 
+function requestModule(url: string): number {
+  requests.push(url);
+  pending.set(requests.length, url);
+  return requests.length;
+}
+
+/** Lets every promise job run. */
+function promiseJobs(): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, 0));
+}
+
+/**
+ * Delivers the oldest request for `url`, and lets what follows it run: its
+ * source where the mock host has the file, and otherwise the reason
+ * `loadModuleSync` gives for the same failure.
+ */
+async function deliver(url: string): Promise<void> {
+  await promiseJobs();
+  const entry = [...pending].find(([, requested]) => requested === url);
+  if (entry === undefined) throw new Error(`nothing has requested ${url}`);
+  pending.delete(entry[0]);
+  if (files.has(url)) {
+    future.__BobcatSettleFuture(entry[0], false, undefined);
+  } else {
+    future.__BobcatSettleFuture(entry[0], true, `cannot load '${url}': no such file: ${url}`);
+  }
+  await promiseJobs();
+}
+
 type Values = Record<string, unknown>;
 
 function environment(templateUrl?: string) {
   const app = { _apiList: { native: true } };
-  const lynx = { SystemInfo: { platform: "headless" } };
-  const modules = createLynxModules(app, lynx, console);
+  /** What `lynx.reportError` was called with. */
+  const diagnosed: unknown[] = [];
+  /** What the realm's `report` was called with. */
+  const reported: unknown[] = [];
+  const lynx = {
+    SystemInfo: { platform: "headless" },
+    reportError: (error: unknown) => { diagnosed.push(error); },
+  };
+  const scope = { SystemInfo: lynx.SystemInfo };
+  const modules = createLynxModules(app, lynx, console, {
+    bindings: [
+      ["lynx", () => lynx],
+      ["SystemInfo", () => scope.SystemInfo],
+      ["window", () => undefined],
+    ],
+    report: error => { reported.push(error); },
+  });
   Object.assign(app, modules);
   modules.registerTemplateUrl(templateUrl);
-  return { app, modules };
+  return { app, lynx, scope, modules, diagnosed, reported };
+}
+
+/** One answer `requireModuleAsync` gave, as a recording callback keeps it. */
+type Answer = [label: string, error: unknown, exports: unknown];
+
+/** A callback that records each call it gets in `answers`, under `label`. */
+function recording(answers: Answer[], label: string): RequireModuleCallback {
+  return (error, exports) => { answers.push([label, error, exports]); };
+}
+
+function reset(): void {
+  files.clear();
+  loads.length = 0;
+  parameterLists.length = 0;
+  requests.length = 0;
+  pending.clear();
 }
 
 /** The entry name a body's `{init}` is initialized under. */
@@ -136,11 +206,7 @@ function entryWhileInitializing(): unknown {
 }
 
 describe("one load per bundle path, and the factory ABI over it", () => {
-  beforeEach(() => {
-    files.clear();
-    loads.length = 0;
-    parameterLists.length = 0;
-  });
+  beforeEach(reset);
 
   it("initializes a body's {init} default export with this realm's app object", () => {
     let seenEntry: unknown;
@@ -265,22 +331,34 @@ describe("one load per bundle path, and the factory ABI over it", () => {
   });
 
   it("loads a path no bundle carries as a plain CommonJS file", () => {
-    const {modules} = environment("https://cdn.test/app/x.web.bundle");
-    files.set("https://cdn.test/app/x.web.bundle/chunk.js", commonjs(
-      "'use strict'; module.exports = {receiver: this, count: arguments.length,"
-      + " lynx: typeof lynx, exportsAlias: exports};"));
+    const {lynx, scope, modules} = environment("https://cdn.test/app/x.web.bundle");
+    const text = "'use strict'; const original = module.exports;"
+      + " module.exports = {receiver: this, count: arguments.length, lynx, SystemInfo,"
+      + " window, exportsAlias: exports === original};";
+    files.set("https://cdn.test/app/x.web.bundle/chunk.js", commonjs(text));
+    files.set("https://cdn.test/app/x.web.bundle/later.js", commonjs(text));
 
     const result = modules.requireModule("/chunk.js");
     expect(loads).toEqual(["https://cdn.test/app/x.web.bundle/chunk.js"]);
     expect(parameterLists).toEqual([EXTERNAL_PARAMETERS]);
     expect(result.receiver).toBeUndefined();
-    expect(result.count).toBe(2);
-    // None of the Lynx names a registered body gets is in scope here: nothing
-    // outside this engine wrote this file into a bundle.
-    expect(result.lynx).toBe("undefined");
+    expect(result.exportsAlias).toBe(true);
+    expect(result.count).toBe(5);
+    // The names the realm binds, the ones that are `undefined` included.
+    expect(result.lynx).toBe(lynx);
+    expect(result.SystemInfo).toBe(lynx.SystemInfo);
+    expect(result.window).toBeUndefined();
 
     expect(modules.requireModule("/chunk.js")).toBe(result);
     expect(loads).toEqual(["https://cdn.test/app/x.web.bundle/chunk.js"]);
+
+    // Each value is read at the call that runs the file, whichever member
+    // loads it.
+    scope.SystemInfo = { platform: "replaced" };
+    expect(modules.loadScriptInit("/later.js").init().SystemInfo).toBe(scope.SystemInfo);
+    expect(modules.loadScript("later", {}).SystemInfo).toBe(scope.SystemInfo);
+    expect(modules.requireModule("/later.js").SystemInfo).toBe(scope.SystemInfo);
+    expect(new Set(parameterLists)).toEqual(new Set([EXTERNAL_PARAMETERS]));
   });
 
   it("hangs a lazy container's manifest paths under its bundleName", () => {
@@ -426,5 +504,362 @@ describe("one load per bundle path, and the factory ABI over it", () => {
       "https://cdn.test/app/x.web.bundle/data.json",
       "https://cdn.test/app/x.web.bundle/raw.js",
     ]);
+  });
+});
+
+describe("requireModuleAsync, over one request per load", () => {
+  const CONTAINER = "https://cdn.test/app/x.web.bundle";
+  const CHUNK = `${CONTAINER}/chunk.js`;
+
+  beforeEach(reset);
+
+  it("answers every shape after its source has arrived, and never inside the call", async () => {
+    const {app, modules} = environment(CONTAINER);
+    const answers: Answer[] = [];
+    files.set(`${CONTAINER}/init.js`, body({
+      init: ({tt}: {tt: unknown}) => ({app: tt, entry: entryWhileInitializing()}),
+    }));
+    files.set(`${CONTAINER}/raw.js`, body({raw: true}));
+    files.set(CHUNK, commonjs("exports.external = true;"));
+    files.set(`${CONTAINER}/data.json`, json({value: 7}));
+
+    for (const path of ["/init.js", "/raw.js", "/chunk.js", "/data.json"]) {
+      modules.requireModuleAsync(path, recording(answers, path));
+    }
+    await promiseJobs();
+    // Each request went out in its call, and nothing is answered by then.
+    expect(requests).toEqual([
+      `${CONTAINER}/init.js`, `${CONTAINER}/raw.js`, CHUNK, `${CONTAINER}/data.json`,
+    ]);
+    expect(answers).toEqual([]);
+    expect(loads).toEqual([]);
+
+    // A load is answered as its own source arrives, in whatever order.
+    for (const path of ["/data.json", "/chunk.js", "/raw.js", "/init.js"]) {
+      await deliver(`${CONTAINER}${path}`);
+    }
+    expect(answers).toEqual([
+      ["/data.json", null, {value: 7}],
+      ["/chunk.js", null, {external: true}],
+      ["/raw.js", null, {raw: true}],
+      ["/init.js", null, {app, entry: "__Card__"}],
+    ]);
+    expect(parameterLists).toEqual(Array(4).fill(EXTERNAL_PARAMETERS));
+  });
+
+  it("shares requireModule's cache in both directions, and answers a hit inside the call", async () => {
+    const {modules} = environment(CONTAINER);
+    const answers: Answer[] = [];
+    files.set(CHUNK, commonjs("exports.external = true;"));
+    files.set(`${CONTAINER}/other.js`, body({raw: true}));
+
+    modules.requireModuleAsync("/chunk.js", recording(answers, "load"));
+    await deliver(CHUNK);
+    const exports = answers[0]![2];
+    expect(modules.requireModule("/chunk.js")).toBe(exports);
+    modules.requireModuleAsync("/chunk.js", recording(answers, "hit"));
+    expect(answers).toHaveLength(2);
+    expect(answers[1]).toEqual(["hit", null, exports]);
+    expect(answers[1]![2]).toBe(exports);
+
+    const other = modules.requireModule("/other.js");
+    modules.requireModuleAsync("/other.js", recording(answers, "other"));
+    expect(answers[2]![2]).toBe(other);
+    // What a callback throws inside the call reaches the caller, and is not
+    // answered with a second call.
+    const thrown = new Error("the callback failed");
+    let calls = 0;
+    expect(() => modules.requireModuleAsync("/other.js", () => {
+      calls += 1;
+      throw thrown;
+    })).toThrow(thrown);
+    expect(calls).toBe(1);
+
+    expect(requests).toEqual([CHUNK]);
+    expect(loads).toEqual([CHUNK, `${CONTAINER}/other.js`]);
+  });
+
+  it("answers a path whose value is falsy inside the call, through its known factory", async () => {
+    const {modules} = environment(CONTAINER);
+    const answers: Answer[] = [];
+    let runs = 0;
+    files.set(CHUNK, body({init: () => { runs += 1; return 0; }}));
+
+    modules.requireModuleAsync("/chunk.js", recording(answers, "load"));
+    modules.requireModuleAsync("/chunk.js", recording(answers, "joined"));
+    await deliver(CHUNK);
+    // One run answers every call that waited, whatever its value is.
+    expect(answers).toEqual([["load", null, 0], ["joined", null, 0]]);
+    expect(runs).toBe(1);
+
+    // A later call runs the factory again, as a `requireModule` does.
+    modules.requireModuleAsync("/chunk.js", recording(answers, "later"));
+    expect(answers[2]).toEqual(["later", null, 0]);
+    expect(runs).toBe(2);
+    expect(modules.requireModule("/chunk.js")).toBe(0);
+    expect(runs).toBe(3);
+    expect(requests).toEqual([CHUNK]);
+    expect(loads).toEqual([CHUNK]);
+  });
+
+  it("fails each call of a load with its own Error, and requireModule's text", async () => {
+    const {modules, reported, diagnosed} = environment(CONTAINER);
+    const answers: Answer[] = [];
+    function firstCaller() {
+      modules.requireModuleAsync("/chunk.js", recording(answers, "first"));
+    }
+    function secondCaller() {
+      modules.requireModuleAsync("/chunk.js", recording(answers, "second"));
+    }
+    firstCaller();
+    secondCaller();
+    await deliver(CHUNK);
+
+    let thrown: unknown;
+    try { modules.requireModule("/chunk.js"); } catch (error) { thrown = error; }
+    expect(answers.map(([label]) => label)).toEqual(["first", "second"]);
+    const errors = answers.map(([, error]) => error as Error);
+    for (const error of errors) {
+      expect(error).toBeInstanceOf(Error);
+      expect(error.message).toBe((thrown as Error).message);
+    }
+    expect(errors[0]).not.toBe(errors[1]);
+    expect(errors[0]!.stack).toContain("firstCaller");
+    expect(errors[1]!.stack).toContain("secondCaller");
+    expect(requests).toEqual([CHUNK]);
+    expect([...reported, ...diagnosed]).toEqual([]);
+  });
+
+  it("caches no failure: a callback's own call starts a new load", async () => {
+    const {modules} = environment(CONTAINER);
+    const answers: Answer[] = [];
+    modules.requireModuleAsync("/chunk.js", (error, exports) => {
+      answers.push(["first", error, exports]);
+      files.set(CHUNK, commonjs("exports.late = true;"));
+      modules.requireModuleAsync("/chunk.js", recording(answers, "retry"));
+    });
+    modules.requireModuleAsync("/chunk.js", recording(answers, "joined"));
+    await deliver(CHUNK);
+
+    // The retry joined nothing: it is a load of its own, and the call that
+    // had joined the failed one still got that failure.
+    expect(answers.map(([label]) => label)).toEqual(["first", "joined"]);
+    expect(requests).toEqual([CHUNK, CHUNK]);
+    await deliver(CHUNK);
+    expect(answers[2]).toEqual(["retry", null, {late: true}]);
+    expect(modules.requireModule("/chunk.js")).toBe(answers[2]![2]);
+  });
+
+  it("answers a path that names no URL later, with requireModule's text", async () => {
+    const {modules} = environment();
+    for (const path of ["/chunk.js", "https://"]) {
+      const answers: Answer[] = [];
+      modules.requireModuleAsync(path, recording(answers, path));
+      expect(answers).toEqual([]);
+      await promiseJobs();
+
+      let thrown: unknown;
+      try { modules.requireModule(path); } catch (error) { thrown = error; }
+      expect(thrown).toBeInstanceOf(TypeError);
+      expect(answers).toHaveLength(1);
+      expect((answers[0]![1] as Error).message).toBe((thrown as Error).message);
+    }
+    expect(requests).toEqual([]);
+    expect(loads).toEqual([]);
+  });
+
+  it("passes what the body or its init throws on as it is, and runs it again next time", async () => {
+    const {modules} = environment(CONTAINER);
+    const answers: Answer[] = [];
+    const failure = new RangeError("the first init failed");
+    let runs = 0;
+    files.set(CHUNK, body({
+      init() {
+        if (runs++ === 0) throw failure;
+        return {runs};
+      },
+    }));
+
+    modules.requireModuleAsync("/chunk.js", recording(answers, "first"));
+    modules.requireModuleAsync("/chunk.js", recording(answers, "second"));
+    await deliver(CHUNK);
+    expect(answers.map(([label]) => label)).toEqual(["first", "second"]);
+    expect(answers[0]![1]).toBe(failure);
+    expect(answers[1]![1]).toBe(failure);
+    expect(failure.message).toBe("the first init failed");
+    expect(runs).toBe(1);
+
+    modules.requireModuleAsync("/chunk.js", recording(answers, "again"));
+    await deliver(CHUNK);
+    expect(answers[2]).toEqual(["again", null, {runs: 2}]);
+    expect(requests).toEqual([CHUNK, CHUNK]);
+  });
+
+  it("joins the load in progress: one request, one run, answers in call order", async () => {
+    const {modules} = environment(CONTAINER);
+    const answers: Answer[] = [];
+    const runs: number[] = [];
+    files.set(CHUNK, body({init: () => { runs.push(1); return {runs}; }}));
+
+    modules.requireModuleAsync("/chunk.js", (error, exports) => {
+      answers.push(["first", error, exports]);
+      // The load is over, so this is a hit: it is answered before the calls
+      // that are still to be.
+      modules.requireModuleAsync("/chunk.js", recording(answers, "nested"));
+    });
+    await promiseJobs();
+    modules.requireModuleAsync("/chunk.js", recording(answers, "second"));
+    modules.requireModuleAsync("/chunk.js", recording(answers, "third"));
+    await deliver(CHUNK);
+
+    expect(answers.map(([label]) => label)).toEqual(["first", "nested", "second", "third"]);
+    for (const [, error, exports] of answers) {
+      expect(error).toBeNull();
+      expect(exports).toBe(answers[0]![2]);
+    }
+    expect(runs).toEqual([1]);
+    expect(requests).toEqual([CHUNK]);
+    expect(loads).toEqual([CHUNK]);
+  });
+
+  it("answers with what a synchronous requireModule cached meanwhile, and runs nothing", async () => {
+    const {modules} = environment(CONTAINER);
+    for (const value of [{answer: 42}, 0]) {
+      reset();
+      const answers: Answer[] = [];
+      let runs = 0;
+      const path = `/${typeof value}.js`;
+      const url = `${CONTAINER}${path}`;
+      files.set(url, body({init: () => { runs += 1; return value; }}));
+
+      modules.requireModuleAsync(path, recording(answers, "async"));
+      expect(modules.requireModule(path)).toBe(value);
+      expect(answers).toEqual([]);
+      await deliver(url);
+      expect(answers).toEqual([["async", null, value]]);
+      expect(answers[0]![2]).toBe(value);
+      expect(runs).toBe(1);
+      expect(loads).toEqual([url]);
+    }
+  });
+
+  it("goes on with its own load when a synchronous requireModule throws", async () => {
+    const {modules} = environment(CONTAINER);
+    const answers: Answer[] = [];
+    modules.requireModuleAsync("/chunk.js", recording(answers, "async"));
+    expect(() => modules.requireModule("/chunk.js")).toThrow("cannot load");
+    expect(answers).toEqual([]);
+
+    files.set(CHUNK, commonjs("exports.external = true;"));
+    await deliver(CHUNK);
+    expect(answers).toEqual([["async", null, {external: true}]]);
+    expect(requests).toEqual([CHUNK]);
+  });
+
+  it("answers a call the body makes while it runs", async () => {
+    const {modules} = environment(CONTAINER);
+    const answers: Answer[] = [];
+    let runs = 0;
+    files.set(CHUNK, body({
+      init() {
+        runs += 1;
+        modules.requireModuleAsync("/chunk.js", recording(answers, "body"));
+        return {runs};
+      },
+    }));
+
+    modules.requireModuleAsync("/chunk.js", recording(answers, "first"));
+    await deliver(CHUNK);
+    expect(answers.map(([label]) => label)).toEqual(["first", "body"]);
+    expect(answers[1]![2]).toBe(answers[0]![2]);
+    expect(runs).toBe(1);
+    expect(requests).toEqual([CHUNK]);
+
+    // The same for a body that a synchronous call runs. No load is in
+    // progress then, so the call starts one, and the cached value answers it.
+    const synchronous = `${CONTAINER}/synchronous.js`;
+    files.set(synchronous, body({
+      init() {
+        modules.requireModuleAsync("/synchronous.js", recording(answers, "late"));
+        return {synchronous: true};
+      },
+    }));
+    const value = modules.requireModule("/synchronous.js");
+    expect(answers).toHaveLength(2);
+    await deliver(synchronous);
+    expect(answers).toHaveLength(3);
+    expect(answers[2]![2]).toBe(value);
+    expect(loads).toEqual([CHUNK, synchronous]);
+  });
+
+  it("calls a callback that threw once more, and reports only what throws again", async () => {
+    const {modules, reported, diagnosed} = environment(CONTAINER);
+    const answers: Answer[] = [];
+    const install = new Error("installChunk failed");
+    const again = new Error("and the second call failed");
+    files.set(CHUNK, commonjs("exports.external = true;"));
+
+    modules.requireModuleAsync("/chunk.js", (error, exports) => {
+      answers.push(["rejects", error, exports]);
+      if (!error) throw install;
+    });
+    modules.requireModuleAsync("/chunk.js", (error, exports) => {
+      answers.push(["throws twice", error, exports]);
+      throw error ? again : install;
+    });
+    modules.requireModuleAsync("/chunk.js", recording(answers, "last"));
+    await deliver(CHUNK);
+
+    expect(answers).toEqual([
+      ["rejects", null, {external: true}],
+      ["rejects", install, undefined],
+      ["throws twice", null, {external: true}],
+      ["throws twice", install, undefined],
+      ["last", null, {external: true}],
+    ]);
+    expect(reported).toEqual([again]);
+
+    // A failure is told once. What that call throws is reported, and the
+    // calls behind it still get theirs.
+    reported.length = 0;
+    answers.length = 0;
+    modules.requireModuleAsync("/absent.js", () => { throw again; });
+    modules.requireModuleAsync("/absent.js", recording(answers, "behind"));
+    await deliver(`${CONTAINER}/absent.js`);
+    expect(reported).toEqual([again]);
+    expect(answers.map(([label]) => label)).toEqual(["behind"]);
+
+    // The same for a body that throws.
+    reported.length = 0;
+    answers.length = 0;
+    files.set(`${CONTAINER}/broken.js`, commonjs("throw new Error('broken');"));
+    modules.requireModuleAsync("/broken.js", () => { throw again; });
+    modules.requireModuleAsync("/broken.js", recording(answers, "behind"));
+    await deliver(`${CONTAINER}/broken.js`);
+    expect(reported).toEqual([again]);
+    expect((answers[0]![1] as Error).message).toBe("broken");
+    expect(diagnosed).toEqual([]);
+  });
+
+  it("reports a failure through lynx.reportError when it was given no callback", async () => {
+    const {modules, reported, diagnosed} = environment(CONTAINER);
+    files.set(CHUNK, commonjs("exports.external = true;"));
+    files.set(`${CONTAINER}/broken.js`, commonjs("throw new RangeError('broken');"));
+
+    modules.requireModuleAsync("/chunk.js");
+    modules.requireModuleAsync("/absent.js");
+    modules.requireModuleAsync("/broken.js", null);
+    await deliver(CHUNK);
+    expect(diagnosed).toEqual([]);
+    expect(modules.requireModule("/chunk.js")).toEqual({external: true});
+    modules.requireModuleAsync("/chunk.js");
+
+    await deliver(`${CONTAINER}/absent.js`);
+    await deliver(`${CONTAINER}/broken.js`);
+    expect(diagnosed.map(error => (error as Error).message)).toEqual([
+      `cannot load '${CONTAINER}/absent.js': no such file: ${CONTAINER}/absent.js`,
+      "broken",
+    ]);
+    expect(reported).toEqual([]);
   });
 });

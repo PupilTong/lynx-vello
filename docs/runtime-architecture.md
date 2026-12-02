@@ -874,7 +874,8 @@ Both threads open a realm through one constructor, `realm::open_realm`. It
 creates the realm on that thread's runtime, enables module loading, and
 installs the core every realm has under `bobcat-internal:host`: the
 display-frame demand, the timer pair, the three `Future` members,
-`fetchResource`, the two members `bobcat:module` is written over, and the two
+`fetchResource`, the two members `bobcat:module` is written over,
+`requestModule`, and the two
 `bobcat:diagnostics` is written over, `reportScriptError` and
 `logScriptMessage`. They reach the view through the `HostOutbox` the caller
 passes, whose token is the view's for an MTS realm and the worker's own for a
@@ -966,7 +967,7 @@ difference.
 | Opened by | `Page::open_realm`, the view's first job | `Worker::boot`, the worker's first job, queued as its `Start` is served |
 | Root module | `bobcat:boot`, which Rust generates: the page configuration, the screen and the BTS entry's URL as literals, the `Document`, `try { await import(<entry URL>) } catch`, then the BTS, the render and the first flush | the module at its URL itself, loaded the way `import(<URL>)` loads one, with nothing written around it and no global scope installed first. The BTS's URL is `bobcat:bts`, which imports `bobcat:worker` and `bobcat:timers` first; a script at any other URL imports them itself when it uses them |
 | Entry completed by | `load_entry`, from the answer `create_lynx_view` asked for | the driver's `load_module`, as every import is: the load of the root module in `Worker::boot` raises the request, and that job's epilogue asks the host through the worker's `HostOutbox`. A URL under the engine prefixes never becomes a request: the realm's own loader loads it or refuses it. `bobcat:bts` is such a URL, and it imports the BTS entry the `initialize` message names once that message has arrived, as an ordinary import |
-| Core members on `bobcat-internal:host` | `requestScriptFrame`, `setTimer`/`clearTimer`, `waitFuture`/`takeFuture`/`settleFuture`, `fetchResource`, `resolveUrl`, `resolveModuleUrl`/`loadModuleSync`, `reportScriptError`/`logScriptMessage`, and the global `ShadowRealm`, whose children get the same members (`requestScriptFrame` a no-op) | the same |
+| Core members on `bobcat-internal:host` | `requestScriptFrame`, `setTimer`/`clearTimer`, `waitFuture`/`takeFuture`/`settleFuture`, `fetchResource`, `resolveUrl`, `resolveModuleUrl`/`loadModuleSync`, `requestModule`, `reportScriptError`/`logScriptMessage`, and the global `ShadowRealm`, whose children get the same members (`requestScriptFrame` a no-op) | the same |
 | Host members of its kind | on `bobcat-internal:host`: the document, tree, attribute, readback, stylesheet (`hasStyleSheet`, `preloadStyleSheet`, `adoptStyleSheet`), event-name, startup-string, nested-page (`framePage`, `resetFrame`, `closeRealm`) and `Worker` members | `bobcat-internal:worker`: `postWorkerMessage`, `closeWorker`, `workerName`, the same members at every URL |
 | `ShadowRealm` children's host members | the page realm's, over the same document and as the same code, the `Worker` members over a worker owner of the child's own (its workers are delivered to it, keep it while they run and end with it); startup strings `undefined`, no `bobcat-internal:native-modules`; `closeRealm` retires the child, after which its `dropElement` is silent | the core alone |
 | Startup strings | `initData`, `globalProps`, `initialProcessor` and `nativeModuleTable`, one-shot members `bobcat:runtime` reads as it is evaluated | none. The `initialize` message the MTS realm's `__BobcatConnectBackground` posts to the BTS carries `initData`, `updateData`, `processorName`, `cacheData` and `globalProps` as the MTS realm processed them, the BTS entry's URL, the MTS realm's `SystemInfo` and the view's native module table. A worker at any other URL is posted no `initialize` |
@@ -1698,12 +1699,16 @@ rejecting with an `Error` carrying the host's reason. A `wait` after that
 conversion is a `TypeError`, because the delivery is a job and a job cannot run
 inside another job's wait. The class is the `packages/bobcat-element` source
 module `future.ts`, over three host members — `waitFuture(id, timeoutMs)`,
-`takeFuture(id)` and `settleFuture(id)`. Both realm kinds have all three. The
-production operation registered in it is `fetchResource(url)`'s plain host
-fetch — the member `lynx.fetchBundle`'s `{wait, then}` handle is written over,
-one Future per fetch, except for a URL the fetcher's `fetch_probe` says this
-view already fetched, which answers `true` and registers nothing; a test-only
-`testFuture` producer exercises the table itself.
+`takeFuture(id)` and `settleFuture(id)`. Both realm kinds have all three. Two
+production operations are registered in it. One is `fetchResource(url)`'s plain
+host fetch — the member `lynx.fetchBundle`'s `{wait, then}` handle is written
+over, one Future per fetch, except for a URL the fetcher's `fetch_probe` says
+this view already fetched, which answers `true` and registers nothing. The
+other is `requestModule(url)`'s source, which `lynx.requireModuleAsync` asks
+for: it never becomes a value, and while its settle is delivered a
+`loadModuleSync` of that URL takes it instead of requesting it
+(`crates/bobcat-core/docs/resource-protocol.md`). A test-only `testFuture`
+producer exercises the table itself.
 
 The bridge keeps built-in sources on the shared runtime and entry/imported
 sources on each realm. A missing module creates one `SourceRequest::Module` per

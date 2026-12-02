@@ -146,6 +146,12 @@ impl View {
         }
     }
 
+    fn expect_request(&mut self, url: &str) -> SourceCompletion {
+        let (requested, completion) = self.source();
+        assert_eq!(requested, url);
+        completion
+    }
+
     fn asked_for_nothing_more(&mut self) -> bool {
         self.passed.is_empty() && self.sources.try_recv().is_err()
     }
@@ -1468,6 +1474,610 @@ fn a_worker_sync_load_resolves_against_the_views_base_not_its_own_url() {
     assert_eq!(group.message(0), wire("section x"));
 }
 
+const CONTAINER: &str = "https://cdn.test/app/x.web.bundle";
+const CHUNK: &str = "https://cdn.test/app/x.web.bundle/chunk.js";
+
+fn bts_bundle(source: &str) -> String {
+    format!(
+        "import 'bobcat:worker'; import 'bobcat:timers';
+        import {{ lynx, __BobcatRegisterBundle }} from 'bobcat:bts-runtime';
+        __BobcatRegisterBundle('{CONTAINER}');
+        {source}"
+    )
+}
+
+fn module(url: &str, source: &str) -> LoadedSource {
+    LoadedSource::Module {
+        source: source.to_owned(),
+        url: url.to_owned(),
+    }
+}
+
+fn not_found() -> crate::LynxViewError {
+    ResourceError {
+        kind: ResourceErrorKind::NotFound,
+        phase: ResourceErrorPhase::ReceiveHeaders,
+        locator: None,
+        message: "404".into(),
+        retry: RetryAdvice::Never,
+    }
+    .into()
+}
+
+#[test]
+fn require_module_async_runs_each_shape_after_its_source_arrives_and_requests_it_once() {
+    let mut group = Group::new();
+    group.start(&bts_bundle(
+        r"
+        for (const path of ['/data.json', '/config', '/init.js', '/raw.js', '/chunk.js']) {
+            let inside = true;
+            lynx.requireModuleAsync(path, (error, exports) =>
+                postMessage(JSON.stringify([path, inside, error, exports])));
+            inside = false;
+        }
+        postMessage('called');
+    ",
+    ));
+    assert_eq!(group.message(0), wire("called"));
+    let preamble = crate::esm::BTS_CHUNK_PREAMBLE;
+    let init = format!(
+        "{preamble}export default {{init: ({{tt}}) => ({{card: typeof tt.define, \
+         entry: globDynamicComponentEntry, runtime: typeof lynx.getNativeApp}})}};"
+    );
+    let raw = format!(
+        "{preamble}const module = {{exports: {{}}}}; module.exports.raw = typeof lynx;\n\
+         export default module.exports;"
+    );
+    for (path, response, source, exports) in [
+        (
+            "/data.json",
+            "https://cdn.test/app/x.web.bundle/data.json",
+            r#"{"value":7}"#,
+            r#"{"value":7}"#,
+        ),
+        (
+            "/config",
+            "https://mirror.test/config.json?v=2",
+            r#"{"redirected":true}"#,
+            r#"{"redirected":true}"#,
+        ),
+        (
+            "/init.js",
+            "https://cdn.test/app/x.web.bundle/init.js",
+            init.as_str(),
+            r#"{"card":"function","entry":"__Card__","runtime":"function"}"#,
+        ),
+        (
+            "/raw.js",
+            "https://cdn.test/app/x.web.bundle/raw.js",
+            raw.as_str(),
+            r#"{"raw":"object"}"#,
+        ),
+        (
+            "/chunk.js",
+            CHUNK,
+            "exports.ids = ['a']; exports.modules = {};",
+            r#"{"ids":["a"],"modules":{}}"#,
+        ),
+    ] {
+        group.views[0]
+            .expect_request(&format!("{CONTAINER}{path}"))
+            .complete(Ok(module(response, source)));
+        assert_eq!(
+            group.message(0),
+            wire(&format!(r#"["{path}",false,null,{exports}]"#)),
+            "{path} is answered after the call that asked for it"
+        );
+    }
+    assert!(
+        group.views[0].asked_for_nothing_more(),
+        "running a source that has arrived requests it again"
+    );
+}
+
+#[test]
+fn a_pending_require_module_async_lets_every_other_job_of_the_thread_run() {
+    let mut group = Group::new();
+    let worker = group.start(&bts_bundle(
+        r"
+        onmessage = event => postMessage('posted ' + event.data);
+        lynx.requireModuleAsync('/chunk.js', (_, exports) => postMessage('loaded ' + exports.n));
+        setTimeout(() => postMessage('timer'), 1);
+    ",
+    ));
+    let completion = group.views[0].expect_request(CHUNK);
+    assert_eq!(group.message(0), wire("timer"));
+    group.post(worker, "ping");
+    assert_eq!(group.message(0), wire("posted ping"));
+    let sibling = group.construct(1, "");
+    group.answer(
+        sibling,
+        "app:///sibling.js",
+        "import 'bobcat:worker'; postMessage('sibling');",
+    );
+    assert_eq!(group.message(1), wire("sibling"));
+
+    completion.complete(Ok(module(CHUNK, "exports.n = 1;")));
+    assert_eq!(group.message(0), wire("loaded 1"));
+    assert!(group.views[0].asked_for_nothing_more());
+}
+
+#[test]
+fn a_load_that_fails_tells_require_module_async_what_require_module_throws() {
+    type Failure = fn(SourceCompletion);
+    let failures: [(Failure, &str); 3] = [
+        (|completion| completion.complete(Err(not_found())), "404"),
+        (
+            |completion| {
+                completion.complete(Ok(LoadedSource::StyleSheet(StyleSheetSource::Text(
+                    String::new(),
+                ))));
+            },
+            "the fetcher returned a stylesheet",
+        ),
+        (drop, "without completing it"),
+    ];
+    let mut group = Group::new();
+    let worker = group.start(&bts_bundle(
+        r"
+        function theCaller() {
+            lynx.requireModuleAsync('/chunk.js', error => {
+                let thrown;
+                try { lynx.requireModule('/chunk.js'); } catch (failure) { thrown = failure; }
+                postMessage(`${error.message === thrown.message} ${error instanceof Error} ${
+                    error.stack.includes('theCaller')} ${error.message}`);
+            });
+        }
+        onmessage = theCaller;
+    ",
+    ));
+    for (fail, reason) in failures {
+        group.post(worker, "load");
+        fail(group.views[0].expect_request(CHUNK));
+        fail(group.views[0].expect_request(CHUNK));
+        let HostValue::String(told) = group.message(0) else {
+            panic!("the worker posts what its callback was told as text")
+        };
+        assert!(
+            told.starts_with(&format!("true true true cannot load '{CHUNK}': "))
+                && told.contains(reason),
+            "{told}"
+        );
+    }
+    assert!(group.views[0].asked_for_nothing_more());
+}
+
+#[test]
+fn a_path_that_names_nothing_to_request_fails_require_module_async_later() {
+    let mut group = Group::new();
+    group.start(
+        r"import 'bobcat:worker'; import 'bobcat:timers';
+        import { lynx, __BobcatRegisterBundle } from 'bobcat:bts-runtime';
+        async function compare(path) {
+            let inside = true;
+            const answered = new Promise(resolve =>
+                lynx.requireModuleAsync(path, error => resolve([inside, error.message])));
+            inside = false;
+            const [answeredInside, message] = await answered;
+            let thrown;
+            try { lynx.requireModule(path); } catch (failure) { thrown = failure.message; }
+            postMessage(`${answeredInside} ${message === thrown} ${message}`);
+        }
+        await compare('/chunk.js');
+        await compare('http://[');
+        await compare('lynx:native');
+        await compare('bobcat:nope');
+        __BobcatRegisterBundle('http://[');
+        await compare('/chunk.js');
+    ",
+    );
+    for expected in [
+        "cannot resolve '/chunk.js': no container URL is registered for '__Card__'",
+        "bare module specifier 'http://[' is not supported",
+        "cannot load 'lynx:native': 'lynx:native' is a native module's ES module",
+        "module 'bobcat:nope' is not preloaded",
+        "cannot load 'http://[/chunk.js': cannot resolve `http://[/chunk.js` against",
+    ] {
+        let HostValue::String(compared) = group.message(0) else {
+            panic!("the worker posts each comparison as text")
+        };
+        assert!(
+            compared.starts_with(&format!("false true {expected}")),
+            "{compared}"
+        );
+    }
+    assert!(group.views[0].asked_for_nothing_more());
+}
+
+#[test]
+fn joined_require_module_async_calls_share_one_request_and_one_run() {
+    let mut group = Group::new();
+    group.start(&bts_bundle(
+        r"
+        globalThis.runs = 0;
+        const seen = [];
+        globalThis.answer = label => (error, exports) => {
+            seen.push([label, error, exports]);
+            if (seen.length === 4) {
+                const same = seen.every(([, failed, value]) =>
+                    failed === null && value === seen[0][2] && value === lynx.requireModule('/chunk.js'));
+                postMessage([seen.map(([name]) => name), globalThis.runs, same]);
+            }
+        };
+        lynx.requireModuleAsync('/chunk.js', answer('first'));
+        lynx.requireModuleAsync('/chunk.js', answer('second'));
+        setTimeout(() => {
+            lynx.requireModuleAsync('/chunk.js', answer('third'));
+            postMessage('joined');
+        }, 1);
+    ",
+    ));
+    let completion = group.views[0].expect_request(CHUNK);
+    assert_eq!(group.message(0), wire("joined"));
+    completion.complete(Ok(module(
+        CHUNK,
+        "globalThis.runs += 1;\n\
+         lynx.requireModuleAsync('/chunk.js', globalThis.answer('body'));\n\
+         exports.n = 1;",
+    )));
+    assert_eq!(
+        wire_json(&group.message(0)),
+        r#"[["first","second","third","body"],1,true]"#
+    );
+    assert!(group.views[0].asked_for_nothing_more());
+}
+
+#[test]
+fn a_body_that_throws_fails_every_joined_call_and_the_next_call_requests_it_again() {
+    let mut group = Group::new();
+    group.start(&bts_bundle(
+        r"
+        let thrown;
+        lynx.requireModuleAsync('/chunk.js', error => {
+            thrown = error;
+            lynx.requireModuleAsync('/chunk.js', (failed, exports) =>
+                postMessage(`retried ${failed} ${exports.n}`));
+        });
+        lynx.requireModuleAsync('/chunk.js', error =>
+            postMessage(`${error === thrown} ${error.name}: ${error.message}`));
+    ",
+    ));
+    group.views[0].expect_request(CHUNK).complete(Ok(module(
+        CHUNK,
+        "throw new RangeError('the body failed');",
+    )));
+    assert_eq!(group.message(0), wire("true RangeError: the body failed"));
+    group.views[0]
+        .expect_request(CHUNK)
+        .complete(Ok(module(CHUNK, "exports.n = 2;")));
+    assert_eq!(group.message(0), wire("retried null 2"));
+    assert!(group.views[0].asked_for_nothing_more());
+}
+
+#[test]
+fn a_require_module_async_callback_that_throws_is_called_again_and_then_reported() {
+    let mut group = Group::new();
+    group.start(&bts_bundle(
+        r"
+        lynx.requireModuleAsync('/chunk.js', error => {
+            if (!error) throw Error('installChunk failed');
+            postMessage(`rejected: ${error.message}`);
+        });
+        lynx.requireModuleAsync('/chunk.js', error => {
+            throw Error(error ? `uncaught after ${error.message}` : 'the second callback failed');
+        });
+        lynx.requireModuleAsync('/chunk.js', (error, exports) => postMessage(`last ${exports.n}`));
+    ",
+    ));
+    group.views[0]
+        .expect_request(CHUNK)
+        .complete(Ok(module(CHUNK, "exports.n = 1;")));
+    assert_eq!(group.message(0), wire("rejected: installChunk failed"));
+    assert_eq!(group.message(0), wire("last 1"));
+    let WorkerPayload::Errored(error) = group.next(0).payload else {
+        panic!("what the second call throws is this worker's uncaught exception")
+    };
+    assert!(
+        error
+            .message
+            .contains("uncaught after the second callback failed"),
+        "{error}"
+    );
+    group.quiet();
+}
+
+#[test]
+fn require_module_async_without_a_callback_reports_a_failure_and_nothing_else() {
+    let mut group = Group::new();
+    group.start(&bts_bundle(
+        r"
+        lynx.requireModuleAsync('/chunk.js');
+        lynx.requireModuleAsync('/missing.js', null);
+    ",
+    ));
+    group.views[0]
+        .expect_request(CHUNK)
+        .complete(Ok(module(CHUNK, "exports.n = 1;")));
+    let missing = format!("{CONTAINER}/missing.js");
+    group.views[0]
+        .expect_request(&missing)
+        .complete(Err(not_found()));
+    let reported = block_on_deadline(
+        group.views[0].sources.recv(),
+        ClockInstant::now() + PATIENCE,
+    )
+    .flatten();
+    let Some(ViewNotice::Engine(crate::EngineEvent::ScriptReported { level, message, .. })) =
+        reported
+    else {
+        panic!("a failed load with no callback is a diagnostic")
+    };
+    assert_eq!(level, "error");
+    assert!(
+        message.contains(&format!("cannot load '{missing}': ")),
+        "{message}"
+    );
+    group.quiet();
+    assert!(group.views[0].asked_for_nothing_more());
+}
+
+#[test]
+fn a_requested_source_nothing_took_never_answers_a_later_load() {
+    let mut group = Group::new();
+    let worker = group.start(&bts_bundle(
+        r"
+        onmessage = event => postMessage(event.data === 'require'
+            ? `required ${lynx.requireModule('/chunk.js').n}`
+            : `loaded ${lynx.getNativeApp().loadScript('/chunk.js').init().n}`);
+        lynx.requireModuleAsync('/chunk.js', (error, exports) =>
+            postMessage(`answered ${exports === lynx.requireModule('/chunk.js')} ${exports.n}`));
+    ",
+    ));
+    let requested = group.views[0].expect_request(CHUNK);
+    group.post(worker, "require");
+    group.views[0]
+        .expect_request(CHUNK)
+        .complete(Ok(module(CHUNK, "exports.n = 'synchronous';")));
+    assert_eq!(group.message(0), wire("required synchronous"));
+
+    requested.complete(Ok(module(CHUNK, "exports.n = 'unused';")));
+    assert_eq!(
+        group.message(0),
+        wire("answered true synchronous"),
+        "the value a synchronous load cached answers the call, and nothing runs again"
+    );
+    assert!(group.views[0].asked_for_nothing_more());
+
+    group.post(worker, "load");
+    group.views[0]
+        .expect_request(CHUNK)
+        .complete(Ok(module(CHUNK, "exports.n = 'new';")));
+    assert_eq!(group.message(0), wire("loaded new"));
+}
+
+#[test]
+fn a_synchronous_load_that_throws_leaves_a_requested_one_going() {
+    let mut group = Group::new();
+    let worker = group.start(&bts_bundle(
+        r"
+        onmessage = () => {
+            try { lynx.requireModule('/chunk.js'); } catch { postMessage('threw'); }
+        };
+        lynx.requireModuleAsync('/chunk.js', (_, exports) => postMessage(`answered ${exports.n}`));
+    ",
+    ));
+    let requested = group.views[0].expect_request(CHUNK);
+    group.post(worker, "require");
+    group.views[0]
+        .expect_request(CHUNK)
+        .complete(Err(not_found()));
+    assert_eq!(group.message(0), wire("threw"));
+    requested.complete(Ok(module(CHUNK, "exports.n = 1;")));
+    assert_eq!(group.message(0), wire("answered 1"));
+    assert!(group.views[0].asked_for_nothing_more());
+}
+
+#[test]
+fn a_requested_source_lasts_for_its_delivery_alone() {
+    let mut group = Group::new();
+    let worker = group.start(
+        r"import 'bobcat:worker'; import 'bobcat:timers';
+        import { Future } from 'bobcat:future';
+        import { loadModuleSync, requestModule } from 'bobcat-internal:host';
+        function load(url) {
+            const module = {exports: {}};
+            loadModuleSync(url, 'module').value.call(undefined, module);
+            return module.exports;
+        }
+        onmessage = event => postMessage(load(event.data));
+
+        await new Future(requestModule('/taken.js'));
+        postMessage(`${load('/other.js')} ${load('/taken.js')} ${load('/taken.js')}`);
+
+        postMessage(String(new Future(requestModule('/waited.js')).wait()));
+        postMessage(load('/waited.js'));
+
+        new Future(requestModule('/failed.js')).then(() => { throw Error('the reaction failed'); });
+    ",
+    );
+    let base = detached_base();
+    let url = |path: &str| base.join(path).expect("a path resolves").to_string();
+    for (path, value) in [
+        ("/taken.js", "requested"),
+        ("/other.js", "other"),
+        ("/taken.js", "requested again"),
+    ] {
+        let url = url(path);
+        group.views[0]
+            .expect_request(&url)
+            .complete(Ok(module(&url, &format!("module.exports = '{value}';"))));
+    }
+    assert_eq!(
+        group.message(0),
+        wire("other requested requested again"),
+        "only the first load of its own URL takes a requested source"
+    );
+
+    let waited = url("/waited.js");
+    group.views[0]
+        .expect_request(&waited)
+        .complete(Ok(module(&waited, "module.exports = 'dropped';")));
+    assert_eq!(group.message(0), wire("undefined"));
+    group.views[0]
+        .expect_request(&waited)
+        .complete(Ok(module(&waited, "module.exports = 'waited';")));
+    assert_eq!(group.message(0), wire("waited"));
+
+    let failed = url("/failed.js");
+    group.views[0]
+        .expect_request(&failed)
+        .complete(Ok(module(&failed, "module.exports = 'stale';")));
+    let WorkerPayload::Errored(error) = group.next(0).payload else {
+        panic!("the delivery's rejection is reported")
+    };
+    assert!(error.message.contains("the reaction failed"), "{error}");
+    group.post(worker, "/failed.js");
+    group.views[0]
+        .expect_request(&failed)
+        .complete(Ok(module(&failed, "module.exports = 'new';")));
+    assert_eq!(
+        group.message(0),
+        wire("new"),
+        "a delivery that failed leaves its source behind"
+    );
+    assert!(group.views[0].asked_for_nothing_more());
+}
+
+#[test]
+fn a_shadow_realm_takes_the_source_its_own_future_delivers() {
+    let mut group = Group::new();
+    group.start(
+        r"import 'bobcat:worker'; import 'bobcat:timers';
+        new ShadowRealm().evaluate(`report => {
+            Promise.all([import('bobcat-internal:host'), import('bobcat:future')]).then(
+                async ([{ loadModuleSync, requestModule }, { Future }]) => {
+                    await new Future(requestModule('app:///chunk.js'));
+                    const module = {exports: {}};
+                    loadModuleSync('app:///chunk.js', 'module').value.call(undefined, module);
+                    report(module.exports);
+                });
+        }`)(postMessage);
+    ",
+    );
+    group.views[0]
+        .expect_request("app:///chunk.js")
+        .complete(Ok(module(
+            "app:///chunk.js",
+            "module.exports = 'in a child';",
+        )));
+    assert_eq!(group.message(0), wire("in a child"));
+    assert!(group.views[0].asked_for_nothing_more());
+}
+
+#[test]
+fn a_worker_that_ends_while_a_requested_module_loads_calls_nothing_back() {
+    let ends: [fn(&mut Group, WorkerKey); 2] = [Group::terminate, |group, _| group.release(1)];
+    for end in ends {
+        let mut group = Group::new();
+        let worker = group.construct(1, "");
+        group.answer(
+            worker,
+            "app:///worker.js",
+            &bts_bundle(
+                r"
+        lynx.requireModuleAsync('/chunk.js', () => postMessage('called back'));
+        postMessage('asked');
+    ",
+            ),
+        );
+        assert_eq!(group.message(1), wire("asked"));
+        let completion = group.views[1].expect_request(CHUNK);
+        end(&mut group, worker);
+        group.wait_for_workers_to_end(1, PATIENCE, "a pending load keeps its worker running");
+        assert!(completion.is_cancelled());
+        completion.complete(Ok(module(CHUNK, "exports.n = 1;")));
+        group.quiet();
+        assert!(
+            group.views[1].incoming.try_recv().is_err(),
+            "an ended worker reports nothing"
+        );
+    }
+}
+
+fn preamble_names() -> Vec<&'static str> {
+    let (imports, declarations) = crate::esm::BTS_CHUNK_PREAMBLE
+        .strip_prefix("import { ")
+        .and_then(|preamble| preamble.split_once(" } from \"bobcat:bts-runtime\"; const "))
+        .expect("the preamble is one import and one declaration");
+    let declared = declarations
+        .strip_suffix("; ")
+        .expect("the declaration ends the preamble")
+        .split(", ")
+        .map(|declaration| {
+            declaration
+                .strip_suffix(" = undefined")
+                .expect("every declared name is undefined")
+        });
+    imports.split(", ").chain(declared).collect()
+}
+
+#[test]
+fn a_file_outside_a_container_has_every_name_and_value_the_bts_preamble_gives_a_body() {
+    let names = preamble_names();
+    assert!(names.contains(&"lynx") && names.contains(&"global"));
+    let values = names
+        .iter()
+        .map(|name| format!("\"{name}\": {name}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut group = Group::new();
+    group.background_running(
+        0,
+        &format!(
+            r"
+        import {{ lynx, __BobcatRegisterBundle }} from 'bobcat:bts-runtime';
+        __BobcatRegisterBundle('{CONTAINER}');
+        const body = lynx.requireModule('/body.js');
+        lynx.requireModuleAsync('/chunk.js', (error, chunk) => {{
+            if (error) return postMessage(String(error));
+            const names = Object.keys(body);
+            const different = names.filter(name =>
+                !Object.hasOwn(chunk.values, name) || body[name] !== chunk.values[name]);
+            postMessage([
+                names.length, chunk.count - 2, different, chunk.receiver === undefined,
+                body.lynx === lynx, body.SystemInfo === lynx.SystemInfo,
+                names.filter(name => body[name] === undefined && name in globalThis),
+            ]);
+        }});
+    "
+        ),
+    );
+    group.views[0]
+        .expect_request(&format!("{CONTAINER}/body.js"))
+        .complete(Ok(module(
+            &format!("{CONTAINER}/body.js"),
+            &format!(
+                "{}export default {{{values}}};",
+                crate::esm::BTS_CHUNK_PREAMBLE
+            ),
+        )));
+    group.views[0].expect_request(CHUNK).complete(Ok(module(
+        CHUNK,
+        &format!(
+            "'use strict'; module.exports = \
+             {{values: {{{values}}}, count: arguments.length, receiver: this}};"
+        ),
+    )));
+    assert_eq!(
+        wire_json(&group.message(0)),
+        format!(
+            r#"[{},{},[],true,true,true,["postMessage"]]"#,
+            names.len(),
+            names.len()
+        )
+    );
+}
+
 #[test]
 fn a_require_nobody_answers_throws_in_the_worker_and_leaves_it_usable() {
     let mut group = Group::new();
@@ -1544,6 +2154,7 @@ fn a_worker_realm_declares_these_host_members() {
         "observePerformance",
         "onPipelineStart",
         "reportScriptError",
+        "requestModule",
         "requestScriptFrame",
         "resolveModuleUrl",
         "resolveUrl",

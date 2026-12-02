@@ -428,8 +428,9 @@ interface BobcatNative {
  * `bobcat-internal:worker`. Its `bobcat-internal:host` carries only the
  * members every realm is opened with — `requestScriptFrame`, the timer pair,
  * the `Future` members, `fetchResource`, `resolveUrl`, `resolveModuleUrl`,
- * `loadModuleSync`, `reportScriptError` and `logScriptMessage` — and none of
- * the document members, because a worker has no tree to mutate.
+ * `loadModuleSync`, `requestModule`, `reportScriptError` and
+ * `logScriptMessage` — and none of the document members, because a worker has
+ * no tree to mutate.
  */
 interface BobcatWorkerNative {
   /**
@@ -700,12 +701,33 @@ declare module "bobcat-internal:host" {
    * The call parks the job it runs in until the host answers: the engine
    * thread's tasks keep running, and no other job does — not this realm's
    * promise jobs, and not a realm sharing its thread. A load the host cannot
-   * answer throws.
+   * answer throws. A load of the URL whose source `requestModule` is
+   * delivering takes that source: it requests nothing and parks nothing.
    */
   export function loadModuleSync(
     url: string,
     parameters: string,
   ): LoadedModuleSource;
+  /**
+   * Requests the source `loadModuleSync(url, …)` would, without waiting, and
+   * answers the id of a `bobcat:future` that settles when it has arrived:
+   * fulfilled with `undefined`, rejected with the text `loadModuleSync` throws
+   * for the same failure. The request goes out in this call.
+   *
+   * The source itself is never a value here. While the future's settle is
+   * delivered — `__BobcatSettleFuture` and the promise jobs that follow it —
+   * the first `loadModuleSync` of the same URL takes the source. After that,
+   * taken or not, it is gone, and a later load requests the URL again. A
+   * `waitFuture` delivers nothing: `takeFuture` then answers `undefined` and
+   * drops the source.
+   *
+   * What an ES module imports is not requested ahead. Linking it loads each
+   * import this realm does not have as `loadModuleSync` does, parking the job.
+   *
+   * A URL that does not resolve, an engine name, and a native module's
+   * `lynx:` name throw: none is the host's to answer.
+   */
+  export function requestModule(url: string): number;
   /**
    * Waits for the future `id` names, for at most `timeoutMs` milliseconds.
    *

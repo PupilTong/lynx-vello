@@ -38,6 +38,19 @@
 //! A timed-out wait cancels nothing. The future goes back into the table and
 //! the operation behind it keeps running, so a later `wait` or a `.then` on
 //! the same `Future` still answers.
+//!
+//! # A future that settles to a module's source
+//!
+//! What a future settles to is a [`Settled`]: a value the realm is handed, or
+//! a [`ModuleSource`], which it never is. `requestModule` ([`crate::require`])
+//! registers the second kind. Its delivery fulfils with `undefined`, and
+//! [`deliver`] keeps the source in the table's one slot until that call and
+//! the checkpoint behind it have returned, whether or not they failed. The
+//! synchronous loader takes it there ([`FutureTable::take_delivered`]) when
+//! it is asked for the URL the source was requested by. So a source lasts for
+//! one delivery at most, one nothing takes is dropped, and none can answer a
+//! later load. A `waitFuture` that settles to a source has no delivery:
+//! `takeFuture` drops the source and answers `undefined`.
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;
@@ -45,7 +58,7 @@ use std::pin::Pin;
 use std::rc::Rc;
 use std::time::Duration;
 
-use quickjs_rust_bridge::{HostArgument, HostValue};
+use quickjs_rust_bridge::{HostArgument, HostValue, RequiredSource};
 use rustc_hash::FxHashMap;
 use tokio_util::sync::CancellationToken;
 
@@ -57,7 +70,17 @@ use crate::script::ScriptError;
 
 const MAX_TIMEOUT_MILLISECONDS: f64 = 2_147_483_647.0;
 
-pub(crate) type Outcome = Result<HostValue, String>;
+pub(crate) struct ModuleSource {
+    pub(crate) requested: String,
+    pub(crate) source: RequiredSource,
+}
+
+pub(crate) enum Settled {
+    Value(HostValue),
+    Source(ModuleSource),
+}
+
+pub(crate) type Outcome = Result<Settled, String>;
 
 pub(crate) type HostFuture = Pin<Box<dyn Future<Output = Outcome>>>;
 
@@ -66,6 +89,7 @@ pub(crate) struct FutureTable {
     pending: RefCell<FxHashMap<u32, HostFuture>>,
     settled: RefCell<FxHashMap<u32, Outcome>>,
     settle_requests: RefCell<Vec<(u32, HostFuture)>>,
+    delivered: RefCell<Option<ModuleSource>>,
 }
 
 impl FutureTable {
@@ -75,6 +99,7 @@ impl FutureTable {
             pending: RefCell::new(FxHashMap::default()),
             settled: RefCell::new(FxHashMap::default()),
             settle_requests: RefCell::new(Vec::new()),
+            delivered: RefCell::new(None),
         }
     }
 
@@ -88,13 +113,22 @@ impl FutureTable {
         std::mem::take(&mut *self.settle_requests.borrow_mut())
     }
 
+    pub(crate) fn take_delivered(&self, requested: &str) -> Option<RequiredSource> {
+        self.delivered
+            .borrow_mut()
+            .take_if(|delivered| delivered.requested == requested)
+            .map(|delivered| delivered.source)
+    }
+
     fn park(&self, id: u32, outcome: Outcome) {
         self.settled.borrow_mut().insert(id, outcome);
     }
 
     fn take(&self, id: u32) -> Result<HostValue, String> {
         match self.settled.borrow_mut().remove(&id) {
-            Some(outcome) => outcome,
+            Some(Ok(Settled::Value(value))) => Ok(value),
+            Some(Ok(Settled::Source(_))) => Ok(HostValue::Undefined),
+            Some(Err(reason)) => Err(reason),
             None => Err(format!("future {id} has not settled")),
         }
     }
@@ -191,7 +225,7 @@ pub(crate) fn install(
                 if rejects {
                     Err(value)
                 } else {
-                    Ok(HostValue::String(value))
+                    Ok(Settled::Value(HostValue::String(value)))
                 }
             });
             Ok(HostValue::Number(f64::from(id)))
@@ -202,25 +236,30 @@ pub(crate) fn install(
 
 pub(crate) fn deliver(
     engine: &ScriptEngine,
+    table: &FutureTable,
     js_runtime: &mut ScriptRuntime,
     id: u32,
     outcome: Outcome,
 ) -> Result<(), ScriptError> {
     let (rejected, value) = match outcome {
-        Ok(value) => (false, value),
+        Ok(Settled::Value(value)) => (false, value),
+        Ok(Settled::Source(source)) => {
+            table.delivered.replace(Some(source));
+            (false, HostValue::Undefined)
+        }
         Err(reason) => (true, HostValue::String(reason)),
     };
-    engine
-        .call_module_export(
-            js_runtime,
-            Export::SettleFuture,
-            &[
-                HostArgument::Number(f64::from(id)),
-                HostArgument::Boolean(rejected),
-                value.as_argument(),
-            ],
-        )
-        .map(|_| ())
+    let called = engine.call_module_export(
+        js_runtime,
+        Export::SettleFuture,
+        &[
+            HostArgument::Number(f64::from(id)),
+            HostArgument::Boolean(rejected),
+            value.as_argument(),
+        ],
+    );
+    table.delivered.take();
+    called.map(|_| ())
 }
 
 fn deadline_from(milliseconds: f64) -> Option<ClockInstant> {
@@ -296,11 +335,24 @@ fn future_id_argument(
 
 #[cfg(test)]
 mod tests {
+    use quickjs_rust_bridge::RequiredKind;
+
     use super::*;
 
     fn settles_to(value: &str) -> impl Future<Output = Outcome> + use<> {
         let value = value.to_owned();
-        async move { Ok(HostValue::String(value)) }
+        async move { Ok(Settled::Value(HostValue::String(value))) }
+    }
+
+    fn source_of(requested: &str) -> ModuleSource {
+        ModuleSource {
+            requested: requested.to_owned(),
+            source: RequiredSource {
+                url: "https://cdn.test/chunk.js".to_owned(),
+                text: "module.exports = 42;".to_owned(),
+                kind: RequiredKind::Detect,
+            },
+        }
     }
 
     #[test]
@@ -325,7 +377,7 @@ mod tests {
     #[test]
     fn a_value_is_taken_once_and_a_rejection_is_taken_verbatim() {
         let table = FutureTable::new();
-        table.park(1, Ok(HostValue::Number(42.0)));
+        table.park(1, Ok(Settled::Value(HostValue::Number(42.0))));
         table.park(2, Err("the fetcher returned a stylesheet".to_owned()));
 
         assert_eq!(table.take(1), Ok(HostValue::Number(42.0)));
@@ -334,6 +386,29 @@ mod tests {
             table.take(2),
             Err("the fetcher returned a stylesheet".to_owned())
         );
+    }
+
+    #[test]
+    fn a_source_taken_by_its_id_is_dropped_and_answers_undefined() {
+        let table = FutureTable::new();
+        table.park(1, Ok(Settled::Source(source_of("app:///chunk.js"))));
+
+        assert_eq!(table.take(1), Ok(HostValue::Undefined));
+        assert_eq!(table.take_delivered("app:///chunk.js"), None);
+        assert_eq!(table.take(1), Err("future 1 has not settled".to_owned()));
+    }
+
+    #[test]
+    fn a_delivered_source_answers_its_requested_url_alone_and_once() {
+        let table = FutureTable::new();
+        let delivered = source_of("app:///chunk.js");
+        let source = delivered.source.clone();
+        table.delivered.replace(Some(delivered));
+
+        assert_eq!(table.take_delivered("app:///other.js"), None);
+        assert_eq!(table.take_delivered("https://cdn.test/chunk.js"), None);
+        assert_eq!(table.take_delivered("app:///chunk.js"), Some(source));
+        assert_eq!(table.take_delivered("app:///chunk.js"), None);
     }
 
     #[test]

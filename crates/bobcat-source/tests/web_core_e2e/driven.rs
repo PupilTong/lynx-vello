@@ -612,4 +612,8 @@ driven! {
     "config-css-inheritance-true" => [
         "updated": [Tap(20.0, 185.0)],
     ],
+    "config-mode-dev-with-all-in-one" => [
+        "tapped": [Tap(50.0, 50.0)],
+        "tapped-again": [Tap(50.0, 50.0)],
+    ],
 }

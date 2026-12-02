@@ -56,10 +56,11 @@ rstest.mockRequire("bobcat-internal:host", () => ({
   initialProcessor: () => "",
   initData: () => undefined,
   globalProps: () => undefined,
-  // The modules table imports both; every suite below serves registered
+  // The modules table imports all three; every suite below serves registered
   // sources, so nothing here reaches an external load.
   resolveModuleUrl: () => { throw new Error("no module resolution in this suite"); },
   loadModuleSync: () => { throw new Error("no module load in this suite"); },
+  requestModule: () => { throw new Error("no module load in this suite"); },
   // No suite here fetches anything, and so registers no future; the runtime
   // only needs these to exist, because `lynx.fetchBundle` and the `Future`
   // class close over them as it evaluates.
