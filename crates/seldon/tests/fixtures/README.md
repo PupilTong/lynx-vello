@@ -24,3 +24,17 @@ font, so it is also representative of what Lynx apps actually render with.
 
 Google distributes Roboto under the Apache License 2.0, reproduced verbatim
 in `Roboto.LICENSE.txt`. Copyright 2015 Google Inc.
+
+`NotoColorEmoji-CBTF-Subset.ttf` is a four-glyph subset of Noto Color Emoji
+(U+2705, U+1F440, U+1F389, U+1F920) whose glyphs are PNG bitmaps in `CBDT`
+and `CBLC` tables, vendored from <https://github.com/linebender/vello> at
+commit `a9636048f7e1b9ffcde21de86afc01846e306b88`, path
+`examples/assets/noto_color_emoji/NotoColorEmoji-CBTF-Subset.ttf` (SHA-256
+`b505bbd72ed997810e346931fa31f3bc59d1e131080182de959c4978ea20eb45`). It is
+what `terminus`'s rasterizer tests draw a PNG bitmap glyph with: the color
+emoji fonts installed on a host differ between machines, and a CI host may
+have none.
+
+Google distributes Noto Color Emoji under the SIL Open Font License 1.1,
+reproduced verbatim in `NotoColorEmoji.LICENSE.txt`. Copyright 2021 Google
+Inc.

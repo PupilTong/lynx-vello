@@ -24,7 +24,11 @@
 //! drawing it and no painter leases it ([`Bitmaps`], [`BitmapLeases`]). A
 //! platform frame — a frame of the embedder's own type — is uploaded the
 //! same way by its own writer ([`FrameWriter`]), in the painter's adoption
-//! rather than in a render ([`BitmapLeases::upload_frame`]).
+//! rather than in a render ([`BitmapLeases::upload_frame`]). A PNG bitmap
+//! glyph glifo decodes (an `sbix` or `CBDT` color glyph) is drawn as such a
+//! bitmap, because `vello_gpu` draws no pixmap image ([`GlyphScene`]); its
+//! pixels are kept across renders under a hash of them ([`GlyphBitmaps`]),
+//! so a glyph drawn again is found in the bitmap table and not uploaded again.
 //!
 //! Every target on a device renders through the one `vello_gpu` renderer
 //! of its [`SharedGpu`] ([`SharedRaster`]); each target's
@@ -46,14 +50,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use glifo::{AtlasCacher, GlyphPrepCache, GlyphRenderError, GlyphRunBackend};
+use glifo::{
+    AtlasCacher, AtlasPaint, AtlasSlot, GlyphPrepCache, GlyphRenderError, GlyphRunBackend,
+};
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use vello_gpu::filter_effects::{EdgeMode, Filter, FilterPrimitive};
 use vello_gpu::{
-    ClearSettings, Image, ImageSource, LayersConfig, MemorySettings, PaintType, RectU16,
+    ClearSettings, Image, ImageSource, LayersConfig, MemorySettings, PaintType, Pixmap, RectU16,
     RenderOptions, RenderSettings, RenderTarget, RenderTargetConfig, Renderer, Resources, Scene,
-    SizeU16, TargetInit, TextureBindings, TextureId, TextureRegion,
+    SizeU16, TargetInit, TextureBindings, TextureId, TextureRegion, Tint,
 };
 
 use super::gpu::SharedGpu;
@@ -63,7 +69,9 @@ use crate::paint::display_list::{
     BlurredRoundedRect, DisplayList, DropShadow, FILL_TOLERANCE, GlyphRun, GlyphStyle, ImagePaint,
     ImageRef, Item, Paint, STROKE_TOLERANCE, Shape, Texture, next_texture_id,
 };
-use crate::peniko::{Color, Extend, Fill, ImageAlphaType, ImageData, ImageFormat, ImageSampler};
+use crate::peniko::{
+    BlendMode, Blob, Color, Extend, Fill, ImageAlphaType, ImageData, ImageFormat, ImageSampler,
+};
 use crate::render::image::ImageDescriptor;
 use crate::render::picture::{FrameTarget, FrameWriter, PictureFrame, PictureId};
 
@@ -103,6 +111,7 @@ impl std::fmt::Debug for SparseBackend {
 #[derive(Default)]
 pub(crate) struct Replay {
     glyphs: GlyphPrepCache,
+    bitmaps: GlyphBitmaps,
     path: BezPath,
     open: Vec<bool>,
 }
@@ -110,6 +119,46 @@ pub(crate) struct Replay {
 impl Replay {
     pub(crate) fn maintain(&mut self) {
         self.glyphs.maintain();
+        self.bitmaps.maintain();
+    }
+}
+
+const GLYPH_BITMAP_MAX_AGE: u64 = 64;
+
+#[derive(Default)]
+struct GlyphBitmaps {
+    entries: FxHashMap<(u128, u16, u16), (ImageRef, u64)>,
+    serial: u64,
+}
+
+impl GlyphBitmaps {
+    fn image(&mut self, pixmap: &Pixmap) -> ImageRef {
+        let texels = pixmap.data_as_u8_slice();
+        let (width, height) = (pixmap.width(), pixmap.height());
+        let hash = siphasher::sip128::SipHasher13::new().hash(texels).as_u128();
+        let serial = self.serial;
+        let (image, used) = self
+            .entries
+            .entry((hash, width, height))
+            .or_insert_with(|| {
+                let data = ImageData {
+                    data: Blob::from(texels.to_vec()),
+                    format: ImageFormat::Rgba8,
+                    alpha_type: ImageAlphaType::AlphaPremultiplied,
+                    width: u32::from(width),
+                    height: u32::from(height),
+                };
+                (ImageRef::held(&data), serial)
+            });
+        *used = serial;
+        image.clone()
+    }
+
+    fn maintain(&mut self) {
+        let serial = self.serial;
+        self.serial += 1;
+        self.entries
+            .retain(|_, (_, used)| serial - *used <= GLYPH_BITMAP_MAX_AGE);
     }
 }
 
@@ -208,6 +257,7 @@ fn texture_image(texture: Texture, sampler: ImageSampler) -> Image {
     }
 }
 
+#[expect(clippy::too_many_lines, reason = "one arm per display-list item")]
 pub(crate) fn replay(
     scene: &mut Scene,
     list: &DisplayList,
@@ -215,7 +265,12 @@ pub(crate) fn replay(
     pictures: &mut Pictures<'_>,
 ) -> Stats {
     let mut stats = Stats::default();
-    let Replay { glyphs, path, open } = kept;
+    let Replay {
+        glyphs,
+        bitmaps,
+        path,
+        open,
+    } = kept;
     open.clear();
     for item in list.items() {
         match item {
@@ -300,7 +355,13 @@ pub(crate) fn replay(
                 let run = &list.runs()[*index as usize];
                 if set_paint(scene, &run.paint, run.paint_transform, pictures, &mut stats) {
                     stats.glyph_runs += 1;
-                    replay_glyphs(scene, list, run, glyphs);
+                    let target = GlyphScene {
+                        scene,
+                        pictures,
+                        bitmaps,
+                        stats: &mut stats,
+                    };
+                    replay_glyphs(target, list, run, glyphs);
                 }
             }
             Item::BlurredRoundedRect(blur) => {
@@ -338,22 +399,25 @@ fn push_shadow(scene: &mut Scene, shadow: &DropShadow) {
 }
 
 fn replay_glyphs(
-    scene: &mut Scene,
+    target: GlyphScene<'_, '_>,
     list: &DisplayList,
     run: &GlyphRun,
     cache: &mut GlyphPrepCache,
 ) {
-    scene.set_transform(run.transform);
-    scene.set_fill_rule(Fill::NonZero);
+    target.scene.set_transform(run.transform);
+    target.scene.set_fill_rule(Fill::NonZero);
     if let GlyphStyle::Stroke(stroke) = &run.style {
-        scene.set_stroke((**stroke).clone());
+        target.scene.set_stroke((**stroke).clone());
     }
     let embolden = run.embolden;
     let mut builder = glifo::GlyphRunBuilder::new(
         run.font.clone(),
         run.transform,
         run.paint_transform.unwrap_or(Affine::IDENTITY),
-        Glyphs { scene, cache },
+        Glyphs {
+            scene: target,
+            cache,
+        },
     )
     .font_size(run.font_size)
     .hint(run.hint)
@@ -423,18 +487,18 @@ impl StripScene {
     }
 }
 
-struct Glyphs<'a> {
-    scene: &'a mut Scene,
+struct Glyphs<'a, 'p> {
+    scene: GlyphScene<'a, 'p>,
     cache: &'a mut GlyphPrepCache,
 }
 
-impl<'a> GlyphRunBackend<'a> for Glyphs<'a> {
+impl<'a> GlyphRunBackend<'a> for Glyphs<'a, '_> {
     fn atlas_cache(self, _enabled: bool) -> Self {
         self
     }
 
     fn fill_glyphs<Iter>(
-        self,
+        mut self,
         run: glifo::GlyphRun<'a>,
         glyphs: Iter,
     ) -> Result<(), GlyphRenderError>
@@ -442,11 +506,11 @@ impl<'a> GlyphRunBackend<'a> for Glyphs<'a> {
         Iter: Iterator<Item = glifo::Glyph> + Clone,
     {
         run.build(glyphs, self.cache.as_mut(), AtlasCacher::Disabled)
-            .fill_glyphs(self.scene)
+            .fill_glyphs(&mut self.scene)
     }
 
     fn stroke_glyphs<Iter>(
-        self,
+        mut self,
         run: glifo::GlyphRun<'a>,
         glyphs: Iter,
     ) -> Result<(), GlyphRenderError>
@@ -454,17 +518,17 @@ impl<'a> GlyphRunBackend<'a> for Glyphs<'a> {
         Iter: Iterator<Item = glifo::Glyph> + Clone,
     {
         let mut glyph_run = run.build(glyphs, self.cache.as_mut(), AtlasCacher::Disabled);
-        let stroke = self.scene.stroke().clone();
+        let stroke = self.scene.scene.stroke().clone();
         let mut adjusted = stroke.clone();
         adjusted.width *= glyph_run.stroke_adjustment();
-        self.scene.set_stroke(adjusted);
-        let result = glyph_run.stroke_glyphs(self.scene);
-        self.scene.set_stroke(stroke);
+        self.scene.scene.set_stroke(adjusted);
+        let result = glyph_run.stroke_glyphs(&mut self.scene);
+        self.scene.scene.set_stroke(stroke);
         result
     }
 
     fn render_decoration<Iter>(
-        self,
+        mut self,
         run: glifo::GlyphRun<'a>,
         glyphs: Iter,
         x_range: RangeInclusive<f32>,
@@ -476,7 +540,126 @@ impl<'a> GlyphRunBackend<'a> for Glyphs<'a> {
         Iter: Iterator<Item = glifo::Glyph> + Clone,
     {
         run.build(glyphs, self.cache.as_mut(), AtlasCacher::Disabled)
-            .render_decoration(x_range, baseline_y, offset, size, buffer, self.scene);
+            .render_decoration(x_range, baseline_y, offset, size, buffer, &mut self.scene);
+    }
+}
+
+struct GlyphScene<'a, 'p> {
+    scene: &'a mut Scene,
+    pictures: &'a mut Pictures<'p>,
+    bitmaps: &'a mut GlyphBitmaps,
+    stats: &'a mut Stats,
+}
+
+impl glifo::DrawSink for GlyphScene<'_, '_> {
+    fn set_transform(&mut self, t: Affine) {
+        glifo::DrawSink::set_transform(self.scene, t);
+    }
+
+    fn set_paint(&mut self, paint: AtlasPaint) {
+        glifo::DrawSink::set_paint(self.scene, paint);
+    }
+
+    fn set_paint_transform(&mut self, t: Affine) {
+        glifo::DrawSink::set_paint_transform(self.scene, t);
+    }
+
+    fn fill_path(&mut self, path: &BezPath) {
+        glifo::DrawSink::fill_path(self.scene, path);
+    }
+
+    fn fill_rect(&mut self, rect: &Rect) {
+        glifo::DrawSink::fill_rect(self.scene, rect);
+    }
+
+    fn push_clip_layer(&mut self, clip: &BezPath) {
+        glifo::DrawSink::push_clip_layer(self.scene, clip);
+    }
+
+    fn push_clip_path(&mut self, clip: &BezPath) {
+        glifo::DrawSink::push_clip_path(self.scene, clip);
+    }
+
+    fn push_clip_rect(&mut self, clip: &Rect) {
+        glifo::DrawSink::push_clip_rect(self.scene, clip);
+    }
+
+    fn push_blend_layer(&mut self, blend_mode: BlendMode) {
+        glifo::DrawSink::push_blend_layer(self.scene, blend_mode);
+    }
+
+    fn pop_layer(&mut self) {
+        glifo::DrawSink::pop_layer(self.scene);
+    }
+
+    fn pop_clip_path(&mut self) {
+        glifo::DrawSink::pop_clip_path(self.scene);
+    }
+
+    fn width(&self) -> u16 {
+        glifo::DrawSink::width(&*self.scene)
+    }
+
+    fn height(&self) -> u16 {
+        glifo::DrawSink::height(&*self.scene)
+    }
+}
+
+impl glifo::GlyphRenderer for GlyphScene<'_, '_> {
+    type SavedState = <Scene as glifo::GlyphRenderer>::SavedState;
+
+    fn save_state(&mut self) -> Self::SavedState {
+        glifo::GlyphRenderer::save_state(self.scene)
+    }
+
+    fn restore_state(&mut self, state: Self::SavedState) {
+        glifo::GlyphRenderer::restore_state(self.scene, state);
+    }
+
+    fn stroke_path(&mut self, path: &BezPath) {
+        glifo::GlyphRenderer::stroke_path(self.scene, path);
+    }
+
+    fn set_paint_image(&mut self, image: Image) {
+        let ImageSource::Pixmap(pixmap) = &image.image else {
+            glifo::GlyphRenderer::set_paint_image(self.scene, image);
+            return;
+        };
+        let paint = ImagePaint {
+            image: self.bitmaps.image(pixmap),
+            sampler: image.sampler,
+        };
+        match (self.pictures.bitmap)(&paint) {
+            Ok(image) => self.scene.set_paint(image),
+            Err(missing) => {
+                match missing {
+                    Missing::Unreadable => self.stats.images_skipped += 1,
+                    Missing::Lost => self.stats.images_lost += 1,
+                }
+                self.scene.set_paint(Color::TRANSPARENT);
+            }
+        }
+        self.scene.reset_paint_transform();
+    }
+
+    fn set_tint(&mut self, tint: Option<Tint>) {
+        glifo::GlyphRenderer::set_tint(self.scene, tint);
+    }
+
+    fn get_context_color(&self) -> Color {
+        glifo::GlyphRenderer::get_context_color(&*self.scene)
+    }
+
+    fn current_paint(&self) -> &PaintType {
+        glifo::GlyphRenderer::current_paint(&*self.scene)
+    }
+
+    fn atlas_image_source(&self, atlas_slot: &AtlasSlot) -> ImageSource {
+        glifo::GlyphRenderer::atlas_image_source(&*self.scene, atlas_slot)
+    }
+
+    fn atlas_paint_transform(&self, atlas_slot: &AtlasSlot) -> Affine {
+        glifo::GlyphRenderer::atlas_paint_transform(&*self.scene, atlas_slot)
     }
 }
 
@@ -1434,13 +1617,16 @@ impl Drop for SparseBackend {
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+
+    use skrifa::{FontRef, MetadataProvider};
 
     use super::{BitmapLeases, Bitmaps, PINNED_RENDERS, SharedRaster, SparseBackend};
     use crate::kurbo::{Affine, Rect};
-    use crate::paint::display_list::DisplayList;
+    use crate::paint::display_list::{DisplayList, Glyph};
     use crate::peniko::{
-        BlendMode, Blob, Color, Extend, Fill, ImageAlphaType, ImageBrush, ImageData, ImageFormat,
-        ImageQuality, ImageSampler,
+        BlendMode, Blob, Color, Extend, Fill, FontData, ImageAlphaType, ImageBrush, ImageData,
+        ImageFormat, ImageQuality, ImageSampler,
     };
     use crate::render::gpu::SharedGpu;
     use crate::render::image::ImageDescriptor;
@@ -2086,6 +2272,53 @@ mod tests {
         leases.replace([], []);
         let _ = rig.render(&filling(&blue));
         assert!(!uploaded(&rig, &green));
+    }
+
+    #[test]
+    fn a_png_bitmap_glyph_draws_from_one_upload() {
+        const EMOJI: &[u8] =
+            include_bytes!("../../../seldon/tests/fixtures/NotoColorEmoji-CBTF-Subset.ttf");
+        let check = FontRef::new(EMOJI)
+            .expect("the fixture is a font")
+            .charmap()
+            .map('\u{2705}')
+            .expect("the fixture maps U+2705");
+        let font = FontData::new(Blob::from(EMOJI.to_vec()), 0);
+        let mut scene = DisplayList::new();
+        scene
+            .draw_glyphs(&font)
+            .font_size(48.0)
+            .transform(Affine::translate((16.0, 64.0)))
+            .draw(
+                Fill::NonZero,
+                std::iter::once(Glyph {
+                    id: check.to_u32(),
+                    x: 0.0,
+                    y: 0.0,
+                }),
+            );
+        let mut rig = Rig::new(96, 96);
+        let uploads = rig.gpu.raster.uploads.load(Ordering::Acquire);
+        for _ in 0..2 {
+            let pixels = rig.render(&scene);
+            let green = (16..72)
+                .flat_map(|y| (16..72).map(move |x| (x, y)))
+                .filter(|&(x, y)| {
+                    let [r, g, b, _] = pixels.at(x, y);
+                    g > 150 && g >= r.saturating_add(40) && g >= b.saturating_add(80)
+                })
+                .count();
+            assert!(green > 400, "{green} green pixels in the glyph box");
+            assert_eq!(pixels.at(92, 92), [255; 4]);
+            assert_eq!(pixels.at(2, 2), [255; 4]);
+        }
+        assert_eq!(
+            rig.gpu.raster.uploads.load(Ordering::Acquire) - uploads,
+            1,
+            "the second render reuses the first one's texture"
+        );
+        assert_eq!(rig.backend.last.images_skipped, 0);
+        assert_eq!(rig.backend.last.images_lost, 0);
     }
 
     #[test]

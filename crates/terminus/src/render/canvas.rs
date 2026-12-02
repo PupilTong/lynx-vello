@@ -18,12 +18,13 @@
 //! channel, and the surface's next draw reuses its buffers; a draw issued
 //! while it is away makes another.
 //!
-//! The replay's state — glifo's glyph outline cache and the replay's
-//! scratch buffers — is the encoding thread's, not a surface's: every
-//! surface that encodes on a thread uses that thread's one [`Replay`], so
-//! two canvases drawing the same text keep its outlines once. It is
-//! maintained once per encode, so a glyph is dropped after 64 encodes on
-//! the thread that did not draw it, whichever surfaces they were for. The
+//! The replay's state — glifo's glyph outline cache, the pixels of the PNG
+//! bitmap glyphs it decoded and the replay's scratch buffers — is the
+//! encoding thread's, not a surface's: every surface that encodes on a
+//! thread uses that thread's one [`Replay`], so two canvases drawing the
+//! same text keep its outlines once. It is maintained once per encode, so a
+//! glyph is dropped after 64 encodes on the thread that did not draw it,
+//! whichever surfaces they were for. The
 //! state is kept while a [`ReplayUser`] is alive on the thread and dropped
 //! with the last one; an encode while none is alive keeps nothing. It is
 //! never the page painter's: each [`super::sparse::SparseBackend`] keeps

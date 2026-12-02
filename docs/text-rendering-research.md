@@ -36,7 +36,10 @@ published as `vello_hybrid`; sparse strips, wgpu 30) in
 `crates/terminus/src/render/sparse.rs`. Glyph runs go through `glifo` 0.5
 with an outline cache kept across renders, and glifo's glyph atlas cache is
 deliberately left off: every glyph instance is drawn as its outline, flattened
-and turned into strips on the CPU at every render. So §5.2 has happened
+and turned into strips on the CPU at every render. PNG bitmap glyphs
+(`sbix`/`CBDT` emoji) are the exception: glifo decodes the PNG at every draw
+and terminus draws the pixels as an uploaded bitmap, found again across renders
+by a hash of the pixels. So §5.2 has happened
 without its atlas, and the per-frame cost this note describes (each glyph
 re-rasterized as a filled path every frame) still holds for the new
 rasterizer, now as CPU strip generation rather than GPU binning and tiling.

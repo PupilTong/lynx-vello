@@ -1157,7 +1157,11 @@ so a nearest-neighbour draw (`image-rendering: pixelated`) samples at the
 position computed. `vello_gpu` 0.4 has no image atlas any more (its atlas holds
 glyphs only), and samples at most one external texture per strip draw
 (`EXTERNAL_TEXTURE_SLOT_COUNT`): strips that alternate between two textures
-are split into runs, one draw call each. The render target, readback
+are split into runs, one draw call each. A PNG bitmap glyph glifo decodes
+(`sbix`/`CBDT` emoji) is drawn as such a bitmap, since `vello_gpu` draws no
+pixmap image: the target's replay caches keep its pixels in one blob per
+distinct content (`render::sparse::GlyphBitmaps`, dropped 64 renders after
+its last draw), so the glyph keeps one upload across renders. The render target, readback
 buffer, filter bakes and vector raster cache stay per target. `render::blur` is the third seam, and the
 one narrow exception to the floor's DOM-freedom: `FilterTextures::prepare`
 reads a `CommittedFrame`'s filter side table and calls the frame's own
@@ -1456,7 +1460,11 @@ Decisions the standard leaves open, or where this differs from it:
   other.
 - A shadow under a composite operation other than `source-over` and two or more clip paths is
   cast by the shape cut to every clip path but the innermost.
-- Glyphs draw as outlines: bitmap color glyphs (`sbix`/`CBDT` emoji) draw nothing.
+- A PNG bitmap glyph (`sbix`/`CBDT` emoji) draws as its bitmap, with the bitmap's own colors
+  at full opacity: glifo replaces the run's paint with the bitmap, so `globalAlpha` and the fill
+  style do not apply to it, as they do not to a COLR glyph's palette colors, and `strokeText`
+  fills it as `fillText` does. It adds nothing to `measureText`'s ink bounds, which come from
+  outlines.
 
 The tests are `tests/canvas_draw.rs` and `tests/canvas_text.rs`, against the
 link. The text tests use the Ahem font from `crates/seldon/tests/fixtures`;
@@ -1485,7 +1493,7 @@ Every GPU step is one `Op` applied by `apply`:
   under the surface's id, after which the two change places unless the render failed, which leaves
   the content as it was. A draw is two halves. The encode (`render::sparse::canvas::encode`) runs on the
   thread that calls `draw`, with no device: the list is replayed into the surface's
-  `vello_gpu::Scene` with that thread's glyph outline cache (below), a `Paint::Texture` drawn
+  `vello_gpu::Scene` with that thread's glyph caches (below), a `Paint::Texture` drawn
   under its own id (the surface's own id only under `Init::Backdrop`; otherwise that draw is left
   out), and each pixel image under a texture id reserved for that scene, one per upload the
   bitmap table would key. A
@@ -1531,13 +1539,20 @@ only the GPU half of a canvas draw. The scene goes back to its surface on a
 channel the op carries, and the surface's next draw reuses its buffers; a
 draw issued while its scene is still queued makes a new one, and a second
 scene back is dropped. A surface therefore holds a scene on every target.
-The replay's state, glifo's glyph outline cache with the replay's scratch
-buffers, is the encoding thread's (`render::canvas`'s thread-local `Replay`,
-the same code natively and on wasm32), so two canvases on one thread that
-draw the same text keep its outlines once; it is not the page painter's,
-whose `SparseBackend` keeps its own, so no lock is shared with it. The cache
-is maintained at every encode, so a glyph is dropped after 64 canvas encodes
-on that thread that did not draw it, whichever canvas they belong to. The
+The replay's state, glifo's glyph outline cache with the replay's glyph
+bitmap cache and scratch buffers, is the encoding thread's
+(`render::canvas`'s thread-local `Replay`, the same code natively and on
+wasm32), so two canvases on one thread that draw the same text keep its
+outlines once; it is not the page painter's, whose `SparseBackend` keeps its
+own, so no lock is shared with it. The glyph bitmap cache
+(`render::sparse::GlyphBitmaps`) holds the pixels of each PNG bitmap glyph
+glifo decoded, in one `Blob` per distinct pixel content, keyed by a SipHash
+of the pixels with the width and height: glifo decodes the PNG again at every
+draw, and the bitmap table keys an upload on the blob's id, so reusing the
+blob is what lets a later render find the earlier upload. Both caches are
+maintained at every encode, so a glyph outline or glyph bitmap is dropped
+after 64 canvas encodes on that thread that did not draw it, whichever canvas
+they belong to. The
 state is kept while a `ReplayUser` (`link::html::canvas`) is alive on the
 thread and dropped with the last one; an encode while none is alive keeps
 nothing. An owner of canvases holds one while it holds a canvas. A read is answered from the map's completion on the
