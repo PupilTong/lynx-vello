@@ -151,11 +151,23 @@ would host it:
     wait (`crates/bobcat-core/src/canvas/mod.rs`, `ReadWait`) are compiled
     and run by no test.
 - **Import maps, import attributes, JSON *ESM* modules and Lynx component-bundle
-  imports**, and the asynchronous half of the compiled-bundle loader:
-  `requireModuleAsync` and `loadScriptAsync`. Lazy containers themselves are
-  implemented — `lynx.fetchBundle` plus `lynx.loadScript` on both threads,
-  registered by the same `ContainerSources` a page is — and so is
-  `require`'s own `.json` parse.
+  imports.** Lazy containers themselves are implemented — `lynx.fetchBundle`
+  plus `lynx.loadScript` on both threads, registered by the same
+  `ContainerSources` a page is — and so is `require`'s own `.json` parse.
+- **`nativeApp.loadScriptAsync`.** Its one caller is lynx-core's own
+  `requireModuleAsync`, and this engine does not run lynx-core: the BTS's
+  `lynx.requireModuleAsync` is implemented without it
+  (`packages/bobcat-element/src/lynx-modules.ts`). `nativeApp.readScript`
+  stays absent by design, because source text never becomes a JavaScript
+  value here.
+- **`WebSocket` on the background thread.** The worker global scope
+  (`packages/bobcat-element/src/worker-runtime.ts`) has no such constructor.
+  A build for native uses `@lynx-js/websocket`, over the native module
+  `LynxWebSocketModule`; web-core adds none and relies on the browser
+  Worker's. Which of the two to follow is not decided. A web development
+  build's hot-update client needs the constructor before the card's own
+  module runs, which blocks `config-mode-dev-with-all-in-one`
+  (`crates/bobcat-source/tests/web_core_e2e/pending.rs`).
 - **Devtools.** A first Chrome DevTools Protocol backend exists behind the
   `devtools` features of `crates/bobcat-core`, `crates/terminus` and
   `crates/quickjs-rust-bridge` (`docs/devtools-design.md`; the code is

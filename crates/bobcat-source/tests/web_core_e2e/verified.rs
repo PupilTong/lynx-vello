@@ -312,4 +312,6 @@ verified! {
     basic_element_x_swiper_bindscrollstart => "basic-element-x-swiper-bindscrollstart",
     basic_element_scroll_view_scroll_to_index => "basic-element-scroll-view-scroll-to-index",
     api_frame_bindload => "api-frame-bindload",
+    config_splitchunk_split_by_experience => "config-splitchunk-split-by-experience",
+    config_splitchunk_split_by_module => "config-splitchunk-split-by-module",
 }

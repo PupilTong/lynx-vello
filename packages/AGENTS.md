@@ -36,10 +36,11 @@ toolchain and testing. Read this file before reading or changing code under
   version is the reason to vendor them at all: ReactLynx picks its lazy-bundle
   implementation at compile time, and upstream's own `dist/` is built without
   one, so its whole `basic-lazy-component-*` family calls `__QueryComponent`
-  rather than `lynx.fetchBundle`. `groups.js` restates the 21 upstream rspeedy
-  config files as one entry per distinct compiler configuration — re-read them
-  when re-syncing `src/`, or a case compiles with the wrong switches and the
-  suite blames the engine. Its one consumer is
+  rather than `lynx.fetchBundle`. `groups.js` restates the upstream rspeedy
+  config files as one entry per distinct compiler configuration, and names
+  those it leaves out — re-read them when re-syncing `src/`, or a case
+  compiles with the wrong switches and the suite blames the engine. Its one
+  consumer is
   `crates/bobcat-source/tests/web_core_e2e.rs`, which reads `dist/` and
   `resources/` at run time; its build (`pnpm --filter web-core-e2e-fixtures
   build`) is separate from the fixtures build every other Rust test depends

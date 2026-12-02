@@ -425,7 +425,8 @@ async fn settle_future<O: RealmOwner>(owner: Rc<O>, id: u32, future: HostFuture)
     let outcome = future.await;
     let settling = Rc::clone(&owner);
     enter(&owner, JobKind::Future, move |realm, js| {
-        let delivered = crate::future::deliver(&O::core(realm).engine, js, id, outcome);
+        let core = O::core(realm);
+        let delivered = crate::future::deliver(&core.engine, &core.futures, js, id, outcome);
         if let Err(error) = delivered {
             policy::report(&settling, Scene::Future, error);
         }

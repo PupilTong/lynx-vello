@@ -39,7 +39,8 @@ realm, enables module loading and installs the core every realm has under
 `bobcat-internal:host`: `requestScriptFrame`, `setTimer`/`clearTimer`,
 `waitFuture`/`takeFuture`/`settleFuture`, `fetchResource`, `resolveUrl` (a URL
 resolved against the view's base, as the fetcher resolves what it is handed),
-`resolveModuleUrl`/`loadModuleSync`, and the diagnostics pair
+`resolveModuleUrl`/`loadModuleSync`, `requestModule`
+(`docs/resource-protocol.md`), and the diagnostics pair
 `reportScriptError`/`logScriptMessage`, which send `ScriptReported` and
 `ConsoleMessage` through the realm's own `HostOutbox`, the canvas members
 over a `CanvasTable` of the realm's own (`docs/canvas.md`), and then the

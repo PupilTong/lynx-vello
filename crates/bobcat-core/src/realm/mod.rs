@@ -4,7 +4,7 @@
 //! `bobcat-main`, and the BTS and every plain `Worker` on `bobcat-workers`.
 //! Each gets the same core under `bobcat-internal:host` — `requestScriptFrame`,
 //! the timer pair, the `Future` members, `fetchResource` and `resolveUrl`, the
-//! two members `bobcat:module` is written over, and the two
+//! two members `bobcat:module` is written over and `requestModule`, and the two
 //! `bobcat:diagnostics` is written over — installed here and nowhere else, and
 //! the TC39 `ShadowRealm` global,
 //! every `new ShadowRealm()` of which is a child realm furnished with that
@@ -249,7 +249,7 @@ fn install_realm_core(
         .map_err(|error| context_of("installing Future", error))?;
     crate::fetch::install(engine, host, &futures, names.opener)
         .map_err(|error| context_of("installing fetchResource", error))?;
-    crate::require::install(engine, host.clone(), thread.clone())
+    crate::require::install(engine, host.clone(), &futures, thread.clone())
         .map_err(|error| context_of("installing require", error))?;
     install_diagnostics(engine, host, &names)
         .map_err(|error| context_of("installing the diagnostics members", error))?;

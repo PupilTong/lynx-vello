@@ -97,15 +97,25 @@ E2E_GROUP=default npx rsbuild build                # one group, directly
 ```
 
 Output is `dist/<case>.web.bundle`, the layout upstream's goldens were taken
-against and the one `crates/bobcat-source/tests/web_core_e2e.rs` reads. Two families
-sit elsewhere:
+against. Two families sit elsewhere:
 
-- the three `config-splitchunk-*` cards and `config-mode-dev-with-all-in-one`
-  write into `dist/<case>/`, because they load further chunks by relative path;
+- the two `config-splitchunk-*` cards and `config-mode-dev-with-all-in-one`
+  write `dist/<case>/<case>.web.bundle`, each in a directory of its own, as
+  upstream builds them. A split-chunk card's chunks are separate files beside
+  its bundle, which it requests by absolute URL: the asset prefix built into
+  it, then the chunk's file name;
 - `config-lazy-component-*` writes into `dist/containers/`. Those are
   lazy-bundle containers rather than cards — they carry no `lepusCode.root`,
-  and upstream's spec never opens one — so keeping them out of `dist/`'s top
-  level is what makes "every `dist/*.web.bundle`" mean "every page".
+  and upstream's spec never opens one — so they are kept out of `dist/`'s top
+  level, where every bundle is a page.
+
+`crates/bobcat-source/tests/web_core_e2e.rs` finds a page in exactly those two
+places: `dist/<case>.web.bundle` and `dist/<case>/<case>.web.bundle`. A
+subdirectory holds a page only when a bundle in it has the directory's own
+name, which none in `containers/`, `lazy-bundle/` or `static/` has. A case
+with a page in both places fails the suite. A build removes nothing
+(`cleanDistPath` is false), so delete a case's old output along with the case,
+or `unlisted_cases_are_an_error` reports it.
 
 Cards reach their own bitmaps and fonts through `file:` URLs pointing into this
 `dist/`, which the engine's resource transport reads directly — upstream points
@@ -122,11 +132,12 @@ the job that runs tests and nowhere else.
 
 ## `groups.js`
 
-Upstream expresses per-case compiler configuration as 21 rspeedy config files:
-six that glob a family, fifteen that sit beside a single case. This repository
-builds ReactLynx with Rsbuild directly, so that information lives in
-`groups.js` as one entry per distinct configuration, matched by case name —
-`enableRemoveCSSScope: false`,
+Upstream expresses per-case compiler configuration as 22 rspeedy config files
+(counted at its `d07d40d5b`): five that glob a family, two that name one case
+each, fifteen that sit beside a single case. The head of `groups.js` names the
+six that have no entry there. This repository builds ReactLynx with Rsbuild
+directly, so that information lives in `groups.js` as one entry per distinct
+configuration, matched by case name — `enableRemoveCSSScope: false`,
 `experimental_isLazyBundle: true`, the two `enableCSSInheritance` variants, the
 split-chunk presets, and the development-mode card whose asset prefix points at
 a host that does not resolve.
@@ -153,6 +164,12 @@ Also deleted by user ruling (2026-10-23):
 - `basic-element-x-webview-bindmessage` and `basic-element-x-audio-tt-play`:
   `x-webview` and `x-audio-tt` are deferred.
 
+`config-splitchunk-single-vendor` (user, 2026-12-01: the test is deleted). It
+calls `lynx.requireModuleAsync` on MTS, which neither native Lynx nor web-core
+has there, and upstream skips it as an "incorrectly implemented test case"
+(`reactlynx.spec.ts`). Its `rspeedy.config.ts` has no entry in `groups.js`. **A
+re-sync from upstream will bring the directory back; delete it again.**
+
 Every case that involves `enableCSSSelector: false` (user, 2026-10-13: the
 flag is no longer supported, so its cases are deleted rather than kept
 pending). That is 29 directories of upstream's `tests/reactlynx`:
@@ -166,9 +183,23 @@ pending). That is 29 directories of upstream's `tests/reactlynx`:
 
 Their three rspeedy config files (`config-css-selector-false.config.ts`,
 `basic-lazy-component-css-selector-false.config.ts`,
-`config-mixed-01.config.ts`) have no entry in `groups.js`. **A re-sync from
-upstream will bring the directories back; delete them again.** With them gone
-the corpus, less those fifteen cards too, is 309 cards.
+`config-mixed-01/rspeedy.config.ts`) have no entry in `groups.js`. **A re-sync
+from upstream will bring the directories back; delete them again.**
+
+## How many cards
+
+A full build writes **312 pages**, one for each card the suite lists: 309 at
+the top level of `dist/`, and 3 in directories of their own (the two
+split-chunk cards and `config-mode-dev-with-all-in-one`). They come from the
+316 directories of `src/cases`:
+
+| | |
+| --- | --- |
+| directories of `src/cases` | 316 |
+| `config-lazy-component-*`, which are containers and not pages | −5 |
+| `external-bundle`, which is not built | −1 |
+| `config-css-inheritance-false` and `-default`, built from the directory of `config-css-inheritance-true` | +2 |
+| pages | 312 |
 
 ## What is not built
 

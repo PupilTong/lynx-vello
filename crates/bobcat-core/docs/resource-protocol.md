@@ -278,10 +278,31 @@ operation and then enters the realm to deliver it, rejecting with an `Error`
 carrying the host's reason. A `wait` after that conversion is a `TypeError`,
 because the delivery is a job and a job cannot run inside another job's wait.
 Three host members carry it — `waitFuture(id, timeoutMs)`, `takeFuture(id)` and
-`settleFuture(id)` — and both realm kinds have all three. What registers one
-in production is `fetchResource` (`crate::fetch`), the member
-`lynx.fetchBundle` is written over; a test-only `testFuture` producer
-exercises the table itself.
+`settleFuture(id)` — and both realm kinds have all three. Two members register
+one in production: `fetchResource` (`crate::fetch`), which `lynx.fetchBundle`
+is written over, and `requestModule` (`crate::require`), which
+`lynx.requireModuleAsync` is; a test-only `testFuture` producer exercises the
+table itself.
+
+**`requestModule(url)` requests the source of a later `loadModuleSync`, and
+waits for nothing.** It resolves the URL the same way, sends the same
+`SourceRequest::Module` in the call and answers a future's id. A failure
+rejects with the text `loadModuleSync` throws for it,
+`cannot load '<url>': <reason>`. It refuses a `lynx:` name as that loader does,
+and an engine name, which the realm's own loader refuses for `loadModuleSync`:
+neither is the fetcher's to answer. Such a future settles to the source
+(`future::Settled::Source`), and the source belongs to its delivery.
+`future::deliver` puts it in the realm's one slot, calls
+`__BobcatSettleFuture(id, false, undefined)`, and empties the slot once that
+call and its checkpoint have returned, on the error path too. In between, the
+first `loadModuleSync` of the URL the source was requested by takes it, with no
+request and no wait; a load of any other URL asks the host as always. So no
+source outlives its delivery's job, one nothing takes is dropped, and none
+answers a later load. `takeFuture` after a `waitFuture` drops the source and
+answers `undefined`. Each realm has its own slot, a `ShadowRealm` child
+included. A promise job that itself fails ends the checkpoint early
+(`Runtime::drain_pending_jobs`). A load left queued behind it runs after the
+slot is empty, and then asks the host as any other.
 
 `lynx.requireModule`, `nativeApp.loadScript` and `lynx.loadScript` are the
 compiled-bundle layer — the first two in `bobcat:lynx-modules` and so in
@@ -312,7 +333,10 @@ wrapper would have passed as a parameter. One leading `/` is stripped before
 the URL is built, so either spelling of a name is one URL; what comes back answers
 through the module's `default` export (a namespace with no `default` answers
 itself), through the parsed value for JSON, or through `module.exports` for a
-CommonJS file compiled in `module, exports` alone; and a value carrying an
+CommonJS file, which no container carried: it is compiled with `module`,
+`exports` and, on BTS, every name `BTS_CHUNK_PREAMBLE` gives a registered body
+(`CHUNK_BINDINGS` in `background-thread-runtime.ts`), each value read when the
+file is run; and a value carrying an
 `init` function is *initialized* — `init.call(value, {tt})`, lynx-core's
 `_$executeInit`, with `globalThis.globDynamicComponentEntry` published for the
 call. Their caches are their own, not `require.cache`: keyed by the bare path,
@@ -328,6 +352,15 @@ and `bobcat-source`'s `container.rs` — and its named stylesheets hang under
 `<bundleName path>/custom_section/<encoded key>.css` (`styleSheetURL`). The
 default entry with no container URL registered loads only an absolute path; a
 relative one is a `TypeError`.
+
+**`lynx.requireModuleAsync(path, callback)` is BTS only, as in native**, and is
+`requireModule` of the default entry's `path`, run once its source has arrived:
+`requestModule`, then the same code and the same two tables, in the promise
+jobs of the delivery. Its body, or its `init`, therefore runs in the delivery's
+`JobKind::Future` job. A static import of the file's own that the realm does
+not have is still loaded inline and parks that job, as under `requireModule`;
+compiled chunks have none. Its answers, its errors and the calls that join a
+load in progress are in `docs/worker-resources-runtime.md`.
 
 **`lynx.fetchBundle(url, options?)` is a plain fetch**, in both realm kinds:
 apart from being waitable it does what `fetch(image_url)` does. Core's whole
@@ -360,5 +393,5 @@ view already fetched answers `true` with no request, so that handle is
 settled from the start and MTS runs its `.then` inline — this engine's
 `FindTemplateBundle`, and what `rLynxPrepareLazyBundleMTS` needs to have run
 its `loadScript('main-thread')` before the `callLepusMethod` reply reaches
-BTS. `requireModuleAsync`, `loadScriptAsync` and `readScript` do not exist.
+BTS. `nativeApp.loadScriptAsync` and `nativeApp.readScript` do not exist.
 See `crates/bobcat-core/src/fetch.rs` and `docs/worker-resources-runtime.md`.

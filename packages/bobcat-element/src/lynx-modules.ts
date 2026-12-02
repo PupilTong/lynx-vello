@@ -1,4 +1,5 @@
-import { loadModuleSync, resolveModuleUrl } from "bobcat-internal:host";
+import { loadModuleSync, requestModule, resolveModuleUrl } from "bobcat-internal:host";
+import { Future } from "bobcat:future";
 import { bundlePathURL, sectionURL } from "bobcat:section-url";
 
 // The compiler factory ABI, and the one way a bundle path becomes a value.
@@ -10,12 +11,20 @@ import { bundlePathURL, sectionURL } from "bobcat:section-url";
 // which is what lets them stay synchronous without any source text reaching
 // this realm.
 //
+// `requireModuleAsync` is that same `requireModule`, run after the source has
+// arrived. `requestModule` asks for it without waiting, and while the Future
+// it answered is delivered the host lends the source to `loadModuleSync`, so
+// the load that follows makes no request and parks nothing. Only an import of
+// the file's own that this realm does not have yet still parks the job, as
+// under `requireModule`; a compiled chunk has none.
+//
 // What is at that URL is `bobcat-source`'s business. A body a container
 // carried is an ES module it registered *under* the container's URL — the
 // compiler's `{init}` expression as a default export, a `CommonJS` file's
 // `module.exports` as one, a `.json` body as the value it is — so a `require`
 // of it answers that default export. A path no container carried is whatever
-// the host serves, normally a plain `CommonJS` file.
+// the host serves, normally a plain `CommonJS` file, which is compiled with
+// the names a registered body has in scope.
 //
 // Every container is named by one rule, the page's own and a lazy one alike
 // (`section-url.ts`, `crates/bobcat-source/src/container.rs`): a manifest path
@@ -23,7 +32,7 @@ import { bundlePathURL, sectionURL } from "bobcat:section-url";
 // `.js` file under it. Only *which* URL is the container differs — the one
 // `__BobcatRegisterBundle` named for an entry, or a lazy container's
 // `bundleName` itself. The container is installed by whoever fetched it;
-// nothing here fetches one. `requireModuleAsync` is still absent.
+// nothing here fetches one.
 const DEFAULT_ENTRY = "__Card__";
 
 /** A specifier that carries its own scheme, and so needs no base at all. */
@@ -34,7 +43,34 @@ const ABSOLUTE_URL = /^[A-Za-z][A-Za-z\d+\-.]*:/;
 type ModuleValue = any;
 interface Definition { factory: Function; hasRun: boolean; exports?: ModuleValue }
 
-export function createLynxModules(app: ModuleValue, lynx: ModuleValue, console: ModuleValue) {
+/** What `requireModuleAsync` calls: `(null, exports)`, or `(error)`. */
+export type RequireModuleCallback = (error: unknown, exports?: ModuleValue) => void;
+
+/** One `requireModuleAsync` call a load in progress will answer. */
+interface Waiter {
+  callback: RequireModuleCallback;
+  /** Made at the call, so a failed load's stack names that caller. */
+  error: Error;
+}
+
+export interface LynxModulesOptions {
+  /**
+   * What a `CommonJS` file has in scope beside `module` and `exports`. The
+   * names are the parameters it is compiled with, in this order, and each
+   * value is read at every call.
+   */
+  bindings: readonly (readonly [name: string, read: () => unknown])[];
+  /** How this realm reports a `requireModuleAsync` callback that threw. */
+  report: (error: unknown) => void;
+}
+
+/** The text of something thrown or rejected. */
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export function createLynxModules(app: ModuleValue, lynx: ModuleValue, console: ModuleValue,
+  {bindings, report}: LynxModulesOptions) {
   const globals = globalThis as unknown as {
     bundleSupportLoadScript: boolean;
     globDynamicComponentEntry?: string;
@@ -47,6 +83,10 @@ export function createLynxModules(app: ModuleValue, lynx: ModuleValue, console: 
   const cache = new Map<string, ModuleValue>();
   const factories = new Map<string, () => ModuleValue>();
   const sectionExports = new Map<string, ModuleValue>();
+  /** The `requireModuleAsync` loads in progress, by path, as the calls each will answer. */
+  const loading = new Map<string, Waiter[]>();
+  /** The parameter list the host compiles a `CommonJS` file in. */
+  const parameters = ["module", "exports", ...bindings.map(([name]) => name)].join(", ");
   /** The URL each entry's own template answered from, as its resolution base. */
   const templateUrls = new Map<string, string>();
 
@@ -136,7 +176,7 @@ export function createLynxModules(app: ModuleValue, lynx: ModuleValue, console: 
       // Every host member reports a failure as an `InternalError`, so which
       // class a path this engine cannot resolve reaches author code as is this
       // realm's to choose, as it is in `bobcat:module`.
-      throw new TypeError(error instanceof Error ? error.message : String(error));
+      throw new TypeError(messageOf(error));
     }
   }
   /**
@@ -180,15 +220,20 @@ export function createLynxModules(app: ModuleValue, lynx: ModuleValue, console: 
    *   `module.exports` for a `.web.bundle` one, the parsed value for a `.json` one. A
    *   hand-written module with no `default` export answers its namespace instead.
    * - **JSON**, the value the host parsed.
-   * - a **`CommonJS` file**, which is what a path no container carried normally is: compiled in
-   *   `module, exports` alone and called with `this` undefined, so none of the Lynx names
-   *   `BTS_CHUNK_PREAMBLE` gives a registered body is in scope. It answers `module.exports`.
+   * - a **`CommonJS` file**, which is what a path no container carried normally is: compiled with
+   *   `module`, `exports` and the realm's `bindings` as its parameters — every name
+   *   `BTS_CHUNK_PREAMBLE` gives a registered body, with the same value — and called with `this`
+   *   undefined. As in web-core's wrapper, its top level cannot declare one of those names again
+   *   with `let`, `const` or `class`. It answers `module.exports`.
    *
-   * The load parks the job this call runs in. The text never becomes a value
-   * here, and a URL is evaluated once per realm however often it is asked for.
+   * The load parks the job this call runs in, unless the source it asks for
+   * is the one `requireModuleAsync` requested and the host is delivering. The
+   * text never becomes a value here. An ES module is evaluated once per realm
+   * however often it is asked for; a `CommonJS` file is run by every load, and
+   * `requireModule`'s tables are what run it once.
    */
   function loadBody(url: string, entry: string): () => ModuleValue {
-    const loaded = loadModuleSync(url, "module, exports");
+    const loaded = loadModuleSync(url, parameters);
     if (loaded.kind === "json") return factoryOf(loaded.value, entry);
     if (loaded.kind === "module") {
       const namespace = loaded.value as {default?: ModuleValue};
@@ -196,7 +241,8 @@ export function createLynxModules(app: ModuleValue, lynx: ModuleValue, console: 
         Object.hasOwn(namespace, "default") ? namespace.default : namespace, entry);
     }
     const module = {exports: {} as ModuleValue};
-    (loaded.value as Function).call(undefined, module, module.exports);
+    (loaded.value as Function).call(undefined, module, module.exports,
+      ...bindings.map(([, read]) => read()));
     return factoryOf(module.exports, entry);
   }
   /**
@@ -228,6 +274,84 @@ export function createLynxModules(app: ModuleValue, lynx: ModuleValue, console: 
     factories.set(path, factory);
     cache.set(path, value);
     return value;
+  }
+  /**
+   * `lynx.requireModuleAsync`: `requireModule` of the default entry's `path`,
+   * run once its source has arrived, and answered through `callback` as
+   * `(null, exports)` or `(error)` (lynx-core's `lynx.ts` and `app.ts`).
+   *
+   * A path either of the two has loaded is answered inside this call, and
+   * what `callback` throws there reaches the caller. Anything else is
+   * answered later, a path that names no URL included. A `.json` file is no
+   * exception, where native and web-core read one inside the call.
+   *
+   * A source that cannot be had fails with this call's own `Error`, whose
+   * message is the one `requireModule` throws. What the body or its `init`
+   * throws is passed on as it is. Neither is cached, so the next call loads
+   * the path again.
+   *
+   * A call made while the path is loading joins that load, where native would
+   * load and run the body twice. The calls are answered in order, after the
+   * load is over, so one a callback makes starts a new load after a failure
+   * and is answered from the cache after a success.
+   */
+  function requireModuleAsync(path: string, callback?: RequireModuleCallback | null): void {
+    callback ??= error => { if (error) lynx.reportError(error); };
+    if (cache.has(path)) {
+      callback(null, requireModule(path));
+      return;
+    }
+    const waiter = {callback, error: new Error()};
+    const joined = loading.get(path);
+    if (joined) {
+      joined.push(waiter);
+      return;
+    }
+    loading.set(path, [waiter]);
+    void request(path).then(() => { runRequested(path); }, reason => {
+      const message = messageOf(reason);
+      for (const failed of takeWaiters(path)) {
+        failed.error.message = message;
+        fail(failed.callback, failed.error);
+      }
+    });
+  }
+  /** Requests the source `path` names. A path that names none rejects too. */
+  async function request(path: string): Promise<void> {
+    await new Future<undefined>(requestModule(pathURL(path, DEFAULT_ENTRY)));
+  }
+  /**
+   * Runs the body whose source has just arrived and answers its calls.
+   *
+   * A synchronous `requireModule` may have loaded the path meanwhile. What it
+   * cached is then the answer, and nothing is run again.
+   */
+  function runRequested(path: string) {
+    let value: ModuleValue;
+    try {
+      value = cache.has(path) ? cache.get(path) : requireModule(path);
+    } catch (error) {
+      for (const {callback} of takeWaiters(path)) fail(callback, error);
+      return;
+    }
+    for (const {callback} of takeWaiters(path)) {
+      // Native calls a callback that threw once more, with what it threw
+      // (`app.ts`): the compiler's chunk loader rejects through that call
+      // when `installChunk` throws.
+      try { callback(null, value); }
+      catch (error) { fail(callback, error); }
+    }
+  }
+  /** Ends the load of `path` and answers the calls it is to answer. */
+  function takeWaiters(path: string): Waiter[] {
+    const waiters = loading.get(path) ?? [];
+    loading.delete(path);
+    return waiters;
+  }
+  /** Calls `callback` with a failure. What it throws is reported, not thrown. */
+  function fail(callback: RequireModuleCallback, error: unknown) {
+    try { callback(error); }
+    catch (thrown) { report(thrown); }
   }
   /**
    * `nativeApp.loadScript(sourceURL, entryName)`: the `{init}` object web-core
@@ -284,6 +408,6 @@ export function createLynxModules(app: ModuleValue, lynx: ModuleValue, console: 
   function registerTemplateUrl(url: string | undefined, entry = DEFAULT_ENTRY) {
     if (url !== undefined) templateUrls.set(entry, url);
   }
-  return {define, require, requireModule, loadScript, loadScriptInit,
+  return {define, require, requireModule, requireModuleAsync, loadScript, loadScriptInit,
     registerTemplateUrl};
 }

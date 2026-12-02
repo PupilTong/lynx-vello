@@ -11,7 +11,7 @@ import {
   createCrossThreadContext,
 } from "bobcat:cross-thread-context";
 import { SelectorQuery, type SendQuery } from "bobcat:selector-query";
-import { createLynxModules } from "bobcat:lynx-modules";
+import { createLynxModules, type RequireModuleCallback } from "bobcat:lynx-modules";
 import { type BundleHandle, createBundleFetches } from "bobcat:bundle-fetch";
 import { GlobalEventEmitter } from "bobcat:global-event-emitter";
 import { console, reportError } from "bobcat:diagnostics";
@@ -187,9 +187,10 @@ const nativeApp = {
    * module's exports. It writes neither of `requireModule`'s caches, as
    * lynx-core's own `loadScript` writes neither.
    *
-   * `loadScriptAsync` and `readScript` are deliberately absent: the second
-   * would hand a source's text to JavaScript, which nothing in this engine
-   * does.
+   * `loadScriptAsync` and `readScript` are deliberately absent. The first has
+   * one caller, lynx-core's own `requireModuleAsync`, and this engine does
+   * not run lynx-core. The second would hand a source's text to JavaScript,
+   * which nothing in this engine does.
    */
   loadScript(sourceURL: string, entryName?: string) {
     return modules.loadScriptInit(sourceURL, entryName);
@@ -532,6 +533,9 @@ export const lynx = {
   requireModule(path: string, entry?: string, options?: {timeout?: number}) {
     return modules.requireModule(path, entry, options);
   },
+  requireModuleAsync(path: string, callback?: RequireModuleCallback | null) {
+    modules.requireModuleAsync(path, callback);
+  },
   loadScript(key: string, options: {bundleName?: string}) { return modules.loadScript(key, options); },
   // `options` is accepted and ignored, as native ignores it.
   fetchBundle(url: string, _options?: unknown): BundleHandle {
@@ -573,7 +577,41 @@ const bundleFetches = createBundleFetches({
   later: run => { lynx.setTimeout(run, 0); },
 });
 
-const modules = createLynxModules(app, lynx, console);
+/**
+ * What a `CommonJS` file no container carried has in scope beside `module`
+ * and `exports`: every name `BTS_CHUNK_PREAMBLE` gives a registered body,
+ * with the same value.
+ *
+ * Each value is read at the call that runs the file, because `initialize`
+ * replaces `SystemInfo`. A test in `crates/bobcat-core/src/background/tests.rs`
+ * reads the preamble's names and holds these equal to them.
+ */
+const CHUNK_BINDINGS: [string, () => unknown][] = [
+  ["lynx", () => lynx],
+  ["lynxCoreInject", () => lynxCoreInject],
+  ["NativeModules", () => NativeModules],
+  ["console", () => console],
+  ["SystemInfo", () => SystemInfo],
+  ["Card", () => Card],
+  ["Component", () => Component],
+  ["nativeAppId", () => nativeAppId],
+  ["Behavior", () => Behavior],
+  ["LynxJSBI", () => LynxJSBI],
+  ["setTimeout", () => setTimeout],
+  ["setInterval", () => setInterval],
+  ["clearTimeout", () => clearTimeout],
+  ["clearInterval", () => clearInterval],
+  ["requestAnimationFrame", () => requestAnimationFrame],
+  ["cancelAnimationFrame", () => cancelAnimationFrame],
+  ...["postMessage", "ReactLynx", "window", "document", "frames", "location", "navigator",
+    "localStorage", "history", "Caches", "screen", "alert", "confirm", "prompt", "webkit",
+    "Reporter", "print", "global"].map((name): [string, () => unknown] => [name, () => undefined]),
+];
+
+const modules = createLynxModules(app, lynx, console, {
+  bindings: CHUNK_BINDINGS,
+  report: error => { scope.reportError(error); },
+});
 app.define = modules.define;
 app.require = modules.require;
 app._nativeApp = nativeApp;
@@ -587,7 +625,8 @@ Object.assign(scope, {globDynamicComponentEntry});
 // registers for this realm — a container's bodies and an XML page's
 // background-thread script — and that preamble imports these names from here.
 // Each is this realm's value for the parameter of that name web-core's chunk
-// wrapper passes (`createBundleInitReturnObj`).
+// wrapper passes (`createBundleInitReturnObj`). `CHUNK_BINDINGS` above passes
+// the same values to a `CommonJS` file no container carried.
 export const NativeModules = nativeModules;
 export const Card = app.Card;
 export const Component = app.Component;

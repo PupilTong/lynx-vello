@@ -206,7 +206,7 @@ impl ChildRealms {
     ) -> Option<Result<(), ScriptError>> {
         self.with_child(key, |child| {
             child.landed();
-            crate::future::deliver(&child.engine, js, id, outcome)
+            crate::future::deliver(&child.engine, &child.futures, js, id, outcome)
         })
     }
 

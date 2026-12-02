@@ -84,13 +84,15 @@ rstest.mockRequire("bobcat-internal:host", () => ({
     new URL(specifier, base).href,
   loadModuleSync: (url: string, parameters: string) =>
     loadModuleSync(url, parameters),
-  // No suite here fetches anything, and so registers no future; the
-  // runtimes only need these to exist, because `lynx.fetchBundle` and the
-  // `Future` class close over them as each evaluates.
+  // The one member here that registers a future, which a test settles itself.
+  requestModule: (url: string) => moduleRequests.push(url),
+  settleFuture: () => undefined,
+  // No suite here fetches anything or waits; the runtimes only need these to
+  // exist, because `lynx.fetchBundle` and the `Future` class close over them
+  // as each evaluates.
   fetchResource: () => { throw new Error("no fetch in this suite"); },
-  waitFuture: () => { throw new Error("no future in this suite"); },
-  takeFuture: () => { throw new Error("no future in this suite"); },
-  settleFuture: () => { throw new Error("no future in this suite"); },
+  waitFuture: () => { throw new Error("no wait in this suite"); },
+  takeFuture: () => { throw new Error("no wait in this suite"); },
   // `lynx.performance`'s members, which the runtimes close over as each
   // evaluates; no suite here observes a pipeline.
   generatePipelineId: rstest.fn(() => 1),
@@ -119,6 +121,8 @@ const hostFiles = new Map<string, string>();
 const hostModules = new Map<string, object>();
 /** Every load, as the URL and the parameter list it was asked for. */
 const moduleLoads: [string, string][] = [];
+/** Every URL `requestModule` was asked for. Its length was that future's id. */
+const moduleRequests: string[] = [];
 
 function loadModuleSync(url: string, parameters: string) {
   moduleLoads.push([url, parameters]);
@@ -251,11 +255,53 @@ describe("MTS/BTS lifecycle runtime", () => {
     expect(bts.requireModule("/external.js")).toEqual({external: true});
     // `loadScript` feeds no `requireModule` cache, so the body is asked for
     // twice — one URL, one module in the realm, evaluated once.
-    expect(moduleLoads).toEqual([
-      ["https://cdn.test/app/x.web.bundle/section.js", "module, exports"],
-      ["https://cdn.test/app/x.web.bundle/section.js", "module, exports"],
-      ["https://cdn.test/app/x.web.bundle/external.js", "module, exports"],
+    expect(moduleLoads.map(([url]) => url)).toEqual([
+      "https://cdn.test/app/x.web.bundle/section.js",
+      "https://cdn.test/app/x.web.bundle/section.js",
+      "https://cdn.test/app/x.web.bundle/external.js",
     ]);
+    // Every load asks in one parameter list, which names what a registered
+    // body has in scope; background/tests.rs holds it equal to the preamble.
+    const lists = new Set(moduleLoads.map(([, parameters]) => parameters));
+    expect(lists.size).toBe(1);
+    expect([...lists][0]).toMatch(/^module, exports, lynx, /);
+  });
+
+  it("loads a module asynchronously on the BTS alone, and reports what nothing catches", async () => {
+    registerBundle("https://cdn.test/app/x.web.bundle");
+    hostFiles.set("https://cdn.test/app/x.web.bundle/async.js",
+      "module.exports = {app: lynx.getApp(), window};");
+    reportedErrors.mockClear();
+    moduleRequests.length = 0;
+    // The worker realm's global `reportError`, which Node does not have.
+    const uncaught = rstest.fn();
+    scope.reportError = uncaught;
+    const answers: unknown[][] = [];
+    const thrown = new Error("the callback failed");
+    bts.requireModuleAsync("/async.js", (...answer) => {
+      answers.push(answer);
+      throw thrown;
+    });
+    expect(moduleRequests).toEqual(["https://cdn.test/app/x.web.bundle/async.js"]);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    futures.__BobcatSettleFuture(moduleRequests.length, false, undefined);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(answers).toEqual([
+      [null, {app: bts.getApp(), window: undefined}],
+      [thrown],
+    ]);
+    expect(uncaught).toHaveBeenCalledExactlyOnceWith(thrown);
+    expect(reportedErrors).not.toHaveBeenCalled();
+
+    bts.requireModuleAsync("/absent.js");
+    await new Promise(resolve => setTimeout(resolve, 0));
+    futures.__BobcatSettleFuture(moduleRequests.length, true, "cannot load '/absent.js'");
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(reportedErrors).toHaveBeenCalledExactlyOnceWith(
+      "error", expect.stringContaining("cannot load '/absent.js'"));
+    expect(uncaught).toHaveBeenCalledTimes(1);
+    delete scope.reportError;
+    expect(Object.keys(mts.lynx).filter(name => name.startsWith("requireModule"))).toEqual([]);
   });
 
   it("resolves the card alias to stylesheet URLs and keeps opaque handles", () => {
