@@ -153,7 +153,9 @@ extra guarded copies would match a subset of it. Nothing reads
 `enableRemoveCSSScope`: a bundle built with it carries only fragment 0 and
 never calls `__SetCSSId`. Deliberately absent: the `l-e-name` entry-name guard
 (`entryName` is ignored; it separates a lazy bundle's own `StyleInfo`, which
-is not mounted) and parent-component css-id inheritance (ReactLynx creates
+is never adopted: a lazy bundle's CSS is its `CSS` custom section, adopted
+page-wide through `__LoadStyleSheet`/`__AdoptStyleSheet`) and
+parent-component css-id inheritance (ReactLynx creates
 every element under the page, whose css id is 0). `docs/style-assumptions.md`
 §D.16 records the decision.
 

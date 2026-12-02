@@ -51,8 +51,10 @@ also by `upper-threshold-item-count`/`lower-threshold-item-count`;
 `boundingClientRect` over `Document::bounding_client_rect`,
 `scrollIntoView`, CSSOM-View's `Document::scroll_into_view` with
 `container: "nearest"`, and CSSOM-View's `scrollTo`/`scrollBy` with a
-`ScrollToOptions` dictionary over `Document::scroll_to_with`; `focus`/`blur`
-are not built, `terminus` having no focus model), `tree::viewpager` (`viewpager`/`x-viewpager-ng` as a
+`ScrollToOptions` dictionary over `Document::scroll_to_with`, and
+`focus`/`blur` over `Document::focus`/`Document::blur`, which answer code 0
+on every element and change nothing on one that is not a focusable editing
+host), `tree::viewpager` (`viewpager`/`x-viewpager-ng` as a
 horizontal scroll container that snaps page by page, its pages' row pinned in
 the cascade, the initial page (`select-index`/`initial-select-index`) as a
 typed `attr()` and an `if()` over `sibling-index()` into

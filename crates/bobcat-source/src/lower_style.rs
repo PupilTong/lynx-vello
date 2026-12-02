@@ -53,8 +53,10 @@
 //! is the document
 //! element (so `:root` matches natively), and there is no entry-name
 //! `:not([l-e-name])` guard. That guard separates a lazy bundle's own
-//! `StyleInfo` from its host card's, and a lazy bundle's `StyleInfo` is not
-//! mounted (`docs/tracking/deviations.md`).
+//! `StyleInfo` from its host card's; here a lazy bundle's CSS is its `CSS`
+//! custom section, adopted page-wide through `__LoadStyleSheet` and
+//! `__AdoptStyleSheet`, and its `StyleInfo` is never adopted
+//! (`docs/tracking/deviations.md`).
 
 use std::borrow::Cow;
 use std::cmp::Reverse;

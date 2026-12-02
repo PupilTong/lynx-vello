@@ -5,11 +5,17 @@ Linked from the Workspace map of the root [AGENTS.md](../AGENTS.md).
 What the runtime layer does not implement yet, each recorded with the code that
 would host it:
 
-- **The entry-name CSS guard.** css-id scoping is implemented, but a lazy
-  bundle's own `StyleInfo` is not mounted, so web-core's `l-e-name` /
-  `:not([l-e-name])` guard that would separate it from the host card's rules
-  is not synthesized and `__SetCSSId` ignores `entryName`; both land with
-  lazy-bundle stylesheet mounting (`docs/tracking/deviations.md`).
+- **The entry-name CSS guard, by ruling.** css-id scoping is implemented,
+  and a lazy bundle's CSS is its `CSS` custom section, which the card adopts
+  page-wide through `__LoadStyleSheet('CSS', bundleName)` and
+  `__AdoptStyleSheet` (user ruling 2026-10-13: no isolation between a
+  card's sheet and a lazy bundle's). Absent by that ruling: web-core's
+  `l-e-name` / `:not([l-e-name])` entry-name guard, `__SetCSSId`'s
+  `entryName` (ignored), and the adoption of a lazy container's own
+  `StyleInfo` (registered, never adopted); a container built by an encoder
+  older than lynx-stack #4142, whose CSS is in `StyleInfo` alone, is not
+  supported (user ruling 2026-12-01). `__QueryComponent`/`QueryComponent`
+  is not implemented (`docs/tracking/deviations.md`).
 - **The order of the two threads' `lynx.fetchBundle` answers.** Each realm's
   `lynx.fetchBundle` of one URL starts its own load
   (`crates/bobcat-resources/src/sources.rs`, `request`). Only a URL this view
@@ -74,15 +80,17 @@ would host it:
   there fires `error`; on macOS a video's orientation (its track's
   `preferredTransform`) is not applied.
 - **UI methods other than `boundingClientRect`, `scrollIntoView`,
-  `scrollTo`/`scrollBy`, `selectTab`, a swiper's `scrollTo`, a
-  `scroll-view`'s `scrollTo`/`scrollBy`/`getScrollInfo`, a `list`'s
+  `scrollTo`/`scrollBy`, `focus`/`blur`, `selectTab`, a swiper's `scrollTo`,
+  a `scroll-view`'s `scrollTo`/`scrollBy`/`getScrollInfo`, a `list`'s
   `scrollToPosition`/`scrollBy`/`getScrollContainerInfo`/`getVisibleCells`,
   an `x-refresh-view`'s `finishRefresh`/`finishLoadMore`/`autoStartRefresh`,
   a scroll coordinator's `setFoldExpanded`, a `text`'s `getTextBoundingRect`,
   an `image`'s four animation methods, a `video`'s `play`/`pause`
   and a dialog's `show`/`showModal`/`close`/`requestClose`.** Those dispatch
-  by name (`boundingClientRect`, `scrollIntoView` and CSSOM-View's
-  `scrollTo`/`scrollBy` on every element, `selectTab` on
+  by name (`boundingClientRect`, `scrollIntoView`, CSSOM-View's
+  `scrollTo`/`scrollBy` and `focus`/`blur` on every element, where `focus`
+  focuses a `contenteditable` editing host and `focus` and `blur` answer
+  code 0 and change nothing on an element that is not one, `selectTab` on
   the two pager tags only, `scrollTo({index, smooth})` on `x-swiper` only,
   the three scroll methods on `scroll-view` only, where they shadow the
   standard two, the five list methods on `list` only, whose `scrollBy`
@@ -91,13 +99,14 @@ would host it:
   `getTextBoundingRect`, `getSelectedText` and `setTextSelection` on `text`
   only, the animation methods on `image` only, `play` and `pause` on `video`
   only, the dialog's on `dialog` only) through
-  `__InvokeUIMethod`; every other name — the base set's `focus`/`blur` (no
-  focus model), a `scroll-view`'s `takeContentScreenshot`,
+  `__InvokeUIMethod`; every other name — a `scroll-view`'s
+  `takeContentScreenshot`,
   a `list`'s `getScrollInfo`, a scroll coordinator's
   `getScrollInfo`, a `video`'s `stop` and `seek`, `requestUIInfo`,
   `takeScreenshot` (no pixel readback) and the rest of the per-component
   catalog — answers code 3, `METHOD_NOT_FOUND`. The rect itself ignores
-  transforms and never flushes.
+  transforms and never flushes. The focus model has no `tabindex`, no
+  `:focus-within`, no `:focus-visible` and no sequential focus navigation.
 - **The text `layout` event.** The per-line ranges `seldon`'s
   `TextBlock::lines` reports have no delivery path.
 - **`rpx`-aware view/device policy** and the rest of the `<list>` component
