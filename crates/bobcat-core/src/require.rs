@@ -168,6 +168,11 @@ async fn required_source(answer: SourceAnswer) -> Result<RequiredSource, String>
             url,
             body: RequiredBody::Text(source),
         }),
+        LoadedSource::ModuleBytecode { module, url } => Ok(RequiredSource {
+            kind: RequiredKind::Module,
+            url,
+            body: RequiredBody::ModuleBytecode(module),
+        }),
         LoadedSource::StyleSheet(_) => Err("the fetcher returned a stylesheet".to_owned()),
         LoadedSource::Font(_) => Err("the fetcher returned a font".to_owned()),
         LoadedSource::Fetched(_) => Err("the fetcher returned a plain fetch".to_owned()),
