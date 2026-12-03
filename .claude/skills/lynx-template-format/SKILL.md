@@ -53,8 +53,14 @@ resource bounds.
 directly into the same `WebTemplate` model the web decoder produces
 (`native::decode`), and `native::convert` re-encodes one as a web bundle.
 Any executable root Lepus, Lepus chunk, `JS_BYTECODE` or `JsBytecode` custom
-section returns `ConvertError::CodeCacheBundle`: real QuickJS/Lepus bytecode is
-**rejected**, never executed or decompiled. Named external modules keep their
+section returns `ConvertError::CodeCacheBundle`: the engine never executes or
+decompiles bytecode itself. Only a container built through a
+`BundleDecoder` that carries an embedder's `ScriptDecoder` takes such
+sections: each payload, as stored after its `u64` length, is offered to the
+decoder once per URL it is registered under, with the module shape that URL
+needs, and the answer (source text or `ModuleBytecode`) is registered there
+(`docs/source-architecture.md`, "Script sections that are not source text").
+`native::decode` and `native::convert` keep refusing them. Named external modules keep their
 names and acquire no invented page root; `PageSource::from_native_bundle`
 (over `ContainerSources::from_native_bundle`) requires an explicit entry
 name, which it registers under its own name and, as the entry, at
@@ -92,7 +98,7 @@ feature flags — every embedder, Wasm included, gets all three parsers.
 
 A `.web.bundle` or `.lynx.bundle` becomes a `ContainerSources`, whoever asked:
 a page (`PageSource` holds one), a `<frame>`'s main bundle, or a fetch
-(`BundleInstaller`, the one `ContainerInstaller`). With `U` the container
+(`BundleDecoder`, the one `ContainerInstaller`). With `U` the container
 URL, `P` its path (one trailing `/` dropped), `S` its `?#` suffix and names
 `form_urlencoded` (space `%20`) after one leading `/` is stripped:
 
@@ -106,6 +112,11 @@ URL, `P` its path (one trailing `/` dropped), `S` its `?#` suffix and names
 | named stylesheet `k` | `P/custom_section/<k>.css S` | `PreparsedStyleSheet` |
 | non-empty StyleInfo | `P/style-info.css S` | lowered `PreparsedStyleSheet` |
 | BTS boot (entry + non-empty manifest) | `U#background-thread` | `__BobcatRegisterBundle(U)` + `requireModule('/app-service.js')` |
+
+With a script decoder: `ROOT_LEPUS` (or a Lepus chunk `root`, or the explicit
+entry) at `P/root.js S`, a Lepus chunk at `P/<name>.js S`, every `JsBytecode`
+custom section at `P/<name>.js S` as main-thread code, a `JS_BYTECODE` path
+`p` at `P/<p> S`.
 
 `packages/bobcat-element/src/section-url.ts` builds the same strings. Same URL
 with the same text deduplicates; different text, or a sheet URL a script also

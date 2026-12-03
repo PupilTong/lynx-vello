@@ -72,9 +72,14 @@ URL kept. Nothing is prepended to it and nothing imports it. A chunk named
 registered for `lynx.loadScript` as `MTS_CHUNK_PREAMBLE`, `export default ` and
 the body, or, for a `.web.bundle`'s `*__main-thread`, as `MTS_CHUNK_PREAMBLE`
 around a `CommonJS` body. Either is an ES module, so `__LoadLepusChunk` on one
-that compiles evaluates it and reports a `TypeError`, a module not being
-callable, and on one that does not compile reports a `SyntaxError`; a
-`.lynx.bundle`'s main-thread sources all have such names. The root MTS
+that compiles evaluates it once and calls its default export with `this` =
+`globalThis` and no arguments on every call (a `TypeError`, reported, when
+that is not callable), and on one that does not compile reports a
+`SyntaxError`; a `.lynx.bundle`'s main-thread sources all have such names. A
+Lepus chunk a script decoder answered as module bytecode is the same: its
+module's default export is the chunk's script function, so the script runs
+on every call (`docs/source-architecture.md`, "Script sections that are not
+source text"). The root MTS
 script, at `<container URL path>/root.js`, is the container's own text after
 one line of imports,
 `MTS_CHUNK_PREAMBLE`, which `bobcat-source` prefixes to every card body it

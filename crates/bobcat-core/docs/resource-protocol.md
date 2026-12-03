@@ -397,7 +397,7 @@ knowledge of what the bytes were. Whether they were a Lynx container whose
 sections get registered at the URLs a later
 `lynx.loadScript(section, {bundleName})` or `__LoadStyleSheet('CSS', url)`
 names is the **fetcher's**, through `vant::registry::ContainerInstaller` and
-`bobcat_source::BundleInstaller`, which sniffs the two container magics,
+`bobcat_source::BundleDecoder`, which sniffs the two container magics,
 leaves every other fetch alone, and registers a container exactly as a page's
 own is registered (`ContainerSources`; its `root`, if any, at `root.js` as the
 entry's module, its StyleInfo at `style-info.css`) — which is what a

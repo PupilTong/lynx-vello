@@ -431,7 +431,9 @@ and execution:
    attaches it to that view.
 
 All embedders use the complete source crate without feature flags. Binary
-page inputs require a `root` module; native bytecode remains unsupported.
+page inputs require a `root` module; native bytecode remains unsupported unless
+an embedder gives `bobcat_source::BundleDecoder` a `ScriptDecoder`, which none
+in this repository does.
 
 `bobcat-server` keeps HTTP handling concurrent but sends accepted captures
 through a bounded FIFO to one dedicated capture thread. For each job that

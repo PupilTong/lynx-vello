@@ -51,7 +51,7 @@ container and return preparsed styles through the same completion. There is no
 additional resource protocol or Rust bundle-name lookup. A page's container
 and a lazy one are registered by the same `ContainerSources`: lazy components
 are loaded through `lynx.fetchBundle` and the reference fetcher's
-`BundleInstaller`, which registers a fetched container's named stylesheets at
+`BundleDecoder`, which registers a fetched container's named stylesheets at
 these same URLs ([worker resources](worker-resources-runtime.md)
 "Lazy containers").
 
@@ -66,7 +66,7 @@ over at view construction like `fetch_probe`, called synchronously on
 its base, then looked up — so an unregistered URL is `false` without any
 transport, the network included, being consulted. A container's named sheets
 are registered before any of its script can ask (`PageSource::register_with`
-at boot, `BundleInstaller::install` before a `loadScript`), so the registry
+at boot, `BundleDecoder::install` before a `loadScript`), so the registry
 is the whole answer. A fetcher with no probe answers every URL as held.
 
 When the sheet is not held, `__LoadStyleSheet` answers **`null`** and sends

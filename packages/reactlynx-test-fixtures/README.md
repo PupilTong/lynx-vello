@@ -99,6 +99,24 @@ two custom sections `scripts/css-custom-sections.ts` adds before encoding.
 `DEBUG=lynx` also retains MTS source inside lazy bundles; these fixtures
 exercise source evaluation, not native bytecode.
 
+`pnpm build:bytecode` (`scripts/bytecode-bundles.ts`, the last step of
+`build`) encodes the four hand-written cards of `bytecode-cards/` with their
+scripts as bytecode, for `crates/bobcat-source/tests/script_decoder.rs`:
+`chunk-twice` (a Lepus chunk `counter`, loaded twice), `custom-section-bytecode`
+(a `JsBytecode` custom section `answer__main-thread`), `lazy-bundle` (a
+fetched lazy bundle whose `main-thread` section is `JsBytecode`) and
+`background-bytecode-min` (`/app-service.js`, a `JS_BYTECODE` file in its
+`.js-bytecode` page). Each card's root is `ROOT_LEPUS`. Under
+`dist/bytecode/cards/<card>/` it writes the bytecode page, the
+`.js-bytecode` page, the lazy bundles, the source twin of each under
+`source/` (every script a string custom section) and the encoder inputs under
+`tasm/`. `bytecode.rs` includes the generated `dist/bytecode/index.rs`: per
+card the bundles, the section names a test decoder answers for with the
+file each was encoded from (`root` for `ROOT_LEPUS`), the console lines every
+form logs, and the source twin (its explicit entry, and the Lepus chunks a
+test renames after converting it to a `.web.bundle`, since a `.lynx.bundle`
+cannot carry a source Lepus chunk under its own name).
+
 The encoder is pinned to `@lynx-js/tasm@0.0.53`. A workspace override keeps the
 compiler and repacker on that same version; the previous encoder cannot target
 engine 4.1.0. The hook still relies on the pinned compiler's debug `tasm.json`

@@ -92,7 +92,7 @@ current card down (`teardown`, below) and loads the new one, connected or
 not: a load bumps
 the generation, resolves `src` once with `resolveUrl` into `U` (against
 `ViewSources::base_url`, as the fetcher would) and calls `fetchResource(U)` —
-`bobcat-source`'s `BundleInstaller` registers the card through
+`bobcat-source`'s `BundleDecoder` registers the card through
 `ContainerSources`, its `root` at `<U>/root.js`, its StyleInfo at
 `<U>/style-info.css` and its BTS boot at `U#background-thread`, before the
 fetch settles — and when it settles (a probe hit's `true` in a microtask, a `Future` id through

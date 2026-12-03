@@ -75,7 +75,8 @@ matching rendering output and user-interaction behavior — **not** pixel-perfec
 fidelity, and **not** reimplementing Android/iOS native platform code paths.
 Source-based native external `.lynx.bundle` parsing and conversion are
 supported by `bobcat-source`; native bytecode execution and platform bridges
-remain outside the runtime target.
+remain outside the runtime target (an embedder may supply the meaning of a
+bytecode section through `bobcat_source::ScriptDecoder`).
 
 ## Standards policy
 

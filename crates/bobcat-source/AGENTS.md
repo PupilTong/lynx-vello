@@ -12,8 +12,8 @@ resource-scope lifetime stay the host's. The crate depends on `bobcat-core`
 and `vant` and on no fetcher: every registration is written through
 `vant::registry`'s traits (`&impl Register<PreparsedStyleSheet, ModuleBytecode>`,
 or `&impl RegisterInBackground<PreparsedStyleSheet, ModuleBytecode>` for the
-deferred path, with `bobcat_core::ModuleBytecode`; nothing here registers
-module bytecode yet), which
+deferred path, with `bobcat_core::ModuleBytecode`, which a script decoder's
+`Module` answer is registered as), which
 `bobcat_resources::Resources` implements, and `bobcat-resources` is a
 dev-dependency its tests boot cards with.
 
@@ -21,11 +21,16 @@ dev-dependency its tests boot cards with.
 (`engine-version`, `thread="main"` / `thread="background"`), retaining UTF-16
 and UTF-8 error offsets. `web` decodes `SDRA WROF` on the unchanged rkyv 0.7
 wire model. `native` decodes source-based flexible external `.lynx.bundle`
-files into that same model and can explicitly encode a web bundle; it rejects
-real QuickJS/Lepus bytecode rather than executing or decompiling it. Named
+files into that same model and can explicitly encode a web bundle. It reads
+no script bytecode itself: a script section that is not source text (a
+`ROOT_LEPUS` that is not the known empty program, a `LEPUS_CHUNK` entry, a
+`JS_BYTECODE` file, a `JsBytecode` custom section) is
+`ConvertError::CodeCacheBundle` unless an embedder gives a `ScriptDecoder`
+(see "Script sections that are not source text" below). Named
 external modules are preserved and acquire no invented page root.
 `PageSource::from_native_bundle` requires an explicit entry name, `from_bytes`
-a `root` for binary page inputs. A `.web.bundle` is read in place: bodies are
+a `root` for binary page inputs. Every such associated function means "no
+script decoder"; `BundleDecoder` offers each of them with one. A `.web.bundle` is read in place: bodies are
 borrowed and copied once, into their registered text, and each `StyleInfo` is
 lowered from its validated archive through the `StyleInfoRead` traits, never
 deserialized into an owned tree on that path. The lowering (`lower_style.rs`)
@@ -69,7 +74,7 @@ parse it.
 **One `ContainerSources` for every container.** A `.web.bundle` or
 `.lynx.bundle` is registered by one path whoever asked for it: a page
 (`PageSource` holds one), a `<frame>`'s main bundle, and a container
-`lynx.fetchBundle` fetched (`BundleInstaller`, the one `ContainerInstaller`)
+`lynx.fetchBundle` fetched (`BundleDecoder`, the one `ContainerInstaller`)
 all go through `ContainerSources::from_bytes` (or `from_native_bundle` with
 an explicit native entry, aliased to `root.js` and registered under its own
 name too). With `U` the container URL, `P` its path (one trailing `/`
@@ -103,8 +108,10 @@ body is at `P/n.js` and at `P/n`: two modules, evaluated twice if a card asks
 by both. Re-registering `U` with new bytes replaces what the new container
 names and leaves any URL only the old one had. A page's non-root Lepus chunk
 named `main-thread` or `*__main-thread` takes the section shape, an ES module,
-so `__LoadLepusChunk` on it evaluates it and reports a `TypeError`, or a
-`SyntaxError` when it does not compile, and a source-based `.lynx.bundle`
+so `__LoadLepusChunk` on it evaluates it once and calls its default export
+with `this` = `globalThis` and no arguments on every call (a `TypeError`
+when that is not callable), or reports a `SyntaxError` when it does not
+compile, and a source-based `.lynx.bundle`
 loaded with no explicit entry (a `<frame>`'s) has no `root.js`. These accepted
 consequences are listed in `docs/source-architecture.md` "One container URL
 rule". XML
@@ -124,3 +131,43 @@ keeps the response URL as the base for that script's own relative imports.
 Either way the URL is named in `ViewSources::background_entry`, so the view's
 BTS Worker imports it. See `docs/source-architecture.md` for boundaries,
 migration and parser resource bounds.
+
+## Script sections that are not source text
+
+`script_decoder.rs` holds the hook: `ScriptDecoder::decode(&EncodedScript)`
+answers `DecodedScript::Source(String)` or `DecodedScript::Module(ModuleBytecode)`,
+and `SectionKind` (`RootLepus`, `LepusChunk`, `JsBytecode`, `CustomSection`)
+and `Completion` (`Discard`, `DefaultExport`, `ExportScript`) live beside it.
+`BundleDecoder` (`container.rs`) carries one optional decoder
+(`BundleDecoder::new().with_scripts(Arc<dyn ScriptDecoder>)`), is the
+`ContainerInstaller`, and offers every decode entry point that can meet a
+native container: `container_from_bytes`, `container_from_native_bundle`,
+`page_from_bytes`, `page_from_native_bundle`, `defer` and `archive_page`.
+
+`native::decode_container` (`native/decode.rs`) finds the sections; it reads
+only the container: a `ROOT_LEPUS` section's `u64` length and payload (the
+known empty programs of an external layout are not offered), each
+`LEPUS_CHUNK` entry's name, range, `u64` length and payload, each
+`JS_BYTECODE` file's path, `u64` length and payload (an engine type other
+than QuickJS, 2, is `UnsupportedBundle`), and each `JsBytecode` custom
+section's `u64` length and payload. The payload is handed over as the
+container stores it after that length; nothing here interprets it.
+`native::decode` and `native::convert` keep refusing these sections.
+
+`ContainerSources::from_parts` offers each section once per URL it is
+registered under (the table in `docs/source-architecture.md`, "Script
+sections that are not source text"), during construction, on the calling
+thread. `EncodedScript::module_name` is that URL; `imports`,
+`undefined_names` and `completion` are the role's shape, from
+`bobcat_core::{MTS_CHUNK_IMPORTS, BTS_CHUNK_IMPORTS, BTS_CHUNK_UNDEFINED}`.
+A `Source` answer is registered through the wrapper a source section of that
+role takes (`mts_entry_source`, `main_thread_section_source`, verbatim, or
+`body_source`), so its conflicts and the code cache are the source path's. A
+`Module` answer is registered as module bytecode (`ContainerSources::module_bytecode`,
+`Register::register_module_bytecode`); text and module bytecode at one URL
+conflict, equal module bytecode deduplicates. A decoder's `Err` is
+`SourceError::DecodeScript { input, section, kind, reason }`, the section and
+reason bounded as other diagnostics. Nothing checks a `Module` answer's
+inner name: a module named other than its URL fails when it is loaded, with
+a `TypeError`. There is no conversion cache and no async decode.
+

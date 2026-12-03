@@ -150,7 +150,7 @@ its string custom sections — into an **ES module** and registers each with the
 embedder's resource system, *under* the container's own URL by the one rule
 `docs/source-architecture.md` "One container URL rule" tabulates; a page's
 container is registered through it by `PageSource`, a fetched one by
-`BundleInstaller`. The BTS boot script it writes, at
+`BundleDecoder`. The BTS boot script it writes, at
 `<container url>#background-thread`, registers that URL and starts the card,
 and carries nothing of the container's bodies — no name, no URL, no text:
 
@@ -328,7 +328,7 @@ already has (`crates/bobcat-core/src/fetch.rs`).
 **The decode is the fetcher's.** Whether those bytes were a Lynx container
 whose sections should be registered is decided in
 `bobcat_resources::ContainerInstaller`, whose one implementation is
-`bobcat_source::BundleInstaller`, over the same `ContainerSources` a page is
+`bobcat_source::BundleDecoder`, over the same `ContainerSources` a page is
 registered through. It **sniffs first** — a native or a web
 container's magic — and answers `Ok(false)` for anything else, which leaves
 the fetch a plain fetch that completed. A host that configures no installer

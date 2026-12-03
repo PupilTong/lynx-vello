@@ -46,7 +46,7 @@ flowchart LR
     A --> R["Embedder-owned Resources"]
     B --> R
     R --> V["LynxView: runtime ownership unchanged"]
-    ND --> E["Reject real bytecode and unsupported encodings"]
+    ND --> E["Reject bytecode unless a ScriptDecoder answers, and unsupported encodings"]
     classDef focus stroke:#d73a49,stroke-width:3px
     class T,A,B,E,ZA focus
 ```
@@ -82,7 +82,7 @@ This XML path carries no binary template, so it has no `manifest` scripts. A
 binary template's are registered as ES modules *under* the container URL —
 `<U>/app-service.js` for `/app-service.js` — by `ContainerSources`, the one
 registration path every container takes (a page through `PageSource`, a
-`<frame>`'s main bundle, a fetched lazy bundle through `BundleInstaller`), and
+`<frame>`'s main bundle, a fetched lazy bundle through `BundleDecoder`), and
 the BTS boot script it writes at `U#background-thread` starts the card with
 `lynx.requireModule('/app-service.js')` when the container carries that path,
 which initializes the `{init}` object the body answers with: Lynx Core's
@@ -104,6 +104,10 @@ registers, and `packages/bobcat-element/src/section-url.ts` builds:
 | named stylesheet `k` | `P/custom_section/<enc k>.css S` | `PreparsedStyleSheet` |
 | non-empty page StyleInfo | `P/style-info.css S` | lowered `PreparsedStyleSheet` |
 | BTS boot (an entry and a non-empty manifest) | `U` with fragment `#background-thread` | boot text |
+
+A `.lynx.bundle`'s script sections that are not source text are registered
+by the same rule, only through a script decoder; see "Script sections that
+are not source text" below for their rows.
 
 `enc` is `form_urlencoded` with a space as `%20`, after one leading `/` is
 stripped. The entry is the Lepus chunk named `root`; a container without one
@@ -132,9 +136,10 @@ Accepted consequences, each a change from the two paths this replaced:
 - A page's non-root Lepus chunk named `main-thread` or `*__main-thread` takes
   the section shape, which the host loads as an ES module rather than as a
   function body. `__LoadLepusChunk` on it therefore evaluates a section that
-  compiles, then reports a `TypeError` because a module is not callable, and
-  reports a `SyntaxError` for one that does not compile. It answers `true`
-  either way, for both section shapes. A `.lynx.bundle`'s main-thread sources
+  compiles once, then calls its default export with `this` = `globalThis`
+  and no arguments on every call, reporting a `TypeError` when the default
+  export is not callable, and reports a `SyntaxError` for one that does not
+  compile. It answers `true` either way, for both section shapes. A `.lynx.bundle`'s main-thread sources
   are sections, loaded through `lynx.loadScript`.
 - A source-based `.lynx.bundle` loaded as a `<frame>` without an explicit
   entry has no `root.js`, since nothing guesses one.
@@ -148,6 +153,7 @@ Accepted consequences, each a change from the two paths this replaced:
 | Native | `native::decode`, `native::convert` | Web model plus cssparser |
 | ZIP resources | `ZipSource::{from_bytes, page, register_with}` | Bounded ZIP reader, URLs and resource registration |
 | Runtime adaptation | `PageSource`, `register_lynx_xml_response` | Core, resources and URLs |
+| Script decoder hook | `ScriptDecoder`, `BundleDecoder` | Core's `ModuleBytecode` and preamble names |
 
 `bobcat-source` has no Cargo feature flags. CLI, server, Wasm and tooling all
 depend on the complete crate, including both binary parsers, rkyv, core and
@@ -193,7 +199,7 @@ see [data lifecycle](data-lifecycle-runtime.md). `ContainerSources`
 (`crates/bobcat-source/src/container.rs`) registers decoded named CSS at
 `<container>/custom_section/<encoded name>.css` in the embedder's existing
 resource registry — for a page through `PageSource`, for a fetched lazy
-container through `BundleInstaller`. MTS requests those URLs through the ordinary stylesheet
+container through `BundleDecoder`. MTS requests those URLs through the ordinary stylesheet
 loader; see [named stylesheet loading](named-styles-runtime.md) and
 [worker resources](worker-resources-runtime.md) "Lazy containers".
 Source decoding executes no scripts and fetches no lazy bundles.
@@ -279,8 +285,10 @@ CacheStorage or service-worker route.
   descriptors could copy the same large body repeatedly. Custom headers are
   decoded once, scanned for bytecode, then used to decode their payloads.
 - Native Lepus value nesting remains bounded at 128; counted allocations are
-  checked against bytes remaining. Legacy Lepus and real QuickJS bytecode are
-  explicit errors; only the exact known inert external-root stubs are allowed.
+  checked against bytes remaining. Legacy Lepus is an explicit error. Script
+  bytecode is an explicit error unless a script decoder is given, which then
+  receives each payload; only the exact known inert external-root stubs are
+  skipped either way.
 - Web StyleInfo validation and decoding run on the calling thread on every
   platform (for a deferred page that is the thread the resource system runs
   the install on). The 1 MiB section cap bounds the archive copy;
@@ -297,6 +305,112 @@ Unsupported native CSS encodings remain errors rather than partially converted
 stylesheets. The native external decoder does not promise full native-card or
 bytecode compatibility. Native conversion still exports the established web
 wire format, including named external modules rather than inventing a root.
+
+## Script sections that are not source text
+
+A `.lynx.bundle` can carry a script as something other than source text:
+`ROOT_LEPUS` (other than the empty program an external layout carries), the
+entries of `LEPUS_CHUNK`, the files of `JS_BYTECODE`, and custom sections
+whose encoding is `JsBytecode`. `bobcat-source` reads none of these
+payloads. Without a script decoder such a container is
+`ConvertError::CodeCacheBundle`, as before, and `native::decode` and
+`native::convert` always refuse it, because the web format needs source.
+
+An embedder that knows a payload format implements one trait and installs it
+on the one value every decode entry point and the container installer share:
+
+```rust
+pub trait ScriptDecoder: fmt::Debug + Send + Sync + 'static {
+    fn decode(&self, script: &EncodedScript<'_>) -> Result<DecodedScript, String>;
+}
+
+let bundles = BundleDecoder::new().with_scripts(Arc::new(MyDecoder));
+let page = bundles.defer(&input, bytes)?;
+let config = ResourcesConfig {
+    container_installer: Some(Arc::new(bundles.clone())),
+    ..ResourcesConfig::default()
+};
+```
+
+`BundleDecoder` offers `container_from_bytes`, `container_from_native_bundle`,
+`page_from_bytes`, `page_from_native_bundle`, `defer` and `archive_page`, each
+the associated function of the same name with the decoder; those associated
+functions (`PageSource::from_bytes` and the rest) mean "no script decoder".
+`BundleDecoder::new()` with no decoder is what `BundleInstaller` was.
+
+The engine keeps what it knows: the container format, where each section is
+registered, and the module the realm needs there. Each section is offered to
+`decode` once per URL it is registered under, when the container is
+constructed (`ContainerSources` construction, so `PageSource::from_bytes`,
+`defer` for a native bundle, and the installer's `install`), on the thread
+that constructs it. `EncodedScript` carries:
+
+| Field | Meaning |
+| --- | --- |
+| `section` | `SectionKind::{RootLepus, LepusChunk, JsBytecode, CustomSection}` |
+| `name` | `root` for `ROOT_LEPUS`; the chunk name, the file path or the custom section name otherwise |
+| `bytes` | the payload as the container stores it after its `u64` length |
+| `module_name` | the URL it is registered under; a `Module` answer must carry it as its module name |
+| `imports` | per specifier, the names the module must import and bind |
+| `undefined_names` | names the module must bind to `undefined` |
+| `completion` | `Discard`, `DefaultExport` (the script's completion value is the default export) or `ExportScript` (the default export is a function that runs the script, with the `this` its caller gives) |
+
+The rows, with `P`, `S` and `enc` as in "One container URL rule", MTS the
+`bobcat_core::MTS_CHUNK_IMPORTS` and BTS the `bobcat_core::BTS_CHUNK_IMPORTS`
+with `BTS_CHUNK_UNDEFINED` (the names the two preambles bind, as data):
+
+| Section | URL | Shape | A `Source` answer is registered as |
+| --- | --- | --- | --- |
+| `ROOT_LEPUS`, or a Lepus chunk `root` | `P/root.js S` | MTS, `Discard` | `mts_entry_source` |
+| a Lepus chunk `main-thread` / `*__main-thread` | `P/<enc name>.js S` | MTS, `DefaultExport` | the section shape |
+| any other Lepus chunk | `P/<enc name>.js S` | MTS, `ExportScript` | verbatim |
+| a `JsBytecode` custom section, whatever its name | `P/<enc name>.js S` | MTS, `DefaultExport` | the section shape |
+| a `JS_BYTECODE` path `p` named `main-thread` / `*__main-thread` | `P/<p> S` | MTS, `DefaultExport` | the section shape |
+| any other `JS_BYTECODE` path `p` | `P/<p> S` | BTS, `DefaultExport` | `bts_module_source` (a `.json` path verbatim) |
+| the Lepus chunk, or `*__main-thread` custom section, named as the explicit native entry | also `P/root.js S` | MTS, `Discard` | `mts_entry_source` |
+
+A `JsBytecode` custom section is main-thread code whatever its name: the
+encoder writes only main-thread sections in that encoding (`WebEncodePlugin`
+in `@lynx-js/template-webpack-plugin` reads the tag as "the main thread
+section"). It is registered at `P/<enc name>.js S` only, where a source
+section `main-thread` is also filed as the manifest path `/main-thread`. A
+`JS_BYTECODE` `/app-service.js` makes the BTS boot load it, as the source
+path does. `ExportScript` is what `__LoadLepusChunk` needs: it loads the
+chunk's module (evaluated once) and calls its default export with `this` =
+`globalThis` on every call, so the script runs on every call, as native's
+does. A Lepus chunk compiled from source is a function body over every
+`bobcat:element` export plus the runtime bindings; a module answer binds
+only the MTS list.
+
+The answer:
+
+- `DecodedScript::Source(body)`: the script's source, registered through
+  the wrapper the table names, which is the one a source section of that
+  role takes. Its conflicts, and the code cache, are the source path's.
+- `DecodedScript::Module(ModuleBytecode)`: the finished module with the shape
+  above, registered with `Register::register_module_bytecode` and listed in
+  `ContainerSources::module_bytecode`. Text and module bytecode at one URL
+  are `SourceError::ConflictingSection`; equal module bytecode at one URL is
+  one registration.
+- `Err(reason)`: the whole container is refused, as
+  `SourceError::DecodeScript { input, section, kind, reason }`, which names
+  the section, its kind and the reason, each bounded as other diagnostics are.
+
+Who vouches for a `Module` answer: the embedder. `ModuleBytecode` is the
+bridge's type (`bobcat_core::ModuleBytecode`); its safe producer is
+`ModuleBytecode::compile`, and `ModuleBytecode::from_framed` is `unsafe`
+because the engine does not verify module bytecode (`docs/resource-cache-design.md`,
+"Registered module bytecode"). `bobcat-source` does not read the answer
+either, so it does not check the module name: a module whose inner name is
+not its URL fails when it is loaded, with a catchable `TypeError`, as that
+section of the design states. There is no conversion cache, no decoder
+identity in any key, and no asynchronous decode. The API names no bytecode
+format; a decoder for one lives with the embedder that needs it.
+
+`crates/bobcat-source/tests/script_decoder.rs` pins the offers per fixture,
+runs four hand-written cards (`packages/reactlynx-test-fixtures/bytecode-cards`,
+encoded by `scripts/bytecode-bundles.ts`) end to end with `Source` and with
+`Module` answers against their source twins, and covers the refusals.
 
 ## Original consolidation validation
 

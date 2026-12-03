@@ -4361,7 +4361,10 @@ consequential choice about whether to follow the spec or the quirk.
   evaluating is reported at the `requireModule` that reached it, which is where
   native reports it too. This covers bundle bodies only: a **named Lepus
   chunk** is not a module, and `__LoadLepusChunk` loads and runs it again on
-  every call, as native does. **A lazy container's section is a body too**, so
+  every call, as native does. A named Lepus chunk an embedder's script
+  decoder answered as module bytecode is a module evaluated once whose
+  default export is the chunk's script function, which `__LoadLepusChunk`
+  calls on every call, so its script also runs on every call. **A lazy container's section is a body too**, so
   MTS's `lynx.loadScript(key, {bundleName})` evaluates it once per realm on
   that thread as well.
 - **`lynx.fetchBundle` answers native's `{wait, then}` object, not web-core's
