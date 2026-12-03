@@ -31,11 +31,13 @@ mod ime;
 mod keys;
 #[cfg(target_os = "macos")]
 mod macos;
+mod measure;
 mod page;
 mod screenshot;
 #[cfg(target_os = "macos")]
 mod vsync;
 
+pub use measure::{MemoryProbe, MemoryReading};
 pub use screenshot::ScreenshotError;
 
 pub const USAGE: &str = "\
@@ -158,12 +160,32 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<(), CliError
                 .spawn(bobcat_core::preload_system_fonts);
             let program = page::Program::load(&options.input)?;
             if options.headless {
-                headless::run(&program, &options)
+                headless::run(&program, &options, None)
             } else {
                 run_headed(program, &options)
             }
         }
     }
+}
+
+pub fn run_measured(
+    arguments: impl IntoIterator<Item = OsString>,
+    probe: MemoryProbe,
+) -> Result<(), CliError> {
+    let meter = measure::Meter::start(probe);
+    let args::Invocation::Run(options) = args::parse(arguments)? else {
+        return Err(CliError::arguments(
+            "a measured run takes only a `--headless` run, not `--help` or `--version`",
+        ));
+    };
+    if !options.headless {
+        return Err(CliError::arguments("a measured run needs `--headless`"));
+    }
+    bobcat_core::preload_system_fonts();
+    meter.report("fonts");
+    let program = page::Program::load(&options.input)?;
+    meter.report("loaded");
+    headless::run(&program, &options, Some(&meter))
 }
 
 fn start_group<R: bobcat_core::EventRequester>(

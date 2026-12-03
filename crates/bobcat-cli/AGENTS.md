@@ -94,7 +94,8 @@ Both expose a GDB-like stdin command prompt (`continue`, `pause`, `frame`,
 `screenshot`, `help`, `quit`; headless also `set/show vsync`), with editing
 commands that drive a page without a keyboard: `tap X Y`, `key KEY [TEXT]`,
 `compose TEXT [START END]`, `commit TEXT` and `show text-input` (the last
-published `TextInputState` as one line);
+published `TextInputState` as one line), and the measurement commands
+`frames N`, `wheel X Y DX DY` and `show memory [LABEL]` (below);
 `tests/fixtures/editable.lynx.xml` is a page with one logging editing host. Screenshots are
 captured only through that live prompt — there is no one-shot startup flag —
 and PNG readback happens only on a screenshot.
@@ -112,6 +113,93 @@ default linear display, visible overflow, and selector support; a present
 background section is registered under the native in-memory URL
 `bobcat-memory://lynx-xml/app-service.js` and named in
 `ViewSources::background_entry`, so the view's BTS Worker imports and runs it.
+
+## Measuring a card
+
+`examples/measure.rs` is the headless CLI with a memory probe. It installs a
+counting global allocator over `std::alloc::System` and passes
+`cli::run_measured` a `MemoryProbe`, a function returning a `MemoryReading`.
+The allocator, every `unsafe` block and every OS memory call are in the
+example: the library and the `bobcat` binary have neither, and `bobcat`
+behaves as before. `run_measured` takes the same arguments as `bobcat` but
+only a `--headless` run, and scans the system fonts on the calling thread
+(`bobcat_core::preload_system_fonts`) instead of on the `bobcat-fonts` thread,
+so the scan is inside the `fonts` reading.
+
+The run prints one line on standard output at `start` (before anything else),
+`fonts` (after the font scan), `loaded` (after `Program::load`), `group`
+(after `start_group`), `view` (after `create_lynx_view`), `painter` (after
+`Painter::new`, which creates the GPU device, and `attach`), `first-frame`
+(the first frame drawn) and `closed` (painter, view, group and resources
+dropped, in the order the headless session always drops them), and one more
+on each `show memory`:
+
+```text
+memory label=<label> elapsed_ms=<ms since start> heap_live=<bytes> heap_peak=<bytes> allocations=<count> footprint=<bytes>
+```
+
+`heap_live` is the bytes allocated and not freed; `heap_peak` the highest
+`heap_live` since the previous reading; `allocations` the calls to `alloc`,
+`alloc_zeroed` and `realloc` since the previous reading; `footprint` the
+process footprint the OS reports (macOS `ri_phys_footprint` from
+`proc_pid_rusage`, Linux `VmRSS`), absent on other platforms. Every value is
+an integer, so two runs compare with standard text tools.
+
+The three console commands, in either binary:
+
+- `show memory [LABEL]` prints a reading labelled `LABEL` (default `memory`;
+  one word, no `=`). In `bobcat` it prints a line saying that binary has no
+  probe.
+- `frames N` (1..10000) renders N frames one after another through the
+  headless `frame` path and prints
+  `frames count=<n> draw_us_median=.. draw_us_min=.. draw_us_max=.. turn_us_median=.. turn_us_min=.. turn_us_max=..`:
+  `draw` is the `Painter::draw_posted` call, `turn` the whole frame (post,
+  service, draw), in microseconds. Each frame is forced, so a still page is
+  drawn every time.
+- `wheel X Y DX DY` dispatches one wheel event at viewport CSS px X,Y with
+  delta DX,DY.
+
+The benchmark cards are the showcase's: `pnpm --filter @explorer/showcase
+build` writes `packages/explorer-showcase/dist/benchmark/<id>.web.bundle`, one
+per entry of `packages/explorer-showcase/benchmark/catalog.ts`. A measurement
+at a 390x844 viewport and device-pixel ratio 3, from the repository root:
+
+```sh
+printf 'frames 60\nshow memory steady\nquit\n' | cargo run --release -p bobcat-cli --example measure -- \
+  -i "file://$PWD/packages/explorer-showcase/dist/benchmark/long-list.web.bundle" \
+  --headless --viewport 390x844 --dpr 3
+```
+
+Timings are only meaningful from a `--release` build.
+
+`crates/bobcat-cli/scripts/measure-cards.py` runs the example once per card,
+one process each, with the fixed input `frames 60`, `show memory steady`,
+`wheel 195 400 0 600`, `frames 30`, `show memory after-wheel`, `quit` and a
+120 s limit per card, and prints one Markdown table row per card (heap and
+footprint in MB, draw medians in µs, the first line of the card's standard
+error). From the repository root, after a release build of the example and
+the showcase build:
+
+```sh
+python3 crates/bobcat-cli/scripts/measure-cards.py [--binary PATH] [--cards DIR] [--viewport WxH] [--dpr RATIO] [CARD_ID ...]
+```
+
+Measured on 2026-12-03 on an Apple-silicon Mac, release build, 390x844 at
+device-pixel ratio 3, 24 cards, two runs:
+
+- `heap_live` at `steady` was the same within 0.3 MB between the two runs on
+  every card, and `footprint` within about 1.2 MB.
+- The draw medians of `frames 60` in `bobcat` and in `measure` were the same
+  within 2% on the four cards compared (complicated-text 5068 vs 5043 µs,
+  colorful-view 987 vs 966, long-list 755 vs 763, image-animation 4778 vs
+  4798): the counting allocator did not show in frame times.
+- Frame times varied between runs: the still-frame draw median of the list
+  cards came out at either about 0.77 ms or about 1.05 ms (long-list 763 then
+  1080 µs; ten-thousand-long-list 788 then 1056 µs). A frame-time comparison
+  therefore needs several runs per side; a heap comparison did not.
+- The first run of a newly built binary reached `first-frame` on long-list
+  after 1263 ms, against 73 ms in the runs after it. Discard the first run
+  after a build.
 
 ## The `server` feature
 

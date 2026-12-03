@@ -392,6 +392,7 @@ dependencies = [
  "flume",
  "hmac 0.13.0",
  "image",
+ "libc",
  "png",
  "pollster",
  "prime-radiant",
