@@ -27,8 +27,8 @@ it to `Resources::with_platform`. Five things live here and nowhere else in
 the workspace.
 
 **Transports**: contents the embedder registers under any URL, kept in a
-`vant::registry::Registry<PreparsedStyleSheet>` per scope
-(`Resources::register` and `register_style_sheet`, which are also its
+`vant::registry::Registry<PreparsedStyleSheet, VerifiedModule>` per scope
+(`Resources::register`, `register_style_sheet` and `register_module_bytecode`, which are also its
 `vant::registry::Register` implementation and add the stylesheet-cache
 invalidation a registration change needs, or a `ContainerInstaller`'s
 own `Registrar` for the sections of a container it recognized in a plain

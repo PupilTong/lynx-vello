@@ -55,6 +55,42 @@ impl Default for QuickJsConfig {
     }
 }
 
+/// The body of one module answer: source text, or verified module bytecode
+/// of the engine's format, which the engine reads computing stack sizes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ModuleBody<'a> {
+    Text(&'a str),
+    Bytecode(&'a quickjs::bytecode::VerifiedModule),
+}
+
+/// A module answer's body, owned, as [`crate::realm::owner::module_answer`]
+/// reads it out of a [`crate::resource::LoadedSource`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum LoadedModule {
+    Text(String),
+    Bytecode(quickjs::bytecode::VerifiedModule),
+}
+
+impl LoadedModule {
+    pub(crate) fn body(&self) -> ModuleBody<'_> {
+        match self {
+            Self::Text(text) => ModuleBody::Text(text),
+            Self::Bytecode(module) => ModuleBody::Bytecode(module),
+        }
+    }
+}
+
+/// One realm on a [`ScriptRuntime`] — one view's global object, modules and
+/// host functions — with Bobcat's job policy on it.
+///
+/// A group opens one of these per view on one runtime, so everything the
+/// runtime owns is shared: the heap, the atom table, the promise-job queue,
+/// the execution limits. Everything a *failure* is made of is not: a
+/// checkpoint run through this realm reports this realm's rejections alone,
+/// so one view's broken script cannot be reported to another's.
+///
+/// Created on the thread that will own it — the engine-owned Lynx main
+/// thread — and never moved off it, which is why nothing here is `Send`.
 pub(crate) struct ScriptEngine {
     realm: quickjs::Context,
     exports: [OnceCell<(quickjs::Value, quickjs::Member)>; Export::COUNT],
@@ -285,11 +321,26 @@ impl ScriptEngine {
         self.realm.take_module_request()
     }
 
+    /// Answers one module request of this realm's with its source and
+    /// response URL, or with why there is none, and resumes the imports
+    /// waiting on it.
+    ///
+    /// The bridge passes the URL and the error text on as C strings, and
+    /// refuses one containing a NUL without completing the module, which
+    /// would leave the import pending forever. So both are made safe here,
+    /// for every caller: a NUL in the error text is replaced with U+FFFD, and
+    /// a response URL containing one fails the module instead, because the
+    /// replaced URL would name an address the fetcher never answered for.
+    ///
+    /// Module bytecode is verified already ([`LoadedModule::Bytecode`]) and
+    /// is handed to the bridge as it is; the engine's read when the module
+    /// is compiled, which computes every function's stack size, is what can
+    /// still refuse it, and its refusal fails the import with the reason.
     pub(crate) fn complete_module(
         &self,
         runtime: &mut ScriptRuntime,
         name: &str,
-        result: Result<(&str, &str), &str>,
+        result: Result<(&str, ModuleBody<'_>), &str>,
     ) -> Result<(), ScriptError> {
         const PHASE: ScriptErrorPhase = ScriptErrorPhase::ExecuteModule;
         let result = match result {
@@ -300,7 +351,10 @@ impl ScriptEngine {
             Err(error) => Err(error.replace('\0', "\u{fffd}")),
         };
         let completed = match result {
-            Ok((url, text)) => match self.code.module_code(name, text) {
+            // The code cache's choice is about how the text becomes a
+            // module, never what it is: the module behaves the same either
+            // way, so a text it does not cache keeps the plain completion.
+            Ok((url, ModuleBody::Text(text))) => match self.code.module_code(name, text) {
                 crate::code_cache::ModuleCode::Compile => {
                     self.realm.complete_module(name, Ok((url, text)))
                 }
@@ -308,6 +362,9 @@ impl ScriptEngine {
                     .realm
                     .complete_module_with(name, url, text, code.as_bridge()),
             },
+            Ok((url, ModuleBody::Bytecode(module))) => {
+                self.realm.complete_module_bytecode(name, url, module)
+            }
             Err(error) => self.realm.complete_module(name, Err(error.as_str())),
         };
         completed.map_err(|error| map_quickjs_error(error, PHASE))?;
@@ -925,7 +982,10 @@ mod tests {
             .complete_module(
                 &mut runtime,
                 "app:///url.js",
-                Ok(("app:///redirected\0.js", "export default 1;")),
+                Ok((
+                    "app:///redirected\0.js",
+                    ModuleBody::Text("export default 1;"),
+                )),
             )
             .expect("a response URL with a NUL completes the module");
         engine

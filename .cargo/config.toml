@@ -28,6 +28,10 @@ rustflags = [
     "target-feature=+atomics,+bulk-memory,+bulk-memory-opt,+extended-const,+multivalue,+mutable-globals,+nontrapping-fptoint,+reference-types,+relaxed-simd,+sign-ext,+simd128,+tail-call",
     "-C",
     "link-arg=--shared-memory",
+    # A host may verify a module on the initial worker. QuickJS needs its
+    # 1 MiB stack budget below the current pointer to compile regexp literals.
+    "-C",
+    "link-arg=-zstack-size=2097152",
     "-C",
     "link-arg=--initial-memory=134217728",
     "-C",

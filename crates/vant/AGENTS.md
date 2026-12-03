@@ -72,15 +72,14 @@ type and depends only on `bytes`, `http`, `url`, `serde_json`, `thiserror`,
   file; they expire 15 days after their last use, under a byte budget, and
   all at once when the `EngineId` changes.
 - **The registry** (`registry`): contents the embedder already holds, served
-  under a URL of its choosing. `Registry<S>` maps a normalized URL to a
-  `Registered<S>` — bytes with an optional media type, or a stylesheet the
-  host already parsed — and is generic over that stylesheet type `S`, since
-  this crate names no style type. `Register<S>` (`register`,
-  `register_style_sheet`) is what a registration is written through, and
-  `RegisterInBackground<S>` adds running an install off the calling thread
-  while every source request under the container URL is held; a source parser
-  takes these and names no fetcher. `Registrar<S>` is `Register` over a
-  registry alone, which is what a `ContainerInstaller<S>` — the hook that
+  under a URL of its choosing. `Registry<S, M>` maps each normalized URL
+  to bytes with an optional media type, a parsed stylesheet (`S`) or a
+  verified module (`M`). The host supplies both types.
+  `Register<S, M>` exposes `register`, `register_style_sheet` and
+  `register_module_bytecode`. `RegisterInBackground<S, M>` runs an install
+  off the calling thread while every source request under the container URL is held; a source parser
+  takes these and names no fetcher. `Registrar<S, M>` is `Register` over a
+  registry alone, which is what a `ContainerInstaller<S, M>` — the hook that
   registers the sections of a container found in a plain fetch's bytes —
   writes through on whichever thread the load finished. The holds a
   background install places are not here: they wait on a tokio channel, so

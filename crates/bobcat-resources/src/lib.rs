@@ -97,7 +97,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use bobcat_core::resource::ResourceFetcher;
+use bobcat_core::resource::{ResourceFetcher, VerifiedModule};
 use bobcat_core::{
     ClockInstant, FrameImages, ImageReports, ImageResidency, ImageSizeHint, PictureId, PictureKey,
     PreparsedStyleSheet,
@@ -141,9 +141,14 @@ use crate::executor::Wakeup;
 use crate::images::{Completion, ImageState};
 use crate::transport::{Fetched, HttpSettings, Transports};
 
-pub type Registrar = vant::registry::Registrar<PreparsedStyleSheet>;
+/// What a [`ContainerInstaller`] registers through: the registry alone,
+/// reachable from the thread the load finished on
+/// ([`vant::registry::Registrar`], over this system's stylesheet and verified
+/// module types).
+pub type Registrar = vant::registry::Registrar<PreparsedStyleSheet, VerifiedModule>;
 
-pub(crate) type Registry = vant::registry::Registry<PreparsedStyleSheet>;
+/// The registered contents of one scope.
+pub(crate) type Registry = vant::registry::Registry<PreparsedStyleSheet, VerifiedModule>;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub type DefaultPlatform = platform::NativePlatform;
@@ -183,7 +188,18 @@ pub struct ResourcesConfig {
     pub worker_threads: usize,
     pub decode_parallelism: Option<usize>,
     pub log_to_stderr: bool,
-    pub container_installer: Option<Arc<dyn ContainerInstaller<PreparsedStyleSheet>>>,
+    /// What a plain
+    /// [`SourceRequest::Fetch`](bobcat_core::resource::SourceRequest::Fetch)
+    /// offers its bytes to before answering: the hook that makes a fetched
+    /// Lynx container's sections loadable afterwards.
+    ///
+    /// `None`, the default, changes nothing about the fetch — it still
+    /// completes, exactly as an image fetch does. A host that wants
+    /// `lynx.fetchBundle` to install lazy bundles passes
+    /// `bobcat_source::BundleInstaller`, which registers a fetched container
+    /// by the same `ContainerSources` path a page's own takes.
+    pub container_installer:
+        Option<Arc<dyn ContainerInstaller<PreparsedStyleSheet, VerifiedModule>>>,
 }
 
 impl Default for ResourcesConfig {
@@ -404,7 +420,7 @@ pub(crate) struct Shared<P: Platform> {
     completions: tokio::sync::mpsc::UnboundedSender<Completion<FrameOf<P>>>,
     wakeup: Wakeup,
     log_to_stderr: bool,
-    container_installer: Option<Arc<dyn ContainerInstaller<PreparsedStyleSheet>>>,
+    container_installer: Option<Arc<dyn ContainerInstaller<PreparsedStyleSheet, VerifiedModule>>>,
     notes: Mutex<Vec<String>>,
     #[cfg(all(test, not(target_arch = "wasm32")))]
     fetch_hook: Mutex<Option<FetchHook>>,
@@ -815,6 +831,38 @@ impl<P: Platform> Resources<P> {
         Ok(url)
     }
 
+    /// Registers verified module bytecode of the engine's format under
+    /// `url`, replacing any earlier registration, as
+    /// [`Registrar::register_module_bytecode`] does. It answers a module
+    /// source request (an entry, an import, a worker script, a synchronous
+    /// load) with [`bobcat_core::resource::LoadedSource::ModuleBytecode`],
+    /// and no other request at all. The module passed every rule of the
+    /// bridge's verifier when it was made, so a realm loading it runs no
+    /// check of its own; the engine reads it computing every function's
+    /// stack size. The module name the bytes carry should be the URL the
+    /// realm requests, which is the normalized URL this answers. Invalidates
+    /// any cached stylesheet response for that URL.
+    ///
+    /// # Errors
+    ///
+    /// [`RegisterError::InvalidUrl`] for a URL that does not parse.
+    pub fn register_module_bytecode(
+        &self,
+        url: &str,
+        module: VerifiedModule,
+    ) -> Result<Url, RegisterError> {
+        let url = parse_registration_url(url)?;
+        self.style_cache.borrow_mut().remove(&url);
+        self.shared
+            .transports
+            .registry
+            .insert(&url, Registered::ModuleBytecode(module));
+        Ok(url)
+    }
+
+    /// Registers a stylesheet the host already parsed. It answers a stylesheet
+    /// source request pre-parsed, and no other request at all — it has no
+    /// bytes to give one. Replaces any cached stylesheet response for that URL.
     pub fn register_style_sheet(
         &self,
         url: &str,
@@ -955,7 +1003,7 @@ impl<P: Platform> Resources<P> {
     }
 }
 
-impl<P: Platform> Register<PreparsedStyleSheet> for Resources<P> {
+impl<P: Platform> Register<PreparsedStyleSheet, VerifiedModule> for Resources<P> {
     fn register(
         &self,
         url: &str,
@@ -972,9 +1020,17 @@ impl<P: Platform> Register<PreparsedStyleSheet> for Resources<P> {
     ) -> Result<Url, RegisterError> {
         Self::register_style_sheet(self, url, sheet)
     }
+
+    fn register_module_bytecode(
+        &self,
+        url: &str,
+        module: VerifiedModule,
+    ) -> Result<Url, RegisterError> {
+        Self::register_module_bytecode(self, url, module)
+    }
 }
 
-impl<P: Platform> RegisterInBackground<PreparsedStyleSheet> for Resources<P> {
+impl<P: Platform> RegisterInBackground<PreparsedStyleSheet, VerifiedModule> for Resources<P> {
     fn register_in_background(
         &self,
         container: &Url,

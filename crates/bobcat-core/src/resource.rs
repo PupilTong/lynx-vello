@@ -3,6 +3,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+pub use quickjs_rust_bridge::bytecode::VerifiedModule;
 pub use vant::error::{ResourceError, ResourceErrorKind, ResourceErrorPhase, RetryAdvice};
 
 use crate::style::PreparsedStyleSheet;
@@ -95,7 +96,34 @@ pub enum StyleSheetSource {
 #[derive(Clone, Debug)]
 pub enum LoadedSource {
     StyleSheet(StyleSheetSource),
-    Module { source: String, url: String },
+    Module {
+        source: String,
+        /// The response URL, after any redirect, which must be an absolute
+        /// URL: it is the script's `import.meta.url` and the base its own
+        /// relative imports resolve against. The entry's is also `__Card__`,
+        /// the base every `new Worker` URL is joined to, and an entry
+        /// answered from one that is not absolute fails the view's startup.
+        url: String,
+    },
+    /// Module bytecode of the engine's own format, answering a
+    /// [`SourceRequest::Module`] the way [`Self::Module`]'s text does: an
+    /// entry, an import, a worker script or a synchronous load. It is a
+    /// [`VerifiedModule`]: the bridge's verifier checked it against every
+    /// rule when it was made (for a `.lynx.bundle`, when the container was
+    /// registered), so the realm runs no check of its own and only reads it,
+    /// computing every function's stack size. Bytes that read refuses fail the
+    /// load with the reason (the import rejects, the synchronous load throws
+    /// a `SyntaxError`). Only a registrant supplies these, never a network
+    /// response.
+    ModuleBytecode {
+        module: VerifiedModule,
+        /// The response URL, as for [`Self::Module`]. The module name the
+        /// bytes carry should be the URL the module is requested by.
+        url: String,
+    },
+    /// One `@font-face` source's bytes, unvalidated: a font file is binary,
+    /// so nothing here decodes or transcodes it. The font backend is what
+    /// rejects bytes that are not a face.
     Font(terminus::link::FontBlob),
     Fetched(FetchOutcome),
 }

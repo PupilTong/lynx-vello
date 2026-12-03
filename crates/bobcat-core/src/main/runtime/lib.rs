@@ -2599,8 +2599,12 @@ await Promise.resolve().then(() => __FlushElementTree());
         self.run_boot_module(js_runtime)?;
         let requested = self.take_module_request();
         debug_assert_eq!(requested, self.entry_module_name().ok());
-        self.complete_entry(js_runtime, source_name, &card_entry(source))
-            .expect("naming an entry by an absolute URL does not fail")?;
+        self.complete_entry(
+            js_runtime,
+            source_name,
+            crate::main::quickjs::ModuleBody::Text(&card_entry(source)),
+        )
+        .expect("naming an entry by an absolute URL does not fail")?;
         let finished = self.main_module_finished().map(|_| ());
         let collected = self.finish_batch(js_runtime, finished.is_ok());
         finished.and(collected)
@@ -2633,8 +2637,12 @@ await Promise.resolve().then(() => __FlushElementTree());
         source_name.clone_into(&mut self.entry);
         self.run_boot_module(js_runtime)?;
         assert_eq!(self.take_module_request(), self.entry_module_name().ok());
-        self.complete_entry(js_runtime, source_name, &card_entry(source))
-            .expect("naming an entry by an absolute URL does not fail")
+        self.complete_entry(
+            js_runtime,
+            source_name,
+            crate::main::quickjs::ModuleBody::Text(&card_entry(source)),
+        )
+        .expect("naming an entry by an absolute URL does not fail")
     }
 
     pub(crate) fn take_module_request(&mut self) -> Option<String> {
@@ -2649,7 +2657,7 @@ await Promise.resolve().then(() => __FlushElementTree());
         &mut self,
         js_runtime: &mut ScriptRuntime,
         url: &str,
-        source: &str,
+        body: crate::main::quickjs::ModuleBody<'_>,
     ) -> Result<Result<(), MainThreadError>, LynxViewError> {
         let booting = |error| MainThreadError::from_engine("booting the MTS entry", error);
         let starting = |error| LynxViewError::Script(booting(error).into_script_error());
@@ -2672,7 +2680,7 @@ await Promise.resolve().then(() => __FlushElementTree());
         Ok(self
             .core
             .engine
-            .complete_module(js_runtime, &name, Ok((url, source)))
+            .complete_module(js_runtime, &name, Ok((url, body)))
             .map_err(booting))
     }
 

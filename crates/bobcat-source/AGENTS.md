@@ -10,8 +10,8 @@ The single owner of Lynx source parsing and adaptation: the always-available
 and resource registration. Native and Wasm embedders share that API; IO and
 resource-scope lifetime stay the host's. The crate depends on `bobcat-core`
 and `vant` and on no fetcher: every registration is written through
-`vant::registry`'s traits (`&impl Register<PreparsedStyleSheet>`, or
-`&impl RegisterInBackground<PreparsedStyleSheet>` for the deferred path), which
+`vant::registry`'s traits (`&impl Register<PreparsedStyleSheet, VerifiedModule>`, or
+`&impl RegisterInBackground<PreparsedStyleSheet, VerifiedModule>` for the deferred path), which
 `bobcat_resources::Resources` implements, and `bobcat-resources` is a
 dev-dependency its tests boot cards with.
 

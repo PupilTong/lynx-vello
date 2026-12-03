@@ -58,6 +58,9 @@ png = { workspace = true }
 # `ViewResources` with no commit between them.
 pollster = { workspace = true }
 terminus = { workspace = true }
+# The tests of module bytecode registration make a `VerifiedModule`, which
+# only the bridge's `Verifier` constructs.
+quickjs-rust-bridge = { workspace = true }
 # `rt` and `sync` come from `[dependencies]`; every test is a default-flavour
 # `#[tokio::test]`, so only the attribute macro is missing.
 tokio = { workspace = true, features = ["macros"] }

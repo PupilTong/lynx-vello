@@ -64,7 +64,7 @@
 
 use std::rc::Rc;
 
-use quickjs_rust_bridge::{HostArgument, HostValue, RequiredKind, RequiredSource};
+use quickjs_rust_bridge::{HostArgument, HostValue, RequiredBody, RequiredKind, RequiredSource};
 
 use crate::esm::{ENGINE_MODULE_PREFIXES, HOST_MODULE_SPECIFIER, NATIVE_MODULE_ESM_PREFIX};
 use crate::future::{FutureTable, ModuleSource, Settled};
@@ -166,7 +166,12 @@ async fn required_source(answer: SourceAnswer) -> Result<RequiredSource, String>
         LoadedSource::Module { source, url } => Ok(RequiredSource {
             kind: kind_of(&url),
             url,
-            text: source,
+            body: RequiredBody::Text(source),
+        }),
+        LoadedSource::ModuleBytecode { module, url } => Ok(RequiredSource {
+            kind: RequiredKind::Module,
+            url,
+            body: RequiredBody::ModuleBytecode(module),
         }),
         LoadedSource::StyleSheet(_) => Err("the fetcher returned a stylesheet".to_owned()),
         LoadedSource::Font(_) => Err("the fetcher returned a font".to_owned()),
