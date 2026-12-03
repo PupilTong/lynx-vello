@@ -164,6 +164,80 @@ pub const MTS_CHUNK_PREAMBLE: &str = concat!(
     "} from \"bobcat:element\"; ",
 );
 
+pub const MTS_CHUNK_IMPORTS: &[(&str, &[&str])] = &[
+    (
+        "bobcat:runtime",
+        &[
+            "__Card__",
+            "lynx",
+            "console",
+            "SystemInfo",
+            "__globalProps",
+            "NativeModules",
+            "_AddEventListener",
+            "_ReportError",
+            "_SetSourceMapRelease",
+            "__OnLifecycleEvent",
+            "__LoadLepusChunk",
+            "__LoadStyleSheet",
+            "__AdoptStyleSheet",
+        ],
+    ),
+    (
+        "bobcat:element",
+        &[
+            "__CreatePage",
+            "__CreateElement",
+            "__CreateWrapperElement",
+            "__CreateText",
+            "__CreateImage",
+            "__CreateView",
+            "__CreateScrollView",
+            "__CreateRawText",
+            "__CreateList",
+            "__CreateFrame",
+            "__AppendElement",
+            "__InsertElementBefore",
+            "__RemoveElement",
+            "__ReplaceElement",
+            "__ReplaceElements",
+            "__SwapElement",
+            "__SetClasses",
+            "__SetID",
+            "__GetID",
+            "__GetTag",
+            "__GetChildren",
+            "__GetAttributeByName",
+            "__GetAttributeNames",
+            "__GetElementUniqueID",
+            "__SetDataset",
+            "__GetDataset",
+            "__AddDataset",
+            "__SetInlineStyles",
+            "__AddInlineStyle",
+            "__SetCSSId",
+            "__SetAttribute",
+            "__UpdateListCallbacks",
+            "__AddEvent",
+            "__GetEvent",
+            "__GetEvents",
+            "__SetEvents",
+            "__AddEventListener",
+            "__RemoveEventListener",
+            "__StopPropagation",
+            "__StopImmediatePropagation",
+            "__CreateEvent",
+            "__DispatchEvent",
+            "__GetPageElement",
+            "__QuerySelector",
+            "__QuerySelectorAll",
+            "__InvokeUIMethod",
+            "__GetComputedStyleByKey",
+            "__FlushElementTree",
+        ],
+    ),
+];
+
 pub(crate) const BTS_RUNTIME_MODULE_SPECIFIER: &str = "bobcat:bts-runtime";
 
 pub const BTS_CHUNK_PREAMBLE: &str = concat!(
@@ -176,6 +250,49 @@ pub const BTS_CHUNK_PREAMBLE: &str = concat!(
     "alert = undefined, confirm = undefined, prompt = undefined, webkit = undefined, ",
     "Reporter = undefined, print = undefined, global = undefined; ",
 );
+
+pub const BTS_CHUNK_IMPORTS: &[(&str, &[&str])] = &[(
+    "bobcat:bts-runtime",
+    &[
+        "lynx",
+        "lynxCoreInject",
+        "NativeModules",
+        "console",
+        "SystemInfo",
+        "Card",
+        "Component",
+        "nativeAppId",
+        "Behavior",
+        "LynxJSBI",
+        "setTimeout",
+        "setInterval",
+        "clearTimeout",
+        "clearInterval",
+        "requestAnimationFrame",
+        "cancelAnimationFrame",
+    ],
+)];
+
+pub const BTS_CHUNK_UNDEFINED: &[&str] = &[
+    "postMessage",
+    "ReactLynx",
+    "window",
+    "document",
+    "frames",
+    "location",
+    "navigator",
+    "localStorage",
+    "history",
+    "Caches",
+    "screen",
+    "alert",
+    "confirm",
+    "prompt",
+    "webkit",
+    "Reporter",
+    "print",
+    "global",
+];
 
 pub(crate) const SECTION_URL_MODULE_SPECIFIER: &str = "bobcat:section-url";
 
@@ -255,6 +372,33 @@ pub(crate) fn build_main_runtime() -> Result<ScriptRuntime, ScriptError> {
 #[cfg(test)]
 mod tests {
     use super::BUILTIN_MODULES;
+
+    #[test]
+    fn preamble_data_renders_to_the_preamble_text() {
+        fn imports(lists: &[(&str, &[&str])]) -> String {
+            use std::fmt::Write as _;
+            lists
+                .iter()
+                .fold(String::new(), |mut text, (specifier, names)| {
+                    let _ = write!(
+                        text,
+                        "import {{ {} }} from \"{specifier}\"; ",
+                        names.join(", ")
+                    );
+                    text
+                })
+        }
+        assert_eq!(imports(super::MTS_CHUNK_IMPORTS), super::MTS_CHUNK_PREAMBLE);
+        let undefined = super::BTS_CHUNK_UNDEFINED
+            .iter()
+            .map(|name| format!("{name} = undefined"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        assert_eq!(
+            format!("{}const {undefined}; ", imports(super::BTS_CHUNK_IMPORTS)),
+            super::BTS_CHUNK_PREAMBLE
+        );
+    }
 
     const TSCONFIG: &str = include_str!("../../../packages/bobcat-element/src/tsconfig.json");
 
