@@ -100,7 +100,7 @@ fn with_tail(mut code: Vec<Instruction>) -> Vec<Instruction> {
 
 #[test]
 fn programs_built_through_the_model_load_and_run() {
-    let (mut runtime, mut realm) = realm();
+    let (mut runtime, realm) = realm();
 
     // `globalThis.built = 40 + 2`, as a script.
     let mut program = script(Function::new(FunctionKind::Normal));

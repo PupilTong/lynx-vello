@@ -88,7 +88,7 @@ fn what_the_fork_writes_round_trips_and_verifies() {
 #[test]
 fn checked_scripts_run_as_compiled() {
     let run = |bytes: &[u8]| {
-        let (mut runtime, mut runner) = realm();
+        let (mut runtime, runner) = realm();
         let result = runner.evaluate_script_bytecode(bytes).map(|_| ());
         let _ = runtime.drain_pending_jobs(&runner);
         let global = runner.global_object().unwrap();
