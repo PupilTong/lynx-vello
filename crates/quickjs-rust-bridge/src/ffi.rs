@@ -60,6 +60,7 @@ pub(crate) const REQUIRED_COMMONJS: i32 = 0;
 pub(crate) const REQUIRED_JSON: i32 = 1;
 pub(crate) const REQUIRED_MODULE: i32 = 2;
 pub(crate) const REQUIRED_DETECT: i32 = 3;
+pub(crate) const REQUIRED_MODULE_BYTECODE: i32 = 4;
 
 #[repr(C)]
 pub(crate) struct QjsRequiredSource {

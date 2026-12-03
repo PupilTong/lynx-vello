@@ -112,7 +112,7 @@ impl Realm {
             asked.to_owned(),
             quickjs::RequiredSource {
                 url: url.to_owned(),
-                text: text.to_owned(),
+                body: quickjs::RequiredBody::Text(text.to_owned()),
                 kind,
             },
         );

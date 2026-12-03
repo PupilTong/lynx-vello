@@ -301,6 +301,11 @@ enum QjsRequiredKind {
     QJS_REQUIRED_JSON = 1,
     QJS_REQUIRED_MODULE = 2,
     QJS_REQUIRED_DETECT = 3,
+    /* Module bytecode the host vouches for (`RequiredBody::ModuleBytecode`):
+       `text` and `text_length` are the payload inside the bridge's frame,
+       stored as a strict source and read as one, and the load is a module's
+       whatever else the host says. Never a cache's, and never captured. */
+    QJS_REQUIRED_MODULE_BYTECODE = 4,
 };
 
 /* One synchronous source load. The host fills either the three source fields
@@ -585,6 +590,8 @@ _Static_assert(QJS_REQUIRED_MODULE == 2,
                "Rust QJS_REQUIRED_MODULE must match shim.c");
 _Static_assert(QJS_REQUIRED_DETECT == 3,
                "Rust QJS_REQUIRED_DETECT must match shim.c");
+_Static_assert(QJS_REQUIRED_MODULE_BYTECODE == 4,
+               "Rust QJS_REQUIRED_MODULE_BYTECODE must match shim.c");
 
 enum QjsRejectionStatus {
     QJS_REJECTION_NONE = 0,
@@ -1004,7 +1011,16 @@ static void qjs_drop_read_module(JSContext *raw, JSValue module) {
    `JS_ReadModule`'s failure path releases both of the module's references,
    which frees it and takes it off the loaded-module list. The host's own
    checks (its checksum, and the engine id the bridge frames every capture
-   with) still keep most such bytes from arriving here. */
+   with) still keep most such bytes from arriving here.
+
+   A strict source's bytes are read with `JS_READ_OBJ_COMPUTE_STACK_SIZE`:
+   they are module bytecode the host vouches for, whose writer need not be
+   this build's compiler, so each function's stack size is computed from its
+   instructions rather than taken from the bytes, and a function whose size
+   cannot be computed refuses the read. The read trusts the rest of their
+   structure; the bridge's `ModuleBytecode::from_framed` states that
+   contract. A cache's bytes are this build's own captures and are read as
+   they are. */
 static JSValue qjs_read_cached_module(QjsContext *context,
                                       const QjsModuleSource *source) {
     JSContext *raw = context->raw;
@@ -1015,7 +1031,10 @@ static JSValue qjs_read_cached_module(QjsContext *context,
 
     compiled = JS_ReadObject(raw, source->owned_bytecode,
                              source->owned_bytecode_length,
-                             JS_READ_OBJ_BYTECODE);
+                             source->strict
+                                 ? JS_READ_OBJ_BYTECODE |
+                                       JS_READ_OBJ_COMPUTE_STACK_SIZE
+                                 : JS_READ_OBJ_BYTECODE);
     if (JS_IsException(compiled)) {
         qjs_discard_pending(raw);
         return JS_UNDEFINED;
@@ -1243,6 +1262,25 @@ int qjs_context_complete_module_code(QjsContext *context, const char *name,
                                      size_t bytecode_length, int capture,
                                      int strict);
 
+/* Stores what a synchronous load answered as this realm's source of `name`:
+   text, with `bytecode` to read in its place and `capture` as
+   `qjs_context_complete_module_code` takes them, or module bytecode the host
+   vouches for, which is a strict source with no text and takes neither. Same
+   statuses as that completion. */
+static int qjs_complete_required(QjsContext *context, const char *name,
+                                 const QjsRequiredSource *loaded,
+                                 const uint8_t *bytecode,
+                                 size_t bytecode_length, int capture) {
+    if (loaded->kind == QJS_REQUIRED_MODULE_BYTECODE) {
+        return qjs_context_complete_module_code(
+            context, name, loaded->url, (const uint8_t *)"", 0, loaded->text,
+            loaded->text_length, 0, 1);
+    }
+    return qjs_context_complete_module_code(
+        context, name, loaded->url, loaded->text, loaded->text_length,
+        bytecode, bytecode_length, capture, 0);
+}
+
 /* Loads one import's source through the host's synchronous loader and copies
    it into this realm.
 
@@ -1272,10 +1310,10 @@ static int qjs_require_module_source(QjsContext *context, const char *name) {
     /* -5 is this name having been answered already, which is the host's own
        fetch of it having landed first: its source is this source. */
     usable = loaded.cached != NULL && loaded.cached_kind == QJS_REQUIRED_MODULE;
-    status = qjs_context_complete_module_code(
-        context, name, loaded.url, loaded.text, loaded.text_length,
-        usable ? loaded.cached : NULL, usable ? loaded.cached_length : 0,
-        loaded.capture || (loaded.cached != NULL && !usable), 0);
+    status = qjs_complete_required(
+        context, name, &loaded, usable ? loaded.cached : NULL,
+        usable ? loaded.cached_length : 0,
+        loaded.capture || (loaded.cached != NULL && !usable));
     if (status != 0 && status != -5) {
         if (!JS_HasException(context->raw)) {
             JS_ThrowInternalError(context->raw,
@@ -2431,9 +2469,8 @@ static JSValue qjs_require_module(QjsContext *context, const char *requested,
 
     /* -5 is this URL having been answered already, by the host's own fetch
        of an import of it: that source is this source, and it stands. */
-    status = qjs_context_complete_module_code(
-        context, requested, loaded->url, loaded->text, loaded->text_length,
-        bytecode, bytecode_length, capture, 0);
+    status = qjs_complete_required(context, requested, loaded, bytecode,
+                                   bytecode_length, capture);
     if (status != 0 && status != -5) {
         if (!JS_HasException(raw)) {
             JS_ThrowInternalError(raw, "module '%s' could not be completed",
@@ -2595,7 +2632,7 @@ static JSValue qjs_load_module_sync(JSContext *raw, JSValueConst this_value,
     }
     kind = loaded.kind;
     capture = loaded.capture != 0;
-    if (kind == QJS_REQUIRED_JSON) {
+    if (kind == QJS_REQUIRED_JSON || kind == QJS_REQUIRED_MODULE_BYTECODE) {
         capture = 0;
     } else if (loaded.cached != NULL) {
         if (loaded.cached_kind == QJS_REQUIRED_COMMONJS &&
@@ -2638,7 +2675,7 @@ static JSValue qjs_load_module_sync(JSContext *raw, JSValueConst this_value,
                    : QJS_REQUIRED_COMMONJS;
         loaded.text = (const uint8_t *)terminated;
     }
-    if (kind == QJS_REQUIRED_MODULE) {
+    if (kind == QJS_REQUIRED_MODULE || kind == QJS_REQUIRED_MODULE_BYTECODE) {
         /* `parameters` is a CommonJS wrapper's, and a module has none. The
            URL asked for is what the module is stored under, because that is
            the name an import of it resolves to. */

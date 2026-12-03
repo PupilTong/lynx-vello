@@ -84,6 +84,9 @@ mod implementation {
 
     #[cfg(feature = "devtools")]
     pub(crate) mod devtools;
+    mod module_bytecode;
+
+    pub use module_bytecode::ModuleBytecode;
 
     const HOST_INLINE_ARGS: usize = 8;
 
@@ -1499,7 +1502,8 @@ mod implementation {
 
     const BYTECODE_FRAME_HEADER: usize = 16;
 
-    fn frame_bytecode(payload: &[u8]) -> Vec<u8> {
+    #[must_use]
+    pub fn frame_bytecode(payload: &[u8]) -> Vec<u8> {
         let mut framed = Vec::with_capacity(BYTECODE_FRAME_HEADER + payload.len());
         framed.extend_from_slice(&bytecode_engine_id().to_le_bytes());
         framed.extend_from_slice(&(payload.len() as u64).to_le_bytes());
@@ -1507,13 +1511,27 @@ mod implementation {
         framed
     }
 
+    fn check_frame(framed: &[u8]) -> Result<&[u8], &'static str> {
+        let Some((id, rest)) = framed.split_first_chunk::<8>() else {
+            return Err("the bytecode is shorter than its frame");
+        };
+        let Some((length, payload)) = rest.split_first_chunk::<8>() else {
+            return Err("the bytecode is shorter than its frame");
+        };
+        if u64::from_le_bytes(*id) != bytecode_engine_id() {
+            return Err("the bytecode is framed for another engine build");
+        }
+        if u64::from_le_bytes(*length) != payload.len() as u64 {
+            return Err("the bytecode's length differs from the length its frame records");
+        }
+        if payload.is_empty() {
+            return Err("the bytecode frame is empty");
+        }
+        Ok(payload)
+    }
+
     fn unframe_bytecode(framed: &[u8]) -> Option<&[u8]> {
-        let (id, rest) = framed.split_first_chunk::<8>()?;
-        let (length, payload) = rest.split_first_chunk::<8>()?;
-        (u64::from_le_bytes(*id) == bytecode_engine_id()
-            && u64::from_le_bytes(*length) == payload.len() as u64
-            && !payload.is_empty())
-        .then_some(payload)
+        check_frame(framed).ok()
     }
 
     #[must_use]
@@ -1564,8 +1582,14 @@ mod implementation {
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct RequiredSource {
         pub url: String,
-        pub text: String,
+        pub body: RequiredBody,
         pub kind: RequiredKind,
+    }
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub enum RequiredBody {
+        Text(String),
+        ModuleBytecode(ModuleBytecode),
     }
 
     #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1591,6 +1615,7 @@ mod implementation {
     struct ParkedRequire {
         url: CString,
         text: String,
+        module: Option<ModuleBytecode>,
         cached: Vec<u8>,
         error: CString,
     }
@@ -1756,23 +1781,36 @@ mod implementation {
             return -1;
         }
         let loaded = loaded.and_then(|loaded| {
-            CString::new(loaded.source.url)
-                .map(|url| {
-                    (
-                        url,
-                        loaded.source.text,
-                        loaded.source.kind,
-                        loaded.cached,
-                        loaded.capture,
-                    )
-                })
+            let RequiredCode {
+                source: RequiredSource { url, body, kind },
+                cached,
+                capture,
+            } = loaded;
+            let (text, module, kind, cached, capture) = match body {
+                RequiredBody::Text(text) => (text, None, kind.as_raw(), cached, capture),
+                RequiredBody::ModuleBytecode(module) => (
+                    String::new(),
+                    Some(module),
+                    ffi::REQUIRED_MODULE_BYTECODE,
+                    None,
+                    false,
+                ),
+            };
+            CString::new(url)
+                .map(|url| (url, text, module, kind, cached, capture))
                 .map_err(|_| "the response URL contains a NUL byte".to_owned())
         });
         let mut parked = context.required.borrow_mut();
         match loaded {
-            Ok((url, text, kind, cached, capture)) => {
+            Ok((url, text, module, kind, cached, capture)) => {
                 parked.url = url;
                 parked.text = text;
+                parked.module = module;
+                let body = match &parked.module {
+                    Some(module) => unframe_bytecode(module.framed()).unwrap_or_default(),
+                    None => parked.text.as_bytes(),
+                };
+                let body = (body.as_ptr(), body.len());
                 let had_cache = cached.is_some();
                 let (cached_kind, bytes) = cached.unwrap_or((RequiredKind::CommonJs, Vec::new()));
                 parked.cached = bytes;
@@ -1786,9 +1824,9 @@ mod implementation {
                 // load, which the shim starts only after it has read them.
                 unsafe {
                     (*source).url = parked.url.as_ptr();
-                    (*source).text = parked.text.as_ptr();
-                    (*source).text_length = parked.text.len();
-                    (*source).kind = kind.as_raw();
+                    (*source).text = body.0;
+                    (*source).text_length = body.1;
+                    (*source).kind = kind;
                     (*source).cached = cached.0;
                     (*source).cached_length = cached.1;
                     (*source).cached_kind = cached_kind;
@@ -2016,6 +2054,15 @@ mod implementation {
                 )
             };
             self.completion_status(status)
+        }
+
+        pub fn complete_module_bytecode(
+            &self,
+            name: &str,
+            url: &str,
+            module: &ModuleBytecode,
+        ) -> Result<(), Error> {
+            self.complete_module_with(name, url, "", ModuleCode::Bytecode(module.framed()))
         }
 
         #[must_use]
@@ -3802,7 +3849,7 @@ mod implementation {
                     url.to_owned(),
                     RequiredSource {
                         url: url.to_owned(),
-                        text: text.to_owned(),
+                        body: RequiredBody::Text(text.to_owned()),
                         kind: RequiredKind::CommonJs,
                     },
                 );
@@ -3814,7 +3861,7 @@ mod implementation {
                     url.to_owned(),
                     RequiredSource {
                         url: response.to_owned(),
-                        text: text.to_owned(),
+                        body: RequiredBody::Text(text.to_owned()),
                         kind: RequiredKind::CommonJs,
                     },
                 );
@@ -3826,7 +3873,7 @@ mod implementation {
                     url.to_owned(),
                     RequiredSource {
                         url: url.to_owned(),
-                        text: text.to_owned(),
+                        body: RequiredBody::Text(text.to_owned()),
                         kind: RequiredKind::Json,
                     },
                 );
@@ -3838,7 +3885,7 @@ mod implementation {
                     url.to_owned(),
                     RequiredSource {
                         url: url.to_owned(),
-                        text: text.to_owned(),
+                        body: RequiredBody::Text(text.to_owned()),
                         kind: RequiredKind::Module,
                     },
                 );
@@ -3850,7 +3897,7 @@ mod implementation {
                     url.to_owned(),
                     RequiredSource {
                         url: response.to_owned(),
-                        text: text.to_owned(),
+                        body: RequiredBody::Text(text.to_owned()),
                         kind: RequiredKind::Module,
                     },
                 );
@@ -3862,7 +3909,7 @@ mod implementation {
                     url.to_owned(),
                     RequiredSource {
                         url: url.to_owned(),
-                        text: text.to_owned(),
+                        body: RequiredBody::Text(text.to_owned()),
                         kind: RequiredKind::Detect,
                     },
                 );
@@ -4251,7 +4298,9 @@ mod implementation {
                     };
                     Ok(RequiredSource {
                         url: url.to_owned(),
-                        text: format!("{text}\nexport const entered = {entered};"),
+                        body: RequiredBody::Text(format!(
+                            "{text}\nexport const entered = {entered};"
+                        )),
                         kind: RequiredKind::Module,
                     })
                 })
@@ -6249,6 +6298,204 @@ mod implementation {
             assert_eq!(reports, ["module|42|1|true", "module|42|1|false"]);
         }
 
+        fn module_bytecode(name: &str, source: &str) -> ModuleBytecode {
+            let (_runtime, compiler) = runtime_and_realm();
+            ModuleBytecode::compile(&compiler, name, source).unwrap()
+        }
+
+        const BYTECODE_LIB: &str = "globalThis.libRuns = (globalThis.libRuns ?? 0) + 1;\n\
+             export const answer = 42;\n\
+             export const url = import.meta.url;";
+
+        #[test]
+        fn module_bytecode_is_the_frame_the_compiler_wrote() {
+            let (_runtime, compiler) = runtime_and_realm();
+            let module =
+                ModuleBytecode::compile(&compiler, "app:///lib.mjs", BYTECODE_LIB).unwrap();
+            let framed = compiler
+                .compile_module_framed("app:///lib.mjs", BYTECODE_LIB)
+                .unwrap();
+            assert_eq!(module.framed(), framed.as_slice());
+            let payload = compiler
+                .compile_module_bytecode("app:///lib.mjs", BYTECODE_LIB)
+                .unwrap();
+            assert_eq!(frame_bytecode(&payload), framed);
+            // SAFETY: the bytes are this build's compiler's, framed by it.
+            let again = unsafe { ModuleBytecode::from_framed(framed) }.unwrap();
+            assert_eq!(again, module);
+            assert_eq!(
+                format!("{module:?}"),
+                format!("ModuleBytecode {{ length: {} }}", module.framed().len())
+            );
+            let error = ModuleBytecode::compile(&compiler, "app:///bad.mjs", "export let let = 1;")
+                .unwrap_err();
+            assert_eq!(error.kind, ErrorKind::Syntax, "{error:?}");
+        }
+
+        #[test]
+        fn module_bytecode_outside_this_builds_frame_is_refused() {
+            let good = module_bytecode("app:///lib.mjs", BYTECODE_LIB)
+                .framed()
+                .to_vec();
+            let mut foreign = good.clone();
+            foreign[0] ^= 1;
+            let mut longer = good.clone();
+            longer.push(0);
+            let cases: [(&str, Vec<u8>, &str); 4] = [
+                ("another build", foreign, "another engine build"),
+                ("truncated", good[..good.len() - 1].to_vec(), "length"),
+                ("longer", longer, "length"),
+                ("no frame", good[..7].to_vec(), "shorter than its frame"),
+            ];
+            for (case, bytes, reason) in cases {
+                // SAFETY: the payload is this build's compiler's; only the
+                // frame around it is wrong, which the constructor checks.
+                let error = unsafe { ModuleBytecode::from_framed(bytes) }.expect_err(case);
+                assert_eq!(error.kind, ErrorKind::InvalidInput, "{case}: {error:?}");
+                assert!(error.message.contains(reason), "{case}: {error:?}");
+            }
+        }
+
+        #[test]
+        fn module_bytecode_answers_a_root_a_static_import_and_a_dynamic_import() {
+            let lib = module_bytecode("app:///lib.mjs", BYTECODE_LIB);
+            let (mut runtime, realm) = runtime_and_realm();
+            realm
+                .complete_module_bytecode("app:///lib.mjs", "https://cdn.example/lib.mjs", &lib)
+                .unwrap();
+            realm
+                .complete_module(
+                    "app:///main.mjs",
+                    Ok((
+                        "app:///main.mjs",
+                        "import { answer, url } from 'app:///lib.mjs';\n\
+                         const dynamic = await import('app:///lib.mjs');\n\
+                         export const report = [answer, url, dynamic.answer === answer].join('|');",
+                    )),
+                )
+                .unwrap();
+            let namespace = settle_load(&mut runtime, &realm, "app:///main.mjs").unwrap();
+            assert_eq!(
+                string_of(&realm.property(&namespace, "report").unwrap()),
+                "42|https://cdn.example/lib.mjs|true"
+            );
+            assert_eq!(global_text(&realm, "String(globalThis.libRuns)"), "1");
+            assert!(realm.take_compiled().is_none(), "a read keeps nothing");
+
+            let (mut runtime, realm) = runtime_and_realm();
+            realm
+                .complete_module_bytecode("app:///lib.mjs", "app:///lib.mjs", &lib)
+                .unwrap();
+            let namespace = settle_load(&mut runtime, &realm, "app:///lib.mjs").unwrap();
+            assert_eq!(
+                realm.property(&namespace, "answer").unwrap().as_number(),
+                Some(42.0)
+            );
+            assert!(realm.take_compiled().is_none());
+        }
+
+        #[test]
+        fn module_bytecode_under_another_name_fails_every_import_of_it() {
+            let other = module_bytecode("app:///other.mjs", BYTECODE_LIB);
+            let (mut runtime, realm) = runtime_and_realm();
+            realm
+                .complete_module_bytecode("app:///lib.mjs", "app:///lib.mjs", &other)
+                .unwrap();
+            for attempt in ["first", "second"] {
+                let error = settle_load(&mut runtime, &realm, "app:///lib.mjs").expect_err(attempt);
+                assert!(
+                    error
+                        .message
+                        .contains("module 'app:///lib.mjs' cannot be read"),
+                    "{attempt}: {error:?}"
+                );
+            }
+            assert_eq!(
+                global_text(&realm, "String(globalThis.libRuns)"),
+                "undefined"
+            );
+        }
+
+        #[test]
+        fn a_synchronous_load_reads_module_bytecode_and_never_caches_it() {
+            let lib = module_bytecode("app:///lib.mjs", BYTECODE_LIB);
+            let main = module_bytecode(
+                "app:///main.mjs",
+                "import { answer } from 'app:///lib.mjs';\nexport const doubled = answer * 2;",
+            );
+            let mut host = CodeHost::capturing();
+            for (url, module) in [("app:///lib.mjs", lib), ("app:///main.mjs", main)] {
+                host.files.insert(
+                    url.to_owned(),
+                    RequiredSource {
+                        url: url.replace("app:///", "https://cdn.example/"),
+                        body: RequiredBody::ModuleBytecode(module),
+                        kind: RequiredKind::CommonJs,
+                    },
+                );
+                host.cached
+                    .insert(url.to_owned(), (RequiredKind::Module, b"unused".to_vec()));
+            }
+            let (mut runtime, mut realm, host) = code_loader_realm(host);
+            run_code_script(
+                &mut runtime,
+                &mut realm,
+                "const main = loadModuleSync('app:///main.mjs', 'exports, module');\n\
+                 const lib = loadModuleSync('app:///lib.mjs', 'exports, module');\n\
+                 globalThis.report = [main.kind, main.url, main.value.doubled,\n\
+                   lib.value.url, globalThis.libRuns].join('|');",
+            )
+            .unwrap();
+            assert_eq!(
+                global_text(&realm, "globalThis.report"),
+                "module|https://cdn.example/main.mjs|84|https://cdn.example/lib.mjs|1"
+            );
+            let loads: Vec<_> = host
+                .borrow()
+                .loads
+                .iter()
+                .map(|(url, _)| url.clone())
+                .collect();
+            assert_eq!(loads, ["app:///main.mjs", "app:///lib.mjs"]);
+            assert!(realm.take_compiled().is_none(), "nothing is captured");
+        }
+
+        #[test]
+        fn a_synchronous_load_of_module_bytecode_under_another_name_throws() {
+            let mut host = CodeHost::default();
+            host.files.insert(
+                "app:///lib.mjs".to_owned(),
+                RequiredSource {
+                    url: "app:///lib.mjs".to_owned(),
+                    body: RequiredBody::ModuleBytecode(module_bytecode(
+                        "app:///other.mjs",
+                        BYTECODE_LIB,
+                    )),
+                    kind: RequiredKind::Module,
+                },
+            );
+            let (mut runtime, mut realm, _host) = code_loader_realm(host);
+            let error = run_code_script(
+                &mut runtime,
+                &mut realm,
+                "loadModuleSync('app:///lib.mjs', '');",
+            )
+            .unwrap_err();
+            assert!(
+                error
+                    .message
+                    .contains("module 'app:///lib.mjs' cannot be read"),
+                "{error:?}"
+            );
+            let again = run_code_script_again(&mut realm, "loadModuleSync('app:///lib.mjs', '');")
+                .unwrap_err();
+            assert_eq!(again.message, error.message);
+            assert_eq!(
+                global_text(&realm, "String(globalThis.libRuns)"),
+                "undefined"
+            );
+        }
+
         #[derive(Default)]
         struct CodeHost {
             files: HashMap<String, RequiredSource>,
@@ -6270,7 +6517,7 @@ mod implementation {
                     url.to_owned(),
                     RequiredSource {
                         url: url.to_owned(),
-                        text: text.to_owned(),
+                        body: RequiredBody::Text(text.to_owned()),
                         kind,
                     },
                 );
@@ -7928,7 +8175,7 @@ mod implementation {
                             }
                             Ok(RequiredSource {
                                 url: "app:///a.js".to_owned(),
-                                text: "module.exports = 1;".to_owned(),
+                                body: RequiredBody::Text("module.exports = 1;".to_owned()),
                                 kind: RequiredKind::CommonJs,
                             })
                         })
@@ -8020,8 +8267,9 @@ mod implementation {
                                 if url == "app:///a.mjs" {
                                     return Ok(RequiredSource {
                                         url: "app:///a.mjs".to_owned(),
-                                        text: "import 'app:///b.mjs'; export const a = 1;"
-                                            .to_owned(),
+                                        body: RequiredBody::Text(
+                                            "import 'app:///b.mjs'; export const a = 1;".to_owned(),
+                                        ),
                                         kind: RequiredKind::Module,
                                     });
                                 }
@@ -8030,7 +8278,7 @@ mod implementation {
                                 }
                                 Ok(RequiredSource {
                                     url: url.to_owned(),
-                                    text: "export const b = 2;".to_owned(),
+                                    body: RequiredBody::Text("export const b = 2;".to_owned()),
                                     kind: RequiredKind::Module,
                                 })
                             },
@@ -8087,7 +8335,9 @@ mod implementation {
                         .register_synchronous_loader("bobcat:module", "loadModuleSync", |url| {
                             Ok(RequiredSource {
                                 url: url.to_owned(),
-                                text: "release(); export const a = 1;".to_owned(),
+                                body: RequiredBody::Text(
+                                    "release(); export const a = 1;".to_owned(),
+                                ),
                                 kind: RequiredKind::Module,
                             })
                         })
@@ -8145,7 +8395,7 @@ mod implementation {
                             };
                             Ok(RequiredSource {
                                 url: url.to_owned(),
-                                text: text.to_owned(),
+                                body: RequiredBody::Text(text.to_owned()),
                                 kind: RequiredKind::Module,
                             })
                         })
@@ -8493,8 +8743,9 @@ pub use implementation::devtools::{
 };
 pub use implementation::{
     CallOutcome, Compiled, CompiledKind, Context, Error, ErrorKind, ErrorPhase, EvalOptions,
-    EvalSource, HostArgument, HostFunctionError, HostValue, InterruptHandle, Member, ModuleCode,
-    ModuleNormalizer, RequiredCode, RequiredKind, RequiredSource, Revival, Runtime, RuntimeOptions,
-    SourceLocation, SourceType, StructuredBytes, StructuredClone, TransferredBytes,
-    TransferredClone, Value, ValueKind, bytecode_engine_id, is_framed_bytecode,
+    EvalSource, HostArgument, HostFunctionError, HostValue, InterruptHandle, Member,
+    ModuleBytecode, ModuleCode, ModuleNormalizer, RequiredBody, RequiredCode, RequiredKind,
+    RequiredSource, Revival, Runtime, RuntimeOptions, SourceLocation, SourceType, StructuredBytes,
+    StructuredClone, TransferredBytes, TransferredClone, Value, ValueKind, bytecode_engine_id,
+    frame_bytecode, is_framed_bytecode,
 };
