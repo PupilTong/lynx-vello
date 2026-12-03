@@ -130,12 +130,8 @@ pub(crate) fn request<P: Platform>(
             return;
         }
     };
-    if kind == SourceKind::StyleSheet
-        && let Some(Registered::StyleSheet(sheet)) = resources.shared.transports.registry.get(&url)
-    {
-        completion.complete(Ok(LoadedSource::StyleSheet(StyleSheetSource::Preparsed(
-            sheet,
-        ))));
+    if let Some(answer) = registered_answer(&resources.shared, &url, kind) {
+        completion.complete(answer);
         return;
     }
     if kind == SourceKind::StyleSheet {
@@ -294,14 +290,26 @@ async fn after_install<P: Platform>(
             Err(_) => return failure("the container install ended without an answer"),
         }
     }
-    if kind == SourceKind::StyleSheet
-        && let Some(Registered::StyleSheet(sheet)) = shared.transports.registry.get(url)
-    {
-        return Some(Ok(LoadedSource::StyleSheet(StyleSheetSource::Preparsed(
-            sheet,
-        ))));
+    registered_answer(shared, url, kind)
+}
+
+fn registered_answer<P: Platform>(
+    shared: &SharedHandle<P>,
+    url: &Url,
+    kind: SourceKind,
+) -> Option<SourceResult> {
+    match (kind, shared.transports.registry.get(url)?) {
+        (SourceKind::StyleSheet, Registered::StyleSheet(sheet)) => Some(Ok(
+            LoadedSource::StyleSheet(StyleSheetSource::Preparsed(sheet)),
+        )),
+        (SourceKind::Script, Registered::ModuleBytecode(module)) => {
+            Some(Ok(LoadedSource::ModuleBytecode {
+                module,
+                url: url.to_string(),
+            }))
+        }
+        _ => None,
     }
-    None
 }
 
 fn prepare<P: Platform>(

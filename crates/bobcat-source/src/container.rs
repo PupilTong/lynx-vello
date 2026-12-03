@@ -77,7 +77,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use bobcat_core::{MTS_CHUNK_PREAMBLE, PageConfig, PreparsedStyleSheet};
+use bobcat_core::{MTS_CHUNK_PREAMBLE, ModuleBytecode, PageConfig, PreparsedStyleSheet};
 use bytes::Bytes;
 use url::Url;
 use vant::registry::{ContainerInstaller, Register, RegisterError};
@@ -90,7 +90,7 @@ use crate::page::{
 use crate::web::style_info::{self, AlignedSection};
 use crate::web::{DecodeError, Sections};
 
-pub(crate) type Registrar = vant::registry::Registrar<PreparsedStyleSheet>;
+pub(crate) type Registrar = vant::registry::Registrar<PreparsedStyleSheet, ModuleBytecode>;
 
 pub(crate) const ROOT: &str = "root";
 const MAIN_THREAD_SECTION: &str = "main-thread";
@@ -338,7 +338,7 @@ impl ContainerSources {
         &self.style_sheets
     }
 
-    pub fn register_with(&self, resources: &impl Register<PreparsedStyleSheet>) {
+    pub fn register_with(&self, resources: &impl Register<PreparsedStyleSheet, ModuleBytecode>) {
         self.register(resources)
             .expect("a container's registration URLs are derived from a parsed URL");
     }
@@ -347,7 +347,10 @@ impl ContainerSources {
         self.register(registrar)
     }
 
-    fn register(&self, sink: &impl Register<PreparsedStyleSheet>) -> Result<(), RegisterError> {
+    fn register(
+        &self,
+        sink: &impl Register<PreparsedStyleSheet, ModuleBytecode>,
+    ) -> Result<(), RegisterError> {
         for registration in self.registrations() {
             match registration {
                 Registration::Script(url, source) => {
@@ -544,7 +547,7 @@ pub(crate) fn background_boot_url(container: &Url) -> Url {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BundleInstaller;
 
-impl ContainerInstaller<PreparsedStyleSheet> for BundleInstaller {
+impl ContainerInstaller<PreparsedStyleSheet, ModuleBytecode> for BundleInstaller {
     fn install(&self, url: &Url, bytes: &[u8], registrar: &Registrar) -> Result<bool, String> {
         if !looks_like_native_bundle(bytes) && !looks_like_web_bundle(bytes) {
             return Ok(false);

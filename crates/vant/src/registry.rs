@@ -10,7 +10,10 @@
 //! may be cached by the source loader; registration changes invalidate it.
 //!
 //! `S` throughout is the host's parsed-stylesheet type: this crate names no
-//! style type, so a registered stylesheet is whatever the host parsed.
+//! style type, so a registered stylesheet is whatever the host parsed. `M`
+//! is the host's module bytecode type: this crate names no script engine
+//! either, never reads a registered module, and hands it back as the host
+//! registered it. A module answers only a module source request.
 //! [`Register`] is what a registration is written through, and
 //! [`RegisterInBackground`] a host that can also run one off the calling
 //! thread; a source parser writes through these and names no fetcher.
@@ -25,15 +28,16 @@ use url::Url;
 use crate::mime::MediaType;
 
 #[derive(Debug)]
-pub enum Registered<S> {
+pub enum Registered<S, M> {
     Bytes {
         bytes: Bytes,
         media_type: Option<MediaType>,
     },
     StyleSheet(Arc<S>),
+    ModuleBytecode(M),
 }
 
-impl<S> Clone for Registered<S> {
+impl<S, M: Clone> Clone for Registered<S, M> {
     fn clone(&self) -> Self {
         match self {
             Self::Bytes { bytes, media_type } => Self::Bytes {
@@ -41,16 +45,17 @@ impl<S> Clone for Registered<S> {
                 media_type: media_type.clone(),
             },
             Self::StyleSheet(sheet) => Self::StyleSheet(Arc::clone(sheet)),
+            Self::ModuleBytecode(module) => Self::ModuleBytecode(module.clone()),
         }
     }
 }
 
 #[derive(Debug)]
-pub struct Registry<S> {
-    entries: Mutex<FxHashMap<String, Registered<S>>>,
+pub struct Registry<S, M> {
+    entries: Mutex<FxHashMap<String, Registered<S, M>>>,
 }
 
-impl<S> Default for Registry<S> {
+impl<S, M> Default for Registry<S, M> {
     fn default() -> Self {
         Self {
             entries: Mutex::default(),
@@ -58,13 +63,16 @@ impl<S> Default for Registry<S> {
     }
 }
 
-impl<S> Registry<S> {
-    pub fn insert(&self, url: &Url, registered: Registered<S>) {
+impl<S, M> Registry<S, M> {
+    pub fn insert(&self, url: &Url, registered: Registered<S, M>) {
         self.lock().insert(url.to_string(), registered);
     }
 
     #[must_use]
-    pub fn get(&self, url: &Url) -> Option<Registered<S>> {
+    pub fn get(&self, url: &Url) -> Option<Registered<S, M>>
+    where
+        M: Clone,
+    {
         self.lock().get(url.as_str()).cloned()
     }
 
@@ -73,7 +81,7 @@ impl<S> Registry<S> {
         self.lock().contains_key(url.as_str())
     }
 
-    pub fn remove(&self, url: &Url) -> Option<Registered<S>> {
+    pub fn remove(&self, url: &Url) -> Option<Registered<S, M>> {
         self.lock().remove(url.as_str())
     }
 
@@ -91,7 +99,7 @@ impl<S> Registry<S> {
         self.lock().is_empty()
     }
 
-    fn lock(&self) -> MutexGuard<'_, FxHashMap<String, Registered<S>>> {
+    fn lock(&self) -> MutexGuard<'_, FxHashMap<String, Registered<S, M>>> {
         self.entries.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -109,7 +117,7 @@ pub fn parse_registration_url(url: &str) -> Result<Url, RegisterError> {
     })
 }
 
-pub trait Register<S> {
+pub trait Register<S, M> {
     fn register(
         &self,
         url: &str,
@@ -118,21 +126,23 @@ pub trait Register<S> {
     ) -> Result<Url, RegisterError>;
 
     fn register_style_sheet(&self, url: &str, sheet: Arc<S>) -> Result<Url, RegisterError>;
+
+    fn register_module_bytecode(&self, url: &str, module: M) -> Result<Url, RegisterError>;
 }
 
-pub struct Registrar<S> {
-    registry: Arc<Registry<S>>,
+pub struct Registrar<S, M> {
+    registry: Arc<Registry<S, M>>,
 }
 
-impl<S> fmt::Debug for Registrar<S> {
+impl<S, M> fmt::Debug for Registrar<S, M> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("Registrar").finish_non_exhaustive()
     }
 }
 
-impl<S> Registrar<S> {
+impl<S, M> Registrar<S, M> {
     #[must_use]
-    pub fn new(registry: Arc<Registry<S>>) -> Self {
+    pub fn new(registry: Arc<Registry<S, M>>) -> Self {
         Self { registry }
     }
 
@@ -158,9 +168,16 @@ impl<S> Registrar<S> {
         self.registry.insert(&url, Registered::StyleSheet(sheet));
         Ok(url)
     }
+
+    pub fn register_module_bytecode(&self, url: &str, module: M) -> Result<Url, RegisterError> {
+        let url = parse_registration_url(url)?;
+        self.registry
+            .insert(&url, Registered::ModuleBytecode(module));
+        Ok(url)
+    }
 }
 
-impl<S> Register<S> for Registrar<S> {
+impl<S, M> Register<S, M> for Registrar<S, M> {
     fn register(
         &self,
         url: &str,
@@ -173,17 +190,22 @@ impl<S> Register<S> for Registrar<S> {
     fn register_style_sheet(&self, url: &str, sheet: Arc<S>) -> Result<Url, RegisterError> {
         Self::register_style_sheet(self, url, sheet)
     }
+
+    fn register_module_bytecode(&self, url: &str, module: M) -> Result<Url, RegisterError> {
+        Self::register_module_bytecode(self, url, module)
+    }
 }
 
-pub trait ContainerInstaller<S>: fmt::Debug + Send + Sync + 'static {
-    fn install(&self, url: &Url, bytes: &[u8], registrar: &Registrar<S>) -> Result<bool, String>;
+pub trait ContainerInstaller<S, M>: fmt::Debug + Send + Sync + 'static {
+    fn install(&self, url: &Url, bytes: &[u8], registrar: &Registrar<S, M>)
+    -> Result<bool, String>;
 }
 
-pub trait RegisterInBackground<S>: Register<S> {
+pub trait RegisterInBackground<S, M>: Register<S, M> {
     fn register_in_background(
         &self,
         container: &Url,
-        install: impl FnOnce(&Registrar<S>) -> Result<(), String> + Send + 'static,
+        install: impl FnOnce(&Registrar<S, M>) -> Result<(), String> + Send + 'static,
     );
 }
 
@@ -194,13 +216,16 @@ mod tests {
     #[derive(Debug, PartialEq)]
     struct Sheet;
 
+    #[derive(Clone, Debug, PartialEq)]
+    struct Module(&'static str);
+
     fn url(text: &str) -> Url {
         Url::parse(text).expect("a URL")
     }
 
     #[test]
     fn a_registration_is_found_under_its_normalized_url_and_replaced_by_a_later_one() {
-        let registrar = Registrar::new(Arc::new(Registry::<Sheet>::default()));
+        let registrar = Registrar::new(Arc::new(Registry::<Sheet, Module>::default()));
         let registered = registrar
             .register("APP://host/a.js", b"1".as_slice(), Some("text/javascript"))
             .expect("a valid URL");
@@ -221,7 +246,7 @@ mod tests {
 
     #[test]
     fn a_style_sheet_is_registered_as_the_host_parsed_it() {
-        let registry = Arc::new(Registry::<Sheet>::default());
+        let registry = Arc::new(Registry::<Sheet, Module>::default());
         let sheet = Arc::new(Sheet);
         Register::register_style_sheet(
             &Registrar::new(Arc::clone(&registry)),
@@ -236,8 +261,51 @@ mod tests {
     }
 
     #[test]
+    fn module_bytecode_is_registered_as_the_host_handed_it_over() {
+        let registry = Arc::new(Registry::<Sheet, Module>::default());
+        let registered = Register::register_module_bytecode(
+            &Registrar::new(Arc::clone(&registry)),
+            "APP://host/a.js",
+            Module("compiled"),
+        )
+        .expect("a valid URL");
+        assert_eq!(registered.as_str(), "app://host/a.js");
+        let Some(Registered::ModuleBytecode(found)) = registry.get(&url("app://host/a.js")) else {
+            panic!("the module bytecode is registered");
+        };
+        assert_eq!(found, Module("compiled"));
+    }
+
+    #[test]
+    fn module_bytecode_replaces_and_is_replaced_by_other_registrations() {
+        let registrar = Registrar::new(Arc::new(Registry::<Sheet, Module>::default()));
+        registrar
+            .register("app://host/a.js", b"text".as_slice(), None)
+            .expect("a valid URL");
+        registrar
+            .register_module_bytecode("app://host/a.js", Module("compiled"))
+            .expect("a valid URL");
+        assert!(matches!(
+            registrar.registry.get(&url("app://host/a.js")),
+            Some(Registered::ModuleBytecode(_))
+        ));
+        registrar
+            .register_style_sheet("app://host/a.js", Arc::new(Sheet))
+            .expect("a valid URL");
+        assert!(matches!(
+            registrar.registry.get(&url("app://host/a.js")),
+            Some(Registered::StyleSheet(_))
+        ));
+        assert_eq!(registrar.registry.len(), 1);
+        assert!(matches!(
+            registrar.register_module_bytecode("not a url", Module("compiled")),
+            Err(RegisterError::InvalidUrl { .. })
+        ));
+    }
+
+    #[test]
     fn removing_and_clearing_forget_registrations() {
-        let registry = Registry::<Sheet>::default();
+        let registry = Registry::<Sheet, Module>::default();
         for name in ["a", "b"] {
             registry.insert(
                 &url(&format!("app://host/{name}")),
@@ -256,7 +324,7 @@ mod tests {
 
     #[test]
     fn a_url_that_does_not_parse_is_not_registered() {
-        let registrar = Registrar::new(Arc::new(Registry::<Sheet>::default()));
+        let registrar = Registrar::new(Arc::new(Registry::<Sheet, Module>::default()));
         assert!(matches!(
             registrar.register("not a url", Bytes::new(), None),
             Err(RegisterError::InvalidUrl { .. })

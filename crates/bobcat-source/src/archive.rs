@@ -103,7 +103,7 @@ impl ZipSource {
 
     pub fn register_with(
         self,
-        resources: &impl Register<bobcat_core::PreparsedStyleSheet>,
+        resources: &impl Register<bobcat_core::PreparsedStyleSheet, bobcat_core::ModuleBytecode>,
         entry: &Url,
     ) -> Result<(), ZipSourceError> {
         entry_path(entry)?;
