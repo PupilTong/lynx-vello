@@ -98,6 +98,16 @@ impl ScriptHarness {
             .expect("the benchmark step runs");
     }
 
+    pub fn run_due_timers(&mut self) {
+        assert!(self.runtime.next_deadline().is_some());
+        let failures = self.runtime.run_due_timers(&mut self.js_runtime);
+        assert!(
+            failures.is_empty(),
+            "the benchmark timers complete: {failures:?}"
+        );
+        assert!(self.runtime.next_deadline().is_none());
+    }
+
     #[must_use]
     pub fn event_path(&mut self, target: u64) -> EventSteps {
         let target =

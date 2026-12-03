@@ -22,6 +22,20 @@
 //! retained layout at an alternating width (plus, when a cut exists, the
 //! bounded display re-shape); `resize` drives the Lynx measure/align round
 //! trip through `set_box_size`.
+//!
+//! Every benchmark above shapes over a context with no system fonts and only
+//! Ahem registered. `cold_label_view_context`,
+//! `cold_plain_paragraph_view_context` and `cold_cjk_announcement_view_context`
+//! repeat `cold_label`, `cold_plain_paragraph` and `cold_cjk_announcement` with
+//! the same specs and batch sizes over the context a view stages
+//! (`stage_text_context` in `crates/bobcat-core/src/view/lib.rs`):
+//! `TextContext::new()` with the system collection, Ahem registered, then
+//! `set_locale("en-US")`. With system fonts and no fallback fonts registered,
+//! `set_locale` turns on fallback on a miss, so every shaping in these three
+//! also runs the coverage scan `TextContext::cover`. Their numbers depend on
+//! the fonts installed on the host (the system collection, and for the CJK
+//! case the platform's fallback font for Han), so they compare only within
+//! one runner.
 
 use core::num::NonZeroU32;
 
@@ -485,7 +499,16 @@ struct Batch {
 
 impl Batch {
     fn new(spec: &'static Spec, batch_size: usize) -> Self {
-        let mut context = TextContext::without_system_fonts();
+        Self::over(TextContext::without_system_fonts(), spec, batch_size)
+    }
+
+    fn view_context(spec: &'static Spec, batch_size: usize) -> Self {
+        let mut batch = Self::over(TextContext::new(), spec, batch_size);
+        assert!(batch.context.set_locale("en-US"));
+        batch
+    }
+
+    fn over(mut context: TextContext, spec: &'static Spec, batch_size: usize) -> Self {
         assert_eq!(context.register_fonts(FontBlob::from_static(AHEM)), 1);
         Self {
             context,
@@ -527,9 +550,18 @@ impl Batch {
 }
 
 fn cold(bencher: divan::Bencher<'_, '_>, spec: &'static Spec, batch_size: usize) {
+    cold_over(bencher, Batch::new, spec, batch_size);
+}
+
+fn cold_over(
+    bencher: divan::Bencher<'_, '_>,
+    batch: fn(&'static Spec, usize) -> Batch,
+    spec: &'static Spec,
+    batch_size: usize,
+) {
     bencher
         .counter(ItemsCount::new(batch_size))
-        .with_inputs(|| Batch::new(spec, batch_size))
+        .with_inputs(|| batch(spec, batch_size))
         .bench_local_refs(|batch| {
             divan::black_box(batch.build_and_layout_all(spec.width));
         });
@@ -711,6 +743,21 @@ fn cold_thousand_style_runs(bencher: divan::Bencher<'_, '_>) {
                 divan::black_box(block.size());
             }
         });
+}
+
+#[divan::bench]
+fn cold_label_view_context(bencher: divan::Bencher<'_, '_>) {
+    cold_over(bencher, Batch::view_context, &PLAIN_LABEL, 1_024);
+}
+
+#[divan::bench]
+fn cold_plain_paragraph_view_context(bencher: divan::Bencher<'_, '_>) {
+    cold_over(bencher, Batch::view_context, &PLAIN_PARAGRAPH_SPEC, 128);
+}
+
+#[divan::bench]
+fn cold_cjk_announcement_view_context(bencher: divan::Bencher<'_, '_>) {
+    cold_over(bencher, Batch::view_context, &PLAIN_ANNOUNCEMENT, 256);
 }
 
 #[divan::bench]

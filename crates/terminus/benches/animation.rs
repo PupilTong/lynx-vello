@@ -8,7 +8,8 @@
 //!   produces the scene on the document's owner thread — the Lynx main thread — the path of every
 //!   animation the commit does not export as a composite curve, and of an exported one at its
 //!   boundaries. `tick_*` measures only `Document::advance_animations`; the gap between the two is
-//!   the scene rebuild.
+//!   the scene rebuild. `frame_transform`, `frame_opacity` and `frame_width` run two frames before
+//!   timing, so the first timed rebuild reuses frame buffers already retired to the spare pools.
 //! - **What a production frame costs.** `frame_card_text_*` and `frame_shimmer_rows` run the frame
 //!   the painter runs: a main-thread tick only when the committed frame asks for one, then the
 //!   composition at the frame's instant. An exported curve makes that a composition and nothing
@@ -140,6 +141,12 @@ fn animated_page(animating: usize, animation: &str) -> Document<()> {
 fn bench_frame(bencher: divan::Bencher<'_, '_>, animating: usize, animation: &str) {
     let page = RefCell::new(animated_page(animating, animation));
     let now = Cell::new(0.0_f64);
+    for _ in 0..2 {
+        let page = &mut *page.borrow_mut();
+        now.set(now.get() + FRAME_STEP);
+        page.advance_animations(now.get());
+        page.render();
+    }
     bencher.bench_local(|| {
         let page = &mut *page.borrow_mut();
         now.set(now.get() + FRAME_STEP);
