@@ -27,8 +27,9 @@ it to `Resources::with_platform`. Five things live here and nowhere else in
 the workspace.
 
 **Transports**: contents the embedder registers under any URL, kept in a
-`vant::registry::Registry<PreparsedStyleSheet>` per scope
-(`Resources::register` and `register_style_sheet`, which are also its
+`vant::registry::Registry<PreparsedStyleSheet, ModuleBytecode>` per scope
+(`Resources::register`, `register_style_sheet` and `register_module_bytecode`,
+which are also its
 `vant::registry::Register` implementation and add the stylesheet-cache
 invalidation a registration change needs, or a `ContainerInstaller`'s
 own `Registrar` for the sections of a container it recognized in a plain
@@ -43,8 +44,22 @@ link, no bundled HTTP or TLS stack; a host without it gets a precise
 install)` runs `install` with a `Registrar` off the embedder's thread (the
 blocking pool natively, a local task in the browser) and holds every source
 request for a URL whose path is the container's or under it until it has run;
-a held load is then answered from the registry, a pre-parsed sheet directly,
-or fails with the install's message, which is also noted. The running
+a held load is then answered from the registry, a pre-parsed sheet or module
+bytecode directly, or fails with the install's message, which is also noted.
+
+**Module bytecode** (`bobcat_core::ModuleBytecode`, the bridge's type) is
+registered with `register_module_bytecode` and answers a
+`SourceRequest::Module` for its URL — an entry, an import, a worker script, a
+synchronous load — with `LoadedSource::ModuleBytecode { module, url }` and no
+fetch (`sources.rs`, `registered_answer`, which also answers a pre-parsed
+sheet). Any other request for that URL fails in the transport with
+`UnsupportedOperation` ("registered as module bytecode"), as one for a URL
+registered as a pre-parsed sheet does. Neither this crate nor the engine
+checks the bytes: the embedder vouched for them when it made the value
+(`ModuleBytecode::from_framed` is `unsafe`), and a response is never read as
+bytecode. The registered URL should be the module name compiled into the
+bytes, since a realm refuses a module whose inner name differs from the URL it
+requested. The running
 installs are `Installs` (`registry.rs`), kept beside the registry in the
 scope's `Transports` because they wait on a tokio `watch` channel, and
 resolution accepts a held URL whatever its scheme. `Resources` implements

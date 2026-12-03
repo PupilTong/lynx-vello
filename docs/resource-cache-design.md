@@ -400,9 +400,11 @@ Three parties, each doing the one thing only it can:
   stored variant of that source into the memory tier
   (`ArtifactCache::preload`); after the engine compiled something new it
   writes it back (`ArtifactCache::flush`, from the pump, on the blocking pool
-  natively). `LoadedSource::Module` is unchanged: nothing about bytecode
-  crosses the fetcher protocol, so a fetcher that knows nothing of this still
-  gets in-process reuse.
+  natively). `LoadedSource::Module` is unchanged: nothing about the code
+  cache's bytecode crosses the fetcher protocol, so a fetcher that knows
+  nothing of this still gets in-process reuse. (`LoadedSource::ModuleBytecode`
+  is a different thing: module bytecode the embedder registered, which the
+  code cache never sees; see "Registered module bytecode" under PR4.)
 - **The bridge (`quickjs-rust-bridge`) reads and writes.** `ModuleCode::{Compile,
   Capture, Cached}` on `Context::complete_module_with`, `RequiredCode` on the
   synchronous loader, `Context::take_compiled` for what a capture left. Bytecode
@@ -511,11 +513,13 @@ orchestration and the native adapters.
 
 ## PR4: the registry moves into `vant`
 
-`vant::registry`: `Registry<S>` and `Registered<S>` generic over the host's
-parsed-stylesheet type, `Registrar<S>`, `RegisterError`, the URL
-normalization every registration goes through, and the traits a source
-parser writes through — `Register<S>`, `RegisterInBackground<S>`,
-`ContainerInstaller<S>`. `bobcat-source` then names `vant` and `bobcat-core`
+`vant::registry`: `Registry<S, M>` and `Registered<S, M>` generic over the
+host's parsed-stylesheet type `S` and module bytecode type `M`,
+`Registrar<S, M>`, `RegisterError`, the URL normalization every registration
+goes through, and the traits a source parser writes through —
+`Register<S, M>`, `RegisterInBackground<S, M>`, `ContainerInstaller<S, M>`.
+`M` came later, with `Registered::ModuleBytecode` (see "Registered module
+bytecode" below). `bobcat-source` then names `vant` and `bobcat-core`
 only, and `bobcat-resources` becomes its dev-dependency. The install holds
 (`Installs`, beside the registry in a scope's `Transports`) and the stylesheet
 in-flight cache stay in `bobcat-resources`: they are tokio `watch` channels,
@@ -524,6 +528,31 @@ takes a `Send + 'static` install on every target, because the reference
 system's own method always has; `Resources::register` and
 `register_style_sheet` stay inherent (they add the per-scope stylesheet-cache
 invalidation) and the trait implementations call them.
+
+### Registered module bytecode
+
+A third registered form beside bytes and a pre-parsed stylesheet:
+`Registered::ModuleBytecode(M)`, with `M = bobcat_core::ModuleBytecode` (the
+bridge's type) in `bobcat-resources`. It is for an app that ships modules
+precompiled to this engine's bytecode, an embedder that converts a foreign
+bytecode format, and an embedder's own persistent cache of either. It answers
+only a module request, as `LoadedSource::ModuleBytecode`, and a realm reads it
+wherever it reads module text (entry, `import`, `import()`, worker script,
+`require`).
+
+The trust boundary is the constructor. The engine does not check registered
+module bytecode: `JS_ReadObject` trusts the structure of what it reads, and
+the only check before the read is the bridge's frame (engine id and length),
+which `ModuleBytecode::from_framed` applies and which turns a stale build's
+bytes into an error. Everything else is the embedder's to guarantee, which is
+why that constructor is `unsafe`; `ModuleBytecode::compile` is the safe
+producer. The read computes each function's stack size
+(`JS_READ_OBJ_COMPUTE_STACK_SIZE`), so a writer need not.
+
+It is not the code cache and does not pass through it: `RealmCodeCache`
+looks nothing up for it, nothing is captured from it, and no artifact is
+filed under its name. A registered module that is not a module of this name
+fails its import with a `TypeError`; there is no text to fall back to.
 
 ## PR5: image residency is a policy
 

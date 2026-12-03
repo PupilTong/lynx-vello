@@ -1134,8 +1134,10 @@ allocation pressure.
 
 `load_module` waits for its answer outside any job and reads it with
 `module_answer`, the one reading of an answer to a module request, which
-`load_entry` uses too: a script is its response URL and its source, and an
-answer of another kind is the text `the fetcher returned a <kind> for <url>`.
+`load_entry` uses too: a script is its response URL and its body (a
+`LoadedModule`: the text of `LoadedSource::Module`, or the `ModuleBytecode`
+of `LoadedSource::ModuleBytecode`), and an answer of another kind is the text
+`the fetcher returned a <kind> for <url>`.
 A failed load is the fetcher's own error, which `module_answer` does not
 read: a module `load_module` completes, an import or a worker's own script,
 carries its text, and `load_entry` carries the `LynxViewError` itself and

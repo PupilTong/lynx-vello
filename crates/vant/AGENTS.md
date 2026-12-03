@@ -72,15 +72,21 @@ type and depends only on `bytes`, `http`, `url`, `serde_json`, `thiserror`,
   file; they expire 15 days after their last use, under a byte budget, and
   all at once when the `EngineId` changes.
 - **The registry** (`registry`): contents the embedder already holds, served
-  under a URL of its choosing. `Registry<S>` maps a normalized URL to a
-  `Registered<S>` — bytes with an optional media type, or a stylesheet the
-  host already parsed — and is generic over that stylesheet type `S`, since
-  this crate names no style type. `Register<S>` (`register`,
-  `register_style_sheet`) is what a registration is written through, and
-  `RegisterInBackground<S>` adds running an install off the calling thread
+  under a URL of its choosing. `Registry<S, M>` maps a normalized URL to a
+  `Registered<S, M>` — bytes with an optional media type, a stylesheet the
+  host already parsed, or module bytecode of the host's script engine — and is
+  generic over that stylesheet type `S` and that module bytecode type `M`,
+  since this crate names no style type and no engine. It never reads a
+  registered module: it holds one and hands back clones (`M: Clone`), and
+  whether its bytes can be trusted is settled by the host type before it is
+  registered. A stylesheet answers only a stylesheet request and a module
+  only a module request; a later registration of any form replaces an earlier
+  one under the same URL. `Register<S, M>` (`register`, `register_style_sheet`,
+  `register_module_bytecode`) is what a registration is written through, and
+  `RegisterInBackground<S, M>` adds running an install off the calling thread
   while every source request under the container URL is held; a source parser
-  takes these and names no fetcher. `Registrar<S>` is `Register` over a
-  registry alone, which is what a `ContainerInstaller<S>` — the hook that
+  takes these and names no fetcher. `Registrar<S, M>` is `Register` over a
+  registry alone, which is what a `ContainerInstaller<S, M>` — the hook that
   registers the sections of a container found in a plain fetch's bytes —
   writes through on whichever thread the load finished. The holds a
   background install places are not here: they wait on a tokio channel, so

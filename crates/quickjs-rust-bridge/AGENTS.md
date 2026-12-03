@@ -63,13 +63,19 @@ and nothing else: the module has no text, and bytes outside this build's
 frame, bytes `JS_ReadObject` refuses, a value that is not a module, or a
 module compiled under another name fail every import of the name with a
 `TypeError` naming it — the shim marks such a source `strict` and keeps the
-refusal as its error — rather than falling back). `Context::compile_module_framed`
-is `compile_module_bytecode` with the frame added, which is what `Cached` and
-`Bytecode` read, and `is_framed_bytecode` is the frame check alone, for a
-caller that refuses bad bytes where it is handed them. The synchronous loader's
-counterpart is `register_synchronous_loader_with_code`, whose host callback is
-also told the wrapper's parameter list and answers a `RequiredCode { source,
-cached, capture }`; JSON is never read from bytecode nor captured. A
+refusal as its error — rather than falling back). A strict source's bytes are
+read with the fork's `JS_READ_OBJ_COMPUTE_STACK_SIZE`, which computes every
+function's stack size from its instructions instead of taking the one the
+bytes record, and refuses the read when that computation fails; a `Cached`
+read and the runtime's own `register_module_bytecode` read as they always
+have. `Context::compile_module_framed` is `compile_module_bytecode` with the
+frame added (`frame_bytecode`, public for a writer outside the crate), which
+is what `Cached` and `Bytecode` read, and `is_framed_bytecode` is the frame
+check alone, for a caller that refuses bad bytes where it is handed them. The
+synchronous loader's counterpart is `register_synchronous_loader_with_code`,
+whose host callback is also told the wrapper's parameter list and answers a
+`RequiredCode { source, cached, capture }`; JSON is never read from bytecode
+nor captured. A
 `Compiled { kind, name, bytecode }` names what the compile baked in: a
 module's name, or a CommonJS wrapper's response URL with its parameter list
 (`CompiledKind::CommonJs`). The bytes are the bridge's own framing — its
@@ -101,6 +107,38 @@ output — and a caller stores and returns them whole. What the rules are:
   `BC_VERSION` as a scratch `JS_WriteObject` reports it, pointer width and
   byte order. Whether a runtime strips source text is not in it:
   `Context::strips_source` reports that, and a caller that caches keys on it.
+
+**Module bytecode an embedder vouches for is `ModuleBytecode`**
+(`src/implementation/module_bytecode.rs`): framed bytes in an `Arc<[u8]>`,
+`Clone + Eq + Hash + Send + Sync`, whose `Debug` prints only the length. The
+engine does not check what is inside the frame; whoever makes one takes
+responsibility for it. There are two constructors:
+
+- `unsafe fn ModuleBytecode::from_framed(bytes)` checks the frame alone and
+  refuses, with an `InvalidInput` error, bytes shorter than the frame, bytes
+  framed for another engine build and bytes whose length differs from the
+  length the frame records: a stale build's bytes are an error, never
+  undefined behaviour. Its `# Safety` contract is the payload's: one module in
+  this build's bytecode format, structurally valid in every respect
+  `JS_ReadObject` trusts, whose functions the interpreter can run without a
+  memory error; stack sizes are excepted, since the read computes them. Bytes
+  this build's compiler wrote satisfy it.
+- `ModuleBytecode::compile(&Context, name, source)` is the safe one: it
+  compiles module source text with this engine (`compile_module_framed`).
+
+A realm reads one wherever it reads module text. `Context::complete_module_bytecode(name,
+url, &ModuleBytecode)` completes a realm-local module as `complete_module`
+does, through the `Bytecode` strict source above, with no text; a synchronous
+load answers `RequiredSource { body: RequiredBody::ModuleBytecode(..), .. }`
+instead of `RequiredBody::Text`, and the load is a module's whatever its
+`kind` says, for a `loadModuleSync` and for an import linked inside one
+(`QJS_REQUIRED_MODULE_BYTECODE`, `qjs_complete_required`). The response URL is
+its `import.meta.url`; the module name compiled into the bytes must be the
+name it is completed under (an import's normalized name, a `require`'s
+requested URL), and a module with another inner name fails every import and
+`require` of it with the strict source's `TypeError`. Module bytecode is never
+captured, and a synchronous load answering it ignores the `cached` bytes and
+the `capture` flag its `RequiredCode` carries.
 
 A runtime can also reserve module-name prefixes
 (`Runtime::reserve_module_prefix`), which checks a name at two places. The
