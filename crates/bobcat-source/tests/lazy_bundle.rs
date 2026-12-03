@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use bobcat_core::{DrawTarget, EngineEvent, LynxGroup, NoWakeup, Painter, StyleThreads};
 use bobcat_resources::{Resources, ResourcesConfig};
-use bobcat_source::{BundleInstaller, ContainerSources, PageSource};
+use bobcat_source::{BundleDecoder, ContainerSources, PageSource};
 use url::Url;
 
 const SCREEN: bobcat_core::ScreenMetrics =
@@ -31,7 +31,7 @@ fn registered(name: &str) -> (bobcat_core::ViewSources, Resources) {
     let resources = Resources::new(
         ResourcesConfig {
             base_url: Some(input.clone()),
-            container_installer: Some(Arc::new(BundleInstaller)),
+            container_installer: Some(Arc::new(BundleDecoder::new())),
             ..ResourcesConfig::default()
         },
         || {},

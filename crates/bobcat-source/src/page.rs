@@ -71,6 +71,7 @@ use vant::registry::{Register, RegisterInBackground};
 
 use crate::ContainerSources;
 use crate::container::Registrar;
+use crate::script_decoder::ScriptDecoder;
 
 #[derive(Clone, Debug)]
 pub struct PageSource {
@@ -160,6 +161,13 @@ pub enum SourceError {
     ConflictingSection { input: String, url: String },
     #[error("container URL `{0}` cannot be a base for its sections")]
     OpaqueContainerUrl(String),
+    #[error("container `{input}`: the script decoder refused {kind} section `{section}`: {reason}")]
+    DecodeScript {
+        input: String,
+        section: String,
+        kind: crate::SectionKind,
+        reason: String,
+    },
 }
 
 pub type PageSourceError = SourceError;
@@ -207,8 +215,20 @@ impl LynxXmlSectionUrls {
 
 impl PageSource {
     pub fn from_bytes(input: &Url, bytes: &[u8]) -> Result<Self, SourceError> {
+        Self::decode(input, bytes, None)
+    }
+
+    pub fn from_native_bundle(input: &Url, bytes: &[u8], entry: &str) -> Result<Self, SourceError> {
+        Self::decode_native_bundle(input, bytes, entry, None)
+    }
+
+    pub(crate) fn decode(
+        input: &Url,
+        bytes: &[u8],
+        scripts: Option<&dyn ScriptDecoder>,
+    ) -> Result<Self, SourceError> {
         if looks_like_native_bundle(bytes) {
-            Self::from_native_bundle(input, bytes, "root")
+            Self::decode_native_bundle(input, bytes, crate::container::ROOT, scripts)
         } else if looks_like_lynx_xml(bytes) {
             let source = std::str::from_utf8(bytes).map_err(|source| {
                 SourceError::InvalidLynxXmlEncoding {
@@ -222,10 +242,15 @@ impl PageSource {
         }
     }
 
-    pub fn from_native_bundle(input: &Url, bytes: &[u8], entry: &str) -> Result<Self, SourceError> {
+    pub(crate) fn decode_native_bundle(
+        input: &Url,
+        bytes: &[u8],
+        entry: &str,
+        scripts: Option<&dyn ScriptDecoder>,
+    ) -> Result<Self, SourceError> {
         Self::from_container(
             input,
-            ContainerSources::from_native_bundle(input, bytes, entry)?,
+            ContainerSources::from_native(input, bytes, Some(entry), scripts)?,
         )
     }
 
@@ -365,9 +390,16 @@ enum Deferred {
 
 impl PageSource {
     pub fn defer(input: &Url, bytes: impl Into<Bytes>) -> Result<DeferredPage, SourceError> {
-        let bytes = bytes.into();
+        Self::defer_decoding(input, bytes.into(), None)
+    }
+
+    pub(crate) fn defer_decoding(
+        input: &Url,
+        bytes: Bytes,
+        scripts: Option<&dyn ScriptDecoder>,
+    ) -> Result<DeferredPage, SourceError> {
         let page = if looks_like_native_bundle(&bytes) || looks_like_lynx_xml(&bytes) {
-            Deferred::Decoded(Box::new(Self::from_bytes(input, &bytes)?))
+            Deferred::Decoded(Box::new(Self::decode(input, &bytes, scripts)?))
         } else {
             if input.cannot_be_a_base() {
                 return Err(SourceError::OpaqueContainerUrl(diagnostic_url(input)));

@@ -15,11 +15,13 @@ mod fixtures;
 mod lower_style;
 pub mod native;
 mod page;
+mod script_decoder;
 pub mod web;
 pub mod xml;
 pub use archive::*;
-pub use container::{BundleInstaller, ContainerSources};
+pub use container::{BundleDecoder, ContainerSources};
 pub use page::*;
+pub use script_decoder::{Completion, DecodedScript, EncodedScript, ScriptDecoder, SectionKind};
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 fn compiled_web_bundles() -> Vec<(String, Vec<u8>)> {

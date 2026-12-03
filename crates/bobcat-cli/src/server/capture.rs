@@ -488,7 +488,7 @@ fn resources_config(page: &DeferredPage, timeout: Duration) -> ResourcesConfig {
     ResourcesConfig {
         base_url: Some(page.input_url().clone()),
         request_timeout: timeout,
-        container_installer: Some(std::sync::Arc::new(bobcat_source::BundleInstaller)),
+        container_installer: Some(std::sync::Arc::new(bobcat_source::BundleDecoder::new())),
         ..ResourcesConfig::default()
     }
 }
