@@ -19,6 +19,9 @@ CPU, composited on wgpu). `terminus` draws in `vello_gpu`'s `kurbo` and
 `peniko` re-exports and re-exports them with the one workspace `wgpu`;
 vello_gpu pins wgpu's major (vello_gpu 0.4 / wgpu 30), so a wgpu bump is a
 vello_gpu bump. Glyphs draw as outlines: glifo's glyph atlas cache stays off.
+A PNG bitmap glyph (`sbix`/`CBDT` emoji) glifo decodes is drawn from the
+bitmap table instead (`GlyphScene`, `GlyphBitmaps`), because vello_gpu draws
+no pixmap image.
 vello_gpu keeps no image store for callers: each bitmap is a texture of its
 own, drawn as an external texture (`render/sparse.rs`, `Bitmaps`), and the
 optional shader paints terminus draws are named as Cargo features.

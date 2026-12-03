@@ -174,8 +174,10 @@ would host it:
     attributes; `small-caps` parses and is not drawn. They are
     `terminus::link::html::canvas::Context2d` state
     (`crates/terminus/src/html/canvas/context2d/`) with no host member.
-  - Bitmap color glyphs (`sbix`/`CBDT` emoji), which draw nothing
-    (`crates/terminus/src/html/canvas/context2d/text.rs`).
+  - Ink bounds for a bitmap color glyph (`sbix`/`CBDT` emoji): it draws,
+    and `measureText` reads ink bounds from glyph outlines alone, so it
+    adds none (`ink_bounds` in
+    `crates/terminus/src/html/canvas/context2d/text.rs`).
   - A test that runs the wasm32 canvas path: the Render Worker's op queue
     (`terminus::link::render::canvas::drain`), which renders every canvas
     replay and readback on wasm32, and the parked `canvasGetImageData`

@@ -334,7 +334,9 @@ Subsystems:
   (`SharedGpu`: one device, one `vello_gpu` renderer and one bitmap table
   shared by every target in a process), and the rasterizer `render::raster::Raster`,
   which replays a display list into `vello_gpu` (`render::sparse`), drawing
-  glyphs as outlines (glifo's glyph atlas cache is off). A bitmap paint is an
+  glyphs as outlines (glifo's glyph atlas cache is off) and a PNG bitmap
+  glyph (`sbix`/`CBDT` color emoji) as a bitmap from the bitmap table, since
+  `vello_gpu` draws no pixmap image. A bitmap paint is an
   `ImageRef`: the `ImageDescriptor` an upload is keyed on, and pixels that are
   held, lent (a weak blob — what a painter's per-commit table hands a composed
   list and a filter bake, so neither keeps a bitmap alive) or only uploaded;

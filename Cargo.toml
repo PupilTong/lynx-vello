@@ -128,7 +128,10 @@ vello_gpu = { version = "0.4", default-features = false, features = [
     "full_image_support",
     "gradient_sweep",
 ] }
-glifo = { version = "0.5", default-features = false }
+# `png` decodes the PNG bitmap glyphs of `sbix` and `CBDT` color fonts (Apple
+# Color Emoji, Noto Color Emoji). vello_gpu draws no pixmap image, so
+# terminus's `render::sparse` draws each decoded glyph from its bitmap table.
+glifo = { version = "0.5", default-features = false, features = ["png"] }
 # Glyph outlines for terminus's Canvas 2D `measureText` ink bounds; the version
 # parley and glifo already read fonts with.
 skrifa = { version = "0.49", default-features = false, features = ["std"] }
