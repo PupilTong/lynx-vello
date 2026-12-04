@@ -9,9 +9,10 @@
 //! has one and the transport does not apply HTTP cache semantics itself.
 //! Anything else is refused at resolution, before a request exists.
 //!
-//! The native adapter this crate ships is here too: [`NativeFetch`]
-//! (libcurl loaded at runtime, and the local filesystem). The browser's
-//! transport is `bobcat-wasm`'s.
+//! The native adapters this crate ships are here too: [`NativeFetch`]
+//! (libcurl loaded at runtime, and the local filesystem), whose streaming
+//! GET runs each transfer on a thread of its own, and [`NativeSockets`], the
+//! WebSocket client. The browser's are `bobcat-wasm`'s.
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod curl;
@@ -19,6 +20,8 @@ pub mod curl;
 mod file;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod socket;
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -26,7 +29,9 @@ use bobcat_core::resource::{ResourceErrorKind, ResourceErrorPhase, RetryAdvice};
 use bytes::Bytes;
 use http::{HeaderMap, StatusCode};
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::NativeFetch;
+pub use native::{NativeFetch, NativeStream};
+#[cfg(not(target_arch = "wasm32"))]
+pub use socket::NativeSockets;
 use url::Url;
 use vant::byte_cache::{ByteCache, Entry, Lookup, Read};
 use vant::error::Failure;
@@ -289,6 +294,7 @@ impl<P: Platform> Transports<P> {
             max_body: self.http.max_body,
             max_redirects: self.http.max_redirects,
             user_agent: self.http.user_agent.clone(),
+            include_credentials: false,
         }
     }
 

@@ -7,7 +7,12 @@
 //! `https` becomes `wss`, any other scheme and a non-null fragment are
 //! refused, and every protocol must be an RFC 7230 token (the element grammar
 //! of `Sec-WebSocket-Protocol`, RFC 6455 §4.1) that occurs once, compared
-//! case-sensitively. Each refusal is a `SyntaxError` in the standard; the
+//! case-sensitively. The request also carries what the connection is made
+//! with: a `User-Agent` (empty, the default, sends none) and the bound on
+//! connecting, the TCP connect, TLS and the handshake together
+//! ([`DEFAULT_CONNECT_TIMEOUT`], 30 s, unless
+//! [`SocketRequest::with_transport`] sets it); a browser sets both itself
+//! and ignores them. Each refusal is a `SyntaxError` in the standard; the
 //! caller maps [`SocketRequestError`] to it. [`validate_close`] is the
 //! argument check of `close(code, reason)`: a code is 1000 or in
 //! 3000..=4999 ([`CloseError::InvalidCode`], an `InvalidAccessError`), and a
@@ -24,6 +29,8 @@
 //! one. A platform with no WebSocket client names [`NoSockets`], whose every
 //! open reports an abnormal close (1006) at once.
 
+use std::time::Duration;
+
 use bytes::Bytes;
 use url::Url;
 
@@ -33,7 +40,11 @@ use crate::platform::{MaybeSend, Threaded};
 pub struct SocketRequest {
     url: Url,
     protocols: Vec<String>,
+    user_agent: String,
+    timeout: Duration,
 }
+
+pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SocketRequestError {
@@ -83,7 +94,19 @@ impl SocketRequest {
                 return Err(SocketRequestError::DuplicateProtocol(protocol.clone()));
             }
         }
-        Ok(Self { url, protocols })
+        Ok(Self {
+            url,
+            protocols,
+            user_agent: String::new(),
+            timeout: DEFAULT_CONNECT_TIMEOUT,
+        })
+    }
+
+    #[must_use]
+    pub fn with_transport(mut self, user_agent: String, timeout: Duration) -> Self {
+        self.user_agent = user_agent;
+        self.timeout = timeout;
+        self
     }
 
     #[must_use]
@@ -94,6 +117,16 @@ impl SocketRequest {
     #[must_use]
     pub fn protocols(&self) -> &[String] {
         &self.protocols
+    }
+
+    #[must_use]
+    pub fn user_agent(&self) -> &str {
+        &self.user_agent
+    }
+
+    #[must_use]
+    pub const fn timeout(&self) -> Duration {
+        self.timeout
     }
 }
 
@@ -127,6 +160,8 @@ pub struct SocketClose {
 
 impl SocketClose {
     pub const ABNORMAL_CODE: u16 = 1006;
+
+    pub const NO_STATUS_CODE: u16 = 1005;
 
     #[must_use]
     pub const fn abnormal() -> Self {
@@ -270,6 +305,16 @@ mod tests {
                 "{bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_transport_defaults_to_no_user_agent_and_thirty_seconds() {
+        let request = SocketRequest::new("ws://a.test/", None, Vec::new()).unwrap();
+        assert_eq!(request.user_agent(), "");
+        assert_eq!(request.timeout(), DEFAULT_CONNECT_TIMEOUT);
+        let request = request.with_transport("ua/1".to_owned(), Duration::from_secs(5));
+        assert_eq!(request.user_agent(), "ua/1");
+        assert_eq!(request.timeout(), Duration::from_secs(5));
     }
 
     #[test]
