@@ -1,21 +1,24 @@
-//! The pinned `QuickJS` fork's bytecode format, as data: the format version,
-//! the opcode table of the final bytecode, the built-in atom table, and the
-//! constants a writer of the serialized format needs. It is the
-//! `bytecode-abi` feature's, and holds no reader, writer or verifier.
+//! The pinned `QuickJS` fork's bytecode format as data, for a writer of it
+//! outside the engine (`bytecode-abi` feature): the format version, the
+//! opcode table of the final bytecode and the built-in atom table. Each
+//! table is the compiled engine's own data, read once at run time through
+//! `src/bytecode_abi.c`, which the feature compiles in place of `quickjs.c`
+//! and which includes it; the atom kinds are read from a new runtime's atom
+//! table. The enum constants of the serialized layout are not exported, and
+//! nothing here reads, writes or verifies bytecode.
 //!
-//! Everything here is generated at build time from `vendor/quickjs`
-//! (`quickjs-opcode.h`, `quickjs-atom.h`, and the `enum`s and `#define`s of
-//! `quickjs.c` and `libregexp.h`) by `build/bytecode_abi.rs`. With the
-//! feature the build compiles `quickjs.c` in one translation unit with a
-//! static assertion for every value generated here, so a table that
-//! disagrees with the compiled engine fails the build; the atom texts and
-//! kinds, which C cannot compare at compile time, are compared with a new
-//! runtime's atom table by this module's tests.
-//!
-//! Each opcode's `size` counts the opcode byte and its operands; `pops` and
-//! `pushes` are its fixed stack effect, to which the `npop` formats add the
-//! 16-bit operand and the `npopx` format (`call0`..`call3`) the opcode's
-//! distance from `call0`, as the fork's stack-size computation does.
+//! An opcode's index in [`opcodes`] is its byte in final bytecode, short
+//! opcodes included. Its `size` counts the opcode byte and its operands;
+//! `pops` and `pushes` are its fixed stack effect, to which the `npop`
+//! formats add the 16-bit operand and the `npopx` format (`call0`..`call3`)
+//! the opcode's distance from `call0`, as the fork's stack-size computation
+//! does. An atom's index in [`atoms`] is its atom number.
+
+use std::ffi::{CStr, c_char};
+use std::ptr;
+use std::sync::OnceLock;
+
+use crate::ffi;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Opcode {
@@ -23,7 +26,7 @@ pub struct Opcode {
     pub size: u8,
     pub pops: u8,
     pub pushes: u8,
-    pub format: OperandFormat,
+    pub format: &'static str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -36,31 +39,119 @@ pub enum AtomKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BuiltinAtom {
-    pub name: &'static str,
     pub text: &'static str,
     pub kind: AtomKind,
 }
 
 #[must_use]
-pub fn builtin_string_atom(text: &str) -> Option<u32> {
-    ATOMS
-        .iter()
-        .position(|atom| atom.kind == AtomKind::String && atom.text == text)
-        .and_then(|index| u32::try_from(index).ok())
+pub fn format_version() -> u8 {
+    // SAFETY: the function answers a constant.
+    let version = unsafe { ffi::qjs_bytecode_abi_version() };
+    u8::try_from(version).expect("the format version is one byte")
 }
 
-include!(concat!(env!("OUT_DIR"), "/bytecode_abi.rs"));
+#[must_use]
+pub fn opcodes() -> &'static [Opcode] {
+    static OPCODES: OnceLock<Box<[Opcode]>> = OnceLock::new();
+    OPCODES.get_or_init(|| {
+        // SAFETY: the function answers a constant.
+        let count = unsafe { ffi::qjs_bytecode_abi_opcode_count() };
+        (0..count)
+            .map(|byte| {
+                let (mut size, mut pops, mut pushes) = (0, 0, 0);
+                let mut format = ptr::null();
+                // SAFETY: `byte` is below the opcode count, and every out
+                // pointer is a live local.
+                let name = unsafe {
+                    ffi::qjs_bytecode_abi_opcode(
+                        byte,
+                        &raw mut size,
+                        &raw mut pops,
+                        &raw mut pushes,
+                        &raw mut format,
+                    )
+                };
+                Opcode {
+                    // SAFETY: both point at string literals of the C unit.
+                    name: unsafe { static_text(name) },
+                    size,
+                    pops,
+                    pushes,
+                    // SAFETY: as above.
+                    format: unsafe { static_text(format) },
+                }
+            })
+            .collect()
+    })
+}
+
+#[must_use]
+pub fn atoms() -> &'static [BuiltinAtom] {
+    static ATOMS: OnceLock<Box<[BuiltinAtom]>> = OnceLock::new();
+    ATOMS.get_or_init(|| {
+        // SAFETY: the function answers a constant.
+        let count = unsafe { ffi::qjs_bytecode_abi_atom_count() };
+        let mut kinds = vec![0u8; usize::try_from(count).expect("a positive atom count")];
+        // SAFETY: `kinds` holds `count` bytes; the function makes and frees
+        // a runtime of its own.
+        let status = unsafe { ffi::qjs_bytecode_abi_atom_kinds(kinds.as_mut_ptr(), count) };
+        assert_eq!(
+            status, 0,
+            "QuickJS could not make a runtime to read its atoms"
+        );
+        // SAFETY: the function answers the engine's static atom text array.
+        let mut text = unsafe { ffi::qjs_bytecode_abi_atom_texts() };
+        kinds
+            .iter()
+            .map(|&kind| {
+                let kind = match kind {
+                    0 => {
+                        return BuiltinAtom {
+                            text: "",
+                            kind: AtomKind::Null,
+                        };
+                    }
+                    1 => AtomKind::String,
+                    2 => AtomKind::Symbol,
+                    3 => AtomKind::PrivateSymbol,
+                    other => panic!("atom kind {other} is not one QuickJS has"),
+                };
+                // SAFETY: the array holds one NUL-terminated text for each
+                // atom after the null atom, in atom order.
+                let atom = unsafe { static_text(text) };
+                // SAFETY: the next text, or the end of the array after the
+                // last atom, which is not read.
+                text = unsafe { text.add(atom.len() + 1) };
+                BuiltinAtom { text: atom, kind }
+            })
+            .collect()
+    })
+}
+
+/// # Safety
+///
+/// `text` points at a NUL-terminated string that lives as long as the
+/// program and is never written.
+unsafe fn static_text(text: *const c_char) -> &'static str {
+    // SAFETY: the caller's contract.
+    unsafe { CStr::from_ptr(text) }
+        .to_str()
+        .expect("the engine's names are ASCII")
+}
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
+    use std::collections::{BTreeSet, HashSet};
 
-    use super::{
-        ATOMS, AtomKind, BC_VERSION, JS_ATOM_END, OP_COUNT, OPCODES, OperandFormat,
-        builtin_string_atom, export_type, op, tag,
-    };
+    use super::{AtomKind, atoms, format_version, opcodes};
     use crate::ffi;
     use crate::implementation::{Context, ErrorKind, RegExpCompiler, Runtime};
+
+    const TAG_UNDEFINED: u8 = 2;
+    const TAG_STRING: u8 = 7;
+    const TAG_FUNCTION_BYTECODE: u8 = 12;
+    const TAG_MODULE: u8 = 13;
+    const EXPORT_TYPE_LOCAL: u8 = 0;
 
     fn realm() -> (Runtime, Context) {
         let runtime = Runtime::new().expect("runtime should initialize");
@@ -86,26 +177,26 @@ mod tests {
     }
 
     fn module_function_code(bytes: &[u8]) -> (usize, usize) {
-        assert_eq!(bytes[0], BC_VERSION);
+        assert_eq!(bytes[0], format_version());
         let mut position = 1;
         let atom_count = leb128(bytes, &mut position);
         for _ in 0..atom_count {
             let header = leb128(bytes, &mut position);
             position += ((header >> 1) as usize) << (header & 1);
         }
-        assert_eq!(bytes[position], tag::MODULE);
+        assert_eq!(bytes[position], TAG_MODULE);
         position += 1;
         leb128(bytes, &mut position);
         for _ in 0..leb128(bytes, &mut position) {
             leb128(bytes, &mut position);
-            assert_eq!(bytes[position], tag::UNDEFINED);
+            assert_eq!(bytes[position], TAG_UNDEFINED);
             position += 1;
         }
         for _ in 0..leb128(bytes, &mut position) {
             let export_type = bytes[position];
             position += 1;
             leb128(bytes, &mut position);
-            if export_type != export_type::LOCAL {
+            if export_type != EXPORT_TYPE_LOCAL {
                 leb128(bytes, &mut position);
             }
             leb128(bytes, &mut position);
@@ -120,7 +211,7 @@ mod tests {
             leb128(bytes, &mut position);
         }
         position += 1;
-        assert_eq!(bytes[position], tag::FUNCTION_BYTECODE);
+        assert_eq!(bytes[position], TAG_FUNCTION_BYTECODE);
         position += 1 + 2 + 1;
         leb128(bytes, &mut position);
         for _ in 0..4 {
@@ -145,7 +236,7 @@ mod tests {
     }
 
     fn holds_string(haystack: &[u8], needle: &[u8]) -> bool {
-        let mut encoded = vec![tag::STRING];
+        let mut encoded = vec![TAG_STRING];
         let mut header = u32::try_from(needle.len()).unwrap() << 1;
         loop {
             let byte = u8::try_from(header & 0x7f).unwrap();
@@ -163,81 +254,110 @@ mod tests {
     }
 
     #[test]
-    #[allow(
-        unsafe_code,
-        reason = "the atom check is a C function of the generated QuickJS unit"
-    )]
-    fn atom_table_equals_a_new_runtimes_atoms() {
-        // SAFETY: the function makes and frees a runtime of its own.
-        let mismatch = unsafe { ffi::qjs_bytecode_abi_atom_mismatch() };
-        assert_eq!(mismatch, -1, "first built-in atom that differs");
-    }
-
-    #[test]
-    fn tables_have_the_shapes_the_format_needs() {
-        assert_eq!(OPCODES.len(), OP_COUNT);
-        assert_eq!(OPCODES[usize::from(op::INVALID)].name, "invalid");
-        assert_eq!(OPCODES[usize::from(op::GOTO)].name, "goto");
-        assert_eq!(OPCODES[usize::from(op::GOTO)].size, 5);
-        assert_eq!(OPCODES[usize::from(op::GOTO)].format, OperandFormat::Label);
-        assert_eq!(OPCODES[usize::from(op::CALL0)].format, OperandFormat::Npopx);
-        assert_eq!(op::PUSH_MINUS1, op::NOP + 1);
-        for opcode in &OPCODES {
+    #[allow(unsafe_code, reason = "the count is a C function of the QuickJS unit")]
+    fn the_opcode_table_names_every_opcode_once() {
+        let table = opcodes();
+        // SAFETY: the function answers a constant.
+        let count = unsafe { ffi::qjs_bytecode_abi_opcode_count() };
+        assert_eq!(table.len(), usize::try_from(count).unwrap());
+        assert!(table.len() <= 256);
+        let mut names = HashSet::new();
+        for opcode in table {
+            assert_ne!(opcode.name, "");
+            assert_ne!(opcode.format, "", "{}", opcode.name);
             assert!(opcode.size >= 1, "{}", opcode.name);
-        }
-
-        assert_eq!(ATOMS.len(), JS_ATOM_END as usize);
-        assert_eq!(ATOMS[0].kind, AtomKind::Null);
-        assert_eq!(ATOMS[1].text, "null");
-        let private: Vec<_> = ATOMS
-            .iter()
-            .filter(|atom| atom.kind == AtomKind::PrivateSymbol)
-            .map(|atom| atom.text)
-            .collect();
-        assert_eq!(private, ["<brand>"]);
-        let length = builtin_string_atom("length").expect("a built-in atom");
-        assert_eq!(ATOMS[length as usize].text, "length");
-        assert_eq!(builtin_string_atom("Symbol.iterator"), None);
-        let mut texts = HashSet::new();
-        for atom in ATOMS.iter().filter(|atom| atom.kind == AtomKind::String) {
             assert!(
-                texts.insert(atom.text),
-                "two string atoms read {}",
-                atom.text
+                names.insert(opcode.name),
+                "two opcodes named {}",
+                opcode.name
             );
+        }
+        for name in ["get_loc", "put_loc", "return", "regexp", "push_i32"] {
+            assert!(names.contains(name), "{name}");
         }
     }
 
     #[test]
     fn the_compilers_instructions_decode_by_the_opcode_table() {
         let (_runtime, realm) = realm();
-        for source in [
-            "export default 1;",
-            "let n = 0; for (let i = 0; i < 5; i++) { n += i; } export { n };",
-            "export function f(a, ...rest) { try { return a ?? rest.length; } \
-             finally { globalThis.x = 1; } }",
-            "export const g = async function* () { yield await 1; };",
-            "export class A { #x = 1; static s = 'S'; get x() { return this.#x; } }",
-            "var o = {p: 1}; export function w() { return o?.p + `${o.p}`; }",
+        let table = opcodes();
+        for (source, emitted) in [
+            (
+                "export default 1;",
+                &["push_1", "put_var_ref0", "return_async"][..],
+            ),
+            (
+                "let n = 0; for (let i = 0; i < 5; i++) { n += i; } export { n };",
+                &["push_0", "push_5", "lt", "post_inc", "goto8", "put_loc0"][..],
+            ),
+            (
+                "export function f(a, ...rest) { try { return a ?? rest.length; } \
+                 finally { globalThis.x = 1; } }",
+                &["fclosure8"][..],
+            ),
+            (
+                "export const g = async function* () { yield await 1; };",
+                &[][..],
+            ),
+            (
+                "export class A { #x = 1; static s = 'S'; get x() { return this.#x; } }",
+                &["define_class", "private_symbol", "push_const8", "set_loc0"][..],
+            ),
+            (
+                "var o = {p: 1}; export function w() { return o?.p + `${o.p}`; }",
+                &["object", "define_field"][..],
+            ),
+            ("function f() {} f(1, 2);", &["call2", "push_2"][..]),
         ] {
             let bytes = realm
                 .compile_module_bytecode("abi.mjs", source)
                 .unwrap_or_else(|error| panic!("{source}: {error}"));
-            assert_eq!(bytes[0], BC_VERSION, "{source}");
+            assert_eq!(bytes[0], format_version(), "{source}");
             let (start, length) = module_function_code(&bytes);
             let mut position = start;
+            let mut seen = BTreeSet::new();
             while position < start + length {
                 let opcode = usize::from(bytes[position]);
-                assert!(opcode < OP_COUNT, "{source}: byte {opcode} at {position}");
-                assert_ne!(opcode, usize::from(op::INVALID), "{source}");
-                position += usize::from(OPCODES[opcode].size);
+                assert!(
+                    opcode < table.len(),
+                    "{source}: byte {opcode} at {position}"
+                );
+                assert_ne!(table[opcode].name, "invalid", "{source}");
+                seen.insert(table[opcode].name);
+                position += usize::from(table[opcode].size);
             }
             assert_eq!(
                 position,
                 start + length,
                 "{source}: the code decodes to its length"
             );
+            for name in emitted {
+                assert!(seen.contains(name), "{source}: no {name} in {seen:?}");
+            }
         }
+    }
+
+    #[test]
+    fn the_atom_table_has_the_engines_kinds() {
+        let table = atoms();
+        assert_eq!(table[0].kind, AtomKind::Null);
+        assert!(
+            table
+                .iter()
+                .any(|atom| atom.kind == AtomKind::String && atom.text == "length")
+        );
+        assert!(
+            table
+                .iter()
+                .any(|atom| atom.kind == AtomKind::Symbol && atom.text == "Symbol.iterator")
+        );
+        assert_eq!(
+            table
+                .iter()
+                .filter(|atom| atom.kind == AtomKind::PrivateSymbol)
+                .count(),
+            1
+        );
     }
 
     #[test]

@@ -45,6 +45,10 @@
 )]
 mod allocator;
 #[cfg(feature = "bytecode-abi")]
+#[allow(
+    unsafe_code,
+    reason = "this module reads the engine's bytecode tables through the C ABI"
+)]
 pub mod bytecode_abi;
 mod ffi;
 #[allow(

@@ -376,9 +376,7 @@ pub(crate) use bytecode_abi::*;
 
 #[cfg(feature = "bytecode-abi")]
 mod bytecode_abi {
-    use std::ffi::c_char;
-    #[cfg(test)]
-    use std::ffi::c_int;
+    use std::ffi::{c_char, c_int};
 
     use super::{QjsContext, QjsRuntime};
 
@@ -392,8 +390,18 @@ mod bytecode_abi {
             flags_length: usize,
             out_length: *mut usize,
         ) -> *mut u8;
-        #[cfg(test)]
-        pub(crate) fn qjs_bytecode_abi_atom_mismatch() -> c_int;
+        pub(crate) fn qjs_bytecode_abi_version() -> c_int;
+        pub(crate) fn qjs_bytecode_abi_opcode_count() -> c_int;
+        pub(crate) fn qjs_bytecode_abi_opcode(
+            byte: c_int,
+            size: *mut u8,
+            pops: *mut u8,
+            pushes: *mut u8,
+            format: *mut *const c_char,
+        ) -> *const c_char;
+        pub(crate) fn qjs_bytecode_abi_atom_count() -> c_int;
+        pub(crate) fn qjs_bytecode_abi_atom_texts() -> *const c_char;
+        pub(crate) fn qjs_bytecode_abi_atom_kinds(kinds: *mut u8, count: c_int) -> c_int;
     }
 }
 

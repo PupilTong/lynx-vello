@@ -184,9 +184,11 @@ decoder that calls `ModuleBytecode::compile` makes its own
 A decoder that converts another format into this engine's bytecode needs the
 format as data. The cargo feature `quickjs-rust-bridge/bytecode-abi`
 provides it; the embedder enables it on its own dependency, since
-`bobcat-core` re-exports none of it. It adds the `bytecode_abi` tables and
-`RegExpCompiler` (`crates/quickjs-rust-bridge/AGENTS.md`, the paragraph on the
-`bytecode-abi` cargo feature).
+`bobcat-core` re-exports none of it. It adds the `bytecode_abi` module (the
+format version, the opcode table and the built-in atom table, read at run time
+from the compiled engine) and `RegExpCompiler`
+(`crates/quickjs-rust-bridge/AGENTS.md`, the paragraph on the `bytecode-abi`
+cargo feature).
 
 A `RegExpCompiler` is bound to the thread that made it, as a `Runtime` is.
 QuickJS limits its stack use to 1 MiB (`JS_DEFAULT_STACK_SIZE`) below the
