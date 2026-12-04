@@ -177,11 +177,8 @@ bytes and downloaded templates enter `PageSource`; archives use the shared
 `ZipSource`, registering members at `zip:///` URLs in each job's resource
 system without filesystem extraction. ZIP validation errors are 400;
 unsupported source/rendering errors remain 422. Source-based native bundles
-require a `root` module; real bytecode remains unsupported (each binary
-constructs one `BundleDecoder::new()`, which carries no script decoder, and
-decodes the page and installs fetched containers through it: the CLI in
-`Program::from_bytes`, the server once per capture thread in
-`run_capture_worker`). It listens on all
+require a `root` module; real bytecode remains unsupported (both binaries
+install `BundleDecoder::new()`, which carries no script decoder). It listens on all
 IPv4 and IPv6 interfaces and has no auth, TLS, or CORS. Captures still require
 trusted JavaScript: fresh groups on a capture thread do not provide UI Judge's
 process isolation, and page subresources use the ordinary resource transport.

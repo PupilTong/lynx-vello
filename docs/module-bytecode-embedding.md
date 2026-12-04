@@ -3,9 +3,7 @@
 This page is for someone who builds an embedder crate outside this
 repository, over `bobcat-core`, `bobcat-resources` and `bobcat-source`, and
 needs the engine to run JavaScript it cannot read itself: for example a
-`.lynx.bundle` whose script sections are another engine's bytecode. It lists
-what the engine offers and where each item lives, and links to the sections
-that describe each one in full.
+`.lynx.bundle` whose script sections are another engine's bytecode.
 
 ## What the engine does and does not do
 
@@ -25,18 +23,104 @@ The engine contains no model, reader, writer, verifier or converter of any
 bytecode format, its own included. An embedder that needs one implements it
 in its own crate.
 
+## The entry: a `ScriptDecoder` given to `BundleDecoder`
+
+The embedder implements `bobcat_source::ScriptDecoder` and gives it to
+`BundleDecoder::with_scripts` (`crates/bobcat-source/src/container.rs`). It
+decodes the page through that `BundleDecoder` and gives a clone of the same
+value as `ResourcesConfig::container_installer`, so a lazy bundle the page
+fetches is decoded the same way:
+
+```rust
+let bundles = BundleDecoder::new().with_scripts(Arc::new(MyDecoder));
+let page = bundles.defer(&input, bytes)?;
+let config = ResourcesConfig {
+    container_installer: Some(Arc::new(bundles.clone())),
+    ..ResourcesConfig::default()
+};
+```
+
+`BundleDecoder` offers `container_from_bytes`, `container_from_native_bundle`,
+`page_from_bytes`, `page_from_native_bundle`, `defer` and `archive_page`, and
+implements `vant::registry::ContainerInstaller`; each of them passes the
+decoder on (`docs/source-architecture.md`, "Script sections that are not
+source text").
+
+```rust
+pub trait ScriptDecoder: fmt::Debug + Send + Sync + 'static {
+    fn decode(&self, script: &EncodedScript<'_>) -> Result<DecodedScript, String>;
+}
+```
+
+### `EncodedScript` and `ModuleShape`
+
+`EncodedScript`, `ModuleShape`, `Completion` and `SectionKind` are
+`#[non_exhaustive]`: an embedder reads an `EncodedScript` and a `ModuleShape`
+and cannot construct either, and a `match` on `Completion` or `SectionKind`
+needs a wildcard arm (one that returns `Err` is the safe choice).
+
+| `EncodedScript` field | Meaning |
+| --- | --- |
+| `section` | the `SectionKind`: `RootLepus`, `LepusChunk`, `JsBytecode` or `CustomSection` |
+| `name` | `root` for `ROOT_LEPUS`; the chunk name, the file path or the custom section name otherwise |
+| `bytes` | the payload as the container stores it after its `u64` length |
+| `module` | the `ModuleShape` a `Module` answer must have |
+
+| `ModuleShape` field | A `Module` answer must |
+| --- | --- |
+| `name` | be compiled under this name, which is the URL the script is registered under |
+| `imports` | import, from each specifier, the names listed for it and bind them |
+| `undefined_names` | bind each of these names to `undefined` |
+| `completion` | `Discard`: discard the script's completion value; `DefaultExport`: export the completion value as the default export; `ExportScript`: export as default a function that runs the script with the `this` its caller gives |
+
+Which shape each section and URL gets is the per-role table in
+`docs/source-architecture.md`, "Script sections that are not source text".
+The import lists are `bobcat_core::MTS_CHUNK_IMPORTS`,
+`bobcat_core::BTS_CHUNK_IMPORTS` and `bobcat_core::BTS_CHUNK_UNDEFINED`.
+
+### The answers
+
+- `DecodedScript::Source(String)`: the script's source text. The engine
+  ignores `module` and wraps the text itself, as it wraps a source section of
+  the same role (`Role::source` in `crates/bobcat-source/src/container.rs`).
+- `DecodedScript::Module(ModuleBytecode)`: a finished module of the shape
+  above, registered as module bytecode at that URL.
+- `Err(reason)` refuses the whole container as
+  `SourceError::DecodeScript { input, section, kind, reason }`
+  (`crates/bobcat-source/src/page.rs`); nothing of the container is
+  registered.
+
+`decode` is called once per pair of section and target URL. A section that is
+both a chunk and the explicit native entry is offered twice, once at its own
+URL with its own shape and once at `root.js` with the entry's shape. The
+engine keeps no cache of answers: each time a container is constructed from
+bytes, every section is offered again, also when the same bytes were decoded
+before. Only native containers reach a decoder; a `.web.bundle` and Lynx XML
+never do.
+
+How an answer reaches a realm is internal to the engine: the container
+registers a `Module` answer by URL (`Registrar::register_module_bytecode`
+and `Registered::ModuleBytecode` in `crates/vant/src/registry.rs`,
+`Resources::register_module_bytecode` in `crates/bobcat-resources/src/lib.rs`),
+and a fetched container reaches the decoder through the `ContainerInstaller`
+that `BundleDecoder` implements. These are the mechanism behind
+`with_scripts`, not further entries for an embedder.
+
 ## `ModuleBytecode`
 
 `bobcat_core::ModuleBytecode` is `quickjs_rust_bridge::ModuleBytecode`
-(`crates/bobcat-core/src/lib.rs`,
-`crates/quickjs-rust-bridge/src/implementation/module_bytecode.rs`). It holds
-framed bytes in an `Arc<[u8]>` and is `Clone + Eq + Hash + Send + Sync`.
+(`crates/quickjs-rust-bridge/src/implementation/module_bytecode.rs`). It holds
+framed bytes in an `Arc<[u8]>` and is `Clone + Eq + Hash + Send + Sync`. A
+decoder makes one in one of two ways:
 
-| Method | What it does |
-| --- | --- |
-| `unsafe fn from_framed(framed)` | Checks the frame and keeps the bytes. Bytes shorter than the frame, framed for another engine build, with a length other than the recorded one, or with an empty payload are an `InvalidInput` error. |
-| `fn compile(&Context, name, source)` | Compiles module source text with this engine and frames the result. It is the safe constructor. |
-| `fn framed(&self) -> &[u8]` | The framed bytes, as `from_framed` takes them. |
+- `ModuleBytecode::compile(&Context, name, source)` compiles module source
+  text with this engine and frames the result. It is the safe constructor.
+- `unsafe ModuleBytecode::from_framed(framed)` checks the frame and keeps the
+  bytes. Bytes shorter than the frame, framed for another engine build, with
+  a length other than the recorded one, or with an empty payload are an
+  `InvalidInput` error.
+
+`framed()` returns the framed bytes, as `from_framed` takes them.
 
 The `# Safety` contract of `from_framed`, in plain words: the payload inside
 the frame is one module in this engine build's bytecode format, as
@@ -60,100 +144,10 @@ cache, and give them to `from_framed` later. After an engine change the
 engine id differs, and `from_framed` refuses the stored bytes with an error;
 the embedder then produces them again.
 
-`bobcat_core::NativeModuleEsm` (`crates/bobcat-core/src/native_module.rs`)
-carries the same type in its `module` field, so a native module's ES module
-is supplied the same way.
-
-The trust boundary is described in `docs/resource-cache-design.md`,
-"Registered module bytecode", and in `crates/quickjs-rust-bridge/AGENTS.md`.
-
-## Three levels of entry
-
-| Level | Function or trait | File | When an embedder uses it |
-| --- | --- | --- | --- |
-| By URL | `Resources::register_module_bytecode(url, module)`; `Registrar::register_module_bytecode` and the `Register` trait's method of the same name | `crates/bobcat-resources/src/lib.rs`, `crates/vant/src/registry.rs` | It already knows the URL a realm will request, for example a module it compiled ahead of time or read from its own cache. |
-| Per script section | the `ScriptDecoder` trait, given to `BundleDecoder::with_scripts` | `crates/bobcat-source/src/script_decoder.rs`, `crates/bobcat-source/src/container.rs` | It accepts Lynx containers (`.lynx.bundle`) whose script sections are not source text, and lets the engine decide URLs and shapes. |
-| Per container | `vant::registry::ContainerInstaller`, set as `ResourcesConfig::container_installer` | `crates/vant/src/registry.rs`, `crates/bobcat-resources/src/lib.rs` | It accepts fetched containers of a format `bobcat-source` does not parse, and registers their parts itself through the `Registrar` it is given. |
-
-A `BundleDecoder` is itself a `ContainerInstaller`. An embedder that uses the
-second level gives a clone of the same `BundleDecoder` as its installer, so a
-page and a fetched lazy bundle are decoded alike:
-
-```rust
-let bundles = BundleDecoder::new().with_scripts(Arc::new(MyDecoder));
-let page = bundles.defer(&input, bytes)?;
-let config = ResourcesConfig {
-    container_installer: Some(Arc::new(bundles.clone())),
-    ..ResourcesConfig::default()
-};
-```
-
-`BundleDecoder` offers `container_from_bytes`, `container_from_native_bundle`,
-`page_from_bytes`, `page_from_native_bundle`, `defer` and `archive_page`
-(`docs/source-architecture.md`, "Script sections that are not source text").
-
-## `ScriptDecoder`
-
-```rust
-pub trait ScriptDecoder: fmt::Debug + Send + Sync + 'static {
-    fn decode(&self, script: &EncodedScript<'_>) -> Result<DecodedScript, String>;
-}
-```
-
-`EncodedScript`, `ModuleShape`, `Completion` and `SectionKind` are
-`#[non_exhaustive]`: an embedder reads an `EncodedScript` and a `ModuleShape`
-and cannot construct either, and a `match` on `Completion` or `SectionKind`
-needs a wildcard arm (one that returns `Err` is the safe choice).
-
-`EncodedScript` has these fields:
-
-| Field | Meaning |
-| --- | --- |
-| `section` | the `SectionKind`: `RootLepus`, `LepusChunk`, `JsBytecode` or `CustomSection` |
-| `name` | `root` for `ROOT_LEPUS`; the chunk name, the file path or the custom section name otherwise |
-| `bytes` | the payload as the container stores it after its `u64` length |
-| `module` | the `ModuleShape` a `Module` answer must have |
-
-`ModuleShape` has these fields. Each one is a requirement on a
-`DecodedScript::Module` answer:
-
-| Field | A `Module` answer must |
-| --- | --- |
-| `name` | be compiled under this name, which is the URL the script is registered under |
-| `imports` | import, from each specifier, the names listed for it and bind them |
-| `undefined_names` | bind each of these names to `undefined` |
-| `completion` | `Discard`: discard the script's completion value; `DefaultExport`: export the completion value as the default export; `ExportScript`: export as default a function that runs the script with the `this` its caller gives |
-
-Which shape each section and URL gets is the per-role table in
-`docs/source-architecture.md`, "Script sections that are not source text".
-The import lists are `bobcat_core::MTS_CHUNK_IMPORTS`,
-`bobcat_core::BTS_CHUNK_IMPORTS` and `bobcat_core::BTS_CHUNK_UNDEFINED`.
-
-The two answers:
-
-- `DecodedScript::Source(String)`: the script's source text. The engine
-  ignores `module` and wraps the text itself, as it wraps a source section of
-  the same role (`Role::source` in `crates/bobcat-source/src/container.rs`).
-- `DecodedScript::Module(ModuleBytecode)`: a finished module of the shape
-  above, registered as module bytecode at that URL.
-
-An `Err(reason)` refuses the whole container as
-`SourceError::DecodeScript { input, section, kind, reason }`
-(`crates/bobcat-source/src/page.rs`); nothing of the container is registered.
-
-`decode` is called once per pair of section and target URL. A section that is
-both a chunk and the explicit native entry is offered twice, once at its own
-URL with its own shape and once at `root.js` with the entry's shape. The
-engine keeps no cache of answers: each time a container is constructed from
-bytes, every section is offered again, also when the same bytes were decoded
-before. Only native containers reach a decoder; a `.web.bundle` and Lynx XML
-never do.
-
 ## Threads
 
-`ScriptDecoder` and `ContainerInstaller` are both
-`fmt::Debug + Send + Sync + 'static`, because the engine calls them on
-different threads:
+`ScriptDecoder` is `fmt::Debug + Send + Sync + 'static`, because the engine
+calls it on different threads:
 
 - A native-bundle page given to `BundleDecoder::defer`, `page_from_bytes`,
   `page_from_native_bundle` or `archive_page` is decoded on the calling
@@ -184,22 +178,30 @@ decoder that calls `ModuleBytecode::compile` makes its own
 A decoder that converts another format into this engine's bytecode needs the
 format as data. The cargo feature `quickjs-rust-bridge/bytecode-abi`
 provides it; the embedder enables it on its own dependency, since
-`bobcat-core` re-exports none of it. It adds the `bytecode_abi` module (the
-format version, the opcode table and the built-in atom table, read at run time
-from the compiled engine) and `RegExpCompiler`
-(`crates/quickjs-rust-bridge/AGENTS.md`, the paragraph on the `bytecode-abi`
-cargo feature).
+`bobcat-core` re-exports none of it. It adds:
+
+- `quickjs_rust_bridge::bytecode_abi` (`src/bytecode_abi.rs`):
+  `format_version()` (`BC_VERSION`), `opcodes()` (indexed by opcode byte,
+  short opcodes included: each `Opcode`'s name, size, stack effect and
+  operand format name) and `atoms()` (indexed by atom number: each
+  `BuiltinAtom`'s text and `AtomKind`). Each table is read once at run time
+  from the compiled engine. The enum constants of the serialized layout are
+  not exported: a writer hardcodes them with the layout and looks an opcode
+  up by name.
+- `RegExpCompiler`: `compile(pattern, flags)` takes the pattern as UTF-16
+  code units and the flag letters and answers the engine's compiled regular
+  expression bytes.
+
+The engine id is the same with the feature on and off. The crate's
+`AGENTS.md`, the paragraph on the `bytecode-abi` cargo feature, has the
+details.
 
 A `RegExpCompiler` is bound to the thread that made it, as a `Runtime` is.
 QuickJS limits its stack use to 1 MiB (`JS_DEFAULT_STACK_SIZE`) below the
 stack pointer where the runtime was made, so a thread that makes and uses one
-needs 1 MiB of stack free below the point where `RegExpCompiler::new` ran.
-
-A wasm embedder sets its own linker stack size. This repository's
-`.cargo/config.toml` sets, for `wasm32-unknown-unknown`, target features and
-the link arguments `--shared-memory`, `--initial-memory=134217728`,
-`--max-memory=1073741824`, `--import-memory` and the `__heap_base`,
-`__data_end` and TLS exports; it sets no stack size.
+needs 1 MiB of stack free below the point where `RegExpCompiler::new` ran. A
+wasm embedder sets its own linker stack size; this repository's
+`.cargo/config.toml` sets none for `wasm32-unknown-unknown`.
 
 ## What the engine checks
 
@@ -219,20 +221,12 @@ For a `ModuleBytecode`, the engine checks exactly three things:
 Nothing else is checked. `bobcat-source` does not read a `Module` answer, so
 it does not check the module name or the shape at decode time.
 
-## The shipped embedders take no decoder
+## The shipped embedders
 
-`bobcat-cli` and `bobcat-wasm` accept no script decoder: no parameter,
-feature or trait injects one. Each constructs `BundleDecoder::new()` in one
-place and routes the page, the archive page and the container installer
-through that value:
-
-- the `bobcat` CLI: `Program::from_bytes` in
-  `crates/bobcat-cli/src/cli/page.rs`, kept in the `bundles` field;
-- `bobcat-server`: `run_capture_worker` in
-  `crates/bobcat-cli/src/server/capture.rs`, once per capture thread, passed
-  to `capture_page`, `prepare_source` and `resources_config`;
-- the browser: `BobcatRenderer::create` in `crates/bobcat-wasm/src/browser.rs`,
-  kept in the `bundles` field.
-
-An embedder crate that needs a decoder follows the same layout with
-`BundleDecoder::new().with_scripts(..)` in that one place.
+`bobcat-cli` (`crates/bobcat-cli/src/cli/page.rs`,
+`crates/bobcat-cli/src/server/capture.rs`) and `bobcat-wasm`
+(`crates/bobcat-wasm/src/browser.rs`) decode the page through the static
+`PageSource::defer` and `ZipSource::page` entry points and install
+`BundleDecoder::new()` as the container installer. No parameter, feature or
+trait injects a decoder into them, so a bytecode `.lynx.bundle` is refused
+there.
