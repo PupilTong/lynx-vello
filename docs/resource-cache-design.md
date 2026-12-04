@@ -533,12 +533,12 @@ invalidation) and the trait implementations call them.
 
 A third registered form beside bytes and a pre-parsed stylesheet:
 `Registered::ModuleBytecode(M)`, with `M = bobcat_core::ModuleBytecode` (the
-bridge's type) in `bobcat-resources`. It is how a `ScriptDecoder`'s `Module`
-answer reaches a realm: a container registers the answer at the URL the
-decoder was offered it for (`ContainerSources::register_with` and
-`register_through` in `crates/bobcat-source/src/container.rs`); an embedder
-supplies bytecode through the decoder (`docs/module-bytecode-embedding.md`),
-not by registering it here. It answers
+bridge's type) in `bobcat-resources`. It is how an entry of a `.web.bundle`'s
+module bytecode section (label 8, accepted only through
+`bobcat_source::BytecodeBundles`) reaches a realm: a container registers each
+entry at its URL (`ContainerSources::register_with` and `register_through` in
+`crates/bobcat-source/src/container.rs`; `docs/module-bytecode-embedding.md`).
+It answers
 only a module request, as `LoadedSource::ModuleBytecode`, and a realm reads it
 wherever it reads module text (entry, `import`, `import()`, worker script,
 `require`).

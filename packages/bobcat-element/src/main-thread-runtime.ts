@@ -691,9 +691,9 @@ type ChunkBody = (...bindings: unknown[]) => unknown;
  * `MTS_CHUNK_PREAMBLE` imports — as the parameters of the function body it
  * was compiled as. A `var` at its top level is therefore local to that call.
  *
- * A chunk the host answers as an ES module (module bytecode a script decoder
- * supplied for a native Lepus chunk, whose default export is the chunk's
- * script, or a `main-thread` section's text) is evaluated once, by the first
+ * A chunk the host answers as an ES module (module bytecode a `.web.bundle`
+ * carried for a Lepus chunk, whose default export is the chunk's script, or a
+ * `main-thread` section's text) is evaluated once, by the first
  * load, and its default export is called with `this` = `globalThis` and no
  * arguments on every call. Its bindings are its module's own imports, not
  * parameters. A default export that is not callable is a `TypeError`,

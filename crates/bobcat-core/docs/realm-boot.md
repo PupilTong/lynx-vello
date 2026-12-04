@@ -231,8 +231,8 @@ script resource `ContainerSources` registers verbatim at
 from `__Card__`, loads through the same synchronous host loader a `require`
 uses, and runs — again on every call, as native does — as a function body
 whose parameters are the bindings `MTS_CHUNK_PREAMBLE` gives the entry; a
-chunk the host answers as a module (module bytecode an embedder's script
-decoder supplied, whose default export is the chunk's script function) is
+chunk the host answers as a module (an entry of a `.web.bundle`'s module
+bytecode section, whose default export is the chunk's script function) is
 evaluated once and its default export called with `this` = `globalThis` on
 every call. `MTS_CHUNK_IMPORTS`, `BTS_CHUNK_IMPORTS` and `BTS_CHUNK_UNDEFINED`
 (`esm.rs`) are the two preambles' names as data, for a writer of module

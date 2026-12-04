@@ -12,8 +12,7 @@ resource-scope lifetime stay the host's. The crate depends on `bobcat-core`
 and `vant` and on no fetcher: every registration is written through
 `vant::registry`'s traits (`&impl Register<PreparsedStyleSheet, ModuleBytecode>`,
 or `&impl RegisterInBackground<PreparsedStyleSheet, ModuleBytecode>` for the
-deferred path, with `bobcat_core::ModuleBytecode`, which a script decoder's
-`Module` answer is registered as), which
+deferred path, with `bobcat_core::ModuleBytecode`), which
 `bobcat_resources::Resources` implements, and `bobcat-resources` is a
 dev-dependency its tests boot cards with.
 
@@ -21,16 +20,11 @@ dev-dependency its tests boot cards with.
 (`engine-version`, `thread="main"` / `thread="background"`), retaining UTF-16
 and UTF-8 error offsets. `web` decodes `SDRA WROF` on the unchanged rkyv 0.7
 wire model. `native` decodes source-based flexible external `.lynx.bundle`
-files into that same model and can explicitly encode a web bundle. It reads
-no script bytecode itself: a script section that is not source text (a
-`ROOT_LEPUS` that is not the known empty program, a `LEPUS_CHUNK` entry, a
-`JS_BYTECODE` file, a `JsBytecode` custom section) is
-`ConvertError::CodeCacheBundle` unless an embedder gives a `ScriptDecoder`
-(see "Script sections that are not source text" below). Named
+files into that same model and can explicitly encode a web bundle; it rejects
+real QuickJS/Lepus bytecode rather than executing or decompiling it. Named
 external modules are preserved and acquire no invented page root.
 `PageSource::from_native_bundle` requires an explicit entry name, `from_bytes`
-a `root` for binary page inputs. Every such associated function means "no
-script decoder"; `BundleDecoder` offers each of them with one. A `.web.bundle` is read in place: bodies are
+a `root` for binary page inputs. A `.web.bundle` is read in place: bodies are
 borrowed and copied once, into their registered text, and each `StyleInfo` is
 lowered from its validated archive through the `StyleInfoRead` traits, never
 deserialized into an owned tree on that path. The lowering (`lower_style.rs`)
@@ -74,7 +68,7 @@ parse it.
 **One `ContainerSources` for every container.** A `.web.bundle` or
 `.lynx.bundle` is registered by one path whoever asked for it: a page
 (`PageSource` holds one), a `<frame>`'s main bundle, and a container
-`lynx.fetchBundle` fetched (`BundleDecoder`, the one `ContainerInstaller`)
+`lynx.fetchBundle` fetched (`BundleInstaller`, the one `ContainerInstaller`)
 all go through `ContainerSources::from_bytes` (or `from_native_bundle` with
 an explicit native entry, aliased to `root.js` and registered under its own
 name too). With `U` the container URL, `P` its path (one trailing `/`
@@ -108,10 +102,8 @@ body is at `P/n.js` and at `P/n`: two modules, evaluated twice if a card asks
 by both. Re-registering `U` with new bytes replaces what the new container
 names and leaves any URL only the old one had. A page's non-root Lepus chunk
 named `main-thread` or `*__main-thread` takes the section shape, an ES module,
-so `__LoadLepusChunk` on it evaluates it once and calls its default export
-with `this` = `globalThis` and no arguments on every call (a `TypeError`
-when that is not callable), or reports a `SyntaxError` when it does not
-compile, and a source-based `.lynx.bundle`
+so `__LoadLepusChunk` on it evaluates it and reports a `TypeError`, or a
+`SyntaxError` when it does not compile, and a source-based `.lynx.bundle`
 loaded with no explicit entry (a `<frame>`'s) has no `root.js`. These accepted
 consequences are listed in `docs/source-architecture.md` "One container URL
 rule". XML
@@ -132,53 +124,28 @@ Either way the URL is named in `ViewSources::background_entry`, so the view's
 BTS Worker imports it. See `docs/source-architecture.md` for boundaries,
 migration and parser resource bounds.
 
-## Script sections that are not source text
+## The module bytecode section
 
-`script_decoder.rs` holds the hook: `ScriptDecoder::decode(&EncodedScript)`
-answers `DecodedScript::Source(String)` or `DecodedScript::Module(ModuleBytecode)`,
-and `SectionKind` (`RootLepus`, `LepusChunk`, `JsBytecode`, `CustomSection`)
-and `Completion` (`Discard`, `DefaultExport`, `ExportScript`) live beside it.
-`EncodedScript` carries `section`, `name`, `bytes` and `module`, a
-`ModuleShape` (`name`, `imports`, `undefined_names`, `completion`);
-`EncodedScript`, `ModuleShape` and `Completion` are `#[non_exhaustive]`, so
-an embedder cannot construct an `EncodedScript` or a `ModuleShape`.
-`BundleDecoder` (`container.rs`) carries one optional decoder
-(`BundleDecoder::new().with_scripts(Arc<dyn ScriptDecoder>)`), is the
-`ContainerInstaller`, and offers every decode entry point that can meet a
-native container: `container_from_bytes`, `container_from_native_bundle`,
-`page_from_bytes`, `page_from_native_bundle`, `defer` and `archive_page`.
-
-`native::decode_container` (`native/decode.rs`) finds the sections; it reads
-only the container: a `ROOT_LEPUS` section's `u64` length and payload (the
-known empty programs of an external layout are not offered), each
-`LEPUS_CHUNK` entry's name, range, `u64` length and payload, each
-`JS_BYTECODE` file's path, `u64` length and payload (an engine type other
-than QuickJS, 2, is `UnsupportedBundle`), and each `JsBytecode` custom
-section's `u64` length and payload. The payload is handed over as the
-container stores it after that length; nothing here interprets it.
-`native::decode` and `native::convert` keep refusing these sections.
-
-`ContainerSources::from_parts` offers each section once per URL it is
-registered under (the table in `docs/source-architecture.md`, "Script
-sections that are not source text"), during construction, on the calling
-thread. `ModuleShape::name` is that URL; `imports`, `undefined_names` and
-`completion` are the role's shape (`Role::shape`), from
-`bobcat_core::{MTS_CHUNK_IMPORTS, BTS_CHUNK_IMPORTS, BTS_CHUNK_UNDEFINED}`.
-Thread contract: a page given to `BundleDecoder::defer`, `page_from_bytes`,
-`page_from_native_bundle` or `archive_page` is decoded on the calling thread
-inside that call; a fetched container is decoded where the resource system
-runs `ContainerInstaller::install`, a thread of its blocking pool natively
-and the thread that owns the `Resources` in the browser; no engine realm
-exists on either, and `ScriptDecoder` is `Send + Sync`
-(`docs/module-bytecode-embedding.md`).
-A `Source` answer is registered through the wrapper a source section of that
-role takes (`mts_entry_source`, `main_thread_section_source`, verbatim, or
-`body_source`), so its conflicts and the code cache are the source path's. A
-`Module` answer is registered as module bytecode (`ContainerSources::module_bytecode`,
-`Register::register_module_bytecode`); text and module bytecode at one URL
-conflict, equal module bytecode deduplicates. A decoder's `Err` is
-`SourceError::DecodeScript { input, section, kind, reason }`, the section and
-reason bounded as other diagnostics. Nothing checks a `Module` answer's
-inner name: a module named other than its URL fails when it is loaded, with
-a `TypeError`. There is no conversion cache and no async decode.
-
+`.web.bundle` label 8 (`SectionLabel::ModuleBytecode`, this repository's
+addition) carries framed QuickJS module bytecode by path: `u32 count`, then
+`{u32 path_len, UTF-8 path, u32 length, bytes}` per entry, read by
+`web/sections.rs`'s `decode_module_map` (a repeated path is
+`DecodeError::InvalidSection`). Whether it is read is the crate-private
+`web::ModuleSections` (`Refuse`, or `Accept` holding a `BytecodeBundles`),
+threaded through `Sections::decode`, `web::scan`, `ContainerSources::decode`,
+`PageSource::decode`/`defer_decoding`, `Deferred::Web` and
+`ZipSource::page_decoding`. Every public associated function and
+`BundleInstaller` pass `Refuse`, so a bundle with the section is
+`DecodeError::ModuleBytecodeRefused`, at `defer` time for a deferred page.
+`BytecodeBundles` (`container.rs`, `unsafe fn new`) passes `Accept` from
+`container_from_bytes`, `page_from_bytes`, `defer`, `archive_page` and its
+`ContainerInstaller` implementation. Under `Accept`, `from_web_bundle` makes
+each entry a `ModuleBytecode` through `unsafe ModuleBytecode::from_framed`
+(a frame error names the path) and `from_parts` registers it at
+`bundle_path_url(U, path)`, re-exported as `script_url`, through
+`Scripts::insert_module`: a text at the same URL is `ConflictingSection`, an
+entry at `root.js` is the container's entry, one at `/app-service.js` is
+required by the BTS boot. The crate checks the frame only; a module compiled
+under a name other than its URL fails at load with a `TypeError`. These are
+the crate's only `unsafe` sites, which is why `lib.rs` denies rather than
+forbids `unsafe_code`. The embedder's page is `docs/module-bytecode-embedding.md`.

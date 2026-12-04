@@ -75,8 +75,7 @@ matching rendering output and user-interaction behavior — **not** pixel-perfec
 fidelity, and **not** reimplementing Android/iOS native platform code paths.
 Source-based native external `.lynx.bundle` parsing and conversion are
 supported by `bobcat-source`; native bytecode execution and platform bridges
-remain outside the runtime target (an embedder may supply the meaning of a
-bytecode section through `bobcat_source::ScriptDecoder`).
+remain outside the runtime target.
 
 ## Standards policy
 
@@ -248,10 +247,11 @@ section is the only place the absolute paths are spelled out.
 - `docs/lynx-binary-template.md` — the *native* `.lynx.bundle` format ("lynx"
   target), implemented for source-based external bundles by
   `bobcat-source::native`.
-- `docs/module-bytecode-embedding.md` — for an embedder crate outside this
-  repository that decodes script sections the engine cannot read: its one
-  entry (a `ScriptDecoder` given to `BundleDecoder::with_scripts`), the
-  thread contract and what the engine checks.
+- `docs/module-bytecode-embedding.md` — for an embedder outside this
+  repository whose scripts are this engine build's QuickJS module bytecode:
+  the `.web.bundle` section (label 8) that carries it, the type that accepts
+  it (`BytecodeBundles`, whose constructor is `unsafe`), the threads and what
+  the engine checks.
 - `docs/terminus-architecture.md` — `crates/terminus`'s internals: arenas and identity,
   shadow DOM and custom elements, the style engine and invalidation, the
   layout host, visual order and the committed frame, scroll/input/event

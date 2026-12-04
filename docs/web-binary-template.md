@@ -55,6 +55,7 @@ Section labels (`TemplateSectionLabel`):
 | 5 | ElementTemplates | (reserved; current encoder never emits it, runtime ignores it) |
 | 6 | Configurations | UTF-16LE JSON |
 | 7 | CustomSectionsStyleInfo | rkyv-serialized `RawStyleInfoMap` (see below) |
+| 8 | ModuleBytecode | binary module map; this repository's addition (see below) |
 
 The current encoder writes sections in the order: Configurations, LepusCode,
 CustomSections, StyleInfo, Manifest, then CustomSectionsStyleInfo. Label 7
@@ -176,6 +177,43 @@ transform_vw, transform_vh, transform_rem)` deserializes `RawStyleInfo`, runs
 `[lynx-tag="…"]`-style rules — plus vw/vh/rem transforms) and re-serializes a
 `DecodedStyleData { style_content: Option<String>, font_face_content:
 Option<String>, css_og_… map }` back over the wasm boundary.
+
+### ModuleBytecode: label 8, this repository's addition
+
+Upstream defines labels 1 to 7 (`TemplateSectionLabel` in
+`packages/web-platform/web-core/ts/constants.ts`), and its encoder
+(`ts/encode/webEncoder.ts`) does not write label 8: a converter outside this
+repository writes it, for a bundle whose scripts are this engine build's
+QuickJS module bytecode. Its payload has the binary string map's framing with
+byte values:
+
+```
+u32 count
+count × { u32 path_len, path_len bytes UTF-8 path,
+          u32 length, length bytes: one framed module }
+```
+
+Each value is one module as `quickjs_rust_bridge::ModuleBytecode::framed()`
+returns it: the build's `u64` engine id, the `u64` payload length, then the
+payload. A path that occurs twice is an error.
+
+- **URL.** An entry at path `p` is registered at the URL a manifest path of
+  the same string gets: `<container path>/<p>` with one leading `/` of `p`
+  stripped and the container URL's `?#` suffix kept, nothing appended
+  (`bobcat_source::script_url`). There is no second URL for a bare name. An
+  entry at `root.js` is the container's entry, one at `app-service.js` is
+  required by the BTS boot, and an entry at a URL a source script of the same
+  container also has is a conflict.
+- **Module name.** Each module is compiled under the URL string it is
+  registered at (`script_url(..).as_str()`). The engine compares that name
+  with the URL it loads the module under, and a module compiled under another
+  name fails at load with a `TypeError`.
+- **Refused by default.** Every decode entry point refuses a bundle with this
+  section (`DecodeError::ModuleBytecodeRefused`), `PageSource::defer` and the
+  container installer `BundleInstaller` included. Only
+  `bobcat_source::BytecodeBundles`, whose constructor is `unsafe`, reads it;
+  it checks each entry's frame (engine id, length, non-empty payload) and
+  nothing else. See [module-bytecode-embedding.md](module-bytecode-embedding.md).
 
 ## Runtime decode pipeline (reference implementation)
 
