@@ -17,11 +17,18 @@ pub enum DecodedScript {
 }
 
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct EncodedScript<'a> {
     pub section: SectionKind,
     pub name: &'a str,
     pub bytes: &'a [u8],
-    pub module_name: &'a str,
+    pub module: ModuleShape<'a>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct ModuleShape<'a> {
+    pub name: &'a str,
     pub imports: &'a [(&'a str, &'a [&'a str])],
     pub undefined_names: &'a [&'a str],
     pub completion: Completion,
@@ -48,6 +55,7 @@ impl fmt::Display for SectionKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Completion {
     Discard,
     DefaultExport,

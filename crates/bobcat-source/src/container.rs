@@ -109,7 +109,9 @@ use crate::page::{
     bounded_diagnostic, bts_module_source, commonjs_module_source, diagnostic_url,
     looks_like_lynx_xml, looks_like_native_bundle, looks_like_web_bundle, mts_entry_source,
 };
-use crate::script_decoder::{Completion, DecodedScript, EncodedScript, ScriptDecoder, SectionKind};
+use crate::script_decoder::{
+    Completion, DecodedScript, EncodedScript, ModuleShape, ScriptDecoder, SectionKind,
+};
 use crate::web::style_info::{self, AlignedSection};
 use crate::web::{DecodeError, Sections};
 use crate::{ZipSource, ZipSourceError};
@@ -685,15 +687,11 @@ impl Encoded<'_> {
     ) -> Result<(), SourceError> {
         for section in &self.sections {
             for (url, role) in encoded_targets(container, section, entry) {
-                let (imports, undefined_names, completion) = role.shape();
                 let script = EncodedScript {
                     section: section.kind,
                     name: &section.name,
                     bytes: section.bytes,
-                    module_name: url.as_str(),
-                    imports,
-                    undefined_names,
-                    completion,
+                    module: role.shape(url.as_str()),
                 };
                 match self.decoder.decode(&script) {
                     Ok(DecodedScript::Source(body)) => {
@@ -723,15 +721,9 @@ enum Role {
     Background,
 }
 
-type Shape = (
-    &'static [(&'static str, &'static [&'static str])],
-    &'static [&'static str],
-    Completion,
-);
-
 impl Role {
-    const fn shape(self) -> Shape {
-        match self {
+    const fn shape(self, name: &str) -> ModuleShape<'_> {
+        let (imports, undefined_names, completion): (_, &[&str], _) = match self {
             Self::Entry => (MTS_CHUNK_IMPORTS, &[], Completion::Discard),
             Self::MainThread => (MTS_CHUNK_IMPORTS, &[], Completion::DefaultExport),
             Self::LepusChunk => (MTS_CHUNK_IMPORTS, &[], Completion::ExportScript),
@@ -740,6 +732,12 @@ impl Role {
                 BTS_CHUNK_UNDEFINED,
                 Completion::DefaultExport,
             ),
+        };
+        ModuleShape {
+            name,
+            imports,
+            undefined_names,
+            completion,
         }
     }
 
@@ -1412,9 +1410,9 @@ mod tests {
             self.0.lock().unwrap().push((
                 script.section,
                 script.name.to_owned(),
-                script.module_name.to_owned(),
-                script.completion,
-                script.imports == BTS_CHUNK_IMPORTS,
+                script.module.name.to_owned(),
+                script.module.completion,
+                script.module.imports == BTS_CHUNK_IMPORTS,
             ));
             Ok(DecodedScript::Source(
                 String::from_utf8(script.bytes.to_vec()).unwrap(),

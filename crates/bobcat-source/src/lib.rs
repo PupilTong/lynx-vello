@@ -21,7 +21,9 @@ pub mod xml;
 pub use archive::*;
 pub use container::{BundleDecoder, ContainerSources};
 pub use page::*;
-pub use script_decoder::{Completion, DecodedScript, EncodedScript, ScriptDecoder, SectionKind};
+pub use script_decoder::{
+    Completion, DecodedScript, EncodedScript, ModuleShape, ScriptDecoder, SectionKind,
+};
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 fn compiled_web_bundles() -> Vec<(String, Vec<u8>)> {

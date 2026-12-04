@@ -48,24 +48,25 @@ impl ScriptDecoder for SourceTable {
     }
 }
 
-fn module_text(script: &EncodedScript<'_>, body: &str) -> String {
+fn module_text(script: &EncodedScript<'_>, body: &str) -> Result<String, String> {
     let mut text = String::new();
-    for (specifier, names) in script.imports {
+    for (specifier, names) in script.module.imports {
         let _ = write!(
             text,
             "import {{ {} }} from {specifier:?}; ",
             names.join(", ")
         );
     }
-    if !script.undefined_names.is_empty() {
+    if !script.module.undefined_names.is_empty() {
         let names: Vec<String> = script
+            .module
             .undefined_names
             .iter()
             .map(|name| format!("{name} = undefined"))
             .collect();
         let _ = write!(text, "const {}; ", names.join(", "));
     }
-    match script.completion {
+    match script.module.completion {
         Completion::Discard => text.push_str(body),
         Completion::DefaultExport => {
             let expression = body.trim_end();
@@ -75,8 +76,9 @@ fn module_text(script: &EncodedScript<'_>, body: &str) -> String {
         Completion::ExportScript => {
             let _ = write!(text, "export default function () {{\n{body}\n}}");
         }
+        completion => return Err(format!("no module text for {completion:?}")),
     }
-    text
+    Ok(text)
 }
 
 fn compile(name: &str, text: &str) -> Result<ModuleBytecode, String> {
@@ -95,11 +97,11 @@ struct ModuleTable {
 
 impl ScriptDecoder for ModuleTable {
     fn decode(&self, script: &EncodedScript<'_>) -> Result<DecodedScript, String> {
-        let text = module_text(script, source_of(self.card, script.name)?);
+        let text = module_text(script, source_of(self.card, script.name)?)?;
         let name = if self.misnamed {
             "app:///misnamed.js"
         } else {
-            script.module_name
+            script.module.name
         };
         compile(name, &text).map(DecodedScript::Module)
     }
@@ -168,7 +170,7 @@ impl<D: ScriptDecoder> Recording<D> {
 
 impl<D: ScriptDecoder> ScriptDecoder for Recording<D> {
     fn decode(&self, script: &EncodedScript<'_>) -> Result<DecodedScript, String> {
-        let shape = match (script.imports, script.undefined_names) {
+        let shape = match (script.module.imports, script.module.undefined_names) {
             (imports, []) if imports == MTS_CHUNK_IMPORTS => "mts",
             (imports, undefined)
                 if imports == BTS_CHUNK_IMPORTS && undefined == BTS_CHUNK_UNDEFINED =>
@@ -180,9 +182,9 @@ impl<D: ScriptDecoder> ScriptDecoder for Recording<D> {
         self.offers.lock().unwrap().push(Offer {
             kind: script.section,
             name: script.name.to_owned(),
-            module_name: script.module_name.to_owned(),
+            module_name: script.module.name.to_owned(),
             shape,
-            completion: script.completion,
+            completion: script.module.completion,
             bytes: script.bytes.len(),
         });
         self.inner.decode(script)
