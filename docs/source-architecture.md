@@ -350,10 +350,21 @@ that constructs it. `EncodedScript` carries:
 | `section` | `SectionKind::{RootLepus, LepusChunk, JsBytecode, CustomSection}` |
 | `name` | `root` for `ROOT_LEPUS`; the chunk name, the file path or the custom section name otherwise |
 | `bytes` | the payload as the container stores it after its `u64` length |
-| `module_name` | the URL it is registered under; a `Module` answer must carry it as its module name |
+| `module` | the `ModuleShape` a `Module` answer must have; a `Source` answer ignores it |
+
+`ModuleShape` carries:
+
+| Field | Meaning |
+| --- | --- |
+| `name` | the URL it is registered under; a `Module` answer must carry it as its module name |
 | `imports` | per specifier, the names the module must import and bind |
 | `undefined_names` | names the module must bind to `undefined` |
 | `completion` | `Discard`, `DefaultExport` (the script's completion value is the default export) or `ExportScript` (the default export is a function that runs the script, with the `this` its caller gives) |
+
+`EncodedScript`, `ModuleShape` and `Completion` are `#[non_exhaustive]`: an
+embedder reads them and cannot construct them.
+`docs/module-bytecode-embedding.md` is the page for an embedder crate that
+supplies a decoder.
 
 The rows, with `P`, `S` and `enc` as in "One container URL rule", MTS the
 `bobcat_core::MTS_CHUNK_IMPORTS` and BTS the `bobcat_core::BTS_CHUNK_IMPORTS`

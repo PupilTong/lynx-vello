@@ -138,6 +138,10 @@ migration and parser resource bounds.
 answers `DecodedScript::Source(String)` or `DecodedScript::Module(ModuleBytecode)`,
 and `SectionKind` (`RootLepus`, `LepusChunk`, `JsBytecode`, `CustomSection`)
 and `Completion` (`Discard`, `DefaultExport`, `ExportScript`) live beside it.
+`EncodedScript` carries `section`, `name`, `bytes` and `module`, a
+`ModuleShape` (`name`, `imports`, `undefined_names`, `completion`);
+`EncodedScript`, `ModuleShape` and `Completion` are `#[non_exhaustive]`, so
+an embedder reads them and cannot construct them.
 `BundleDecoder` (`container.rs`) carries one optional decoder
 (`BundleDecoder::new().with_scripts(Arc<dyn ScriptDecoder>)`), is the
 `ContainerInstaller`, and offers every decode entry point that can meet a
@@ -157,9 +161,16 @@ container stores it after that length; nothing here interprets it.
 `ContainerSources::from_parts` offers each section once per URL it is
 registered under (the table in `docs/source-architecture.md`, "Script
 sections that are not source text"), during construction, on the calling
-thread. `EncodedScript::module_name` is that URL; `imports`,
-`undefined_names` and `completion` are the role's shape, from
+thread. `ModuleShape::name` is that URL; `imports`, `undefined_names` and
+`completion` are the role's shape (`Role::shape`), from
 `bobcat_core::{MTS_CHUNK_IMPORTS, BTS_CHUNK_IMPORTS, BTS_CHUNK_UNDEFINED}`.
+Thread contract: a page given to `BundleDecoder::defer`, `page_from_bytes`,
+`page_from_native_bundle` or `archive_page` is decoded on the calling thread
+inside that call; a fetched container is decoded where the resource system
+runs `ContainerInstaller::install`, a thread of its blocking pool natively
+and the thread that owns the `Resources` in the browser; no engine realm
+exists on either, and `ScriptDecoder` is `Send + Sync`
+(`docs/module-bytecode-embedding.md`).
 A `Source` answer is registered through the wrapper a source section of that
 role takes (`mts_entry_source`, `main_thread_section_source`, verbatim, or
 `body_source`), so its conflicts and the code cache are the source path's. A
