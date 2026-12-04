@@ -31,7 +31,7 @@ use bobcat_core::{
     configure_wasm_workers,
 };
 use bobcat_resources::{Resources, ResourcesConfig, ViewResources};
-use bobcat_source::{BundleDecoder, ZipSource, register_lynx_xml_response};
+use bobcat_source::{PageSource, ZipSource, register_lynx_xml_response};
 use js_sys::{Array, Object, Promise, Reflect};
 use url::Url;
 use wasm_bindgen::prelude::*;
@@ -137,7 +137,6 @@ pub struct BobcatRenderer {
     view: Option<LynxView<ViewResources<BrowserPlatform>>>,
     resources: Resources<BrowserPlatform>,
     page_resources: Option<Resources<BrowserPlatform>>,
-    bundles: BundleDecoder,
     boot_urls: Vec<String>,
     canvas: OffscreenCanvas,
     events: Arc<EventSignal>,
@@ -240,10 +239,9 @@ impl BobcatRenderer {
                 BrowserMedia::new(on_media),
             )
             .await;
-            let bundles = BundleDecoder::new();
             let resources = Resources::with_platform(
                 ResourcesConfig {
-                    container_installer: Some(Arc::new(bundles.clone())),
+                    container_installer: Some(Arc::new(bobcat_source::BundleDecoder::new())),
                     ..ResourcesConfig::default()
                 },
                 platform,
@@ -267,7 +265,6 @@ impl BobcatRenderer {
                 group: None,
                 resources,
                 page_resources: None,
-                bundles,
                 boot_urls: Vec::new(),
                 canvas,
                 events,
@@ -335,7 +332,7 @@ impl BobcatRenderer {
     ) -> Result<(), JsValue> {
         self.ensure_running()?;
         let input = Url::parse(&url).map_err(js_error)?;
-        let page = self.bundles.defer(&input, bytes).map_err(js_error)?;
+        let page = PageSource::defer(&input, bytes).map_err(js_error)?;
         page.register_in_background(&self.resources);
         self.load_sources(
             page.view_sources(self.screen, self.device, &self.locale),
@@ -356,10 +353,7 @@ impl BobcatRenderer {
         self.ensure_running()?;
         let input = Url::parse(&entry_url).map_err(js_error)?;
         let archive = ZipSource::from_bytes(&bytes).map_err(js_error)?;
-        let page = self
-            .bundles
-            .archive_page(&archive, &input)
-            .map_err(js_error)?;
+        let page = archive.page(&input).map_err(js_error)?;
         archive
             .register_with(&self.resources, &input)
             .map_err(js_error)?;
