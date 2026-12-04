@@ -7,9 +7,10 @@
 //! about: it is a **size query container**, so a cell's size estimate can be
 //! written against it; its cells **skip their contents** until the frame
 //! reaches them; and its `list-type` picks the layout mode the cells are
-//! placed by. All three are the UA sheet's whole contribution. No cell
-//! recycling, no `scrollstatechange`, no `update-list-info` consumer —
-//! `docs/tracking/components.md` rows 23-24 carry what is still missing.
+//! placed by. All three are the UA sheet's whole contribution, as are sticky
+//! cells and scroll snapping (below). No cell recycling and no
+//! `scrollstatechange` — `docs/tracking/components.md` rows 23-24 carry what
+//! is still missing.
 //!
 //! The component ([`List`]) adds five of the methods Lynx documents for the
 //! tag (lynxjs.org/api/elements/built-in/list), which the runtime's
@@ -41,6 +42,30 @@
 //! The children are read at each `scroll`, so an insertion moves the
 //! watched child with no bookkeeping; a count past the children, or one
 //! naming a child with no box, holds no zone ([`zones`]).
+//!
+//! `scrolltoupperedge` and `scrolltoloweredge` (`XListEvents.ts:392-438`)
+//! are two more zones in the same [`super::scroll_container::ScrollEdges`]
+//! entry, decided and queued by the same rule: the upper one holds while the
+//! offset on the scrolling axis is at most 0, the lower one while it is at
+//! least the largest offset, so each fires when the list's own `scroll`
+//! reaches that edge having been away from it, with the scroll metrics as its
+//! `detail`. A list too short to scroll stands in both. web-core's sentinel
+//! observers also fire at the first render and on a layout change, and
+//! native's list sends each edge event on every scroll, diff and layout that
+//! finds the list at the edge (`core/list/decoupled_list_event_manager.cc:138-206`);
+//! both are recorded in `docs/tracking/deviations.md`.
+//!
+//! `snap` (`XListEvents.ts:440-472`) is decided at the list's own
+//! `scrollend` ([`List`]'s `scroll_ended`), and queued only when the list
+//! has the `item-snap` attribute and a listener for the name. Its `detail` is
+//! web-core's `{position, scrollTop, scrollLeft}`: `position` is the index,
+//! among the list's `list-item` element children, of the first cell whose box
+//! contains the offset on the scrolling axis (`offset >= start` and
+//! `offset < start + size`, [`snapped_cell`]), and is absent when none does.
+//! web-core compares `scrollTop` with `offsetTop` on a horizontal list too;
+//! here the horizontal list reads x. Native's `snap` is a different event,
+//! sent when its snap helper picks a target, with the target's scroll
+//! offsets beside the current ones (`docs/tracking/deviations.md`).
 //!
 //! The methods' references:
 //!
@@ -160,14 +185,32 @@
 //!   `packages/bobcat-element/src/element-papi.ts:797-799`), so `wrapper` is named in the `:not()`
 //!   rather than left to lose.
 //!
-//! `sticky-top="true"` sets `position: sticky`, `top` from the list's sticky
-//! offset (default `0px`), and `z-index: 1` to paint above ordinary cells.
-//! Horizontal sticky insets and `sticky-bottom` (`x-list.css:104-135`)
-//! are still missing, along with `item-snap` /
-//! `paging-enabled` scroll snapping (`:137-151`) and the scrollbar rules
-//! (`:8,45-61`). The `::part()` threshold observers behind
-//! `scrolltoupper`/`scrolltolower` (`:153-193`) are not needed: the
-//! component decides both events from the list's `scroll`.
+//! Sticky cells are `x-list.css:104-135`, gated on the list as both
+//! references gate them (web-core `x-list[sticky="true"]`, native's
+//! `sticky_enabled_`, false by default): under `list[sticky="true"]`, a cell
+//! with `sticky-top="true"` or `sticky-bottom="true"` is `position: sticky`
+//! with `z-index: 1`, and a direct cell or one inside a direct `wrapper`
+//! takes `top` (or `bottom`) from the list's sticky offset, which is
+//! `max(0px, var(--list-item-sticky-offset))`; on a horizontal list the
+//! vertical inset is unset and `left` (or `right`) takes the offset. The cell
+//! attributes are matched by the value `"true"` rather than by presence,
+//! because `__SetAttribute` stringifies a boolean, so `sticky-top={false}`
+//! arrives as `"false"`; web-core matches `[sticky-top]` by presence.
+//!
+//! Scroll snapping is `:137-151`: `item-snap` (by presence) and
+//! `paging-enabled` (unless `"false"`) make the list `scroll-snap-type: y
+//! mandatory` (x on a horizontal list) with `scroll-snap-stop: always`, and
+//! each cell of an `item-snap` list, direct or inside a direct `wrapper`, is
+//! `scroll-snap-align: start`. `scroll-snap-stop` applies to snap areas, so on
+//! the list it governs the list as an area of an outer snap container and
+//! nothing about its own cells, as in web-core. `paging-enabled` alone gives
+//! no cell an alignment and so snaps nothing, as in web-core; native pages
+//! by its own snap helper. The value of `item-snap` is not read: native's
+//! `{factor, offset}` is not built.
+//!
+//! The scrollbar rules (`:8,45-61`) are still missing. The `::part()`
+//! threshold observers behind the threshold and edge events (`:153-193`) are
+//! not needed: the component decides them from the list's `scroll`.
 //!
 //! Gaps are the author's own `row-gap`/`column-gap`. web-core's
 //! `--list-main-axis-gap`/`--list-cross-axis-gap` indirection exists because
@@ -180,6 +223,7 @@
 use std::borrow::Cow;
 
 use serde_json::{Map, Value};
+use smallvec::SmallVec;
 use terminus::link::event::ElementEvent;
 use terminus::link::scroll::{ScrollBehavior, ScrollBox};
 use terminus::link::stylo::values::computed::Display;
@@ -188,12 +232,13 @@ use terminus::link::{
 };
 
 use super::scroll_container::{
-    LOWER_THRESHOLD, SCROLL_EVENT, ScrollEdges, UPPER_THRESHOLD, Zones, along, auto_scroll,
-    clamp_to_range, is_own_scroll, object, offset_px, parse_int, rect_in_scroller,
+    LOWER_THRESHOLD, SCROLL_END_EVENT, SCROLL_EVENT, ScrollEdges, UPPER_THRESHOLD, Zones, along,
+    auto_scroll, clamp_to_range, is_own_scroll, object, offset_px, parse_int, rect_in_scroller,
     rendered_scroll_box, scroll_by, threshold_px, with_axis,
 };
 use super::{
-    ComponentEvents, InvalidParams, LynxDocument, element_child, element_children, is_truthy,
+    ComponentDetail, ComponentEvents, Field, InvalidParams, LynxDocument, element_child,
+    element_children, is_truthy,
 };
 use crate::main::record::write_record_field;
 
@@ -234,9 +279,32 @@ list[l-lazy-cells][scroll-orientation="horizontal"] > list-item:not(:empty) {
   contain-intrinsic-size: auto none none;
 }
 list[l-lazy-cells] > list-item:empty { overflow-anchor: none; }
-list-item[sticky-top="true"] {
-  position: sticky; top: max(0px, var(--list-item-sticky-offset)); z-index: 1;
+list[sticky="true"] list-item[sticky-top="true"],
+list[sticky="true"] list-item[sticky-bottom="true"] { position: sticky; z-index: 1; }
+list[sticky="true"] > list-item[sticky-top="true"],
+list[sticky="true"] > wrapper > list-item[sticky-top="true"] {
+  top: max(0px, var(--list-item-sticky-offset));
 }
+list[sticky="true"] > list-item[sticky-bottom="true"],
+list[sticky="true"] > wrapper > list-item[sticky-bottom="true"] {
+  bottom: max(0px, var(--list-item-sticky-offset));
+}
+list[sticky="true"][scroll-orientation="horizontal"] > list-item[sticky-top="true"],
+list[sticky="true"][scroll-orientation="horizontal"] > wrapper > list-item[sticky-top="true"] {
+  top: unset; left: max(0px, var(--list-item-sticky-offset));
+}
+list[sticky="true"][scroll-orientation="horizontal"] > list-item[sticky-bottom="true"],
+list[sticky="true"][scroll-orientation="horizontal"] > wrapper > list-item[sticky-bottom="true"] {
+  bottom: unset; right: max(0px, var(--list-item-sticky-offset));
+}
+list[item-snap], list[paging-enabled]:not([paging-enabled="false"]) {
+  scroll-snap-type: y mandatory; scroll-snap-stop: always;
+}
+list[item-snap][scroll-orientation="horizontal"],
+list[paging-enabled]:not([paging-enabled="false"])[scroll-orientation="horizontal"] {
+  scroll-snap-type: x mandatory;
+}
+list[item-snap] > list-item, list[item-snap] > wrapper > list-item { scroll-snap-align: start; }
 list[list-type="flow"] {
   display: grid;
   grid-template-columns: repeat(max(1, var(--list-item-span-count)), 1fr);
@@ -274,6 +342,10 @@ const LOWER_THRESHOLD_ITEM_COUNT: &str = "lower-threshold-item-count";
 
 const INITIAL_SCROLL_INDEX: &str = "initial-scroll-index";
 
+const ITEM_SNAP: &str = "item-snap";
+
+pub(super) const SNAP_EVENT: &str = "snap";
+
 const INITIAL_INDEX_PROPERTY: &str = "--list-initial-index";
 
 fn initial_index(value: &str) -> i32 {
@@ -308,7 +380,7 @@ struct List {
 
 impl CustomElement<()> for List {
     fn observed_events(&self) -> &'static [&'static str] {
-        &[SCROLL_EVENT]
+        &[SCROLL_EVENT, SCROLL_END_EVENT]
     }
 
     fn connected_callback(&self, document: &mut LynxDocument, element: NodeId) {
@@ -320,6 +392,10 @@ impl CustomElement<()> for List {
     }
 
     fn handle_event(&self, document: &mut LynxDocument, element: NodeId, event: &mut ElementEvent) {
+        if event.type_name() == SCROLL_END_EVENT && event.target() == element {
+            self.scroll_ended(document, element);
+            return;
+        }
         if !is_own_scroll(element, event) {
             return;
         }
@@ -359,6 +435,50 @@ impl CustomElement<()> for List {
     }
 }
 
+impl List {
+    fn scroll_ended(&self, document: &LynxDocument, list: NodeId) {
+        let snapping = document
+            .get(list)
+            .is_some_and(|node| node.attribute(ITEM_SNAP).is_some());
+        if !snapping || !document.has_listener(list, SNAP_EVENT) {
+            return;
+        }
+        let Some(scroll_box) = rendered_scroll_box(document, list) else {
+            return;
+        };
+        let mut fields: SmallVec<[(&'static str, Field); 4]> = SmallVec::new();
+        if let Some(position) = snapped_cell(document, list, &scroll_box) {
+            #[expect(clippy::cast_precision_loss, reason = "a cell's index, far below 2^52")]
+            fields.push(("position", Field::Number(position as f64)));
+        }
+        fields.push(("scrollTop", Field::Number(f64::from(scroll_box.offset.y))));
+        fields.push(("scrollLeft", Field::Number(f64::from(scroll_box.offset.x))));
+        self.events
+            .queue_detailed(list, SNAP_EVENT, ComponentDetail::Fields(fields));
+    }
+}
+
+fn snapped_cell(document: &LynxDocument, list: NodeId, scroll_box: &ScrollBox) -> Option<usize> {
+    let horizontal = is_horizontal(document, list);
+    let offset = along(scroll_box.offset, horizontal);
+    cells(document, list).position(|cell| {
+        generates_box(document, cell.id())
+            && rect_in_scroller(document, list, cell.id()).is_some_and(|rect| {
+                let start = along(rect.origin.to_vector(), horizontal);
+                offset >= start && offset < start + along(rect.size.to_vector(), horizontal)
+            })
+    })
+}
+
+fn cells(
+    document: &LynxDocument,
+    list: NodeId,
+) -> impl Iterator<Item = &terminus::link::Node<()>> + '_ {
+    element_children(document, list)
+        .filter_map(|child| document.get(child))
+        .filter(|node| node.tag_name() == Some(CELL_TAG))
+}
+
 fn is_horizontal(document: &LynxDocument, list: NodeId) -> bool {
     document
         .get(list)
@@ -387,7 +507,13 @@ fn zones(document: &LynxDocument, list: NodeId, scroll_box: &ScrollBox) -> Zones
                 overlaps_scrollport(document, list, child, scroll_box, horizontal)
             }),
     };
-    Zones { upper, lower }
+    let max = along(scroll_box.max_offset(), horizontal);
+    Zones {
+        upper,
+        lower,
+        upper_edge: offset <= 0.0,
+        lower_edge: offset >= max,
+    }
 }
 
 fn item_count(document: &LynxDocument, list: NodeId, name: &str) -> usize {
@@ -562,9 +688,7 @@ pub(super) fn visible_cells(document: &LynxDocument, list: NodeId) -> Vec<Visibl
         return Vec::new();
     };
     let scrollport = Rect::from_size(scroll_box.scrollport);
-    element_children(document, list)
-        .filter_map(|child| document.get(child))
-        .filter(|node| node.tag_name() == Some(CELL_TAG))
+    cells(document, list)
         .enumerate()
         .filter_map(|(index, node)| {
             if !generates_box(document, node.id()) {
@@ -610,6 +734,7 @@ fn cells_record(cells: &[VisibleCell]) -> String {
 mod tests {
     #![allow(clippy::float_cmp)]
 
+    use terminus::link::event::EventDetail;
     use terminus::link::scroll::ScrollBehavior;
     use terminus::link::stylo::computed_values::{flex_direction, linear_direction};
     use terminus::link::stylo::properties::PropertyId;
@@ -617,14 +742,18 @@ mod tests {
     use terminus::link::{MethodCall, MethodError, MethodOutcome, NodeId, Rect, Size2D, Vector2D};
 
     use super::super::scroll_container::tests::{heard, listen, scrolled};
-    use super::super::scroll_container::{SCROLL_TO_LOWER_EVENT, SCROLL_TO_UPPER_EVENT};
-    use super::super::test_support::{
-        child, display, document, element_under, overflow, style_of, with_component_events,
+    use super::super::scroll_container::{
+        SCROLL_TO_LOWER_EDGE_EVENT, SCROLL_TO_LOWER_EVENT, SCROLL_TO_UPPER_EDGE_EVENT,
+        SCROLL_TO_UPPER_EVENT,
     };
-    use super::super::{ComponentEvents, LynxDocument, PageConfig};
+    use super::super::test_support::{
+        child, display, document, element_under, fields_heard, overflow, style_of,
+        with_component_events,
+    };
+    use super::super::{ComponentEvents, Field, LynxDocument, PageConfig};
     use super::{
-        LIST_TAG, ScrollContainerInfo, VisibleCell, scroll_container_info, scroll_to_position,
-        visible_cells,
+        LIST_TAG, SNAP_EVENT, ScrollContainerInfo, VisibleCell, scroll_container_info,
+        scroll_to_position, visible_cells,
     };
 
     const AHEM: &[u8] = include_bytes!("../../../../seldon/tests/fixtures/Ahem.ttf");
@@ -1233,6 +1362,7 @@ mod tests {
     fn sticky_offsets_require_numbers_and_ignore_negatives() {
         let (mut document, list) = list_page("width: 200px; height: 400px");
         let cell = cell(&mut document, list, "");
+        document.set_attribute(list, "sticky", "true");
         document.set_attribute(cell, "sticky-top", "true");
         for (input, expected) in [
             (Some("12.5"), "12.5px"),
@@ -1246,6 +1376,134 @@ mod tests {
             set_attribute(&mut document, list, "sticky-offset", input);
             document.layout();
             assert_eq!(value(&document, cell, "top"), expected, "{input:?}");
+        }
+    }
+
+    fn insets(document: &LynxDocument, cell: NodeId) -> [String; 5] {
+        ["position", "top", "bottom", "left", "right"].map(|name| value(document, cell, name))
+    }
+
+    #[test]
+    fn a_cell_is_sticky_only_in_a_list_with_sticky_true() {
+        let (mut document, list) = list_page("width: 200px; height: 400px");
+        let top = cell(&mut document, list, "");
+        let bottom = cell(&mut document, list, "");
+        document.set_attribute(top, "sticky-top", "true");
+        document.set_attribute(bottom, "sticky-bottom", "true");
+        set_attribute(&mut document, list, "sticky-offset", Some("6"));
+        for written in [None, Some("false"), Some("")] {
+            set_attribute(&mut document, list, "sticky", written);
+            document.layout();
+            for cell in [top, bottom] {
+                assert_eq!(
+                    value(&document, cell, "position"),
+                    "relative",
+                    "{written:?}"
+                );
+                assert_eq!(value(&document, cell, "z-index"), "auto", "{written:?}");
+            }
+        }
+
+        document.set_attribute(list, "sticky", "true");
+        document.layout();
+        assert_eq!(
+            insets(&document, top),
+            ["sticky", "6px", "auto", "auto", "auto"]
+        );
+        assert_eq!(
+            insets(&document, bottom),
+            ["sticky", "auto", "6px", "auto", "auto"]
+        );
+        assert_eq!(value(&document, bottom, "z-index"), "1");
+
+        document.set_attribute(top, "sticky-top", "false");
+        document.layout();
+        assert_eq!(
+            value(&document, top, "position"),
+            "relative",
+            "a cell attribute is matched by its value"
+        );
+    }
+
+    #[test]
+    fn a_horizontal_sticky_list_insets_its_cells_along_x() {
+        let (mut document, list) = list_page("width: 400px; height: 200px");
+        document.set_attribute(list, "scroll-orientation", "horizontal");
+        document.set_attribute(list, "sticky", "true");
+        set_attribute(&mut document, list, "sticky-offset", Some("4"));
+        let top = cell(&mut document, list, "");
+        let wrapper = element_under(&mut document, list, "wrapper", "");
+        let bottom = cell(&mut document, wrapper, "");
+        document.set_attribute(top, "sticky-top", "true");
+        document.set_attribute(bottom, "sticky-bottom", "true");
+        document.layout();
+        assert_eq!(
+            insets(&document, top),
+            ["sticky", "auto", "auto", "4px", "auto"]
+        );
+        assert_eq!(
+            insets(&document, bottom),
+            ["sticky", "auto", "auto", "auto", "4px"],
+            "a cell inside a `wrapper` takes the inset too"
+        );
+    }
+
+    #[test]
+    fn item_snap_snaps_the_list_to_the_start_of_each_cell() {
+        for horizontal in [false, true] {
+            let (mut document, list) = list_page("width: 200px; height: 200px");
+            if horizontal {
+                document.set_attribute(list, "scroll-orientation", "horizontal");
+            }
+            let direct = cell(&mut document, list, "");
+            let wrapper = element_under(&mut document, list, "wrapper", "");
+            let inner = cell(&mut document, wrapper, "");
+            document.layout();
+            assert_eq!(value(&document, list, "scroll-snap-type"), "none");
+            assert_eq!(value(&document, direct, "scroll-snap-align"), "none");
+
+            document.set_attribute(list, "item-snap", "");
+            document.layout();
+            let axis = if horizontal { "x" } else { "y" };
+            assert_eq!(
+                value(&document, list, "scroll-snap-type"),
+                format!("{axis} mandatory")
+            );
+            assert_eq!(value(&document, list, "scroll-snap-stop"), "always");
+            for cell in [direct, inner] {
+                assert_eq!(value(&document, cell, "scroll-snap-align"), "start");
+            }
+        }
+    }
+
+    #[test]
+    fn paging_enabled_makes_the_list_a_mandatory_snap_container() {
+        for horizontal in [false, true] {
+            let (mut document, list) = list_page("width: 200px; height: 200px");
+            if horizontal {
+                document.set_attribute(list, "scroll-orientation", "horizontal");
+            }
+            let cell = cell(&mut document, list, "");
+            let axis = if horizontal { "x" } else { "y" };
+            for (written, expected) in [
+                (Some(""), format!("{axis} mandatory")),
+                (Some("true"), format!("{axis} mandatory")),
+                (Some("false"), "none".to_owned()),
+                (None, "none".to_owned()),
+            ] {
+                set_attribute(&mut document, list, "paging-enabled", written);
+                document.layout();
+                assert_eq!(
+                    value(&document, list, "scroll-snap-type"),
+                    expected,
+                    "{written:?}"
+                );
+                assert_eq!(
+                    value(&document, cell, "scroll-snap-align"),
+                    "none",
+                    "only `item-snap` aligns the cells"
+                );
+            }
         }
     }
 
@@ -2062,6 +2320,161 @@ mod tests {
         document.layout();
         scrolled(&mut document, list, y(0.0));
         assert_eq!(heard(&events, list), []);
+    }
+
+    #[test]
+    fn a_list_fires_each_edge_event_on_reaching_its_edge() {
+        let (mut document, events, list) = edge_list(&[("upper-threshold", "50")]);
+        listen(&mut document, list, SCROLL_TO_UPPER_EDGE_EVENT);
+        listen(&mut document, list, SCROLL_TO_LOWER_EDGE_EVENT);
+        scrolled(&mut document, list, y(10.0));
+        assert_eq!(
+            heard(&events, list),
+            [],
+            "inside the upper threshold, short of the edge"
+        );
+        scrolled(&mut document, list, y(0.0));
+        assert_eq!(
+            heard(&events, list),
+            [(SCROLL_TO_UPPER_EDGE_EVENT, y(-10.0))]
+        );
+        scrolled(&mut document, list, y(0.0));
+        assert_eq!(heard(&events, list), [], "still at the start edge");
+        scrolled(&mut document, list, y(289.0));
+        assert_eq!(heard(&events, list), [], "one px short of the end edge");
+        scrolled(&mut document, list, y(290.0));
+        assert_eq!(heard(&events, list), [(SCROLL_TO_LOWER_EDGE_EVENT, y(1.0))]);
+        scrolled(&mut document, list, y(290.0));
+        assert_eq!(heard(&events, list), [], "still at the end edge");
+        scrolled(&mut document, list, y(0.0));
+        assert_eq!(
+            heard(&events, list),
+            [(SCROLL_TO_UPPER_EDGE_EVENT, y(-290.0))],
+            "re-entering the start edge fires again"
+        );
+        scrolled(&mut document, list, y(290.0));
+        assert_eq!(
+            heard(&events, list),
+            [(SCROLL_TO_LOWER_EDGE_EVENT, y(290.0))],
+            "and so does re-entering the end edge"
+        );
+    }
+
+    #[test]
+    fn a_horizontal_list_reaches_its_edges_along_x() {
+        let (mut document, events, list) = edge_list(&[("scroll-orientation", "horizontal")]);
+        listen(&mut document, list, SCROLL_TO_LOWER_EDGE_EVENT);
+        scrolled(&mut document, list, Vector2D::new(290.0, 0.0));
+        assert_eq!(
+            heard(&events, list),
+            [(SCROLL_TO_LOWER_EDGE_EVENT, Vector2D::new(290.0, 0.0))]
+        );
+    }
+
+    #[test]
+    fn an_edge_event_needs_a_listener_for_its_own_name() {
+        let (mut document, events, list) = edge_list(&[]);
+        listen(&mut document, list, SCROLL_TO_UPPER_EVENT);
+        listen(&mut document, list, SCROLL_TO_LOWER_EVENT);
+        scrolled(&mut document, list, y(10.0));
+        scrolled(&mut document, list, y(0.0));
+        assert_eq!(
+            heard(&events, list),
+            [(SCROLL_TO_UPPER_EVENT, y(-10.0))],
+            "the threshold event alone"
+        );
+        listen(&mut document, list, SCROLL_TO_LOWER_EDGE_EVENT);
+        scrolled(&mut document, list, y(290.0));
+        assert_eq!(
+            heard(&events, list),
+            [
+                (SCROLL_TO_LOWER_EVENT, y(290.0)),
+                (SCROLL_TO_LOWER_EDGE_EVENT, y(290.0))
+            ]
+        );
+    }
+
+    fn snap(
+        position: Option<f64>,
+        top: f64,
+        left: f64,
+    ) -> (&'static str, Vec<(&'static str, Field)>) {
+        let mut fields = Vec::new();
+        if let Some(position) = position {
+            fields.push(("position", Field::Number(position)));
+        }
+        fields.push(("scrollTop", Field::Number(top)));
+        fields.push(("scrollLeft", Field::Number(left)));
+        (SNAP_EVENT, fields)
+    }
+
+    fn rested(document: &mut LynxDocument, list: NodeId, offset: Vector2D<f32>) {
+        scrolled(document, list, offset);
+        document.dispatch_element_event(list, "scrollend", &EventDetail::None, false, false, 0.0);
+    }
+
+    #[test]
+    fn an_item_snap_list_fires_snap_at_scrollend_with_the_cell_at_its_offset() {
+        let (mut document, events, list) = edge_list(&[("item-snap", "")]);
+        listen(&mut document, list, SNAP_EVENT);
+        for (offset, position) in [(0.0, 0.0), (100.0, 1.0), (179.0, 1.0), (180.0, 2.0)] {
+            rested(&mut document, list, y(offset));
+            assert_eq!(
+                fields_heard(&events, list),
+                [snap(Some(position), f64::from(offset), 0.0)],
+                "{offset}"
+            );
+        }
+    }
+
+    #[test]
+    fn snap_counts_only_the_lists_cells_and_omits_a_position_none_holds() {
+        let (mut document, events, list) = edge_list(&[("item-snap", "")]);
+        listen(&mut document, list, SNAP_EVENT);
+        let cells = document.get(list).unwrap().child_ids().to_vec();
+        let view = document.create_element("view", ());
+        document.insert_before(list, view, Some(cells[0]));
+        document.set_inline_style(cells[1], "height: 80px; margin-top: 10px");
+        document.layout();
+        rested(&mut document, list, y(110.0));
+        assert_eq!(
+            fields_heard(&events, list),
+            [snap(Some(1.0), 110.0, 0.0)],
+            "the `view` is no cell, and so not counted"
+        );
+        rested(&mut document, list, y(105.0));
+        assert_eq!(
+            fields_heard(&events, list),
+            [snap(None, 105.0, 0.0)],
+            "the offset falls in the gap between two cells"
+        );
+    }
+
+    #[test]
+    fn a_horizontal_item_snap_list_reads_its_cells_along_x() {
+        let (mut document, events, list) =
+            edge_list(&[("scroll-orientation", "horizontal"), ("item-snap", "")]);
+        listen(&mut document, list, SNAP_EVENT);
+        rested(&mut document, list, Vector2D::new(100.0, 0.0));
+        assert_eq!(fields_heard(&events, list), [snap(Some(1.0), 0.0, 100.0)]);
+    }
+
+    #[test]
+    fn snap_needs_item_snap_and_a_listener() {
+        let (mut document, events, list) = edge_list(&[("paging-enabled", "true")]);
+        listen(&mut document, list, SNAP_EVENT);
+        rested(&mut document, list, y(100.0));
+        assert!(events.is_empty(), "`paging-enabled` alone fires no `snap`");
+
+        let (mut document, events, list) = edge_list(&[("item-snap", "")]);
+        rested(&mut document, list, y(100.0));
+        assert!(events.is_empty(), "nobody listens for `snap`");
+        listen(&mut document, list, SCROLL_TO_UPPER_EVENT);
+        document.dispatch_element_event(list, "scrollend", &EventDetail::None, false, false, 0.0);
+        assert!(
+            events.is_empty(),
+            "a `scrollend` decides no threshold event"
+        );
     }
 
     fn targets(document: &LynxDocument, cells: &[NodeId]) -> Vec<String> {

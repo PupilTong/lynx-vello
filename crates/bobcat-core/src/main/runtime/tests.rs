@@ -2143,6 +2143,84 @@ fn a_scroll_view_fires_scrolltolower_from_its_own_scroll() {
 }
 
 #[test]
+fn an_item_snap_list_fires_snap_when_its_own_scroll_rests() {
+    let (mut js_runtime, mut runtime, elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            r"
+                globalThis.seen = [];
+                globalThis.runWorklet = (value, params) => value.body(params[0]);
+                globalThis.renderPage = function () {
+                  const page = __CreatePage('card', 0);
+                  const list = __CreateElement('list', 0);
+                  __SetAttribute(list, 'item-snap', '');
+                  __SetInlineStyles(list, 'width:200px;height:200px');
+                  __AppendElement(page, list);
+                  for (let i = 0; i < 5; i++) {
+                    const cell = __CreateElement('list-item', 0);
+                    __SetInlineStyles(cell, 'height:100px');
+                    __AppendElement(list, cell);
+                  }
+                  globalThis.held = [page, list];
+                  const note = (label) => ({
+                    type: 'worklet',
+                    value: {
+                      body: (event) =>
+                        seen.push(label + ':' + event.type + ':' + JSON.stringify(event.detail)),
+                    },
+                  });
+                  __AddEvent(list, 'bindEvent', 'snap', note('list'));
+                  __AddEvent(page, 'bindEvent', 'snap', note('page'));
+                  __FlushElementTree();
+                };
+                ",
+            "app:///list-snap.js",
+        )
+        .expect("main-thread script");
+    let list = {
+        let tree = elements.tree();
+        let page = tree.document_element().id();
+        tree.get(page).expect("the page").child_ids()[0]
+    };
+
+    runtime.adopt_scroll_offsets([scroll_post(list, 200.0, true)].into_iter());
+    let rest = ComponentEvent::Scroll {
+        node: list,
+        name: "scrollend",
+        delta: terminus::link::Vector2D::zero(),
+    };
+    assert_eq!(
+        runtime.slot.borrow().component_events.take(),
+        [queued_scroll(list, 200.0), rest],
+        "the list's own `scroll` and `scrollend` are owed with no realm listener for either"
+    );
+    {
+        let slot = runtime.slot.borrow();
+        slot.component_events.queue_scroll(
+            list,
+            "scroll",
+            terminus::link::Vector2D::new(0.0, 200.0),
+        );
+        slot.component_events
+            .queue_scroll(list, "scrollend", terminus::link::Vector2D::zero());
+    }
+    let failures = runtime.dispatch_component_events(&mut js_runtime);
+    assert!(failures.is_empty(), "{failures:?}");
+    assert!(
+        runtime.has_component_events(),
+        "the `snap` waits for an entry of its own"
+    );
+    let failures = runtime.dispatch_component_events(&mut js_runtime);
+    assert!(failures.is_empty(), "{failures:?}");
+    expect_seen(
+        &mut js_runtime,
+        &mut runtime,
+        r#"list:snap:{"position":2,"scrollTop":200,"scrollLeft":0}"#,
+    );
+}
+
+#[test]
 fn a_swiper_fires_change_from_its_contents_scroll() {
     let (mut js_runtime, mut runtime, elements) = runtime();
     runtime
