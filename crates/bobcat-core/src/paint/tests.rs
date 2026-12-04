@@ -291,6 +291,71 @@ fn an_emit_decision_crosses_only_when_a_listener_wants_it() {
 }
 
 #[test]
+fn a_pointer_state_change_crosses_as_one_command_only_while_its_name_is_routed() {
+    use terminus::link::input::PointerKind;
+    use terminus::link::painter::{ActiveChange, BoundaryChange, InputDecision, InputDecisions};
+
+    use crate::link::{ACTIVE_ROUTE, BOUNDARY_ROUTE};
+
+    let (mut painter, mut main) = detached();
+    let from = terminus::link::NodeId::from_bits(2).expect("a well-formed packed handle");
+    let to = terminus::link::NodeId::from_bits(3).expect("a well-formed packed handle");
+    let decide = |painter: &mut Painter| {
+        let mut decisions = InputDecisions::new();
+        decisions.push(InputDecision::Boundary(BoundaryChange {
+            from: Some(from),
+            to: Some(to),
+            detail: tap_detail(),
+            device: PointerKind::Touch,
+        }));
+        decisions.push(InputDecision::Active(ActiveChange {
+            pointer: 1,
+            target: Some(to),
+        }));
+        painter.execute_decisions(&mut decisions, None, 0.25);
+    };
+
+    decide(&mut painter);
+    assert!(
+        main.commands.try_recv().is_err(),
+        "no dependency and no listener: nothing crosses"
+    );
+
+    main.outbox.set_name_routed(Arc::from(BOUNDARY_ROUTE), true);
+    painter.poll_link();
+    decide(&mut painter);
+    let ToMain::Boundary {
+        from: sent_from,
+        to: sent_to,
+        payload,
+    } = main
+        .commands
+        .try_recv()
+        .expect("the boundary change crosses")
+    else {
+        panic!("a boundary decision becomes one boundary command");
+    };
+    assert_eq!((sent_from, sent_to), (Some(from), Some(to)));
+    assert_eq!(payload.detail, tap_detail());
+    assert!((payload.timestamp - 250.0).abs() < f64::EPSILON);
+    assert!(
+        main.commands.try_recv().is_err(),
+        "the active change is not routed"
+    );
+
+    main.outbox
+        .set_name_routed(Arc::from(BOUNDARY_ROUTE), false);
+    main.outbox.set_name_routed(Arc::from(ACTIVE_ROUTE), true);
+    painter.poll_link();
+    decide(&mut painter);
+    let Ok(ToMain::Active(target)) = main.commands.try_recv() else {
+        panic!("an active decision becomes one active command");
+    };
+    assert_eq!(target, Some(to));
+    assert!(main.commands.try_recv().is_err());
+}
+
+#[test]
 fn a_wheel_delta_and_touch_points_cross_as_values() {
     use terminus::link::event::{
         TOUCH_ACTIVE, TOUCH_CHANGED, TOUCH_TARGET, TouchPoint, TouchPoints,

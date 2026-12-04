@@ -1891,7 +1891,27 @@ user-agent scroll belongs to the presenting painter's input router (`painter/ges
 calls `scroll_by`/`scroll_chain` — whose unconsumed remainders exist for
 exactly that caller. `InputEvent::default_prevented` is the `preventDefault()`
 seam an embedder hands to that router after its own arbitration; this crate
-never reads it.
+never reads it. The same router decides the pointer states: the node the
+first primary press holds active (`InputDecision::Active`, ended by the
+release, a cancel or a scroll that consumed the drag, never by movement) and
+each pointer's change of node (`InputDecision::Boundary`: a mouse at each
+event whose hit node changed, before that event's pointer event, and at a
+cancel after it; a finger or a pen entering its down's node before
+`pointerdown` and leaving it after `pointerup` or `pointercancel`). The
+painter hands both out as `Emission`s beside its events. A stationary
+pointer is not hit-tested again after a scroll or a layout change, so the
+change Pointer Events Level 3 §4.1.4 asks for then waits for the pointer's
+next event.
+
+Element state is set through the document. `Document::set_active_target`
+and `Document::set_hover_target` set `:active` (`:hover`) on the target and
+every flat-tree ancestor element, record the chain they set, and clear the
+previous chain's leftovers exactly, skipping freed nodes; a change restyles
+only where a rule selects on the state, as every element-state change does.
+`Document::depends_on_element_state` answers whether any style data selects
+on a state without walking elements: the document's origins are asked, and
+each shadow tree's states are recorded after each change to its sheets and
+counted per state.
 
 Its `event` module is the other half. It does **not** call script — a
 listener's callback is a value in a realm, reached only after the document is
@@ -2004,7 +2024,13 @@ definition, uncounted where it is freed) and, per name, the definitions with
 an element alive, and `Document::take_observed_name_changes` hands out the
 names whose liveness changed since the last call — the input a host's router
 is fed per instance, while the walk's gate (`observes_event`) stays per
-definition. The
+definition. `Document::boundary_events(from, to, leave, enter)` expands one
+boundary change into its events in order — `out` at `from`, `leave` at each
+inclusive ancestor element of `from` that is not one of `to`, innermost
+first, `over` at `to`, `enter` at each inclusive ancestor element of `to`
+that is not one of `from`, outermost first — over the composed event-path
+parents `nearest_common_event_ancestor` walks; the host dispatches them, and
+the compatibility mouse events at the same targets. The
 engine-only types are css-contain-2 §4.4's
 `contentvisibilityautostatechange` (`EventDetail::ContentVisibility {
 skipped }`), queued by the relevance pass — `bubbles`, not composed, not

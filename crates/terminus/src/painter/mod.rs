@@ -9,7 +9,7 @@
 //! It knows nothing of how frames reach it or where what it decides goes.
 //! Its owner adopts each committed frame into it with the pixels that frame
 //! draws ([`Painter::adopt`]), hands it the host's input, and delivers the
-//! events it decides ([`EmitEvent`]) and the scroll offsets it posts
+//! events and pointer state changes it decides ([`Emission`]) and the scroll offsets it posts
 //! ([`Painter::drain_changed`]) to whatever runs the document. What the
 //! painter keeps between those calls is what the screen shows: the live
 //! scroll offsets ([`ScrollIntents`]), the gesture in progress
@@ -40,7 +40,8 @@ use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
 pub use self::gesture::{
-    EmitEvent, GesturePolicy, GestureRouter, InputDecision, InputDecisions, RouterHost,
+    ActiveChange, BoundaryChange, Emission, EmitEvent, GesturePolicy, GestureRouter, InputDecision,
+    InputDecisions, RouterHost,
 };
 pub use self::graphics::WindowTarget;
 use self::graphics::{AcquiredFrame, FrameAcquisition, WindowGraphics};
@@ -1463,7 +1464,7 @@ impl Painter {
         &mut self,
         event: &InputEvent,
         host: &impl RouterHost,
-        emits: &mut Vec<EmitEvent>,
+        emits: &mut Vec<Emission>,
     ) -> f64 {
         let at = self.clock.now_seconds();
         let mut decisions = InputDecisions::new();
@@ -1494,7 +1495,7 @@ impl Painter {
         decisions: &mut InputDecisions,
         frame: Option<&CommittedFrame>,
         at_seconds: f64,
-        emits: &mut Vec<EmitEvent>,
+        emits: &mut Vec<Emission>,
     ) {
         let Self {
             gesture,
@@ -1517,8 +1518,11 @@ impl Painter {
                             .chain(frame, from, delta, motion, pointer, at_seconds)
                             .consumed()
                     });
-                    if consumed && let Some(pointer) = pointer {
-                        gesture.note_scroll_consumed(pointer);
+                    if consumed
+                        && let Some(pointer) = pointer
+                        && let Some(change) = gesture.note_scroll_consumed(pointer)
+                    {
+                        emits.push(Emission::Active(change));
                     }
                 }
                 InputDecision::ScrollEnd { pointer } => {
@@ -1526,12 +1530,14 @@ impl Painter {
                         scroll_intents.end_drag(frame, pointer, at_seconds);
                     }
                 }
-                InputDecision::Emit(event) => emits.push(event),
+                InputDecision::Emit(event) => emits.push(Emission::Event(event)),
+                InputDecision::Active(change) => emits.push(Emission::Active(change)),
+                InputDecision::Boundary(change) => emits.push(Emission::Boundary(change)),
             }
         }
     }
 
-    pub fn tick_gestures(&mut self, now: f64, host: &impl RouterHost, emits: &mut Vec<EmitEvent>) {
+    pub fn tick_gestures(&mut self, now: f64, host: &impl RouterHost, emits: &mut Vec<Emission>) {
         let adopted = self.frame.clone();
         let mut decisions = InputDecisions::new();
         self.gesture.on_tick(now, host, &mut decisions);

@@ -1,9 +1,26 @@
 //! Matching-relevant mutation, with its style invalidation baked in.
+//!
+//! Element state is set through [`Document::add_element_state`] and its
+//! inverse, and a change restyles only when some rule of the style data that
+//! applies to the element selects on that state. The two pointer states are set
+//! by chain: [`Document::set_active_target`] and [`Document::set_hover_target`]
+//! give `ElementState::ACTIVE` (`HOVER`) to the target and to each of its
+//! flat-tree ancestor elements (Selectors 4 §9.1 and §9.2: an element matches
+//! when a flat-tree descendant of it does), record the chain they set, and
+//! clear the previous call's chain where it is not in the new one, so a node
+//! reparented since is cleared where it was set and a freed one is skipped. A
+//! document has one chain per state: the last call wins, whichever pointer
+//! made it. [`Document::depends_on_element_state`] answers whether any style
+//! data of the document, or of any shadow tree, selects on a state, without
+//! walking elements: the document's origins are asked directly, and each
+//! shadow tree's states are recorded after every change to its sheets and
+//! counted per state in the document ([`StateDependents`]).
 
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use selectors::matching::ElementSelectorFlags;
+use smallvec::SmallVec;
 use stylo::LocalName;
 use stylo::attr::{AttrIdentifier, AttrValue};
 use stylo::computed_value_flags::ComputedValueFlags;
@@ -456,6 +473,74 @@ impl<T> Document<T> {
         self.live_node_mut(id).element_state.set(flags, enabled);
     }
 
+    pub fn set_active_target(&mut self, target: Option<NodeId>) {
+        self.set_state_target(stylo_dom::ElementState::ACTIVE, target);
+    }
+
+    pub fn set_hover_target(&mut self, target: Option<NodeId>) {
+        self.set_state_target(stylo_dom::ElementState::HOVER, target);
+    }
+
+    #[must_use]
+    pub fn depends_on_element_state(&self, state: stylo_dom::ElementState) -> bool {
+        self.style_engine()
+            .stylist()
+            .iter_origins()
+            .any(|(data, _)| data.has_state_dependency(state))
+            || self.shadow_state_dependents.intersects(state)
+    }
+
+    fn set_state_target(&mut self, state: stylo_dom::ElementState, target: Option<NodeId>) {
+        let mut chain = Vec::new();
+        let mut current = target.filter(|&node| self.contains_node(node));
+        while let Some(id) = current {
+            let node = self.live(id);
+            if node.is_element() {
+                chain.push(id);
+            }
+            current = node.flat_parent_id();
+        }
+        let previous = std::mem::take(self.pointer_states.chain_mut(state));
+        for &id in &previous {
+            if !chain.contains(&id)
+                && self
+                    .get(id)
+                    .is_some_and(|node| node.is_element() && node.element_state().contains(state))
+            {
+                self.update_element_state(id, state, false);
+            }
+        }
+        for &id in &chain {
+            if !self.live(id).element_state().contains(state) {
+                self.update_element_state(id, state, true);
+            }
+        }
+        *self.pointer_states.chain_mut(state) = chain;
+    }
+
+    pub(crate) fn note_shadow_state_dependencies(&mut self, shadow_root: NodeId) {
+        let (previous, current) = {
+            let Some(shadow) = self.live_node_mut(shadow_root).shadow_data_mut() else {
+                return;
+            };
+            let current = if shadow.svg_use_instance {
+                stylo_dom::ElementState::empty()
+            } else {
+                state_dependencies_of(&shadow.styles.data)
+            };
+            (
+                std::mem::replace(&mut shadow.state_dependencies, current),
+                current,
+            )
+        };
+        self.shadow_state_dependents.change(previous, current);
+    }
+
+    pub(crate) fn forget_shadow_state_dependencies(&mut self, previous: stylo_dom::ElementState) {
+        self.shadow_state_dependents
+            .change(previous, stylo_dom::ElementState::empty());
+    }
+
     fn set_element_text_content(&mut self, id: NodeId, text: Option<Box<str>>) {
         let node = self.live(id);
         let is_text_node = node.is_text_node();
@@ -736,6 +821,60 @@ impl<T> Document<T> {
             snapshot
         }))
     }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct PointerStates {
+    active: Vec<NodeId>,
+    hover: Vec<NodeId>,
+}
+
+impl PointerStates {
+    fn chain_mut(&mut self, state: stylo_dom::ElementState) -> &mut Vec<NodeId> {
+        if state == stylo_dom::ElementState::ACTIVE {
+            &mut self.active
+        } else {
+            &mut self.hover
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct StateDependents(SmallVec<[(stylo_dom::ElementState, u32); 4]>);
+
+impl StateDependents {
+    fn change(&mut self, previous: stylo_dom::ElementState, current: stylo_dom::ElementState) {
+        for bit in single_states(previous.difference(current)) {
+            if let Some(index) = self.0.iter().position(|(state, _)| *state == bit) {
+                self.0[index].1 -= 1;
+                if self.0[index].1 == 0 {
+                    self.0.swap_remove(index);
+                }
+            }
+        }
+        for bit in single_states(current.difference(previous)) {
+            match self.0.iter_mut().find(|(state, _)| *state == bit) {
+                Some((_, count)) => *count += 1,
+                None => self.0.push((bit, 1)),
+            }
+        }
+    }
+
+    fn intersects(&self, state: stylo_dom::ElementState) -> bool {
+        self.0.iter().any(|(bit, _)| bit.intersects(state))
+    }
+}
+
+fn single_states(states: stylo_dom::ElementState) -> impl Iterator<Item = stylo_dom::ElementState> {
+    (0..u64::BITS)
+        .map(|bit| stylo_dom::ElementState::from_bits_retain(1 << bit))
+        .filter(move |bit| states.intersects(*bit))
+}
+
+fn state_dependencies_of(data: &CascadeData) -> stylo_dom::ElementState {
+    single_states(stylo_dom::ElementState::all())
+        .filter(|bit| data.has_state_dependency(*bit))
+        .fold(stylo_dom::ElementState::empty(), |union, bit| union | bit)
 }
 
 fn assert_settable_element_state(flags: stylo_dom::ElementState) {
@@ -1161,5 +1300,186 @@ mod tests {
         assert_eq!(class(&doc).as_deref(), Some(""));
         doc.dom.set_classes(el, "");
         assert_eq!(class(&doc).as_deref(), Some(""));
+    }
+
+    fn has_state(
+        doc: &Doc,
+        id: crate::tree::document::NodeId,
+        state: stylo_dom::ElementState,
+    ) -> bool {
+        doc.dom
+            .get(id)
+            .is_some_and(|node| node.element_state().contains(state))
+    }
+
+    fn holders(
+        doc: &Doc,
+        nodes: &[crate::tree::document::NodeId],
+        state: stylo_dom::ElementState,
+    ) -> Vec<bool> {
+        nodes.iter().map(|&id| has_state(doc, id, state)).collect()
+    }
+
+    const ACTIVE: stylo_dom::ElementState = stylo_dom::ElementState::ACTIVE;
+    const HOVER: stylo_dom::ElementState = stylo_dom::ElementState::HOVER;
+
+    #[test]
+    fn an_active_target_matches_with_every_flat_tree_ancestor_element() {
+        let mut doc = Doc::with_css(".a:active { color: rgb(255, 0, 0) }");
+        let root = doc.root;
+        let a = doc.el(root, "view.a");
+        let b = doc.el(a, "view");
+        let c = doc.el(b, "view");
+        doc.flush();
+        assert_eq!(doc.color(a), stylo::color::AbsoluteColor::BLACK);
+
+        doc.dom.set_active_target(Some(c));
+        assert!(schedules_a_flush(&doc), ":active is selected on");
+        doc.flush();
+        assert_eq!(holders(&doc, &[root, a, b, c], ACTIVE), [true; 4]);
+        assert_eq!(
+            doc.color(a),
+            stylo::color::AbsoluteColor::srgb_legacy(255, 0, 0, 1.0),
+            "an ancestor of the pressed node matches"
+        );
+
+        doc.dom.set_active_target(None);
+        doc.flush();
+        assert_eq!(holders(&doc, &[root, a, b, c], ACTIVE), [false; 4]);
+        assert_eq!(doc.color(a), stylo::color::AbsoluteColor::BLACK);
+    }
+
+    #[test]
+    fn a_new_target_clears_only_what_left_the_chain() {
+        let mut doc = Doc::with_css("view:hover { color: rgb(255, 0, 0) }");
+        let root = doc.root;
+        let a = doc.el(root, "view");
+        let b = doc.el(a, "view");
+        let c = doc.el(b, "view");
+        let sibling = doc.el(a, "view");
+        doc.flush();
+
+        doc.dom.set_hover_target(Some(c));
+        doc.dom.set_hover_target(Some(sibling));
+        assert_eq!(
+            holders(&doc, &[root, a, b, c, sibling], HOVER),
+            [true, true, false, false, true]
+        );
+        assert_eq!(
+            holders(&doc, &[root, a, b, c, sibling], ACTIVE),
+            [false; 5],
+            "the two states keep chains of their own"
+        );
+    }
+
+    #[test]
+    fn clearing_after_a_reparent_clears_the_chain_that_was_set() {
+        let mut doc = Doc::with_css("view:active { color: rgb(255, 0, 0) }");
+        let root = doc.root;
+        let a = doc.el(root, "view");
+        let b = doc.el(a, "view");
+        let c = doc.el(b, "view");
+        let elsewhere = doc.el(root, "view");
+        doc.flush();
+
+        doc.dom.set_active_target(Some(c));
+        doc.dom.append_child(elsewhere, c);
+        assert!(!has_state(&doc, elsewhere, ACTIVE), "a move sets nothing");
+        doc.dom.set_active_target(None);
+        assert_eq!(
+            holders(&doc, &[root, a, b, c, elsewhere], ACTIVE),
+            [false; 5]
+        );
+    }
+
+    #[test]
+    fn a_freed_node_on_the_chain_is_skipped() {
+        let mut doc = Doc::with_css("view:active { color: rgb(255, 0, 0) }");
+        let root = doc.root;
+        let a = doc.el(root, "view");
+        let b = doc.el(a, "view");
+        let c = doc.el(b, "view");
+        doc.flush();
+
+        doc.dom.set_active_target(Some(c));
+        doc.dom.drop_element(b);
+        doc.dom.set_active_target(None);
+        assert_eq!(holders(&doc, &[root, a], ACTIVE), [false; 2]);
+
+        doc.dom.set_active_target(Some(c));
+        assert_eq!(
+            holders(&doc, &[root, a], ACTIVE),
+            [false; 2],
+            "a freed target sets nothing"
+        );
+    }
+
+    #[test]
+    fn a_shadow_host_is_on_the_chain_of_its_shadow_content() {
+        let mut doc = Doc::with_css("host:hover { color: rgb(255, 0, 0) }");
+        let root = doc.root;
+        let host = doc.el(root, "host");
+        let shadow = doc
+            .dom
+            .attach_shadow(host, crate::tree::shadow::ShadowRootMode::Open);
+        let inner = doc.el(shadow, "view");
+        doc.flush();
+
+        doc.dom.set_hover_target(Some(inner));
+        doc.flush();
+        assert_eq!(holders(&doc, &[root, host, inner], HOVER), [true; 3]);
+        assert_eq!(
+            doc.color(host),
+            stylo::color::AbsoluteColor::srgb_legacy(255, 0, 0, 1.0)
+        );
+        doc.dom.set_hover_target(None);
+        assert_eq!(holders(&doc, &[root, host, inner], HOVER), [false; 3]);
+    }
+
+    #[test]
+    fn a_state_change_no_rule_selects_on_schedules_no_flush() {
+        let mut doc = Doc::with_css("view { color: rgb(0, 0, 255) }");
+        let root = doc.root;
+        let a = doc.el(root, "view");
+        doc.flush();
+        doc.dom.set_active_target(Some(a));
+        assert!(!schedules_a_flush(&doc));
+        assert!(has_state(&doc, a, ACTIVE), "the state is still recorded");
+    }
+
+    #[test]
+    fn the_document_answers_whether_any_style_data_depends_on_a_state() {
+        let mut doc = Doc::with_css("view:hover { color: rgb(255, 0, 0) }");
+        assert!(doc.dom.depends_on_element_state(HOVER));
+        assert!(!doc.dom.depends_on_element_state(ACTIVE));
+
+        let root = doc.root;
+        let host = doc.el(root, "host");
+        let shadow = doc
+            .dom
+            .attach_shadow(host, crate::tree::shadow::ShadowRootMode::Open);
+        doc.dom
+            .add_shadow_stylesheet(shadow, "view:active { color: rgb(255, 0, 0) }");
+        assert!(
+            doc.dom.depends_on_element_state(ACTIVE),
+            "a shadow tree's rule"
+        );
+
+        let second = doc.el(root, "host");
+        let second_shadow = doc
+            .dom
+            .attach_shadow(second, crate::tree::shadow::ShadowRootMode::Open);
+        doc.dom
+            .add_shadow_stylesheet(second_shadow, "view:active { color: rgb(0, 255, 0) }");
+        doc.dom.clear_shadow_stylesheets(shadow);
+        assert!(
+            doc.dom.depends_on_element_state(ACTIVE),
+            "the other shadow tree still selects on it"
+        );
+        doc.dom.drop_element(second);
+        assert!(
+            !doc.dom.depends_on_element_state(ACTIVE),
+            "its host freed, no shadow tree selects on it"
+        );
     }
 }

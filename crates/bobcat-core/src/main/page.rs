@@ -384,6 +384,12 @@ impl Page {
                     policy::report(self, Scene::Listener, error.into_script_error());
                 }
             }
+            ToMain::Active(target) => runtime.set_active_target(target),
+            ToMain::Boundary { from, to, payload } => {
+                for error in runtime.deliver_boundary(js, from, to, &payload) {
+                    policy::report(self, Scene::Listener, error.into_script_error());
+                }
+            }
             ToMain::Edit(command) => {
                 for error in runtime.apply_host_edit(js, command) {
                     policy::report(self, Scene::Listener, error.into_script_error());
@@ -953,3 +959,7 @@ mod font_face_tests;
 #[cfg(test)]
 #[path = "editing_tests.rs"]
 mod editing_tests;
+
+#[cfg(test)]
+#[path = "pointer_state_tests.rs"]
+mod pointer_state_tests;

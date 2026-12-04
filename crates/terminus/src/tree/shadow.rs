@@ -71,6 +71,7 @@ pub(crate) struct ShadowRootData {
     pub(crate) styles: AuthorStyles<ShadowStyleSheet>,
     slots: Option<Vec<NodeId>>,
     pub(crate) svg_use_instance: bool,
+    pub(crate) state_dependencies: stylo_dom::ElementState,
 }
 
 impl ShadowRootData {
@@ -81,6 +82,7 @@ impl ShadowRootData {
             styles: AuthorStyles::new(),
             slots: None,
             svg_use_instance,
+            state_dependencies: stylo_dom::ElementState::empty(),
         }
     }
 }

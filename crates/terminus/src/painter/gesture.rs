@@ -61,6 +61,24 @@
 //!   The hold gesture fires [`GesturePolicy::long_press_seconds`] into a hold that stayed within
 //!   [`GesturePolicy::long_press_move_slop`], gated on a listener existing anywhere
 //!   ([`RouterHost::has_listener`] — name-level, an approximation).
+//! - **The active pointer** (Selectors 4 §9.2 `:active`). The first pointer down with the primary
+//!   button that hit a node decides [`InputDecision::Active`] naming that node, after its down's
+//!   pointer, mouse and touch events; its release or cancel, or a scroll the executor reports it
+//!   consumed ([`GestureRouter::note_scroll_consumed`], which hands the change back), decides
+//!   `Active` with no node. Movement alone never ends it, as in a browser: native Lynx ends
+//!   `:active` past the tap slop (a recorded deviation). A second pointer starts nothing.
+//! - **Boundary changes** (Pointer Events Level 3 §4.2.1, §4.2.2, §4.2.8, §4.2.9 and §11). The
+//!   router keeps, per pointer, the node it is over, and decides one [`InputDecision::Boundary`]
+//!   naming the node left and the node entered whenever that changes. A pointer that hovers (a
+//!   mouse) is over its hit node: the change is decided at a down, move or up before that phase's
+//!   pointer event, and a cancel (the pointer leaving the view) leaves the node after
+//!   `pointercancel`. A pointer that does not hover (touch and pen, the grouping
+//!   [`produces_touch_events`] uses) enters its down's node before `pointerdown` and leaves it
+//!   after `pointerup` or `pointercancel`, and decides nothing while it moves, which is what
+//!   implicit pointer capture (§9.4) gives a browser. The node left is reported even when it has
+//!   been freed since: the document, which holds the tree, skips what no longer exists. Which
+//!   events one change dispatches at which nodes is the document's (`Document::boundary_events`);
+//!   its owner sends each change as one message.
 //!
 //! The router owns no clock and holds no document: time arrives as the
 //! painter's own frame-clock reading, and every document fact arrives through
@@ -69,10 +87,12 @@
 //!
 //! # What this module deliberately is not
 //!
-//! No fling or velocity (the scroll intents measure those), no `:active`
-//! driving, no per-element gesture detectors or arena relations — recorded
-//! follow-ups. No `pointerover`/`out`/`enter`/`leave`,
-//! `mouseover`/`out`/`enter`/`leave`, `auxclick` or `contextmenu` (deferred).
+//! No fling or velocity (the scroll intents measure those), no per-element
+//! gesture detectors or arena relations — recorded follow-ups. No `auxclick`
+//! or `contextmenu` (deferred). A pointer that stays still while a scroll or
+//! a layout change moves another node under it decides no boundary change
+//! (Pointer Events Level 3 §4.1.4 asks for one): the router hears input
+//! only, so the change waits for the pointer's next event.
 //! Scroll *events* (`scroll`, `scrollend`) are the document's, decided from
 //! the offsets this side posts.
 
@@ -120,6 +140,20 @@ pub struct EmitEvent {
     pub release: Option<NodeId>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ActiveChange {
+    pub pointer: PointerId,
+    pub target: Option<NodeId>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BoundaryChange {
+    pub from: Option<NodeId>,
+    pub to: Option<NodeId>,
+    pub detail: EventDetail,
+    pub device: PointerKind,
+}
+
 #[derive(Clone, Debug)]
 pub enum InputDecision {
     Scroll {
@@ -131,9 +165,18 @@ pub enum InputDecision {
         pointer: PointerId,
     },
     Emit(EmitEvent),
+    Active(ActiveChange),
+    Boundary(BoundaryChange),
 }
 
 pub type InputDecisions = SmallVec<[InputDecision; 4]>;
+
+#[derive(Clone, Debug)]
+pub enum Emission {
+    Event(EmitEvent),
+    Active(ActiveChange),
+    Boundary(BoundaryChange),
+}
 
 fn emit(name: &'static str, target: NodeId, detail: EventDetail) -> InputDecision {
     InputDecision::Emit(EmitEvent {
@@ -238,6 +281,12 @@ struct ClickCandidate {
     target: NodeId,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct PointerOver {
+    pointer: PointerId,
+    node: NodeId,
+}
+
 #[derive(Debug)]
 pub struct GestureRouter {
     policy: GesturePolicy,
@@ -246,6 +295,8 @@ pub struct GestureRouter {
     drags: Vec<Drag>,
     touches: SmallVec<[ActiveTouch; 2]>,
     click: Option<ClickCandidate>,
+    active: Option<PointerId>,
+    over: SmallVec<[PointerOver; 2]>,
 }
 
 impl GestureRouter {
@@ -258,6 +309,8 @@ impl GestureRouter {
             drags: Vec::new(),
             touches: SmallVec::new(),
             click: None,
+            active: None,
+            over: SmallVec::new(),
         }
     }
 
@@ -293,6 +346,16 @@ impl GestureRouter {
                     out,
                 );
                 let detail = pointer_detail(event.position, id, device, button, buttons);
+                let hit = target.map(|target| target.node);
+                let hovers = !produces_touch_events(device);
+                let moves_over = if hovers {
+                    phase != PointerPhase::Cancel
+                } else {
+                    phase == PointerPhase::Down
+                };
+                if moves_over {
+                    self.move_over(id, hit, &detail, device, out);
+                }
                 if let Some(target) = target {
                     let name = pointer_event_name(phase);
                     out.push(emit(name, target.node, detail.clone()));
@@ -300,7 +363,11 @@ impl GestureRouter {
                         out.push(emit(compat, target.node, detail.clone()));
                     }
                 }
+                if phase == PointerPhase::Cancel || (!hovers && phase == PointerPhase::Up) {
+                    self.move_over(id, None, &detail, device, out);
+                }
                 self.touch_step(event, target, id, device, phase, out);
+                self.active_step(hit, id, phase, button, out);
                 self.click_step(target, id, phase, button, &detail, out);
                 self.synthesize(event, target, id, device, phase, at, out);
             }
@@ -344,7 +411,7 @@ impl GestureRouter {
         }
     }
 
-    pub fn note_scroll_consumed(&mut self, pointer: PointerId) {
+    pub fn note_scroll_consumed(&mut self, pointer: PointerId) -> Option<ActiveChange> {
         if self
             .click
             .is_some_and(|candidate| candidate.pointer == pointer)
@@ -358,6 +425,69 @@ impl GestureRouter {
         {
             sequence.tap_allowed = false;
             sequence.longpress_deadline = None;
+        }
+        self.active.take_if(|active| *active == pointer)?;
+        Some(ActiveChange {
+            pointer,
+            target: None,
+        })
+    }
+
+    fn move_over(
+        &mut self,
+        pointer: PointerId,
+        to: Option<NodeId>,
+        detail: &EventDetail,
+        device: PointerKind,
+        out: &mut InputDecisions,
+    ) {
+        let index = self.over.iter().position(|over| over.pointer == pointer);
+        let from = index.map(|index| self.over[index].node);
+        if from == to {
+            return;
+        }
+        match (index, to) {
+            (Some(index), Some(node)) => self.over[index].node = node,
+            (Some(index), None) => {
+                self.over.swap_remove(index);
+            }
+            (None, Some(node)) => self.over.push(PointerOver { pointer, node }),
+            (None, None) => {}
+        }
+        out.push(InputDecision::Boundary(BoundaryChange {
+            from,
+            to,
+            detail: detail.clone(),
+            device,
+        }));
+    }
+
+    fn active_step(
+        &mut self,
+        hit: Option<NodeId>,
+        id: PointerId,
+        phase: PointerPhase,
+        button: i16,
+        out: &mut InputDecisions,
+    ) {
+        match phase {
+            PointerPhase::Down if self.down_pointers.is_empty() && button == 0 => {
+                if let Some(node) = hit {
+                    self.active = Some(id);
+                    out.push(InputDecision::Active(ActiveChange {
+                        pointer: id,
+                        target: Some(node),
+                    }));
+                }
+            }
+            PointerPhase::Up | PointerPhase::Cancel if self.active == Some(id) => {
+                self.active = None;
+                out.push(InputDecision::Active(ActiveChange {
+                    pointer: id,
+                    target: None,
+                }));
+            }
+            _ => {}
         }
     }
 
@@ -779,6 +909,18 @@ mod tests {
         router: GestureRouter,
         host: MockHost,
         out: InputDecisions,
+        all: InputDecisions,
+    }
+
+    fn is_pointer_state(decision: &InputDecision) -> bool {
+        matches!(
+            decision,
+            InputDecision::Active(_) | InputDecision::Boundary(_)
+        )
+    }
+
+    fn node_bits(node: Option<NodeId>) -> String {
+        node.map_or_else(|| "-".to_owned(), |node| node.to_bits().to_string())
     }
 
     impl Harness {
@@ -787,6 +929,7 @@ mod tests {
                 router: GestureRouter::new(POLICY),
                 host: MockHost::default(),
                 out: InputDecisions::new(),
+                all: InputDecisions::new(),
             }
         }
 
@@ -800,27 +943,39 @@ mod tests {
         )]
         fn feed_routed(&mut self, event: InputEvent, hit: Option<NodeId>, at: f64) {
             let hit = hit.map(|node| HitTarget { node, scroll: None });
+            let mut decided = InputDecisions::new();
             self.router
-                .on_input(&event, hit, at, &self.host, &mut self.out);
+                .on_input(&event, hit, at, &self.host, &mut decided);
+            self.take(decided);
+        }
+
+        fn take(&mut self, decided: InputDecisions) {
+            for decision in decided {
+                if !is_pointer_state(&decision) {
+                    self.out.push(decision.clone());
+                }
+                self.all.push(decision);
+            }
         }
 
         fn tick(&mut self, now: f64) {
-            self.router.on_tick(now, &self.host, &mut self.out);
+            let mut decided = InputDecisions::new();
+            self.router.on_tick(now, &self.host, &mut decided);
+            self.take(decided);
+        }
+
+        fn consume_scroll(&mut self, pointer: PointerId) {
+            if let Some(change) = self.router.note_scroll_consumed(pointer) {
+                self.all.push(InputDecision::Active(change));
+            }
+        }
+
+        fn full_trace(&self) -> Vec<String> {
+            self.all.iter().map(describe).collect()
         }
 
         fn trace(&self) -> Vec<String> {
-            self.out
-                .iter()
-                .map(|decision| match decision {
-                    InputDecision::Scroll { from, delta, .. } => {
-                        format!("scroll@{}:{},{}", from.to_bits(), delta.x, delta.y)
-                    }
-                    InputDecision::ScrollEnd { pointer } => format!("scrollend#{pointer}"),
-                    InputDecision::Emit(event) => {
-                        format!("{}@{}", event.name, event.target.to_bits())
-                    }
-                })
-                .collect()
+            self.out.iter().map(describe).collect()
         }
 
         fn emitted(&self) -> Vec<&'static str> {
@@ -828,7 +983,7 @@ mod tests {
                 .iter()
                 .filter_map(|decision| match decision {
                     InputDecision::Emit(event) => Some(event.name),
-                    InputDecision::Scroll { .. } | InputDecision::ScrollEnd { .. } => None,
+                    _ => None,
                 })
                 .collect()
         }
@@ -872,6 +1027,26 @@ mod tests {
                     _ => None,
                 })
                 .collect()
+        }
+    }
+
+    fn describe(decision: &InputDecision) -> String {
+        match decision {
+            InputDecision::Scroll { from, delta, .. } => {
+                format!("scroll@{}:{},{}", from.to_bits(), delta.x, delta.y)
+            }
+            InputDecision::ScrollEnd { pointer } => format!("scrollend#{pointer}"),
+            InputDecision::Emit(event) => format!("{}@{}", event.name, event.target.to_bits()),
+            InputDecision::Active(change) => {
+                format!("active#{}:{}", change.pointer, node_bits(change.target))
+            }
+            InputDecision::Boundary(change) => {
+                format!(
+                    "boundary:{}>{}",
+                    node_bits(change.from),
+                    node_bits(change.to)
+                )
+            }
         }
     }
 
@@ -1316,7 +1491,7 @@ mod tests {
             .iter()
             .filter_map(|decision| match decision {
                 InputDecision::Scroll { delta, .. } => Some(*delta),
-                InputDecision::Emit(_) | InputDecision::ScrollEnd { .. } => None,
+                _ => None,
             })
             .collect();
         assert_eq!(scrolls.len(), 2);
@@ -1724,5 +1899,256 @@ mod tests {
         harness.feed(touch(9, PointerPhase::Move, 500.0, 500.0), 0.05);
         harness.feed(touch(1, PointerPhase::Up, 10.0, 10.0), 0.1);
         assert!(harness.emitted().contains(&"press"));
+    }
+
+    #[test]
+    fn a_hovering_mouse_reports_each_node_change_before_the_pointer_event() {
+        let mut harness = Harness::new();
+        harness.feed(mouse(1, PointerPhase::Move, 10.0, 10.0), 0.0);
+        harness.feed(mouse(1, PointerPhase::Move, 12.0, 10.0), 0.01);
+        harness.feed_routed(
+            mouse(1, PointerPhase::Move, 90.0, 10.0),
+            Some(other()),
+            0.02,
+        );
+        harness.feed_routed(mouse(1, PointerPhase::Move, 900.0, 10.0), None, 0.03);
+        harness.feed(mouse(1, PointerPhase::Move, 10.0, 10.0), 0.04);
+        assert_eq!(
+            harness.full_trace(),
+            [
+                format!("boundary:->{TARGET}"),
+                format!("pointermove@{TARGET}"),
+                format!("mousemove@{TARGET}"),
+                format!("pointermove@{TARGET}"),
+                format!("mousemove@{TARGET}"),
+                format!("boundary:{TARGET}>{OTHER}"),
+                format!("pointermove@{OTHER}"),
+                format!("mousemove@{OTHER}"),
+                format!("boundary:{OTHER}>-"),
+                format!("boundary:->{TARGET}"),
+                format!("pointermove@{TARGET}"),
+                format!("mousemove@{TARGET}"),
+            ],
+            "a change precedes the pointer and compatibility mouse events of the move that made it, \
+             and a move over the same node reports none"
+        );
+    }
+
+    #[test]
+    fn a_mouse_press_reports_its_change_before_pointerdown_and_up() {
+        let mut harness = Harness::new();
+        harness.feed(mouse(1, PointerPhase::Down, 10.0, 10.0), 0.0);
+        harness.feed_routed(mouse(1, PointerPhase::Up, 90.0, 10.0), Some(other()), 0.1);
+        assert_eq!(
+            harness.full_trace(),
+            [
+                format!("boundary:->{TARGET}"),
+                format!("pointerdown@{TARGET}"),
+                format!("mousedown@{TARGET}"),
+                format!("active#1:{TARGET}"),
+                format!("boundary:{TARGET}>{OTHER}"),
+                format!("pointerup@{OTHER}"),
+                format!("mouseup@{OTHER}"),
+                "active#1:-".to_owned(),
+                format!("click@{TARGET}"),
+            ]
+        );
+        let InputDecision::Boundary(change) = &harness.all[4] else {
+            panic!("a boundary change");
+        };
+        let InputDecision::Emit(up) = &harness.all[5] else {
+            panic!("the pointerup");
+        };
+        assert_eq!(
+            change.detail, up.detail,
+            "the detail of the event that moved it"
+        );
+        assert_eq!(change.device, PointerKind::Mouse);
+    }
+
+    #[test]
+    fn a_mouse_cancel_reports_leaving_after_pointercancel() {
+        let mut harness = Harness::new();
+        harness.feed(mouse(1, PointerPhase::Move, 10.0, 10.0), 0.0);
+        harness.all.clear();
+        harness.feed(mouse(1, PointerPhase::Cancel, 10.0, 10.0), 0.1);
+        harness.feed_routed(mouse(1, PointerPhase::Cancel, 10.0, 10.0), None, 0.2);
+        assert_eq!(
+            harness.full_trace(),
+            [
+                format!("pointercancel@{TARGET}"),
+                format!("boundary:{TARGET}>-"),
+            ],
+            "the view is left after the cancel, once"
+        );
+    }
+
+    #[test]
+    fn touch_and_pen_enter_before_pointerdown_and_leave_after_pointerup_or_cancel() {
+        for feed in [touch, pen] {
+            let mut harness = Harness::new();
+            harness.feed(feed(1, PointerPhase::Down, 10.0, 10.0), 0.0);
+            harness.feed_routed(feed(1, PointerPhase::Move, 12.0, 10.0), Some(other()), 0.05);
+            harness.feed_routed(feed(1, PointerPhase::Up, 12.0, 10.0), Some(other()), 0.1);
+            assert_eq!(
+                harness.full_trace(),
+                [
+                    format!("boundary:->{TARGET}"),
+                    format!("pointerdown@{TARGET}"),
+                    format!("touchstart@{TARGET}"),
+                    format!("active#1:{TARGET}"),
+                    format!("pointermove@{OTHER}"),
+                    format!("touchmove@{TARGET}"),
+                    format!("pointerup@{OTHER}"),
+                    format!("boundary:{TARGET}>-"),
+                    format!("touchend@{TARGET}"),
+                    "active#1:-".to_owned(),
+                    format!("click@{TARGET}"),
+                    format!("press@{TARGET}"),
+                ],
+                "the down's node is left after the release, whatever the moves hit"
+            );
+
+            harness.all.clear();
+            harness.feed(feed(2, PointerPhase::Down, 10.0, 10.0), 0.2);
+            harness.feed(feed(2, PointerPhase::Cancel, 10.0, 10.0), 0.3);
+            assert_eq!(
+                harness.full_trace(),
+                [
+                    format!("boundary:->{TARGET}"),
+                    format!("pointerdown@{TARGET}"),
+                    format!("touchstart@{TARGET}"),
+                    format!("active#2:{TARGET}"),
+                    format!("pointercancel@{TARGET}"),
+                    format!("boundary:{TARGET}>-"),
+                    format!("touchcancel@{TARGET}"),
+                    "active#2:-".to_owned(),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn a_touch_down_that_hit_nothing_reports_no_change() {
+        let mut harness = Harness::new();
+        harness.feed_routed(touch(1, PointerPhase::Down, 10.0, 10.0), None, 0.0);
+        harness.feed(touch(1, PointerPhase::Up, 10.0, 10.0), 0.1);
+        assert!(
+            harness
+                .all
+                .iter()
+                .all(|decision| !is_pointer_state(decision)),
+            "got {:?}",
+            harness.full_trace()
+        );
+    }
+
+    #[test]
+    fn movement_alone_never_ends_active() {
+        let mut harness = Harness::new();
+        harness.feed(touch(1, PointerPhase::Down, 10.0, 10.0), 0.0);
+        harness.feed_routed(
+            touch(1, PointerPhase::Move, 400.0, 10.0),
+            Some(other()),
+            0.05,
+        );
+        let actives = |harness: &Harness| {
+            harness
+                .full_trace()
+                .into_iter()
+                .filter(|line| line.starts_with("active"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            actives(&harness),
+            [format!("active#1:{TARGET}")],
+            "390px past the tap slop and over another node, still active"
+        );
+        harness.feed(touch(1, PointerPhase::Up, 400.0, 10.0), 0.1);
+        assert_eq!(
+            actives(&harness),
+            [format!("active#1:{TARGET}"), "active#1:-".to_owned()]
+        );
+    }
+
+    #[test]
+    fn a_scroll_claim_ends_active_and_the_release_ends_nothing_more() {
+        let mut harness = Harness::new();
+        harness.host.scroller = Some(scroller());
+        harness.feed(touch(1, PointerPhase::Down, 10.0, 10.0), 0.0);
+        harness.feed(touch(1, PointerPhase::Move, 10.0, 40.0), 0.05);
+        harness.consume_scroll(1);
+        harness.consume_scroll(1);
+        harness.feed(touch(1, PointerPhase::Up, 10.0, 40.0), 0.1);
+        let actives: Vec<String> = harness
+            .full_trace()
+            .into_iter()
+            .filter(|line| line.starts_with("active"))
+            .collect();
+        assert_eq!(
+            actives,
+            [format!("active#1:{TARGET}"), "active#1:-".to_owned()],
+            "the claim ends it once"
+        );
+        assert!(
+            matches!(
+                harness.all.last(),
+                Some(InputDecision::Emit(EmitEvent {
+                    name: "touchend",
+                    ..
+                }))
+            ),
+            "the release adds no second end"
+        );
+    }
+
+    #[test]
+    fn only_the_first_primary_down_starts_active() {
+        let mut harness = Harness::new();
+        harness.feed(touch(1, PointerPhase::Down, 10.0, 10.0), 0.0);
+        harness.feed_routed(
+            touch(2, PointerPhase::Down, 90.0, 10.0),
+            Some(other()),
+            0.01,
+        );
+        harness.feed_routed(touch(2, PointerPhase::Up, 90.0, 10.0), Some(other()), 0.02);
+        harness.feed(touch(1, PointerPhase::Up, 10.0, 10.0), 0.03);
+        let actives: Vec<String> = harness
+            .full_trace()
+            .into_iter()
+            .filter(|line| line.starts_with("active"))
+            .collect();
+        assert_eq!(
+            actives,
+            [format!("active#1:{TARGET}"), "active#1:-".to_owned()],
+            "the second finger starts none and its release ends none"
+        );
+
+        harness.all.clear();
+        let secondary = |phase, buttons| mouse(3, phase, 10.0, 10.0).with_buttons(2, buttons);
+        harness.feed(secondary(PointerPhase::Down, 2), 0.1);
+        harness.feed(secondary(PointerPhase::Up, 0), 0.2);
+        assert!(
+            !harness
+                .full_trace()
+                .iter()
+                .any(|line| line.starts_with("active")),
+            "a secondary button starts none: {:?}",
+            harness.full_trace()
+        );
+    }
+
+    #[test]
+    fn a_freed_node_is_still_named_as_the_node_left() {
+        let mut harness = Harness::new();
+        harness.feed(mouse(1, PointerPhase::Move, 10.0, 10.0), 0.0);
+        harness.host.live = false;
+        harness.all.clear();
+        harness.feed_routed(mouse(1, PointerPhase::Move, 90.0, 10.0), Some(other()), 0.1);
+        assert_eq!(
+            harness.full_trace()[0],
+            format!("boundary:{TARGET}>{OTHER}"),
+            "the document, which holds the tree, decides what a freed node still receives"
+        );
     }
 }

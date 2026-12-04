@@ -392,7 +392,9 @@ Subsystems:
   `docs/terminus-architecture.md` "Canvas surfaces" has the detail.
 - `painter/` — the presenting painter (`link::painter::Painter`), built on the
   thread that draws and `!Send`: the input router and gesture synthesis on an
-  owner's `GesturePolicy` (`gesture.rs`), the scroll kinematics (`motion.rs`)
+  owner's `GesturePolicy` (`gesture.rs`, which also decides the pressed node
+  and each pointer's change of node; the document sets the `:active`/`:hover`
+  chains and expands the boundary events, `event/boundary.rs`), the scroll kinematics (`motion.rs`)
   and the drags, flings, bounce backs, glides and auto-scrolls run over its
   scroll intents (`inertia.rs`), the pixels an adopted frame draws
   (`images.rs`) and the window target (`graphics.rs`). Its compose key is

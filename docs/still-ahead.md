@@ -59,10 +59,11 @@ would host it:
   (`attachedCells`), `getScrollInfo` and the scrollbar rules
   (`docs/tracking/deviations.md`).
 - **Gesture detectors and the arena.** `crates/terminus/src/painter/gesture.rs`
-  has no fling or velocity, no `:active` driving, no `consume-slide-event`, no
-  per-element `GestureDetector`/arena relations and no `pointerover`/`out`/
-  `enter`/`leave`, mouse boundary events, `auxclick` or `contextmenu`
-  (`click`, `dblclick` and the compatibility mouse events are built); `tapSlop` is
+  has no fling or velocity, no `consume-slide-event`, no per-element
+  `GestureDetector`/arena relations, no `auxclick` or `contextmenu`, and no
+  boundary change for a still pointer that a scroll or a layout change moves
+  under another node (`click`, `dblclick`, `:active`, `:hover`, the
+  compatibility mouse events and the boundary events are built); `tapSlop` is
   the default 50 px rather than the page config's.
 - **The rest of the `<image>` element surface.** `src`, `placeholder`,
   `mode`, `auto-size` and `blur-radius` work, `load` (with the bitmap's
