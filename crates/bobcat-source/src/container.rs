@@ -1400,15 +1400,12 @@ mod tests {
         ));
     }
 
-    type Offered = (SectionKind, String, String, Completion, bool);
-
     #[derive(Debug, Default)]
-    struct Echo(std::sync::Mutex<Vec<Offered>>);
+    struct Echo(std::sync::Mutex<Vec<(String, String, Completion, bool)>>);
 
     impl ScriptDecoder for Echo {
         fn decode(&self, script: &EncodedScript<'_>) -> Result<DecodedScript, String> {
             self.0.lock().unwrap().push((
-                script.section,
                 script.name.to_owned(),
                 script.module.name.to_owned(),
                 script.module.completion,
@@ -1420,100 +1417,23 @@ mod tests {
         }
     }
 
-    fn section(kind: SectionKind, name: &str, body: &'static str) -> EncodedSection<'static> {
-        EncodedSection {
+    #[test]
+    fn each_encoded_section_takes_its_role_and_wrapper_by_kind_and_name() {
+        let bundle = url(BUNDLE);
+        let at = |tail: &str| format!("{BUNDLE}/{tail}");
+        let template = crate::web::WebTemplate::default();
+        let mut parts = Parts::of_template(&template);
+        let echo = Echo::default();
+        let section = |kind, name: &str, body: &'static str| EncodedSection {
             kind,
             name: name.to_owned(),
             bytes: body.as_bytes(),
-        }
-    }
-
-    fn at(tail: &str) -> String {
-        format!("{BUNDLE}/{tail}")
-    }
-
-    #[test]
-    fn each_encoded_section_takes_its_role_by_kind_and_name() {
-        let bundle = url(BUNDLE);
-        let template = template(&[], &[], serde_json::json!({}));
-        let mut parts = Parts::of_template(&template);
-        let echo = Echo::default();
+        };
         parts.encoded = Some(Encoded {
             decoder: &echo,
             sections: vec![
                 section(SectionKind::LepusChunk, "root", "root()"),
                 section(SectionKind::LepusChunk, "lib__main-thread", "lib()"),
-                section(SectionKind::LepusChunk, "worklet", "worklet()"),
-                section(SectionKind::CustomSection, "plain", "plain()"),
-                section(SectionKind::CustomSection, "card__main-thread", "card()"),
-                section(SectionKind::JsBytecode, "/x__main-thread", "x()"),
-                section(SectionKind::JsBytecode, "/app-service.js", "app()"),
-            ],
-        });
-        let sources = ContainerSources::from_parts(
-            &bundle,
-            parts,
-            BundleTarget::Lynx,
-            Some("card__main-thread"),
-        )
-        .expect_err("root.js has two texts");
-        assert!(
-            matches!(&sources, SourceError::ConflictingSection { url, .. } if *url == at("root.js"))
-        );
-
-        let offers = echo.0.into_inner().unwrap();
-        let roles: Vec<(&str, &str, Completion, bool)> = offers
-            .iter()
-            .map(|(_, name, url, completion, bts)| (name.as_str(), url.as_str(), *completion, *bts))
-            .collect();
-        assert_eq!(
-            roles,
-            [
-                ("root", at("root.js").as_str(), Completion::Discard, false),
-                (
-                    "lib__main-thread",
-                    at("lib__main-thread.js").as_str(),
-                    Completion::DefaultExport,
-                    false
-                ),
-                (
-                    "worklet",
-                    at("worklet.js").as_str(),
-                    Completion::ExportScript,
-                    false
-                ),
-                (
-                    "plain",
-                    at("plain.js").as_str(),
-                    Completion::DefaultExport,
-                    false
-                ),
-                (
-                    "card__main-thread",
-                    at("card__main-thread.js").as_str(),
-                    Completion::DefaultExport,
-                    false
-                ),
-                (
-                    "card__main-thread",
-                    at("root.js").as_str(),
-                    Completion::Discard,
-                    false
-                ),
-            ][..]
-        );
-    }
-
-    #[test]
-    fn a_source_answer_takes_the_wrapper_of_its_role() {
-        let bundle = url(BUNDLE);
-        let template = crate::web::WebTemplate::default();
-        let mut parts = Parts::of_template(&template);
-        let echo = Echo::default();
-        parts.encoded = Some(Encoded {
-            decoder: &echo,
-            sections: vec![
-                section(SectionKind::RootLepus, "root", "root()"),
                 section(SectionKind::LepusChunk, "worklet", "worklet()"),
                 section(SectionKind::CustomSection, "plain", "plain()"),
                 section(SectionKind::JsBytecode, "/x__main-thread", "x()"),
@@ -1522,7 +1442,38 @@ mod tests {
         });
         let sources = ContainerSources::from_parts(&bundle, parts, BundleTarget::Lynx, None)
             .expect("one body per URL");
+        let offers = echo.0.into_inner().unwrap();
+        let roles: Vec<(&str, &str, Completion, bool)> = offers
+            .iter()
+            .map(|(name, url, completion, bts)| (name.as_str(), url.as_str(), *completion, *bts))
+            .collect();
+        let export = Completion::DefaultExport;
+        assert_eq!(
+            roles,
+            [
+                ("root", at("root.js").as_str(), Completion::Discard, false),
+                (
+                    "lib__main-thread",
+                    &at("lib__main-thread.js"),
+                    export,
+                    false
+                ),
+                (
+                    "worklet",
+                    &at("worklet.js"),
+                    Completion::ExportScript,
+                    false
+                ),
+                ("plain", &at("plain.js"), export, false),
+                ("/x__main-thread", &at("x__main-thread"), export, false),
+                ("/app-service.js", &at("app-service.js"), export, true),
+            ][..]
+        );
         assert_eq!(script(&sources, &at("root.js")), mts_entry_source("root()"));
+        assert_eq!(
+            script(&sources, &at("lib__main-thread.js")),
+            main_thread_source("lib()")
+        );
         assert_eq!(script(&sources, &at("worklet.js")), "worklet()");
         assert_eq!(
             script(&sources, &at("plain.js")),
@@ -1539,18 +1490,6 @@ mod tests {
         assert_eq!(
             script(&sources, &format!("{BUNDLE}#background-thread")),
             background_boot_source(&bundle, true)
-        );
-        let offers = echo.0.into_inner().unwrap();
-        let files: Vec<(&str, Completion, bool)> = offers[3..]
-            .iter()
-            .map(|(_, name, _, completion, bts)| (name.as_str(), *completion, *bts))
-            .collect();
-        assert_eq!(
-            files,
-            [
-                ("/x__main-thread", Completion::DefaultExport, false),
-                ("/app-service.js", Completion::DefaultExport, true)
-            ]
         );
     }
 

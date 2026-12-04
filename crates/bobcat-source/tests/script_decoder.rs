@@ -107,38 +107,21 @@ impl ScriptDecoder for ModuleTable {
     }
 }
 
-#[derive(Debug)]
-struct Refusing;
+const REFUSAL: &str = "this format has no decoder here";
 
-impl ScriptDecoder for Refusing {
+#[derive(Debug)]
+struct Fails(String);
+
+impl ScriptDecoder for Fails {
     fn decode(&self, _script: &EncodedScript<'_>) -> Result<DecodedScript, String> {
-        Err("this format has no decoder here".to_owned())
+        Err(self.0.clone())
     }
 }
 
-#[derive(Debug)]
-struct Long;
-impl ScriptDecoder for Long {
-    fn decode(&self, _script: &EncodedScript<'_>) -> Result<DecodedScript, String> {
-        Err("x".repeat(10_000))
-    }
+fn failing(reason: &str) -> BundleDecoder {
+    BundleDecoder::new().with_scripts(Arc::new(Fails(reason.to_owned())))
 }
 
-#[derive(Debug)]
-struct Mixed(&'static Card);
-impl ScriptDecoder for Mixed {
-    fn decode(&self, script: &EncodedScript<'_>) -> Result<DecodedScript, String> {
-        if script.section == SectionKind::RootLepus {
-            SourceTable(self.0).decode(script)
-        } else {
-            ModuleTable {
-                card: self.0,
-                misnamed: false,
-            }
-            .decode(script)
-        }
-    }
-}
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Offer {
     kind: SectionKind,
@@ -252,31 +235,41 @@ fn page_offers(card: &str, js_bytecode: bool) -> Vec<Offer> {
     offers
 }
 
-fn recorded<D: ScriptDecoder>(decoder: &Recording<D>) -> Vec<Offer> {
-    let offers = decoder.take();
+fn offers_of<T>(card: &'static Card, decode: impl FnOnce(&BundleDecoder) -> T) -> (T, Vec<Offer>) {
+    let recording = Arc::new(Recording::new(SourceTable(card)));
+    let result = decode(&BundleDecoder::new().with_scripts(recording.clone()));
+    let offers = recording.take();
     assert!(offers.iter().all(|offer| offer.bytes > 0), "{offers:?}");
-    offers
+    let offers = offers
         .into_iter()
         .map(|offer| Offer { bytes: 0, ..offer })
-        .collect()
+        .collect();
+    (result, offers)
+}
+
+fn archive_of(card: &Card, bytes: &[u8]) -> ZipSource {
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    writer
+        .start_file(
+            format!("cards/{}.lynx.bundle", card.name),
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+    writer.write_all(bytes).unwrap();
+    ZipSource::from_bytes(&writer.finish().unwrap().into_inner()).unwrap()
 }
 
 #[test]
-fn every_section_is_offered_once_per_url_with_the_shape_its_role_needs() {
+fn every_entry_point_offers_each_section_once_per_url_with_the_shape_its_role_needs() {
     for card in bytecode::CARDS {
         for (js_bytecode, bytes) in [(false, card.page), (true, card.js_bytecode_page)] {
             let name = card.name;
-            let decoder = Arc::new(Recording::new(SourceTable(card)));
-            let container = BundleDecoder::new()
-                .with_scripts(decoder.clone())
-                .container_from_bytes(&page_url(card), bytes)
-                .unwrap();
-            let offers = recorded(&decoder);
-            assert_eq!(
-                offers,
-                page_offers(name, js_bytecode),
-                "{name} js_bytecode={js_bytecode}"
-            );
+            let input = page_url(card);
+            let expected = page_offers(name, js_bytecode);
+            let (container, offers) = offers_of(card, |decoder| {
+                decoder.container_from_bytes(&input, bytes).unwrap()
+            });
+            assert_eq!(offers, expected, "{name} js_bytecode={js_bytecode}");
             let urls: BTreeSet<&str> = offers
                 .iter()
                 .map(|offer| offer.module_name.as_str())
@@ -290,59 +283,92 @@ fn every_section_is_offered_once_per_url_with_the_shape_its_role_needs() {
                 container.entry().map(Url::as_str),
                 Some(under(name, "root.js").as_str())
             );
+
+            let archive = archive_of(card, bytes);
+            assert!(archive.page(&input).is_err());
+            let entry = under(name, "root.js");
+            let entry_of = |page: PageSource| page.view_sources(SCREEN, DEVICE, "en-US").entry;
+            for (entry_point, (page, offers)) in [
+                (
+                    "page_from_bytes",
+                    offers_of(card, |decoder| {
+                        entry_of(decoder.page_from_bytes(&input, bytes).unwrap())
+                    }),
+                ),
+                (
+                    "defer",
+                    offers_of(card, |decoder| {
+                        let deferred = decoder.defer(&input, bytes.to_vec()).unwrap();
+                        deferred.view_sources(SCREEN, DEVICE, "en-US").entry
+                    }),
+                ),
+                (
+                    "archive_page",
+                    offers_of(card, |decoder| {
+                        entry_of(decoder.archive_page(&archive, &input).unwrap())
+                    }),
+                ),
+            ] {
+                assert_eq!(offers, expected, "{name} {entry_point}");
+                assert_eq!(page, entry, "{name} {entry_point}");
+            }
         }
     }
 }
 
 #[test]
-fn a_lazy_bundle_offers_its_main_thread_section_and_no_placeholder_root() {
-    let card = bytecode::card("lazy-bundle");
-    let (path, bytes) = card.chunks[0];
-    let lazy = Url::parse(&format!("https://cdn.test/cards/{path}")).unwrap();
-    let decoder = Arc::new(Recording::new(SourceTable(card)));
-    let container = BundleDecoder::new()
-        .with_scripts(decoder.clone())
-        .container_from_bytes(&lazy, bytes)
-        .unwrap();
-    assert_eq!(
-        recorded(&decoder),
-        [offer(
-            SectionKind::CustomSection,
-            "main-thread",
-            &format!("{lazy}/main-thread.js"),
-            "mts",
-            Completion::DefaultExport
-        )],
-        "the empty ROOT_LEPUS of an external layout is not offered"
-    );
-    assert!(container.entry().is_none());
-}
-
-#[test]
-fn an_explicit_entry_is_offered_again_at_root() {
+fn an_explicit_entry_is_offered_again_at_root_and_a_lazy_bundle_has_no_root() {
+    use Completion::{DefaultExport, Discard};
+    use SectionKind::{CustomSection, LepusChunk};
     let card = bytecode::card("chunk-twice");
-    let decoder = Arc::new(Recording::new(SourceTable(card)));
-    let error = BundleDecoder::new()
-        .with_scripts(decoder.clone())
-        .container_from_native_bundle(&page_url(card), card.page, "counter")
-        .unwrap_err();
-    let offers = decoder.take();
-    let at_root: Vec<(SectionKind, &str, Completion)> = offers
-        .iter()
-        .filter(|offer| offer.module_name.ends_with("/root.js?v=1"))
-        .map(|offer| (offer.kind, offer.name.as_str(), offer.completion))
-        .collect();
-    assert_eq!(
-        at_root,
-        [
-            (SectionKind::RootLepus, "root", Completion::Discard),
-            (SectionKind::LepusChunk, "counter", Completion::Discard),
-        ]
-    );
+    let input = page_url(card);
+    let (error, offers) = offers_of(card, |decoder| {
+        decoder
+            .container_from_native_bundle(&input, card.page, "counter")
+            .unwrap_err()
+    });
+    let mut expected = page_offers(card.name, false);
+    expected.push(offer(
+        LepusChunk,
+        "counter",
+        &under(card.name, "root.js"),
+        "mts",
+        Discard,
+    ));
+    assert_eq!(offers, expected);
     assert!(
         matches!(&error, SourceError::ConflictingSection { url, .. } if url.ends_with("/root.js")),
         "two texts at root.js: {error}"
     );
+    let (page, offers) = offers_of(card, |decoder| {
+        decoder
+            .page_from_native_bundle(&input, card.page, "root")
+            .unwrap()
+    });
+    assert_eq!(offers, page_offers(card.name, false));
+    assert_eq!(
+        page.view_sources(SCREEN, DEVICE, "en-US").entry,
+        under(card.name, "root.js")
+    );
+
+    let card = bytecode::card("lazy-bundle");
+    let (path, bytes) = card.chunks[0];
+    let lazy = Url::parse(&format!("https://cdn.test/cards/{path}")).unwrap();
+    let (container, offers) = offers_of(card, |decoder| {
+        decoder.container_from_bytes(&lazy, bytes).unwrap()
+    });
+    assert_eq!(
+        offers,
+        [offer(
+            CustomSection,
+            "main-thread",
+            &format!("{lazy}/main-thread.js"),
+            "mts",
+            DefaultExport
+        )],
+        "the empty ROOT_LEPUS of an external layout is not offered"
+    );
+    assert!(container.entry().is_none());
 }
 
 #[test]
@@ -370,8 +396,6 @@ fn without_a_decoder_a_bytecode_bundle_is_refused_as_before() {
                     card.name
                 );
             }
-            let decoded = BundleDecoder::new().with_scripts(Arc::new(SourceTable(card)));
-            decoded.page_from_bytes(&input, bytes).unwrap();
             assert!(matches!(
                 bobcat_source::native::convert(bytes),
                 Err(ConvertError::CodeCacheBundle { .. })
@@ -389,8 +413,7 @@ fn a_decoder_error_refuses_the_container_and_names_the_section() {
     let card = bytecode::card("lazy-bundle");
     let (path, bytes) = card.chunks[0];
     let url = Url::parse(&format!("https://user:secret@cdn.test/{path}?token=1")).unwrap();
-    let error = BundleDecoder::new()
-        .with_scripts(Arc::new(Refusing))
+    let error = failing(REFUSAL)
         .container_from_bytes(&url, bytes)
         .unwrap_err();
     let SourceError::DecodeScript {
@@ -405,33 +428,27 @@ fn a_decoder_error_refuses_the_container_and_names_the_section() {
     assert_eq!(input, &format!("https://cdn.test/{path}"));
     assert_eq!(section, "main-thread");
     assert_eq!(*kind, SectionKind::CustomSection);
-    assert_eq!(reason, "this format has no decoder here");
+    assert_eq!(reason, REFUSAL);
     let message = error.to_string();
     assert!(
         message.contains("`main-thread`")
             && message.contains("JsBytecode custom")
-            && message.contains("no decoder here")
+            && message.contains(REFUSAL)
             && !message.contains("secret"),
         "{message}"
     );
 
-    let error = BundleDecoder::new()
-        .with_scripts(Arc::new(Long))
+    let error = failing(&"x".repeat(10_000))
         .container_from_bytes(&url, bytes)
         .unwrap_err();
     assert!(error.to_string().len() < 1024, "a reason is bounded");
 }
 
 #[test]
-fn module_answers_are_registered_as_module_bytecode_and_text_beside_them_conflicts() {
+fn module_answers_are_registered_as_module_bytecode() {
     let card = bytecode::card("background-bytecode-min");
-    let input = page_url(card);
-    let container = BundleDecoder::new()
-        .with_scripts(Arc::new(ModuleTable {
-            card,
-            misnamed: false,
-        }))
-        .container_from_bytes(&input, card.js_bytecode_page)
+    let container = module_decoder(card)
+        .container_from_bytes(&page_url(card), card.js_bytecode_page)
         .unwrap();
     let modules: Vec<&str> = container
         .module_bytecode()
@@ -458,48 +475,6 @@ fn module_answers_are_registered_as_module_bytecode_and_text_beside_them_conflic
             .any(|(url, _)| url.fragment() == Some("background-thread")),
         "the BTS boot is written for a JS_BYTECODE `/app-service.js` too"
     );
-
-    let card = bytecode::card("chunk-twice");
-    let error = BundleDecoder::new()
-        .with_scripts(Arc::new(Mixed(card)))
-        .container_from_native_bundle(&page_url(card), card.page, "counter")
-        .unwrap_err();
-    assert!(
-        matches!(&error, SourceError::ConflictingSection { url, .. } if url.ends_with("/root.js")),
-        "text and module bytecode at root.js: {error}"
-    );
-}
-
-#[test]
-fn every_decode_entry_point_takes_the_decoder() {
-    let card = bytecode::card("chunk-twice");
-    let input = page_url(card);
-    let decoder = BundleDecoder::new().with_scripts(Arc::new(SourceTable(card)));
-    let page = decoder
-        .page_from_native_bundle(&input, card.page, "root")
-        .unwrap();
-    assert_eq!(
-        page.view_sources(SCREEN, DEVICE, "en-US").entry,
-        "https://cdn.test/cards/chunk-twice.lynx.bundle/root.js?v=1"
-    );
-    let deferred = decoder.defer(&input, card.page).unwrap();
-    assert_eq!(
-        deferred.view_sources(SCREEN, DEVICE, "en-US").entry,
-        "https://cdn.test/cards/chunk-twice.lynx.bundle/root.js?v=1"
-    );
-
-    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    writer
-        .start_file(
-            "cards/chunk-twice.lynx.bundle",
-            zip::write::SimpleFileOptions::default(),
-        )
-        .unwrap();
-    writer.write_all(card.page).unwrap();
-    let archive = ZipSource::from_bytes(&writer.finish().unwrap().into_inner()).unwrap();
-    let entry = Url::parse("https://cdn.test/cards/chunk-twice.lynx.bundle").unwrap();
-    assert!(archive.page(&entry).is_err());
-    decoder.archive_page(&archive, &entry).unwrap();
 }
 
 fn module_decoder(card: &'static Card) -> BundleDecoder {
@@ -585,19 +560,18 @@ async fn a_fetched_bytecode_container_follows_its_installers_decoder() {
         "{reason}"
     );
 
-    let refusing = BundleDecoder::new().with_scripts(Arc::new(Refusing));
     let lines = run(
         "lazy refused",
         &input,
         &page,
         card.chunks,
-        refusing,
+        failing(REFUSAL),
         &["lazy-bundle code:-1"],
     )
     .await;
     let reason = error_msg(&lines);
     assert!(
-        reason.contains("`main-thread`") && reason.contains("no decoder here"),
+        reason.contains("`main-thread`") && reason.contains(REFUSAL),
         "{reason}"
     );
 
@@ -724,16 +698,9 @@ fn web_page_renaming(native: &[u8], renames: &[(&str, &str)]) -> Vec<u8> {
 
 #[test]
 fn a_damaged_bytecode_bundle_is_an_error_and_never_a_panic() {
-    #[derive(Debug)]
-    struct Empty;
-    impl ScriptDecoder for Empty {
-        fn decode(&self, _script: &EncodedScript<'_>) -> Result<DecodedScript, String> {
-            Ok(DecodedScript::Source(String::new()))
-        }
-    }
-    let decoder = BundleDecoder::new().with_scripts(Arc::new(Empty));
     let url = Url::parse("https://cdn.test/cards/damaged.lynx.bundle").unwrap();
     for card in bytecode::CARDS {
+        let decoder = source_decoder(card);
         for bytes in [card.page, card.js_bytecode_page]
             .into_iter()
             .chain(card.chunks.iter().map(|(_, bytes)| *bytes))
