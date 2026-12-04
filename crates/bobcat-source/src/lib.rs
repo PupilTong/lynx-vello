@@ -4,7 +4,8 @@
 //! native decoding and native-to-web conversion use that same model. All
 //! parsers and Bobcat source registration are always available to every
 //! embedder. This crate neither owns IO nor launches a view.
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+#![warn(clippy::undocumented_unsafe_blocks)]
 
 mod archive;
 mod container;
@@ -18,7 +19,9 @@ mod page;
 pub mod web;
 pub mod xml;
 pub use archive::*;
-pub use container::{BundleInstaller, ContainerSources};
+pub use container::{
+    BundleInstaller, BytecodeBundles, ContainerSources, bundle_path_url as script_url,
+};
 pub use page::*;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
