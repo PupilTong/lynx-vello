@@ -637,6 +637,14 @@ impl<F: ResourceFetcher + 'static> LynxView<F> {
             .map_err(|_| EngineError::NotReady)
     }
 
+    /// Installs a host fallback face and reshapes text in the current document.
+    pub fn register_fallback_font(&self, font: FontBlob) -> Result<(), EngineError> {
+        self.seat
+            .commands
+            .send(ToMain::RegisterFallbackFont(font))
+            .map_err(|_| EngineError::NotReady)
+    }
+
     pub fn set_device_size(&self, device: DeviceSize) -> Result<(), EngineError> {
         if self.cancel.is_cancelled() {
             return Err(EngineError::NotReady);

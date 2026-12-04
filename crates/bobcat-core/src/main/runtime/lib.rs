@@ -2680,6 +2680,13 @@ await Promise.resolve().then(() => __FlushElementTree());
         self.slot.borrow_mut().take_font_face_requests()
     }
 
+    pub(crate) fn register_fallback_font(&mut self, font: terminus::link::FontBlob) {
+        self.slot
+            .borrow_mut()
+            .document_mut()
+            .register_fallback_fonts(font);
+    }
+
     pub(crate) fn register_font_face(&mut self, family: &str, data: terminus::link::FontBlob) {
         self.slot
             .borrow_mut()
