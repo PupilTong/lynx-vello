@@ -33,7 +33,7 @@ bobcat-resources = { workspace = true }
 tokio = { workspace = true, features = ["rt", "macros", "time"] }
 divan = { workspace = true }
 prime-radiant = { workspace = true }
-# The script decoder tests compile module bytecode inside a stand-in decoder.
+# The module bytecode section tests compile the modules they put in a bundle.
 quickjs-rust-bridge = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
