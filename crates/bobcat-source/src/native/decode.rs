@@ -5,7 +5,6 @@ use serde_json::{Map, Value as JsonValue};
 use super::ConvertError;
 use super::reader::{PREALLOCATED_ELEMENTS, Reader};
 use super::style::{CssOptions, decode_fragment};
-use crate::script_decoder::SectionKind;
 use crate::web::style_info::StyleSheet;
 
 const QUICKJS_MAGIC: u32 = 0x0024_1922;
@@ -189,24 +188,7 @@ impl LepusValue {
     }
 }
 
-#[derive(Debug)]
-pub(crate) struct EncodedSection<'a> {
-    pub(crate) kind: SectionKind,
-    pub(crate) name: String,
-    pub(crate) bytes: &'a [u8],
-}
-
 pub(crate) fn decode(bytes: &[u8]) -> Result<crate::web::WebTemplate, ConvertError> {
-    decode_template(bytes, false).map(|(template, _)| template)
-}
-
-pub(crate) fn decode_container(
-    bytes: &[u8],
-) -> Result<(crate::web::WebTemplate, Vec<EncodedSection<'_>>), ConvertError> {
-    decode_template(bytes, true)
-}
-
-fn open(bytes: &[u8]) -> Result<Reader<'_>, ConvertError> {
     let mut reader = Reader::new(bytes);
     let declared_size = reader.u32()?;
     if usize::try_from(declared_size).ok() != Some(bytes.len()) {
@@ -225,14 +207,6 @@ fn open(bytes: &[u8]) -> Result<Reader<'_>, ConvertError> {
     if magic != QUICKJS_MAGIC {
         return Err(ConvertError::BadNativeMagic(magic));
     }
-    Ok(reader)
-}
-
-fn decode_template(
-    bytes: &[u8],
-    allow_encoded: bool,
-) -> Result<(crate::web::WebTemplate, Vec<EncodedSection<'_>>), ConvertError> {
-    let mut reader = open(bytes)?;
 
     let NativeHeader {
         fields,
@@ -242,15 +216,14 @@ fn decode_template(
     } = decode_header(&mut reader)?;
 
     let routes = decode_section_routes(&mut reader, bytes.len())?;
-    let mut encoded = if allow_encoded {
-        top_level_encoded(bytes, &routes, &app_type)?
-    } else {
-        reject_top_level_bytecode(bytes, &routes, &app_type)?;
-        Vec::new()
-    };
+    reject_top_level_bytecode(bytes, &routes, &app_type)?;
     let custom = routes
         .get(&SECTION_CUSTOM)
-        .map(|range| custom_headers(bytes, *range, allow_encoded))
+        .map(|range| {
+            let mut reader = section_reader(bytes, *range, SECTION_CUSTOM)?;
+            let headers = decode_custom_headers(&mut reader)?;
+            Ok((headers, reader.position(), range.end))
+        })
         .transpose()?;
 
     if let Some(range) = routes.get(&SECTION_CSS)
@@ -290,10 +263,6 @@ fn decode_template(
     let mut named_css = BTreeMap::new();
     if let Some((headers, content_start, section_end)) = custom {
         for header in headers {
-            if header.encoding == CUSTOM_JS_BYTECODE {
-                encoded.push(encoded_custom(bytes, section_end, content_start, header)?);
-                continue;
-            }
             decode_custom_content(
                 bytes,
                 section_end,
@@ -316,7 +285,7 @@ fn decode_template(
     let custom_sections_style_info = named_style_infos(&style_info, named_css);
     let config = build_web_config(page_config, &fields, &target_version_source, &app_type);
 
-    let template = crate::web::WebTemplate {
+    Ok(crate::web::WebTemplate {
         version: 1,
         config,
         lepus_code,
@@ -325,8 +294,7 @@ fn decode_template(
         custom_sections: Some(JsonValue::Object(custom_sections)),
         custom_sections_style_info,
         ..crate::web::WebTemplate::default()
-    };
-    Ok((template, encoded))
+    })
 }
 
 fn named_style_infos(
@@ -582,200 +550,28 @@ fn reject_top_level_bytecode(
             });
         }
     }
-    if routes.contains_key(&SECTION_ROOT_LEPUS) && !is_placeholder_root(bytes, routes, app_type)? {
-        return Err(ConvertError::CodeCacheBundle {
-            section: "ROOT_LEPUS".to_owned(),
-        });
+    if let Some(range) = routes.get(&SECTION_ROOT_LEPUS) {
+        let js_is_empty = routes
+            .get(&SECTION_JS)
+            .map(|range| is_empty_counted_section(bytes, *range, SECTION_JS, "JS"))
+            .transpose()?
+            .unwrap_or(true);
+        let css_is_empty = routes
+            .get(&SECTION_CSS)
+            .map(|range| is_empty_counted_section(bytes, *range, SECTION_CSS, "CSS"))
+            .transpose()?
+            .unwrap_or(true);
+        let is_external_layout = app_type == "DynamicComponent"
+            && routes.contains_key(&SECTION_CUSTOM)
+            && js_is_empty
+            && css_is_empty;
+        if !is_external_layout || !is_empty_root_lepus(bytes, *range)? {
+            return Err(ConvertError::CodeCacheBundle {
+                section: "ROOT_LEPUS".to_owned(),
+            });
+        }
     }
     Ok(())
-}
-
-fn is_placeholder_root(
-    bytes: &[u8],
-    routes: &HashMap<u8, SectionRange>,
-    app_type: &str,
-) -> Result<bool, ConvertError> {
-    let Some(range) = routes.get(&SECTION_ROOT_LEPUS) else {
-        return Ok(false);
-    };
-    let js_is_empty = routes
-        .get(&SECTION_JS)
-        .map(|range| is_empty_counted_section(bytes, *range, SECTION_JS, "JS"))
-        .transpose()?
-        .unwrap_or(true);
-    let css_is_empty = routes
-        .get(&SECTION_CSS)
-        .map(|range| is_empty_counted_section(bytes, *range, SECTION_CSS, "CSS"))
-        .transpose()?
-        .unwrap_or(true);
-    let is_external_layout = app_type == "DynamicComponent"
-        && routes.contains_key(&SECTION_CUSTOM)
-        && js_is_empty
-        && css_is_empty;
-    Ok(is_external_layout && is_empty_root_lepus(bytes, *range)?)
-}
-
-fn top_level_encoded<'a>(
-    bytes: &'a [u8],
-    routes: &HashMap<u8, SectionRange>,
-    app_type: &str,
-) -> Result<Vec<EncodedSection<'a>>, ConvertError> {
-    let mut sections = Vec::new();
-    if let Some(range) = routes.get(&SECTION_ROOT_LEPUS)
-        && !is_placeholder_root(bytes, routes, app_type)?
-    {
-        sections.push(EncodedSection {
-            kind: SectionKind::RootLepus,
-            name: crate::container::ROOT.to_owned(),
-            bytes: root_lepus_payload(bytes, *range)?,
-        });
-    }
-    if let Some(range) = routes.get(&SECTION_LEPUS_CHUNK) {
-        lepus_chunks(bytes, *range, &mut sections)?;
-    }
-    if let Some(range) = routes.get(&SECTION_JS_BYTECODE) {
-        js_bytecode_files(bytes, *range, &mut sections)?;
-    }
-    Ok(sections)
-}
-
-fn lepus_chunks<'a>(
-    bytes: &'a [u8],
-    range: SectionRange,
-    sections: &mut Vec<EncodedSection<'a>>,
-) -> Result<(), ConvertError> {
-    let mut reader = section_reader(bytes, range, SECTION_LEPUS_CHUNK)?;
-    let count = usize::try_from(reader.u32()?)
-        .map_err(|_| ConvertError::invalid(reader.position(), "Lepus chunk count overflow"))?;
-    if count > reader.remaining() / 12 {
-        return Err(ConvertError::invalid(
-            reader.position(),
-            "Lepus chunk count exceeds the section payload",
-        ));
-    }
-    let mut entries = Vec::with_capacity(count.min(PREALLOCATED_ELEMENTS));
-    for _ in 0..count {
-        let name = reader.string("Lepus chunk name")?;
-        let start = usize::try_from(reader.u32()?)
-            .map_err(|_| ConvertError::invalid(reader.position(), "Lepus chunk start overflow"))?;
-        let end = usize::try_from(reader.u32()?)
-            .map_err(|_| ConvertError::invalid(reader.position(), "Lepus chunk end overflow"))?;
-        if start > end {
-            return Err(ConvertError::invalid(
-                reader.position(),
-                format!("Lepus chunk {name:?} has a reversed range"),
-            ));
-        }
-        entries.push((name, start, end));
-    }
-    let descriptor_end = reader.position();
-    validate_ranges(
-        entries.iter().map(|(_, start, end)| (*start, *end)),
-        descriptor_end,
-    )?;
-    for (name, start, end) in entries {
-        let (Some(start), Some(end)) = (
-            descriptor_end.checked_add(start),
-            descriptor_end.checked_add(end),
-        ) else {
-            return Err(ConvertError::invalid(
-                descriptor_end,
-                "Lepus chunk range overflow",
-            ));
-        };
-        if end > range.end {
-            return Err(ConvertError::invalid(
-                descriptor_end,
-                format!("Lepus chunk {name:?} ends outside LEPUS_CHUNK"),
-            ));
-        }
-        let mut chunk = Reader::section(bytes, start, end)?;
-        sections.push(EncodedSection {
-            kind: SectionKind::LepusChunk,
-            bytes: length_prefixed(&mut chunk, "Lepus chunk")?,
-            name,
-        });
-    }
-    Ok(())
-}
-
-fn js_bytecode_files<'a>(
-    bytes: &'a [u8],
-    range: SectionRange,
-    sections: &mut Vec<EncodedSection<'a>>,
-) -> Result<(), ConvertError> {
-    const QUICKJS_ENGINE: u32 = 2;
-    let mut reader = section_reader(bytes, range, SECTION_JS_BYTECODE)?;
-    let engine = reader.u32()?;
-    if engine != QUICKJS_ENGINE {
-        return Err(ConvertError::UnsupportedBundle(format!(
-            "JS_BYTECODE engine type {engine} is not QuickJS ({QUICKJS_ENGINE})"
-        )));
-    }
-    let count = usize::try_from(reader.u32()?)
-        .map_err(|_| ConvertError::invalid(reader.position(), "JS file count overflow"))?;
-    if count > reader.remaining() / 12 {
-        return Err(ConvertError::invalid(
-            reader.position(),
-            "JS_BYTECODE file count exceeds the section payload",
-        ));
-    }
-    for _ in 0..count {
-        let name = reader.string("JS_BYTECODE path")?;
-        let length = usize::try_from(reader.u64()?)
-            .map_err(|_| ConvertError::invalid(reader.position(), "bytecode length overflow"))?;
-        sections.push(EncodedSection {
-            kind: SectionKind::JsBytecode,
-            name,
-            bytes: reader.take(length)?,
-        });
-    }
-    ensure_empty(&reader, "JS_BYTECODE")
-}
-
-fn custom_headers(
-    bytes: &[u8],
-    range: SectionRange,
-    allow_encoded: bool,
-) -> Result<(Vec<CustomHeader>, usize, usize), ConvertError> {
-    let mut reader = section_reader(bytes, range, SECTION_CUSTOM)?;
-    let headers = decode_custom_headers(&mut reader)?;
-    if !allow_encoded
-        && let Some(header) = headers
-            .iter()
-            .find(|header| header.encoding == CUSTOM_JS_BYTECODE)
-    {
-        return Err(ConvertError::CodeCacheBundle {
-            section: header.name.clone(),
-        });
-    }
-    Ok((headers, reader.position(), range.end))
-}
-
-fn encoded_custom(
-    bytes: &[u8],
-    section_end: usize,
-    content_start: usize,
-    header: CustomHeader,
-) -> Result<EncodedSection<'_>, ConvertError> {
-    let (start, end) = custom_content_range(section_end, content_start, &header)?;
-    let mut content = Reader::section(bytes, start, end)?;
-    Ok(EncodedSection {
-        kind: SectionKind::CustomSection,
-        bytes: length_prefixed(&mut content, "custom bytecode")?,
-        name: header.name,
-    })
-}
-
-fn length_prefixed<'a>(
-    reader: &mut Reader<'a>,
-    section: &'static str,
-) -> Result<&'a [u8], ConvertError> {
-    let length = usize::try_from(reader.u64()?)
-        .map_err(|_| ConvertError::invalid(reader.position(), "bytecode length overflow"))?;
-    let payload = reader.take(length)?;
-    ensure_empty(reader, section)?;
-    Ok(payload)
 }
 
 fn is_empty_counted_section(
@@ -793,17 +589,12 @@ fn is_empty_counted_section(
     Ok(true)
 }
 
-fn root_lepus_payload(bytes: &[u8], range: SectionRange) -> Result<&[u8], ConvertError> {
+fn is_empty_root_lepus(bytes: &[u8], range: SectionRange) -> Result<bool, ConvertError> {
     let mut reader = section_reader(bytes, range, SECTION_ROOT_LEPUS)?;
     let length = usize::try_from(reader.u64()?)
         .map_err(|_| ConvertError::invalid(reader.position(), "ROOT_LEPUS length overflow"))?;
     let bytecode = reader.take(length)?;
     ensure_empty(&reader, "ROOT_LEPUS")?;
-    Ok(bytecode)
-}
-
-fn is_empty_root_lepus(bytes: &[u8], range: SectionRange) -> Result<bool, ConvertError> {
-    let bytecode = root_lepus_payload(bytes, range)?;
     Ok(bytecode == EMPTY_ROOT_LEPUS_INLINE_DEBUG
         || bytecode == EMPTY_ROOT_LEPUS_EXTERNAL_DEBUG
         || bytecode == EMPTY_ROOT_LEPUS_EXTERNAL_DEBUG_TASM_0_0_53)
@@ -901,30 +692,15 @@ fn decode_custom_headers(reader: &mut Reader<'_>) -> Result<Vec<CustomHeader>, C
         headers.iter().map(|header| (header.start, header.end)),
         reader.position(),
     )?;
-    Ok(headers)
-}
-
-fn custom_content_range(
-    section_end: usize,
-    content_start: usize,
-    header: &CustomHeader,
-) -> Result<(usize, usize), ConvertError> {
-    let start = content_start
-        .checked_add(header.start)
-        .ok_or_else(|| ConvertError::invalid(content_start, "custom-section start overflow"))?;
-    let end = content_start
-        .checked_add(header.end)
-        .ok_or_else(|| ConvertError::invalid(content_start, "custom-section end overflow"))?;
-    if end > section_end {
-        return Err(ConvertError::invalid(
-            content_start,
-            format!(
-                "custom section {:?} ends outside CUSTOM_SECTIONS",
-                header.name
-            ),
-        ));
+    if let Some(header) = headers
+        .iter()
+        .find(|header| header.encoding == CUSTOM_JS_BYTECODE)
+    {
+        return Err(ConvertError::CodeCacheBundle {
+            section: header.name.clone(),
+        });
     }
-    Ok((start, end))
+    Ok(headers)
 }
 
 #[expect(
@@ -943,7 +719,21 @@ fn decode_custom_content(
     custom_sections: &mut Map<String, JsonValue>,
     named_css: &mut BTreeMap<String, i32>,
 ) -> Result<(), ConvertError> {
-    let (start, end) = custom_content_range(section_end, content_start, header)?;
+    let start = content_start
+        .checked_add(header.start)
+        .ok_or_else(|| ConvertError::invalid(content_start, "custom-section start overflow"))?;
+    let end = content_start
+        .checked_add(header.end)
+        .ok_or_else(|| ConvertError::invalid(content_start, "custom-section end overflow"))?;
+    if end > section_end {
+        return Err(ConvertError::invalid(
+            content_start,
+            format!(
+                "custom section {:?} ends outside CUSTOM_SECTIONS",
+                header.name
+            ),
+        ));
+    }
     let mut content = Reader::section(bytes, start, end)?;
     match header.encoding {
         CUSTOM_SOURCE => {

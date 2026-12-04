@@ -33,7 +33,7 @@
 //    `src` while detached renders into its nested page all the same.
 // 2. `src` is resolved against the view's base URL (`resolveUrl`), once per
 //    load, into the card's URL `U`, and `fetchResource(U)` fetches the
-//    container: its installer (`BundleDecoder`) registers the card's
+//    container: its installer (`BundleInstaller`) registers the card's
 //    `root` at `<U>/root.js`, its StyleInfo at `<U>/style-info.css` and its
 //    BTS boot at `U#background-thread` before the fetch settles. `true` is a
 //    container this view already fetched, which still starts in a later

@@ -22,7 +22,7 @@
 //! entry, `MTS_CHUNK_PREAMBLE` and then the body), `<url>/style-info.css`
 //! (its page CSS) and `<url>#background-thread` (its BTS boot, here a
 //! stand-in that logs what the BTS is handed), which is what
-//! `bobcat-source`'s `BundleDecoder` registers for a fetched full card.
+//! `bobcat-source`'s `BundleInstaller` registers for a fetched full card.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

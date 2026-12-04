@@ -13,9 +13,8 @@ toolchain and testing. Read this file before reading or changing code under
   once in production and once in development mode; no script creates a compiler
   or imports an internal build-tool entry point. Run
   `pnpm --filter reactlynx-test-fixtures build` before Rust tests, clippy or
-  benches: the emitted `dist/index.rs` registry is what names the bundles
-  (`dist/bytecode/index.rs`, through `bytecode.rs`, the bytecode cards of
-  `bytecode-cards/`), and no compiled fixture is versioned. Upstream provenance for the five `basic-*`
+  benches: the emitted `dist/index.rs` registry is what names the bundles, and
+  no compiled fixture is versioned. Upstream provenance for the five `basic-*`
   cards and the `react-frame*` cards (lynx-stack's web-core-e2e
   `api-frame-src`/`api-frame-inner`: a red host page whose 100px
   `<frame src="./react-frame-inner.web.bundle">` shows a blue card;

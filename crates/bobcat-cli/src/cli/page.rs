@@ -70,7 +70,7 @@ impl Program {
         let resources = Resources::with_platform(
             ResourcesConfig {
                 base_url: Some(self.source.input_url().clone()),
-                container_installer: Some(std::sync::Arc::new(bobcat_source::BundleDecoder::new())),
+                container_installer: Some(std::sync::Arc::new(bobcat_source::BundleInstaller)),
                 ..ResourcesConfig::default()
             },
             platform,

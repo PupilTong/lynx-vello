@@ -241,7 +241,7 @@ impl BobcatRenderer {
             .await;
             let resources = Resources::with_platform(
                 ResourcesConfig {
-                    container_installer: Some(Arc::new(bobcat_source::BundleDecoder::new())),
+                    container_installer: Some(Arc::new(bobcat_source::BundleInstaller)),
                     ..ResourcesConfig::default()
                 },
                 platform,

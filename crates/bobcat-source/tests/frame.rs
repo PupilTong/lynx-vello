@@ -1,7 +1,7 @@
 //! The real compiled `<frame>` fixtures, over the real resource system: a
 //! `ReactLynx` host card whose `<frame src>` names another compiled
 //! `.web.bundle`, fetched as a container and installed by
-//! `BundleDecoder`, whose `root` then renders inside the frame from a
+//! `BundleInstaller`, whose `root` then renders inside the frame from a
 //! `ShadowRealm` child of the host's main-thread realm, and whose background
 //! thread runs in a Worker of that child.
 //!
@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 use bobcat_core::input::{InputEvent, Point2D, PointerKind, PointerPhase};
 use bobcat_core::{DrawTarget, EngineEvent, LynxGroup, LynxView, NoWakeup, Painter, StyleThreads};
 use bobcat_resources::{Resources, ResourcesConfig, ViewResources};
-use bobcat_source::{BundleDecoder, PageSource};
+use bobcat_source::{BundleInstaller, PageSource};
 use url::Url;
 
 const WIDTH: u16 = 393;
@@ -62,7 +62,7 @@ fn registered(host: &str, inner: Option<&str>) -> (bobcat_core::ViewSources, Res
     let resources = Resources::new(
         ResourcesConfig {
             base_url: Some(input.clone()),
-            container_installer: Some(Arc::new(BundleDecoder::new())),
+            container_installer: Some(Arc::new(BundleInstaller)),
             ..ResourcesConfig::default()
         },
         || {},

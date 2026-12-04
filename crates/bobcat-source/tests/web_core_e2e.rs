@@ -81,7 +81,7 @@ use bobcat_core::{
     ScreenMetrics, StyleThreads,
 };
 use bobcat_resources::{Resources, ResourcesConfig, ViewResources};
-use bobcat_source::{BundleDecoder, PageSource};
+use bobcat_source::{BundleInstaller, PageSource};
 use prime_radiant::{Image, Screenshots};
 use url::Url;
 
@@ -357,7 +357,7 @@ impl Card {
         let resources = Resources::new(
             ResourcesConfig {
                 base_url: Some(input.clone()),
-                container_installer: Some(Arc::new(BundleDecoder::new())),
+                container_installer: Some(Arc::new(BundleInstaller)),
                 ..ResourcesConfig::default()
             },
             || {},

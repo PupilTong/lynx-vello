@@ -15,7 +15,7 @@ use bobcat_core::{
     DeviceSize, DrawTarget, EngineEvent, LynxGroup, NoWakeup, Painter, ScreenMetrics, StyleThreads,
 };
 use bobcat_resources::{Resources, ResourcesConfig};
-use bobcat_source::{BundleDecoder, ContainerSources, PageSource};
+use bobcat_source::{BundleInstaller, ContainerSources, PageSource};
 use url::Url;
 
 const RUNS: usize = 20;
@@ -24,7 +24,7 @@ fn resources(input: &Url) -> Resources {
     Resources::new(
         ResourcesConfig {
             base_url: Some(input.clone()),
-            container_installer: Some(Arc::new(BundleDecoder::new())),
+            container_installer: Some(Arc::new(BundleInstaller)),
             log_to_stderr: false,
             ..ResourcesConfig::default()
         },

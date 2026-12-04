@@ -7,11 +7,6 @@
 //! Lepus-chunk, `JS_BYTECODE`, or `JsBytecode` custom section returns
 //! [`ConvertError::CodeCacheBundle`] before an output bundle is produced.
 //!
-//! A container a script decoder is given (`crate::BundleDecoder`) reads such
-//! sections through `decode_container` instead, which hands each payload, as
-//! the container stores it, to that decoder. This conversion and [`decode`]
-//! keep refusing them: the web format needs source.
-//!
 //! # Example
 //!
 //! ```no_run
@@ -20,7 +15,7 @@
 //! std::fs::write("library.web.bundle", web).unwrap();
 //! ```
 
-pub(crate) mod decode;
+mod decode;
 mod encode;
 mod error;
 mod reader;
@@ -36,10 +31,4 @@ pub fn convert(native_bundle: &[u8]) -> Result<Vec<u8>, ConvertError> {
 
 pub fn decode(bytes: &[u8]) -> Result<crate::web::WebTemplate, ConvertError> {
     decode::decode(bytes)
-}
-
-pub(crate) fn decode_container(
-    bytes: &[u8],
-) -> Result<(crate::web::WebTemplate, Vec<decode::EncodedSection<'_>>), ConvertError> {
-    decode::decode_container(bytes)
 }

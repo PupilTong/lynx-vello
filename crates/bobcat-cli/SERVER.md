@@ -127,8 +127,7 @@ Source loading uses the shared `bobcat-source` adapters for web bundles, raw
 Lynx XML, source-based native bundles, and bounded ZIP archives. A template
 entry named `.js` still needs a source format the adapter supports; arbitrary
 JavaScript source is not a new input format. Binary page inputs require a
-`root` module. Native QuickJS/Lepus bytecode remains unsupported: the server
-installs no script decoder (`bobcat_source::ScriptDecoder`). ZIP members
+`root` module. Native QuickJS/Lepus bytecode remains unsupported. ZIP members
 are registered in memory at their `zip:///` paths and retained for the view's
 lifetime, without extraction to the filesystem. Shared ZIP decoder limits
 remain 4096 entries and 128 MiB expanded data.

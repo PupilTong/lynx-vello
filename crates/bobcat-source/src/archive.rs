@@ -8,7 +8,6 @@ use thiserror::Error;
 use url::Url;
 use vant::registry::Register;
 
-use crate::script_decoder::ScriptDecoder;
 use crate::{PageSource, SourceError};
 
 pub const MAX_ZIP_BYTES: usize = 64 * 1024 * 1024;
@@ -97,17 +96,9 @@ impl ZipSource {
     }
 
     pub fn page(&self, entry: &Url) -> Result<PageSource, ZipSourceError> {
-        self.page_decoding(entry, None)
-    }
-
-    pub(crate) fn page_decoding(
-        &self,
-        entry: &Url,
-        scripts: Option<&dyn ScriptDecoder>,
-    ) -> Result<PageSource, ZipSourceError> {
         let path = entry_path(entry)?;
         let bytes = self.files.get(&path).ok_or(ZipSourceError::MissingEntry)?;
-        Ok(PageSource::decode(entry, bytes, scripts)?)
+        Ok(PageSource::from_bytes(entry, bytes)?)
     }
 
     pub fn register_with(

@@ -6,7 +6,7 @@
 //! [`ContainerSources`] decodes the bytes once and names every body and every
 //! stylesheet the container carries by one URL rule, derived from the
 //! container's own URL `U`; [`PageSource`](crate::PageSource) registers a
-//! page's container through it, and [`BundleDecoder`] — the
+//! page's container through it, and [`BundleInstaller`] — the
 //! [`ContainerInstaller`] the reference fetcher offers every fetch's bytes
 //! to — registers a fetched one through it. Nothing is evaluated here; a
 //! realm loads a body afterwards, synchronously, through the same loader a
@@ -32,22 +32,6 @@
 //! | a named stylesheet `k` | `P/custom_section/<k>.css S` | a [`PreparsedStyleSheet`] |
 //! | the container's own non-empty `StyleInfo` | `P/style-info.css S` | a lowered [`PreparsedStyleSheet`] |
 //! | the BTS boot script (every container with an entry) | `U` with its fragment replaced by `#background-thread` | `background_boot_source` |
-//!
-//! A `.lynx.bundle` script section that is not source text is registered
-//! only when a [`ScriptDecoder`] is given (through [`BundleDecoder`]); each
-//! is offered to it once per URL below, with the module shape that URL
-//! needs, and its answer is registered there:
-//!
-//! | Section | URL | Imports, completion; a `Source` answer's wrapper |
-//! |---|---|---|
-//! | `ROOT_LEPUS` (not the empty program of an external layout) | `P/root.js S` | MTS, discarded; [`mts_entry_source`] |
-//! | a Lepus chunk `root` | `P/root.js S` | as `ROOT_LEPUS` |
-//! | a Lepus chunk `main-thread` / `*__main-thread` | `P/<name>.js S` | MTS, the default export; the section shape |
-//! | any other Lepus chunk | `P/<name>.js S` | MTS, the script function the default export; verbatim |
-//! | a `JsBytecode` custom section, whatever its name | `P/<name>.js S` | MTS, the default export; the section shape |
-//! | a `JS_BYTECODE` path `p` named `main-thread` / `*__main-thread` | `P/<p> S` | MTS, the default export; the section shape |
-//! | any other `JS_BYTECODE` path `p` | `P/<p> S` | BTS, the default export; [`bts_module_source`] |
-//! | the section named as the explicit native entry, again | `P/root.js S` | as `ROOT_LEPUS` |
 //!
 //! Who asks for each: a page's boot imports `root.js`; MTS's
 //! `__LoadLepusChunk` a Lepus chunk and its `lynx.loadScript` (a lazy
@@ -76,13 +60,11 @@
 //!
 //! # Collisions
 //!
-//! Two names that reach one URL with one text, or with equal module
-//! bytecode, are one registration. Two that reach it with different bodies
-//! of either kind, or a stylesheet URL some script also reaches, are
-//! [`SourceError::ConflictingSection`]: no half of a container is
-//! registered. So is a decoder's `Err`, as [`SourceError::DecodeScript`].
-//! A container URL that cannot be a base has no path to hang anything
-//! under, and is [`SourceError::OpaqueContainerUrl`].
+//! Two names that reach one URL with one text are one registration. Two that
+//! reach it with different texts, or a stylesheet URL some script also
+//! reaches, are [`SourceError::ConflictingSection`]: no half of a container
+//! is registered. A container URL that cannot be a base has no path to hang
+//! anything under, and is [`SourceError::OpaqueContainerUrl`].
 //!
 //! The URLs are equal only while the two bases are: the container URL is
 //! resolved by the fetcher against its own base, a section load by the engine
@@ -95,26 +77,18 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use bobcat_core::{
-    BTS_CHUNK_IMPORTS, BTS_CHUNK_UNDEFINED, MTS_CHUNK_IMPORTS, MTS_CHUNK_PREAMBLE, ModuleBytecode,
-    PageConfig, PreparsedStyleSheet,
-};
+use bobcat_core::{MTS_CHUNK_PREAMBLE, ModuleBytecode, PageConfig, PreparsedStyleSheet};
 use bytes::Bytes;
 use url::Url;
 use vant::registry::{ContainerInstaller, Register, RegisterError};
 
-use crate::native::decode::EncodedSection;
 use crate::page::{
-    BundleTarget, DeferredPage, PageSource, SourceError, background_boot_source,
-    bounded_diagnostic, bts_module_source, commonjs_module_source, diagnostic_url,
-    looks_like_lynx_xml, looks_like_native_bundle, looks_like_web_bundle, mts_entry_source,
-};
-use crate::script_decoder::{
-    Completion, DecodedScript, EncodedScript, ModuleShape, ScriptDecoder, SectionKind,
+    BundleTarget, SourceError, background_boot_source, bounded_diagnostic, bts_module_source,
+    commonjs_module_source, diagnostic_url, looks_like_lynx_xml, looks_like_native_bundle,
+    looks_like_web_bundle, mts_entry_source,
 };
 use crate::web::style_info::{self, AlignedSection};
 use crate::web::{DecodeError, Sections};
-use crate::{ZipSource, ZipSourceError};
 
 pub(crate) type Registrar = vant::registry::Registrar<PreparsedStyleSheet, ModuleBytecode>;
 
@@ -122,14 +96,12 @@ pub(crate) const ROOT: &str = "root";
 const MAIN_THREAD_SECTION: &str = "main-thread";
 const MAIN_THREAD_SUFFIX: &str = "__main-thread";
 const SCRIPT_MEDIA_TYPE: &str = "text/javascript; charset=utf-8";
-const APP_SERVICE: &str = "/app-service.js";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ContainerSources {
     url: Url,
     target: BundleTarget,
     scripts: Vec<(Url, Arc<str>)>,
-    module_bytecode: Vec<(Url, ModuleBytecode)>,
     style_sheets: Vec<(Url, Arc<PreparsedStyleSheet>)>,
     style_info: Option<(Url, Arc<PreparsedStyleSheet>)>,
     entry: Option<Url>,
@@ -139,45 +111,22 @@ pub struct ContainerSources {
 
 impl ContainerSources {
     pub fn from_bytes(url: &Url, bytes: &[u8]) -> Result<Self, SourceError> {
-        Self::decode(url, bytes, None)
-    }
-
-    pub fn from_native_bundle(url: &Url, bytes: &[u8], entry: &str) -> Result<Self, SourceError> {
-        Self::from_native(url, bytes, Some(entry), None)
-    }
-
-    pub(crate) fn decode(
-        url: &Url,
-        bytes: &[u8],
-        scripts: Option<&dyn ScriptDecoder>,
-    ) -> Result<Self, SourceError> {
         if looks_like_lynx_xml(bytes) {
             return Err(SourceError::NotAContainer(diagnostic_url(url)));
         }
         if looks_like_native_bundle(bytes) {
-            return Self::from_native(url, bytes, None, scripts);
+            return Self::from_template(url, &decode_native(url, bytes)?, BundleTarget::Lynx, None);
         }
         Self::from_web_bundle(url, bytes)
     }
 
-    pub(crate) fn from_native(
-        url: &Url,
-        bytes: &[u8],
-        entry: Option<&str>,
-        scripts: Option<&dyn ScriptDecoder>,
-    ) -> Result<Self, SourceError> {
-        let error = |source| SourceError::DecodeNativeBundle {
-            input: diagnostic_url(url),
-            source,
-        };
-        let Some(decoder) = scripts else {
-            let template = crate::native::decode(bytes).map_err(error)?;
-            return Self::from_template(url, &template, BundleTarget::Lynx, entry);
-        };
-        let (template, sections) = crate::native::decode_container(bytes).map_err(error)?;
-        let mut parts = Parts::of_template(&template);
-        parts.encoded = Some(Encoded { decoder, sections });
-        Self::from_parts(url, parts, BundleTarget::Lynx, entry)
+    pub fn from_native_bundle(url: &Url, bytes: &[u8], entry: &str) -> Result<Self, SourceError> {
+        Self::from_template(
+            url,
+            &decode_native(url, bytes)?,
+            BundleTarget::Lynx,
+            Some(entry),
+        )
     }
 
     fn from_web_bundle(url: &Url, bytes: &[u8]) -> Result<Self, SourceError> {
@@ -219,7 +168,6 @@ impl ContainerSources {
             lepus_code: sections.lepus_code,
             manifest: sections.manifest,
             custom_sections: sections.custom_sections.as_ref(),
-            encoded: None,
         };
         Self::from_parts(url, parts, BundleTarget::Web, None)
     }
@@ -230,7 +178,29 @@ impl ContainerSources {
         target: BundleTarget,
         entry: Option<&str>,
     ) -> Result<Self, SourceError> {
-        let parts = Parts::of_template(template);
+        let parts = Parts {
+            lepus_code: borrowed(&template.lepus_code),
+            manifest: borrowed(&template.manifest),
+            custom_sections: template.custom_sections.as_ref(),
+            config: PageConfig {
+                default_display_linear: template.config_flag("defaultDisplayLinear"),
+                default_overflow_visible: template.config_flag("defaultOverflowVisible"),
+                enable_css_selector: template.config_flag("enableCSSSelector"),
+                enable_js_data_processor: template.config_flag("enableJSDataProcessor"),
+                enable_css_inheritance: template.config_flag("enableCSSInheritance"),
+            },
+            style_info: template
+                .style_info
+                .as_ref()
+                .map(crate::lower_style::to_preparsed_style_sheet),
+            style_sheets: crate::custom_style::named_style_sheets(
+                template.custom_sections.as_ref(),
+                template
+                    .custom_sections_style_info
+                    .iter()
+                    .map(|(name, style_info)| (name.as_str(), style_info)),
+            ),
+        };
         Self::from_parts(url, parts, target, entry)
     }
 
@@ -243,37 +213,26 @@ impl ContainerSources {
         if url.cannot_be_a_base() {
             return Err(SourceError::OpaqueContainerUrl(diagnostic_url(url)));
         }
-        let has_chunk = |name: &str| {
-            parts.lepus_code.contains_key(name)
-                || parts.encoded.as_ref().is_some_and(|encoded| {
-                    encoded
-                        .sections
-                        .iter()
-                        .any(|section| chunk_name(section) == Some(name))
-                })
-        };
         let entry_name = match entry {
-            Some(name) if has_chunk(name) => Some(name),
+            Some(name) if parts.lepus_code.contains_key(name) => Some(name),
             Some(name) => {
                 return Err(SourceError::MissingNativeEntry {
                     input: diagnostic_url(url),
                     entry: bounded_diagnostic(name.to_owned()),
                 });
             }
-            None => has_chunk(ROOT).then_some(ROOT),
+            None => parts.lepus_code.contains_key(ROOT).then_some(ROOT),
         };
 
         let mut scripts = Scripts::new(url);
         for (name, body) in &parts.lepus_code {
             scripts.insert(named_chunk_url(url, name), lepus_source(target, name, body))?;
         }
-        if let Some(name) = entry_name.filter(|name| *name != ROOT)
-            && let Some(body) = parts.lepus_code.get(name)
-        {
-            scripts.insert(named_chunk_url(url, ROOT), mts_entry_source(body))?;
-        }
-        if let Some(encoded) = &parts.encoded {
-            encoded.insert(&mut scripts, url, entry_name)?;
+        if let Some(name) = entry_name.filter(|name| *name != ROOT) {
+            scripts.insert(
+                named_chunk_url(url, ROOT),
+                mts_entry_source(parts.lepus_code[name]),
+            )?;
         }
         if let Some(serde_json::Value::Object(sections)) = parts.custom_sections {
             for (name, section) in sections {
@@ -301,13 +260,13 @@ impl ContainerSources {
             let boot = background_boot_url(url);
             scripts.insert(
                 boot.clone(),
-                background_boot_source(url, has_app_service(&parts)),
+                background_boot_source(url, parts.manifest.contains_key("/app-service.js")),
             )?;
             Some(boot)
         } else {
             None
         };
-        let (scripts, module_bytecode) = scripts.finish();
+        let scripts = scripts.finish();
 
         let style_sheets: Vec<(Url, Arc<PreparsedStyleSheet>)> = parts
             .style_sheets
@@ -322,9 +281,6 @@ impl ContainerSources {
             if scripts
                 .binary_search_by(|(script_url, _)| script_url.cmp(sheet_url))
                 .is_ok()
-                || module_bytecode
-                    .binary_search_by(|(script_url, _)| script_url.cmp(sheet_url))
-                    .is_ok()
             {
                 return Err(conflict(url, sheet_url));
             }
@@ -334,7 +290,6 @@ impl ContainerSources {
             url: url.clone(),
             target,
             scripts,
-            module_bytecode,
             style_sheets,
             style_info,
             entry,
@@ -379,11 +334,6 @@ impl ContainerSources {
     }
 
     #[must_use]
-    pub fn module_bytecode(&self) -> &[(Url, ModuleBytecode)] {
-        &self.module_bytecode
-    }
-
-    #[must_use]
     pub fn style_sheets(&self) -> &[(Url, Arc<PreparsedStyleSheet>)] {
         &self.style_sheets
     }
@@ -397,17 +347,11 @@ impl ContainerSources {
         self.register(registrar)
     }
 
-    fn register(
-        &self,
-        sink: &impl Register<PreparsedStyleSheet, ModuleBytecode>,
-    ) -> Result<(), RegisterError> {
+    fn register(&self, sink: &impl Register<PreparsedStyleSheet, ModuleBytecode>) -> Result<(), RegisterError> {
         for registration in self.registrations() {
             match registration {
                 Registration::Script(url, source) => {
                     sink.register(url.as_str(), script_bytes(source), Some(SCRIPT_MEDIA_TYPE))?;
-                }
-                Registration::ModuleBytecode(url, module) => {
-                    sink.register_module_bytecode(url.as_str(), module.clone())?;
                 }
                 Registration::StyleSheet(url, sheet) => {
                     sink.register_style_sheet(url.as_str(), Arc::clone(sheet))?;
@@ -422,11 +366,6 @@ impl ContainerSources {
             .iter()
             .map(|(url, source)| Registration::Script(url, source))
             .chain(
-                self.module_bytecode
-                    .iter()
-                    .map(|(url, module)| Registration::ModuleBytecode(url, module)),
-            )
-            .chain(
                 self.style_sheets
                     .iter()
                     .chain(&self.style_info)
@@ -437,37 +376,7 @@ impl ContainerSources {
 
 enum Registration<'a> {
     Script(&'a Url, &'a Arc<str>),
-    ModuleBytecode(&'a Url, &'a ModuleBytecode),
     StyleSheet(&'a Url, &'a Arc<PreparsedStyleSheet>),
-}
-
-impl<'t> Parts<'t> {
-    fn of_template(template: &'t crate::web::WebTemplate) -> Self {
-        Parts {
-            lepus_code: borrowed(&template.lepus_code),
-            manifest: borrowed(&template.manifest),
-            custom_sections: template.custom_sections.as_ref(),
-            config: PageConfig {
-                default_display_linear: template.config_flag("defaultDisplayLinear"),
-                default_overflow_visible: template.config_flag("defaultOverflowVisible"),
-                enable_css_selector: template.config_flag("enableCSSSelector"),
-                enable_js_data_processor: template.config_flag("enableJSDataProcessor"),
-                enable_css_inheritance: template.config_flag("enableCSSInheritance"),
-            },
-            style_info: template
-                .style_info
-                .as_ref()
-                .map(crate::lower_style::to_preparsed_style_sheet),
-            style_sheets: crate::custom_style::named_style_sheets(
-                template.custom_sections.as_ref(),
-                template
-                    .custom_sections_style_info
-                    .iter()
-                    .map(|(name, style_info)| (name.as_str(), style_info)),
-            ),
-            encoded: None,
-        }
-    }
 }
 
 fn borrowed(map: &BTreeMap<String, String>) -> BTreeMap<&str, &str> {
@@ -483,7 +392,6 @@ struct Parts<'t> {
     config: PageConfig,
     style_info: Option<PreparsedStyleSheet>,
     style_sheets: BTreeMap<String, Arc<PreparsedStyleSheet>>,
-    encoded: Option<Encoded<'t>>,
 }
 
 fn script_bytes(source: &Arc<str>) -> Bytes {
@@ -496,17 +404,9 @@ fn script_bytes(source: &Arc<str>) -> Bytes {
     Bytes::from_owner(Text(Arc::clone(source)))
 }
 
-#[derive(Clone, PartialEq)]
-enum Body {
-    Text(Arc<str>),
-    ModuleBytecode(ModuleBytecode),
-}
-
-type Bodies = (Vec<(Url, Arc<str>)>, Vec<(Url, ModuleBytecode)>);
-
 struct Scripts<'a> {
     container: &'a Url,
-    scripts: BTreeMap<Url, Body>,
+    scripts: BTreeMap<Url, Arc<str>>,
 }
 
 impl<'a> Scripts<'a> {
@@ -520,36 +420,17 @@ impl<'a> Scripts<'a> {
     fn insert<'s>(&mut self, url: Url, source: impl Into<Cow<'s, str>>) -> Result<(), SourceError> {
         let source = source.into();
         match self.scripts.get(&url) {
-            Some(Body::Text(existing)) if **existing == *source => Ok(()),
+            Some(existing) if **existing == *source => Ok(()),
             Some(_) => Err(conflict(self.container, &url)),
             None => {
-                self.scripts.insert(url, Body::Text(Arc::from(source)));
+                self.scripts.insert(url, Arc::from(source));
                 Ok(())
             }
         }
     }
 
-    fn insert_module(&mut self, url: Url, module: ModuleBytecode) -> Result<(), SourceError> {
-        match self.scripts.get(&url) {
-            Some(Body::ModuleBytecode(existing)) if *existing == module => Ok(()),
-            Some(_) => Err(conflict(self.container, &url)),
-            None => {
-                self.scripts.insert(url, Body::ModuleBytecode(module));
-                Ok(())
-            }
-        }
-    }
-
-    fn finish(self) -> Bodies {
-        let mut texts = Vec::new();
-        let mut modules = Vec::new();
-        for (url, body) in self.scripts {
-            match body {
-                Body::Text(text) => texts.push((url, text)),
-                Body::ModuleBytecode(module) => modules.push((url, module)),
-            }
-        }
-        (texts, modules)
+    fn finish(self) -> Vec<(Url, Arc<str>)> {
+        self.scripts.into_iter().collect()
     }
 }
 
@@ -558,6 +439,13 @@ fn conflict(container: &Url, url: &Url) -> SourceError {
         input: diagnostic_url(container),
         url: diagnostic_url(url),
     }
+}
+
+fn decode_native(url: &Url, bytes: &[u8]) -> Result<crate::web::WebTemplate, SourceError> {
+    crate::native::decode(bytes).map_err(|source| SourceError::DecodeNativeBundle {
+        input: diagnostic_url(url),
+        source,
+    })
 }
 
 fn bare(name: &str) -> &str {
@@ -653,212 +541,15 @@ pub(crate) fn background_boot_url(container: &Url) -> Url {
     url
 }
 
-fn has_app_service(parts: &Parts<'_>) -> bool {
-    parts.manifest.contains_key(APP_SERVICE)
-        || parts.encoded.as_ref().is_some_and(|encoded| {
-            encoded.sections.iter().any(|section| {
-                section.kind == SectionKind::JsBytecode && bare(&section.name) == bare(APP_SERVICE)
-            })
-        })
-}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BundleInstaller;
 
-fn chunk_name<'s>(section: &'s EncodedSection<'_>) -> Option<&'s str> {
-    match section.kind {
-        SectionKind::RootLepus => Some(ROOT),
-        SectionKind::LepusChunk => Some(&section.name),
-        SectionKind::CustomSection if section.name.ends_with(MAIN_THREAD_SUFFIX) => {
-            Some(&section.name)
-        }
-        SectionKind::CustomSection | SectionKind::JsBytecode => None,
-    }
-}
-
-struct Encoded<'t> {
-    decoder: &'t dyn ScriptDecoder,
-    sections: Vec<EncodedSection<'t>>,
-}
-
-impl Encoded<'_> {
-    fn insert(
-        &self,
-        scripts: &mut Scripts<'_>,
-        container: &Url,
-        entry: Option<&str>,
-    ) -> Result<(), SourceError> {
-        for section in &self.sections {
-            for (url, role) in encoded_targets(container, section, entry) {
-                let script = EncodedScript {
-                    section: section.kind,
-                    name: &section.name,
-                    bytes: section.bytes,
-                    module: role.shape(url.as_str()),
-                };
-                match self.decoder.decode(&script) {
-                    Ok(DecodedScript::Source(body)) => {
-                        scripts.insert(url, role.source(&section.name, &body))?;
-                    }
-                    Ok(DecodedScript::Module(module)) => scripts.insert_module(url, module)?,
-                    Err(reason) => {
-                        return Err(SourceError::DecodeScript {
-                            input: diagnostic_url(container),
-                            section: bounded_diagnostic(section.name.clone()),
-                            kind: section.kind,
-                            reason: bounded_diagnostic(reason),
-                        });
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Role {
-    Entry,
-    MainThread,
-    LepusChunk,
-    Background,
-}
-
-impl Role {
-    const fn shape(self, name: &str) -> ModuleShape<'_> {
-        let (imports, undefined_names, completion): (_, &[&str], _) = match self {
-            Self::Entry => (MTS_CHUNK_IMPORTS, &[], Completion::Discard),
-            Self::MainThread => (MTS_CHUNK_IMPORTS, &[], Completion::DefaultExport),
-            Self::LepusChunk => (MTS_CHUNK_IMPORTS, &[], Completion::ExportScript),
-            Self::Background => (
-                BTS_CHUNK_IMPORTS,
-                BTS_CHUNK_UNDEFINED,
-                Completion::DefaultExport,
-            ),
-        };
-        ModuleShape {
-            name,
-            imports,
-            undefined_names,
-            completion,
-        }
-    }
-
-    fn source<'b>(self, name: &str, body: &'b str) -> Cow<'b, str> {
-        match self {
-            Self::Entry => Cow::Owned(mts_entry_source(body)),
-            Self::MainThread => Cow::Owned(main_thread_section_source(
-                BundleTarget::Lynx,
-                bare(name),
-                body,
-            )),
-            Self::LepusChunk => Cow::Borrowed(body),
-            Self::Background => body_source(BundleTarget::Lynx, name, body),
-        }
-    }
-}
-
-fn encoded_targets(
-    container: &Url,
-    section: &EncodedSection<'_>,
-    entry: Option<&str>,
-) -> Vec<(Url, Role)> {
-    let name = bare(&section.name);
-    let main_thread_or = |other| {
-        if is_main_thread(name) {
-            Role::MainThread
-        } else {
-            other
-        }
-    };
-    let mut targets = vec![match section.kind {
-        SectionKind::RootLepus => (named_chunk_url(container, ROOT), Role::Entry),
-        SectionKind::LepusChunk if name == ROOT => (named_chunk_url(container, ROOT), Role::Entry),
-        SectionKind::LepusChunk => (
-            named_chunk_url(container, name),
-            main_thread_or(Role::LepusChunk),
-        ),
-        SectionKind::CustomSection => (named_chunk_url(container, name), Role::MainThread),
-        SectionKind::JsBytecode => (
-            bundle_path_url(container, &section.name),
-            main_thread_or(Role::Background),
-        ),
-    }];
-    if let Some(entry) = entry.filter(|entry| *entry != ROOT)
-        && chunk_name(section) == Some(entry)
-    {
-        targets.push((named_chunk_url(container, ROOT), Role::Entry));
-    }
-    targets
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct BundleDecoder {
-    scripts: Option<Arc<dyn ScriptDecoder>>,
-}
-
-impl BundleDecoder {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    #[must_use]
-    pub fn with_scripts(mut self, decoder: Arc<dyn ScriptDecoder>) -> Self {
-        self.scripts = Some(decoder);
-        self
-    }
-
-    fn scripts(&self) -> Option<&dyn ScriptDecoder> {
-        self.scripts.as_deref()
-    }
-
-    pub fn container_from_bytes(
-        &self,
-        url: &Url,
-        bytes: &[u8],
-    ) -> Result<ContainerSources, SourceError> {
-        ContainerSources::decode(url, bytes, self.scripts())
-    }
-
-    pub fn container_from_native_bundle(
-        &self,
-        url: &Url,
-        bytes: &[u8],
-        entry: &str,
-    ) -> Result<ContainerSources, SourceError> {
-        ContainerSources::from_native(url, bytes, Some(entry), self.scripts())
-    }
-
-    pub fn page_from_bytes(&self, input: &Url, bytes: &[u8]) -> Result<PageSource, SourceError> {
-        PageSource::decode(input, bytes, self.scripts())
-    }
-
-    pub fn page_from_native_bundle(
-        &self,
-        input: &Url,
-        bytes: &[u8],
-        entry: &str,
-    ) -> Result<PageSource, SourceError> {
-        PageSource::decode_native_bundle(input, bytes, entry, self.scripts())
-    }
-
-    pub fn defer(&self, input: &Url, bytes: impl Into<Bytes>) -> Result<DeferredPage, SourceError> {
-        PageSource::defer_decoding(input, bytes.into(), self.scripts())
-    }
-
-    pub fn archive_page(
-        &self,
-        archive: &ZipSource,
-        entry: &Url,
-    ) -> Result<PageSource, ZipSourceError> {
-        archive.page_decoding(entry, self.scripts())
-    }
-}
-
-impl ContainerInstaller<PreparsedStyleSheet, ModuleBytecode> for BundleDecoder {
+impl ContainerInstaller<PreparsedStyleSheet, ModuleBytecode> for BundleInstaller {
     fn install(&self, url: &Url, bytes: &[u8], registrar: &Registrar) -> Result<bool, String> {
         if !looks_like_native_bundle(bytes) && !looks_like_web_bundle(bytes) {
             return Ok(false);
         }
-        self.container_from_bytes(url, bytes)
+        ContainerSources::from_bytes(url, bytes)
             .map_err(|error| error.to_string())?
             .register_through(registrar)
             .map_err(|error| error.to_string())?;
@@ -1366,130 +1057,6 @@ mod tests {
             matches!(&sheet, SourceError::ConflictingSection { url, .. }
                 if *url == format!("{BUNDLE}/custom_section/CSS.css")),
             "{sheet:?}"
-        );
-    }
-
-    fn module(name: &str, source: &str) -> ModuleBytecode {
-        let runtime = quickjs_rust_bridge::Runtime::new().expect("a runtime");
-        let context = runtime.create_context().expect("a context");
-        ModuleBytecode::compile(&context, name, source).expect("the module compiles")
-    }
-
-    #[test]
-    fn text_and_module_bytecode_at_one_url_conflict() {
-        let container = url(BUNDLE);
-        let at = named_chunk_url(&container, "main-thread");
-        let a = module(at.as_str(), "export const a = 1;");
-        let b = module(at.as_str(), "export const b = 2;");
-        let mut scripts = Scripts::new(&container);
-        scripts.insert_module(at.clone(), a.clone()).unwrap();
-        scripts.insert_module(at.clone(), a.clone()).unwrap();
-        assert!(matches!(
-            scripts.insert_module(at.clone(), b),
-            Err(SourceError::ConflictingSection { .. })
-        ));
-        assert!(matches!(
-            scripts.insert(at.clone(), "text"),
-            Err(SourceError::ConflictingSection { .. })
-        ));
-        let mut scripts = Scripts::new(&container);
-        scripts.insert(at.clone(), "text").unwrap();
-        assert!(matches!(
-            scripts.insert_module(at, a),
-            Err(SourceError::ConflictingSection { .. })
-        ));
-    }
-
-    #[derive(Debug, Default)]
-    struct Echo(std::sync::Mutex<Vec<(String, String, Completion, bool)>>);
-
-    impl ScriptDecoder for Echo {
-        fn decode(&self, script: &EncodedScript<'_>) -> Result<DecodedScript, String> {
-            self.0.lock().unwrap().push((
-                script.name.to_owned(),
-                script.module.name.to_owned(),
-                script.module.completion,
-                script.module.imports == BTS_CHUNK_IMPORTS,
-            ));
-            Ok(DecodedScript::Source(
-                String::from_utf8(script.bytes.to_vec()).unwrap(),
-            ))
-        }
-    }
-
-    #[test]
-    fn each_encoded_section_takes_its_role_and_wrapper_by_kind_and_name() {
-        let bundle = url(BUNDLE);
-        let at = |tail: &str| format!("{BUNDLE}/{tail}");
-        let template = crate::web::WebTemplate::default();
-        let mut parts = Parts::of_template(&template);
-        let echo = Echo::default();
-        let section = |kind, name: &str, body: &'static str| EncodedSection {
-            kind,
-            name: name.to_owned(),
-            bytes: body.as_bytes(),
-        };
-        parts.encoded = Some(Encoded {
-            decoder: &echo,
-            sections: vec![
-                section(SectionKind::LepusChunk, "root", "root()"),
-                section(SectionKind::LepusChunk, "lib__main-thread", "lib()"),
-                section(SectionKind::LepusChunk, "worklet", "worklet()"),
-                section(SectionKind::CustomSection, "plain", "plain()"),
-                section(SectionKind::JsBytecode, "/x__main-thread", "x()"),
-                section(SectionKind::JsBytecode, "/app-service.js", "app()"),
-            ],
-        });
-        let sources = ContainerSources::from_parts(&bundle, parts, BundleTarget::Lynx, None)
-            .expect("one body per URL");
-        let offers = echo.0.into_inner().unwrap();
-        let roles: Vec<(&str, &str, Completion, bool)> = offers
-            .iter()
-            .map(|(name, url, completion, bts)| (name.as_str(), url.as_str(), *completion, *bts))
-            .collect();
-        let export = Completion::DefaultExport;
-        assert_eq!(
-            roles,
-            [
-                ("root", at("root.js").as_str(), Completion::Discard, false),
-                (
-                    "lib__main-thread",
-                    &at("lib__main-thread.js"),
-                    export,
-                    false
-                ),
-                (
-                    "worklet",
-                    &at("worklet.js"),
-                    Completion::ExportScript,
-                    false
-                ),
-                ("plain", &at("plain.js"), export, false),
-                ("/x__main-thread", &at("x__main-thread"), export, false),
-                ("/app-service.js", &at("app-service.js"), export, true),
-            ][..]
-        );
-        assert_eq!(script(&sources, &at("root.js")), mts_entry_source("root()"));
-        assert_eq!(
-            script(&sources, &at("lib__main-thread.js")),
-            main_thread_source("lib()")
-        );
-        assert_eq!(script(&sources, &at("worklet.js")), "worklet()");
-        assert_eq!(
-            script(&sources, &at("plain.js")),
-            main_thread_source("plain()")
-        );
-        assert_eq!(
-            script(&sources, &at("x__main-thread")),
-            main_thread_source("x()")
-        );
-        assert_eq!(
-            script(&sources, &at("app-service.js")),
-            bts_module_source(BundleTarget::Lynx, "app()")
-        );
-        assert_eq!(
-            script(&sources, &format!("{BUNDLE}#background-thread")),
-            background_boot_source(&bundle, true)
         );
     }
 
