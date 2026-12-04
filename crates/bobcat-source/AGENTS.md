@@ -141,7 +141,7 @@ and `Completion` (`Discard`, `DefaultExport`, `ExportScript`) live beside it.
 `EncodedScript` carries `section`, `name`, `bytes` and `module`, a
 `ModuleShape` (`name`, `imports`, `undefined_names`, `completion`);
 `EncodedScript`, `ModuleShape` and `Completion` are `#[non_exhaustive]`, so
-an embedder reads them and cannot construct them.
+an embedder cannot construct an `EncodedScript` or a `ModuleShape`.
 `BundleDecoder` (`container.rs`) carries one optional decoder
 (`BundleDecoder::new().with_scripts(Arc<dyn ScriptDecoder>)`), is the
 `ContainerInstaller`, and offers every decode entry point that can meet a

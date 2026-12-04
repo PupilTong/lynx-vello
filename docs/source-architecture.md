@@ -362,7 +362,7 @@ that constructs it. `EncodedScript` carries:
 | `completion` | `Discard`, `DefaultExport` (the script's completion value is the default export) or `ExportScript` (the default export is a function that runs the script, with the `this` its caller gives) |
 
 `EncodedScript`, `ModuleShape` and `Completion` are `#[non_exhaustive]`: an
-embedder reads them and cannot construct them.
+embedder cannot construct an `EncodedScript` or a `ModuleShape`.
 `docs/module-bytecode-embedding.md` is the page for an embedder crate that
 supplies a decoder.
 

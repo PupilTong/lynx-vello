@@ -100,10 +100,10 @@ pub trait ScriptDecoder: fmt::Debug + Send + Sync + 'static {
 }
 ```
 
-`EncodedScript`, `ModuleShape` and `Completion` are `#[non_exhaustive]`: an
-embedder reads them and cannot construct them, and a `match` on `Completion`
-or `SectionKind` needs a wildcard arm (one that returns `Err` is the safe
-choice).
+`EncodedScript`, `ModuleShape`, `Completion` and `SectionKind` are
+`#[non_exhaustive]`: an embedder reads an `EncodedScript` and a `ModuleShape`
+and cannot construct either, and a `match` on `Completion` or `SectionKind`
+needs a wildcard arm (one that returns `Err` is the safe choice).
 
 `EncodedScript` has these fields:
 
@@ -155,9 +155,9 @@ never do.
 `fmt::Debug + Send + Sync + 'static`, because the engine calls them on
 different threads:
 
-- A page given to `BundleDecoder::defer`, `page_from_bytes`,
-  `page_from_native_bundle` or `archive_page` is a native bundle decoded on
-  the calling thread, inside that call (`PageSource::defer_decoding`,
+- A native-bundle page given to `BundleDecoder::defer`, `page_from_bytes`,
+  `page_from_native_bundle` or `archive_page` is decoded on the calling
+  thread, inside that call (`PageSource::defer_decoding`,
   `PageSource::decode` in `crates/bobcat-source/src/page.rs`;
   `ZipSource::page_decoding` in `crates/bobcat-source/src/archive.rs`). A
   `.web.bundle` page is decoded later on the resource system's background
