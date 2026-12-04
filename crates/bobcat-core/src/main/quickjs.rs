@@ -55,6 +55,27 @@ impl Default for QuickJsConfig {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ModuleBody<'a> {
+    Text(&'a str),
+    Bytecode(&'a quickjs::ModuleBytecode),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum LoadedModule {
+    Text(String),
+    Bytecode(quickjs::ModuleBytecode),
+}
+
+impl LoadedModule {
+    pub(crate) fn body(&self) -> ModuleBody<'_> {
+        match self {
+            Self::Text(text) => ModuleBody::Text(text),
+            Self::Bytecode(module) => ModuleBody::Bytecode(module),
+        }
+    }
+}
+
 pub(crate) struct ScriptEngine {
     realm: quickjs::Context,
     exports: [OnceCell<(quickjs::Value, quickjs::Member)>; Export::COUNT],
@@ -289,7 +310,7 @@ impl ScriptEngine {
         &self,
         runtime: &mut ScriptRuntime,
         name: &str,
-        result: Result<(&str, &str), &str>,
+        result: Result<(&str, ModuleBody<'_>), &str>,
     ) -> Result<(), ScriptError> {
         const PHASE: ScriptErrorPhase = ScriptErrorPhase::ExecuteModule;
         let result = match result {
@@ -300,7 +321,7 @@ impl ScriptEngine {
             Err(error) => Err(error.replace('\0', "\u{fffd}")),
         };
         let completed = match result {
-            Ok((url, text)) => match self.code.module_code(name, text) {
+            Ok((url, ModuleBody::Text(text))) => match self.code.module_code(name, text) {
                 crate::code_cache::ModuleCode::Compile => {
                     self.realm.complete_module(name, Ok((url, text)))
                 }
@@ -308,6 +329,9 @@ impl ScriptEngine {
                     .realm
                     .complete_module_with(name, url, text, code.as_bridge()),
             },
+            Ok((url, ModuleBody::Bytecode(module))) => {
+                self.realm.complete_module_bytecode(name, url, module)
+            }
             Err(error) => self.realm.complete_module(name, Err(error.as_str())),
         };
         completed.map_err(|error| map_quickjs_error(error, PHASE))?;
@@ -322,11 +346,11 @@ impl ScriptEngine {
         &self,
         runtime: &mut ScriptRuntime,
         name: &str,
-        bytecode: &[u8],
+        module: &quickjs::ModuleBytecode,
     ) -> Result<(), ScriptError> {
         const PHASE: ScriptErrorPhase = ScriptErrorPhase::ExecuteModule;
         self.realm
-            .complete_module_with(name, name, "", quickjs::ModuleCode::Bytecode(bytecode))
+            .complete_module_bytecode(name, name, module)
             .map_err(|error| map_quickjs_error(error, PHASE))?;
         let result = self
             .realm
@@ -725,7 +749,10 @@ impl fmt::Debug for ScriptRuntime {
     }
 }
 
-pub(crate) fn compile_module_framed(name: &str, source: &str) -> Result<Vec<u8>, ScriptError> {
+pub(crate) fn compile_module_bytecode(
+    name: &str,
+    source: &str,
+) -> Result<quickjs::ModuleBytecode, ScriptError> {
     let compiler = quickjs::Runtime::with_options(quickjs::RuntimeOptions {
         strip_source: true,
         ..QuickJsConfig::default().runtime_options
@@ -733,7 +760,7 @@ pub(crate) fn compile_module_framed(name: &str, source: &str) -> Result<Vec<u8>,
     .map_err(|error| map_quickjs_error(error, ScriptErrorPhase::Initialize))?;
     compiler
         .create_context()
-        .and_then(|realm| realm.compile_module_framed(name, source))
+        .and_then(|realm| quickjs::ModuleBytecode::compile(&realm, name, source))
         .map_err(|error| map_quickjs_error(error, ScriptErrorPhase::RegisterModule))
 }
 
@@ -925,7 +952,10 @@ mod tests {
             .complete_module(
                 &mut runtime,
                 "app:///url.js",
-                Ok(("app:///redirected\0.js", "export default 1;")),
+                Ok((
+                    "app:///redirected\0.js",
+                    ModuleBody::Text("export default 1;"),
+                )),
             )
             .expect("a response URL with a NUL completes the module");
         engine

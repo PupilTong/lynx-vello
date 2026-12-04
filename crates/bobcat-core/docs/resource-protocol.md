@@ -55,6 +55,30 @@ and owns no cache or retry policy of its own: that policy is `vant`'s
 (`crates/vant`), the crate below `terminus` every fetcher applies, and core only
 re-exports its error vocabulary (`ResourceError` and friends).
 
+**A module request may also be answered with module bytecode.**
+`LoadedSource::ModuleBytecode { module, url }` carries a `ModuleBytecode`
+(the bridge's type, re-exported as `bobcat_core::ModuleBytecode` and
+`bobcat_core::resource::ModuleBytecode`) where `LoadedSource::Module` carries
+text, and is read on every path text is: the MTS entry (`load_entry`, whose
+`module_answer` yields a `LoadedModule`), an `import` or `import()` of either
+realm kind, a worker's root module, a `ShadowRealm` child's import, and a
+`require` (`require.rs` answers `RequiredBody::ModuleBytecode`). The response
+URL is its `import.meta.url`, as for text. The engine does not check the
+bytes: the embedder vouched for them when it made the value
+(`ModuleBytecode::from_framed` is `unsafe`; `ModuleBytecode::compile` is the
+safe producer), and the realm reads them with every function's stack size
+computed. The module name compiled into the bytes must be the URL the realm
+requested — the normalized import name, or the URL a `require` asked for —
+and a module with another inner name fails its import, or throws from its
+`require`, with `TypeError: module '<url>' cannot be read from the bytecode it
+was supplied as`, a failure the realm can catch. The code cache takes no
+part (`ScriptEngine::complete_module` passes `ModuleBody::Bytecode` straight
+to the bridge, and `RealmCodeCache::required` hashes nothing for it). A
+stylesheet or plain-fetch request answered with it fails as one answered with
+a script does. `bobcat-resources` answers with it for a URL registered with
+`Resources::register_module_bytecode`; a network response is never read as
+bytecode.
+
 **`NativeModules` is the other host-injected, thread-bound capability.**
 `LynxGroup::create_lynx_view` takes a `Vec<Box<dyn NativeModule>>` beside the
 fetcher builder, and for the same reason: a module runs on the embedder's own
@@ -108,16 +132,19 @@ its functions.
 
 **A native module may supply one ES module, `lynx:<name>`, as bytecode.**
 `NativeModule::esm` is a provided method whose default is `None`; a module
-that answers `Some(NativeModuleEsm { bytecode, import_before_entry })` hands
-the view bytes that `bobcat_core::compile_native_module_esm(name, source)`
-wrote: the source compiled as the ES module `lynx:<name>`, stripped of its
-text as the built-ins are, in the bridge's frame (the build's
-`bytecode_engine_id` and the payload length). No source text reaches the view.
-`create_lynx_view` reads `esm()` once, beside `name()` and `methods()`, checks
-each frame with `quickjs_rust_bridge::is_framed_bytecode`, and refuses one
-that is not this build's whole frame as
-`EngineError::InvalidNativeModuleEsm(name)` before anything is requested. The
-bytecode goes into one `NativeModuleEsms` table per view, an `Arc` the view's
+that answers `Some(NativeModuleEsm { module, import_before_entry })` hands
+the view a `ModuleBytecode`, the one type for module bytecode someone vouches
+for (`crates/quickjs-rust-bridge/AGENTS.md`).
+`bobcat_core::compile_native_module_esm(name, source)` makes one with
+`ModuleBytecode::compile`: the source compiled as the ES module
+`lynx:<name>`, stripped of its text as the built-ins are, in the bridge's
+frame (the build's `bytecode_engine_id` and the payload length); an embedder
+with bytecode from elsewhere makes one with `unsafe
+ModuleBytecode::from_framed`, which refuses bytes outside this build's frame.
+No source text reaches the view. A value of the type always carries this
+build's whole frame, so `create_lynx_view`, which reads `esm()` once beside
+`name()` and `methods()`, has nothing to check and refuses nothing for it. The
+module goes into one `NativeModuleEsms` table per view, an `Arc` the view's
 outbox hands to every `HostOutbox` it makes, so it travels with each worker
 the view's realms create, a frame card's BTS included. Scope is the view, not
 the runtime: nothing is registered with `Runtime::register_module_bytecode`,
@@ -127,8 +154,8 @@ becomes a module request like any other, and the worker driver's epilogue
 (`realm::owner`) answers it without the host: `load_native_esm` completes it
 in a job of the worker, from the view's bytes, through
 `ScriptEngine::complete_module_bytecode` — the bridge's
-`ModuleCode::Bytecode`, which reads the bytes and never compiles text in
-their place — or, for a name the view has no ES module for, fails it with a
+`Context::complete_module_bytecode`, which reads the bytes, computing every function's
+stack size, and never compiles text in their place — or, for a name the view has no ES module for, fails it with a
 `TypeError` naming the specifier. A realm that never imports a module never
 copies its bytes. The module's `import.meta.url` is `lynx:<name>`, its imports
 of the engine's built-ins link (`callNativeModule` from

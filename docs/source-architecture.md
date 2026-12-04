@@ -32,7 +32,7 @@ flowchart LR
     WB["Web bytes"] --> WD
     NB["Native external bytes"] --> ND
     ZIP["ZIP bytes + entry URL"] --> ZA
-    subgraph Source["bobcat-source; forbid unsafe code"]
+    subgraph Source["bobcat-source; deny unsafe code"]
         ZA["ZipSource: bounded decode and registration"] --> A
         XP["xml: borrowed sections"]
         WD["web: validated rkyv 0.7"] --> T["Shared WebTemplate and StyleInfo"]
@@ -104,6 +104,7 @@ registers, and `packages/bobcat-element/src/section-url.ts` builds:
 | named stylesheet `k` | `P/custom_section/<enc k>.css S` | `PreparsedStyleSheet` |
 | non-empty page StyleInfo | `P/style-info.css S` | lowered `PreparsedStyleSheet` |
 | BTS boot (an entry and a non-empty manifest) | `U` with fragment `#background-thread` | boot text |
+| a `.web.bundle`'s module bytecode entry `p` (label 8) | `P/<p> S`, as a manifest path | its `ModuleBytecode` |
 
 `enc` is `form_urlencoded` with a space as `%20`, after one leading `/` is
 stripped. The entry is the Lepus chunk named `root`; a container without one
@@ -116,6 +117,16 @@ entry, `U` as its `card_url` (so `__Card__` is the container) and its
 registered, adopted only by a `<frame src>` boot into the frame's shadow root,
 and never by a lazy component. XML and ZIP keep their own `bobcat-memory://`
 URLs.
+
+A module bytecode entry is read only through `BytecodeBundles`, whose
+constructor is `unsafe`; every other entry point refuses a `.web.bundle` that
+has the section (`DecodeError::ModuleBytecodeRefused`). An entry at
+`P/root.js S` is the container's entry as a Lepus `root` is, and one at
+`P/app-service.js S` is required by the BTS boot as a manifest
+`/app-service.js` is. An entry and a text at one URL are
+`SourceError::ConflictingSection`. `bobcat_source::script_url` is the rule for
+an entry's URL, whose string is the name the module must be compiled under
+(`docs/module-bytecode-embedding.md`).
 
 Accepted consequences, each a change from the two paths this replaced:
 
@@ -132,9 +143,10 @@ Accepted consequences, each a change from the two paths this replaced:
 - A page's non-root Lepus chunk named `main-thread` or `*__main-thread` takes
   the section shape, which the host loads as an ES module rather than as a
   function body. `__LoadLepusChunk` on it therefore evaluates a section that
-  compiles, then reports a `TypeError` because a module is not callable, and
-  reports a `SyntaxError` for one that does not compile. It answers `true`
-  either way, for both section shapes. A `.lynx.bundle`'s main-thread sources
+  compiles once, then calls its default export with `this` = `globalThis`
+  and no arguments on every call, reporting a `TypeError` when the default
+  export is not callable, and reports a `SyntaxError` for one that does not
+  compile. It answers `true` either way, for both section shapes. A `.lynx.bundle`'s main-thread sources
   are sections, loaded through `lynx.loadScript`.
 - A source-based `.lynx.bundle` loaded as a `<frame>` without an explicit
   entry has no `root.js`, since nothing guesses one.
@@ -148,6 +160,7 @@ Accepted consequences, each a change from the two paths this replaced:
 | Native | `native::decode`, `native::convert` | Web model plus cssparser |
 | ZIP resources | `ZipSource::{from_bytes, page, register_with}` | Bounded ZIP reader, URLs and resource registration |
 | Runtime adaptation | `PageSource`, `register_lynx_xml_response` | Core, resources and URLs |
+| Module bytecode section | `BytecodeBundles`, `script_url` | Core's `ModuleBytecode` |
 
 `bobcat-source` has no Cargo feature flags. CLI, server, Wasm and tooling all
 depend on the complete crate, including both binary parsers, rkyv, core and

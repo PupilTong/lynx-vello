@@ -60,6 +60,7 @@ pub(crate) const REQUIRED_COMMONJS: i32 = 0;
 pub(crate) const REQUIRED_JSON: i32 = 1;
 pub(crate) const REQUIRED_MODULE: i32 = 2;
 pub(crate) const REQUIRED_DETECT: i32 = 3;
+pub(crate) const REQUIRED_MODULE_BYTECODE: i32 = 4;
 
 #[repr(C)]
 pub(crate) struct QjsRequiredSource {
@@ -368,6 +369,40 @@ unsafe extern "C" {
         handler: *mut c_void,
         transfer_at: c_int,
     ) -> *mut QjsValue;
+}
+
+#[cfg(feature = "bytecode-abi")]
+pub(crate) use bytecode_abi::*;
+
+#[cfg(feature = "bytecode-abi")]
+mod bytecode_abi {
+    use std::ffi::{c_char, c_int};
+
+    use super::{QjsContext, QjsRuntime};
+
+    unsafe extern "C" {
+        pub(crate) fn qjs_context_new_bare(runtime: *mut QjsRuntime) -> *mut QjsContext;
+        pub(crate) fn qjs_context_compile_regexp(
+            context: *mut QjsContext,
+            pattern: *const u16,
+            pattern_length: usize,
+            flags: *const c_char,
+            flags_length: usize,
+            out_length: *mut usize,
+        ) -> *mut u8;
+        pub(crate) fn qjs_bytecode_abi_version() -> c_int;
+        pub(crate) fn qjs_bytecode_abi_opcode_count() -> c_int;
+        pub(crate) fn qjs_bytecode_abi_opcode(
+            byte: c_int,
+            size: *mut u8,
+            pops: *mut u8,
+            pushes: *mut u8,
+            format: *mut *const c_char,
+        ) -> *const c_char;
+        pub(crate) fn qjs_bytecode_abi_atom_count() -> c_int;
+        pub(crate) fn qjs_bytecode_abi_atom_texts() -> *const c_char;
+        pub(crate) fn qjs_bytecode_abi_atom_kinds(kinds: *mut u8, count: c_int) -> c_int;
+    }
 }
 
 #[cfg(feature = "devtools")]

@@ -27,6 +27,25 @@ pub enum SectionLabel {
     ElementTemplates = 5,
     Configurations = 6,
     CustomSectionsStyleInfo = 7,
+    ModuleBytecode = 8,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ModuleSections {
+    Refuse,
+    Accept(crate::BytecodeBundles),
+}
+
+const MODULE_BYTECODE: &str = "ModuleBytecode";
+
+fn module_bytecode(
+    content: &[u8],
+    modules: ModuleSections,
+) -> Result<BTreeMap<&str, &[u8]>, DecodeError> {
+    match modules {
+        ModuleSections::Refuse => Err(DecodeError::ModuleBytecodeRefused),
+        ModuleSections::Accept(_) => sections::decode_module_map(content, MODULE_BYTECODE),
+    }
 }
 
 #[derive(Debug, Default)]
@@ -55,7 +74,10 @@ impl WebTemplate {
 }
 
 pub fn decode(bytes: &[u8]) -> Result<WebTemplate, DecodeError> {
-    let sections = Sections::<serde_json::Map<String, serde_json::Value>>::decode(bytes)?;
+    let sections = Sections::<serde_json::Map<String, serde_json::Value>>::decode(
+        bytes,
+        ModuleSections::Refuse,
+    )?;
     let owned = |map: &BTreeMap<&str, &str>| -> BTreeMap<String, String> {
         map.iter()
             .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
@@ -98,6 +120,7 @@ pub(crate) struct Sections<'a, C> {
     pub(crate) style_info: Option<&'a [u8]>,
     pub(crate) custom_sections_style_info: Option<&'a [u8]>,
     pub(crate) element_templates: Option<&'a [u8]>,
+    pub(crate) module_bytecode: BTreeMap<&'a str, &'a [u8]>,
 }
 
 pub(crate) trait ReadConfig: Sized {
@@ -120,7 +143,7 @@ impl ReadConfig for PageConfig {
 }
 
 impl<'a, C: ReadConfig> Sections<'a, C> {
-    pub(crate) fn decode(bytes: &'a [u8]) -> Result<Self, DecodeError> {
+    pub(crate) fn decode(bytes: &'a [u8], modules: ModuleSections) -> Result<Self, DecodeError> {
         let mut reader = Reader::new(bytes);
 
         let magic0 = reader.read_u32()?;
@@ -143,6 +166,7 @@ impl<'a, C: ReadConfig> Sections<'a, C> {
             style_info: None,
             custom_sections_style_info: None,
             element_templates: None,
+            module_bytecode: BTreeMap::new(),
         };
         while !reader.is_empty() {
             let label = reader.read_u32()?;
@@ -183,6 +207,9 @@ impl<'a, C: ReadConfig> Sections<'a, C> {
                 l if l == SectionLabel::ElementTemplates as u32 => {
                     sections.element_templates = Some(content);
                 }
+                l if l == SectionLabel::ModuleBytecode as u32 => {
+                    sections.module_bytecode = module_bytecode(content, modules)?;
+                }
                 other => return Err(DecodeError::UnknownSection(other)),
             }
         }
@@ -197,13 +224,14 @@ impl Sections<'_, PageConfig> {
 }
 
 #[derive(Debug)]
-pub(crate) struct Scan {
+pub(crate) struct Scan<'a> {
     pub(crate) config: PageConfig,
     pub(crate) has_root: bool,
     pub(crate) has_style_info: bool,
+    pub(crate) module_bytecode: BTreeMap<&'a str, &'a [u8]>,
 }
 
-pub(crate) fn scan(bytes: &[u8]) -> Result<Scan, DecodeError> {
+pub(crate) fn scan(bytes: &[u8], modules: ModuleSections) -> Result<Scan<'_>, DecodeError> {
     let mut reader = Reader::new(bytes);
     let magic0 = reader.read_u32()?;
     let magic1 = reader.read_u32()?;
@@ -219,6 +247,7 @@ pub(crate) fn scan(bytes: &[u8]) -> Result<Scan, DecodeError> {
         config: config::all_off(),
         has_root: false,
         has_style_info: false,
+        module_bytecode: BTreeMap::new(),
     };
     while !reader.is_empty() {
         let label = reader.read_u32()?;
@@ -242,6 +271,9 @@ pub(crate) fn scan(bytes: &[u8]) -> Result<Scan, DecodeError> {
                 scan.has_root = sections::string_map_has_key(content, b"root");
             }
             l if l == SectionLabel::StyleInfo as u32 => scan.has_style_info = true,
+            l if l == SectionLabel::ModuleBytecode as u32 => {
+                scan.module_bytecode = module_bytecode(content, modules)?;
+            }
             l if l == SectionLabel::Manifest as u32
                 || l == SectionLabel::CustomSections as u32
                 || l == SectionLabel::CustomSectionsStyleInfo as u32
@@ -250,4 +282,92 @@ pub(crate) fn scan(bytes: &[u8]) -> Result<Scan, DecodeError> {
         }
     }
     Ok(scan)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn module_section(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut content = u32::try_from(entries.len()).unwrap().to_le_bytes().to_vec();
+        for (path, bytes) in entries {
+            for field in [path.as_bytes(), bytes] {
+                content.extend_from_slice(&u32::try_from(field.len()).unwrap().to_le_bytes());
+                content.extend_from_slice(field);
+            }
+        }
+        content
+    }
+
+    fn bundle(content: &[u8]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for word in [MAGIC_0, MAGIC_1, 1, SectionLabel::ModuleBytecode as u32] {
+            bytes.extend_from_slice(&word.to_le_bytes());
+        }
+        bytes.extend_from_slice(&u32::try_from(content.len()).unwrap().to_le_bytes());
+        bytes.extend_from_slice(content);
+        bytes
+    }
+
+    fn accept() -> ModuleSections {
+        #[expect(unsafe_code, reason = "a test value")]
+        // SAFETY: these tests only read the section; no module is built from its bytes.
+        let bundles = unsafe { crate::BytecodeBundles::new() };
+        ModuleSections::Accept(bundles)
+    }
+
+    #[test]
+    fn module_bytecode_entries_round_trip() {
+        let entries: [(&str, &[u8]); 2] = [("/root.js", b"\x01\x02"), ("lib/a b.js", b"")];
+        let bytes = bundle(&module_section(&entries));
+        let sections = Sections::<PageConfig>::decode(&bytes, accept()).unwrap();
+        assert_eq!(
+            sections.module_bytecode.into_iter().collect::<Vec<_>>(),
+            [("/root.js", &b"\x01\x02"[..]), ("lib/a b.js", &b""[..])]
+        );
+        let scan = scan(&bytes, accept()).unwrap();
+        assert_eq!(
+            scan.module_bytecode.keys().copied().collect::<Vec<_>>(),
+            ["/root.js", "lib/a b.js"]
+        );
+    }
+
+    #[test]
+    fn a_truncated_or_duplicate_module_bytecode_section_is_an_error() {
+        let content = module_section(&[("root.js", b"\x01\x02\x03")]);
+        for end in 0..content.len() {
+            let bytes = bundle(&content[..end]);
+            assert!(
+                Sections::<PageConfig>::decode(&bytes, accept()).is_err(),
+                "{end}"
+            );
+            assert!(scan(&bytes, accept()).is_err(), "{end}");
+        }
+        let bytes = bundle(&module_section(&[("root.js", b"a"), ("root.js", b"b")]));
+        for error in [
+            Sections::<PageConfig>::decode(&bytes, accept()).unwrap_err(),
+            scan(&bytes, accept()).unwrap_err(),
+        ] {
+            assert!(
+                matches!(&error, DecodeError::InvalidSection { section: "ModuleBytecode", reason }
+                    if reason.contains("`root.js` occurs twice")),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn module_bytecode_is_refused_by_default() {
+        let bytes = bundle(&module_section(&[("root.js", b"\x01")]));
+        for error in [
+            Sections::<PageConfig>::decode(&bytes, ModuleSections::Refuse).unwrap_err(),
+            scan(&bytes, ModuleSections::Refuse).unwrap_err(),
+            decode(&bytes).unwrap_err(),
+        ] {
+            assert!(
+                matches!(error, DecodeError::ModuleBytecodeRefused),
+                "{error}"
+            );
+        }
+    }
 }

@@ -99,8 +99,8 @@ use std::time::Duration;
 
 use bobcat_core::resource::ResourceFetcher;
 use bobcat_core::{
-    ClockInstant, FrameImages, ImageReports, ImageResidency, ImageSizeHint, PictureId, PictureKey,
-    PreparsedStyleSheet,
+    ClockInstant, FrameImages, ImageReports, ImageResidency, ImageSizeHint, ModuleBytecode,
+    PictureId, PictureKey, PreparsedStyleSheet,
 };
 use bytes::Bytes;
 use rustc_hash::FxHashSet;
@@ -141,9 +141,9 @@ use crate::executor::Wakeup;
 use crate::images::{Completion, ImageState};
 use crate::transport::{Fetched, HttpSettings, Transports};
 
-pub type Registrar = vant::registry::Registrar<PreparsedStyleSheet>;
+pub type Registrar = vant::registry::Registrar<PreparsedStyleSheet, ModuleBytecode>;
 
-pub(crate) type Registry = vant::registry::Registry<PreparsedStyleSheet>;
+pub(crate) type Registry = vant::registry::Registry<PreparsedStyleSheet, ModuleBytecode>;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub type DefaultPlatform = platform::NativePlatform;
@@ -183,7 +183,8 @@ pub struct ResourcesConfig {
     pub worker_threads: usize,
     pub decode_parallelism: Option<usize>,
     pub log_to_stderr: bool,
-    pub container_installer: Option<Arc<dyn ContainerInstaller<PreparsedStyleSheet>>>,
+    pub container_installer:
+        Option<Arc<dyn ContainerInstaller<PreparsedStyleSheet, ModuleBytecode>>>,
 }
 
 impl Default for ResourcesConfig {
@@ -404,7 +405,7 @@ pub(crate) struct Shared<P: Platform> {
     completions: tokio::sync::mpsc::UnboundedSender<Completion<FrameOf<P>>>,
     wakeup: Wakeup,
     log_to_stderr: bool,
-    container_installer: Option<Arc<dyn ContainerInstaller<PreparsedStyleSheet>>>,
+    container_installer: Option<Arc<dyn ContainerInstaller<PreparsedStyleSheet, ModuleBytecode>>>,
     notes: Mutex<Vec<String>>,
     #[cfg(all(test, not(target_arch = "wasm32")))]
     fetch_hook: Mutex<Option<FetchHook>>,
@@ -829,6 +830,20 @@ impl<P: Platform> Resources<P> {
         Ok(url)
     }
 
+    pub fn register_module_bytecode(
+        &self,
+        url: &str,
+        module: ModuleBytecode,
+    ) -> Result<Url, RegisterError> {
+        let url = parse_registration_url(url)?;
+        self.style_cache.borrow_mut().remove(&url);
+        self.shared
+            .transports
+            .registry
+            .insert(&url, Registered::ModuleBytecode(module));
+        Ok(url)
+    }
+
     pub fn register_in_background(
         &self,
         container: &Url,
@@ -955,7 +970,7 @@ impl<P: Platform> Resources<P> {
     }
 }
 
-impl<P: Platform> Register<PreparsedStyleSheet> for Resources<P> {
+impl<P: Platform> Register<PreparsedStyleSheet, ModuleBytecode> for Resources<P> {
     fn register(
         &self,
         url: &str,
@@ -972,9 +987,17 @@ impl<P: Platform> Register<PreparsedStyleSheet> for Resources<P> {
     ) -> Result<Url, RegisterError> {
         Self::register_style_sheet(self, url, sheet)
     }
+
+    fn register_module_bytecode(
+        &self,
+        url: &str,
+        module: ModuleBytecode,
+    ) -> Result<Url, RegisterError> {
+        Self::register_module_bytecode(self, url, module)
+    }
 }
 
-impl<P: Platform> RegisterInBackground<PreparsedStyleSheet> for Resources<P> {
+impl<P: Platform> RegisterInBackground<PreparsedStyleSheet, ModuleBytecode> for Resources<P> {
     fn register_in_background(
         &self,
         container: &Url,

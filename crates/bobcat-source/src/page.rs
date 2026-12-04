@@ -61,7 +61,9 @@
 
 use std::sync::Arc;
 
-use bobcat_core::{DeviceSize, PageConfig, PreparsedStyleSheet, ScreenMetrics, ViewSources};
+use bobcat_core::{
+    DeviceSize, ModuleBytecode, PageConfig, PreparsedStyleSheet, ScreenMetrics, ViewSources,
+};
 use bytes::Bytes;
 use thiserror::Error;
 use url::Url;
@@ -69,6 +71,7 @@ use vant::registry::{Register, RegisterInBackground};
 
 use crate::ContainerSources;
 use crate::container::Registrar;
+use crate::web::ModuleSections;
 
 #[derive(Clone, Debug)]
 pub struct PageSource {
@@ -205,6 +208,14 @@ impl LynxXmlSectionUrls {
 
 impl PageSource {
     pub fn from_bytes(input: &Url, bytes: &[u8]) -> Result<Self, SourceError> {
+        Self::decode(input, bytes, ModuleSections::Refuse)
+    }
+
+    pub(crate) fn decode(
+        input: &Url,
+        bytes: &[u8],
+        modules: ModuleSections,
+    ) -> Result<Self, SourceError> {
         if looks_like_native_bundle(bytes) {
             Self::from_native_bundle(input, bytes, "root")
         } else if looks_like_lynx_xml(bytes) {
@@ -216,7 +227,7 @@ impl PageSource {
             })?;
             Self::from_lynx_xml(input, source)
         } else {
-            Self::from_container(input, ContainerSources::from_bytes(input, bytes)?)
+            Self::from_container(input, ContainerSources::decode(input, bytes, modules)?)
         }
     }
 
@@ -289,7 +300,7 @@ impl PageSource {
         }
     }
 
-    pub fn register_with(&self, resources: &impl Register<PreparsedStyleSheet>) {
+    pub fn register_with(&self, resources: &impl Register<PreparsedStyleSheet, ModuleBytecode>) {
         match &self.page {
             Page::Container(container) => container.register_with(resources),
             Page::Xml(xml) => {
@@ -358,29 +369,47 @@ enum Deferred {
         bytes: Bytes,
         config: PageConfig,
         has_style_info: bool,
+        modules: ModuleSections,
     },
 }
 
 impl PageSource {
     pub fn defer(input: &Url, bytes: impl Into<Bytes>) -> Result<DeferredPage, SourceError> {
-        let bytes = bytes.into();
+        Self::defer_decoding(input, bytes.into(), ModuleSections::Refuse)
+    }
+
+    pub(crate) fn defer_decoding(
+        input: &Url,
+        bytes: Bytes,
+        modules: ModuleSections,
+    ) -> Result<DeferredPage, SourceError> {
         let page = if looks_like_native_bundle(&bytes) || looks_like_lynx_xml(&bytes) {
-            Deferred::Decoded(Box::new(Self::from_bytes(input, &bytes)?))
+            Deferred::Decoded(Box::new(Self::decode(input, &bytes, modules)?))
         } else {
             if input.cannot_be_a_base() {
                 return Err(SourceError::OpaqueContainerUrl(diagnostic_url(input)));
             }
-            let scan = crate::web::scan(&bytes).map_err(|source| SourceError::DecodeWebBundle {
-                input: diagnostic_url(input),
-                source,
+            let scan = crate::web::scan(&bytes, modules).map_err(|source| {
+                SourceError::DecodeWebBundle {
+                    input: diagnostic_url(input),
+                    source,
+                }
             })?;
-            if !scan.has_root {
+            let root = crate::container::named_chunk_url(input, crate::container::ROOT);
+            if !scan.has_root
+                && !scan
+                    .module_bytecode
+                    .keys()
+                    .any(|path| crate::script_url(input, path) == root)
+            {
                 return Err(SourceError::MissingRoot(diagnostic_url(input)));
             }
+            let (config, has_style_info) = (scan.config, scan.has_style_info);
             Deferred::Web {
                 bytes,
-                config: scan.config,
-                has_style_info: scan.has_style_info,
+                config,
+                has_style_info,
+                modules,
             }
         };
         Ok(DeferredPage {
@@ -453,20 +482,21 @@ impl DeferredPage {
 
     pub fn register_in_background(
         &self,
-        resources: &impl RegisterInBackground<PreparsedStyleSheet>,
+        resources: &impl RegisterInBackground<PreparsedStyleSheet, ModuleBytecode>,
     ) {
         match &self.page {
             Deferred::Decoded(page) => page.register_with(resources),
             Deferred::Web {
                 bytes,
                 has_style_info,
+                modules,
                 ..
             } => {
                 let input = self.input_url.clone();
                 let bytes = bytes.clone();
-                let has_style_info = *has_style_info;
+                let (has_style_info, modules) = (*has_style_info, *modules);
                 resources.register_in_background(&self.input_url, move |registrar| {
-                    register_web_page(&input, &bytes, has_style_info, registrar)
+                    register_web_page(&input, &bytes, has_style_info, modules, registrar)
                 });
             }
         }
@@ -477,20 +507,18 @@ fn register_web_page(
     input: &Url,
     bytes: &[u8],
     listed_style_info: bool,
+    modules: ModuleSections,
     registrar: &Registrar,
 ) -> Result<(), String> {
     let container =
-        ContainerSources::from_bytes(input, bytes).map_err(|error| error.to_string())?;
+        ContainerSources::decode(input, bytes, modules).map_err(|error| error.to_string())?;
     if container.entry().is_none() {
         return Err(SourceError::MissingRoot(diagnostic_url(input)).to_string());
     }
     let empty_sheet = (listed_style_info && container.style_info().is_none())
         .then(|| crate::container::bundle_style_url(input));
     if let Some(url) = &empty_sheet
-        && container
-            .scripts()
-            .binary_search_by(|(script, _)| script.cmp(url))
-            .is_ok()
+        && container.reaches_script(url)
     {
         return Err(SourceError::ConflictingSection {
             input: diagnostic_url(input),
@@ -557,7 +585,7 @@ pub(crate) fn background_boot_source(input: &Url, has_app_service: bool) -> Stri
 pub fn register_lynx_xml_response(
     input: &Url,
     source: &str,
-    resources: &impl Register<PreparsedStyleSheet>,
+    resources: &impl Register<PreparsedStyleSheet, ModuleBytecode>,
 ) -> Result<LynxXmlResponseRegistration, SourceError> {
     let mapped = map_lynx_xml(input, source, LynxXmlUrlPolicy::ResponseFragments)?;
     let background_thread_url = mapped.background_thread.map(|(url, source)| {
@@ -623,7 +651,7 @@ const fn raw_lynx_xml_config() -> PageConfig {
 }
 
 fn register_text(
-    resources: &impl Register<PreparsedStyleSheet>,
+    resources: &impl Register<PreparsedStyleSheet, ModuleBytecode>,
     url: &Url,
     source: &str,
     media_type: &str,

@@ -26,6 +26,32 @@ pub(crate) fn decode_string_map<'a>(
     Ok(map)
 }
 
+pub(crate) fn decode_module_map<'a>(
+    bytes: &'a [u8],
+    section: &'static str,
+) -> Result<BTreeMap<&'a str, &'a [u8]>, DecodeError> {
+    let mut reader = Reader::new(bytes);
+    let count = reader.read_u32()?;
+    let mut map = BTreeMap::new();
+    for _ in 0..count {
+        let path = decode_utf8_field(&mut reader, section)?;
+        let len = reader.read_u32()? as usize;
+        if map.insert(path, reader.read_bytes(len)?).is_some() {
+            return Err(DecodeError::InvalidSection {
+                section,
+                reason: crate::page::bounded_diagnostic(format!("path `{path}` occurs twice")),
+            });
+        }
+    }
+    if !reader.is_empty() {
+        return Err(DecodeError::InvalidSection {
+            section,
+            reason: format!("{} trailing bytes after module map", reader.remaining()),
+        });
+    }
+    Ok(map)
+}
+
 pub(crate) fn string_map_has_key(bytes: &[u8], key: &[u8]) -> bool {
     let mut reader = Reader::new(bytes);
     let Ok(count) = reader.read_u32() else {

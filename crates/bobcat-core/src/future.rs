@@ -335,7 +335,7 @@ fn future_id_argument(
 
 #[cfg(test)]
 mod tests {
-    use quickjs_rust_bridge::RequiredKind;
+    use quickjs_rust_bridge::{RequiredBody, RequiredKind};
 
     use super::*;
 
@@ -349,7 +349,7 @@ mod tests {
             requested: requested.to_owned(),
             source: RequiredSource {
                 url: "https://cdn.test/chunk.js".to_owned(),
-                text: "module.exports = 42;".to_owned(),
+                body: RequiredBody::Text("module.exports = 42;".to_owned()),
                 kind: RequiredKind::Detect,
             },
         }

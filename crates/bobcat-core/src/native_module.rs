@@ -23,10 +23,10 @@
 //! `initialize` message. A plain `Worker` is posted no table, and the MTS
 //! realm has no `NativeModules`.
 //!
-//! A module may also supply one ES module, as bytecode
+//! A module may also supply one ES module, as a [`ModuleBytecode`]
 //! ([`NativeModule::esm`], compiled by [`compile_native_module_esm`]): the
 //! module `lynx:<name>`, which a worker realm of the view imports. The view
-//! keeps the bytecode in one shared table ([`NativeModuleEsms`]) that travels
+//! keeps it in one shared table ([`NativeModuleEsms`]) that travels
 //! with its host outbox to every worker realm it opens; a worker realm whose
 //! import of `lynx:<name>` is unanswered is completed from it on the worker
 //! thread, and nothing is asked of the embedder or the fetcher. The module
@@ -35,8 +35,7 @@
 
 use std::sync::Arc;
 
-use bytes::Bytes;
-use quickjs_rust_bridge::{HostArgument, HostValue};
+use quickjs_rust_bridge::{HostArgument, HostValue, ModuleBytecode};
 use tokio::sync::mpsc;
 
 use crate::background::{WorkerKey, WorkerMessage};
@@ -60,12 +59,12 @@ pub trait NativeModule {
 
 #[derive(Clone, Debug)]
 pub struct NativeModuleEsm {
-    pub bytecode: Bytes,
+    pub module: ModuleBytecode,
     pub import_before_entry: bool,
 }
 
-pub fn compile_native_module_esm(name: &str, source: &str) -> Result<Vec<u8>, ScriptError> {
-    crate::main::quickjs::compile_module_framed(&native_module_esm_specifier(name), source)
+pub fn compile_native_module_esm(name: &str, source: &str) -> Result<ModuleBytecode, ScriptError> {
+    crate::main::quickjs::compile_module_bytecode(&native_module_esm_specifier(name), source)
 }
 
 pub(crate) fn native_module_esm_specifier(name: &str) -> String {
@@ -73,17 +72,17 @@ pub(crate) fn native_module_esm_specifier(name: &str) -> String {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct NativeModuleEsms(Vec<(String, Bytes)>);
+pub(crate) struct NativeModuleEsms(Vec<(String, ModuleBytecode)>);
 
 impl NativeModuleEsms {
-    pub(crate) const fn new(modules: Vec<(String, Bytes)>) -> Self {
+    pub(crate) const fn new(modules: Vec<(String, ModuleBytecode)>) -> Self {
         Self(modules)
     }
 
-    pub(crate) fn get(&self, specifier: &str) -> Option<&Bytes> {
+    pub(crate) fn get(&self, specifier: &str) -> Option<&ModuleBytecode> {
         self.0
             .iter()
-            .find_map(|(name, bytecode)| (name == specifier).then_some(bytecode))
+            .find_map(|(name, module)| (name == specifier).then_some(module))
     }
 }
 
@@ -367,8 +366,9 @@ mod tests {
 
     #[test]
     fn the_third_field_names_each_modules_es_module_load() {
+        let module = compile_native_module_esm("Echo", "export const x = 1;").unwrap();
         let esm = |import_before_entry| NativeModuleEsm {
-            bytecode: Bytes::from_static(b"unread here"),
+            module: module.clone(),
             import_before_entry,
         };
         let table: NativeModuleTable = vec![
@@ -397,22 +397,18 @@ mod tests {
 
     #[test]
     fn the_view_table_answers_by_specifier() {
-        let esms = NativeModuleEsms::new(vec![(
-            native_module_esm_specifier("Echo"),
-            Bytes::from_static(b"bytes"),
-        )]);
-        assert_eq!(
-            esms.get("lynx:Echo").map(Bytes::as_ref),
-            Some(&b"bytes"[..])
-        );
+        let module = compile_native_module_esm("Echo", "export const x = 1;").unwrap();
+        let esms =
+            NativeModuleEsms::new(vec![(native_module_esm_specifier("Echo"), module.clone())]);
+        assert_eq!(esms.get("lynx:Echo"), Some(&module));
         assert!(esms.get("Echo").is_none());
         assert!(esms.get("lynx:Other").is_none());
     }
 
     #[test]
     fn a_compiled_esm_is_framed_and_a_syntax_error_is_refused() {
-        let bytecode = compile_native_module_esm("Echo", "export const x = 1;").unwrap();
-        assert!(quickjs_rust_bridge::is_framed_bytecode(&bytecode));
+        let module = compile_native_module_esm("Echo", "export const x = 1;").unwrap();
+        assert!(quickjs_rust_bridge::is_framed_bytecode(module.framed()));
         let error = compile_native_module_esm("Echo", "export let let = 1;").unwrap_err();
         assert_eq!(
             error.kind,

@@ -29,6 +29,7 @@
 //! | any other string custom section | `P/<name>.js S` | a `.json` name verbatim, else [`bts_module_source`] |
 //! | a manifest path `p` | `P/<p> S`, no `.js` appended, a `?`/`#` inside `p` escaped | the same choice by name |
 //! | in a `.web.bundle` with no entry, a manifest path `/<n>` that is a bare name, again | `P/<n>.js S` | the same choice by name |
+//! | a `.web.bundle`'s module bytecode entry `p` (label 8, read only through [`BytecodeBundles`]) | `P/<p> S`, as a manifest path | its [`ModuleBytecode`]; a `root.js` entry is the entry, an `app-service.js` one is required by the BTS boot |
 //! | a named stylesheet `k` | `P/custom_section/<k>.css S` | a [`PreparsedStyleSheet`] |
 //! | the container's own non-empty `StyleInfo` | `P/style-info.css S` | a lowered [`PreparsedStyleSheet`] |
 //! | the BTS boot script (every container with an entry) | `U` with its fragment replaced by `#background-thread` | `background_boot_source` |
@@ -61,9 +62,9 @@
 //! # Collisions
 //!
 //! Two names that reach one URL with one text are one registration. Two that
-//! reach it with different texts, or a stylesheet URL some script also
-//! reaches, are [`SourceError::ConflictingSection`]: no half of a container
-//! is registered. A container URL that cannot be a base has no path to hang
+//! reach it with different texts, a module bytecode entry and a text, or a
+//! stylesheet URL some script also reaches, are
+//! [`SourceError::ConflictingSection`]: no half of a container is registered. A container URL that cannot be a base has no path to hang
 //! anything under, and is [`SourceError::OpaqueContainerUrl`].
 //!
 //! The URLs are equal only while the two bases are: the container URL is
@@ -77,31 +78,34 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use bobcat_core::{MTS_CHUNK_PREAMBLE, PageConfig, PreparsedStyleSheet};
+use bobcat_core::{MTS_CHUNK_PREAMBLE, ModuleBytecode, PageConfig, PreparsedStyleSheet};
 use bytes::Bytes;
 use url::Url;
 use vant::registry::{ContainerInstaller, Register, RegisterError};
 
 use crate::page::{
-    BundleTarget, SourceError, background_boot_source, bounded_diagnostic, bts_module_source,
-    commonjs_module_source, diagnostic_url, looks_like_lynx_xml, looks_like_native_bundle,
-    looks_like_web_bundle, mts_entry_source,
+    BundleTarget, DeferredPage, PageSource, SourceError, background_boot_source,
+    bounded_diagnostic, bts_module_source, commonjs_module_source, diagnostic_url,
+    looks_like_lynx_xml, looks_like_native_bundle, looks_like_web_bundle, mts_entry_source,
 };
 use crate::web::style_info::{self, AlignedSection};
-use crate::web::{DecodeError, Sections};
+use crate::web::{DecodeError, ModuleSections, Sections};
+use crate::{ZipSource, ZipSourceError};
 
-pub(crate) type Registrar = vant::registry::Registrar<PreparsedStyleSheet>;
+pub(crate) type Registrar = vant::registry::Registrar<PreparsedStyleSheet, ModuleBytecode>;
 
 pub(crate) const ROOT: &str = "root";
 const MAIN_THREAD_SECTION: &str = "main-thread";
 const MAIN_THREAD_SUFFIX: &str = "__main-thread";
 const SCRIPT_MEDIA_TYPE: &str = "text/javascript; charset=utf-8";
+const APP_SERVICE: &str = "/app-service.js";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ContainerSources {
     url: Url,
     target: BundleTarget,
     scripts: Vec<(Url, Arc<str>)>,
+    module_bytecode: Vec<(Url, ModuleBytecode)>,
     style_sheets: Vec<(Url, Arc<PreparsedStyleSheet>)>,
     style_info: Option<(Url, Arc<PreparsedStyleSheet>)>,
     entry: Option<Url>,
@@ -111,13 +115,21 @@ pub struct ContainerSources {
 
 impl ContainerSources {
     pub fn from_bytes(url: &Url, bytes: &[u8]) -> Result<Self, SourceError> {
+        Self::decode(url, bytes, ModuleSections::Refuse)
+    }
+
+    pub(crate) fn decode(
+        url: &Url,
+        bytes: &[u8],
+        modules: ModuleSections,
+    ) -> Result<Self, SourceError> {
         if looks_like_lynx_xml(bytes) {
             return Err(SourceError::NotAContainer(diagnostic_url(url)));
         }
         if looks_like_native_bundle(bytes) {
             return Self::from_template(url, &decode_native(url, bytes)?, BundleTarget::Lynx, None);
         }
-        Self::from_web_bundle(url, bytes)
+        Self::from_web_bundle(url, bytes, modules)
     }
 
     pub fn from_native_bundle(url: &Url, bytes: &[u8], entry: &str) -> Result<Self, SourceError> {
@@ -129,12 +141,36 @@ impl ContainerSources {
         )
     }
 
-    fn from_web_bundle(url: &Url, bytes: &[u8]) -> Result<Self, SourceError> {
+    fn from_web_bundle(
+        url: &Url,
+        bytes: &[u8],
+        modules: ModuleSections,
+    ) -> Result<Self, SourceError> {
         let error = |source| SourceError::DecodeWebBundle {
             input: diagnostic_url(url),
             source,
         };
-        let sections = Sections::<PageConfig>::decode(bytes).map_err(error)?;
+        let sections = Sections::<PageConfig>::decode(bytes, modules).map_err(error)?;
+        let module_bytecode = match modules {
+            ModuleSections::Refuse => Vec::new(),
+            ModuleSections::Accept(_) => sections
+                .module_bytecode
+                .iter()
+                .map(|(&path, &framed)| {
+                    #[expect(unsafe_code, reason = "module bytecode a BytecodeBundles vouches for")]
+                    // SAFETY: this arm runs only under `ModuleSections::Accept`, which holds a
+                    // `BytecodeBundles`; the caller of `BytecodeBundles::new` vouched that
+                    // every module in every bundle given to it meets `from_framed`'s contract.
+                    let module = unsafe { ModuleBytecode::from_framed(framed) };
+                    module.map(|module| (path, module)).map_err(|reason| {
+                        error(DecodeError::InvalidSection {
+                            section: "ModuleBytecode",
+                            reason: bounded_diagnostic(format!("entry `{path}`: {reason}")),
+                        })
+                    })
+                })
+                .collect::<Result<_, _>>()?,
+        };
         let style_info = sections
             .style_info
             .map(|bytes| AlignedSection::new(bytes).map_err(DecodeError::StyleInfo))
@@ -168,6 +204,7 @@ impl ContainerSources {
             lepus_code: sections.lepus_code,
             manifest: sections.manifest,
             custom_sections: sections.custom_sections.as_ref(),
+            module_bytecode,
         };
         Self::from_parts(url, parts, BundleTarget::Web, None)
     }
@@ -200,6 +237,7 @@ impl ContainerSources {
                     .iter()
                     .map(|(name, style_info)| (name.as_str(), style_info)),
             ),
+            module_bytecode: Vec::new(),
         };
         Self::from_parts(url, parts, target, entry)
     }
@@ -213,6 +251,12 @@ impl ContainerSources {
         if url.cannot_be_a_base() {
             return Err(SourceError::OpaqueContainerUrl(diagnostic_url(url)));
         }
+        let modules: Vec<(Url, ModuleBytecode)> = parts
+            .module_bytecode
+            .into_iter()
+            .map(|(path, module)| (bundle_path_url(url, path), module))
+            .collect();
+        let has_module = |at: &Url| modules.iter().any(|(module_url, _)| module_url == at);
         let entry_name = match entry {
             Some(name) if parts.lepus_code.contains_key(name) => Some(name),
             Some(name) => {
@@ -221,7 +265,9 @@ impl ContainerSources {
                     entry: bounded_diagnostic(name.to_owned()),
                 });
             }
-            None => parts.lepus_code.contains_key(ROOT).then_some(ROOT),
+            None => (parts.lepus_code.contains_key(ROOT)
+                || has_module(&named_chunk_url(url, ROOT)))
+            .then_some(ROOT),
         };
 
         let mut scripts = Scripts::new(url);
@@ -256,17 +302,24 @@ impl ContainerSources {
             }
         }
         let entry = entry_name.map(|_| named_chunk_url(url, ROOT));
+        for (module_url, module) in &modules {
+            scripts.insert_module(module_url.clone(), module.clone())?;
+        }
         let background_entry = if entry.is_some() {
             let boot = background_boot_url(url);
             scripts.insert(
                 boot.clone(),
-                background_boot_source(url, parts.manifest.contains_key("/app-service.js")),
+                background_boot_source(
+                    url,
+                    parts.manifest.contains_key(APP_SERVICE)
+                        || has_module(&bundle_path_url(url, APP_SERVICE)),
+                ),
             )?;
             Some(boot)
         } else {
             None
         };
-        let scripts = scripts.finish();
+        let (scripts, module_bytecode) = scripts.finish();
 
         let style_sheets: Vec<(Url, Arc<PreparsedStyleSheet>)> = parts
             .style_sheets
@@ -277,25 +330,33 @@ impl ContainerSources {
             .style_info
             .filter(|sheet| !sheet.is_empty())
             .map(|sheet| (bundle_style_url(url), Arc::new(sheet)));
-        for (sheet_url, _) in style_sheets.iter().chain(&style_info) {
-            if scripts
-                .binary_search_by(|(script_url, _)| script_url.cmp(sheet_url))
-                .is_ok()
-            {
-                return Err(conflict(url, sheet_url));
-            }
-        }
-
-        Ok(Self {
+        let sources = Self {
             url: url.clone(),
             target,
             scripts,
+            module_bytecode,
             style_sheets,
             style_info,
             entry,
             background_entry,
             config: parts.config,
-        })
+        };
+        for (sheet_url, _) in sources.style_sheets.iter().chain(&sources.style_info) {
+            if sources.reaches_script(sheet_url) {
+                return Err(conflict(url, sheet_url));
+            }
+        }
+        Ok(sources)
+    }
+
+    pub(crate) fn reaches_script(&self, at: &Url) -> bool {
+        self.scripts
+            .binary_search_by(|(script_url, _)| script_url.cmp(at))
+            .is_ok()
+            || self
+                .module_bytecode
+                .binary_search_by(|(module_url, _)| module_url.cmp(at))
+                .is_ok()
     }
 
     #[must_use]
@@ -338,7 +399,7 @@ impl ContainerSources {
         &self.style_sheets
     }
 
-    pub fn register_with(&self, resources: &impl Register<PreparsedStyleSheet>) {
+    pub fn register_with(&self, resources: &impl Register<PreparsedStyleSheet, ModuleBytecode>) {
         self.register(resources)
             .expect("a container's registration URLs are derived from a parsed URL");
     }
@@ -347,11 +408,17 @@ impl ContainerSources {
         self.register(registrar)
     }
 
-    fn register(&self, sink: &impl Register<PreparsedStyleSheet>) -> Result<(), RegisterError> {
+    fn register(
+        &self,
+        sink: &impl Register<PreparsedStyleSheet, ModuleBytecode>,
+    ) -> Result<(), RegisterError> {
         for registration in self.registrations() {
             match registration {
                 Registration::Script(url, source) => {
                     sink.register(url.as_str(), script_bytes(source), Some(SCRIPT_MEDIA_TYPE))?;
+                }
+                Registration::ModuleBytecode(url, module) => {
+                    sink.register_module_bytecode(url.as_str(), module.clone())?;
                 }
                 Registration::StyleSheet(url, sheet) => {
                     sink.register_style_sheet(url.as_str(), Arc::clone(sheet))?;
@@ -366,6 +433,11 @@ impl ContainerSources {
             .iter()
             .map(|(url, source)| Registration::Script(url, source))
             .chain(
+                self.module_bytecode
+                    .iter()
+                    .map(|(url, module)| Registration::ModuleBytecode(url, module)),
+            )
+            .chain(
                 self.style_sheets
                     .iter()
                     .chain(&self.style_info)
@@ -376,6 +448,7 @@ impl ContainerSources {
 
 enum Registration<'a> {
     Script(&'a Url, &'a Arc<str>),
+    ModuleBytecode(&'a Url, &'a ModuleBytecode),
     StyleSheet(&'a Url, &'a Arc<PreparsedStyleSheet>),
 }
 
@@ -392,6 +465,7 @@ struct Parts<'t> {
     config: PageConfig,
     style_info: Option<PreparsedStyleSheet>,
     style_sheets: BTreeMap<String, Arc<PreparsedStyleSheet>>,
+    module_bytecode: Vec<(&'t str, ModuleBytecode)>,
 }
 
 fn script_bytes(source: &Arc<str>) -> Bytes {
@@ -404,9 +478,17 @@ fn script_bytes(source: &Arc<str>) -> Bytes {
     Bytes::from_owner(Text(Arc::clone(source)))
 }
 
+#[derive(Clone, PartialEq)]
+enum Body {
+    Text(Arc<str>),
+    ModuleBytecode(ModuleBytecode),
+}
+
+type Bodies = (Vec<(Url, Arc<str>)>, Vec<(Url, ModuleBytecode)>);
+
 struct Scripts<'a> {
     container: &'a Url,
-    scripts: BTreeMap<Url, Arc<str>>,
+    scripts: BTreeMap<Url, Body>,
 }
 
 impl<'a> Scripts<'a> {
@@ -420,17 +502,36 @@ impl<'a> Scripts<'a> {
     fn insert<'s>(&mut self, url: Url, source: impl Into<Cow<'s, str>>) -> Result<(), SourceError> {
         let source = source.into();
         match self.scripts.get(&url) {
-            Some(existing) if **existing == *source => Ok(()),
+            Some(Body::Text(existing)) if **existing == *source => Ok(()),
             Some(_) => Err(conflict(self.container, &url)),
             None => {
-                self.scripts.insert(url, Arc::from(source));
+                self.scripts.insert(url, Body::Text(Arc::from(source)));
                 Ok(())
             }
         }
     }
 
-    fn finish(self) -> Vec<(Url, Arc<str>)> {
-        self.scripts.into_iter().collect()
+    fn insert_module(&mut self, url: Url, module: ModuleBytecode) -> Result<(), SourceError> {
+        match self.scripts.get(&url) {
+            Some(Body::ModuleBytecode(existing)) if *existing == module => Ok(()),
+            Some(_) => Err(conflict(self.container, &url)),
+            None => {
+                self.scripts.insert(url, Body::ModuleBytecode(module));
+                Ok(())
+            }
+        }
+    }
+
+    fn finish(self) -> Bodies {
+        let mut texts = Vec::new();
+        let mut modules = Vec::new();
+        for (url, body) in self.scripts {
+            match body {
+                Body::Text(text) => texts.push((url, text)),
+                Body::ModuleBytecode(module) => modules.push((url, module)),
+            }
+        }
+        (texts, modules)
     }
 }
 
@@ -523,7 +624,8 @@ pub(crate) fn named_chunk_url(container: &Url, name: &str) -> Url {
     under(container, &format!("{}.js", encoded(bare(name))))
 }
 
-fn bundle_path_url(container: &Url, path: &str) -> Url {
+#[must_use]
+pub fn bundle_path_url(container: &Url, path: &str) -> Url {
     under(container, bare(path))
 }
 
@@ -544,16 +646,80 @@ pub(crate) fn background_boot_url(container: &Url) -> Url {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BundleInstaller;
 
-impl ContainerInstaller<PreparsedStyleSheet> for BundleInstaller {
+impl ContainerInstaller<PreparsedStyleSheet, ModuleBytecode> for BundleInstaller {
     fn install(&self, url: &Url, bytes: &[u8], registrar: &Registrar) -> Result<bool, String> {
-        if !looks_like_native_bundle(bytes) && !looks_like_web_bundle(bytes) {
-            return Ok(false);
-        }
-        ContainerSources::from_bytes(url, bytes)
-            .map_err(|error| error.to_string())?
-            .register_through(registrar)
-            .map_err(|error| error.to_string())?;
-        Ok(true)
+        install(url, bytes, registrar, ModuleSections::Refuse)
+    }
+}
+
+fn install(
+    url: &Url,
+    bytes: &[u8],
+    registrar: &Registrar,
+    modules: ModuleSections,
+) -> Result<bool, String> {
+    if !looks_like_native_bundle(bytes) && !looks_like_web_bundle(bytes) {
+        return Ok(false);
+    }
+    ContainerSources::decode(url, bytes, modules)
+        .map_err(|error| error.to_string())?
+        .register_through(registrar)
+        .map_err(|error| error.to_string())?;
+    Ok(true)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct BytecodeBundles(());
+
+impl BytecodeBundles {
+    /// # Safety
+    ///
+    /// Every `.web.bundle` given to this value, as a page or as a fetched
+    /// container through its `ContainerInstaller` implementation, either has
+    /// no module bytecode section (label 8) or has in that section only
+    /// modules for which the contract of `ModuleBytecode::from_framed` holds:
+    /// each payload is one module of this engine build's bytecode format that
+    /// the interpreter can read and run without a memory error. Bytes fetched
+    /// from a source the caller does not control do not meet this unless the
+    /// caller checked them.
+    #[expect(unsafe_code, reason = "the constructor is the embedder's guarantee")]
+    #[must_use]
+    pub const unsafe fn new() -> Self {
+        Self(())
+    }
+
+    const fn modules(self) -> ModuleSections {
+        ModuleSections::Accept(self)
+    }
+
+    pub fn container_from_bytes(
+        &self,
+        url: &Url,
+        bytes: &[u8],
+    ) -> Result<ContainerSources, SourceError> {
+        ContainerSources::decode(url, bytes, self.modules())
+    }
+
+    pub fn page_from_bytes(&self, input: &Url, bytes: &[u8]) -> Result<PageSource, SourceError> {
+        PageSource::decode(input, bytes, self.modules())
+    }
+
+    pub fn defer(&self, input: &Url, bytes: impl Into<Bytes>) -> Result<DeferredPage, SourceError> {
+        PageSource::defer_decoding(input, bytes.into(), self.modules())
+    }
+
+    pub fn archive_page(
+        &self,
+        archive: &ZipSource,
+        entry: &Url,
+    ) -> Result<PageSource, ZipSourceError> {
+        archive.page_decoding(entry, self.modules())
+    }
+}
+
+impl ContainerInstaller<PreparsedStyleSheet, ModuleBytecode> for BytecodeBundles {
+    fn install(&self, url: &Url, bytes: &[u8], registrar: &Registrar) -> Result<bool, String> {
+        install(url, bytes, registrar, self.modules())
     }
 }
 

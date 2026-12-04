@@ -71,7 +71,7 @@ use std::cell::RefCell;
 use std::future::Future;
 use std::rc::Rc;
 
-use bytes::Bytes;
+use quickjs_rust_bridge::ModuleBytecode;
 
 use super::RealmCore;
 use super::child::{ChildKey, ChildRealms};
@@ -82,7 +82,7 @@ use crate::future::HostFuture;
 use crate::jobs::{JobKind, JsThreadName};
 use crate::lifetime::{EndOnUnwind, Lifetime, Settles, run_job};
 use crate::link::{HostOutbox, SourceAnswer};
-use crate::main::quickjs::{ScriptRuntime, SharedRuntime};
+use crate::main::quickjs::{LoadedModule, ScriptRuntime, SharedRuntime};
 use crate::resource::{LoadedSource, SourceRequest, unanswered_source};
 use crate::script::ScriptError;
 use crate::view::LynxViewError;
@@ -259,8 +259,8 @@ fn epilogue<O: RealmOwner>(owner: &Rc<O>, realm: &mut O::Realm, js: &mut ScriptR
             continue;
         }
         if url.starts_with(NATIVE_MODULE_ESM_PREFIX) {
-            let bytecode = owner.host().native_esms().get(&url).cloned();
-            spawn(owner, load_native_esm(Rc::clone(owner), url, bytecode));
+            let module = owner.host().native_esms().get(&url).cloned();
+            spawn(owner, load_native_esm(Rc::clone(owner), url, module));
             continue;
         }
         let answer = owner.host().request(SourceRequest::Module(url.clone()));
@@ -337,7 +337,7 @@ async fn load_module<O: RealmOwner>(owner: Rc<O>, url: String, answer: SourceAns
     enter(&owner, JobKind::Module, move |realm, js| {
         let loaded = loaded
             .as_ref()
-            .map(|(response, source)| (response.as_str(), source.as_str()))
+            .map(|(response, module)| (response.as_str(), module.body()))
             .map_err(String::as_str);
         if let Err(error) = O::core(realm).engine.complete_module(js, &url, loaded) {
             policy::report(&completing, Scene::Module, error);
@@ -346,12 +346,12 @@ async fn load_module<O: RealmOwner>(owner: Rc<O>, url: String, answer: SourceAns
     .await;
 }
 
-async fn load_native_esm<O: RealmOwner>(owner: Rc<O>, url: String, bytecode: Option<Bytes>) {
+async fn load_native_esm<O: RealmOwner>(owner: Rc<O>, url: String, module: Option<ModuleBytecode>) {
     let completing = Rc::clone(&owner);
     enter(&owner, JobKind::Module, move |realm, js| {
         let engine = &O::core(realm).engine;
-        let completed = if let Some(bytecode) = &bytecode {
-            engine.complete_module_bytecode(js, &url, bytecode)
+        let completed = if let Some(module) = &module {
+            engine.complete_module_bytecode(js, &url, module)
         } else {
             let name = &url[NATIVE_MODULE_ESM_PREFIX.len()..];
             engine.complete_module(
@@ -388,13 +388,13 @@ async fn complete_child_module<O: RealmOwner>(
     owner: Rc<O>,
     child: ChildKey,
     url: String,
-    loaded: Result<(String, String), String>,
+    loaded: Result<(String, LoadedModule), String>,
 ) {
     let completing = Rc::clone(&owner);
     enter(&owner, JobKind::Module, move |realm, js| {
         let loaded = loaded
             .as_ref()
-            .map(|(response, source)| (response.as_str(), source.as_str()))
+            .map(|(response, module)| (response.as_str(), module.body()))
             .map_err(String::as_str);
         let children = Rc::clone(&O::core(realm).children);
         if let Some(Err(error)) = children.complete_module(js, child, &url, loaded) {
@@ -443,9 +443,12 @@ pub(crate) async fn await_source(answer: SourceAnswer) -> Result<LoadedSource, L
 pub(crate) fn module_answer(
     requested: &str,
     answer: LoadedSource,
-) -> Result<(String, String), String> {
+) -> Result<(String, LoadedModule), String> {
     let kind = match answer {
-        LoadedSource::Module { source, url } => return Ok((url, source)),
+        LoadedSource::Module { source, url } => return Ok((url, LoadedModule::Text(source))),
+        LoadedSource::ModuleBytecode { module, url } => {
+            return Ok((url, LoadedModule::Bytecode(module)));
+        }
         LoadedSource::StyleSheet(_) => "stylesheet",
         LoadedSource::Font(_) => "font",
         LoadedSource::Fetched(_) => "plain fetch",
@@ -532,7 +535,25 @@ mod tests {
             panic!("a script answer is read as one: {answered:?}");
         };
         assert_eq!(url, "app:///redirected.js");
-        assert_eq!(source, "export {};");
+        assert_eq!(source, LoadedModule::Text("export {};".to_owned()));
+        let runtime = quickjs_rust_bridge::Runtime::new().unwrap();
+        let compiler = runtime.create_context().unwrap();
+        let module =
+            ModuleBytecode::compile(&compiler, "app:///compiled.js", "export {};").unwrap();
+        let answered = module_answer(
+            REQUESTED,
+            LoadedSource::ModuleBytecode {
+                module: module.clone(),
+                url: "app:///compiled.js".to_owned(),
+            },
+        );
+        assert_eq!(
+            answered,
+            Ok((
+                "app:///compiled.js".to_owned(),
+                LoadedModule::Bytecode(module)
+            ))
+        );
     }
 
     #[test]

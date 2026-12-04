@@ -10,6 +10,10 @@ pub enum DecodeError {
     UnexpectedEof { offset: usize, needed: usize },
     #[error("unknown section label {0}")]
     UnknownSection(u32),
+    #[error(
+        "the bundle carries module bytecode (section 8), which only a decoder whose maker vouches for the bundle accepts"
+    )]
+    ModuleBytecodeRefused,
     #[error("invalid {section} section: {reason}")]
     InvalidSection {
         section: &'static str,

@@ -10,8 +10,9 @@ The single owner of Lynx source parsing and adaptation: the always-available
 and resource registration. Native and Wasm embedders share that API; IO and
 resource-scope lifetime stay the host's. The crate depends on `bobcat-core`
 and `vant` and on no fetcher: every registration is written through
-`vant::registry`'s traits (`&impl Register<PreparsedStyleSheet>`, or
-`&impl RegisterInBackground<PreparsedStyleSheet>` for the deferred path), which
+`vant::registry`'s traits (`&impl Register<PreparsedStyleSheet, ModuleBytecode>`,
+or `&impl RegisterInBackground<PreparsedStyleSheet, ModuleBytecode>` for the
+deferred path, with `bobcat_core::ModuleBytecode`), which
 `bobcat_resources::Resources` implements, and `bobcat-resources` is a
 dev-dependency its tests boot cards with.
 
@@ -122,3 +123,29 @@ keeps the response URL as the base for that script's own relative imports.
 Either way the URL is named in `ViewSources::background_entry`, so the view's
 BTS Worker imports it. See `docs/source-architecture.md` for boundaries,
 migration and parser resource bounds.
+
+## The module bytecode section
+
+`.web.bundle` label 8 (`SectionLabel::ModuleBytecode`, this repository's
+addition) carries framed QuickJS module bytecode by path: `u32 count`, then
+`{u32 path_len, UTF-8 path, u32 length, bytes}` per entry, read by
+`web/sections.rs`'s `decode_module_map` (a repeated path is
+`DecodeError::InvalidSection`). Whether it is read is the crate-private
+`web::ModuleSections` (`Refuse`, or `Accept` holding a `BytecodeBundles`),
+threaded through `Sections::decode`, `web::scan`, `ContainerSources::decode`,
+`PageSource::decode`/`defer_decoding`, `Deferred::Web` and
+`ZipSource::page_decoding`. Every public associated function and
+`BundleInstaller` pass `Refuse`, so a bundle with the section is
+`DecodeError::ModuleBytecodeRefused`, at `defer` time for a deferred page.
+`BytecodeBundles` (`container.rs`, `unsafe fn new`) passes `Accept` from
+`container_from_bytes`, `page_from_bytes`, `defer`, `archive_page` and its
+`ContainerInstaller` implementation. Under `Accept`, `from_web_bundle` makes
+each entry a `ModuleBytecode` through `unsafe ModuleBytecode::from_framed`
+(a frame error names the path) and `from_parts` registers it at
+`bundle_path_url(U, path)`, re-exported as `script_url`, through
+`Scripts::insert_module`: a text at the same URL is `ConflictingSection`, an
+entry at `root.js` is the container's entry, one at `/app-service.js` is
+required by the BTS boot. The crate checks the frame only; a module compiled
+under a name other than its URL fails at load with a `TypeError`. These are
+the crate's only `unsafe` sites, which is why `lib.rs` denies rather than
+forbids `unsafe_code`. The embedder's page is `docs/module-bytecode-embedding.md`.

@@ -8,8 +8,9 @@ keeps only the prerequisites.
 `bobcat-source::web` and `bobcat-source::xml` are the parsers fed bytes the
 engine did not produce — a downloaded `.web.bundle` and an authored `.lynx.xml`
 — so the property that matters is that no input takes the process down.
-`StyleInfo` validation stays on the calling thread on every platform, the crate
-forbids unsafe code, and three bounds hold before a caller receives an owned
+`StyleInfo` validation stays on the calling thread on every platform, the
+parsers use no unsafe code (the crate's only `unsafe` is the module bytecode
+acceptance below, "The unsafe floor"), and three bounds hold before a caller receives an owned
 tree: a 1 MiB section length, a validation subtree depth of 72 enforced with
 rkyv 0.7's `ArchiveValidator::with_max_depth` and the safe
 `check_archived_root_with_context` API, and a 64-level rule depth on the
@@ -31,10 +32,15 @@ stack and takes the process down (`docs/svg-dom-design.md`, section 9,
 
 ## The unsafe floor
 
-`seldon`, `prime-radiant`, and `bobcat-source` carry `#![forbid(unsafe_code)]`. The
+`seldon` and `prime-radiant` carry `#![forbid(unsafe_code)]`. The
 workspace-wide `unsafe_code = "warn"` is a lint any module can silence locally;
 `forbid` cannot be overridden from inside the crate, so `unsafe` appearing in
-one of these three has to be a deliberate edit to that line.
+one of these two has to be a deliberate edit to that line. `bobcat-source`
+carries `#![deny(unsafe_code)]` and `#![warn(clippy::undocumented_unsafe_blocks)]`
+instead: its two `unsafe` sites, both in `src/container.rs` and each under
+`#[expect(unsafe_code)]`, are `BytecodeBundles::new` and the
+`ModuleBytecode::from_framed` call that turns a vouched `.web.bundle`'s module
+bytecode entry into a module.
 
 Where `unsafe` is unavoidable, the bar is a `SAFETY` comment per block,
 enforced by a crate-local `#![warn(clippy::undocumented_unsafe_blocks)]` in
@@ -253,14 +259,15 @@ the stylo fork's Lynx tests and doctests run in the `checks` job, which builds
 without coverage instrumentation.
 
 No workspace member enables the `devtools` features of `bobcat-core`,
-`terminus` and `quickjs-rust-bridge`, so neither shard builds them. The
-`checks` job lints the three crates with those features in one `cargo clippy`
-invocation, and runs only the feature's own tests in two `cargo test`
+`terminus` and `quickjs-rust-bridge`, nor `quickjs-rust-bridge`'s
+`bytecode-abi`, so neither shard builds them. The `checks` job lints the three
+crates with those features in one `cargo clippy` invocation, and runs only the feature's own tests in two `cargo test`
 invocations that select the same packages and features, so the second builds
 nothing the first did not. The first, `--lib --test gpu_pixels -- devtools
-highlight`, runs the unit tests whose path contains `devtools` or `highlight`
-(`bobcat-core`'s `devtools::` modules and the devtools row test in
-`realm::policy`, `terminus`'s `paint::highlight` tests) and the highlight case
+highlight bytecode_abi`, runs the unit tests whose path contains `devtools`,
+`highlight` or `bytecode_abi` (`bobcat-core`'s `devtools::` modules and the
+devtools row test in `realm::policy`, `terminus`'s `paint::highlight` tests,
+`quickjs-rust-bridge`'s `bytecode_abi::tests`) and the highlight case
 of `terminus`'s `tests/gpu_pixels.rs`; the second, `--test devtools --test
 matched_styles`, runs `quickjs-rust-bridge`'s `tests/devtools.rs` and
 `terminus`'s `tests/matched_styles.rs` in full. Locally:

@@ -247,6 +247,11 @@ section is the only place the absolute paths are spelled out.
 - `docs/lynx-binary-template.md` — the *native* `.lynx.bundle` format ("lynx"
   target), implemented for source-based external bundles by
   `bobcat-source::native`.
+- `docs/module-bytecode-embedding.md` — for an embedder outside this
+  repository whose scripts are this engine build's QuickJS module bytecode:
+  the `.web.bundle` section (label 8) that carries it, the type that accepts
+  it (`BytecodeBundles`, whose constructor is `unsafe`), the threads and what
+  the engine checks.
 - `docs/terminus-architecture.md` — `crates/terminus`'s internals: arenas and identity,
   shadow DOM and custom elements, the style engine and invalidation, the
   layout host, visual order and the committed frame, scroll/input/event

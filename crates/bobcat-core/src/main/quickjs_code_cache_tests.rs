@@ -112,7 +112,7 @@ impl Realm {
             asked.to_owned(),
             quickjs::RequiredSource {
                 url: url.to_owned(),
-                text: text.to_owned(),
+                body: quickjs::RequiredBody::Text(text.to_owned()),
                 kind,
             },
         );
@@ -126,7 +126,11 @@ impl Realm {
                 .cloned()
                 .unwrap_or_else(|| panic!("no module is served as {name}"));
             self.engine
-                .complete_module(&mut self.runtime, &name, Ok((&url, &text)))
+                .complete_module(
+                    &mut self.runtime,
+                    &name,
+                    Ok((&url, ModuleBody::Text(&text))),
+                )
                 .expect("the module completes");
         }
     }
@@ -509,4 +513,63 @@ fn a_worker_root_module_is_cached_as_a_module() {
     let (_second, second_view) = boot(&artifacts);
     assert_eq!(first_view, second_view);
     assert!(artifacts.take_pending().is_empty(), "the root was read");
+}
+
+#[test]
+fn module_bytecode_is_never_looked_up_or_kept() {
+    let artifacts = Arc::new(Artifacts::new(Artifacts::DEFAULT_BUDGET_BYTES));
+    let compiled = |name: &str| {
+        let runtime = quickjs::Runtime::new().expect("a QuickJS runtime");
+        let compiler = runtime.create_context().expect("a QuickJS realm");
+        quickjs::ModuleBytecode::compile(&compiler, name, &module_text())
+            .expect("the module compiles")
+    };
+    let imported = compiled("app:///lib.js");
+    let mut realm = Realm::new(&artifacts);
+    realm.required.borrow_mut().insert(
+        "app:///required.js".to_owned(),
+        quickjs::RequiredSource {
+            url: "https://a.test/required.js".to_owned(),
+            body: quickjs::RequiredBody::ModuleBytecode(compiled("app:///required.js")),
+            kind: quickjs::RequiredKind::Module,
+        },
+    );
+
+    realm
+        .engine
+        .execute_script(
+            &mut realm.runtime,
+            "import('app:///lib.js').then(() => {}, error => { globalThis.failed = String(error); });",
+            "app:///main.js",
+        )
+        .expect("the import is asked for");
+    let name = realm
+        .engine
+        .take_module_request()
+        .expect("the import asks for its module");
+    realm
+        .engine
+        .complete_module(
+            &mut realm.runtime,
+            &name,
+            Ok(("https://a.test/lib.js", ModuleBody::Bytecode(&imported))),
+        )
+        .expect("the module completes");
+    assert!(realm.engine.take_module_request().is_none());
+    let view = realm.module_view("app:///lib.js");
+    assert!(view.starts_with("[42,\"https://a.test/lib.js\""), "{view}");
+    let required = realm.probe(
+        "const loaded = load('app:///required.js', 'exports, module');\n\
+         if (loaded.kind !== 'module') throw new Error('kind ' + loaded.kind);\n\
+         report(JSON.stringify([loaded.value.answer, loaded.value.url]));",
+    );
+    assert_eq!(required, "[42,\"https://a.test/required.js\"]");
+
+    assert!(artifacts.is_empty());
+    assert!(!artifacts.has_pending());
+    assert_eq!(realm.code().handed_over_len(), 0, "no name was handed over");
+    assert!(
+        realm.engine.realm.take_compiled().is_none(),
+        "nothing was kept"
+    );
 }

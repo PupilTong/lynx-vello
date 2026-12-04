@@ -3,6 +3,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+pub use quickjs_rust_bridge::ModuleBytecode;
 pub use vant::error::{ResourceError, ResourceErrorKind, ResourceErrorPhase, RetryAdvice};
 
 use crate::style::PreparsedStyleSheet;
@@ -96,6 +97,7 @@ pub enum StyleSheetSource {
 pub enum LoadedSource {
     StyleSheet(StyleSheetSource),
     Module { source: String, url: String },
+    ModuleBytecode { module: ModuleBytecode, url: String },
     Font(terminus::link::FontBlob),
     Fetched(FetchOutcome),
 }

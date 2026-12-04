@@ -75,10 +75,10 @@ fn main() {
         .compile("quickjs_bridge_shim");
 
     let mut quickjs_build = configure_quickjs_build();
-    quickjs_build.include(&quickjs_dir).warnings(false);
-    for source in sources {
-        quickjs_build.file(quickjs_dir.join(source));
-    }
+    quickjs_build
+        .include(&quickjs_dir)
+        .warnings(false)
+        .files(quickjs_core_files(&manifest_dir, &quickjs_dir, &sources));
     quickjs_build.compile("quickjs_bridge_core");
 
     let mut printf_build = cc::Build::new();
@@ -96,10 +96,8 @@ fn main() {
     }
 
     println!("cargo:rerun-if-changed={}", version_path.display());
-    println!(
-        "cargo:rerun-if-changed={}",
-        manifest_dir.join("src/shim.c").display()
-    );
+    rerun_if_changed(&manifest_dir.join("src/shim.c"));
+    rerun_if_changed(&manifest_dir.join("src/bytecode_abi.c"));
     rerun_if_changed(&platform_printf_source);
     rerun_if_changed(&nanoprintf_header);
     rerun_if_changed(&platform_header);
@@ -170,7 +168,24 @@ fn define_shim_features(build: &mut cc::Build) -> &mut cc::Build {
     if env::var_os("CARGO_FEATURE_DEVTOOLS").is_some() {
         build.define("QJS_BRIDGE_DEVTOOLS", None);
     }
+    if env::var_os("CARGO_FEATURE_BYTECODE_ABI").is_some() {
+        build.define("QJS_BRIDGE_BYTECODE_ABI", None);
+    }
     build
+}
+
+fn quickjs_core_files(manifest_dir: &Path, quickjs_dir: &Path, sources: &[&str]) -> Vec<PathBuf> {
+    let abi_core = env::var_os("CARGO_FEATURE_BYTECODE_ABI").is_some();
+    sources
+        .iter()
+        .map(|&source| {
+            if abi_core && source == "quickjs.c" {
+                manifest_dir.join("src/bytecode_abi.c")
+            } else {
+                quickjs_dir.join(source)
+            }
+        })
+        .collect()
 }
 
 fn assert_supported_target(target_os: &str, target_env: &str) {

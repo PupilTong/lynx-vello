@@ -12,9 +12,9 @@ use bobcat_core::resource::{
     RetryAdvice, SourceCompletion, SourceRequest,
 };
 use bobcat_core::{
-    DrawTarget, EngineError, EngineEvent, LynxGroup, LynxView, LynxViewError, ModuleCall,
-    ModuleCallback, NativeModule, NativeModuleEsm, NoWakeup, Painter, ScriptSource, StyleThreads,
-    ViewSources, compile_native_module_esm,
+    DrawTarget, EngineError, EngineEvent, LynxGroup, LynxView, LynxViewError, ModuleBytecode,
+    ModuleCall, ModuleCallback, NativeModule, NativeModuleEsm, NoWakeup, Painter, ScriptSource,
+    StyleThreads, ViewSources, compile_native_module_esm,
 };
 
 const SCREEN: bobcat_core::ScreenMetrics =
@@ -225,23 +225,23 @@ globalThis.renderPage = function () {
 
 struct WithEsm {
     echo: Echo,
-    bytecode: bytes::Bytes,
+    module: ModuleBytecode,
     import_before_entry: bool,
 }
 
 impl WithEsm {
     fn new(name: &'static str, source: &str, import_before_entry: bool) -> Self {
-        Self::with_bytecode(
+        Self::with_module(
             name,
             compile_native_module_esm(name, source).expect("the ES module compiles"),
             import_before_entry,
         )
     }
 
-    fn with_bytecode(name: &'static str, bytecode: Vec<u8>, import_before_entry: bool) -> Self {
+    fn with_module(name: &'static str, module: ModuleBytecode, import_before_entry: bool) -> Self {
         Self {
             echo: Echo::new(name),
-            bytecode: bytecode.into(),
+            module,
             import_before_entry,
         }
     }
@@ -262,7 +262,7 @@ impl NativeModule for WithEsm {
 
     fn esm(&self) -> Option<NativeModuleEsm> {
         Some(NativeModuleEsm {
-            bytecode: self.bytecode.clone(),
+            module: self.module.clone(),
             import_before_entry: self.import_before_entry,
         })
     }
@@ -791,39 +791,29 @@ async fn the_main_thread_does_not_load_a_native_es_module() {
     assert!(!requested_a_native_esm());
 }
 
-#[tokio::test]
-async fn an_es_module_outside_this_builds_frame_refuses_the_view() {
-    let group = LynxGroup::new(Arc::new(NoWakeup), StyleThreads::Sequential)
-        .await
-        .expect("the group starts");
-    let good = compile_native_module_esm("Echo", ECHO_ESM).expect("the ES module compiles");
+#[test]
+#[allow(
+    unsafe_code,
+    reason = "the frame check of the one constructor that takes bytes is what is tested"
+)]
+fn bytes_outside_this_builds_frame_are_no_module_bytecode() {
+    let good = compile_native_module_esm("Echo", ECHO_ESM)
+        .expect("the ES module compiles")
+        .framed()
+        .to_vec();
     let mut foreign = good.clone();
     foreign[0] ^= 1;
     let truncated = good[..good.len() - 1].to_vec();
-    for (case, bytecode) in [("another build", foreign), ("truncated", truncated)] {
-        let refused = group
-            .create_lynx_view(
-                32.0,
-                24.0,
-                1.0,
-                |_reports| Entries,
-                vec![Box::new(WithEsm::with_bytecode("Echo", bytecode, false))],
-                sources(ESM_CALLER_URL),
-            )
-            .map(|_: LynxView<Entries>| ())
-            .expect_err(case);
-        assert!(
-            matches!(
-                &refused,
-                LynxViewError::Engine(EngineError::InvalidNativeModuleEsm(name)) if name == "Echo"
-            ),
-            "{case}: unexpected refusal: {refused}"
+    for (case, bytes) in [("another build", foreign), ("truncated", truncated)] {
+        // SAFETY: the frame check refuses these bytes before anything reads
+        // the payload.
+        let refused = unsafe { ModuleBytecode::from_framed(bytes) }.expect_err(case);
+        assert_eq!(
+            refused.kind,
+            quickjs_rust_bridge::ErrorKind::InvalidInput,
+            "{case}: {refused:?}"
         );
     }
-    assert!(
-        REQUESTED.with_borrow(Vec::is_empty),
-        "a refused view requests nothing"
-    );
 }
 
 #[tokio::test]
@@ -831,11 +821,20 @@ async fn an_unreadable_es_module_fails_its_import() {
     let group = LynxGroup::new(Arc::new(NoWakeup), StyleThreads::Sequential)
         .await
         .expect("the group starts");
-    let mut garbage = compile_native_module_esm("Echo", ECHO_ESM).expect("the ES module compiles");
+    let mut garbage = compile_native_module_esm("Echo", ECHO_ESM)
+        .expect("the ES module compiles")
+        .framed()
+        .to_vec();
     garbage[16..].fill(b'x');
+    // SAFETY: a payload of one repeated byte, which the fork's reader
+    // refuses at its first byte, the format version, before it reads
+    // anything else: the refusal this test asserts.
+    #[allow(unsafe_code, reason = "a refused payload is what is tested")]
+    let garbage =
+        unsafe { ModuleBytecode::from_framed(garbage) }.expect("the frame is this build's");
     let (mut view, _painter) = esm_view(
         &group,
-        vec![Box::new(WithEsm::with_bytecode("Echo", garbage, false))],
+        vec![Box::new(WithEsm::with_module("Echo", garbage, false))],
         sources(UNREADABLE_ESM_URL),
     )
     .await;

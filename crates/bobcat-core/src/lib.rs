@@ -95,12 +95,16 @@ pub mod editing {
 pub use code_cache::{MIN_CACHED_SOURCE_BYTES, script_engine_id};
 #[cfg(feature = "devtools")]
 pub use devtools::{DevtoolsSession, DevtoolsSink};
-pub use esm::{BTS_CHUNK_PREAMBLE, MTS_CHUNK_PREAMBLE};
+pub use esm::{
+    BTS_CHUNK_IMPORTS, BTS_CHUNK_PREAMBLE, BTS_CHUNK_UNDEFINED, MTS_CHUNK_IMPORTS,
+    MTS_CHUNK_PREAMBLE,
+};
 pub use main::tree::{PageConfig, document_tag};
 pub use native_module::{
     ModuleCall, ModuleCallback, NativeModule, NativeModuleEsm, compile_native_module_esm,
 };
 pub use paint::{Painter, PostedFrame};
+pub use quickjs_rust_bridge::ModuleBytecode;
 pub use style::{PreparsedDeclaration, PreparsedKeyframe, PreparsedRule, PreparsedStyleSheet};
 pub use terminus::link::clock::ClockInstant;
 pub use terminus::link::{

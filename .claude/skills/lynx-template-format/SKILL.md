@@ -20,7 +20,12 @@ resource bounds.
   7 CustomSectionsStyleInfo (rkyv `StyleInfoMap { name_to_style_info: HashMap<String,
   StyleInfo> }`, web-core's `RawStyleInfoMap`, lynx-stack#4138: one `StyleInfo` per
   `encoding: 'CSS'` custom section, its rules under css id 0; written only when such a
-  section exists, and those sections are then absent from the label-4 JSON).
+  section exists, and those sections are then absent from the label-4 JSON),
+  8 ModuleBytecode (this repository's addition; `lynx-stack`'s encoder does not
+  write it): `u32 count`, then `{u32 plen, UTF-8 path, u32 len, bytes}` × count,
+  each value one framed QuickJS module (`ModuleBytecode::framed()`), a repeated
+  path an error. Refused (`DecodeError::ModuleBytecodeRefused`) by every entry
+  point except `BytecodeBundles`, whose constructor is `unsafe`.
   An unknown label is an error, not a skip.
 - Named stylesheets (`src/custom_style.rs`): label 7, else a legacy label-4 JSON
   `{encoding:"CSS", content:{ruleList}}` descriptor (pre-#4138 encoders), else a
@@ -45,7 +50,8 @@ resource bounds.
   platform, Wasm included.
 - Reference impl: lynx-stack `packages/web-platform/web-core` (`ts/server/decode.ts`,
   `ts/encode/webEncoder.ts`, `src/template/template_sections/style_info/*.rs`).
-- Web target main-thread code (`lepusCode`) is plain JS text, never bytecode.
+- Web target main-thread code (`lepusCode`) is plain JS text, never bytecode;
+  bytecode reaches a `.web.bundle` only through label 8.
 
 ## 2. Lynx native target (`.lynx.bundle`) — `crates/bobcat-source/src/native/`
 
@@ -106,6 +112,7 @@ URL, `P` its path (one trailing `/` dropped), `S` its `?#` suffix and names
 | named stylesheet `k` | `P/custom_section/<k>.css S` | `PreparsedStyleSheet` |
 | non-empty StyleInfo | `P/style-info.css S` | lowered `PreparsedStyleSheet` |
 | BTS boot (entry + non-empty manifest) | `U#background-thread` | `__BobcatRegisterBundle(U)` + `requireModule('/app-service.js')` |
+| label-8 entry `p` (through `BytecodeBundles` only) | `P/<p> S`, as a manifest path (`script_url`) | the `ModuleBytecode`, compiled under that URL; `root.js` is the entry |
 
 `packages/bobcat-element/src/section-url.ts` builds the same strings. Same URL
 with the same text deduplicates; different text, or a sheet URL a script also
