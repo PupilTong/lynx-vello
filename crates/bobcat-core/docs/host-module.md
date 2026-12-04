@@ -14,8 +14,11 @@ with the canvas members of every realm kind in
 `declare module "bobcat-internal:host"` block for the MTS realm;
 `"bobcat-internal:worker"` for a worker's, which carries `postWorkerMessage`,
 `closeWorker` and the one-shot `workerName`, and nothing else, the BTS's
-included; and `"bobcat-internal:native-modules"`, which every realm kind
-declares, the MTS realm included, for `invokeNativeModule` alone. The MTS
+included; `"bobcat-internal:native-modules"`, which every realm kind
+declares, the MTS realm included, for `invokeNativeModule` alone; and
+`"bobcat-internal:network"`, which only worker realms declare, for the
+connection members `bobcat:websocket` and `bobcat:event-source` are written
+over (`docs/network.md`). The MTS
 members group as the document's own life, tree vocabulary over numeric
 `NodeId`s, attributes and style, selector queries, the commit, the event
 registrations (`listenerOpened`/`listenerClosed`), the synthetic dispatch
@@ -50,8 +53,9 @@ which holds the runtime. Every other host module
 is a parameter of that call: `MainThreadRuntime::new` passes the document,
 stylesheet, startup-string (the module table among them), event-name and
 nested-page members, the `Worker` members and `bobcat-internal:native-modules`, and
-a worker passes `bobcat-internal:worker` and
-`bobcat-internal:native-modules`, the same `invokeNativeModule` in both. So
+a worker passes `bobcat-internal:worker`,
+`bobcat-internal:native-modules` (the same `invokeNativeModule` in both)
+and `bobcat-internal:network`. So
 is what the realm's `ShadowRealm` children get beyond the core, a
 `realm::child::ChildHostModules`: the MTS realm passes its document members
 and the `Worker` members over a worker owner of each child's own (the
