@@ -182,7 +182,7 @@ code in the owning crate and says so in its report.
 | `crates/bobcat-source` | Owner of Lynx source parsing: ZIP, restricted XML, `.web.bundle`, `.lynx.bundle`. | [AGENTS.md](crates/bobcat-source/AGENTS.md) |
 | `crates/bobcat-core` | The native runtime core: group, view, painter, QuickJS realms, page policy. | [AGENTS.md](crates/bobcat-core/AGENTS.md) |
 | `crates/quickjs-rust-bridge` | Owner-thread-bound safe Rust wrapper around the pinned `vendor/quickjs` submodule. | [AGENTS.md](crates/quickjs-rust-bridge/AGENTS.md) |
-| `crates/vant` | Resource policy below `terminus`: cache tiers, RFC 9111 freshness, MIME pipeline, image sizing, the registry of embedder-held contents, the embedder capability traits (`Fetch`, `Store`, `ImageDecoder`, `Platform`). | [AGENTS.md](crates/vant/AGENTS.md) |
+| `crates/vant` | Resource policy below `terminus`: cache tiers, RFC 9111 freshness, MIME pipeline, image sizing, the registry of embedder-held contents, the embedder capability traits (`Fetch`, `Store`, `ImageDecoder`, `Sockets`, `Platform`). | [AGENTS.md](crates/vant/AGENTS.md) |
 | `crates/bobcat-resources` | Reference resource system over `vant`: the load orchestration plus the native adapters (`NativePlatform`). The browser's adapters are `bobcat-wasm`'s. | [AGENTS.md](crates/bobcat-resources/AGENTS.md) |
 | `crates/bobcat-cli` | The `bobcat` product (`cli`) and the `bobcat-server` screenshot service (`server`), both embedders. | [AGENTS.md](crates/bobcat-cli/AGENTS.md) |
 | `crates/bobcat-wasm` | The pure-Rust `wasm-bindgen` browser embedder and npm facade. | [AGENTS.md](crates/bobcat-wasm/AGENTS.md) |

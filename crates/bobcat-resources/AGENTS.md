@@ -61,7 +61,12 @@ with the `HttpSettings` the system was built with; a refused response
 fail it, any other network error and the end of the body reestablish it
 after the parser's reconnection time with no backoff (tokio's timer
 natively, `executor::sleep` in the browser). Its tests run the loop over a
-scripted `Fetch` (`connections/tests.rs`).
+scripted `Fetch` (`connections/tests.rs`); `tests/connections.rs` runs a
+card's background script through a `ViewResources` against a
+`tokio-tungstenite` server and a raw HTTP event-stream server on
+`127.0.0.1`, with the harness `tests/support/mod.rs` shares with
+`tests/source_startup.rs`, and needs the platform's libcurl as the
+transport's own tests do.
 
 **The native WebSocket client and streaming GET** (`transport/socket.rs`,
 `transport/native.rs`, `transport/curl.rs`): `NativeSockets` is
