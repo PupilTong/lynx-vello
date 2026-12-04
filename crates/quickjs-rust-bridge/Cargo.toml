@@ -18,6 +18,9 @@ bench = false
 [features]
 # Debugger reflection over a realm's values (`src/implementation/devtools.rs`).
 devtools = []
+# The fork's bytecode format as generated tables, checked against the compiled
+# C, and the engine's regular expression compiler (`src/bytecode_abi.rs`).
+bytecode-abi = []
 # The crate is linked into a build script, which no profile links with LTO:
 # its C objects stay machine code in the release profile too (docs/lto.md).
 build-script = []

@@ -44,6 +44,8 @@
     reason = "this private module implements the allocator ABI used by the C translation units"
 )]
 mod allocator;
+#[cfg(feature = "bytecode-abi")]
+pub mod bytecode_abi;
 mod ffi;
 #[allow(
     unsafe_code,
@@ -85,8 +87,12 @@ mod implementation {
     #[cfg(feature = "devtools")]
     pub(crate) mod devtools;
     mod module_bytecode;
+    #[cfg(feature = "bytecode-abi")]
+    mod regexp_compiler;
 
     pub use module_bytecode::ModuleBytecode;
+    #[cfg(feature = "bytecode-abi")]
+    pub use regexp_compiler::RegExpCompiler;
 
     const HOST_INLINE_ARGS: usize = 8;
 
@@ -8736,6 +8742,8 @@ mod implementation {
 }
 
 pub use ffi::MemoryUsage;
+#[cfg(feature = "bytecode-abi")]
+pub use implementation::RegExpCompiler;
 #[cfg(feature = "devtools")]
 pub use implementation::devtools::{
     DescribeLimits, ObjectClass, OwnKeys, OwnProperty, PromiseState, PropertyKey, PropertySlot,

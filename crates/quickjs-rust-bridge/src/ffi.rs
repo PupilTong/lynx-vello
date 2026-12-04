@@ -371,6 +371,32 @@ unsafe extern "C" {
     ) -> *mut QjsValue;
 }
 
+#[cfg(feature = "bytecode-abi")]
+pub(crate) use bytecode_abi::*;
+
+#[cfg(feature = "bytecode-abi")]
+mod bytecode_abi {
+    use std::ffi::c_char;
+    #[cfg(test)]
+    use std::ffi::c_int;
+
+    use super::{QjsContext, QjsRuntime};
+
+    unsafe extern "C" {
+        pub(crate) fn qjs_context_new_bare(runtime: *mut QjsRuntime) -> *mut QjsContext;
+        pub(crate) fn qjs_context_compile_regexp(
+            context: *mut QjsContext,
+            pattern: *const u16,
+            pattern_length: usize,
+            flags: *const c_char,
+            flags_length: usize,
+            out_length: *mut usize,
+        ) -> *mut u8;
+        #[cfg(test)]
+        pub(crate) fn qjs_bytecode_abi_atom_mismatch() -> c_int;
+    }
+}
+
 #[cfg(feature = "devtools")]
 pub(crate) use devtools::*;
 

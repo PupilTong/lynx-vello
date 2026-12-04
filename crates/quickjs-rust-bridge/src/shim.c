@@ -1820,7 +1820,7 @@ static void qjs_context_read_array_buffer(QjsContext *context) {
     }
 }
 
-QjsContext *qjs_context_new(QjsRuntime *runtime) {
+static QjsContext *qjs_context_new_with(QjsRuntime *runtime, int bare) {
     QjsContext *context = calloc(1, sizeof(*context));
 
     if (context == NULL) {
@@ -1830,15 +1830,32 @@ QjsContext *qjs_context_new(QjsRuntime *runtime) {
     context->shadow_eval = JS_UNDEFINED;
     context->array_buffer_resizable = JS_UNDEFINED;
     context->transfer_reviver = JS_UNDEFINED;
-    context->raw = JS_NewContext(runtime->raw);
+    context->raw = bare ? JS_NewContextRaw(runtime->raw)
+                        : JS_NewContext(runtime->raw);
     if (context->raw == NULL) {
         free(context);
         return NULL;
     }
     JS_SetContextOpaque(context->raw, context);
-    qjs_context_read_array_buffer(context);
+    if (!bare) {
+        qjs_context_read_array_buffer(context);
+    }
     return context;
 }
+
+QjsContext *qjs_context_new(QjsRuntime *runtime) {
+    return qjs_context_new_with(runtime, 0);
+}
+
+#ifdef QJS_BRIDGE_BYTECODE_ABI
+/* A realm with only the basic objects (`JS_NewContextRaw`: the object and
+   function prototypes, the global object and the error constructors), for
+   compiling regular expressions: `JS_CompileRegExp` needs nothing else, and
+   its refusal is a `SyntaxError` from the error prototypes it has. */
+QjsContext *qjs_context_new_bare(QjsRuntime *runtime) {
+    return qjs_context_new_with(runtime, 1);
+}
+#endif
 
 void qjs_context_free(QjsContext *context) {
     /* First, before anything below can run a finalizer or a GC: every object
@@ -3003,6 +3020,36 @@ QjsValue *qjs_new_string_utf16(QjsContext *context, const uint16_t *units,
     return qjs_box(context->raw,
                    qjs_string_from_utf16(context->raw, units, length));
 }
+
+#ifdef QJS_BRIDGE_BYTECODE_ABI
+/* Compiles a regular expression to the bytecode a RegExp with that pattern
+   and those flags carries (`JS_CompileRegExp`). The pattern is UTF-16 code
+   units, the flags the flag letters. The bytes are `js_malloc`'d and freed
+   with `qjs_bytecode_free`; NULL leaves the failure as this realm's pending
+   exception. */
+uint8_t *qjs_context_compile_regexp(QjsContext *context,
+                                    const uint16_t *pattern,
+                                    size_t pattern_length, const char *flags,
+                                    size_t flags_length, size_t *out_length) {
+    JSValue pattern_value;
+    JSValue flags_value;
+    uint8_t *bytes = NULL;
+
+    *out_length = 0;
+    pattern_value = qjs_string_from_utf16(context->raw, pattern, pattern_length);
+    if (JS_IsException(pattern_value)) {
+        return NULL;
+    }
+    flags_value = JS_NewStringLen(context->raw, flags, flags_length);
+    if (!JS_IsException(flags_value)) {
+        bytes = JS_CompileRegExp(context->raw, out_length, pattern_value,
+                                 flags_value);
+        JS_FreeValue(context->raw, flags_value);
+    }
+    JS_FreeValue(context->raw, pattern_value);
+    return bytes;
+}
+#endif
 
 /* Well-formed UTF-8 straight into QuickJS's own decoder, which has an ASCII
    fast path that memcpy's into a Latin-1 string. Every Rust `str` qualifies,
