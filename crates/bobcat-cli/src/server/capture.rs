@@ -21,7 +21,7 @@ use bobcat_core::{
     Painter, ScreenMetrics, Screenshot, StyleThreads, ViewSources,
 };
 use bobcat_resources::{Resources, ResourcesConfig};
-use bobcat_source::{DeferredPage, PageSource, ZipSource};
+use bobcat_source::{BundleDecoder, DeferredPage, ZipSource};
 use tokio::sync::oneshot;
 use url::Url;
 
@@ -315,6 +315,7 @@ fn run_capture_worker<B, F>(
         .enable_all()
         .build()
         .expect("the Bobcat capture runtime must initialize");
+    let bundles = BundleDecoder::new();
 
     loop {
         let job = {
@@ -325,28 +326,30 @@ fn run_capture_worker<B, F>(
         if job.response.is_closed() {
             continue;
         }
-        let result = runtime.block_on(capture_page(&job.request, &mut create_view));
+        let result = runtime.block_on(capture_page(&job.request, &bundles, &mut create_view));
         let _ = job.response.send(result);
     }
 }
 
 fn prepare_source(
     request: &CaptureRequest,
+    bundles: &BundleDecoder,
 ) -> Result<(DeferredPage, Option<ZipSource>), CaptureFailure> {
     let mut archive = None;
     let page = match &request.input {
-        CaptureInput::Bytes(bytes) => PageSource::defer(&request.url, bytes.clone()),
+        CaptureInput::Bytes(bytes) => bundles.defer(&request.url, bytes.clone()),
         CaptureInput::Zip(bytes) => {
             let zip = ZipSource::from_bytes(bytes).map_err(|source| CaptureFailure::Zip {
                 url: request.url.clone(),
                 source: Box::new(source),
             })?;
-            let page = zip
-                .page(&request.url)
-                .map_err(|source| CaptureFailure::Zip {
-                    url: request.url.clone(),
-                    source: Box::new(source),
-                })?;
+            let page =
+                bundles
+                    .archive_page(&zip, &request.url)
+                    .map_err(|source| CaptureFailure::Zip {
+                        url: request.url.clone(),
+                        source: Box::new(source),
+                    })?;
             archive = Some(zip);
             Ok(page.into())
         }
@@ -360,15 +363,16 @@ fn prepare_source(
 
 async fn capture_page<B, F>(
     request: &CaptureRequest,
+    bundles: &BundleDecoder,
     create_view: &mut impl FnMut(Resources, &mut ViewSources) -> CaptureView<B>,
 ) -> Result<Screenshot, CaptureFailure>
 where
     B: FnOnce(ImageReports) -> F,
     F: ResourceFetcher + 'static,
 {
-    let (page, archive) = prepare_source(request)?;
+    let (page, archive) = prepare_source(request, bundles)?;
     let wakeup = Arc::new(CaptureWakeup::default());
-    let resources = Resources::new(resources_config(&page, request.timeout), {
+    let resources = Resources::new(resources_config(&page, bundles, request.timeout), {
         let wakeup = Arc::clone(&wakeup);
         move || wakeup.request_event()
     });
@@ -484,11 +488,15 @@ async fn await_host<F: ResourceFetcher + 'static>(
     .map_err(|_| CaptureFailure::timeout("host resources", request.timeout))?
 }
 
-fn resources_config(page: &DeferredPage, timeout: Duration) -> ResourcesConfig {
+fn resources_config(
+    page: &DeferredPage,
+    bundles: &BundleDecoder,
+    timeout: Duration,
+) -> ResourcesConfig {
     ResourcesConfig {
         base_url: Some(page.input_url().clone()),
         request_timeout: timeout,
-        container_installer: Some(std::sync::Arc::new(bobcat_source::BundleDecoder::new())),
+        container_installer: Some(std::sync::Arc::new(bundles.clone())),
         ..ResourcesConfig::default()
     }
 }

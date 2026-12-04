@@ -6,13 +6,13 @@
 //! chooses the cache and wakeup policy for the view it owns.
 //!
 //! A `.web.bundle` is decoded while its view boots: loading reads only its
-//! section table ([`PageSource::defer`]), and the decode and registration run
+//! section table ([`BundleDecoder::defer`]), and the decode and registration run
 //! on the resource system's blocking pool from [`Program::resources`] on,
 //! while the group, the view and the painter are built.
 
 use bobcat_core::{DeviceSize, ScreenMetrics, ViewSources};
 use bobcat_resources::{DiskCacheConfig, NativePlatform, Resources, ResourcesConfig};
-use bobcat_source::{DeferredPage, PageSource};
+use bobcat_source::{BundleDecoder, DeferredPage};
 use url::Url;
 
 use crate::cli::CliError;
@@ -23,6 +23,7 @@ const DISK_CACHE_BUDGET: u64 = 256 * 1024 * 1024;
 pub(crate) struct Program {
     pub(crate) input: String,
     source: DeferredPage,
+    bundles: BundleDecoder,
 }
 
 impl Program {
@@ -38,10 +39,12 @@ impl Program {
     }
 
     fn from_bytes(input: &Url, bytes: Vec<u8>) -> Result<Self, CliError> {
-        let source = PageSource::defer(input, bytes)?;
+        let bundles = BundleDecoder::new();
+        let source = bundles.defer(input, bytes)?;
         Ok(Self {
             input: source.input_url().to_string(),
             source,
+            bundles,
         })
     }
 
@@ -70,7 +73,7 @@ impl Program {
         let resources = Resources::with_platform(
             ResourcesConfig {
                 base_url: Some(self.source.input_url().clone()),
-                container_installer: Some(std::sync::Arc::new(bobcat_source::BundleDecoder::new())),
+                container_installer: Some(std::sync::Arc::new(self.bundles.clone())),
                 ..ResourcesConfig::default()
             },
             platform,
