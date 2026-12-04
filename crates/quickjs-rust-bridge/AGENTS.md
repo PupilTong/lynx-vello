@@ -58,10 +58,10 @@ bytecode instead of compiling. `Context::complete_module_with(name, url,
 text, ModuleCode)` is `complete_module` with the choice: `Compile` (what
 `complete_module` does), `Capture` (compile, and queue the bytecode for
 `Context::take_compiled`), `Cached(bytes)` (read the bytes; if they are not
-this module, compile the text and capture), `Bytecode(bytes)` (read the bytes
-and nothing else: the module has no text, and bytes outside this build's
-frame, bytes `JS_ReadObject` refuses, a value that is not a module, or a
-module compiled under another name fail every import of the name with a
+this module, compile the text and capture), `Bytecode(&ModuleBytecode)` (read
+the module's bytes and nothing else: the module has no text, and bytes
+`JS_ReadObject` refuses, a value that is not a module, or a module compiled
+under another name fail every import of the name with a
 `TypeError` naming it — the shim marks such a source `strict` and keeps the
 refusal as its error — rather than falling back). A strict source's bytes are
 read with the fork's `JS_READ_OBJ_COMPUTE_STACK_SIZE`, which computes every
@@ -71,7 +71,8 @@ read and the runtime's own `register_module_bytecode` read as they always
 have. `Context::compile_module_framed` is `compile_module_bytecode` with the
 frame added (`frame_bytecode`, public for a writer outside the crate), which
 is what `Cached` and `Bytecode` read, and `is_framed_bytecode` is the frame
-check alone, for a caller that refuses bad bytes where it is handed them. The
+check alone. `Bytecode` takes a `ModuleBytecode` (below) and not bytes, so no
+safe caller hands the trusting read bytes nobody vouched for. The
 synchronous loader's counterpart is `register_synchronous_loader_with_code`,
 whose host callback is also told the wrapper's parameter list and answers a
 `RequiredCode { source, cached, capture }`; JSON is never read from bytecode

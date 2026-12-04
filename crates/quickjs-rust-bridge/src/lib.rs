@@ -1550,7 +1550,7 @@ mod implementation {
         Compile,
         Capture,
         Cached(&'a [u8]),
-        Bytecode(&'a [u8]),
+        Bytecode(&'a ModuleBytecode),
     }
 
     #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1813,7 +1813,7 @@ mod implementation {
                 parked.text = text;
                 parked.module = module;
                 let body = match &parked.module {
-                    Some(module) => unframe_bytecode(module.framed()).unwrap_or_default(),
+                    Some(module) => module.payload(),
                     None => parked.text.as_bytes(),
                 };
                 let body = (body.as_ptr(), body.len());
@@ -2029,18 +2029,7 @@ mod implementation {
                     Some(payload) => (Some(payload), false, false),
                     None => (None, true, false),
                 },
-                ModuleCode::Bytecode(framed) => match unframe_bytecode(framed) {
-                    Some(payload) => (Some(payload), false, true),
-                    None => {
-                        return self.complete_module(
-                            name,
-                            Err(&format!(
-                                "module '{name}' cannot be read from the bytecode it was \
-                                 supplied as: it is not in this build's frame"
-                            )),
-                        );
-                    }
-                },
+                ModuleCode::Bytecode(module) => (Some(module.payload()), false, true),
             };
             let text = if strict { "" } else { text };
             let name = c_string(name)?;
@@ -2068,7 +2057,7 @@ mod implementation {
             url: &str,
             module: &ModuleBytecode,
         ) -> Result<(), Error> {
-            self.complete_module_with(name, url, "", ModuleCode::Bytecode(module.framed()))
+            self.complete_module_with(name, url, "", ModuleCode::Bytecode(module))
         }
 
         #[must_use]
@@ -6034,17 +6023,15 @@ mod implementation {
                 ..RuntimeOptions::default()
             })
             .unwrap();
-            let bytecode = compiler
-                .create_context()
-                .unwrap()
-                .compile_module_framed(
-                    "lynx:Echo",
-                    "import { base } from 'app:///base.mjs';\n\
-                     export const url = import.meta.url;\n\
-                     export const value = base + 1;",
-                )
-                .unwrap();
-            assert!(is_framed_bytecode(&bytecode));
+            let bytecode = ModuleBytecode::compile(
+                &compiler.create_context().unwrap(),
+                "lynx:Echo",
+                "import { base } from 'app:///base.mjs';\n\
+                 export const url = import.meta.url;\n\
+                 export const value = base + 1;",
+            )
+            .unwrap();
+            assert!(is_framed_bytecode(bytecode.framed()));
             let (mut runtime, realm) = runtime_and_realm();
             realm
                 .complete_module_with(
@@ -6090,19 +6077,27 @@ mod implementation {
             };
             let good = compile("lynx:Echo");
             let payload = &good[BYTECODE_FRAME_HEADER..];
-            let cases: [(&str, Vec<u8>); 7] = [
+            for (case, bytes) in [
                 ("unframed garbage", b"not bytecode at all".to_vec()),
-                ("framed garbage", frame_bytecode(b"definitely not quickjs")),
                 ("truncated", good[..good.len() - 3].to_vec()),
-                (
-                    "cut inside the module",
-                    frame_bytecode(&payload[..payload.len() / 2]),
-                ),
                 ("another build", {
                     let mut foreign = good.clone();
                     foreign[0] ^= 1;
                     foreign
                 }),
+            ] {
+                // SAFETY: the frame check refuses these bytes before
+                // anything reads the payload.
+                let refused = unsafe { ModuleBytecode::from_framed(bytes) }
+                    .expect_err(&format!("{case}: the frame is refused"));
+                assert_eq!(refused.kind, ErrorKind::InvalidInput, "{case}");
+            }
+            let cases: [(&str, Vec<u8>); 4] = [
+                ("framed garbage", frame_bytecode(b"definitely not quickjs")),
+                (
+                    "cut inside the module",
+                    frame_bytecode(&payload[..payload.len() / 2]),
+                ),
                 ("another module's", compile("lynx:Other")),
                 (
                     "a CommonJS wrapper",
@@ -6110,13 +6105,18 @@ mod implementation {
                 ),
             ];
             for (case, bytes) in cases {
+                // SAFETY: test bytes the fork's reader refuses at a check it
+                // makes (a truncated or unknown tag, a module of another
+                // name, a value that is not a module) before it would run
+                // anything, the refusals this test asserts.
+                let module = unsafe { ModuleBytecode::from_framed(bytes) }.unwrap();
                 let (mut runtime, realm) = runtime_and_realm();
                 realm
                     .complete_module_with(
                         "lynx:Echo",
                         "lynx:Echo",
                         "globalThis.textRan = true; export const value = 2;",
-                        ModuleCode::Bytecode(&bytes),
+                        ModuleCode::Bytecode(&module),
                     )
                     .unwrap_or_else(|error| panic!("{case}: {error:?}"));
                 for attempt in ["first", "second"] {

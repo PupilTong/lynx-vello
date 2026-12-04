@@ -346,11 +346,11 @@ impl ScriptEngine {
         &self,
         runtime: &mut ScriptRuntime,
         name: &str,
-        bytecode: &[u8],
+        module: &quickjs::ModuleBytecode,
     ) -> Result<(), ScriptError> {
         const PHASE: ScriptErrorPhase = ScriptErrorPhase::ExecuteModule;
         self.realm
-            .complete_module_with(name, name, "", quickjs::ModuleCode::Bytecode(bytecode))
+            .complete_module_bytecode(name, name, module)
             .map_err(|error| map_quickjs_error(error, PHASE))?;
         let result = self
             .realm
@@ -749,7 +749,10 @@ impl fmt::Debug for ScriptRuntime {
     }
 }
 
-pub(crate) fn compile_module_framed(name: &str, source: &str) -> Result<Vec<u8>, ScriptError> {
+pub(crate) fn compile_module_bytecode(
+    name: &str,
+    source: &str,
+) -> Result<quickjs::ModuleBytecode, ScriptError> {
     let compiler = quickjs::Runtime::with_options(quickjs::RuntimeOptions {
         strip_source: true,
         ..QuickJsConfig::default().runtime_options
@@ -757,7 +760,7 @@ pub(crate) fn compile_module_framed(name: &str, source: &str) -> Result<Vec<u8>,
     .map_err(|error| map_quickjs_error(error, ScriptErrorPhase::Initialize))?;
     compiler
         .create_context()
-        .and_then(|realm| realm.compile_module_framed(name, source))
+        .and_then(|realm| quickjs::ModuleBytecode::compile(&realm, name, source))
         .map_err(|error| map_quickjs_error(error, ScriptErrorPhase::RegisterModule))
 }
 

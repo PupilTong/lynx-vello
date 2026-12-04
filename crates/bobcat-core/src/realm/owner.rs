@@ -71,7 +71,7 @@ use std::cell::RefCell;
 use std::future::Future;
 use std::rc::Rc;
 
-use bytes::Bytes;
+use quickjs_rust_bridge::ModuleBytecode;
 
 use super::RealmCore;
 use super::child::{ChildKey, ChildRealms};
@@ -259,8 +259,8 @@ fn epilogue<O: RealmOwner>(owner: &Rc<O>, realm: &mut O::Realm, js: &mut ScriptR
             continue;
         }
         if url.starts_with(NATIVE_MODULE_ESM_PREFIX) {
-            let bytecode = owner.host().native_esms().get(&url).cloned();
-            spawn(owner, load_native_esm(Rc::clone(owner), url, bytecode));
+            let module = owner.host().native_esms().get(&url).cloned();
+            spawn(owner, load_native_esm(Rc::clone(owner), url, module));
             continue;
         }
         let answer = owner.host().request(SourceRequest::Module(url.clone()));
@@ -346,12 +346,12 @@ async fn load_module<O: RealmOwner>(owner: Rc<O>, url: String, answer: SourceAns
     .await;
 }
 
-async fn load_native_esm<O: RealmOwner>(owner: Rc<O>, url: String, bytecode: Option<Bytes>) {
+async fn load_native_esm<O: RealmOwner>(owner: Rc<O>, url: String, module: Option<ModuleBytecode>) {
     let completing = Rc::clone(&owner);
     enter(&owner, JobKind::Module, move |realm, js| {
         let engine = &O::core(realm).engine;
-        let completed = if let Some(bytecode) = &bytecode {
-            engine.complete_module_bytecode(js, &url, bytecode)
+        let completed = if let Some(module) = &module {
+            engine.complete_module_bytecode(js, &url, module)
         } else {
             let name = &url[NATIVE_MODULE_ESM_PREFIX.len()..];
             engine.complete_module(
@@ -538,12 +538,8 @@ mod tests {
         assert_eq!(source, LoadedModule::Text("export {};".to_owned()));
         let runtime = quickjs_rust_bridge::Runtime::new().unwrap();
         let compiler = runtime.create_context().unwrap();
-        let module = quickjs_rust_bridge::ModuleBytecode::compile(
-            &compiler,
-            "app:///compiled.js",
-            "export {};",
-        )
-        .unwrap();
+        let module =
+            ModuleBytecode::compile(&compiler, "app:///compiled.js", "export {};").unwrap();
         let answered = module_answer(
             REQUESTED,
             LoadedSource::ModuleBytecode {

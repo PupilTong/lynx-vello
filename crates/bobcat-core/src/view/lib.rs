@@ -102,8 +102,6 @@ pub enum EngineError {
     PainterAttached,
     #[error("two native modules are named `{0}`")]
     DuplicateNativeModule(String),
-    #[error("the ES module of native module `{0}` is not bytecode this build of the engine wrote")]
-    InvalidNativeModuleEsm(String),
     #[cfg(feature = "devtools")]
     #[error("this view was created without `ViewSources::devtools`")]
     DevtoolsDisabled,
@@ -516,12 +514,9 @@ fn read_native_modules(
         }
         let esm = module.esm();
         if let Some(esm) = &esm {
-            if !quickjs_rust_bridge::is_framed_bytecode(&esm.bytecode) {
-                return Err(EngineError::InvalidNativeModuleEsm(name.to_owned()));
-            }
             esms.push((
                 crate::native_module::native_module_esm_specifier(name),
-                esm.bytecode.clone(),
+                esm.module.clone(),
             ));
         }
         table.push(crate::native_module::TableEntry {

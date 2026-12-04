@@ -4,7 +4,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use super::{Context, Error, ErrorKind, ErrorPhase, check_frame};
+use super::{BYTECODE_FRAME_HEADER, Context, Error, ErrorKind, ErrorPhase, check_frame};
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct ModuleBytecode(Arc<[u8]>);
@@ -48,5 +48,9 @@ impl ModuleBytecode {
     #[must_use]
     pub fn framed(&self) -> &[u8] {
         &self.0
+    }
+
+    pub(super) fn payload(&self) -> &[u8] {
+        &self.0[BYTECODE_FRAME_HEADER..]
     }
 }

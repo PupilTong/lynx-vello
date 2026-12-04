@@ -386,12 +386,12 @@ impl TestViewSpec {
         source: &str,
         import_before_entry: bool,
     ) -> Self {
-        let bytecode = crate::native_module::compile_native_module_esm(name, source)
+        let module = crate::native_module::compile_native_module_esm(name, source)
             .expect("the test ES module compiles");
         self.echo_modules.push((
             name,
             Some(crate::native_module::NativeModuleEsm {
-                bytecode: bytecode.into(),
+                module,
                 import_before_entry,
             }),
         ));

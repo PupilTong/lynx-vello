@@ -94,10 +94,10 @@ view's realms by token (`canvasDetach`/`canvasAttach`,
   leaves it out of the count of applied commands) or the worker's inbox;
   `deliver` calls `bobcat:native-modules` in the realm that made the call.
   A module may also supply one ES module as bytecode (`NativeModule::esm`,
-  written by `compile_native_module_esm`): the view keeps the bytes in one
+  a `ModuleBytecode`, written by `compile_native_module_esm`): the view keeps it in one
   `NativeModuleEsms` table its `HostOutbox`es carry, a worker realm's import
   of `lynx:<name>` is completed from it by `realm/owner.rs`'s
-  `load_native_esm` (`ModuleCode::Bytecode`, never text, never the
+  `load_native_esm` (`complete_module_bytecode`, never text, never the
   fetcher), and the module table's third field names which modules the BTS
   imports before its entry.
   `view/` holds
