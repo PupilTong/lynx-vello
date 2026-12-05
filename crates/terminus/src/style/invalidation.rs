@@ -274,9 +274,9 @@ impl<T> Document<T> {
             .split(' ')
             .eq(node.classes.iter().map(AsRef::<str>::as_ref));
         let text = if canonical {
-            String::new()
+            Atom::default()
         } else {
-            classes.to_owned()
+            Atom::from(classes)
         };
         node.set_attr_local_name(CLASS.clone(), text);
         self.drain_reactions(base);
@@ -292,7 +292,7 @@ impl<T> Document<T> {
         self.note_class_attribute_change(id);
         let node = self.live_node_mut(id);
         node.classes.push(class);
-        node.set_attr_local_name(CLASS.clone(), String::new());
+        node.set_attr_local_name(CLASS.clone(), Atom::default());
         let new = self.observed_class_value(id);
         self.enqueue_attribute_changed_values(id, &CLASS, old, new);
         self.drain_reactions(base);
@@ -308,7 +308,7 @@ impl<T> Document<T> {
         self.note_class_attribute_change(id);
         let node = self.live_node_mut(id);
         node.classes.retain(|existing| *existing != class);
-        node.set_attr_local_name(CLASS.clone(), String::new());
+        node.set_attr_local_name(CLASS.clone(), Atom::default());
         let new = self.observed_class_value(id);
         self.enqueue_attribute_changed_values(id, &CLASS, old, new);
         self.drain_reactions(base);
@@ -328,9 +328,10 @@ impl<T> Document<T> {
         }
         self.note_id_attribute_change(id);
         let node = self.live_node_mut(id);
-        node.id_attribute = value.map(Atom::from);
-        match value {
-            Some(value) => node.set_attr_local_name(ID.clone(), value.to_owned()),
+        let atom = value.map(Atom::from);
+        node.id_attribute.clone_from(&atom);
+        match atom {
+            Some(atom) => node.set_attr_local_name(ID.clone(), atom),
             None => node.remove_attr_local_name(&ID),
         }
         if self.live(id).in_svg_namespace() {
@@ -358,11 +359,12 @@ impl<T> Document<T> {
         self.enqueue_attribute_changed(id, &name, Some(value));
         self.note_attribute_change(id, &name);
         let node = self.live_node_mut(id);
+        let value = Atom::from(value);
         if node.in_svg_namespace() {
-            node.set_attr_local_name(name.clone(), value.to_owned());
+            node.set_attr_local_name(name.clone(), value);
             self.reflect_svg_attribute(id, &name);
         } else {
-            node.set_attr_local_name(name, value.to_owned());
+            node.set_attr_local_name(name, value);
         }
         if let Some(on) = pseudo {
             self.note_pseudo_attribute(id, on);
@@ -608,7 +610,7 @@ impl<T> Document<T> {
             Some(Arc::new(self.style_engine().shared_lock().wrap(parsed)))
         };
         self.note_attribute_change(id, &STYLE);
-        self.apply_inline_style_block(id, block, Some(css.to_owned()));
+        self.apply_inline_style_block(id, block, Some(Atom::from(css)));
         self.drain_reactions(base);
     }
 
@@ -632,7 +634,7 @@ impl<T> Document<T> {
         self.note_attribute_change(id, &STYLE);
         let mut block = self.live_node_mut(id).parsed_inline_style.take();
         self.style_engine().apply_style_update(&mut block, update);
-        self.apply_inline_style_block(id, block, Some(String::new()));
+        self.apply_inline_style_block(id, block, Some(Atom::default()));
         let new = self.observed_style_value(id);
         self.enqueue_attribute_changed_values(id, &STYLE, old, new);
         self.drain_reactions(base);
@@ -671,7 +673,7 @@ impl<T> Document<T> {
         let base = self.begin_reactions();
         let old = self.observed_style_value(id);
         self.note_attribute_change(id, &STYLE);
-        self.apply_inline_style_block(id, block, Some(String::new()));
+        self.apply_inline_style_block(id, block, Some(Atom::default()));
         let new = self.observed_style_value(id);
         self.enqueue_attribute_changed_values(id, &STYLE, old, new);
         self.drain_reactions(base);
@@ -688,7 +690,7 @@ impl<T> Document<T> {
         &mut self,
         id: NodeId,
         block: Option<Arc<Locked<PropertyDeclarationBlock>>>,
-        css: Option<String>,
+        css: Option<Atom>,
     ) {
         self.note_visual_mutation();
         let node = self.live_node_mut(id);
@@ -922,7 +924,7 @@ fn push_changed_attr(snapshot: &mut Snapshot, name: &LocalName) {
 }
 
 fn build_snapshot<T>(node: &Node<T>, style_text: bool) -> Snapshot {
-    let mut attrs: Vec<(AttrIdentifier, AttrValue)> = Vec::new();
+    let mut attrs: Vec<(AttrIdentifier, AttrValue)> = Vec::with_capacity(node.attrs.len());
 
     if let Some(id_atom) = &node.id_attribute {
         attrs.push((
@@ -939,21 +941,30 @@ fn build_snapshot<T>(node: &Node<T>, style_text: bool) -> Snapshot {
             ),
         ));
     }
-    for (name, stored) in &node.attrs {
-        if matches!(name.0.as_ref(), "id" | "class") {
+    for attr in &node.attrs {
+        if attr.local_name == *ID {
             continue;
         }
-        let attr_value = if *name == *PART {
-            AttrValue::from_serialized_tokenlist(stored.clone())
+        if attr.local_name == *CLASS {
+            if node.classes.is_empty() {
+                attrs.push((
+                    attr_identifier(CLASS.clone()),
+                    AttrValue::TokenList(std::sync::OnceLock::new(), Vec::new()),
+                ));
+            }
+            continue;
+        }
+        let value = if attr.local_name == *PART {
+            AttrValue::from_serialized_tokenlist(attr.value.as_str().to_owned())
+        } else if attr.local_name == *STYLE && style_text && attr.value.is_empty() {
+            AttrValue::String(
+                node.attribute_text(&attr.local_name, attr.value.as_str())
+                    .into_owned(),
+            )
         } else {
-            let value = if style_text || *name != *STYLE {
-                node.attribute_text(name, stored).into_owned()
-            } else {
-                stored.clone()
-            };
-            AttrValue::String(value)
+            AttrValue::Atom(attr.value.clone())
         };
-        attrs.push((attr_identifier(name.clone()), attr_value));
+        attrs.push((attr_identifier(attr.local_name.clone()), value));
     }
     let mut snapshot = Snapshot::new();
     snapshot.state = Some(node.element_state());
@@ -1515,5 +1526,68 @@ mod tests {
             .remove_element_state(child, stylo_dom::ElementState::HOVER);
         doc.flush();
         assert_eq!(doc.color(child), crate::test_common::rgb(0, 0, 255));
+    }
+
+    #[test]
+    fn repeated_attribute_and_class_mutations_preserve_snapshot_invalidation() {
+        let mut doc = Doc::with_css(
+            "view { color: rgb(0, 0, 0) } \
+             view[data-scope=\"42\"] { color: rgb(10, 20, 30) } \
+             view[data-scope=\"scope-long-value-99\"] { color: rgb(40, 50, 60) } \
+             view[data-scope=\"42\"].hot { color: rgb(255, 0, 0) } \
+             view[data-empty=\"\"] { background-color: rgb(1, 2, 3) }",
+        );
+        let root = doc.root;
+        let el = doc.el(root, "view");
+        doc.dom.set_attribute(el, "data-scope", "42");
+        doc.flush();
+        assert_eq!(doc.color(el), crate::test_common::rgb(10, 20, 30));
+
+        doc.dom.add_class(el, "hot");
+        doc.dom.remove_class(el, "hot");
+        doc.dom.add_class(el, "hot");
+        doc.flush();
+        assert_eq!(doc.color(el), crate::test_common::rgb(255, 0, 0));
+
+        doc.dom
+            .set_attribute(el, "data-scope", "scope-long-value-99");
+        doc.dom.remove_class(el, "hot");
+        doc.flush();
+        assert_eq!(doc.color(el), crate::test_common::rgb(40, 50, 60));
+
+        doc.dom.set_attribute(el, "data-empty", "");
+        doc.flush();
+        assert_eq!(doc.value(el, "background-color"), "rgb(1, 2, 3)");
+
+        doc.dom.remove_attribute(el, "data-empty");
+        doc.dom.remove_attribute(el, "data-scope");
+        doc.flush();
+        assert_eq!(doc.color(el), crate::test_common::rgb(0, 0, 0));
+        assert_eq!(doc.value(el, "background-color"), "rgba(0, 0, 0, 0)");
+    }
+
+    #[test]
+    fn part_attribute_mutation_with_part_rule_invalidates_without_panicking() {
+        let mut doc = Doc::with_css("host.hot::part(knob) { color: rgb(255, 0, 0) }");
+        let root = doc.root;
+        let host = doc.el(root, "host.hot");
+        let shadow = doc
+            .dom
+            .attach_shadow(host, crate::tree::shadow::ShadowRootMode::Open);
+        doc.dom.add_shadow_stylesheet(
+            shadow,
+            "view { color: rgb(0, 0, 255) } \
+             view[part=\"knob\"] { opacity: 0.5 }",
+        );
+        let inner = doc.el(shadow, "view[part=knob]");
+        doc.flush();
+        assert_eq!(doc.color(inner), crate::test_common::rgb(255, 0, 0));
+        assert_eq!(doc.value(inner, "opacity"), "0.5");
+
+        doc.dom.set_attribute(inner, "part", "other");
+        doc.dom.remove_class(host, "hot");
+        doc.flush();
+        assert_eq!(doc.color(inner), crate::test_common::rgb(0, 0, 255));
+        assert_eq!(doc.value(inner, "opacity"), "1");
     }
 }
