@@ -224,6 +224,9 @@ typedef int QjsHostDispatch(void *opaque, QjsContext *context, void *handler,
 typedef void QjsHostRelease(void *opaque, void *handler);
 
 
+typedef void QjsHostFinishResult(void *opaque);
+
+
 typedef struct QjsRuntime {
     JSRuntime *raw;
     QjsUnhandledRejection *rejection_head;
@@ -235,6 +238,7 @@ typedef struct QjsRuntime {
     void *interrupt_opaque;
     QjsHostDispatch *host_dispatch;
     QjsHostRelease *host_release;
+    QjsHostFinishResult *host_finish_result;
     void *host_opaque;
     JSClassID host_owner_class_id;
     /* A `ShadowRealm` instance, and the object a wrapped function or a
@@ -3294,9 +3298,12 @@ static JSValue qjs_host_failure(JSContext *raw_context,
 
 void qjs_runtime_set_host_dispatch(QjsRuntime *runtime,
                                    QjsHostDispatch *dispatch,
-                                   QjsHostRelease *release, void *opaque) {
+                                   QjsHostRelease *release,
+                                   QjsHostFinishResult *finish_result,
+                                   void *opaque) {
     runtime->host_dispatch = dispatch;
     runtime->host_release = release;
+    runtime->host_finish_result = finish_result;
     runtime->host_opaque = opaque;
 }
 
@@ -3335,15 +3342,17 @@ static int qjs_host_is_fixed_array_buffer(QjsContext *context,
     return answer;
 }
 
-/* Describes one argument for the host. A fixed-length `ArrayBuffer` is
-   copied, once, into a buffer the trampoline owns until the dispatch
-   returns: a host function can run code of the realm while it holds the
-   bytes (any host function can call into its realm, not only a reentrant
-   one), and that code can write the buffer through a view, detach it
-   (`transfer`), or free its storage (`transfer` to another length), none of
-   which a borrow of the realm's own storage would survive. */
-static void qjs_host_describe(QjsContext *context, JSValueConst value,
-                              QjsHostArg *slot) {
+/* Describes one argument for the host. When `borrow_bytes` is 0, a
+   fixed-length `ArrayBuffer` is copied, once, into a buffer the trampoline
+   owns until the dispatch returns: a general host function can run code of
+   the realm while it holds the bytes, and that code can write, detach, or
+   resize/transfer the buffer. When `borrow_bytes` is nonzero (Pass 1 of
+   `qjs_host_leaf_trampoline`), a fixed-length `ArrayBuffer` is checked for
+   detachment (to preserve left-to-right first-refusal error ordering) and
+   marked `QJS_ARG_BYTES` with `text = NULL`, deferring pointer borrowing
+   until Pass 2 after all JS-touching argument checks have completed. */
+static void qjs_host_describe_arg(QjsContext *context, JSValueConst value,
+                                  QjsHostArg *slot, int borrow_bytes) {
     JSContext *raw_context = context->raw;
     int fixed;
 
@@ -3394,6 +3403,15 @@ static void qjs_host_describe(QjsContext *context, JSValueConst value,
             slot->kind = QJS_ARG_FAILED;
             return;
         }
+        if (borrow_bytes) {
+            /* Do not retain `data` across subsequent Pass 1 argument
+               conversions: Pass 2 resolves `JS_GetArrayBuffer` right before
+               invoking the leaf host function. */
+            slot->kind = QJS_ARG_BYTES;
+            slot->text = NULL;
+            slot->text_len = 0;
+            return;
+        }
         if (length > 0) {
             copy = js_malloc(raw_context, length);
             if (copy == NULL) {
@@ -3425,19 +3443,29 @@ static void qjs_host_describe(QjsContext *context, JSValueConst value,
     }
 }
 
-/* Releases whatever one described argument holds. Every kind that carries
-   bytes owns them: a string is `JS_ToCStringLen2`'s, a structured clone is
-   `JS_WriteObject`'s, and an `ArrayBuffer`'s bytes are the describer's copy
-   (NULL when it was empty). */
-static void qjs_host_release_arg(JSContext *raw_context, QjsHostArg *slot) {
+static void qjs_host_describe(QjsContext *context, JSValueConst value,
+                              QjsHostArg *slot) {
+    qjs_host_describe_arg(context, value, slot, 0);
+}
+
+/* Releases whatever one described argument holds. Strings and structured clones
+   always own their buffers; `QJS_ARG_BYTES` owns a `js_malloc` copy unless
+   `borrowed_bytes` is nonzero (borrowed directly from QuickJS `JSArrayBuffer`
+   storage for the duration of a leaf host call). */
+static void qjs_host_release_arg_with(JSContext *raw_context, QjsHostArg *slot,
+                                      int borrowed_bytes) {
     if (slot->kind == QJS_ARG_STRING) {
         JS_FreeCString(raw_context, (const char *)slot->text);
     } else if (slot->kind == QJS_ARG_STRUCTURED ||
-               slot->kind == QJS_ARG_BYTES) {
+               (slot->kind == QJS_ARG_BYTES && !borrowed_bytes)) {
         js_free(raw_context, (void *)slot->text);
     }
     slot->text = NULL;
     slot->text_len = 0;
+}
+
+static void qjs_host_release_arg(JSContext *raw_context, QjsHostArg *slot) {
+    qjs_host_release_arg_with(raw_context, slot, 0);
 }
 
 /* Makes the `ArrayBuffer` a host function's returned bytes become, taking
@@ -3644,25 +3672,33 @@ int qjs_call_member(QjsContext *context, const QjsValue *target, uint32_t atom,
 }
 
 
-static JSValue qjs_host_trampoline(JSContext *raw_context,
-                                   JSValueConst this_value, int argc,
-                                   JSValueConst *argv, int magic,
-                                   JSValue *func_data) {
+static JSValue qjs_host_finish_call(QjsRuntime *runtime,
+                                    JSContext *raw_context, int status,
+                                    const QjsHostResult *result) {
+    JSValue returned = (status & 1) != 0 ? qjs_host_failure(raw_context, result)
+                                         : qjs_host_build(raw_context, result);
+
+    if ((status & 2) != 0 && runtime->host_finish_result != NULL) {
+        runtime->host_finish_result(runtime->host_opaque);
+    }
+    return returned;
+}
+
+static JSValue qjs_host_trampoline_impl(JSContext *raw_context, int argc,
+                                        JSValueConst *argv, JSValue *func_data,
+                                        int borrow_bytes) {
     QjsContext *context = JS_GetContextOpaque(raw_context);
     QjsRuntime *runtime;
     QjsHostArg inline_arguments[QJS_HOST_INLINE_ARGS];
     QjsHostArg *arguments = inline_arguments;
     QjsHostOwner *owner;
     QjsHostResult result;
-    JSValue returned;
     void *handler;
     int status;
     int count;
     int described;
     int refused = 0;
 
-    (void)this_value;
-    (void)magic;
     if (context == NULL) {
         return JS_ThrowInternalError(raw_context, "this realm is being released");
     }
@@ -3686,24 +3722,46 @@ static JSValue qjs_host_trampoline(JSContext *raw_context,
             return JS_EXCEPTION;
         }
     }
-    /* An argument the serializer refuses ends the call before the host sees
-       any of it: the exception it already threw is what reaches the JS caller,
-       so `postMessage(function(){})` is a `TypeError` at the call rather than
-       a host-side refusal wearing a different message. Describing stops at
-       that argument, so the exception the caller sees is the *first* refusal
-       rather than whichever argument threw last. `described` is then how many
-       slots hold anything to release. */
+    /* Pass 1: describe all arguments left-to-right so the JS caller observes
+       the first refusal. When `borrow_bytes` is nonzero (leaf host call),
+       fixed `ArrayBuffer` slots are only validated for detachment here; their
+       backing-store pointers are not retained until Pass 2. */
     for (described = 0; described < argc; ++described) {
-        qjs_host_describe(context, argv[described], &arguments[described]);
+        qjs_host_describe_arg(context, argv[described], &arguments[described],
+                              borrow_bytes);
         if (arguments[described].kind == QJS_ARG_FAILED) {
             refused = 1;
             ++described;
             break;
         }
     }
+    /* Pass 2 (leaf calls only): resolve `JS_GetArrayBuffer` for every
+       `QJS_ARG_BYTES` slot *after* all Pass 1 conversions, `JS_Call`
+       intrinsic checks, and `JS_WriteObject` calls have completed.
+       SAFETY: No QuickJS API runs between Pass 2 and `host_dispatch`, `argv`
+       is rooted on QuickJS's interpreter stack for the entire call, and Rust's
+       `HostTable::in_leaf_host_call` guard panics on any attempt by the leaf
+       closure to re-enter QuickJS, so the backing store cannot be detached,
+       resized, or freed while Rust borrows `&[u8]`. */
+    if (!refused && borrow_bytes) {
+        for (count = 0; count < argc; ++count) {
+            if (arguments[count].kind == QJS_ARG_BYTES) {
+                size_t length = 0;
+                const uint8_t *data =
+                    JS_GetArrayBuffer(raw_context, &length, argv[count]);
+                if (data == NULL) {
+                    refused = 1;
+                    break;
+                }
+                arguments[count].text = length == 0 ? NULL : data;
+                arguments[count].text_len = length;
+            }
+        }
+    }
     if (refused) {
         for (count = 0; count < described; ++count) {
-            qjs_host_release_arg(raw_context, &arguments[count]);
+            qjs_host_release_arg_with(raw_context, &arguments[count],
+                                      borrow_bytes);
         }
         if (arguments != inline_arguments) {
             free(arguments);
@@ -3719,17 +3777,31 @@ static JSValue qjs_host_trampoline(JSContext *raw_context,
                                     (size_t)argc, arguments, &result);
 
     for (count = 0; count < argc; ++count) {
-        qjs_host_release_arg(raw_context, &arguments[count]);
+        qjs_host_release_arg_with(raw_context, &arguments[count], borrow_bytes);
     }
     if (arguments != inline_arguments) {
         free(arguments);
     }
 
-    if (status != 0) {
-        return qjs_host_failure(raw_context, &result);
-    }
-    returned = qjs_host_build(raw_context, &result);
-    return returned;
+    return qjs_host_finish_call(runtime, raw_context, status, &result);
+}
+
+static JSValue qjs_host_trampoline(JSContext *raw_context,
+                                   JSValueConst this_value, int argc,
+                                   JSValueConst *argv, int magic,
+                                   JSValue *func_data) {
+    (void)this_value;
+    (void)magic;
+    return qjs_host_trampoline_impl(raw_context, argc, argv, func_data, 0);
+}
+
+static JSValue qjs_host_leaf_trampoline(JSContext *raw_context,
+                                        JSValueConst this_value, int argc,
+                                        JSValueConst *argv, int magic,
+                                        JSValue *func_data) {
+    (void)this_value;
+    (void)magic;
+    return qjs_host_trampoline_impl(raw_context, argc, argv, func_data, 1);
 }
 
 
@@ -3908,16 +3980,17 @@ static JSValue qjs_host_transfer_trampoline(JSContext *raw_context,
     if (arguments != inline_arguments) {
         free(arguments);
     }
-    if (status != 0) {
-        return qjs_host_failure(raw_context, &result);
-    }
-    return qjs_host_build(raw_context, &result);
+    return qjs_host_finish_call(runtime, raw_context, status, &result);
 }
 
 
 /* The highest message index a transfer host function may have: its list
    must sit inside the eight-bit length `JS_NewCFunctionData` keeps. */
 #define QJS_TRANSFER_AT_MAX (UINT8_MAX - 2)
+
+/* `transfer_at` of `qjs_new_host_function` that makes a leaf host function
+   (zero-copy fixed `ArrayBuffer` borrow). */
+#define QJS_HOST_LEAF (-3)
 
 #ifdef QJS_BRIDGE_DEVTOOLS
 
@@ -4518,17 +4591,15 @@ static JSValue qjs_host_value_trampoline(JSContext *raw_context,
     if (arguments != inline_arguments) {
         free(arguments);
     }
-    if (status != 0) {
-        return qjs_host_failure(raw_context, &result);
-    }
-    return qjs_host_build(raw_context, &result);
+    return qjs_host_finish_call(runtime, raw_context, status, &result);
 }
 
 #endif
 
-/* `transfer_at` < 0 makes an ordinary host function; otherwise its argument
-   `transfer_at` is a message and `transfer_at + 1` that message's transfer
-   list (`qjs_host_transfer_trampoline`). */
+/* `transfer_at` < 0 makes an ordinary host function (`QJS_HOST_LEAF` for
+   zero-copy leaf, `QJS_HOST_VALUES` for devtools values); otherwise its
+   argument `transfer_at` is a message and `transfer_at + 1` that message's
+   transfer list (`qjs_host_transfer_trampoline`). */
 QjsValue *qjs_new_host_function(QjsContext *context, const char *name,
                                 int length, void *handler, int transfer_at) {
     JSContext *raw_context = context->raw;
@@ -4560,7 +4631,10 @@ QjsValue *qjs_new_host_function(QjsContext *context, const char *name,
                                        length, 0, 1, &data);
     } else
 #endif
-    if (transfer_at < 0) {
+    if (transfer_at == QJS_HOST_LEAF) {
+        function = JS_NewCFunctionData(raw_context, qjs_host_leaf_trampoline,
+                                       length, 0, 1, &data);
+    } else if (transfer_at < 0) {
         function = JS_NewCFunctionData(raw_context, qjs_host_trampoline, length,
                                        0, 1, &data);
     } else if (transfer_at > QJS_TRANSFER_AT_MAX) {

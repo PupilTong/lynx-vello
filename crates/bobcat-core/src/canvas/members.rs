@@ -34,7 +34,7 @@ macro_rules! members {
         const NAME: &str = concat!("bobcat-internal:host.", stringify!($name));
         let table = Rc::clone($table);
         let arity = 0u8 $(+ { let _ = stringify!($arg); 1u8 })*;
-        $engine.register_host_module_function(
+        $engine.register_leaf_host_module_function(
             HOST_MODULE_SPECIFIER,
             stringify!($name),
             arity,
@@ -95,7 +95,7 @@ fn install_transfer(
     const NAME: &str = "bobcat-internal:host.canvasTransferControl";
     let table = Rc::clone(table);
     let document = Weak::clone(document);
-    engine.register_host_module_function(
+    engine.register_leaf_host_module_function(
         HOST_MODULE_SPECIFIER,
         "canvasTransferControl",
         1,

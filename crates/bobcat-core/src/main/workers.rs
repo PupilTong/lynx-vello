@@ -107,7 +107,7 @@ pub(super) struct WorkerOwner {
 impl WorkerOwner {
     pub(super) fn install(self: &Rc<Self>, engine: &mut ScriptEngine) -> Result<(), ScriptError> {
         let creator = Rc::downgrade(self);
-        engine.register_host_module_function(
+        engine.register_leaf_host_module_function(
             HOST_MODULE_SPECIFIER,
             "createWorker",
             3,
@@ -151,7 +151,7 @@ impl WorkerOwner {
             },
         )?;
         let sender = Rc::downgrade(self);
-        engine.register_host_module_function(
+        engine.register_leaf_host_module_function(
             HOST_MODULE_SPECIFIER,
             "sendWorkerMessage",
             2,
@@ -168,7 +168,7 @@ impl WorkerOwner {
             },
         )?;
         let terminator = Rc::downgrade(self);
-        engine.register_host_module_function(
+        engine.register_leaf_host_module_function(
             HOST_MODULE_SPECIFIER,
             "terminateWorker",
             1,

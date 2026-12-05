@@ -49,7 +49,12 @@ resolved against the view's base, as the fetcher resolves what it is handed),
 over a `CanvasTable` of the realm's own (`docs/canvas.md`), and then the
 global `ShadowRealm` (below). Registering a host member takes no runtime borrow: it
 enters no JavaScript, and a child is furnished from inside the parent's entry,
-which holds the runtime. Every other host module
+which holds the runtime. Pure non-reentrant host members that never enter
+JavaScript (the canvas members, the `Worker` members `createWorker`/
+`sendWorkerMessage`/`terminateWorker`, and `bobcat-internal:worker`'s
+`workerName`/`postWorkerMessage`/`closeWorker`) register through
+`ScriptEngine::register_leaf_host_module_function`, so fixed `ArrayBuffer`
+arguments borrow QuickJS storage zero-copy instead of copying in the bridge. Every other host module
 is a parameter of that call: `MainThreadRuntime::new` passes the document,
 stylesheet, startup-string (the module table among them), event-name and
 nested-page members, the `Worker` members and `bobcat-internal:native-modules`, and
