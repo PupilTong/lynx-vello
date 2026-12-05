@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 450" width="920" height="450">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="920" height="450" fill="#f8fafc"/>
+
+  <text x="28" y="36" font-family="sans-serif" font-size="18" font-weight="700" fill="#0f172a">Before F-18: Fixed RELEVANCE_PASSES = 4 During Active Fling Commits</text>
+  <text x="28" y="56" font-family="sans-serif" font-size="12" fill="#475569">Every Document::render() commit loops up to 4 full layout() + build_frame() passes synchronously, even when ScrollSlot.reach is non-zero.</text>
+
+  <!-- Step 1: Painter / Host -->
+  <rect x="28" y="84" width="210" height="76" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="42" y="108" font-family="sans-serif" font-size="13" font-weight="700" fill="#0f172a">Active Fling Commit</text>
+  <text x="42" y="128" font-family="monospace" font-size="11" fill="#334155">ScrollSlot.reach != (0, 0)</text>
+  <text x="42" y="146" font-family="sans-serif" font-size="11" fill="#475569">Stretches relevance_window</text>
+
+  <line x1="238" y1="122" x2="278" y2="122" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <!-- Step 2: Build 1 -->
+  <rect x="282" y="84" width="205" height="76" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="296" y="108" font-family="sans-serif" font-size="13" font-weight="700" fill="#0f172a">Build 1 + Pass 1</text>
+  <text x="296" y="128" font-family="monospace" font-size="11" fill="#334155">determine_relevance()</text>
+  <text x="296" y="146" font-family="sans-serif" font-size="11" fill="#475569">Flips Wave 1 in stretched window</text>
+
+  <line x1="487" y1="122" x2="527" y2="122" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-red)"/>
+
+  <!-- Critical Red Box: Unbounded up to 4 -->
+  <rect x="531" y="76" width="361" height="224" rx="10" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="549" y="102" font-family="sans-serif" font-size="13" font-weight="700" fill="#b91c1c">Single Commit Synchronous Loop (builds == 4)</text>
+  <text x="549" y="120" font-family="monospace" font-size="11" fill="#7f1d1d">if builds == RELEVANCE_PASSES (4)</text>
+
+  <rect x="551" y="134" width="321" height="44" rx="6" fill="#ffffff" stroke="#d73a49" stroke-width="1.5"/>
+  <text x="565" y="153" font-family="sans-serif" font-size="12" font-weight="600" fill="#0f172a">Pass 2: layout() + build_frame() (builds = 2)</text>
+  <text x="565" y="169" font-family="sans-serif" font-size="11" fill="#475569">Wave 1 real sizes expose Wave 2 / nested auto</text>
+
+  <line x1="711" y1="178" x2="711" y2="194" stroke="#d73a49" stroke-width="1.8" marker-end="url(#arrow-red)"/>
+
+  <rect x="551" y="196" width="321" height="44" rx="6" fill="#ffffff" stroke="#d73a49" stroke-width="1.5"/>
+  <text x="565" y="215" font-family="sans-serif" font-size="12" font-weight="600" fill="#0f172a">Pass 3: layout() + build_frame() (builds = 3)</text>
+  <text x="565" y="231" font-family="sans-serif" font-size="11" fill="#475569">Runs synchronously inside same frame commit</text>
+
+  <line x1="711" y1="240" x2="711" y2="256" stroke="#d73a49" stroke-width="1.8" marker-end="url(#arrow-red)"/>
+
+  <rect x="551" y="258" width="321" height="32" rx="6" fill="#ffffff" stroke="#d73a49" stroke-width="1.5"/>
+  <text x="565" y="278" font-family="sans-serif" font-size="12" font-weight="600" fill="#0f172a">Pass 4: layout() + build_frame() (builds = 4)</text>
+
+  <!-- Downward impact box -->
+  <line x1="711" y1="300" x2="711" y2="338" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-red)"/>
+
+  <rect x="531" y="342" width="361" height="76" rx="8" fill="#fef2f2" stroke="#d73a49" stroke-width="2"/>
+  <text x="549" y="366" font-family="sans-serif" font-size="13" font-weight="700" fill="#991b1b">Main-Thread Budget Exceeded on Fling</text>
+  <text x="549" y="385" font-family="sans-serif" font-size="11" fill="#7f1d1d">Up to 4 full layouts + frame builds in one 8.3ms / 16.6ms</text>
+  <text x="549" y="401" font-family="sans-serif" font-size="11" fill="#7f1d1d">vsync causes scroll jank; Document::relevance_pending() unexposed.</text>
+
+  <!-- Unchanged note box -->
+  <rect x="28" y="214" width="459" height="122" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="44" y="238" font-family="sans-serif" font-size="13" font-weight="700" fill="#334155">Existing Deferred-Resume Infrastructure (Underused on Fling)</text>
+  <text x="44" y="260" font-family="monospace" font-size="11" fill="#334155">relevance_owed: bool</text>
+  <text x="200" y="260" font-family="sans-serif" font-size="11" fill="#475569">only checked when builds == 4</text>
+  <text x="44" y="282" font-family="monospace" font-size="11" fill="#334155">CommittedFrame::needs_main_ticks()</text>
+  <text x="290" y="282" font-family="sans-serif" font-size="11" fill="#475569">requests next tick</text>
+  <text x="44" y="304" font-family="monospace" font-size="11" fill="#334155">Document::resume_relevance()</text>
+  <text x="255" y="304" font-family="sans-serif" font-size="11" fill="#475569">continues on next frame tick</text>
+  <text x="44" y="324" font-family="monospace" font-size="11" fill="#b91c1c">Document::relevance_pending() -&gt; bool</text>
+  <text x="315" y="324" font-family="sans-serif" font-size="11" fill="#b91c1c">was crate-private</text>
+
+  <!-- Legend -->
+  <rect x="28" y="362" width="459" height="56" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <rect x="42" y="381" width="16" height="16" rx="3" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="66" y="394" font-family="sans-serif" font-size="11" fill="#334155">Red border = problem boundary modified by F-18 (unconditional 4-pass loop on fling)</text>
+</svg>
