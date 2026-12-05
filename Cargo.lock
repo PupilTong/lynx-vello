@@ -420,6 +420,7 @@ dependencies = [
  "bytes",
  "codspeed-divan-compat",
  "flume",
+ "js-sys",
  "linkify",
  "prime-radiant",
  "pulldown-cmark",
@@ -436,6 +437,8 @@ dependencies = [
  "tokio-util",
  "url",
  "vant",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
  "wasm_thread",
  "web-time",
 ]

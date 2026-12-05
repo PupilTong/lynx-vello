@@ -35,7 +35,7 @@
 // `recursion_depth_exceeding_limit` (rust-lang/rust#159228).
 #![recursion_limit = "256"]
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 mod alarm;
 #[path = "background/lib.rs"]
 mod background;
@@ -121,5 +121,5 @@ pub use view::configure_wasm_workers;
 pub use view::{
     DeviceSize, DrawTarget, EngineError, EngineEvent, EventRequester, FrameSize, LynxGroup,
     LynxView, LynxViewError, NoWakeup, PainterError, ScreenMetrics, Screenshot, ScriptSource,
-    StyleThreads, ViewSources, WindowTarget, WorkerId, preload_system_fonts,
+    SharedStylePool, StyleThreads, ViewSources, WindowTarget, WorkerId, preload_system_fonts,
 };

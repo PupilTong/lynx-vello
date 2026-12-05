@@ -131,9 +131,11 @@ worker-realm one) → new group and view → `painter.attach(&view)`, and the
 canvas is deliberately *not* resized along the way: it already carries the
 right resolution, and setting a canvas's size clears its bitmap, blanking the
 previous page's last frame. `BobcatRenderer::pump` stays one method and takes
-both turns in order, the painter's first. That Worker also spawns its group's
-Rayon style Workers with `wasm_thread`, leaving the vendored Stylo sources
-unchanged. Core creates its owner-thread-bound QuickJS realm inside that
+both turns in order, the painter's first. On the first load it also builds
+one `SharedStylePool` (spawning its Rayon style Workers with `wasm_thread`
+without binding the Render Worker or `bobcat-main` via `use_current_thread`),
+leaving the vendored Stylo sources unchanged, and reuses that pool across every
+subsequent `LynxGroup` navigation. Core creates its owner-thread-bound QuickJS realm inside that
 Worker; Element-PAPI batches, Stylo/Rayon, layout and render hand-off
 synchronize through Rust channels, mutexes, atomics and the shared Wasm memory
 exactly as natively. JavaScript `postMessage` is only the browser host boundary
@@ -149,9 +151,11 @@ host checkpoint, and there is no browser microtask-completion protocol. The
 bridge retains an opt-in execution timeout for its direct users and tests.
 
 A Wasm instance owns nothing of Stylo's but the Worker bootstrap
-`configure_wasm_workers` installs — one script URL, which every Worker a group
-spawns is made of — while each `LynxGroup` owns its Lynx-main Worker,
-worker-realm Worker, style Workers and both QuickJS runtimes, and each
+`configure_wasm_workers` installs — one script URL, which every Worker a
+renderer or group spawns is made of — plus one `SharedStylePool` built lazily
+on first load, while each `LynxGroup` owns its Lynx-main Worker,
+worker-realm Worker and both QuickJS runtimes (reusing the renderer's
+`SharedStylePool` via `LynxGroup::with_style_pool`), and each
 `LynxView` its own realm, document and endpoints, as natively. Every public
 `BobcatCanvas` gets a separate Render Worker and Wasm instance; a renderer
 holds neither group nor view until `BobcatRenderer::load` builds both, and each
@@ -165,16 +169,19 @@ it is on this target, since `panic=abort` leaves a trapped Worker never
 signalling its join handle, so wasm teardown says the goodbye and does not
 wait. Replacement construction starts only after that teardown. The transferred
 OffscreenCanvas, module instance, configuration, latest metrics, resource
-provider, registered font containers, selected default font family, and Stylo
-worker *count* are the renderer's own, reapplied to each group it builds, while
-the workers belong to the group and retire with it. Registered script and
+provider, registered font containers, selected default font family, and
+`SharedStylePool` (whose Workers stay alive across loads and retire only on
+`BobcatRenderer::dispose`) are the renderer's own, reapplied to each group it
+builds, while the two JS Workers belong to the group and retire with it.
+Registered script and
 stylesheet bytes remain available until the startup outcome arrives; cleanup
 leaves ZIP assets and the next page's staged sources intact. The Render Worker
-is not a pool member; the group's Lynx-main Worker is index zero of the pool it
-builds, and the rest are managed Workers it spawns. `BobcatRenderer::create`
-therefore takes a count of one to `MAX_STYLE_THREADS`, counted the way
-`StyleThreads` counts everywhere — the Lynx-main Worker included — and the
-facade asks for the machine's threads less the Render Worker. The UI never
+is not a pool member, nor is `bobcat-main` (`SharedStylePool` uses dedicated
+spawned style Workers without `use_current_thread`); `BobcatRenderer::create`
+takes `hardware_concurrency` and computes `StyleThreads::for_parallelism`,
+matching native `Auto` sizing without spinning a dedicated `bobcat-alarm`
+Worker (realm timers run via `setTimeout` on the Render Worker's JS event
+loop). The UI never
 blocks, while Worker-side Rust may block wherever the native runtime does. The
 browser target enables `parking_lot_core/nightly` so transitive Stylo/wgpu
 parking_lot locks use Wasm atomic wait/notify instead of the non-atomic backend

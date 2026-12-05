@@ -160,6 +160,7 @@ impl<T: Sync> Document<T> {
             let should_traverse = token.should_traverse();
             if should_traverse {
                 let _thread_state = LayoutThreadStateGuard::enter();
+                let _traversal_guard = self.style_pool().map(StylePool::lock_traversal);
                 let pool = self.style_pool().map(StylePool::rayon);
                 Node::id(driver::traverse_dom(&traversal, token, pool))
             } else {

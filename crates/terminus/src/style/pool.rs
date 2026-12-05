@@ -39,9 +39,20 @@
 //! the views it carries. A pool built twice on one thread is a bug this cannot
 //! express: rayon refuses it, and [`StylePoolError::ThreadAlreadyPooled`] says
 //! so — which is why the pool is the thread's rather than any one document's.
+//!
+//! For hosts whose `bobcat-main` thread is replaced across navigations (such as
+//! `bobcat-wasm`), [`StylePool::worker_pool`] and
+//! [`StylePool::worker_pool_with_spawn_handler`] build a detached pool without
+//! `use_current_thread`: every thread is a dedicated spawned worker, no calling
+//! thread's TLS is permanently bound, and the pool can be reused across
+//! sequential `bobcat-main` threads. Each [`StylePool`] also carries a
+//! per-pool traversal lock so that even if a previous group's asynchronous
+//! teardown overlaps briefly with a replacement group's first traversal, two
+//! `traverse_dom` calls never run concurrently on the same worker threads.
 
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::{fmt, io};
 
 use stylo::parallel::STYLE_THREAD_STACK_SIZE_KB;
@@ -106,6 +117,7 @@ impl StyleWorker {
 #[derive(Debug)]
 pub struct StylePool {
     pool: rayon::ThreadPool,
+    traversal_lock: Mutex<()>,
 }
 
 impl StylePool {
@@ -122,20 +134,34 @@ impl StylePool {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub fn with_threads(threads: NonZeroUsize) -> Result<Self, StylePoolError> {
-        Self::with_spawn_handler(threads, |worker| {
-            let mut builder = std::thread::Builder::new();
-            if let Some(name) = worker.name() {
-                builder = builder.name(name.to_owned());
-            }
-            if let Some(stack_size) = worker.stack_size() {
-                builder = builder.stack_size(stack_size);
-            }
-            builder.spawn(move || worker.run()).map(|_| ())
-        })
+        Self::with_spawn_handler(threads, spawn_os_thread)
     }
 
-    pub fn with_spawn_handler<S>(
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn worker_pool(threads: NonZeroUsize) -> Result<Self, StylePoolError> {
+        Self::worker_pool_with_spawn_handler(threads, spawn_os_thread)
+    }
+
+    pub fn with_spawn_handler<S>(threads: NonZeroUsize, spawn: S) -> Result<Self, StylePoolError>
+    where
+        S: FnMut(StyleWorker) -> io::Result<()>,
+    {
+        Self::build_pool(threads, true, spawn)
+    }
+
+    pub fn worker_pool_with_spawn_handler<S>(
         threads: NonZeroUsize,
+        spawn: S,
+    ) -> Result<Self, StylePoolError>
+    where
+        S: FnMut(StyleWorker) -> io::Result<()>,
+    {
+        Self::build_pool(threads, false, spawn)
+    }
+
+    fn build_pool<S>(
+        threads: NonZeroUsize,
+        use_current_thread: bool,
         mut spawn: S,
     ) -> Result<Self, StylePoolError>
     where
@@ -146,25 +172,29 @@ impl StylePool {
             return Err(StylePoolError::TooManyThreads(threads));
         }
         let id = NEXT_STYLE_POOL.fetch_add(1, Ordering::Relaxed);
-        let pool = rayon::ThreadPoolBuilder::new()
-            .use_current_thread()
+        let mut builder = rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
             .thread_name(move |index| format!("StyleThread#{id}.{index}"))
             .start_handler(|_| thread_state::initialize_layout_worker_thread())
             .stack_size(STYLE_THREAD_STACK_SIZE_KB * 1024)
-            .spawn_handler(move |thread| spawn(StyleWorker(thread)))
-            .build()
-            .map_err(|error| {
-                if error
-                    .to_string()
-                    .contains("already part of another thread pool")
-                {
-                    StylePoolError::ThreadAlreadyPooled
-                } else {
-                    StylePoolError::Spawn(error.to_string())
-                }
-            })?;
-        Ok(Self { pool })
+            .spawn_handler(move |thread| spawn(StyleWorker(thread)));
+        if use_current_thread {
+            builder = builder.use_current_thread();
+        }
+        let pool = builder.build().map_err(|error| {
+            if error
+                .to_string()
+                .contains("already part of another thread pool")
+            {
+                StylePoolError::ThreadAlreadyPooled
+            } else {
+                StylePoolError::Spawn(error.to_string())
+            }
+        })?;
+        Ok(Self {
+            pool,
+            traversal_lock: Mutex::new(()),
+        })
     }
 
     #[must_use]
@@ -172,7 +202,25 @@ impl StylePool {
         self.pool.current_num_threads()
     }
 
+    pub(crate) fn lock_traversal(&self) -> MutexGuard<'_, ()> {
+        self.traversal_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub(crate) const fn rayon(&self) -> &rayon::ThreadPool {
         &self.pool
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn spawn_os_thread(worker: StyleWorker) -> io::Result<()> {
+    let mut builder = std::thread::Builder::new();
+    if let Some(name) = worker.name() {
+        builder = builder.name(name.to_owned());
+    }
+    if let Some(stack_size) = worker.stack_size() {
+        builder = builder.stack_size(stack_size);
+    }
+    builder.spawn(move || worker.run()).map(|_| ())
 }

@@ -39,10 +39,12 @@ turning the view's `ImageReports` into its `ResourceFetcher`; both go to
 **A view is built from a group, never on its own**: `LynxGroup::new` takes the
 lifecycle wakeup and `StyleThreads`, starts `bobcat-workers` then `bobcat-main`
 (handed one sender on it), and awaits the Stylo pool every view in that group
-shares. Each thread builds its QuickJS runtime with `esm.rs`'s `build_runtime`
-and keeps an `Err` instead of failing the group: every view then fails its
-startup with it (`StartupFailed(LynxViewError::Script(..))`), and every
-`Worker` on a failed worker runtime ends with `Failed`.
+shares; `LynxGroup::with_style_pool` attaches the group to an already-built
+`SharedStylePool` instead of spawning new style threads. Each thread builds its
+QuickJS runtime with `esm.rs`'s `build_runtime` and keeps an `Err` instead of
+failing the group: every view then fails its startup with it
+(`StartupFailed(LynxViewError::Script(..))`), and every `Worker` on a failed
+worker runtime ends with `Failed`.
 
 **Both engine threads are a `jobs.rs` `JsThread`: a tokio `current_thread`
 runtime with a `LocalSet`, plus a FIFO of jobs its top loop runs between two
@@ -289,25 +291,32 @@ on a thread each.
 
 `bobcat-main` builds the group's one `terminus::link::StylePool` — sized by the
 `StyleThreads` passed to `LynxGroup::new`, `Auto` being the usual choice —
-before any view attaches, and every document it carries holds an `Rc` of it.
-Stylo's bloom filter and style-sharing cache are per-OS-thread borrows held for
-a whole traversal, so two documents traversing on one worker at once is an
-aliasing bug. Two facts rule that out: different groups draw from disjoint
-pools, and documents in one group cannot traverse at once.
+before any view attaches, and every document it carries holds an `Arc` of it
+(`Document::set_shared_style_pool`). Alternatively, a host that replaces groups
+across navigations (`BobcatRenderer::load`) builds one `SharedStylePool`
+(`StylePool::worker_pool` / `worker_pool_with_spawn_handler`, without
+`use_current_thread`) and passes it to sequential groups through
+`LynxGroup::with_style_pool`, avoiding repeated style-worker spawning and
+per-pool Rayon TLS leaks. Stylo's bloom filter and style-sharing cache are
+per-OS-thread borrows held for a whole traversal, so two documents traversing on
+one worker at once is an aliasing bug. Three facts rule that out: independent
+groups draw from disjoint pools, documents in one group cannot traverse at
+once, and each `StylePool` carries a per-pool traversal lock so sequential
+groups reusing one `SharedStylePool` cannot overlap during asynchronous
+teardown.
 
-**`bobcat-main` is index zero of its group's pool**, taken over in place by
-rayon's `use_current_thread` — which is why the pool can only be built on
-`bobcat-main`, and why `StyleThreads` counts it: `Fixed(3)` starts two threads,
-not three. A lone view therefore restyles with the same parallelism and the
-same inline root closure Stylo's global pool gave it. The takeover is
-permanent: rayon leaks about 25 KB per pool (the managed threads still exit on
-drop; the `WorkerThread` box and `Registry` do not) and refuses a second pool
-on the same thread forever. **That refusal is why the pool has to be the
-group's rather than any view's.** A host that replaces groups — every
-`BobcatRenderer::load` — pays that 25 KB per replacement, in the same Wasm
-linear memory. `StyleThreads::Sequential`, and `Auto` where the pool would have
-held `bobcat-main` and nothing else, gives a group no pool at all and traverses
-on `bobcat-main` alone, a configuration rather than a fallback.
+In `LynxGroup::new`, **`bobcat-main` is index zero of its group's pool**, taken
+over in place by rayon's `use_current_thread` — which is why that constructor
+builds its pool on `bobcat-main`, and why `StyleThreads` counts it: `Fixed(3)`
+starts two worker threads, not three. A lone view therefore restyles with the
+same parallelism and the same inline root closure Stylo's global pool gave it.
+The takeover is permanent: rayon leaks about 25 KB per pool (the managed
+threads still exit on drop; the `WorkerThread` box and `Registry` do not) and
+refuses a second pool on the same thread forever. **That refusal is why the pool
+has to outlive individual views and (via `SharedStylePool`) replaceable Wasm
+groups.** `StyleThreads::Sequential`, and `Auto` where the pool would have held
+one thread and nothing else, gives a group no pool at all and traverses on
+`bobcat-main` alone, a configuration rather than a fallback.
 `terminus::link::MAX_STYLE_THREADS` is six, counted the way Stylo counts its own six: a
 ceiling, not a tuning knob, because Stylo indexes its per-traversal
 thread-local storage by Rayon thread index into an array that long, so a wider

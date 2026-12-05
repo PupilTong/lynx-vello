@@ -452,7 +452,7 @@ fn both_group_threads_align_their_clocks_as_they_start() {
     let (ready, started) = oneshot::channel();
     let (clock, clock_end) = alignment_channel();
     let home = spawn_group(
-        StyleThreads::Sequential,
+        GroupStylePool::PerGroup(StyleThreads::Sequential),
         GroupLink {
             attach: attachments,
             requester: Arc::new(NoWakeup),
@@ -486,5 +486,61 @@ fn both_group_threads_align_their_clocks_as_they_start() {
             "{thread}: one process clock, so the offset is within half the round trip: {alignment:?}"
         );
         assert!(alignment.round_trip() < patience);
+    }
+}
+
+#[test]
+fn sequential_groups_reuse_one_shared_style_pool() {
+    let pool = SharedStylePool::new(StyleThreads::Fixed(
+        NonZeroUsize::new(2).expect("a positive worker count"),
+    ))
+    .expect("shared style pool starts");
+    assert_eq!(pool.thread_count(), 2);
+
+    for index in 0..3 {
+        let script = format!(
+            r"
+            globalThis.renderPage = function () {{
+              const page = __CreatePage('card', 0);
+              for (let i = 0; i < 64; i += 1) {{
+                const box = __CreateView(0);
+                __SetInlineStyles(box, 'width: 10px; height: 10px; background-color: #112233;');
+                __AppendElement(page, box);
+              }}
+              page.dataset = {{ navigation: {index} }};
+            }};
+            "
+        );
+        let mut engine = TestViewSpec::new(&script)
+            .with_style_pool(pool.clone())
+            .create(Arc::new(NoWakeup));
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut booted = false;
+        while !booted {
+            assert!(
+                Instant::now() < deadline,
+                "navigation {index} never booted on shared style pool"
+            );
+            for event in engine.pump() {
+                match event {
+                    EngineEvent::ScriptFinished => booted = true,
+                    EngineEvent::StartupFailed(error) => {
+                        panic!("navigation {index} failed to boot: {error}")
+                    }
+                    EngineEvent::ScriptRunError(error) => {
+                        panic!("navigation {index} script error: {error}")
+                    }
+                    EngineEvent::Panicked(error) => {
+                        panic!("navigation {index} panicked: {error}")
+                    }
+                    _ => {}
+                }
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(
+            engine.published_frame().is_some(),
+            "navigation {index} published a styled frame"
+        );
     }
 }

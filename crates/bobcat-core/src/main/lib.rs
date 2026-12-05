@@ -79,10 +79,15 @@ pub(crate) struct GroupLink {
 
 struct GroupContext {
     js: SharedRuntime,
-    style_pool: Option<Rc<StylePool>>,
+    style_pool: Option<Arc<StylePool>>,
     requester: Arc<dyn EventRequester>,
     workers: WorkerFactory,
     thread: JsThreadHandle,
+}
+
+pub(crate) enum GroupStylePool {
+    PerGroup(StyleThreads),
+    Shared(Option<Arc<StylePool>>),
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -109,12 +114,12 @@ pub fn configure_wasm_workers(worker_script_url: String) -> Result<(), EngineErr
 }
 
 pub(crate) fn spawn_group(
-    style_threads: StyleThreads,
+    style_pool: GroupStylePool,
     link: GroupLink,
 ) -> Result<ThreadJoin, EngineError> {
     let thread = ThreadBuilder::new()
         .name("bobcat-main".to_owned())
-        .spawn(move || run_group(style_threads, link))
+        .spawn(move || run_group(style_pool, link))
         .map_err(|error| EngineError::Thread {
             name: "script",
             message: error.to_string(),
@@ -122,7 +127,7 @@ pub(crate) fn spawn_group(
     Ok(ThreadJoin::new(thread))
 }
 
-fn run_group(style_threads: StyleThreads, link: GroupLink) {
+fn run_group(style_pool: GroupStylePool, link: GroupLink) {
     let GroupLink {
         attach,
         requester,
@@ -136,12 +141,15 @@ fn run_group(style_threads: StyleThreads, link: GroupLink) {
     crate::threads::install_script_panic_hook();
 
     let js_runtime = build_main_runtime();
-    let style_pool = match build_style_pool(style_threads.resolve()) {
-        Ok(pool) => pool.map(Rc::new),
-        Err(error) => {
-            let _ = ready.send(Err(error));
-            return;
-        }
+    let style_pool = match style_pool {
+        GroupStylePool::PerGroup(threads) => match build_style_pool(threads.resolve(), true) {
+            Ok(pool) => pool.map(Arc::new),
+            Err(error) => {
+                let _ = ready.send(Err(error));
+                return;
+            }
+        },
+        GroupStylePool::Shared(pool) => pool,
     };
     if ready.send(Ok(())).is_err() {
         return;
@@ -253,23 +261,43 @@ struct AttachedView {
     cancel: CancellationToken,
 }
 
-fn build_style_pool(threads: Option<NonZeroUsize>) -> Result<Option<StylePool>, EngineError> {
+pub(crate) fn build_shared_style_pool(
+    threads: Option<NonZeroUsize>,
+) -> Result<Option<Arc<StylePool>>, EngineError> {
+    build_style_pool(threads, false).map(|pool| pool.map(Arc::new))
+}
+
+fn build_style_pool(
+    threads: Option<NonZeroUsize>,
+    use_current_thread: bool,
+) -> Result<Option<StylePool>, EngineError> {
     let Some(threads) = threads else {
         return Ok(None);
     };
     #[cfg(target_arch = "wasm32")]
-    let pool = StylePool::with_spawn_handler(threads, |worker| {
-        let mut builder = wasm_thread::Builder::new();
-        if let Some(name) = worker.name() {
-            builder = builder.name(name.to_owned());
+    let pool = {
+        let spawn = |worker: terminus::link::StyleWorker| {
+            let mut builder = wasm_thread::Builder::new();
+            if let Some(name) = worker.name() {
+                builder = builder.name(name.to_owned());
+            }
+            if let Some(stack_size) = worker.stack_size() {
+                builder = builder.stack_size(stack_size);
+            }
+            builder.spawn(move || worker.run()).map(|_| ())
+        };
+        if use_current_thread {
+            StylePool::with_spawn_handler(threads, spawn)
+        } else {
+            StylePool::worker_pool_with_spawn_handler(threads, spawn)
         }
-        if let Some(stack_size) = worker.stack_size() {
-            builder = builder.stack_size(stack_size);
-        }
-        builder.spawn(move || worker.run()).map(|_| ())
-    });
+    };
     #[cfg(not(target_arch = "wasm32"))]
-    let pool = StylePool::with_threads(threads);
+    let pool = if use_current_thread {
+        StylePool::with_threads(threads)
+    } else {
+        StylePool::worker_pool(threads)
+    };
     pool.map(Some).map_err(|error| EngineError::Thread {
         name: "style pool",
         message: error.to_string(),
