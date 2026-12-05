@@ -76,8 +76,10 @@ export interface BobcatCanvasOptions {
    * message arrives. Without it they are dropped.
    */
   onExplorerRequest?: (request: ExplorerRequest) => void
-  /** Opt-in Painter-thread rAF cadence, reported twice a second. This is
-   * not a count of GPU presents; null means Worker rAF is unavailable. */
+  /** Opt-in Painter-thread rAF cadence, reported twice a second while active.
+   * Sampling suspends once `renderer.owesFrame()` is false and the post-activity
+   * grace window elapses, so idle views schedule zero Worker rAF wakeups. This
+   * is not a count of GPU presents; null means Worker rAF is unavailable. */
   onFrameRate?: (fps: number | null) => void
   /**
    * Opt-in Lynx performance entries, each as the object Lynx native's
