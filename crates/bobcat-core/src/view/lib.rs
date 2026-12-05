@@ -352,7 +352,7 @@ impl LynxGroup {
         style_pool: GroupStylePool,
     ) -> Result<Self, LynxViewError> {
         #[cfg(target_arch = "wasm32")]
-        crate::alarm::start();
+        let alarm_clock = crate::alarm::start()?;
         #[cfg(target_arch = "wasm32")]
         {
             let requester = Arc::clone(&event_requester);
@@ -383,6 +383,10 @@ impl LynxGroup {
                 workers,
             }),
         };
+        #[cfg(target_arch = "wasm32")]
+        if let Some(answer) = alarm_clock {
+            answer.await;
+        }
         workers_clock.answer(ALIGNMENT_PATIENCE).await;
         main_clock.answer(ALIGNMENT_PATIENCE).await;
         match started.await {

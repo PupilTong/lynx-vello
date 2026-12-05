@@ -428,7 +428,6 @@ fn worker_pool_does_not_bind_callers_and_reuses_workers_across_sequential_thread
         first.union(second).count() <= 2,
         "both sequential threads reused the same 2-worker pool: {first:?} and {second:?}"
     );
-    // Spawner was never bound into rayon, so a detached or attached pool can still be built here.
     let second_detached =
         StylePool::worker_pool(NonZeroUsize::new(2).expect("a positive worker count"))
             .expect("creating a worker pool never binds the calling thread");

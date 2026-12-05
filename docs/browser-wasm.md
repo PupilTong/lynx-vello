@@ -20,7 +20,6 @@ Render Worker
   owns one SharedStylePool (built lazily on first load, reused across navigations)
   owns the opaque LynxView of the current page + the resource registry
   owns vello_gpu/wgpu/OffscreenCanvas
-  drives realm timers via setTimeout/clearTimeout on its JS event loop
   └── core wasm_thread spawn, two Workers per LynxGroup
       ├── Lynx main/VM Worker (bobcat-main)
       │   ├── owner-thread-bound QuickJS realm per view
@@ -57,7 +56,7 @@ The Render Worker calls `configure_wasm_workers` once, then sizes its
 over it — a host that owns the surface's backing store has to size it before
 it hands the target over. That core API configures the worker
 bootstrap used by the engine-owned Lynx main Worker, the group's worker-realm
-Worker, and the renderer's shared Stylo
+Worker, the wasm32 alarm Worker, and the renderer's shared Stylo
 Rayon pool. The Wasm embedder does not take a document owner or initialize
 Stylo itself. One Wasm instance owns one `BobcatRenderer`, one painter, one
 lazily built `SharedStylePool`, and a
@@ -245,8 +244,7 @@ Dynamic imports request JavaScript modules through the same asynchronous
 resource completions; unresolved imports and top-level await retain the boot
 promise while the Render Worker goes on pumping the view. A timer deadline is
 not the Worker's to wait out — the view's own task waits it out, through the
-shared `alarm.rs` queue driven by `setTimeout`/`clearTimeout` on the Render
-Worker's JS event loop, and the commit that follows arms the
+`bobcat-alarm` Worker on this target, and the commit that follows arms the
 engine signal like any other publication. `LynxGroup::create_lynx_view` is
 synchronous and returns a loading view; an unknown default font family is the
 one startup failure it raises itself, before it has asked for anything. Normal

@@ -179,9 +179,8 @@ leaves ZIP assets and the next page's staged sources intact. The Render Worker
 is not a pool member, nor is `bobcat-main` (`SharedStylePool` uses dedicated
 spawned style Workers without `use_current_thread`); `BobcatRenderer::create`
 takes `hardware_concurrency` and computes `StyleThreads::for_parallelism`,
-matching native `Auto` sizing without spinning a dedicated `bobcat-alarm`
-Worker (realm timers run via `setTimeout` on the Render Worker's JS event
-loop). The UI never
+matching native `Auto` sizing, while one process-wide `bobcat-alarm` Worker is
+still started on first `LynxGroup` creation to serve realm timers. The UI never
 blocks, while Worker-side Rust may block wherever the native runtime does. The
 browser target enables `parking_lot_core/nightly` so transitive Stylo/wgpu
 parking_lot locks use Wasm atomic wait/notify instead of the non-atomic backend

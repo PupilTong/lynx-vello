@@ -35,7 +35,7 @@
 // `recursion_depth_exceeding_limit` (rust-lang/rust#159228).
 #![recursion_limit = "256"]
 
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(target_arch = "wasm32")]
 mod alarm;
 #[path = "background/lib.rs"]
 mod background;

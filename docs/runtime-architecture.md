@@ -55,9 +55,8 @@ crates/bobcat-core/src/
   realm/policy.rs      what a failure is reported as: one table per realm kind
   clock.rs             the one clock realm timers are armed against, and
                        `sleep_until`, which picks a waiter by target
-  alarm.rs             wasm32 only: the alarm queue driven on the embedder's JS
-                       event loop (`setTimeout` / `clearTimeout`) where
-                       tokio's timer cannot run
+  alarm.rs             wasm32 only: the bobcat-alarm thread that serves those
+                       waits where tokio's timer cannot
   paint/lib.rs         Painter: attach/detach and the link to one view,
                        over terminus's presenting painter
                        (crates/terminus/src/painter/: the frame clock,
@@ -2767,23 +2766,27 @@ runtime with a `LocalSet`, plus the job queue its top loop drains between two
 turns of that scheduler — and both need to wait out their realms' timer
 deadlines. Natively they enable tokio's time driver. On wasm32 that driver reads `std::time::Instant`, which
 panics there, so `crate::clock::sleep_until` is served instead by `alarm.rs`:
-one process-wide alarm queue driven on the embedder thread's own JS event loop
-via `wasm_bindgen_futures::spawn_local` and `setTimeout`/`clearTimeout` (started
-once at the first `LynxGroup`), with no dedicated `bobcat-alarm` Worker. Engine
-threads (`bobcat-main` and `bobcat-workers`) align their monotonic clock to the
-embedder thread's as their first statement (`crate::clock`), since every
-Worker's `performance.timeOrigin` is its own. The tokio feature set follows:
-`rt`, `sync` and `macros` everywhere, `time` only under
-`cfg(not(target_arch = "wasm32"))`.
+one process-wide `bobcat-alarm` `wasm_thread` Worker holding a heap of
+deadlines and the wakers waiting on them, parked with `park_timeout`, which
+needs no clock the platform does not have. It is started by the first
+`LynxGroup` creation, on the embedder's thread and before the group's own two, for
+the same reason a group starts those eagerly — a card's first `setTimeout`
+must wait out its own delay rather than a Worker's cold start. Not by
+`bobcat-main`: a Worker does not start until the thread that created it
+returns to its event loop, and an engine thread parked in its scheduler never
+does. Each of the three aligns its monotonic clock to the embedder thread's as
+its first statement (`crate::clock`), since every Worker's
+`performance.timeOrigin` is its own. The tokio feature set follows: `rt`, `sync` and `macros`
+everywhere, `time` only under `cfg(not(target_arch = "wasm32"))`.
 
 On Wasm, `configure_wasm_workers(worker_script_url)` is the OS bootstrap
 seam. It configures the default `wasm_thread` worker script and nothing else;
 the core then uses that same target-specific spawn path for each group's Lynx
-main Worker, its worker-realm Worker, the alarm Worker, and that group's Stylo
+main Worker, its worker-realm Worker, the alarm Worker, and the Stylo
 Rayon Workers. Stylo pool creation
 belongs to the core, not the browser facade — the facade only says how many
-workers a group should get, as the `StyleThreads` argument to
-`LynxGroup::new`.
+workers to create, as the `StyleThreads` argument to `SharedStylePool::new`
+(or `LynxGroup::new`).
 
 Wasm and native follow the same ownership model: every `LynxGroup` spawns and
 owns one Lynx-main Worker and one worker-realm Worker — the Render Worker is
