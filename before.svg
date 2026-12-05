@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 620" width="1120" height="620">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626"/>
+    </marker>
+  </defs>
+
+  <!-- Opaque canvas background -->
+  <rect width="1120" height="620" fill="#ffffff"/>
+
+  <!-- Header -->
+  <text x="32" y="40" font-family="sans-serif" font-size="22" font-weight="700" fill="#0f172a">Before: :empty Placeholder Matching &amp; Unchecked Focused Editing Host</text>
+  <text x="32" y="64" font-family="sans-serif" font-size="13" fill="#475569">Empty hydrated &lt;list-item /&gt; cells collide with :empty placeholder rules; offscreen auto boxes ignore Document::focused().</text>
+
+  <!-- Section 1: List Placeholder Matching -->
+  <rect x="24" y="84" width="1072" height="252" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="44" y="112" font-family="sans-serif" font-size="15" font-weight="700" fill="#1e293b">1. Lazy List Cell Sizing (bobcat:element + crates/bobcat-core/src/main/tree/list.rs)</text>
+
+  <!-- Node: createPlaceholder -->
+  <rect x="44" y="132" width="250" height="84" rx="8" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="58" y="156" font-family="monospace" font-size="13" font-weight="700" fill="#0f172a">createPlaceholder()</text>
+  <text x="58" y="176" font-family="sans-serif" font-size="12" fill="#334155">Creates bare &lt;list-item&gt;</text>
+  <text x="58" y="196" font-family="monospace" font-size="11.5" fill="#dc2626">No l-list-placeholder attr</text>
+
+  <!-- Node: empty built cell -->
+  <rect x="44" y="234" width="250" height="84" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="2.5"/>
+  <text x="58" y="258" font-family="monospace" font-size="13" font-weight="700" fill="#991b1b">buildCell() -&gt; &lt;list-item /&gt;</text>
+  <text x="58" y="278" font-family="sans-serif" font-size="12" fill="#7f1d1d">Hydrated cell with 0 children</text>
+  <text x="58" y="298" font-family="monospace" font-size="11.5" fill="#991b1b">Matches :empty pseudo-class!</text>
+
+  <!-- Arrows into UA selector -->
+  <line x1="294" y1="174" x2="366" y2="196" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="294" y1="276" x2="366" y2="246" stroke="#dc2626" stroke-width="2.2" marker-end="url(#arrow-red)"/>
+
+  <!-- Node: UA CSS -->
+  <rect x="372" y="132" width="380" height="186" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="2.5"/>
+  <text x="390" y="158" font-family="sans-serif" font-size="13" font-weight="700" fill="#991b1b">UA Stylesheet (tree/list.rs)</text>
+  <text x="390" y="186" font-family="monospace" font-size="12" fill="#1e293b">list[l-lazy-cells] &gt; list-item:not(:empty)</text>
+  <text x="404" y="204" font-family="monospace" font-size="11.5" fill="#475569">-&gt; contain-intrinsic-size: none auto none</text>
+  <text x="390" y="234" font-family="monospace" font-size="12" font-weight="700" fill="#991b1b">list[l-lazy-cells] &gt; list-item:empty</text>
+  <text x="404" y="252" font-family="monospace" font-size="11.5" fill="#991b1b">-&gt; keeps estimate / 100cqh + overflow-anchor: none</text>
+  <text x="390" y="284" font-family="sans-serif" font-size="12" fill="#7f1d1d">Missing: &gt; wrapper &gt; list-item rules</text>
+  <text x="390" y="302" font-family="sans-serif" font-size="12" fill="#7f1d1d">Bug: :empty cannot tell placeholder from empty cell</text>
+
+  <line x1="752" y1="225" x2="814" y2="225" stroke="#dc2626" stroke-width="2.2" marker-end="url(#arrow-red)"/>
+
+  <!-- Node: Consequence -->
+  <rect x="820" y="156" width="256" height="138" rx="8" fill="#fff1f2" stroke="#dc2626" stroke-width="2.5"/>
+  <text x="836" y="184" font-family="sans-serif" font-size="13" font-weight="700" fill="#991b1b">Layout / Scroll Regression</text>
+  <text x="836" y="210" font-family="sans-serif" font-size="12" fill="#7f1d1d">When an empty built &lt;list-item /&gt;</text>
+  <text x="836" y="228" font-family="sans-serif" font-size="12" fill="#7f1d1d">moves offscreen &amp; skips, it</text>
+  <text x="836" y="246" font-family="sans-serif" font-size="12" font-weight="700" fill="#991b1b">snaps back to 100cqh / estimate</text>
+  <text x="836" y="272" font-family="sans-serif" font-size="12" fill="#7f1d1d">instead of keeping its own size.</text>
+
+  <!-- Section 2: CSS Contain §4.1 Relevance -->
+  <rect x="24" y="356" width="1072" height="236" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="44" y="384" font-family="sans-serif" font-size="15" font-weight="700" fill="#1e293b">2. content-visibility: auto Relevance (crates/terminus/src/visual/relevance.rs)</text>
+
+  <!-- Node: Offscreen auto box with focused editor -->
+  <rect x="44" y="408" width="290" height="156" rx="8" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="60" y="434" font-family="sans-serif" font-size="13" font-weight="700" fill="#0f172a">Offscreen content-visibility: auto</text>
+  <text x="60" y="458" font-family="sans-serif" font-size="12" fill="#334155">Box outside encode/relevance window</text>
+  <rect x="60" y="474" width="258" height="72" rx="6" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.5"/>
+  <text x="74" y="496" font-family="monospace" font-size="12" font-weight="700" fill="#1d4ed8">contenteditable="plaintext-only"</text>
+  <text x="74" y="516" font-family="monospace" font-size="11.5" fill="#1e40af">Document::focused() == Some(host)</text>
+  <text x="74" y="534" font-family="sans-serif" font-size="11.5" fill="#1e40af">Active IME / caret editing host</text>
+
+  <line x1="334" y1="486" x2="396" y2="486" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <!-- Node: is_relevant before -->
+  <rect x="402" y="408" width="350" height="156" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="2.5"/>
+  <text x="420" y="434" font-family="monospace" font-size="13" font-weight="700" fill="#991b1b">Document::is_relevant()</text>
+  <text x="420" y="462" font-family="monospace" font-size="12" fill="#1e293b">plan.admits_auto_box(frame, auto)</text>
+  <text x="420" y="484" font-family="monospace" font-size="12" fill="#1e293b">|| self.anchor_keeps_relevant(node)</text>
+  <text x="420" y="506" font-family="monospace" font-size="12" fill="#1e293b">|| self.in_top_layer(node)</text>
+  <text x="420" y="536" font-family="sans-serif" font-size="12" font-weight="700" fill="#dc2626">Missing: focused-subtree relevance clause</text>
+  <text x="420" y="552" font-family="sans-serif" font-size="11.5" fill="#7f1d1d">(comment claimed terminus had no focus model)</text>
+
+  <line x1="752" y1="486" x2="814" y2="486" stroke="#dc2626" stroke-width="2.2" marker-end="url(#arrow-red)"/>
+
+  <!-- Node: Outcome -->
+  <rect x="820" y="422" width="256" height="128" rx="8" fill="#fff1f2" stroke="#dc2626" stroke-width="2.5"/>
+  <text x="836" y="450" font-family="sans-serif" font-size="13" font-weight="700" fill="#991b1b">Spec Violation (css-contain-2 §4.1)</text>
+  <text x="836" y="476" font-family="sans-serif" font-size="12" fill="#7f1d1d">Offscreen auto ancestor skips</text>
+  <text x="836" y="494" font-family="sans-serif" font-size="12" fill="#7f1d1d">its contents even while holding</text>
+  <text x="836" y="512" font-family="sans-serif" font-size="12" font-weight="700" fill="#991b1b">the focused editing host.</text>
+</svg>

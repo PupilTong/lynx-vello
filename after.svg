@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 670" width="1120" height="670">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-focus" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c"/>
+    </marker>
+  </defs>
+
+  <!-- Opaque canvas background -->
+  <rect width="1120" height="670" fill="#ffffff"/>
+
+  <!-- Header -->
+  <text x="32" y="40" font-family="sans-serif" font-size="22" font-weight="700" fill="#0f172a">After: [l-list-placeholder] UA Matching &amp; Precomputed Focused-Host Relevance</text>
+  <text x="32" y="64" font-family="sans-serif" font-size="13" fill="#475569">Explicit placeholder attribute replaces :empty; focused editing-host ancestors precomputed once per relevance check.</text>
+
+  <!-- Section 1: List Placeholder Matching -->
+  <rect x="24" y="84" width="1072" height="276" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="44" y="112" font-family="sans-serif" font-size="15" font-weight="700" fill="#1e293b">1. Lazy List Cell Sizing (bobcat:element + crates/bobcat-core/src/main/tree/list.rs)</text>
+
+  <!-- Node: createPlaceholder -->
+  <rect x="44" y="132" width="268" height="88" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="2.5"/>
+  <text x="58" y="156" font-family="monospace" font-size="13" font-weight="700" fill="#92400e">createPlaceholder()</text>
+  <text x="58" y="176" font-family="sans-serif" font-size="12" fill="#78350f">Writes explicit marker attribute:</text>
+  <text x="58" y="196" font-family="monospace" font-size="12" font-weight="700" fill="#b91c1c">setAttribute(id, "l-list-placeholder", "")</text>
+
+  <!-- Node: buildCell -->
+  <rect x="44" y="236" width="268" height="104" rx="8" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.5"/>
+  <text x="58" y="260" font-family="monospace" font-size="13" font-weight="700" fill="#166534">buildCell()</text>
+  <text x="58" y="280" font-family="sans-serif" font-size="12" fill="#14532d">Replaces placeholder with cell,</text>
+  <text x="58" y="298" font-family="monospace" font-size="11.5" font-weight="700" fill="#15803d">removeAttribute(sign, "l-list-placeholder")</text>
+  <text x="58" y="318" font-family="sans-serif" font-size="11.5" fill="#166534">Detaches listener at countPlaceholders === 0</text>
+
+  <line x1="312" y1="176" x2="376" y2="206" stroke="#b91c1c" stroke-width="2.2" marker-end="url(#arrow-focus)"/>
+  <line x1="312" y1="288" x2="376" y2="254" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <!-- Node: UA CSS After -->
+  <rect x="382" y="132" width="406" height="208" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="2.5"/>
+  <text x="400" y="158" font-family="sans-serif" font-size="13" font-weight="700" fill="#991b1b">UA Stylesheet (tree/list.rs) [Review Focus]</text>
+  <text x="400" y="186" font-family="monospace" font-size="11.5" font-weight="700" fill="#0f172a">list[l-lazy-cells] &gt; (wrapper &gt;) list-item:not([l-list-placeholder])</text>
+  <text x="414" y="204" font-family="monospace" font-size="11.5" fill="#15803d">-&gt; contain-intrinsic-size: none auto none</text>
+  <text x="400" y="234" font-family="monospace" font-size="11.5" font-weight="700" fill="#991b1b">list[l-lazy-cells] &gt; (wrapper &gt;) list-item[l-list-placeholder]</text>
+  <text x="414" y="252" font-family="monospace" font-size="11.5" fill="#991b1b">-&gt; overflow-anchor: none + estimate / 100cqh</text>
+  <text x="400" y="286" font-family="sans-serif" font-size="12" fill="#334155">Empty built &lt;list-item /&gt; has no placeholder attr,</text>
+  <text x="400" y="304" font-family="sans-serif" font-size="12" fill="#334155">so it keeps auto none (never snaps back to 100cqh).</text>
+  <text x="400" y="324" font-family="sans-serif" font-size="11" font-style="italic" fill="#64748b">Note: Offscreen cell recycling split out for separate design ruling.</text>
+
+  <line x1="788" y1="236" x2="834" y2="236" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <!-- Node: Empty cell invariant -->
+  <rect x="840" y="168" width="236" height="136" rx="8" fill="#f0fdf4" stroke="#16a34a" stroke-width="2"/>
+  <text x="856" y="196" font-family="sans-serif" font-size="13" font-weight="700" fill="#166534">Preserved Invariants</text>
+  <text x="856" y="220" font-family="sans-serif" font-size="12" fill="#14532d">1. Empty built cell stays auto none</text>
+  <text x="856" y="242" font-family="sans-serif" font-size="12" fill="#14532d">2. &gt; wrapper &gt; list-item supported</text>
+  <text x="856" y="264" font-family="sans-serif" font-size="12" fill="#14532d">3. Listener detached once built</text>
+  <text x="856" y="286" font-family="sans-serif" font-size="12" fill="#14532d">   (no dispatch_to_listeners leak)</text>
+
+  <!-- Section 2: CSS Contain §4.1 Relevance -->
+  <rect x="24" y="378" width="1072" height="268" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="44" y="406" font-family="sans-serif" font-size="15" font-weight="700" fill="#1e293b">2. Precomputed Focused-Editing-Host Relevance (crates/terminus/src/visual/relevance.rs)</text>
+
+  <!-- Node: Precompute once per pass -->
+  <rect x="44" y="430" width="338" height="190" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="2.5"/>
+  <text x="60" y="456" font-family="monospace" font-size="13" font-weight="700" fill="#991b1b">determine_relevance / relevance_pending</text>
+  <text x="60" y="478" font-family="sans-serif" font-size="12" font-weight="700" fill="#7f1d1d">[Review Focus: O(depth) once per pass]</text>
+  <text x="60" y="504" font-family="monospace" font-size="12" fill="#0f172a">populate_focused_ancestors(&amp;mut scratch)</text>
+  <text x="60" y="528" font-family="sans-serif" font-size="12" fill="#334155">1. Reads Document::focused() (editing host)</text>
+  <text x="60" y="548" font-family="sans-serif" font-size="12" fill="#334155">2. Walks flat_parent() chain once into</text>
+  <text x="72" y="568" font-family="monospace" font-size="11.5" fill="#991b1b">scratch.focused_ancestors:</text>
+  <text x="72" y="586" font-family="monospace" font-size="11.5" fill="#991b1b">SmallVec&lt;[NodeId; 16]&gt;</text>
+  <text x="60" y="608" font-family="sans-serif" font-size="11.5" fill="#64748b">Empty (0 checks) when nothing is focused</text>
+
+  <line x1="382" y1="525" x2="438" y2="525" stroke="#b91c1c" stroke-width="2.2" marker-end="url(#arrow-focus)"/>
+
+  <!-- Node: Per auto box check -->
+  <rect x="444" y="430" width="360" height="190" rx="8" fill="#ffffff" stroke="#dc2626" stroke-width="2.5"/>
+  <text x="462" y="456" font-family="monospace" font-size="13" font-weight="700" fill="#991b1b">is_relevant(..., focused_ancestors)</text>
+  <text x="462" y="486" font-family="monospace" font-size="12" fill="#1e293b">plan.admits_auto_box(frame, auto)</text>
+  <text x="462" y="508" font-family="monospace" font-size="12" fill="#1e293b">|| self.anchor_keeps_relevant(auto.node)</text>
+  <text x="462" y="530" font-family="monospace" font-size="12" fill="#1e293b">|| self.in_top_layer(auto.node)</text>
+  <text x="462" y="554" font-family="monospace" font-size="12" font-weight="700" fill="#b91c1c">|| focused_ancestors.contains(&amp;auto.node)</text>
+  <text x="462" y="586" font-family="sans-serif" font-size="12" fill="#334155">Tiny contiguous slice scan per auto box;</text>
+  <text x="462" y="604" font-family="sans-serif" font-size="12" fill="#334155">avoids N x depth flat-tree walks offscreen.</text>
+
+  <line x1="804" y1="525" x2="848" y2="525" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <!-- Node: Result -->
+  <rect x="854" y="456" width="222" height="138" rx="8" fill="#f0fdf4" stroke="#16a34a" stroke-width="2"/>
+  <text x="870" y="484" font-family="sans-serif" font-size="13" font-weight="700" fill="#166534">css-contain-2 §4.1 Compliant</text>
+  <text x="870" y="510" font-family="sans-serif" font-size="12" fill="#14532d">Offscreen auto box holding</text>
+  <text x="870" y="528" font-family="sans-serif" font-size="12" fill="#14532d">focused editing host stays</text>
+  <text x="870" y="546" font-family="sans-serif" font-size="12" font-weight="700" fill="#166534">relevant (unskipped) until</text>
+  <text x="870" y="564" font-family="sans-serif" font-size="12" fill="#14532d">blur(), then skips again.</text>
+</svg>
