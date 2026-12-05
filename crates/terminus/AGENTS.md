@@ -252,7 +252,8 @@ Subsystems:
   `TextBlock::lines`). The host side (listener gate, component event, detail)
   is not built yet.
 - `visual/` — stacking contexts, CSS2 Appendix E paint order, transforms,
-  `RenderLayer` group effects, reverse-paint-order hit testing, and
+  `RenderLayer` group effects, CSS `clip-path` hit-test containment, reverse-paint-order
+  hit testing over spatial AABB chunks (`HitChunk`) with cached space/transform inverses, and
   `content-visibility: auto` relevance determination (`relevance.rs`), which
   runs inside `render` between the paint-order build and the walk.
 - `paint/` — the document-owned private `FramePainter`, walker, fragment painters

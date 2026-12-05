@@ -209,6 +209,11 @@ impl FramePainter {
         (self.spare.capacities(), self.build_scratch.capacities())
     }
 
+    #[cfg(test)]
+    pub(crate) fn hit_storage_capacities(&self) -> [usize; 2] {
+        self.spare.hit_capacities()
+    }
+
     pub(crate) fn take_build_scratch(&mut self) -> crate::visual::BuildScratch {
         std::mem::take(&mut self.build_scratch)
     }

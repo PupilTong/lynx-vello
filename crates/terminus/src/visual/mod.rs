@@ -61,11 +61,12 @@
 //!
 //! Deliberate v1 limits (see docs/tracking/css-layout.md for status):
 //! - Group effects (`opacity`, `filter`, `backdrop-filter`, `clip-path`, `mask`) surface as private
-//!   `RenderLayer` boundaries for the private painter to composite; they still do not affect hit
-//!   testing (a `clip-path` that clips painting away does not clip the hit region yet).
-//!   `backdrop-filter` reaches the cascade, the stacking-context predicate, the group layer and the
-//!   fixed/absolute containing-block rule; its backdrop is baked by the painter
-//!   ([`crate::paint::compose`]).
+//!   `RenderLayer` boundaries for the private painter to composite. `clip-path` also records an
+//!   ancestor clip-path chain on `PaintOrder` so hit testing clips points to enclosing CSS
+//!   `clip-path` shapes (W3C CSS Masking 1 §6.1); `opacity`, `filter`, `backdrop-filter`, and
+//!   `mask` do not affect hit testing. `backdrop-filter` reaches the cascade, the stacking-context
+//!   predicate, the group layer and the fixed/absolute containing-block rule; its backdrop is baked
+//!   by the painter ([`crate::paint::compose`]).
 //! - Motion paths (motion-1) are composed into the matrix between the individual transforms and the
 //!   transform list: `path()`, `circle()`, `ellipse()`, and `inset()` — the shapes the fork parses,
 //!   with the coord box fixed to the border box. The anchor is always `transform-origin`
@@ -153,6 +154,7 @@ use crate::tree::document::{Document, NodeId};
 pub(crate) struct PaintOrder {
     items: Vec<PaintItem>,
     clips: Vec<ClipNode>,
+    clip_paths: Vec<ClipPathNode>,
     layers: Vec<RenderLayer>,
     slots: Vec<ScrollSlot>,
     slot_index: FxHashMap<NodeId, u32>,
@@ -166,6 +168,8 @@ pub(crate) struct PaintOrder {
     auto_boxes: Vec<AutoBox>,
     snap_points: Vec<SnapPoint>,
     matrices: Vec<Transform3D<f32>>,
+    hit_chunks: Vec<HitChunk>,
+    chunks_built: bool,
     initial_targets: Vec<InitialTarget>,
     auto_scroll_requests: Vec<(NodeId, AutoScrollRequest)>,
     inert_floor: Option<usize>,
@@ -251,6 +255,7 @@ pub(crate) struct AnimationSample {
 pub(crate) struct FrameBuffers {
     items: Vec<PaintItem>,
     clips: Vec<ClipNode>,
+    clip_paths: Vec<ClipPathNode>,
     layers: Vec<RenderLayer>,
     slots: Vec<ScrollSlot>,
     slot_index: FxHashMap<NodeId, u32>,
@@ -264,6 +269,7 @@ pub(crate) struct FrameBuffers {
     auto_boxes: Vec<AutoBox>,
     snap_points: Vec<SnapPoint>,
     matrices: Vec<Transform3D<f32>>,
+    hit_chunks: Vec<HitChunk>,
 }
 
 impl FrameBuffers {
@@ -280,12 +286,41 @@ impl FrameBuffers {
             self.matrices.capacity(),
         ]
     }
+
+    #[cfg(test)]
+    pub(crate) fn hit_capacities(&self) -> [usize; 2] {
+        [self.clip_paths.capacity(), self.hit_chunks.capacity()]
+    }
+
+    pub(crate) fn assert_empty(&self) {
+        debug_assert!(
+            self.items.is_empty()
+                && self.clips.is_empty()
+                && self.clip_paths.is_empty()
+                && self.layers.is_empty()
+                && self.slots.is_empty()
+                && self.slot_index.is_empty()
+                && self.animations.is_empty()
+                && self.stickies.is_empty()
+                && self.spaces.is_empty()
+                && self.anchored.is_empty()
+                && self.anchor_links.is_empty()
+                && self.anchor_clips.is_empty()
+                && self.anchored_order.is_empty()
+                && self.auto_boxes.is_empty()
+                && self.snap_points.is_empty()
+                && self.matrices.is_empty()
+                && self.hit_chunks.is_empty(),
+            "a recycled frame is emptied before it is handed back to the builder",
+        );
+    }
 }
 
 impl PaintOrder {
     pub(crate) fn into_buffers(mut self) -> FrameBuffers {
         self.items.clear();
         self.clips.clear();
+        self.clip_paths.clear();
         self.layers.clear();
         self.slots.clear();
         self.slot_index.clear();
@@ -299,9 +334,11 @@ impl PaintOrder {
         self.auto_boxes.clear();
         self.snap_points.clear();
         self.matrices.clear();
+        self.hit_chunks.clear();
         FrameBuffers {
             items: self.items,
             clips: self.clips,
+            clip_paths: self.clip_paths,
             layers: self.layers,
             slots: self.slots,
             slot_index: self.slot_index,
@@ -315,6 +352,7 @@ impl PaintOrder {
             auto_boxes: self.auto_boxes,
             snap_points: self.snap_points,
             matrices: self.matrices,
+            hit_chunks: self.hit_chunks,
         }
     }
 
@@ -322,6 +360,7 @@ impl PaintOrder {
         Self {
             items: Vec::new(),
             clips: Vec::new(),
+            clip_paths: Vec::new(),
             layers: Vec::new(),
             slots: Vec::new(),
             slot_index: FxHashMap::with_hasher(rustc_hash::FxBuildHasher),
@@ -335,6 +374,8 @@ impl PaintOrder {
             auto_boxes: Vec::new(),
             snap_points: Vec::new(),
             matrices: Vec::new(),
+            hit_chunks: Vec::new(),
+            chunks_built: false,
             initial_targets: Vec::new(),
             auto_scroll_requests: Vec::new(),
             inert_floor: None,
@@ -380,6 +421,12 @@ impl PaintOrder {
     #[must_use]
     pub(crate) fn clips(&self) -> &[ClipNode] {
         &self.clips
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn hit_chunks(&self) -> &[HitChunk] {
+        &self.hit_chunks
     }
 
     #[must_use]
@@ -644,11 +691,34 @@ pub(crate) struct PaintItem {
     pub(crate) kind: PaintItemKind,
     pub(crate) transform: ItemTransform,
     pub(crate) clip: Option<usize>,
+    pub(crate) clip_path: Option<u32>,
     pub(crate) size: Size2D<f32>,
     pub(crate) radii: CornerRadii,
     pub(crate) hit_testable: bool,
     pub(crate) slot: Option<u32>,
     pub(crate) space: Option<u32>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ClipPathNode {
+    pub(crate) parent: Option<u32>,
+    pub(crate) transform: ItemTransform,
+    pub(crate) space: Option<u32>,
+    pub(crate) bounds: crate::kurbo::Rect,
+    pub(crate) shape: crate::paint::shape::BoxShape,
+    pub(crate) fill: crate::peniko::Fill,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct HitChunk {
+    pub(crate) start: u32,
+    pub(crate) end: u32,
+    pub(crate) space: Option<u32>,
+    pub(crate) min_x: f32,
+    pub(crate) min_y: f32,
+    pub(crate) max_x: f32,
+    pub(crate) max_y: f32,
+    pub(crate) unbounded: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -880,13 +950,8 @@ impl<T> Document<T> {
     pub fn elements_from_points(&self, points: &[Point2D<f32>]) -> Vec<Vec<NodeId>> {
         let offsets = |slot: &ScrollSlot| Some(self.scroll_offset(slot.node));
         let ratio = self.device_pixel_ratio();
-        self.with_rendered_frame(|frame| {
-            points
-                .iter()
-                .map(|point| frame.elements_at(self, *point, &offsets, ratio))
-                .collect()
-        })
-        .unwrap_or_else(|| vec![Vec::new(); points.len()])
+        self.with_rendered_frame(|frame| frame.elements_at_points(self, points, &offsets, ratio))
+            .unwrap_or_else(|| vec![Vec::new(); points.len()])
     }
 
     pub(crate) fn rendered_element_at(&self, point: Point2D<f32>) -> Option<NodeId> {
@@ -922,6 +987,19 @@ impl<T> Document<T> {
         out.extend_from_slice(&spare);
         out.extend(scratch);
         out
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hit_storage_capacities(&self) -> [usize; 4] {
+        let painter = self.painter.borrow();
+        let order = painter.frame().map_or([0, 0], |frame| {
+            [
+                frame.order.clip_paths.capacity(),
+                frame.order.hit_chunks.capacity(),
+            ]
+        });
+        let spare = painter.hit_storage_capacities();
+        [order[0], order[1], spare[0], spare[1]]
     }
 
     pub(crate) fn images(&self) -> &crate::render::image::ImageRegistry {

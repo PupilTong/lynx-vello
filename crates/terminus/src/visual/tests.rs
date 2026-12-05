@@ -3573,3 +3573,299 @@ fn a_top_layer_element_ignores_its_ancestors_scroll_offset() {
         Some((300.0, 100.0))
     );
 }
+
+#[test]
+fn clip_path_circle_and_ellipse_clip_hit_testing() {
+    let mut h = Harness::new(&format!(
+        "{PAGE}
+         .circle {{ position: absolute; left: 0; top: 0; width: 100px; height: 100px;
+                    clip-path: circle(40px at 50px 50px); }}
+         .ellipse {{ position: absolute; left: 200px; top: 0; width: 100px; height: 100px;
+                     clip-path: ellipse(45px 20px at 50px 50px); }}"
+    ));
+    let root = h.root();
+    let circle = h.el(root, "view.circle");
+    let ellipse = h.el(root, "view.ellipse");
+
+    // Circle: center hits, corner outside radius 40 falls through to root.
+    assert_eq!(h.hit(50.0, 50.0), Some(circle));
+    assert_eq!(h.hit(89.0, 50.0), Some(circle));
+    assert_eq!(h.hit(15.0, 15.0), Some(root));
+    assert_eq!(h.hit(95.0, 50.0), Some(root));
+
+    // Ellipse: horizontal extent 45px hits, vertical extent 20px misses at dy=30.
+    assert_eq!(h.hit(250.0, 50.0), Some(ellipse));
+    assert_eq!(h.hit(294.0, 50.0), Some(ellipse));
+    assert_eq!(h.hit(250.0, 20.0), Some(root));
+    assert_eq!(h.hit(250.0, 80.0), Some(root));
+}
+
+#[test]
+fn clip_path_inset_round_and_empty_inset_clip_hit_testing() {
+    let mut h = Harness::new(&format!(
+        "{PAGE}
+         .inset {{ position: absolute; left: 0; top: 0; width: 100px; height: 100px;
+                   clip-path: inset(10px round 20px); }}
+         .empty {{ position: absolute; left: 200px; top: 0; width: 100px; height: 100px;
+                   clip-path: inset(60%); }}"
+    ));
+    let root = h.root();
+    let inset = h.el(root, "view.inset");
+    let _empty = h.el(root, "view.empty");
+
+    // Inside [10, 90] x [10, 90] away from corners hits `inset`.
+    assert_eq!(h.hit(50.0, 50.0), Some(inset));
+    assert_eq!(h.hit(50.0, 12.0), Some(inset));
+    // Outside inset margin [0, 10) misses to root.
+    assert_eq!(h.hit(5.0, 50.0), Some(root));
+    // Inside [10, 90]^2 bounding box but outside the 20px corner arc at (10+2, 10+2).
+    assert_eq!(h.hit(12.0, 12.0), Some(root));
+    // Empty inset(60%) rejects even the exact center.
+    assert_eq!(h.hit(250.0, 50.0), Some(root));
+}
+
+#[test]
+fn clip_path_path_nonzero_vs_evenodd_handles_interior_holes() {
+    // Nested squares: outer (0..100), inner (25..75) both clockwise -> winding 2 in center.
+    let d = "M 0 0 L 100 0 L 100 100 L 0 100 Z M 25 25 L 75 25 L 75 75 L 25 75 Z";
+    let mut h = Harness::new(&format!(
+        "{PAGE}
+         .nz {{ position: absolute; left: 0; top: 0; width: 100px; height: 100px;
+                clip-path: path(nonzero, \"{d}\"); }}
+         .eo {{ position: absolute; left: 200px; top: 0; width: 100px; height: 100px;
+                clip-path: path(evenodd, \"{d}\"); }}"
+    ));
+    let root = h.root();
+    let nz = h.el(root, "view.nz");
+    let eo = h.el(root, "view.eo");
+
+    // Outer ring (10, 50) hits both.
+    assert_eq!(h.hit(10.0, 50.0), Some(nz));
+    assert_eq!(h.hit(210.0, 50.0), Some(eo));
+    // Inner hole (50, 50) hits under nonzero, falls through to root under evenodd!
+    assert_eq!(h.hit(50.0, 50.0), Some(nz));
+    assert_eq!(h.hit(250.0, 50.0), Some(root));
+}
+
+#[test]
+fn clip_path_clips_descendants_including_fixed_while_top_layer_escapes() {
+    let mut h = top_layer_harness(
+        ".clipper { position: relative; width: 100px; height: 100px;
+                    clip-path: circle(40px at 50px 50px); }
+         .ghost { position: relative; width: 100px; height: 100px;
+                  clip-path: circle(40px at 50px 50px); pointer-events: none; }
+         .auto { position: absolute; left: 0; top: 0; width: 100px; height: 100px;
+                 pointer-events: auto; }
+         .fixed { position: fixed; left: 0; top: 0; width: 100px; height: 100px; }
+         .dialog { left: 0; top: 0; width: 100px; height: 100px; }
+         dialog::backdrop { display: none; }",
+    );
+    let root = h.root();
+    let clipper = h.el(root, "view.clipper");
+    let fixed_child = h.el(clipper, "view.fixed");
+    // Fixed descendant inside clip-path stacking context is still clipped at (10, 10).
+    assert_eq!(h.hit(50.0, 50.0), Some(fixed_child));
+    assert_eq!(h.hit(10.0, 10.0), Some(root));
+
+    // pointer-events: none on the clip-path owner still clips pointer-events: auto child.
+    let mut h2 = Harness::new(&format!(
+        "{PAGE}
+         .ghost {{ position: absolute; left: 0; top: 0; width: 100px; height: 100px;
+                  clip-path: circle(40px at 50px 50px); pointer-events: none; }}
+         .auto {{ position: absolute; left: 0; top: 0; width: 100px; height: 100px;
+                 pointer-events: auto; }}"
+    ));
+    let root2 = h2.root();
+    let ghost = h2.el(root2, "view.ghost");
+    let auto_child = h2.el(ghost, "view.auto");
+    assert_eq!(h2.hit(50.0, 50.0), Some(auto_child));
+    assert_eq!(h2.hit(10.0, 10.0), Some(root2));
+
+    // Top-layer dialog escapes its clip-path ancestor.
+    let dialog = h.el(clipper, "dialog.modal.dialog");
+    h.doc.dom.add_to_top_layer(dialog, true);
+    assert_eq!(h.hit(10.0, 10.0), Some(dialog));
+}
+
+#[test]
+fn nested_transformed_and_scrolled_clip_path_ancestors_clip_accurately() {
+    let mut h = Harness::new(&format!(
+        "{PAGE}
+         .outer {{ position: absolute; left: 0; top: 0; width: 200px; height: 200px;
+                   clip-path: circle(90px at 100px 100px); }}
+         .rotated {{ position: absolute; left: 50px; top: 50px; width: 100px; height: 100px;
+                     transform: rotate(45deg);
+                     clip-path: inset(0px 0px 0px 50px); }}
+         .scroller {{ position: absolute; left: 300px; top: 0; width: 120px; height: 120px;
+                      overflow: scroll; clip-path: circle(50px at 60px 60px); }}
+         .tall {{ display: flex; flex-direction: column; width: 120px; height: 300px; }}
+         .scrolled_clip {{ width: 120px; height: 120px; flex-shrink: 0;
+                           clip-path: circle(30px at 60px 60px); }}"
+    ));
+    let root = h.root();
+    let outer = h.el(root, "view.outer");
+    let rotated = h.el(outer, "view.rotated");
+    let scroller = h.el(root, "view.scroller");
+    let tall = h.el(scroller, "view.tall");
+    let _spacer = h.el(tall, "view.scrolled_clip");
+    let child = h.el(tall, "view.scrolled_clip");
+
+    // In `rotated` (centered at (100, 100), rotated +45deg), `inset(0 0 0 50px)` keeps local x >=
+    // 50. Under +45deg rotation around (100, 100):
+    // local (80, 50) -> offset (+30, 0) -> rotated (+21.2, +21.2) -> screen (121.2, 121.2): hits
+    // rotated!
+    assert_eq!(h.hit(121.0, 121.0), Some(rotated));
+    // local (20, 50) -> offset (-30, 0) -> rotated (-21.2, -21.2) -> screen (78.8, 78.8): clipped
+    // by rotated, hits outer!
+    assert_eq!(h.hit(79.0, 79.0), Some(outer));
+    // Outside outer's circle (10, 10) -> falls through to root.
+    assert_eq!(h.hit(10.0, 10.0), Some(root));
+
+    // Scroll `scroller` by y=120 so `child` moves into the viewport at y=[0, 120).
+    h.doc.dom.layout();
+    h.doc
+        .dom
+        .scroll_to(scroller, euclid::default::Vector2D::new(0.0, 120.0));
+    h.doc.dom.render();
+    // Center of scroller (360, 60) hits `child` (inside both scroller's and child's circles).
+    assert_eq!(h.hit(360.0, 60.0), Some(child));
+    // (398, 60) is inside scroller's circle (radius 50 around 360 -> 38px),
+    // but outside child's circle (radius 30 around 360) -> hits `tall` (clipped out of child, still
+    // inside scroller's circle)!
+    assert_eq!(h.hit(398.0, 60.0), Some(tall));
+    // (312, 12) is inside scroller's 120x120 box, outside scroller's 50px circle -> hits `root`!
+    assert_eq!(h.hit(312.0, 12.0), Some(root));
+}
+
+#[test]
+fn spatial_chunks_match_naive_scan_across_220_items_and_mixed_spaces() {
+    let mut h = Harness::new(
+        "page { display: flex; flex-direction: column; width: 800px; height: 600px; }
+         .scroller { display: flex; flex-direction: column; overflow: scroll;
+                     width: 400px; height: 400px; }
+         .row { display: flex; flex-shrink: 0; width: 120px; height: 24px; margin-top: -4px; }
+         .rot { transform: rotate(12deg); }
+         .persp { perspective: 200px; }
+         .tilted { transform: rotateX(25deg); }
+         .sticky { position: sticky; top: 10px; width: 120px; height: 24px;
+                   flex-shrink: 0; }
+         .ghost { pointer-events: none; }",
+    );
+    let root = h.root();
+    let scroller = h.el(root, "view.scroller");
+    let sticky = h.el(scroller, "view.sticky");
+    let persp = h.el(scroller, "view.persp");
+    for i in 0..230 {
+        let class = match i % 5 {
+            0 => "view.row.rot",
+            1 => "view.row.ghost",
+            2 => "view.row.tilted",
+            _ => "view.row",
+        };
+        let parent = if i % 5 == 2 { persp } else { scroller };
+        h.el(parent, class);
+    }
+    let _ = sticky;
+    h.doc.dom.layout();
+    h.doc
+        .dom
+        .scroll_to(scroller, euclid::default::Vector2D::new(0.0, 1500.0));
+    h.doc.dom.render();
+
+    let frame = h.doc.dom.committed_frame().expect("frame committed");
+    assert!(
+        frame.order.hit_chunks().len() >= 7,
+        "230+ items must span at least 7 spatial chunks, got {}",
+        frame.order.hit_chunks().len()
+    );
+
+    let offsets = |slot: &crate::visual::ScrollSlot| Some(h.doc.dom.scroll_offset(slot.node));
+    let ratio = h.doc.dom.device_pixel_ratio();
+    let animations = frame.order.sample_animations(None, &offsets);
+    let stickies = frame.order.sample_stickies(ratio, &offsets);
+    let anchored = frame
+        .order
+        .sample_anchored(&animations, &stickies, ratio, &offsets);
+    let samples = frame
+        .order
+        .space_samples(&animations, &stickies, &anchored, ratio, &offsets);
+
+    // Brute-force unchunked reference scan over hit_testable_items.
+    let naive_elements = |pt: Point2D<f32>| -> Vec<NodeId> {
+        let mut out = Vec::new();
+        for item in frame.order.hit_testable_items().iter().rev() {
+            if let Some(node) = frame.order.item_hit(item, pt, &samples)
+                && h.doc.dom.contains_node(node)
+            {
+                let target = h.doc.dom.hit_target(node);
+                if !out.contains(&target) {
+                    out.push(target);
+                }
+            }
+        }
+        out
+    };
+
+    for row in 0_u16..24 {
+        for col in 0_u16..12 {
+            let pt = Point2D::new(f32::from(col) * 37.0 + 3.0, f32::from(row) * 23.0 + 2.0);
+            let expected = naive_elements(pt);
+            let got_all = h.doc.dom.elements_from_point(pt);
+            assert_eq!(got_all, expected, "elements_from_point mismatch at {pt:?}");
+            let got_first = frame
+                .order
+                .first_element_at(&h.doc.dom, pt, &offsets, ratio);
+            assert_eq!(
+                got_first,
+                expected.first().copied(),
+                "first_element_at mismatch at {pt:?}"
+            );
+            let raw_hit = frame
+                .hit(pt, &offsets, None)
+                .map(|t| h.doc.dom.hit_target(t.node));
+            assert_eq!(
+                raw_hit,
+                expected.first().copied(),
+                "frame.hit mismatch at {pt:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn hit_chunk_and_clip_path_buffers_settle_without_reallocation() {
+    let mut h = Harness::new(&format!(
+        "{PAGE}
+         .cell {{ width: 40px; height: 20px; clip-path: circle(15px at 20px 10px); }}"
+    ));
+    let root = h.root();
+    let mut cells = Vec::new();
+    for _ in 0..90 {
+        cells.push(h.el(root, "view.cell"));
+    }
+    h.doc.dom.render();
+    for round in 0..4 {
+        let color = if round % 2 == 0 { "red" } else { "blue" };
+        h.doc
+            .dom
+            .set_inline_style(cells[0], &format!("background-color: {color}"));
+        h.doc.dom.render();
+    }
+    let settled = h.doc.dom.hit_storage_capacities();
+    assert!(
+        settled.iter().all(|&cap| cap > 0),
+        "all hit buffers (frame + spare clip_paths/hit_chunks) must be exercised: {settled:?}"
+    );
+    for round in 0..4 {
+        let color = if round % 2 == 0 { "green" } else { "yellow" };
+        h.doc
+            .dom
+            .set_inline_style(cells[0], &format!("background-color: {color}"));
+        h.doc.dom.render();
+    }
+    assert_eq!(
+        settled,
+        h.doc.dom.hit_storage_capacities(),
+        "hit_chunks and clip_paths capacities must settle with zero reallocation"
+    );
+}

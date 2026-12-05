@@ -692,7 +692,7 @@ impl CommittedFrame {
         );
         let passes = samples.seam_passes_with(self.order.animations(), animation_now);
         if passes.is_empty() {
-            return self.order.raw_hits_at(point, &samples).next();
+            return self.order.first_raw_hit_at(point, &samples);
         }
         let offsets: SmallVec<[_; 2]> = passes
             .iter()
@@ -712,23 +712,7 @@ impl CommittedFrame {
                 )
             })
             .collect();
-        let spaces = self.order.spaces();
-        self.order
-            .hit_testable_items()
-            .iter()
-            .rev()
-            .find_map(|item| {
-                let node = self.order.item_hit(item, point, &samples).or_else(|| {
-                    seams
-                        .iter()
-                        .filter(|(slot, _)| super::space::rides(spaces, item.space, *slot))
-                        .find_map(|(_, seam)| self.order.item_hit(item, point, seam))
-                })?;
-                Some(HitTarget {
-                    node,
-                    scroll: item.slot,
-                })
-            })
+        self.order.first_raw_hit_with_seams(point, &samples, &seams)
     }
 
     #[must_use]
@@ -761,25 +745,6 @@ impl CommittedFrame {
             slots: self.scroll_slots(),
             offset_of: &committed,
         }
-    }
-}
-
-impl PaintOrder {
-    pub(crate) fn raw_hits_at<'frame>(
-        &'frame self,
-        point: Point2D<f32>,
-        samples: &'frame SpaceSamples<'frame>,
-    ) -> impl Iterator<Item = HitTarget> + 'frame {
-        self.hit_testable_items()
-            .iter()
-            .rev()
-            .filter_map(move |item| {
-                let node = self.item_hit(item, point, samples)?;
-                Some(HitTarget {
-                    node,
-                    scroll: item.slot,
-                })
-            })
     }
 }
 

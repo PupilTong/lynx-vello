@@ -576,6 +576,7 @@ mod tests {
             kind: PaintItemKind::ElementBox,
             transform: ItemTransform::Translate(Vector2D::new(0.0, y)),
             clip,
+            clip_path: None,
             size: Size2D::new(10.0, 10.0),
             radii: CornerRadii::ZERO,
             hit_testable: true,
