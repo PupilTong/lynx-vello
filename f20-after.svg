@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+  </defs>
+
+  <!-- Opaque background -->
+  <rect x="0" y="0" width="960" height="540" fill="#f8fafc"/>
+
+  <!-- Title -->
+  <text x="28" y="36" font-family="sans-serif" font-size="18" font-weight="700" fill="#0f172a">After F-20: Spatial 32-Item HitChunks, Cached Inverses &amp; CSS clip-path Containment</text>
+  <text x="28" y="57" font-family="sans-serif" font-size="12" fill="#475569">Build-time ClipPathNode + HitChunk tables (recycled in FrameBuffers) &amp; query-time HitContext culling</text>
+
+  <!-- Build-time section -->
+  <rect x="24" y="74" width="912" height="162" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="40" y="96" font-family="sans-serif" font-size="12" font-weight="700" fill="#334155">BUILD PHASE (visual/build.rs + paint/shape.rs)</text>
+
+  <!-- Build 1: stacking context & clip-path -->
+  <rect x="40" y="108" width="278" height="112" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="179" y="131" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="700" fill="#991b1b">open_clip_path -&gt; ClipPathNode</text>
+  <text x="179" y="150" text-anchor="middle" font-family="monospace" font-size="10.5" fill="#1e293b">clip_path_for_layout(style, layout)</text>
+  <text x="179" y="168" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#334155">Parent-linked along stacking contexts;</text>
+  <text x="179" y="185" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#334155">BoxShape (Rect/Rounded/Ellipse/Path)</text>
+  <text x="179" y="202" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#334155">+ Fill (NonZero / EvenOdd) + bounds</text>
+
+  <line x1="318" y1="164" x2="352" y2="164" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Build 2: build_hit_chunks -->
+  <rect x="354" y="108" width="318" height="112" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="513" y="131" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="700" fill="#991b1b">build_hit_chunks -&gt; Vec&lt;HitChunk&gt;</text>
+  <text x="513" y="150" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#1e293b">Contiguous runs of &lt;= 32 hit-testable items</text>
+  <text x="513" y="168" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#334155">sharing SpaceId; skips empty / dead gaps &gt; 4</text>
+  <text x="513" y="185" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#334155">Union AABB in chunk.space (padded for ULP)</text>
+  <text x="513" y="202" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#991b1b">Sets unbounded=true if projective w &lt;= 1e-5</text>
+
+  <line x1="672" y1="164" x2="704" y2="164" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Build 3: FrameBuffers recycling -->
+  <rect x="706" y="108" width="214" height="112" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+  <text x="813" y="135" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="700" fill="#0f172a">FrameBuffers Reuse</text>
+  <text x="813" y="156" text-anchor="middle" font-family="monospace" font-size="11" fill="#334155">into_buffers() clears</text>
+  <text x="813" y="174" text-anchor="middle" font-family="monospace" font-size="11" fill="#334155">clip_paths &amp; hit_chunks</text>
+  <text x="813" y="196" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#475569">Zero steady-state heap allocs</text>
+
+  <!-- Query-time section -->
+  <rect x="24" y="254" width="912" height="236" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="40" y="276" font-family="sans-serif" font-size="12" font-weight="700" fill="#334155">QUERY PHASE (visual/hit.rs + visual/frame.rs — exact reverse paint order)</text>
+
+  <!-- Query 1: HitContext -->
+  <rect x="40" y="292" width="194" height="178" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+  <text x="137" y="317" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="700" fill="#0f172a">HitContext Cache</text>
+  <text x="137" y="340" text-anchor="middle" font-family="monospace" font-size="10.5" fill="#334155">space_inverses: SmallVec</text>
+  <text x="137" y="357" text-anchor="middle" font-family="monospace" font-size="10.5" fill="#334155">matrix_inverses: SmallVec</text>
+  <text x="137" y="380" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#475569">Space::None = identity</text>
+  <text x="137" y="398" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#475569">Translate = pt - offset</text>
+  <text x="137" y="416" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#475569">(0 matrix inversions!)</text>
+  <text x="137" y="440" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#334155">Shared across batch</text>
+  <text x="137" y="456" text-anchor="middle" font-family="monospace" font-size="10.5" fill="#334155">elements_at_points</text>
+
+  <line x1="234" y1="381" x2="262" y2="381" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-red)"/>
+
+  <!-- Query 2: Chunk AABB cull -->
+  <rect x="264" y="292" width="222" height="178" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="375" y="317" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="700" fill="#991b1b">Chunk AABB Culling</text>
+  <text x="375" y="340" text-anchor="middle" font-family="monospace" font-size="10.5" fill="#1e293b">hit_chunks.iter().rev()</text>
+  <text x="375" y="362" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#334155">Unmap point into chunk.space</text>
+  <text x="375" y="379" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#334155">ONCE per 32-item chunk</text>
+  <text x="375" y="404" text-anchor="middle" font-family="monospace" font-size="10.5" fill="#991b1b">if !unbounded &amp;&amp; !contains</text>
+  <text x="375" y="422" text-anchor="middle" font-family="sans-serif" font-size="11" font-weight="700" fill="#991b1b">Skip 32 items in 1 branch</text>
+  <text x="375" y="446" text-anchor="middle" font-family="sans-serif" font-size="10.5" fill="#475569">(Also handles circular seam</text>
+  <text x="375" y="460" text-anchor="middle" font-family="sans-serif" font-size="10.5" fill="#475569">passes in CommittedFrame::hit)</text>
+
+  <line x1="486" y1="381" x2="514" y2="381" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Query 3: Item box + overflow ClipNode -->
+  <rect x="516" y="292" width="184" height="178" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="608" y="317" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="700" fill="#0f172a">Item &amp; ClipNode</text>
+  <text x="608" y="340" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#334155">Reuse chunk space_point</text>
+  <text x="608" y="362" text-anchor="middle" font-family="monospace" font-size="10.5" fill="#334155">0 &lt;= local &lt; size</text>
+  <text x="608" y="380" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#475569">(early reject + NaN guard)</text>
+  <text x="608" y="404" text-anchor="middle" font-family="monospace" font-size="10.5" fill="#334155">if !radii.is_zero()</text>
+  <text x="608" y="424" text-anchor="middle" font-family="monospace" font-size="10.5" fill="#334155">point_passes_clips()</text>
+  <text x="608" y="446" text-anchor="middle" font-family="sans-serif" font-size="10.5" fill="#64748b">Unchanged overflow /</text>
+  <text x="608" y="460" text-anchor="middle" font-family="sans-serif" font-size="10.5" fill="#64748b">contain:paint clip chain</text>
+
+  <line x1="700" y1="381" x2="728" y2="381" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-red)"/>
+
+  <!-- Query 4: point_passes_clip_paths -->
+  <rect x="730" y="292" width="190" height="178" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="825" y="317" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="700" fill="#991b1b">point_passes_clip_paths</text>
+  <text x="825" y="340" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#334155">Walks item.clip_path chain</text>
+  <text x="825" y="357" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#334155">in each owner's local space</text>
+  <text x="825" y="381" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#1e293b">Analytic: Rect, RoundedRect,</text>
+  <text x="825" y="398" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#1e293b">Circle / Ellipse</text>
+  <text x="825" y="420" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#1e293b">Winding: Polygon / Path</text>
+  <text x="825" y="438" text-anchor="middle" font-family="monospace" font-size="10.5" fill="#991b1b">NonZero (w!=0) / EvenOdd</text>
+  <text x="825" y="458" text-anchor="middle" font-family="sans-serif" font-size="11" font-weight="700" fill="#0f172a">-&gt; Hit / Fall-through</text>
+
+  <!-- Legend -->
+  <rect x="28" y="504" width="14" height="14" rx="3" fill="#fff5f5" stroke="#d73a49" stroke-width="2.5"/>
+  <text x="50" y="516" font-family="sans-serif" font-size="11" fill="#334155">Review focus: ClipPathNode chain recording, 32-item same-space HitChunk AABB culling, and clip-path shape containment</text>
+</svg>
