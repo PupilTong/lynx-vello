@@ -179,6 +179,7 @@ pub(crate) enum Completion<F> {
     Due {
         source: Arc<str>,
         due: ClockInstant,
+        token: u64,
     },
     MediaSource {
         picture: PictureId,
@@ -268,7 +269,13 @@ fn start<P: Platform>(resources: &Resources<P>, jobs: Vec<Job>) {
         match job {
             Job::Frame { source, decode } => spawn_frame(resources, source, decode),
             Job::Refine { source, refinement } => spawn_refine(resources, source, refinement),
-            Job::Timer { source, due, wait } => spawn_timer(resources, source, due, wait),
+            Job::Timer {
+                source,
+                due,
+                token,
+                wait,
+                registration,
+            } => spawn_timer(resources, source, due, token, wait, registration),
         }
     }
 }
@@ -351,7 +358,7 @@ fn apply<P: Platform>(resources: &Resources<P>, completion: Completion<FrameOf<P
                 "frame {index} of image `{source}` could not be decoded: {message}"
             ));
         }
-        Completion::Due { source, due } => state.animations.fired(&source, due),
+        Completion::Due { source, due, token } => state.animations.fired(&source, due, token),
         Completion::MediaSource { picture, source } => {
             drop(state);
             resources
@@ -955,31 +962,22 @@ fn spawn_frame<P: Platform>(resources: &Resources<P>, source: Arc<str>, decode: 
     });
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn spawn_timer<P: Platform>(
     resources: &Resources<P>,
     source: Arc<str>,
     due: ClockInstant,
+    token: u64,
     wait: Duration,
+    registration: futures_util::future::AbortRegistration,
 ) {
     let shared = SharedHandle::clone(&resources.shared);
-    resources.executor.spawn(async move {
-        tokio::time::sleep(wait).await;
-        shared.complete(Completion::Due { source, due });
-    });
-}
-
-#[cfg(target_arch = "wasm32")]
-fn spawn_timer<P: Platform>(
-    resources: &Resources<P>,
-    source: Arc<str>,
-    due: ClockInstant,
-    wait: Duration,
-) {
-    let shared = SharedHandle::clone(&resources.shared);
-    wasm_bindgen_futures::spawn_local(async move {
-        crate::executor::sleep(wait).await;
-        shared.complete(Completion::Due { source, due });
+    resources.spawn(async move {
+        let completed = futures_util::future::Abortable::new(shared.sleep(wait), registration)
+            .await
+            .is_ok();
+        if completed {
+            shared.complete(Completion::Due { source, due, token });
+        }
     });
 }
 

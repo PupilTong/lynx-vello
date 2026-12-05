@@ -405,6 +405,7 @@ pub(crate) struct Shared<P: Platform> {
     transports: Transports<P>,
     code: Option<Handle<CodeCache<P::Store, P::AsyncStore>>>,
     fetches: Arc<FetchIndex>,
+    style_cache: Mutex<sources::StyleCache>,
     initial_decode_bound: u32,
     downsample_ratio: f32,
     decoder: Handle<P::Decoder>,
@@ -421,10 +422,16 @@ pub(crate) struct Shared<P: Platform> {
     decode_hook: Mutex<Option<DecodeHook>>,
     #[cfg(all(test, not(target_arch = "wasm32")))]
     clock_hook: Mutex<Option<ClockHook>>,
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    sleep_hook: Mutex<Option<SleepHook>>,
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) type ClockHook = Arc<dyn Fn() -> ClockInstant + Send + Sync>;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) type SleepHook =
+    Arc<dyn Fn(Duration) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) type FetchHook = Arc<dyn Fn(&Url) + Send + Sync>;
@@ -539,6 +546,30 @@ impl<P: Platform> Shared<P> {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(hook);
     }
 
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn set_sleep_hook(&self, hook: SleepHook) {
+        *self
+            .sleep_hook
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(hook);
+    }
+
+    async fn sleep(&self, duration: Duration) {
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        {
+            let hook = self
+                .sleep_hook
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            if let Some(hook) = hook {
+                hook(duration).await;
+                return;
+            }
+        }
+        crate::executor::sleep(duration).await;
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn frames_job(
         &self,
@@ -633,7 +664,6 @@ pub struct Resources<
     executor: Arc<executor::Executor>,
     local: Rc<RefCell<ImageState<FrameOf<P>>>>,
     media: Rc<RefCell<media::MediaPictures<P>>>,
-    style_cache: Rc<RefCell<sources::StyleCache>>,
 }
 
 impl<P: Platform> Clone for Resources<P> {
@@ -644,7 +674,6 @@ impl<P: Platform> Clone for Resources<P> {
             executor: Arc::clone(&self.executor),
             local: Rc::clone(&self.local),
             media: Rc::clone(&self.media),
-            style_cache: Rc::clone(&self.style_cache),
         }
     }
 }
@@ -707,6 +736,7 @@ impl<P: Platform> Resources<P> {
             ),
             code,
             fetches: Arc::new(FetchIndex::with_base(config.base_url.clone())),
+            style_cache: Mutex::default(),
             initial_decode_bound,
             downsample_ratio,
             decoder: Handle::new(decoder),
@@ -723,6 +753,8 @@ impl<P: Platform> Resources<P> {
             decode_hook: Mutex::new(None),
             #[cfg(all(test, not(target_arch = "wasm32")))]
             clock_hook: Mutex::new(None),
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            sleep_hook: Mutex::new(None),
         });
         let resources = Self {
             shared,
@@ -731,7 +763,6 @@ impl<P: Platform> Resources<P> {
                 config.worker_threads,
                 config.decode_parallelism,
             )),
-            style_cache: Rc::default(),
             media: Rc::default(),
             local: Rc::new(RefCell::new(ImageState::new(
                 ImageResidency::new(
@@ -788,6 +819,7 @@ impl<P: Platform> Resources<P> {
                 transports: self.shared.transports.for_new_scope(),
                 code: self.shared.code.clone(),
                 fetches: Arc::new(FetchIndex::default()),
+                style_cache: Mutex::default(),
                 initial_decode_bound: self.shared.initial_decode_bound,
                 downsample_ratio: self.shared.downsample_ratio,
                 decoder: Handle::clone(&self.shared.decoder),
@@ -804,10 +836,11 @@ impl<P: Platform> Resources<P> {
                 decode_hook: Mutex::new(None),
                 #[cfg(all(test, not(target_arch = "wasm32")))]
                 clock_hook: Mutex::new(None),
+                #[cfg(all(test, not(target_arch = "wasm32")))]
+                sleep_hook: Mutex::new(None),
             }),
             #[cfg(not(target_arch = "wasm32"))]
             executor: Arc::clone(&self.executor),
-            style_cache: Rc::default(),
             media: Rc::default(),
             local: Rc::new(RefCell::new(ImageState::new(
                 ImageResidency::new(
@@ -828,7 +861,11 @@ impl<P: Platform> Resources<P> {
         media_type: Option<&str>,
     ) -> Result<Url, RegisterError> {
         let url = parse_registration_url(url)?;
-        self.style_cache.borrow_mut().remove(&url);
+        self.shared
+            .style_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&url);
         self.shared.transports.registry.insert(
             &url,
             Registered::Bytes {
@@ -845,7 +882,11 @@ impl<P: Platform> Resources<P> {
         sheet: Arc<PreparsedStyleSheet>,
     ) -> Result<Url, RegisterError> {
         let url = parse_registration_url(url)?;
-        self.style_cache.borrow_mut().remove(&url);
+        self.shared
+            .style_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&url);
         self.shared
             .transports
             .registry
@@ -859,7 +900,11 @@ impl<P: Platform> Resources<P> {
         module: ModuleBytecode,
     ) -> Result<Url, RegisterError> {
         let url = parse_registration_url(url)?;
-        self.style_cache.borrow_mut().remove(&url);
+        self.shared
+            .style_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&url);
         self.shared
             .transports
             .registry
@@ -907,14 +952,20 @@ impl<P: Platform> Resources<P> {
         if self.shared.transports.registry.remove(&url).is_none() {
             return false;
         }
-        self.style_cache.borrow_mut().remove(&url);
+        self.shared
+            .style_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&url);
         true
     }
 
     pub fn clear_registered(&self) {
-        self.style_cache
-            .borrow_mut()
-            .retain(|url, _| !self.shared.transports.registry.contains(url));
+        self.shared
+            .style_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain_unregistered(|url| !self.shared.transports.registry.contains(url));
         self.shared.transports.registry.clear();
     }
 

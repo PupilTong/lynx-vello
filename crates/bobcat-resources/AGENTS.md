@@ -167,9 +167,12 @@ writes, strays and broken halves swept at open) with RFC 9111 freshness,
 gets no byte tier in front of it; its HTTP cache plays that role, and
 nothing it holds can be read back synchronously, so the image pipeline keeps
 the encoded bytes of what it cannot restore. Stylesheet responses, including
-pending loads and failures, are shared by resolved URL within a resource
-scope. Preload hints populate that same cache; registration changes
-invalidate the affected URLs.
+pending loads and terminal (`RetryAdvice::Never`) failures, are shared by
+resolved URL within a resource scope (`Shared::style_cache`, keyed with a
+monotonic load id). Transient failures (`!RetryAdvice::Never`) still notify any
+concurrently joined waiters for that attempt, then evict the matching cache
+entry before waking them so a subsequent request retries cleanly. Preload hints
+populate that same cache; registration changes invalidate the affected URLs.
 
 **The code cache's Store side.** The engine reads and fills the process-wide
 `vant::artifact::Artifacts` (`crates/bobcat-core/docs/realm-boot.md`, "The code cache"); this
@@ -305,7 +308,12 @@ them while drawn; held frames count in `memory_used_bytes`, not against the
 bitmap budget. While a playhead runs the store arms a timer for its next
 frame on its own executor — tokio's timer natively (the runtime is built
 with `enable_time`), the Render Worker's `setTimeout` in the browser
-(`executor::sleep`) — which completes as `Completion::Due` and wakes the
+(`executor::sleep`, which cancels via `clearTimeout` on drop) — wrapped in
+`futures_util::future::Abortable` whose `AbortHandle` (`ArmedTimer`, tagged
+with a monotonic token) lives on the playhead and aborts on drop whenever the
+playhead is paused, stopped, restarted, undrawn, failed, ended, released with
+its view, or replaced by a new deadline; when not aborted, it completes as
+`Completion::Due` and wakes the
 host; a frame due before it is decoded arms no timer, and its decode's
 completion wakes the host. A frame decode that fails stops the playhead and
 is noted. `ImageIO` answers every frame, from a source kept open per playing

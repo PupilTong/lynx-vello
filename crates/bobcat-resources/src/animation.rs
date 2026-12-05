@@ -93,6 +93,7 @@ use bobcat_core::{
     PictureSlot, PlayPolicy, PlaybackControl, PlaybackReport, TakenFrame,
 };
 use bytes::Bytes;
+use futures_util::future::{AbortHandle, AbortRegistration};
 use rustc_hash::{FxHashMap, FxHashSet};
 use vant::image::animation::{ImageFrames, Loops, Playhead, Step, Timeline};
 use vant::image::residency::{Described, Refinement, ViewKey};
@@ -125,15 +126,32 @@ pub(crate) enum Job {
     Timer {
         source: Arc<str>,
         due: ClockInstant,
+        token: u64,
         wait: Duration,
+        registration: AbortRegistration,
     },
+}
+
+#[derive(Debug)]
+struct ArmedTimer {
+    due: ClockInstant,
+    token: u64,
+    abort: AbortHandle,
+}
+
+impl Drop for ArmedTimer {
+    fn drop(&mut self) {
+        // Abort the pending sleep future as soon as the timer is cleared,
+        // replaced, or dropped with its playhead so no stale wakeup fires.
+        self.abort.abort();
+    }
 }
 
 #[derive(Debug)]
 struct Head {
     playhead: Playhead,
     wanted: bool,
-    armed: Option<ClockInstant>,
+    armed: Option<ArmedTimer>,
 }
 
 impl Head {
@@ -198,23 +216,36 @@ impl Head {
         source: &Arc<str>,
         origin: ClockInstant,
         at: Duration,
+        next_timer: &mut u64,
         jobs: &mut Vec<Job>,
     ) {
         if !self.playhead.is_drawn() {
+            self.armed = None;
             return;
         }
         if let Some(due) = self.playhead.due(timeline)
             && due > at
         {
             let instant = origin + due;
-            if self.armed != Some(instant) {
-                self.armed = Some(instant);
+            if self.armed.as_ref().map(|armed| armed.due) != Some(instant) {
+                *next_timer += 1;
+                let token = *next_timer;
+                let (abort, registration) = AbortHandle::new_pair();
+                self.armed = Some(ArmedTimer {
+                    due: instant,
+                    token,
+                    abort,
+                });
                 jobs.push(Job::Timer {
                     source: Arc::clone(source),
                     due: instant,
+                    token,
                     wait: due.saturating_sub(at),
+                    registration,
                 });
             }
+        } else {
+            self.armed = None;
         }
     }
 
@@ -412,14 +443,18 @@ impl<F: Clone> Animation<F> {
         source: &Arc<str>,
         origin: ClockInstant,
         at: Duration,
+        next_timer: &mut u64,
         jobs: &mut Vec<Job>,
     ) {
         if self.failed {
             return;
         }
-        self.shared.arm(&self.timeline, source, origin, at, jobs);
+        self.shared
+            .arm(&self.timeline, source, origin, at, next_timer, jobs);
         for owned in self.pictures.values_mut() {
-            owned.head.arm(&self.timeline, source, origin, at, jobs);
+            owned
+                .head
+                .arm(&self.timeline, source, origin, at, next_timer, jobs);
         }
         if self.decoding.is_some() {
             return;
@@ -483,6 +518,7 @@ pub(crate) struct Animations<F> {
     pictures: FxHashMap<PictureId, Arc<str>>,
     views: FxHashMap<ViewKey, Drawn>,
     origin: ClockInstant,
+    next_timer: u64,
 }
 
 impl<F: Clone> Animations<F> {
@@ -492,6 +528,7 @@ impl<F: Clone> Animations<F> {
             pictures: FxHashMap::default(),
             views: FxHashMap::default(),
             origin,
+            next_timer: 0,
         }
     }
 
@@ -576,7 +613,7 @@ impl<F: Clone> Animations<F> {
             .playhead
             .due(&animation.timeline)
             .map(|due| origin + due);
-        animation.plan(residency, source, origin, at, jobs);
+        animation.plan(residency, source, origin, at, &mut self.next_timer, jobs);
         Some(image)
     }
 
@@ -640,7 +677,7 @@ impl<F: Clone> Animations<F> {
                 .map(|due| origin + due);
             image
         });
-        animation.plan(residency, &source, origin, at, jobs);
+        animation.plan(residency, &source, origin, at, &mut self.next_timer, jobs);
         (image, wake)
     }
 
@@ -661,7 +698,7 @@ impl<F: Clone> Animations<F> {
         }
         animation.hint = hint;
         animation.shared.wanted = true;
-        animation.plan(residency, source, origin, at, jobs);
+        animation.plan(residency, source, origin, at, &mut self.next_timer, jobs);
         true
     }
 
@@ -685,7 +722,7 @@ impl<F: Clone> Animations<F> {
             owned.head.wanted = true;
             owned.published = None;
         }
-        animation.plan(residency, &source, origin, at, jobs);
+        animation.plan(residency, &source, origin, at, &mut self.next_timer, jobs);
     }
 
     pub(crate) fn release(&mut self, sources: &[Arc<str>]) -> Vec<Arc<str>> {
@@ -862,7 +899,7 @@ impl<F: Clone> Animations<F> {
                 refinement,
             });
         }
-        animation.plan(residency, &source, origin, at, jobs);
+        animation.plan(residency, &source, origin, at, &mut self.next_timer, jobs);
         wake
     }
 
@@ -911,7 +948,7 @@ impl<F: Clone> Animations<F> {
     ) {
         let (origin, at) = (self.origin, self.at(now));
         for (source, animation) in &mut self.entries {
-            animation.plan(residency, source, origin, at, jobs);
+            animation.plan(residency, source, origin, at, &mut self.next_timer, jobs);
         }
     }
 
@@ -962,12 +999,16 @@ impl<F: Clone> Animations<F> {
         Some(animation.bytes.clone())
     }
 
-    pub(crate) fn fired(&mut self, source: &str, due: ClockInstant) {
+    pub(crate) fn fired(&mut self, source: &str, due: ClockInstant, token: u64) {
         if let Some(animation) = self.entries.get_mut(source) {
             for head in std::iter::once(&mut animation.shared)
                 .chain(animation.pictures.values_mut().map(|owned| &mut owned.head))
             {
-                if head.armed == Some(due) {
+                if head
+                    .armed
+                    .as_ref()
+                    .is_some_and(|armed| armed.token == token && armed.due == due)
+                {
                     head.armed = None;
                 }
             }

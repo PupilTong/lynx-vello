@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use bobcat_core::performance::Instant;
 use bobcat_core::resource::{
-    FetchOutcome, LoadedSource, ResourceErrorKind, ResourceErrorPhase, SourceCompletion,
-    SourceRequest, StyleSheetSource,
+    FetchOutcome, LoadedSource, ResourceErrorKind, ResourceErrorPhase, RetryAdvice,
+    SourceCompletion, SourceRequest, StyleSheetSource,
 };
 use bobcat_core::{FontBlob, LynxViewError};
 use http::HeaderMap;
@@ -14,12 +14,50 @@ use tokio::sync::watch;
 use url::Url;
 use vant::Platform;
 
-use crate::{CachePolicy, Registered, Resources, SharedHandle, preprocess_fetched};
+use crate::{CachePolicy, Registered, Resources, Shared, SharedHandle, preprocess_fetched};
 
 type SourceResult = Result<LoadedSource, LynxViewError>;
 type CachedStyle = watch::Receiver<Option<SourceResult>>;
 
-pub(crate) type StyleCache = FxHashMap<Url, CachedStyle>;
+#[derive(Debug)]
+struct CachedStyleEntry {
+    id: u64,
+    response: CachedStyle,
+}
+
+#[derive(Default, Debug)]
+pub(crate) struct StyleCache {
+    next_id: u64,
+    entries: FxHashMap<Url, CachedStyleEntry>,
+}
+
+impl StyleCache {
+    pub(crate) fn remove(&mut self, url: &Url) {
+        self.entries.remove(url);
+    }
+
+    pub(crate) fn retain_unregistered(&mut self, mut keep: impl FnMut(&Url) -> bool) {
+        self.entries.retain(|url, _| keep(url));
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn contains(&self, url: &Url) -> bool {
+        self.entries.contains_key(url)
+    }
+
+    fn evict_if_id(&mut self, url: &Url, id: u64) {
+        if self.entries.get(url).is_some_and(|entry| entry.id == id) {
+            self.entries.remove(url);
+        }
+    }
+}
+
+fn is_retryable_error(result: &SourceResult) -> bool {
+    matches!(
+        result,
+        Err(LynxViewError::Resource(error)) if !matches!(error.retry, RetryAdvice::Never)
+    )
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SourceKind {
@@ -41,21 +79,44 @@ impl SourceKind {
 
 enum Destination {
     Request(SourceCompletion),
-    Cache(watch::Sender<Option<SourceResult>>),
+    Cache {
+        url: Url,
+        id: u64,
+        sender: watch::Sender<Option<SourceResult>>,
+    },
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    Watch(watch::Sender<Option<SourceResult>>),
 }
 
 impl Destination {
     fn is_cancelled(&self) -> bool {
         match self {
             Self::Request(completion) => completion.is_cancelled(),
-            Self::Cache(sender) => sender.is_closed(),
+            Self::Cache { sender, .. } => sender.is_closed(),
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            Self::Watch(sender) => sender.is_closed(),
         }
     }
 
-    fn complete(self, result: SourceResult) {
+    fn complete<P: Platform>(self, shared: &Shared<P>, result: SourceResult) {
         match self {
             Self::Request(completion) => completion.complete(result),
-            Self::Cache(sender) => {
+            Self::Cache { url, id, sender } => {
+                // Retryable failures must not permanently poison the style cache, but
+                // eviction must happen before waking in-flight waiters so an immediate
+                // retry on the next turn starts a fresh fetch while joined waiters still
+                // receive the failure from this attempt.
+                if is_retryable_error(&result) {
+                    shared
+                        .style_cache
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .evict_if_id(&url, id);
+                }
+                let _ = sender.send(Some(result));
+            }
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            Self::Watch(sender) => {
                 let _ = sender.send(Some(result));
             }
         }
@@ -78,17 +139,40 @@ pub(crate) fn preload<P: Platform>(resources: &Resources<P>, request: SourceRequ
 }
 
 fn cached_style<P: Platform>(resources: &Resources<P>, url: Url) -> CachedStyle {
-    let mut cache = resources.style_cache.borrow_mut();
-    if let Some(response) = cache.get(&url) {
-        return response.clone();
-    }
-    let (sender, response) = watch::channel(None);
-    cache.insert(url.clone(), response.clone());
+    let (id, sender, response) = {
+        let mut cache = resources
+            .shared
+            .style_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(entry) = cache.entries.get(&url) {
+            let retryable = entry
+                .response
+                .borrow()
+                .as_ref()
+                .is_some_and(is_retryable_error);
+            if !retryable {
+                return entry.response.clone();
+            }
+            cache.entries.remove(&url);
+        }
+        cache.next_id += 1;
+        let id = cache.next_id;
+        let (sender, response) = watch::channel(None);
+        cache.entries.insert(
+            url.clone(),
+            CachedStyleEntry {
+                id,
+                response: response.clone(),
+            },
+        );
+        (id, sender, response)
+    };
     start(
         resources,
-        url,
+        url.clone(),
         SourceKind::StyleSheet,
-        Destination::Cache(sender),
+        Destination::Cache { url, id, sender },
     );
     response
 }
@@ -177,7 +261,7 @@ fn spawn<P: Platform>(
             return;
         }
         if let Some(answer) = after_install(&shared, &url, kind).await {
-            completion.complete(answer);
+            completion.complete(&shared, answer);
             return;
         }
         let fetched = {
@@ -191,7 +275,7 @@ fn spawn<P: Platform>(
         let fetched = match fetched {
             Ok(fetched) => fetched,
             Err(message) => {
-                completion.complete(Err(panicked(&message, &url)));
+                completion.complete(&shared, Err(panicked(&message, &url)));
                 return;
             }
         };
@@ -209,7 +293,8 @@ fn spawn<P: Platform>(
             Ok(result) => result,
             Err(message) => Err(panicked(&message, &url)),
         };
-        completion.complete(preloaded(&shared, prepared).await);
+        let result = preloaded(&shared, prepared).await;
+        completion.complete(&shared, result);
     });
 }
 
@@ -235,7 +320,7 @@ async fn run<P: Platform>(
         return;
     }
     if let Some(answer) = after_install(&shared, &url, kind).await {
-        completion.complete(answer);
+        completion.complete(&shared, answer);
         return;
     }
     let fetched = shared
@@ -247,7 +332,8 @@ async fn run<P: Platform>(
         return;
     }
     let prepared = prepare(fetched, &url, kind, received, &shared);
-    completion.complete(preloaded(&shared, prepared).await);
+    let result = preloaded(&shared, prepared).await;
+    completion.complete(&shared, result);
 }
 
 async fn preloaded<P: Platform>(shared: &SharedHandle<P>, prepared: SourceResult) -> SourceResult {
