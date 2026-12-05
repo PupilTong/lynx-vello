@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600" width="960" height="600">
+  <defs>
+    <marker id="arrow-gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#15803d"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+  </defs>
+
+  <rect width="960" height="600" fill="#f8fafc"/>
+
+  <!-- Title -->
+  <text x="28" y="34" font-family="sans-serif" font-size="18" font-weight="700" fill="#0f172a">After F-16: Lock-Free Concurrent Store I/O &amp; Single-Pass Startup Scan</text>
+
+  <!-- Panel 1: Lock-Free Store I/O -->
+  <rect x="24" y="52" width="912" height="314" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="42" y="78" font-family="sans-serif" font-size="14" font-weight="700" fill="#1e293b">1. Concurrent Operations with Mutex&lt;Index&gt; Released Across Store I/O</text>
+
+  <!-- Column headers -->
+  <text x="255" y="102" text-anchor="middle" font-family="sans-serif" font-size="11" font-weight="700" fill="#475569">Phase 1: Plan (Lock Held)</text>
+  <text x="530" y="102" text-anchor="middle" font-family="sans-serif" font-size="11" font-weight="700" fill="#15803d">Phase 2: Unlocked Parallel I/O</text>
+  <text x="805" y="102" text-anchor="middle" font-family="sans-serif" font-size="11" font-weight="700" fill="#475569">Phase 3: Commit (Lock Held)</text>
+
+  <!-- Thread A -->
+  <rect x="40" y="118" width="110" height="58" rx="8" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.5"/>
+  <text x="95" y="142" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="700" fill="#1e3a8a">Thread A</text>
+  <text x="95" y="160" text-anchor="middle" font-family="monospace" font-size="11" fill="#1e40af">key k1</text>
+
+  <rect x="172" y="114" width="168" height="66" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="256" y="135" text-anchor="middle" font-family="sans-serif" font-size="11" font-weight="700" fill="#991b1b">Reserve k1 (Mutex)</text>
+  <text x="256" y="152" text-anchor="middle" font-family="monospace" font-size="10" fill="#7f1d1d">ReadGuard / Exclusive</text>
+  <text x="256" y="168" text-anchor="middle" font-family="monospace" font-size="10" fill="#7f1d1d">or InFlight(k1)</text>
+
+  <rect x="380" y="116" width="300" height="62" rx="8" fill="#f0fdf4" stroke="#16a34a" stroke-width="2"/>
+  <text x="530" y="139" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="700" fill="#166534">Unlocked encode + Store::get/put(k1)</text>
+  <text x="530" y="158" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#15803d">Mutex&lt;Index&gt; released; k1 serialized via guard</text>
+
+  <rect x="716" y="114" width="198" height="66" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="815" y="135" text-anchor="middle" font-family="sans-serif" font-size="11" font-weight="700" fill="#991b1b">Reconcile (Mutex)</text>
+  <text x="815" y="152" text-anchor="middle" font-family="monospace" font-size="10" fill="#7f1d1d">check generation / written</text>
+  <text x="815" y="168" text-anchor="middle" font-family="monospace" font-size="10" fill="#7f1d1d">release + Condvar::notify</text>
+
+  <line x1="150" y1="147" x2="168" y2="147" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow-gray)"/>
+  <line x1="340" y1="147" x2="376" y2="147" stroke="#15803d" stroke-width="2" marker-end="url(#arrow-green)"/>
+  <line x1="680" y1="147" x2="712" y2="147" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow-gray)"/>
+
+  <!-- Thread B -->
+  <rect x="40" y="204" width="110" height="58" rx="8" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.5"/>
+  <text x="95" y="228" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="700" fill="#1e3a8a">Thread B</text>
+  <text x="95" y="246" text-anchor="middle" font-family="monospace" font-size="11" fill="#1e40af">key k2</text>
+
+  <rect x="172" y="204" width="168" height="58" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+  <text x="256" y="228" text-anchor="middle" font-family="sans-serif" font-size="11" font-weight="700" fill="#1e293b">Reserve k2 (Mutex)</text>
+  <text x="256" y="246" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#475569">No wait: k2 != k1</text>
+
+  <rect x="380" y="204" width="300" height="58" rx="8" fill="#f0fdf4" stroke="#16a34a" stroke-width="2"/>
+  <text x="530" y="227" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="700" fill="#166534">Concurrent Store::get/put(k2)</text>
+  <text x="530" y="245" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#15803d">Completes immediately in parallel with Thread A</text>
+
+  <rect x="716" y="204" width="198" height="58" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+  <text x="815" y="228" text-anchor="middle" font-family="sans-serif" font-size="11" font-weight="700" fill="#1e293b">Commit k2 (Mutex)</text>
+  <text x="815" y="246" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#475569">Index::used stays exact</text>
+
+  <line x1="150" y1="233" x2="168" y2="233" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow-gray)"/>
+  <line x1="340" y1="233" x2="376" y2="233" stroke="#15803d" stroke-width="2" marker-end="url(#arrow-green)"/>
+  <line x1="680" y1="233" x2="712" y2="233" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow-gray)"/>
+
+  <!-- Same-key coordination callout -->
+  <rect x="40" y="280" width="874" height="72" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="56" y="302" font-family="sans-serif" font-size="12" font-weight="700" fill="#991b1b">Same-Key Coordination &amp; Unwind Safety (Review Focus)</text>
+  <text x="56" y="321" font-family="sans-serif" font-size="11" fill="#7f1d1d">- ByteCache: KeyState { readers, mutating } + Condvar lets concurrent lookups share readers, serializes store/refreshed/remove/trim/clear per key,</text>
+  <text x="56" y="338" font-family="sans-serif" font-size="11" fill="#7f1d1d">  and upgrade_to_delete atomically claims mutating before draining readers. ArtifactCache: InFlight Drop guard + generation checks prevent stale deletes.</text>
+
+  <!-- Panel 2: Single-pass Startup Scan -->
+  <rect x="24" y="382" width="912" height="194" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="42" y="408" font-family="sans-serif" font-size="14" font-weight="700" fill="#1e293b">2. Single-Pass Startup Open Path (Store::quota + FsStore::scan)</text>
+
+  <rect x="42" y="434" width="204" height="76" rx="8" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.5"/>
+  <text x="144" y="462" text-anchor="middle" font-family="monospace" font-size="12" font-weight="700" fill="#1e3a8a">ByteCache::open</text>
+  <text x="144" y="482" text-anchor="middle" font-family="monospace" font-size="12" font-weight="700" fill="#1e3a8a">ArtifactCache::open</text>
+  <text x="144" y="499" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#1e40af">calls store.quota()</text>
+
+  <rect x="306" y="424" width="330" height="60" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="471" y="447" text-anchor="middle" font-family="monospace" font-size="12" font-weight="700" fill="#991b1b">1. store.quota() -&gt; None</text>
+  <text x="471" y="465" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#7f1d1d">FsStore::quota() performs 0 disk I/O (no read_dir)</text>
+  <text x="471" y="479" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#64748b">Default Store::quota() delegates to estimate().quota</text>
+
+  <rect x="306" y="498" width="330" height="60" rx="8" fill="#f0fdf4" stroke="#16a34a" stroke-width="2"/>
+  <text x="471" y="520" text-anchor="middle" font-family="monospace" font-size="12" font-weight="700" fill="#166534">2. store.scan()</text>
+  <text x="471" y="538" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#15803d">Single fs::read_dir pass sweeps strays &amp; builds Index</text>
+  <text x="471" y="552" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#475569">FsStore::estimate() still computes .used when called</text>
+
+  <rect x="700" y="448" width="214" height="84" rx="8" fill="#f0fdf4" stroke="#16a34a" stroke-width="2"/>
+  <text x="807" y="478" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="700" fill="#166534">1x Directory Traversal</text>
+  <text x="807" y="498" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#15803d">50% fewer read_dir + stat</text>
+  <text x="807" y="514" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#15803d">calls on cold cache open</text>
+
+  <line x1="246" y1="458" x2="302" y2="454" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-red)"/>
+  <line x1="246" y1="486" x2="302" y2="526" stroke="#15803d" stroke-width="2" marker-end="url(#arrow-green)"/>
+  <line x1="636" y1="454" x2="696" y2="478" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-red)"/>
+  <line x1="636" y1="528" x2="696" y2="504" stroke="#15803d" stroke-width="2" marker-end="url(#arrow-green)"/>
+</svg>
