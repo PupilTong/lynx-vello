@@ -56,7 +56,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use quickjs_rust_bridge::{HostArgument, HostValue};
 use rustc_hash::FxHashMap;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{self, JoinError, JoinSet};
 use tokio_util::sync::CancellationToken;
 
@@ -125,6 +125,7 @@ fn serve(
             commands,
             thread.handle(),
             Rc::clone(&reporters),
+            Arc::clone(trapped),
         ));
     }));
     if let Err(payload) = served {
@@ -141,8 +142,10 @@ async fn serve_workers(
     mut commands: mpsc::UnboundedReceiver<WorkerCommand>,
     thread: JsThreadHandle,
     reporters: Reporters,
+    trapped: Arc<AtomicBool>,
 ) {
     let mut workers = JoinSet::new();
+    let mut idle_waiters: Vec<oneshot::Sender<bool>> = Vec::new();
     loop {
         tokio::select! {
             command = commands.recv() => match command {
@@ -157,12 +160,25 @@ async fn serve_workers(
                     );
                     reporters.borrow_mut().insert(handle.id(), reporter);
                 }
+                Some(WorkerCommand::WaitIdle(reply)) => {
+                    if workers.is_empty() {
+                        let _ = reply.send(!trapped.load(Ordering::Acquire));
+                    } else {
+                        idle_waiters.push(reply);
+                    }
+                }
                 #[cfg(test)]
                 Some(WorkerCommand::Panic) => panic!("the test asked the worker thread to trap"),
                 None => break,
             },
             Some(finished) = workers.join_next_with_id(), if !workers.is_empty() => {
                 finish_worker_task(&js, &thread, finished, &reporters);
+                if workers.is_empty() && !idle_waiters.is_empty() {
+                    let healthy = !trapped.load(Ordering::Acquire);
+                    for waiter in idle_waiters.drain(..) {
+                        let _ = waiter.send(healthy);
+                    }
+                }
             }
         }
     }
@@ -827,6 +843,7 @@ mod tests {
                 receiver,
                 thread.clone(),
                 Rc::default(),
+                Arc::default(),
             ));
             let (messages, incoming) = mpsc::unbounded_channel();
             let (events, _events) = mpsc::unbounded_channel();
@@ -879,6 +896,7 @@ mod tests {
                 receiver,
                 thread.clone(),
                 Rc::default(),
+                Arc::default(),
             ));
             let (_messages, incoming) = mpsc::unbounded_channel();
             let (events, mut reported) = mpsc::unbounded_channel();

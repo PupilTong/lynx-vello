@@ -133,8 +133,10 @@ lifetime, without extraction to the filesystem. Shared ZIP decoder limits
 remain 4096 entries and 128 MiB expanded data.
 
 Axum accepts HTTP requests concurrently. An eight-item bounded queue feeds
-one dedicated capture thread; each capture owns a fresh group, a view with its
-resource registry, and an offscreen painter attached to that view. BMP encoding
+one dedicated capture thread; each capture owns a fresh view with its resource
+registry while reusing a warm `LynxGroup` (drained with `wait_idle` between
+healthy jobs) and a persistent offscreen painter resized and attached to that
+view, recreating either on failure or timeout. BMP encoding
 runs on Tokio's blocking pool; TOS uploads run asynchronously after capture
 and encoding, without holding the capture thread.
 A full/unavailable queue returns `503`; invalid multipart or ZIP input returns
@@ -152,8 +154,8 @@ no redirects, and public addresses only, with DNS results pinned for the
 request. Invalid URLs return `400`, blocked addresses `403`, upstream failures
 `502`, upstream timeouts `504`, and oversized bodies `413`.
 The service listens on all IPv4 and IPv6 interfaces. It still requires trusted
-page JavaScript: captures use fresh Bobcat groups on the existing owner
-thread, rather than UI Judge's isolated child processes. Page subresources
+page JavaScript: captures reuse a Bobcat group across per-view realms on the
+existing owner thread, rather than UI Judge's isolated child processes. Page subresources
 use the existing Bobcat resource transport. `timeoutMs` cannot preempt
 synchronous JavaScript, GPU driver work, or engine teardown. There is no auth,
 TLS, or CORS layer.
