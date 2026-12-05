@@ -137,6 +137,7 @@ impl WorkerOwner {
                     name,
                     url,
                     messages: incoming,
+                    inbox: messages.downgrade(),
                     events: creator.view.events.clone(),
                     sources: creator.view.outbox.host_outbox(token.clone()),
                     token,

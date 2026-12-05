@@ -194,14 +194,44 @@ would host it:
   (`packages/bobcat-element/src/lynx-modules.ts`). `nativeApp.readScript`
   stays absent by design, because source text never becomes a JavaScript
   value here.
-- **`WebSocket` on the background thread.** The worker global scope
-  (`packages/bobcat-element/src/worker-runtime.ts`) has no such constructor.
-  A build for native uses `@lynx-js/websocket`, over the native module
-  `LynxWebSocketModule`; web-core adds none and relies on the browser
-  Worker's. Which of the two to follow is not decided. A web development
-  build's hot-update client needs the constructor before the card's own
-  module runs, which blocks `config-mode-dev-with-all-in-one`
-  (`crates/bobcat-source/tests/web_core_e2e/pending.rs`).
+- **What `WebSocket` and `EventSource` do not do yet.** Both are globals of
+  every worker realm that imports `bobcat:websocket` and
+  `bobcat:event-source`, the BTS included (`crates/bobcat-core/docs/network.md`).
+  Not done:
+  - The MTS realm and `ShadowRealm` children have neither class:
+    `network::install` runs only in a worker realm's boot
+    (`crates/bobcat-core/src/background/thread.rs`), and a worker's child gets
+    no host module beyond the realm core (`crates/bobcat-core/src/realm/child.rs`).
+    A main-thread route would be a `ChildHostModules` member set and an MTS
+    host module beside `crates/bobcat-core/src/network.rs`.
+  - No `Blob`, so `binaryType` is always `"arraybuffer"`
+    (`packages/bobcat-element/src/websocket.ts`).
+  - `Event`, `MessageEvent` and `CloseEvent` are exports of
+    `bobcat:event-target` and not globals, and no realm has `DOMException`:
+    `domError` throws an `Error` named after it
+    (`packages/bobcat-element/src/event-target.ts`).
+  - `lynx.EventSource`, lynx-core's class that native Lynx and web-core both
+    carry, is not built
+    (the BTS `lynx` object in
+    `packages/bobcat-element/src/background-thread-runtime.ts` would carry
+    it); which shape
+    it takes is not ruled (`docs/tracking/deviations.md`).
+  - A URL resolves against the view's base URL (`HostOutbox::base`,
+    `crates/bobcat-core/src/network.rs`), not against the worker script's
+    URL as the standards' API base URL of a worker would.
+  - The native WebSocket client (`crates/bobcat-resources/src/transport/socket.rs`)
+    connects directly with no proxy, sends no `Origin` and no cookie header,
+    negotiates no extension, and limits an incoming message to tungstenite's
+    defaults (64 MiB a message, 16 MiB a frame).
+  - A native event stream holds one `bobcat-event-stream` OS thread for its
+    life, and `withCredentials` has no effect there: this libcurl keeps no
+    cookie store (`crates/bobcat-resources/src/transport/native.rs`).
+  - Reconnection waits the stream's reconnection time with no backoff
+    (`crates/bobcat-resources/src/connections.rs`, `run_event_stream`).
+  - The browser adapters (`crates/bobcat-wasm/src/platform/socket.rs`,
+    `fetch.rs`'s `open_stream`) are compiled and linted for wasm32 and run by
+    no test, and `BrowserSockets` reports `sent` as soon as the browser's
+    `send` accepted a message, so `bufferedAmount` falls then.
 - **Devtools.** A first Chrome DevTools Protocol backend exists behind the
   `devtools` features of `crates/bobcat-core`, `crates/terminus` and
   `crates/quickjs-rust-bridge` (`docs/devtools-design.md`; the code is

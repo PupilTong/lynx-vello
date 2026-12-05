@@ -4645,6 +4645,74 @@ consequential choice about whether to follow the spec or the quirk.
   first view's intrinsics: such a key reads `undefined`. Everything else is
   lynx-core's: values by reference, and every observer of the group called
   inside the set.
+- **`WebSocket` is a global of the background thread; native Lynx has
+  none** (2026-12-05, user request). Native's background thread passes
+  `WebSocket` to every script it wraps as a parameter bound to `undefined`
+  (`AddModuleWrapForJsContent`, `core/runtime/js/bindings/js_app.cc:84-92`;
+  lynx-core's own wrapper, `js_libraries/lynx-core/src/common/amd.ts` and
+  `src/app/app.ts`, does the same), and a build for native names the
+  parameter `__WebSocket__` instead
+  (`packages/webpack/runtime-wrapper-webpack-plugin/src/RuntimeWrapperWebpackPlugin.ts:87`)
+  because the build binds `WebSocket` to `@lynx-js/websocket` with
+  `ProvidePlugin`, for a `lynx` environment only
+  (`packages/rspeedy/plugin-lynx/src/plugins/dev.plugin.ts:324-329`). That
+  shim drives `NativeModules.LynxWebSocketModule`, and without the module its
+  constructor reports the warning "WebSocket is not found. Please use Lynx >=
+  2.16 or consider using a polyfill." and returns
+  (`packages/rspeedy/websocket/src/WebSocketImpl.ts:144-152`). web-core's
+  chunk wrapper leaves the name out
+  (`packages/web-platform/web-core/ts/types/BTSChunk.ts:5-45`,
+  `createChunkLoading.ts:65-105`), so a web build's card reaches the browser
+  Worker's `WebSocket` (`web-core/ts/client/mainthread/Background.ts:53-64`).
+  **Implemented by user request (2026-12-05):** cards get the
+  browser-standard `WebSocket` and `EventSource`; the WHATWG class is a
+  global of the background thread, as web-core passes the browser Worker's
+  through (`crates/bobcat-core/docs/network.md`); `BTS_CHUNK_PREAMBLE`
+  (`crates/bobcat-core/src/esm.rs`) is web-core's list and does not shadow
+  the name either. The request named the two standard classes; it did not
+  rule on the differences in the next entry or on `lynx.EventSource`.
+  A build for native still binds the name to the shim inside its own
+  modules, which is why the three development-build tests that expect the
+  warning (`crates/bobcat-source/tests/reactlynx_global_props.rs`,
+  `reactlynx_reload.rs`, `crates/bobcat-core/src/main/runtime/worker_tests.rs`)
+  still see it: those fixtures are `lynx` environment builds.
+- **This engine's `WebSocket` and `EventSource` differ from the browser
+  Worker's that web-core passes through** (2026-12-05, open conflict, no
+  ruling). Where a browser has a `Blob`, `binaryType` defaults to `"blob"`
+  and a binary message arrives as one; here there is no `Blob`, so
+  `binaryType` is always `"arraybuffer"` and assigning another value is
+  ignored (`packages/bobcat-element/src/websocket.ts`). A browser throws a
+  `DOMException`; here no realm has the class and the throw is an `Error`
+  whose `name` is the `DOMException` name, with no `code`
+  (`packages/bobcat-element/src/event-target.ts`, `domError`). `Event`,
+  `MessageEvent` and `CloseEvent` are browser globals; here they are exports
+  of `bobcat:event-target` only. A worker resolves the URL against its own
+  script's URL; here it is the view's base URL
+  (`crates/bobcat-core/src/network.rs`). The native WebSocket client sends no
+  `Origin` and no cookies and negotiates no extension, where a browser sends
+  `Origin` and its cookies and may negotiate `permessage-deflate`
+  (`crates/bobcat-resources/src/transport/socket.rs`).
+- **`lynx.EventSource` is not built** (2026-12-05, open conflict, no
+  ruling). Native's (`lynx.EventSource`,
+  `js_libraries/types/types/background-thread/lynx.d.ts:167-172` and
+  `fetch.d.ts:11-28`) is lynx-core's class over `lynx.fetch`
+  (`js_libraries/lynx-core/src/lynx/lynx.ts:520`,
+  `src/modules/fetch/EventSource.ts`): its constructor takes `RequestInit`
+  options (line 24) rather than `{withCredentials}`; it dispatches `open`
+  for any response, with no status or MIME check (line 75); it parses each
+  body chunk on its own, so an event split across two chunks is lost
+  (lines 76-81); `onmessage` and every listener get a plain `{data, event,
+  id}` object rather than a `MessageEvent` (line 46 on); a failure
+  dispatches `error` once and nothing reconnects (line 86); and `close()`
+  sets a flag nothing reads (line 32), so the stream keeps being read. The
+  type declares no `onopen`, `readyState` or `url`. web-core runs lynx-core
+  on its background thread (`web-core/ts/client/background/background-apis/startBackgroundThread.ts:43-44`),
+  and the lynx-core build it loads sets `EventSource` to the same factory
+  over its `fetch` (`web-core/dist/client_prod/static/js/async/lynx-core-chunk.js`),
+  so the two references agree on this shape. This engine does not run
+  lynx-core: the HTML Standard's `EventSource` is a global of the background
+  thread, and `lynx.EventSource` is undefined. Whether to build lynx-core's
+  class, behaviours above included, is not ruled.
 - **Accessibility**: Lynx has **no implicit ARIA-like semantic
   roles/focusability** (nothing is focusable/announced unless explicitly
   opted in via `accessibility-element`), and `accessibility-traits` is a flat

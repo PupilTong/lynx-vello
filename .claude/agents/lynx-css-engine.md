@@ -125,7 +125,7 @@ Shorthand `lynx/`, `lynx-stack/`, `Paws/`; absolute paths live once in AGENTS.md
   `cargo test -p bobcat-core --test style_sheets`.
 - Fork changes: run the `lynx_*` tests under `vendor/stylo/style/tests/`, and
   check `git -C vendor/stylo status` for drift you did not intend.
-- The PR body needs before/after Mermaid diagrams
+- The PR body needs before/after diagrams as SVG or PNG images, not Mermaid
   (`.github/pull_request_template.md`, AGENTS.md "Pull-request descriptions").
 - In your report: each new file and why it is in that crate; anything you wrote
   that repeats existing code, with the reason; the checks you ran with their

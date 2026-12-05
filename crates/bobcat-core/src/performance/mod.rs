@@ -776,6 +776,7 @@ const fn lynx_task_type(kind: JobKind, thread: JsThreadName) -> Option<&'static 
         | JobKind::ComponentEvent
         | JobKind::Post
         | JobKind::ModuleCallback
+        | JobKind::Connection
         | JobKind::Performance => "js_func_task",
         JobKind::Command | JobKind::Future | JobKind::FontFace | JobKind::Memory => {
             "native_func_task"

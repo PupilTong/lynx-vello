@@ -288,7 +288,7 @@ fn is_http_whitespace(character: char) -> bool {
     matches!(character, ' ' | '\t' | '\n' | '\r')
 }
 
-fn is_token(value: &str) -> bool {
+pub(crate) fn is_token(value: &str) -> bool {
     !value.is_empty()
         && value
             .bytes()

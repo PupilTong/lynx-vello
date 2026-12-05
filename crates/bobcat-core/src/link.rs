@@ -130,6 +130,10 @@ impl HostOutbox {
         &self.registry
     }
 
+    pub(crate) fn base(&self) -> &Url {
+        &self.base
+    }
+
     pub(crate) fn wake(&self) {
         self.requester.request_event();
     }
@@ -195,6 +199,7 @@ pub(crate) enum ToMain {
     Edit(terminus::link::editing::Command),
     TextInputSource(crate::editing::TextInputSource),
     DeviceSize(crate::view::DeviceSize),
+    RegisterFallbackFont(terminus::link::FontBlob),
     Posted,
     ImageEvents(Vec<terminus::link::ImageEvent>),
     ModuleCallback {
@@ -273,6 +278,7 @@ pub(crate) enum ViewNotice {
         arguments: String,
         callbacks: Vec<u32>,
     },
+    Connection(Box<crate::network::ConnectionRequest>),
 }
 
 #[derive(Clone, Default)]

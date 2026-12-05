@@ -21,14 +21,16 @@ use std::time::{Duration, Instant};
 use bobcat_core::editing::{Command as EditCommand, TextInputState};
 use bobcat_core::input::{InputEvent, KeyPhase, Modifiers, Point2D, PointerKind, PointerPhase};
 use bobcat_core::{
-    DeviceSize, DrawTarget, EngineEvent, EventRequester, LynxView, Painter, ScreenMetrics,
+    DeviceSize, DrawTarget, EngineEvent, EventRequester, LynxGroup, LynxView, Painter,
+    ScreenMetrics,
 };
-use bobcat_resources::ViewResources;
+use bobcat_resources::{Resources, ViewResources};
 use flume::RecvTimeoutError;
 
 use crate::cli::CliError;
 use crate::cli::args::Options;
 use crate::cli::command::{COMMAND_HELP, Command, Console, describe_text_input};
+use crate::cli::measure::{self, Meter, NO_PROBE_MESSAGE};
 use crate::cli::page::Program;
 use crate::cli::screenshot::save_screenshot;
 
@@ -45,7 +47,21 @@ impl EventRequester for ChannelWakeup {
     }
 }
 
-pub(crate) fn run(program: &Program, options: &Options) -> Result<(), CliError> {
+pub(crate) fn run(
+    program: &Program,
+    options: &Options,
+    meter: Option<&Meter>,
+) -> Result<(), CliError> {
+    let result = run_session(program, options, meter);
+    measure::report(meter, "closed");
+    result
+}
+
+fn run_session(
+    program: &Program,
+    options: &Options,
+    meter: Option<&Meter>,
+) -> Result<(), CliError> {
     let (sender, receiver) = flume::unbounded();
     let event_requester = std::sync::Arc::new(ChannelWakeup(sender.clone()));
     let resources = program.resources({
@@ -58,29 +74,8 @@ pub(crate) fn run(program: &Program, options: &Options) -> Result<(), CliError> 
         &options.preload_scripts,
         &program.input,
     )?;
-    let (width, height, ratio) = (
-        options.viewport_width,
-        options.viewport_height,
-        options.device_pixel_ratio,
-    );
-    let screen = ScreenMetrics::for_viewport(width, height, ratio);
-    let sources = program.sources(screen, DeviceSize::new(width, height), &options.locale);
-    let mut view = group
-        .create_lynx_view(
-            width,
-            height,
-            ratio,
-            resources.builder(),
-            Vec::new(),
-            sources,
-        )
-        .map_err(|source| CliError::StartView {
-            input: program.input.clone(),
-            source,
-        })?;
-    let mut painter =
-        pollster::block_on(Painter::new(DrawTarget::Offscreen, width, height, ratio))?;
-    painter.attach(&view)?;
+    measure::report(meter, "group");
+    let (mut view, mut painter) = open_view(program, options, &group, &resources, meter)?;
 
     let mut script = ScriptGate::default();
     let mut held = VecDeque::new();
@@ -94,6 +89,7 @@ pub(crate) fn run(program: &Program, options: &Options) -> Result<(), CliError> 
     if frame(&mut host, &mut painter, true)? {
         script.finish();
     }
+    measure::report(meter, "first-frame");
     let console = Console::start(move |command| sender.send(HostEvent::Command(command)).is_ok())
         .map_err(CliError::Console)?;
     let mut clock = FrameClock::new(options.vsync_hz);
@@ -143,11 +139,47 @@ pub(crate) fn run(program: &Program, options: &Options) -> Result<(), CliError> 
             &mut clock,
             &mut running,
             &mut script,
+            meter,
         )? {
             return Ok(());
         }
         console.prompt();
     }
+}
+
+fn open_view(
+    program: &Program,
+    options: &Options,
+    group: &LynxGroup,
+    resources: &Resources,
+    meter: Option<&Meter>,
+) -> Result<(LynxView<ViewResources>, Painter), CliError> {
+    let (width, height, ratio) = (
+        options.viewport_width,
+        options.viewport_height,
+        options.device_pixel_ratio,
+    );
+    let screen = ScreenMetrics::for_viewport(width, height, ratio);
+    let sources = program.sources(screen, DeviceSize::new(width, height), &options.locale);
+    let view = group
+        .create_lynx_view(
+            width,
+            height,
+            ratio,
+            resources.builder(),
+            Vec::new(),
+            sources,
+        )
+        .map_err(|source| CliError::StartView {
+            input: program.input.clone(),
+            source,
+        })?;
+    measure::report(meter, "view");
+    let mut painter =
+        pollster::block_on(Painter::new(DrawTarget::Offscreen, width, height, ratio))?;
+    painter.attach(&view)?;
+    measure::report(meter, "painter");
+    Ok((view, painter))
 }
 
 fn execute_command(
@@ -157,6 +189,7 @@ fn execute_command(
     clock: &mut FrameClock,
     running: &mut bool,
     script: &mut ScriptGate,
+    meter: Option<&Meter>,
 ) -> Result<bool, CliError> {
     match command {
         Command::Continue => {
@@ -205,6 +238,29 @@ fn execute_command(
                 ));
             }
         }
+        Command::Wheel { x, y, dx, dy } => {
+            painter.dispatch_input(InputEvent::wheel(Point2D::new(x, y), (dx, dy)));
+        }
+        Command::Frames(count) => {
+            let capacity = usize::try_from(count).unwrap_or_default();
+            let mut draws = Vec::with_capacity(capacity);
+            let mut turns = Vec::with_capacity(capacity);
+            for _ in 0..count {
+                let started = Instant::now();
+                let (finished, draw) = timed_frame(host, painter, true)?;
+                turns.push(started.elapsed());
+                draws.push(draw);
+                if finished {
+                    script.finish();
+                }
+            }
+            clock.restart();
+            println!("{}", measure::frames_line(&mut draws, &mut turns));
+        }
+        Command::ShowMemory(label) => match meter {
+            Some(meter) => meter.report(&label),
+            None => println!("{NO_PROBE_MESSAGE}"),
+        },
         Command::Key { key, text } => {
             let key = std::sync::Arc::<str>::from(key);
             for (phase, text) in [(KeyPhase::Down, text), (KeyPhase::Up, None)] {
@@ -277,6 +333,14 @@ fn turn(
 }
 
 fn frame(host: &mut Host<'_>, painter: &mut Painter, force: bool) -> Result<bool, CliError> {
+    timed_frame(host, painter, force).map(|(finished, _)| finished)
+}
+
+fn timed_frame(
+    host: &mut Host<'_>,
+    painter: &mut Painter,
+    force: bool,
+) -> Result<(bool, Duration), CliError> {
     let posted = painter.post_frame()?;
     let deadline = Instant::now() + FRAME_DEADLINE;
     let mut finished = false;
@@ -291,8 +355,9 @@ fn frame(host: &mut Host<'_>, painter: &mut Painter, force: bool) -> Result<bool
             Err(_) => break,
         }
     }
+    let drawing = Instant::now();
     painter.draw_posted(posted, force)?;
-    Ok(finished)
+    Ok((finished, drawing.elapsed()))
 }
 
 fn await_pictures(host: &mut Host<'_>, painter: &mut Painter) -> Result<bool, CliError> {
@@ -382,6 +447,8 @@ const fn requires_script(command: &Command) -> bool {
         Command::Frame
             | Command::Screenshot(_)
             | Command::Tap(..)
+            | Command::Wheel { .. }
+            | Command::Frames(_)
             | Command::Key { .. }
             | Command::Compose { .. }
             | Command::Commit(_)

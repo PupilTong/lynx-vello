@@ -91,11 +91,24 @@ tokio = { version = "1", features = ["rt", "sync"] }
 # the engine needs no feature of this crate at all; the defaults are off so
 # that no codec, net, io or time module is built for it.
 tokio-util = { version = "0.7", default-features = false }
+# `bobcat-resources`' native WebSocket client (`src/transport/socket.rs`): the
+# handshake and framing only. The adapter connects and runs TLS itself, so
+# neither `connect` nor a TLS feature of this crate is used.
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+# TLS for that client's `wss:` connections, with the `aws-lc-rs` provider named
+# explicitly and the OS trust store as the verifier. The versions and the
+# provider `bobcat-cli`'s `reqwest` already brings.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
+tokio-rustls = { version = "0.26", default-features = false }
+# `SinkExt` and `StreamExt` over that client's message stream.
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 tower = "0.5.3"
 url = "2"
 percent-encoding = "2"
 zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 js-sys = "0.3"
+libc = "0.2.186"
 libloading = "0.8"
 memmap2 = "0.9"
 rayon = "1"

@@ -68,6 +68,7 @@ use crate::jobs::{JobKind, JsThread, JsThreadHandle, JsThreadName};
 use crate::lifetime::{Lifetime, run_job, serve_clock};
 use crate::link::HostOutbox;
 use crate::main::quickjs::{ScriptRuntime, SharedRuntime, mark_checkpoint_later};
+use crate::network::{ConnectionEvent, Connections};
 use crate::performance::{MemoryCategory, MemoryItem, WorkerLoadMark};
 use crate::realm::owner::{self, RealmOwner};
 use crate::realm::policy::{self, Row, Scene};
@@ -224,6 +225,7 @@ struct WorkerRealm {
     scope_installed: Rc<Cell<bool>>,
     closing: Rc<Cell<bool>>,
     performance_observed: Rc<Cell<bool>>,
+    connections: Rc<Connections>,
 }
 
 struct Worker {
@@ -231,6 +233,7 @@ struct Worker {
     key: WorkerKey,
     url: String,
     events: mpsc::UnboundedSender<WorkerEvent>,
+    inbox: mpsc::WeakUnboundedSender<WorkerMessage>,
     realm: RefCell<Option<Box<WorkerRealm>>>,
     lifetime: Lifetime,
     host: HostOutbox,
@@ -244,16 +247,21 @@ impl Worker {
         js: SharedRuntime,
         key: WorkerKey,
         url: String,
-        events: mpsc::UnboundedSender<WorkerEvent>,
+        channels: (
+            mpsc::UnboundedSender<WorkerEvent>,
+            mpsc::WeakUnboundedSender<WorkerMessage>,
+        ),
         token: CancellationToken,
         host: HostOutbox,
         thread: JsThreadHandle,
     ) -> Rc<Self> {
+        let (events, inbox) = channels;
         Rc::new(Self {
             js,
             key,
             url,
             events,
+            inbox,
             realm: RefCell::new(None),
             lifetime: Lifetime::new(token, thread),
             host,
@@ -313,17 +321,23 @@ impl Worker {
                             })?;
                         let performance =
                             crate::performance::install_worker_members(engine, &self.host, key)?;
-                        Ok((flags, performance))
+                        let connections =
+                            Connections::new(key, self.host.clone(), self.inbox.clone());
+                        crate::network::install(engine, &connections)?;
+                        Ok((flags, performance, connections))
                     },
                 )
-                .map(|(core, (flags, performance_observed))| WorkerRealm {
-                    #[cfg(feature = "devtools")]
-                    devtools: None,
-                    core,
-                    scope_installed: flags.scope_installed,
-                    closing: flags.closing,
-                    performance_observed,
-                })
+                .map(
+                    |(core, (flags, performance_observed, connections))| WorkerRealm {
+                        #[cfg(feature = "devtools")]
+                        devtools: None,
+                        core,
+                        scope_installed: flags.scope_installed,
+                        closing: flags.closing,
+                        performance_observed,
+                        connections,
+                    },
+                )
                 .map(|realm| {
                     if let Err(error) = realm.core.engine.load_root_module(js, &self.url) {
                         policy::report(self, Scene::Boot, error);
@@ -455,12 +469,13 @@ async fn serve_worker(js: SharedRuntime, start: WorkerStart, thread: JsThreadHan
         name,
         url,
         messages,
+        inbox,
         events,
         token,
         sources,
     } = start;
     let registry = Arc::clone(sources.registry());
-    let worker = Worker::new(js, key, url, events, token, sources, thread);
+    let worker = Worker::new(js, key, url, (events, inbox), token, sources, thread);
     owner::spawn(&worker, boot_worker(Rc::clone(&worker), name, messages));
     owner::run_owner(&worker).await;
     registry.forget_worker(key);
@@ -522,6 +537,19 @@ fn deliver_module_callback(
     });
 }
 
+fn deliver_connection(worker: &Rc<Worker>, event: Box<ConnectionEvent>) {
+    let reporting = Rc::clone(worker);
+    owner::queue(worker, JobKind::Connection, move |realm, js| {
+        reporting.note_wait(event.enqueued);
+        if realm.closing.get() || !realm.connections.accept(&event) {
+            return;
+        }
+        if let Err(error) = crate::network::deliver(&realm.core.engine, js, &event) {
+            policy::report(&reporting, Scene::Connection, error);
+        }
+    });
+}
+
 async fn consume_messages(
     worker: Rc<Worker>,
     mut messages: mpsc::UnboundedReceiver<WorkerMessage>,
@@ -566,6 +594,7 @@ async fn consume_messages(
                 Some(WorkerMessage::ModuleCallback { call, index, arguments, enqueued }) => {
                     deliver_module_callback(&worker, call, index, arguments, enqueued);
                 }
+                Some(WorkerMessage::Connection(event)) => deliver_connection(&worker, event),
                 #[cfg(feature = "devtools")]
                 Some(WorkerMessage::Devtools(message)) => if held.is_some() {
                     devtools_held.push(message);
@@ -704,7 +733,7 @@ mod tests {
             Rc::clone(js),
             key,
             url.clone(),
-            events,
+            (events, messages.downgrade()),
             token.clone(),
             HostOutbox::new(
                 sources,
@@ -887,6 +916,7 @@ mod tests {
             key,
             name: String::new(),
             url: format!("app:///worker{}.js", key.get()),
+            inbox: mpsc::unbounded_channel().0.downgrade(),
             messages,
             events,
             token: token.clone(),
@@ -1189,6 +1219,282 @@ mod tests {
             assert!(
                 next(&mut started.events).await.is_none(),
                 "a worker its creator terminated does not report `Closed`"
+            );
+        });
+    }
+
+    async fn connection(started: &mut Started) -> crate::network::ConnectionRequest {
+        let mut found = None;
+        until(|| {
+            while let Ok(notice) = started.sources.try_recv() {
+                if let ViewNotice::Connection(request) = notice {
+                    found = Some(*request);
+                    return true;
+                }
+            }
+            false
+        })
+        .await;
+        found.expect("the realm sent a connection request")
+    }
+
+    async fn posted(started: &mut Started, count: usize) -> Vec<String> {
+        let mut messages = Vec::new();
+        until(|| {
+            while let Ok(event) = started.events.try_recv() {
+                match event.payload {
+                    WorkerPayload::Message(message) => {
+                        messages.push(super::super::wire_json(&message));
+                    }
+                    WorkerPayload::Errored(error) | WorkerPayload::Failed(error) => {
+                        panic!("the worker failed: {}", error.message)
+                    }
+                    WorkerPayload::Closed => panic!("the worker closed"),
+                }
+            }
+            messages.len() >= count
+        })
+        .await;
+        messages
+    }
+
+    #[test]
+    fn a_socket_sends_and_receives_bytes_and_lowers_its_buffered_amount() {
+        use vant::socket::{SocketMessage, SocketSink};
+
+        use crate::network::ConnectionRequest;
+
+        on_a_js_thread(|thread| async move {
+            let js = worker_runtime();
+            let mut started = start_running(
+                &js,
+                &thread,
+                1,
+                r"import 'bobcat:worker'; import 'bobcat:websocket';
+                const socket = new WebSocket('http://a.test/s', ['chat', 'json']);
+                postMessage(['constructed', socket.url, socket.readyState, socket.binaryType]);
+                socket.onopen = () => {
+                    socket.send(new Uint8Array([1, 2, 3]).subarray(1));
+                    postMessage(['open', socket.readyState, socket.protocol, socket.bufferedAmount]);
+                };
+                socket.onmessage = event => postMessage([
+                    'message', event.data instanceof ArrayBuffer,
+                    Array.from(new Uint8Array(event.data)), event.origin, socket.bufferedAmount,
+                ]);
+                "
+                .to_owned(),
+            )
+            .await;
+            let ConnectionRequest::OpenSocket {
+                id,
+                request,
+                events,
+            } = connection(&mut started).await
+            else {
+                panic!("the constructor opened a socket");
+            };
+            assert_eq!(request.url().as_str(), "ws://a.test/s");
+            assert_eq!(request.protocols(), ["chat", "json"]);
+            assert_eq!(
+                posted(&mut started, 1).await,
+                [r#"["constructed","ws://a.test/s",0,"arraybuffer"]"#]
+            );
+
+            events.opened("json", "");
+            assert_eq!(posted(&mut started, 1).await, [r#"["open",1,"json",2]"#]);
+            let ConnectionRequest::SendSocket {
+                id: sent_on,
+                message,
+            } = connection(&mut started).await
+            else {
+                panic!("send sent the bytes");
+            };
+            assert_eq!(sent_on, id);
+            assert_eq!(
+                message,
+                SocketMessage::Binary(bytes::Bytes::from_static(&[2, 3]))
+            );
+
+            events.sent(2);
+            events.message(SocketMessage::Binary(bytes::Bytes::from_static(&[9, 8])));
+            assert_eq!(
+                posted(&mut started, 1).await,
+                [r#"["message",true,[9,8],"ws://a.test",0]"#]
+            );
+        });
+    }
+
+    #[test]
+    fn close_checks_its_arguments_and_a_clean_close_is_released_once() {
+        use vant::socket::{SocketClose, SocketSink};
+
+        use crate::network::ConnectionRequest;
+
+        on_a_js_thread(|thread| async move {
+            let js = worker_runtime();
+            let mut started = start_running(
+                &js,
+                &thread,
+                1,
+                r"import 'bobcat:worker'; import 'bobcat:websocket';
+                const socket = new WebSocket('ws://a.test/');
+                for (const code of [1001, 2999, 5000]) {
+                    try { socket.close(code); }
+                    catch (error) { postMessage([error.name, error instanceof Error, socket.readyState]); }
+                }
+                try { socket.close(1000, 'x'.repeat(124)); }
+                catch (error) { postMessage([error.name]); }
+                try { socket.send('x'); }
+                catch (error) { postMessage([error.name]); }
+                socket.onerror = () => postMessage(['error']);
+                socket.onclose = event => postMessage([
+                    'close', event.code, event.reason, event.wasClean, socket.readyState,
+                ]);
+                socket.close(3000, 'bye');
+                socket.close(4000);
+                postMessage(['closing', socket.readyState, socket.send('é'), socket.bufferedAmount]);
+                "
+                .to_owned(),
+            )
+            .await;
+            let ConnectionRequest::OpenSocket { id, events, .. } = connection(&mut started).await
+            else {
+                panic!("the constructor opened a socket");
+            };
+            assert_eq!(
+                posted(&mut started, 6).await,
+                [
+                    r#"["InvalidAccessError",true,0]"#,
+                    r#"["InvalidAccessError",true,0]"#,
+                    r#"["InvalidAccessError",true,0]"#,
+                    r#"["SyntaxError"]"#,
+                    r#"["InvalidStateError"]"#,
+                    r#"["closing",2,null,2]"#,
+                ]
+            );
+            let ConnectionRequest::CloseSocket {
+                id: closed,
+                code,
+                reason,
+            } = connection(&mut started).await
+            else {
+                panic!("the valid close started the closing handshake");
+            };
+            assert_eq!((closed, code, reason.as_str()), (id, Some(3000), "bye"));
+
+            events.closed(SocketClose {
+                code: 3000,
+                reason: "bye".to_owned(),
+                was_clean: true,
+            });
+            assert_eq!(
+                posted(&mut started, 1).await,
+                [r#"["close",3000,"bye",true,3]"#]
+            );
+            let ConnectionRequest::Release { id: released } = connection(&mut started).await else {
+                panic!("the terminal event released the connection");
+            };
+            assert_eq!(released, id);
+            assert!(
+                started.sources.try_recv().is_err(),
+                "nothing else was asked of the fetcher: the second close and the send while closing sent nothing"
+            );
+        });
+    }
+
+    #[test]
+    fn a_dropped_socket_sink_reports_an_unclean_close_after_an_error() {
+        use crate::network::ConnectionRequest;
+
+        on_a_js_thread(|thread| async move {
+            let js = worker_runtime();
+            let mut started = start_running(
+                &js,
+                &thread,
+                1,
+                r"import 'bobcat:worker'; import 'bobcat:websocket';
+                const socket = new WebSocket('wss://a.test/');
+                socket.addEventListener('error', event => postMessage(['error', event.type, event.target === socket]));
+                socket.onclose = event => postMessage(['close', event.code, event.wasClean, socket.readyState]);
+                "
+                .to_owned(),
+            )
+            .await;
+            let ConnectionRequest::OpenSocket { events, .. } = connection(&mut started).await
+            else {
+                panic!("the constructor opened a socket");
+            };
+            drop(events);
+            assert_eq!(
+                posted(&mut started, 2).await,
+                [r#"["error","error",true]"#, r#"["close",1006,false,3]"#]
+            );
+        });
+    }
+
+    #[test]
+    fn a_terminated_worker_releases_every_open_connection() {
+        use vant::socket::SocketSink;
+
+        use crate::network::ConnectionRequest;
+
+        on_a_js_thread(|thread| async move {
+            let js = worker_runtime();
+            let mut started = start_running(
+                &js,
+                &thread,
+                1,
+                r"import 'bobcat:worker'; import 'bobcat:websocket'; import 'bobcat:event-source';
+                globalThis.socket = new WebSocket('ws://a.test/');
+                globalThis.source = new EventSource('/events', { withCredentials: true });
+                postMessage([source.url, source.withCredentials, source.readyState]);
+                "
+                .to_owned(),
+            )
+            .await;
+            let ConnectionRequest::OpenSocket {
+                id: socket,
+                events: socket_events,
+                ..
+            } = connection(&mut started).await
+            else {
+                panic!("the socket opened first");
+            };
+            let ConnectionRequest::OpenEventStream {
+                id: stream,
+                request,
+                events: stream_events,
+            } = connection(&mut started).await
+            else {
+                panic!("the event source opened second");
+            };
+            assert_eq!(request.url.as_str(), "app:///events");
+            assert!(request.with_credentials);
+            assert_eq!(
+                posted(&mut started, 1).await,
+                [r#"["app:///events",true,0]"#]
+            );
+
+            started
+                .messages
+                .send(WorkerMessage::Terminate)
+                .expect("the worker is serving");
+            assert!(until(|| started.worker.ended()).await);
+            drop(started.worker.realm.borrow_mut().take());
+            let mut released = Vec::new();
+            for _ in 0..2 {
+                let ConnectionRequest::Release { id } = connection(&mut started).await else {
+                    panic!("teardown releases each connection");
+                };
+                released.push(id);
+            }
+            assert_eq!(released, [socket, stream]);
+            assert!(socket_events.is_cancelled() && stream_events.is_cancelled());
+            socket_events.opened("", "");
+            stream_events.failed();
+            assert!(
+                next(&mut started.events).await.is_none(),
+                "an event for a worker that is gone is discarded"
             );
         });
     }

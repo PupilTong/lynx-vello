@@ -11,7 +11,11 @@
 //! - **Transports.** Contents the embedder [registers](Resources::register) under any URL, `data:`
 //!   URLs, `file:` URLs on native targets, and `http(s)` through the platform's own client —
 //!   libcurl loaded at runtime on macOS and Linux, `fetch` in the browser's Render Worker. The
-//!   crate links no HTTP or TLS stack.
+//!   crate links no HTTP stack.
+//! - **Network connections.** A card's `WebSocket` and `EventSource` reach the view's fetcher as
+//!   `ResourceFetcher::connection` requests, kept in a per-view table: a socket is the platform's
+//!   own (natively `tokio-tungstenite` over `rustls`, the browser's `WebSocket`), and an event
+//!   stream is a task reading the platform's streaming GET through `vant::event_stream`.
 //! - **A MIME-keyed preprocessing pipeline.** Every fetched payload is sniffed ([`mime::sniff`]),
 //!   classified, and treated by class: text is transcoded to UTF-8 with its BOM removed, JSON is
 //!   validated, images are container-sniffed and header-probed for the size layout needs, and the
@@ -67,7 +71,7 @@
 //! image and source pipelines, the registry — and the reference adapters for
 //! the three capabilities `vant` asks of an embedder, bundled as a
 //! [`vant::Platform`]: [`NativePlatform`] ([`NativeFetch`], [`FsStore`],
-//! [`NativeDecoder`]) on macOS and Linux. It is the native
+//! [`NativeDecoder`], [`NativeSockets`]) on macOS and Linux. It is the native
 //! [`DefaultPlatform`], which [`Resources::new`] builds with no persistent
 //! store; an embedder with a disk cache, its own HTTP stack or its own
 //! storage builds a platform and hands it to [`Resources::with_platform`].
@@ -108,6 +112,7 @@ use url::Url;
 
 mod animation;
 pub mod cache;
+mod connections;
 pub mod decode;
 mod executor;
 #[cfg(not(target_arch = "wasm32"))]
@@ -128,7 +133,7 @@ pub use platform::NativePlatform;
 #[cfg(not(target_arch = "wasm32"))]
 pub use store::FsStore;
 #[cfg(not(target_arch = "wasm32"))]
-pub use transport::NativeFetch;
+pub use transport::{NativeFetch, NativeSockets};
 use vant::artifact::{ArtifactCache, ArtifactConfig, Artifacts, AsyncArtifactCache, SourceDigest};
 use vant::byte_cache::ByteCache;
 use vant::image::residency::ViewKey;
@@ -138,6 +143,8 @@ use vant::{ArtifactStore, AsyncStore, Parts, Platform, Store};
 pub use vant::{CachePolicy, data_url, image_header, mime, preprocess};
 
 use crate::executor::Wakeup;
+#[cfg(target_arch = "wasm32")]
+pub use crate::executor::sleep;
 use crate::images::{Completion, ImageState};
 use crate::transport::{Fetched, HttpSettings, Transports};
 
@@ -402,6 +409,7 @@ pub(crate) struct Shared<P: Platform> {
     downsample_ratio: f32,
     decoder: Handle<P::Decoder>,
     media: Handle<P::Media>,
+    sockets: Handle<P::Sockets>,
     completions: tokio::sync::mpsc::UnboundedSender<Completion<FrameOf<P>>>,
     wakeup: Wakeup,
     log_to_stderr: bool,
@@ -675,6 +683,7 @@ impl<P: Platform> Resources<P> {
             fetch,
             decoder,
             media,
+            sockets,
             bytes,
             artifacts,
         } = platform.into_parts();
@@ -702,6 +711,7 @@ impl<P: Platform> Resources<P> {
             downsample_ratio,
             decoder: Handle::new(decoder),
             media: Handle::new(media),
+            sockets: Handle::new(sockets),
             completions,
             wakeup: Arc::new(wakeup),
             log_to_stderr: config.log_to_stderr,
@@ -752,6 +762,18 @@ impl<P: Platform> Resources<P> {
         self.executor.spawn(task);
     }
 
+    pub(crate) fn open_socket(
+        &self,
+        request: vant::socket::SocketRequest,
+        sink: impl vant::socket::SocketSink,
+    ) -> <P::Sockets as vant::socket::Sockets>::Socket {
+        let http = &self.shared.transports.http;
+        let request = request.with_transport(http.user_agent.clone(), http.timeout);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _context = self.executor.handle().enter();
+        vant::socket::Sockets::open(&*self.shared.sockets, request, sink)
+    }
+
     #[cfg(target_arch = "wasm32")]
     #[expect(clippy::unused_self, reason = "the native twin spawns on the executor")]
     fn spawn(&self, task: impl Future<Output = ()> + 'static) {
@@ -770,6 +792,7 @@ impl<P: Platform> Resources<P> {
                 downsample_ratio: self.shared.downsample_ratio,
                 decoder: Handle::clone(&self.shared.decoder),
                 media: Handle::clone(&self.shared.media),
+                sockets: Handle::clone(&self.shared.sockets),
                 completions,
                 wakeup: self.shared.wakeup.clone(),
                 log_to_stderr: self.shared.log_to_stderr,
@@ -949,6 +972,7 @@ impl<P: Platform> Resources<P> {
             resources: self.clone(),
             reports,
             view,
+            connections: connections::Table::default(),
         }
     }
 
@@ -1087,6 +1111,7 @@ pub struct ViewResources<
     resources: Resources<P>,
     reports: ImageReports,
     view: ViewKey,
+    connections: connections::Table<P>,
 }
 
 impl<P: Platform> Drop for ViewResources<P> {
@@ -1168,6 +1193,10 @@ where
                 .resolve(specifier)
                 .is_some_and(|url| registry.contains(&url))
         }))
+    }
+
+    fn connection(&self, request: bobcat_core::network::ConnectionRequest) {
+        connections::request(&self.resources, &self.connections, request);
     }
 }
 

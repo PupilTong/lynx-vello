@@ -253,6 +253,7 @@ impl Harness {
                 | ViewNotice::Playback(_)
                 | ViewNotice::WorkerCreated { .. }
                 | ViewNotice::NativeModuleCall { .. }
+                | ViewNotice::Connection(_)
                 | ViewNotice::TextInputState(_)
                 | ViewNotice::ScriptFrameDemand { .. } => {}
                 ViewNotice::PreloadSource(request) => self.preloads.push(request),

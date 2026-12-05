@@ -185,12 +185,14 @@ impl Platform for PngPlatform {
     type AsyncStore = NoStore;
     type Decoder = PngFrames;
     type Media = vant::media::NoMedia;
+    type Sockets = vant::NoSockets;
 
     fn into_parts(self) -> Parts<NativeFetch, NoStore, NoStore, PngFrames> {
         Parts {
             fetch: NativeFetch,
             decoder: self.0,
             media: vant::media::NoMedia,
+            sockets: vant::NoSockets,
             bytes: None,
             artifacts: None,
         }

@@ -7,7 +7,7 @@ toolchain and testing. Read this file before reading or changing code under
 
 The dependency-free TypeScript sources of the ESMs `bobcat-core` preloads into
 its QuickJS realms, one file per module. Both of a group's runtimes register
-all twenty-four, as `esm.rs`'s `BUILTIN_MODULES` lists them in the order of
+all twenty-six, as `esm.rs`'s `BUILTIN_MODULES` lists them in the order of
 `src/tsconfig.json`'s `paths` (a unit test holds the two equal):
 `src/lynx-modules.ts` as `bobcat:lynx-modules`, `src/global-event-emitter.ts`
 as `bobcat:global-event-emitter`, `src/selector-query.ts` as
@@ -27,7 +27,10 @@ plain `Worker` has a global `console` and still no global
 `requestAnimationFrame`),
 `src/event-target.ts` as
 `bobcat:event-target` (it also exports `reportException`, which hands an
-exception to the reporter the realm's runtime installed),
+exception to the reporter the realm's runtime installed; the `Event`,
+`MessageEvent` and `CloseEvent` classes, none of them a global; and
+`domError`, the `Error` named after a `DOMException` that every module
+here throws where the standard throws one),
 `src/animation-frame.ts` as `bobcat:animation-frame` (every realm's
 `requestAnimationFrame`/`cancelAnimationFrame`, the demand it sends the host,
 and the `__BobcatBeginFrame` a vsync calls in any realm that asked for one),
@@ -40,7 +43,13 @@ answers, and the native module table the BTS is posted in `initialize`),
 transport every realm kind links: `callNativeModule` over
 `invokeNativeModule`, and the `__BobcatNativeModuleCallback` both engine
 threads call with an answer), `src/cross-thread-context.ts` as
-`bobcat:cross-thread-context`, `src/performance.ts` as `bobcat:performance`
+`bobcat:cross-thread-context`, `src/websocket.ts` as `bobcat:websocket` and
+`src/event-source.ts` as `bobcat:event-source` (a worker realm's global
+`WebSocket` and `EventSource`, each imported for its effect as
+`bobcat:timers` is: `bobcat:bts` imports both after `bobcat:timers`, and a
+plain worker script imports the one it wants; written over
+`bobcat-internal:network`; `binaryType` is always `"arraybuffer"`, since
+the engine has no `Blob`; see `crates/bobcat-core/docs/network.md`), `src/performance.ts` as `bobcat:performance`
 (`lynx.performance`'s JavaScript half for both realm kinds: the four pipeline
 hooks ReactLynx calls, unpacked into primitive host arguments, and the BTS's
 `createObserver` over the `lynx.performance.onPerformanceEvent` global event,
@@ -50,17 +59,18 @@ record string and folds into objects; see
 class under `bobcat-internal`, `src/worker-runtime.ts` as `bobcat:worker`,
 `src/background-thread-runtime.ts` as `bobcat:bts-runtime` and `src/bts.ts` as
 `bobcat:bts` (the BTS bootstrap and a BTS realm's root module: it imports
-`bobcat:worker` and `bobcat:timers` itself and hands `bobcat:bts-runtime` the
+`bobcat:worker`, `bobcat:timers`, `bobcat:websocket` and
+`bobcat:event-source` itself and hands `bobcat:bts-runtime` the
 loader of the view's BTS entry, which imports, one after another, the
 `lynx:<name>` ES modules the module table flags `esm-before-entry` and then
 the URL the `initialize` message names; `bobcat:bts-runtime`'s
 `readNativeModuleTable` reads the table, three fields per module). They are
 registered per runtime, because a source is runtime-wide and no value crosses
 between two runtimes; which of them a realm can link is decided by the host
-modules it declares, not by the table. `src/native.d.ts` declares the three
+modules it declares, not by the table. `src/native.d.ts` declares the four
 host modules' contracts and is the authoritative list of what
-`bobcat-internal:host`, `bobcat-internal:worker` and
-`bobcat-internal:native-modules` export, except the canvas members of
+`bobcat-internal:host`, `bobcat-internal:worker`,
+`bobcat-internal:native-modules` and `bobcat-internal:network` export, except the canvas members of
 `bobcat-internal:host`, which `src/canvas-host.d.ts` declares on its own.
 
 `src/canvas-host.d.ts` is the contract an embedder's native-module ES module
@@ -189,7 +199,7 @@ receives the same names as the parameters of the body it is compiled as.
 Rstest imports
 the TypeScript directly, and TypeScript 7 checks the sources as a program with
 `lib: es2025` and no ambient types, resolving each `bobcat:*` specifier to its
-file through `paths` and declaring the three host modules' contracts in a
+file through `paths` and declaring the four host modules' contracts in a
 `.d.ts`.
 
 `src/timers.ts` is the one module here that does install globals, because bare

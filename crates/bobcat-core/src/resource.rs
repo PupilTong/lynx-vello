@@ -34,6 +34,10 @@ pub trait ResourceFetcher: terminus::link::FrameImages {
     fn style_sheet_probe(&self) -> Option<StyleSheetProbe> {
         None
     }
+
+    fn connection(&self, request: crate::network::ConnectionRequest) {
+        drop(request);
+    }
 }
 
 pub type FetchProbe = Arc<dyn Fn(&str) -> bool + Send + Sync>;
@@ -76,6 +80,10 @@ impl<T: ResourceFetcher + ?Sized> ResourceFetcher for Rc<T> {
 
     fn style_sheet_probe(&self) -> Option<StyleSheetProbe> {
         (**self).style_sheet_probe()
+    }
+
+    fn connection(&self, request: crate::network::ConnectionRequest) {
+        (**self).connection(request);
     }
 }
 

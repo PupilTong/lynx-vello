@@ -10,8 +10,10 @@ Linux and the browser, which every shipped embedder uses. It is the worked
 example of what the protocol expects, not part of the protocol. The policy it
 applies is `vant`'s; what is here is the orchestration — `Resources<P:
 vant::Platform>`, `ViewResources<P>`, the job executor, the image and source
-pipelines, the video store, the background install holds — and the native reference adapters: `NativePlatform`
-(`NativeFetch` over libcurl and `file:`, `FsStore` over a cache directory and
+pipelines, the video store, the background install holds, the view's network
+connections — and the native reference adapters: `NativePlatform`
+(`NativeFetch` over libcurl and `file:`, `NativeSockets` over tokio and
+`rustls`, `FsStore` over a cache directory and
 another over its `code` subdirectory, `NativeDecoder` over ImageIO/gdk-pixbuf,
 `NativeMedia`: `AvMedia` over AVFoundation on macOS, `vant::media::NoMedia`
 on Linux).
@@ -37,8 +39,62 @@ own `Registrar` for the sections of a container it recognized in a plain
 and `StyleInfo` sheet, a browser-fetched script's bytes, a test's PNG), `data:`
 URLs, `file:` URLs natively, and `http(s)` through the platform's own client:
 libcurl loaded at runtime with `libloading` on macOS and Linux (no build-time
-link, no bundled HTTP or TLS stack; a host without it gets a precise
+link, no bundled HTTP stack; a host without it gets a precise
 `Unavailable`), and the Render Worker's `fetch` in the browser.
+
+**Connections** (`src/connections.rs`, `ResourceFetcher::connection`): each
+`ViewResources` owns a table from `bobcat_core::network::ConnectionId` to
+what keeps one connection running, the platform's `Socket` or the sender
+whose drop ends an event stream's task. Only `connection` touches it, on the
+embedder's thread: an open inserts, `Release` removes and so drops the socket
+(no closing handshake) or ends the task, `SendSocket`/`CloseSocket` and
+`Release` for an id not in it are ignored, and dropping the view's fetcher
+drops every connection. `Sockets::open` is called inside the executor's
+runtime context natively (`Resources::open_socket`), so a native adapter may
+`tokio::spawn`, after the system's user agent and request timeout are set
+on the request; the system keeps its `Parts::sockets` beside `media`, shared
+by every scope. An event stream is one task (`Resources::spawn`) generic
+over the platform's `Fetch`: HTML §9.2's loop over `vant::event_stream`
+with the `HttpSettings` the system was built with; a refused response
+(`judge`) and a futile failure (`InvalidUrl`, `InvalidRequest`,
+`UnsupportedScheme`, `UnsupportedOperation`, `Unavailable` during `Open`)
+fail it, any other network error and the end of the body reestablish it
+after the parser's reconnection time with no backoff (tokio's timer
+natively, `executor::sleep` in the browser). Its tests run the loop over a
+scripted `Fetch` (`connections/tests.rs`); `tests/connections.rs` runs a
+card's background script through a `ViewResources` against a
+`tokio-tungstenite` server and a raw HTTP event-stream server on
+`127.0.0.1`, with the harness `tests/support/mod.rs` shares with
+`tests/source_startup.rs`, and needs the platform's libcurl as the
+transport's own tests do.
+
+**The native WebSocket client and streaming GET** (`transport/socket.rs`,
+`transport/native.rs`, `transport/curl.rs`): `NativeSockets` is
+`NativePlatform`'s `Sockets`, one task per connection on the executor's
+runtime (built with `enable_io` for it): tokio's TCP stream, TLS for `wss:`
+through `rustls` with the `aws-lc-rs` provider named explicitly (never the
+process default) and the OS trust store (`rustls-platform-verifier`), one
+`ClientConfig` per process, then `tokio-tungstenite`'s handshake and framing
+(its `connect` and TLS features are off). `Resources::open_socket` sets the
+system's `HttpSettings` `user_agent` and `timeout` on the `SocketRequest`
+(`with_transport`); the client sends that `User-Agent` when it is not empty
+and bounds the TCP connect, TLS and handshake together by that timeout. No
+`Origin` or cookie header is sent, and any answer other than 101 fails the
+connection. After `close` the client waits at most 60 s for the server's
+Close frame; once a Close frame has been received it waits at most 2 s for
+the server to close the connection and then drops it (Chromium's
+`kClosingHandshakeTimeoutSeconds` and
+`kUnderlyingConnectionCloseTimeoutSeconds`). Its tests run
+against `tokio_tungstenite::accept_hdr_async` servers on `127.0.0.1`.
+`NativeFetch::open_stream` runs one libcurl transfer per stream on a
+`bobcat-event-stream` thread of its own (not the blocking pool, whose
+bounded threads a long-lived stream would hold): the head is handed over at
+the end of the final response's header block, each body chunk through a
+bounded channel (`blocking_send`), with no total timeout and no body limit;
+the progress callback ends the transfer within about a second of the
+reader's drop, and when no head arrived within `Request::timeout`. The
+AWS-LC C code reaches the link through `rustls`; `bobcat-cli`'s `reqwest`
+already brought the same `rustls`, `aws-lc-rs` and verifier versions.
 
 **Background installs**: `Resources::register_in_background(container,
 install)` runs `install` with a `Registrar` off the embedder's thread (the

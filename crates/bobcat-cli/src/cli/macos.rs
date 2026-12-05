@@ -56,6 +56,7 @@ use crate::cli::CliError;
 use crate::cli::args::Options;
 use crate::cli::command::{COMMAND_HELP, Command, Console, describe_text_input};
 use crate::cli::ime::ImeBridge;
+use crate::cli::measure::NO_PROBE_MESSAGE;
 use crate::cli::page::Program;
 use crate::cli::screenshot::save_screenshot;
 use crate::cli::vsync::DisplayLink;
@@ -318,6 +319,16 @@ impl MacApplication {
                     ));
                 }
             }
+            Command::Wheel { x, y, dx, dy } => {
+                self.dispatch(InputEvent::wheel(Point2D::new(x, y), (dx, dy)));
+            }
+            Command::Frames(_) => {
+                eprintln!(
+                    "bobcat: `frames` times the headless renderer; headed mode draws on the \
+                     display's vsync"
+                );
+            }
+            Command::ShowMemory(_) => println!("{NO_PROBE_MESSAGE}"),
             Command::Key { key, text } => {
                 let key = Arc::<str>::from(key);
                 for (phase, text) in [(KeyPhase::Down, text), (KeyPhase::Up, None)] {

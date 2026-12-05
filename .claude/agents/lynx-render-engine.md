@@ -188,7 +188,7 @@ Shorthand `lynx/`, `lynx-stack/`, `Paws/`; absolute paths live once in AGENTS.md
   PNG; a newly created golden fails its own run by design.
 - Perf claims come from CodSpeed (`crates/terminus/benches`), not from local
   walltime, which is noise here.
-- The PR body needs before/after Mermaid diagrams
+- The PR body needs before/after diagrams as SVG or PNG images, not Mermaid
   (`.github/pull_request_template.md`, AGENTS.md "Pull-request descriptions").
 - In your report: each new file and why it is in that crate; anything you wrote
   that repeats existing code, with the reason; the checks you ran with their

@@ -20,7 +20,23 @@ retains its XML-only, host-configured contract.
 **The browser platform** (`src/platform/`, `bobcat_wasm::platform`): the
 `vant::Platform` the Render Worker's resource system is built over.
 `BrowserFetch` is the Worker's own `fetch`, which applies HTTP cache semantics
-itself (`owns_http_cache`), so there is no byte tier. `BrowserDecoder`
+itself (`owns_http_cache`), so there is no byte tier; `Request::include_credentials`
+sets the credentials mode `include`. Its streaming GET (`open_stream`, what
+an `EventSource` reads; `fetch.rs`) is the same request built by the same
+function with an `AbortController`'s signal: it answers when `fetch`
+resolves with the final head, fails when none arrived within
+`Request::timeout` (timed by `bobcat_resources::sleep`, the Worker's
+`setTimeout`), and its `BrowserStream` is one `read()` of the body's reader
+per `chunk()`; dropping either aborts the request. The bytes feed `vant`'s
+event-stream parser in `bobcat-resources`, not the browser's `EventSource`.
+`BrowserSockets` (`socket.rs`) is the Worker's own `WebSocket`
+(`binaryType = "arraybuffer"`): `open`, `message` and `close` handlers hold
+the sink, the `BrowserSocket` holds the handlers, the `close` handler reports
+the `CloseEvent`'s code, reason and `wasClean`, detaches every handler and
+releases them after it returns, and dropping the socket detaches them and
+calls `close()`. `sent(len)` is an approximation: the browser does not say
+when bytes reached the network, so it is reported right after `send`
+accepted the message. `BrowserDecoder`
 (`decode.rs`) is the Render Worker's own decoders, and its frames are
 platform frames: `createImageBitmap` of the bytes as a `Blob` decodes a
 still image and an animation's first frame (`imageOrientation:
