@@ -396,3 +396,58 @@ fn unicode_escapes_decode_and_preserve_case() {
     assert!(doc.matches(el, "[\\212al-ass]"), "escaped attribute name");
     assert!(!doc.matches(el, "kbd"), "no ASCII lowercasing of U+212A");
 }
+
+#[test]
+fn interned_attribute_matching_handles_inline_dynamic_empty_and_svg_names() {
+    let mut doc = Doc::new();
+    let html_el = doc.el(doc.root, "view.alpha.beta");
+    doc.dom.set_attribute(html_el, "l-css-id", "42");
+    doc.dom
+        .set_attribute(html_el, "data-long", "dynamic-atom-value-12345");
+    doc.dom.set_attribute(html_el, "data-empty", "");
+    doc.dom.set_inline_style_property(html_el, "width", "12px");
+
+    let svg = doc.dom.create_element("svg", ());
+    doc.dom.append_child(doc.root, svg);
+    doc.dom.set_attribute(svg, "viewBox", "0 0 10 20");
+    doc.dom.set_attribute(svg, "xlink:href", "#grad");
+
+    let html_rows: &[(&str, bool)] = &[
+        ("[l-css-id]", true),
+        ("[l-css-id=\"42\"]", true),
+        ("[l-css-id=\"43\"]", false),
+        ("[L-CSS-ID=\"42\"]", true),
+        ("[data-long=\"dynamic-atom-value-12345\"]", true),
+        ("[data-long=\"DYNAMIC-ATOM-VALUE-12345\" i]", true),
+        ("[data-long=\"DYNAMIC-ATOM-VALUE-12345\" s]", false),
+        ("[data-empty]", true),
+        ("[data-empty=\"\"]", true),
+        ("[data-empty=\"x\"]", false),
+        ("[class]", true),
+        ("[class=\"alpha beta\"]", true),
+        ("[style]", true),
+        ("[style*=\"12px\"]", true),
+    ];
+    for &(selector, expected) in html_rows {
+        assert_eq!(
+            doc.matches(html_el, selector),
+            expected,
+            "html selector `{selector}`"
+        );
+    }
+
+    let svg_rows: &[(&str, bool)] = &[
+        ("[viewBox]", true),
+        ("[viewBox=\"0 0 10 20\"]", true),
+        ("[viewbox=\"0 0 10 20\"]", false),
+        ("[xlink\\:href=\"#grad\"]", true),
+        ("[xlink\\:href=\"#other\"]", false),
+    ];
+    for &(selector, expected) in svg_rows {
+        assert_eq!(
+            doc.matches(svg, selector),
+            expected,
+            "svg selector `{selector}`"
+        );
+    }
+}
