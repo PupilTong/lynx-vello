@@ -1610,3 +1610,26 @@ fn a_focused_descendant_keeps_an_offscreen_auto_box_relevant() {
         "skips again after blur"
     );
 }
+
+#[test]
+fn skipped_and_hidden_paragraphs_return_none_from_text_queries_without_panicking() {
+    let mut page =
+        Remembered::new("contain-intrinsic-width: 200px; contain-intrinsic-height: auto 10px;");
+    assert!(page.doc.dom.render());
+    assert_eq!(page.doc.dom.text_lines(page.label), None);
+    assert_eq!(page.doc.dom.paragraph_of(page.label), None);
+    assert_eq!(page.doc.dom.text_range_boxes(page.label, 0, 1), None);
+
+    assert_eq!(page.scroll_to(1000.0), SPACER + ESTIMATE - VIEWPORT_HEIGHT);
+    assert!(page.doc.dom.render());
+    assert!(page.doc.dom.text_lines(page.label).is_some());
+    assert_eq!(page.doc.dom.paragraph_of(page.label), Some(page.label));
+    assert!(page.doc.dom.text_range_boxes(page.label, 0, 1).is_some());
+
+    assert_eq!(page.scroll_to(0.0), 0.0);
+    assert!(page.doc.dom.render());
+    assert_eq!(page.doc.dom.text_lines(page.label), None);
+    assert_eq!(page.doc.dom.paragraph_of(page.label), None);
+    assert_eq!(page.doc.dom.text_range_boxes(page.label, 0, 1), None);
+    assert_eq!(page.target_height(), TALL);
+}

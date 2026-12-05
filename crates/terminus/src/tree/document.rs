@@ -18,8 +18,8 @@ use crate::style::engine::StyleEngine;
 pub use crate::tree::arena::NodeId;
 use crate::tree::arena::{ArenaBox, ArenaPtr};
 pub(crate) use crate::tree::arena::{
-    DOCUMENT_ELEMENT_NODE_ID, DOCUMENT_NODE_ID, DeferredContainer, DocumentLayoutState,
-    NodeLayoutState, NodeSlot, StickyContainingBlock, TreeArenas,
+    DOCUMENT_ELEMENT_NODE_ID, DOCUMENT_NODE_ID, DeferredContainer, DocumentLayoutState, NodeSlot,
+    StickyContainingBlock, TreeArenas,
 };
 use crate::tree::custom::CustomElementRegistry;
 use crate::tree::node::Node;
@@ -337,10 +337,6 @@ impl<T> Document<T> {
 
     pub(crate) const fn clear_visual_dirty(&mut self) {
         self.visual_dirty = false;
-    }
-
-    pub(crate) fn layout_data_mut(&mut self) -> impl Iterator<Item = &mut NodeLayoutState> {
-        self.layout.iter_mut()
     }
 
     pub(crate) fn snapshot_storage(&mut self) -> (&TreeArenas<T>, &mut SnapshotMap) {

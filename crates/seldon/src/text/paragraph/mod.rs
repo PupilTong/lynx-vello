@@ -299,6 +299,7 @@ pub(in crate::text) struct Paragraph<S, A = ()> {
     tab_stops: tab::TabStops,
     pub(in crate::text) root: ParagraphRoot<S>,
     pub(in crate::text) percent_basis: f32,
+    peak_lines: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -366,6 +367,7 @@ impl<S: Copy, A: Additions> Paragraph<S, A> {
             })
         });
         let percent_basis = position::percent_basis(&natural, basis_style);
+        let peak_lines = natural.len();
         Self {
             content: flow,
             natural,
@@ -374,6 +376,7 @@ impl<S: Copy, A: Additions> Paragraph<S, A> {
             tab_stops,
             root,
             percent_basis,
+            peak_lines,
         }
     }
 
@@ -426,6 +429,7 @@ impl<S: Copy, A: Additions> Paragraph<S, A> {
                 .set_alignment(alignment, AlignmentOptions::default());
             shape::break_clamped(&mut self.natural, width, max_lines);
         }
+        self.peak_lines = self.peak_lines.max(self.natural.len());
         if self.is_empty_strut_line() {
             debug_assert_eq!(
                 self.natural.len(),
@@ -466,6 +470,7 @@ impl<S: Copy, A: Additions> Paragraph<S, A> {
         self.natural
             .set_alignment(alignment, AlignmentOptions::default());
         shape::break_clamped(&mut self.natural, width, max_lines);
+        self.peak_lines = self.peak_lines.max(self.natural.len());
     }
 
     fn write_boxes(&mut self) {
@@ -508,6 +513,18 @@ impl<S: Copy, A: Additions> Paragraph<S, A> {
 
     pub(in crate::text) fn release_line_capacity(&mut self) {
         self.natural = self.natural.clone();
+        self.peak_lines = self.natural.len();
+    }
+
+    pub(in crate::text) fn release_excess_line_capacity(&mut self) {
+        if self.peak_lines > self.natural.len() {
+            self.release_line_capacity();
+        }
+    }
+
+    #[cfg(test)]
+    pub(in crate::text) fn has_excess_line_capacity(&self) -> bool {
+        self.peak_lines > self.natural.len()
     }
 
     pub(in crate::text) fn content_widths(&self) -> ContentWidths {
@@ -529,6 +546,7 @@ impl<S: Copy, A: Additions> Paragraph<S, A> {
             self.root.line_root(),
             self.content.additions.break_override(),
         );
+        self.peak_lines = self.natural.len();
     }
 }
 

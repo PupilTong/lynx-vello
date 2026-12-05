@@ -517,6 +517,10 @@ pub(crate) fn paragraph_of<T>(
         if here.is_element() {
             let inline_box = is_inline_box(here);
             if !inline_box
+                && !state.slot_at(current).is_hidden()
+                && !here
+                    .layout_computed_style()
+                    .is_some_and(|style| crate::layout::skips_contents(here, style))
                 && state
                     .text_store(current)
                     .is_some_and(TextStore::has_committed)

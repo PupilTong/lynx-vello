@@ -36,7 +36,7 @@ pub(crate) use self::style::{
 use crate::clock::ClockInstant;
 use crate::render::image::ImageStatus;
 use crate::render::picture::PictureKey;
-use crate::tree::document::{DOCUMENT_ELEMENT_NODE_ID, Document, NodeLayoutState, RelayoutKind};
+use crate::tree::document::{DOCUMENT_ELEMENT_NODE_ID, Document, RelayoutKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParagraphKind {
@@ -604,9 +604,18 @@ impl<T> Document<T> {
         if inline_flow::is_inline_box(node) {
             return None;
         }
+        if node
+            .layout_computed_style()
+            .is_some_and(|style| skips_contents(node, style))
+        {
+            return None;
+        }
         let slot = self.slot(id)?;
-        self.layout_state()
-            .get(slot)?
+        let node_state = self.layout_state().get(slot)?;
+        if node_state.slot.is_hidden() {
+            return None;
+        }
+        node_state
             .text
             .as_deref()
             .filter(|store| store.has_committed())
@@ -646,8 +655,19 @@ impl<T> Document<T> {
         &self,
         id: crate::tree::document::NodeId,
     ) -> Option<paragraph::PaintedParagraph<'_>> {
+        let node = self.get(id)?;
+        if node
+            .layout_computed_style()
+            .is_some_and(|style| skips_contents(node, style))
+        {
+            return None;
+        }
         let slot = self.slot(id)?;
-        self.layout_state().get(slot)?.text.as_deref()?.painted()
+        let node_state = self.layout_state().get(slot)?;
+        if node_state.slot.is_hidden() {
+            return None;
+        }
+        node_state.text.as_deref()?.painted()
     }
 
     #[cfg(test)]
@@ -867,10 +887,7 @@ impl<T> Document<T> {
     }
 
     pub(crate) fn invalidate_layout_all(&mut self) {
-        for NodeLayoutState { slot, text } in self.layout_data_mut() {
-            slot.clear_layout_cache();
-            *text = None;
-        }
+        self.layout_state_mut().clear_all_layout_caches();
         self.clear_relayout_roots();
         self.mark_layout_dirty(true);
     }
@@ -992,6 +1009,7 @@ mod tests {
 
     use super::*;
     use crate::style::engine::StylesheetOrigin;
+    use crate::tree::arena::NodeLayoutState;
     use crate::tree::document::DOCUMENT_NODE_ID;
 
     #[test]
@@ -2768,6 +2786,326 @@ mod tests {
                 "{skipping:?}: every skipped row's box came back from its cache, \
                  whatever the page's row count",
             );
+        }
+    }
+
+    #[test]
+    fn display_none_drops_text_store_immediately_and_relayouts_when_shown() {
+        let mut doc: Document<()> =
+            Document::new(crate::tree::document::tests::device(), "page", ());
+        crate::test_common::define_lynx_text(&mut doc, "text");
+        assert_eq!(
+            doc.register_fonts(FontBlob::from_static(include_bytes!(
+                "../../../seldon/tests/fixtures/Ahem.ttf"
+            ))),
+            1
+        );
+        doc.add_stylesheet(
+            "page { display: flex; flex-direction: column; width: 200px; height: 200px;
+                    font-family: Ahem; font-size: 20px; }
+             .hidden { display: none; }",
+            StylesheetOrigin::Author,
+        );
+        let root = doc.document_element().id();
+        let container = child_of(&mut doc, root, "container");
+        let label = doc.create_element("text", ());
+        doc.append_child(container, label);
+        let run = doc.create_text_node("hello world", ());
+        doc.append_child(label, run);
+
+        doc.layout();
+        assert!(doc.layout_state().has_text_store(label));
+        assert!(doc.text_block_size(label).is_some());
+        assert!(doc.text_lines(label).is_some());
+        assert_eq!(doc.paragraph_of(run), Some(label));
+        assert!(doc.text_range_boxes(label, 0, 3).is_some());
+
+        doc.add_class(container, "hidden");
+        doc.layout();
+        assert!(
+            !doc.layout_state().has_text_store(label),
+            "display: none must drop TextStore immediately",
+        );
+        assert_eq!(doc.text_block_size(label), None);
+        assert_eq!(doc.text_lines(label), None);
+        assert_eq!(doc.paragraph_of(label), None);
+        assert_eq!(doc.paragraph_of(run), None);
+        assert_eq!(doc.text_range_boxes(label, 0, 3), None);
+
+        doc.remove_class(container, "hidden");
+        doc.layout();
+        assert!(doc.layout_state().has_text_store(label));
+        assert!(doc.text_block_size(label).is_some());
+        assert!(doc.text_lines(label).is_some());
+        assert_eq!(doc.paragraph_of(run), Some(label));
+        assert!(doc.text_range_boxes(label, 0, 3).is_some());
+    }
+
+    #[test]
+    fn content_visibility_hidden_drops_text_store_immediately_and_relayouts_when_visible() {
+        let mut doc: Document<()> =
+            Document::new(crate::tree::document::tests::device(), "page", ());
+        crate::test_common::define_lynx_text(&mut doc, "text");
+        assert_eq!(
+            doc.register_fonts(FontBlob::from_static(include_bytes!(
+                "../../../seldon/tests/fixtures/Ahem.ttf"
+            ))),
+            1
+        );
+        doc.add_stylesheet(
+            "page { display: flex; flex-direction: column; width: 200px; height: 200px;
+                    font-family: Ahem; font-size: 20px; }
+             .box { display: flex; width: 200px; contain-intrinsic-size: 200px 20px; }
+             .cv-hidden { content-visibility: hidden; }",
+            StylesheetOrigin::Author,
+        );
+        let root = doc.document_element().id();
+        let container = child_of(&mut doc, root, "box");
+        let label = doc.create_element("text", ());
+        doc.append_child(container, label);
+        let run = doc.create_text_node("hello", ());
+        doc.append_child(label, run);
+
+        let self_hidden = doc.create_element("text", ());
+        doc.set_inline_style(
+            self_hidden,
+            "width: 200px; contain-intrinsic-size: 200px 20px;",
+        );
+        doc.append_child(root, self_hidden);
+        let self_run = doc.create_text_node("self", ());
+        doc.append_child(self_hidden, self_run);
+
+        doc.layout();
+        assert!(doc.layout_state().has_text_store(label));
+        assert!(doc.layout_state().has_text_store(self_hidden));
+
+        doc.add_class(container, "cv-hidden");
+        doc.add_class(self_hidden, "cv-hidden");
+        doc.layout();
+        assert!(
+            !doc.layout_state().has_text_store(label),
+            "content-visibility: hidden container must evict child TextStore",
+        );
+        assert!(
+            !doc.layout_state().has_text_store(self_hidden),
+            "content-visibility: hidden on a text element itself must evict its TextStore",
+        );
+        assert_eq!(doc.layout_state().skipped_text_lru_len(), 0);
+        assert_eq!(doc.text_lines(label), None);
+        assert_eq!(doc.paragraph_of(run), None);
+        assert_eq!(doc.text_range_boxes(label, 0, 2), None);
+        assert_eq!(doc.text_lines(self_hidden), None);
+        assert_eq!(doc.paragraph_of(self_run), None);
+        assert_eq!(doc.text_range_boxes(self_hidden, 0, 2), None);
+
+        doc.remove_class(container, "cv-hidden");
+        doc.remove_class(self_hidden, "cv-hidden");
+        doc.layout();
+        assert!(doc.layout_state().has_text_store(label));
+        assert!(doc.layout_state().has_text_store(self_hidden));
+        assert!(doc.text_lines(label).is_some());
+        assert!(doc.text_lines(self_hidden).is_some());
+    }
+
+    #[test]
+    fn active_editing_host_is_protected_under_content_visibility_hidden_until_blur() {
+        let mut doc: Document<()> =
+            Document::new(crate::tree::document::tests::device(), "page", ());
+        crate::test_common::define_lynx_text(&mut doc, "text");
+        assert_eq!(
+            doc.register_fonts(FontBlob::from_static(include_bytes!(
+                "../../../seldon/tests/fixtures/Ahem.ttf"
+            ))),
+            1
+        );
+        doc.add_stylesheet(
+            "page { display: flex; flex-direction: column; width: 200px; height: 200px;
+                    font-family: Ahem; font-size: 20px; }
+             .box { display: flex; width: 200px; contain-intrinsic-size: 200px 20px; }",
+            StylesheetOrigin::Author,
+        );
+        let root = doc.document_element().id();
+        let container = child_of(&mut doc, root, "box");
+        let host = doc.create_element("text", ());
+        doc.set_attribute(host, "contenteditable", "true");
+        doc.append_child(container, host);
+        let run = doc.create_text_node("editing", ());
+        doc.append_child(host, run);
+
+        doc.layout();
+        assert!(doc.focus(host));
+        assert!(doc.layout_state().has_text_store(host));
+
+        doc.set_inline_style(container, "content-visibility: hidden;");
+        doc.layout();
+        assert_eq!(doc.focused(), Some(host));
+        assert!(
+            doc.layout_state().has_text_store(host),
+            "focused editing host must keep its TextStore when skipped by content-visibility: hidden",
+        );
+
+        assert!(doc.blur());
+        assert!(
+            !doc.layout_state().has_text_store(host),
+            "blurring while hidden under content-visibility: hidden evicts the TextStore",
+        );
+
+        doc.set_inline_style(container, "");
+        doc.layout();
+        assert!(doc.focus(host));
+        doc.set_inline_style(container, "display: none;");
+        doc.layout();
+        assert_eq!(doc.focused(), None);
+        assert!(
+            !doc.layout_state().has_text_store(host),
+            "display: none drops focus and evicts the TextStore",
+        );
+    }
+
+    fn auto_scroll_list(
+        total_rows: usize,
+    ) -> (
+        Document<()>,
+        crate::tree::document::NodeId,
+        Vec<crate::tree::document::NodeId>,
+        Vec<crate::tree::document::NodeId>,
+        Vec<crate::tree::document::NodeId>,
+    ) {
+        let mut doc: Document<()> =
+            Document::new(crate::tree::document::tests::device(), "page", ());
+        doc.set_viewport(200.0, 40.0);
+        crate::test_common::define_lynx_text(&mut doc, "text");
+        assert_eq!(
+            doc.register_fonts(FontBlob::from_static(include_bytes!(
+                "../../../seldon/tests/fixtures/Ahem.ttf"
+            ))),
+            1
+        );
+        doc.add_stylesheet(
+            "page { display: flex; width: 200px; height: 40px; font-family: Ahem; }
+             .scroller { display: flex; flex-direction: column; width: 200px; height: 40px;
+                         overflow: hidden; align-items: flex-start; }
+             .row { display: flex; width: 200px; flex-shrink: 0;
+                    content-visibility: auto;
+                    contain-intrinsic-width: 200px;
+                    contain-intrinsic-height: auto 20px; }
+             .label { font-size: 30px; }",
+            StylesheetOrigin::Author,
+        );
+        let root = doc.document_element().id();
+        let scroller = child_of(&mut doc, root, "scroller");
+        let mut rows = Vec::with_capacity(total_rows);
+        let mut labels = Vec::with_capacity(total_rows);
+        let mut runs = Vec::with_capacity(total_rows);
+        for _ in 0..total_rows {
+            let row = child_of(&mut doc, scroller, "row");
+            let label = doc.create_element("text", ());
+            doc.add_class(label, "label");
+            doc.append_child(row, label);
+            let run = doc.create_text_node("a", ());
+            doc.append_child(label, run);
+            rows.push(row);
+            labels.push(label);
+            runs.push(run);
+        }
+        (doc, scroller, rows, labels, runs)
+    }
+
+    #[test]
+    fn content_visibility_auto_retains_lru_up_to_cap_and_keeps_remembered_size() {
+        use crate::tree::arena::MAX_SKIPPED_TEXT_STORES;
+
+        let total_rows = MAX_SKIPPED_TEXT_STORES + 20;
+        let (mut doc, scroller, rows, labels, runs) = auto_scroll_list(total_rows);
+
+        assert!(doc.render());
+        assert!(doc.layout_state().has_text_store(labels[0]));
+        assert_eq!(doc.rounded_layout(rows[0]).unwrap().size.height, 30.0);
+
+        // Bump row 0's rebuild count to 1 so we can verify scrollback hits BreakMemo without
+        // rebuilding.
+        doc.set_text_node_data(runs[0], "b");
+        assert!(doc.render());
+        assert_eq!(doc.text_block_rebuilds(labels[0]), Some(1));
+
+        // Scroll slightly down so row 0 goes offscreen within the LRU bound.
+        doc.scroll_to(scroller, euclid::default::Vector2D::new(0.0, 200.0));
+        assert!(doc.render());
+        assert_eq!(doc.text_block_size(labels[0]), None);
+        assert_eq!(doc.text_lines(labels[0]), None);
+        assert_eq!(doc.paragraph_of(runs[0]), None);
+        assert_eq!(doc.text_range_boxes(labels[0], 0, 1), None);
+        assert!(
+            doc.layout_state().has_text_store(labels[0]),
+            "row 0 is retained in the offscreen LRU",
+        );
+        let lru_before_scrollback = doc.layout_state().skipped_text_lru_len();
+        assert!(lru_before_scrollback > 0 && lru_before_scrollback <= MAX_SKIPPED_TEXT_STORES);
+
+        // Scroll back to top: row 0 must resume from retained TextStore without incrementing
+        // rebuilds.
+        doc.scroll_to(scroller, euclid::default::Vector2D::new(0.0, 0.0));
+        assert!(doc.render());
+        assert!(doc.layout_state().has_text_store(labels[0]));
+        assert!(doc.text_block_size(labels[0]).is_some());
+        assert_eq!(
+            doc.text_block_rebuilds(labels[0]),
+            Some(1),
+            "scrollback within LRU bound must preserve rebuilds without re-shaping",
+        );
+        assert_eq!(doc.rounded_layout(rows[0]).unwrap().size.height, 30.0);
+
+        // Now scroll progressively through all rows past MAX_SKIPPED_TEXT_STORES so row 0 is
+        // evicted.
+        let max_scroll = f32::from(u16::try_from(total_rows).expect("fits u16")) * 30.0;
+        let mut offset = 120.0;
+        while offset <= max_scroll {
+            doc.scroll_to(scroller, euclid::default::Vector2D::new(0.0, offset));
+            doc.render();
+            offset += 100.0;
+        }
+        assert_eq!(
+            doc.layout_state().skipped_text_lru_len(),
+            MAX_SKIPPED_TEXT_STORES,
+            "offscreen LRU size is capped at MAX_SKIPPED_TEXT_STORES",
+        );
+        assert!(
+            !doc.layout_state().has_text_store(labels[0]),
+            "oldest offscreen row 0 must be evicted past the LRU cap",
+        );
+        assert_eq!(
+            doc.rounded_layout(rows[0]).unwrap().size.height,
+            30.0,
+            "remembered CommittedBox container height must remain intact after TextStore eviction",
+        );
+
+        // Transitioning a parked offscreen row to content-visibility: hidden evicts its TextStore
+        // too.
+        let last_parked = labels[total_rows - 10];
+        let last_parked_row = rows[total_rows - 10];
+        if doc.layout_state().has_text_store(last_parked) {
+            let lru_before = doc.layout_state().skipped_text_lru_len();
+            doc.set_inline_style(last_parked_row, "content-visibility: hidden;");
+            doc.render();
+            assert!(!doc.layout_state().has_text_store(last_parked));
+            assert_eq!(doc.layout_state().skipped_text_lru_len(), lru_before - 1);
+        }
+
+        // Scroll back to row 0: evicted TextStore rebuilds cleanly from scratch.
+        doc.scroll_to(scroller, euclid::default::Vector2D::new(0.0, 0.0));
+        assert!(doc.render());
+        assert!(doc.layout_state().has_text_store(labels[0]));
+        assert!(doc.text_block_size(labels[0]).is_some());
+        assert_eq!(doc.text_block_rebuilds(labels[0]), Some(0));
+
+        // Freeing a parked node cleans up its LRU entry.
+        let row_to_free = rows[total_rows - 1];
+        let label_to_free = labels[total_rows - 1];
+        if doc.layout_state().has_text_store(label_to_free) {
+            let lru_before = doc.layout_state().skipped_text_lru_len();
+            doc.remove_element(row_to_free);
+            doc.drop_subtree(row_to_free);
+            assert_eq!(doc.layout_state().skipped_text_lru_len(), lru_before - 1);
         }
     }
 }

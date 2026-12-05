@@ -241,7 +241,7 @@ where
 }
 
 pub fn hide_subtree<T: LayoutTree>(tree: &T, state: &mut T::State, node: T::NodeId) {
-    hide_subtree_at_order(tree, state, node, 0);
+    hide_subtree_at_order(tree, state, node, 0, false);
 }
 
 pub(super) fn hide_child_at_order<T: LayoutTree>(
@@ -250,7 +250,7 @@ pub(super) fn hide_child_at_order<T: LayoutTree>(
     node: T::NodeId,
     order: u32,
 ) {
-    hide_subtree_at_order(tree, state, node, order);
+    hide_subtree_at_order(tree, state, node, order, false);
 }
 
 fn hide_subtree_at_order<T: LayoutTree>(
@@ -258,17 +258,24 @@ fn hide_subtree_at_order<T: LayoutTree>(
     state: &mut T::State,
     node: T::NodeId,
     order: u32,
+    retain_retained_artifacts: bool,
 ) {
-    if tree.layout(state, node).is_hidden() {
+    let slot = tree.layout(state, node);
+    if slot.is_hidden() && (retain_retained_artifacts || !slot.is_retained_hidden()) {
         tree.layout_mut(state, node).set_hidden_order(order);
         return;
     }
-    tree.clear_layout_cache(state, node);
+    tree.clear_hidden_layout_cache(state, node, retain_retained_artifacts);
     tree.set_unrounded_layout(state, node, Layout::with_order(order));
-    tree.layout_mut(state, node).mark_hidden();
+    let slot = tree.layout_mut(state, node);
+    if retain_retained_artifacts {
+        slot.mark_retained_hidden();
+    } else {
+        slot.mark_hidden();
+    }
 
     for child in tree.children(node) {
-        hide_subtree_at_order(tree, state, child, 0);
+        hide_subtree_at_order(tree, state, child, 0, retain_retained_artifacts);
     }
 }
 
@@ -281,8 +288,10 @@ pub fn hide_skipped_contents<T: LayoutTree>(
     if !input.goal.commits() {
         return;
     }
+    let retain_retained_artifacts = *tree.style(node).computed_values().get_content_visibility()
+        == crate::style::ContentVisibility::Auto;
     for child in tree.children(node) {
-        hide_subtree(tree, state, child);
+        hide_subtree_at_order(tree, state, child, 0, retain_retained_artifacts);
     }
 }
 
@@ -1977,6 +1986,27 @@ mod tests {
 
         tree.set_unrounded_layout(&mut state, 1, BranchTree::box_of(1));
         assert!(!tree.layout(&state, 1).is_hidden());
+    }
+
+    #[test]
+    fn retained_hidden_subtree_is_evicted_when_explicitly_hidden() {
+        let tree = BranchTree;
+        let mut state: Vec<crate::tree::LayoutSlot> =
+            (0..5).map(|_| crate::tree::LayoutSlot::default()).collect();
+        run_branch_pass(&tree, &mut state);
+        let _ = round_branches(&tree, &mut state);
+
+        hide_subtree_at_order(&tree, &mut state, 1, 0, true);
+        assert!(tree.layout(&state, 1).is_hidden());
+        assert!(tree.layout(&state, 1).is_retained_hidden());
+        assert!(tree.layout(&state, 2).is_hidden());
+        assert!(tree.layout(&state, 2).is_retained_hidden());
+
+        hide_subtree(&tree, &mut state, 1);
+        assert!(tree.layout(&state, 1).is_hidden());
+        assert!(!tree.layout(&state, 1).is_retained_hidden());
+        assert!(tree.layout(&state, 2).is_hidden());
+        assert!(!tree.layout(&state, 2).is_retained_hidden());
     }
 
     #[test]
