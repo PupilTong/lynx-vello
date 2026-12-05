@@ -101,7 +101,7 @@ impl<T> Node<T> {
     }
 
     pub(crate) fn flat_children(&self) -> &[NodeSlot] {
-        let Some(links) = self.shadow.as_deref() else {
+        let Some(links) = self.shadow_links() else {
             return &self.children;
         };
         if let Some(root) = links.shadow_root {
@@ -115,7 +115,7 @@ impl<T> Node<T> {
     }
 
     pub(crate) fn flat_parent_slot(&self) -> Option<NodeSlot> {
-        if let Some(links) = self.shadow.as_deref()
+        if let Some(links) = self.shadow_links()
             && let Some(slot) = links.assigned_slot
         {
             return Some(slot);
@@ -146,7 +146,7 @@ impl<T> Node<T> {
 
     #[must_use]
     pub(crate) fn shadow_root_slot(&self) -> Option<NodeSlot> {
-        self.shadow.as_deref()?.shadow_root
+        self.shadow_links()?.shadow_root
     }
 
     #[must_use]
@@ -156,7 +156,7 @@ impl<T> Node<T> {
 
     #[must_use]
     pub(crate) fn assigned_slot_slot(&self) -> Option<NodeSlot> {
-        self.shadow.as_deref()?.assigned_slot
+        self.shadow_links()?.assigned_slot
     }
 
     #[must_use]
@@ -166,8 +166,7 @@ impl<T> Node<T> {
 
     #[must_use]
     pub(crate) fn assigned_node_slots(&self) -> &[NodeSlot] {
-        self.shadow
-            .as_deref()
+        self.shadow_links()
             .map_or(&[][..], |links| &links.assigned_nodes)
     }
 
@@ -282,11 +281,11 @@ impl<T> Node<T> {
     }
 
     pub(crate) fn links_mut(&mut self) -> &mut ShadowLinks {
-        self.shadow.get_or_insert_default()
+        self.ensure_shadow_links_mut()
     }
 
     pub(crate) fn clear_assigned_slot(&mut self) {
-        if let Some(links) = self.shadow.as_deref_mut() {
+        if let Some(links) = self.shadow_links_mut() {
             links.assigned_slot = None;
         }
     }
@@ -501,7 +500,7 @@ impl<T> Document<T> {
         };
         self.mark_ancestors_dirty_descendants(child);
         let child_slot = self.live_slot(child);
-        if let Some(links) = self.live_node_mut(slot).shadow.as_deref_mut()
+        if let Some(links) = self.live_node_mut(slot).shadow_links_mut()
             && let Some(index) = links
                 .assigned_nodes
                 .iter()

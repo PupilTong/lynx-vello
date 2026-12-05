@@ -132,7 +132,7 @@ impl<T> Document<T> {
         let update = mapping(element, attribute).and_then(|mapping| {
             hint_update(
                 self.style_engine(),
-                node.presentational_hints.as_ref(),
+                node.presentational_hints(),
                 mapping,
                 node.plain_attr(name),
             )

@@ -216,7 +216,7 @@ impl<'a, T: Sync> TElement for &'a Node<T> {
     }
 
     fn style_attribute(&self) -> Option<ArcBorrow<'_, Locked<PropertyDeclarationBlock>>> {
-        self.parsed_inline_style.as_ref().map(Arc::borrow_arc)
+        self.parsed_inline_style().map(Arc::borrow_arc)
     }
 
     fn animation_rule(
@@ -258,7 +258,7 @@ impl<'a, T: Sync> TElement for &'a Node<T> {
     }
 
     fn id(&self) -> Option<&Atom> {
-        self.id_attribute.as_ref()
+        self.id_atom()
     }
 
     fn each_class<F>(&self, mut callback: F)
@@ -456,7 +456,7 @@ impl<'a, T: Sync> TElement for &'a Node<T> {
         Self: 'b,
     {
         let node: &'a Node<T> = self;
-        if let Some(block) = &node.presentational_hints {
+        if let Some(block) = node.presentational_hints() {
             hints.push(ApplicableDeclarationBlock::from_declarations(
                 StyleSourceBorrow::from_declarations(block.borrow_arc()),
                 CascadeLevel::new(CascadeOrigin::PresHints),
@@ -657,8 +657,7 @@ impl<T: Sync> Element for &Node<T> {
     }
 
     fn has_id(&self, id: &AtomIdent, case_sensitivity: CaseSensitivity) -> bool {
-        self.id_attribute
-            .as_ref()
+        self.id_atom()
             .is_some_and(|my_id| case_sensitivity.eq_atom(my_id, id))
     }
 
