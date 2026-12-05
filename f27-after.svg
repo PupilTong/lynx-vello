@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 770" width="1120" height="770">
+  <rect width="1120" height="770" fill="#f8fafc" />
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569" />
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#15803d" />
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49" />
+    </marker>
+  </defs>
+
+  <text x="32" y="40" font-family="sans-serif" font-size="22" font-weight="700" fill="#0f172a">After F-27: TLS Scratch Pool, Revision-Cached HoistedPass, and O(1) Paragraph Refresh Fast Path</text>
+  <text x="32" y="64" font-family="sans-serif" font-size="13" fill="#475569">Red borders mark review-critical soundness invariants, re-entrancy guards, and invalidation boundaries.</text>
+
+  <!-- Band 1: Relative Layout Scratch Pool -->
+  <rect x="32" y="88" width="1056" height="196" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5" />
+  <text x="52" y="114" font-family="sans-serif" font-size="15" font-weight="700" fill="#1e293b">1. crates/seldon/src/compute/relative.rs — Re-entrant Thread-Local Scratch Pool (zero unsafe)</text>
+
+  <rect x="56" y="132" width="260" height="130" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3" />
+  <text x="72" y="156" font-family="monospace" font-size="13" font-weight="700" fill="#991b1b">RELATIVE_SCRATCH (TLS)</text>
+  <text x="72" y="177" font-family="sans-serif" font-size="12" fill="#7f1d1d">RefCell&lt;Vec&lt;RelativeScratch&gt;&gt;</text>
+  <text x="72" y="198" font-family="sans-serif" font-size="12" fill="#7f1d1d">• ScratchGuard::acquire() pops</text>
+  <text x="72" y="215" font-family="sans-serif" font-size="12" fill="#7f1d1d">  for nested display: relative</text>
+  <text x="72" y="233" font-family="sans-serif" font-size="12" fill="#7f1d1d">• Drop clears &amp; drops vecs with</text>
+  <text x="72" y="250" font-family="sans-serif" font-size="12" fill="#7f1d1d">  cap &gt; 4096; pool depth &lt;= 8</text>
+
+  <line x1="316" y1="196" x2="366" y2="196" stroke="#15803d" stroke-width="2.5" marker-end="url(#arrow-green)" />
+
+  <rect x="372" y="132" width="336" height="130" rx="8" fill="#f0fdf4" stroke="#16a34a" stroke-width="2" />
+  <text x="388" y="156" font-family="monospace" font-size="13" font-weight="700" fill="#166534">IdLookup::populate + dependency_order_into</text>
+  <text x="388" y="179" font-family="sans-serif" font-size="12" fill="#14532d">Reuses pooled Vecs in place (zero allocs):</text>
+  <text x="388" y="199" font-family="monospace" font-size="11" fill="#14532d">id_entries, csr.{dependencies, outgoing_counts,</text>
+  <text x="388" y="216" font-family="monospace" font-size="11" fill="#14532d">indegree, offsets, dependents}, order_primary/secondary</text>
+  <text x="388" y="242" font-family="sans-serif" font-size="12" fill="#14532d">Borrowed disjointly via IdLookup(&amp;[(i32, usize)])</text>
+
+  <line x1="708" y1="196" x2="758" y2="196" stroke="#475569" stroke-width="2" marker-end="url(#arrow)" />
+
+  <rect x="764" y="142" width="298" height="110" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" />
+  <text x="780" y="168" font-family="sans-serif" font-size="13" font-weight="700" fill="#334155">Dropped before commit_in_flow</text>
+  <text x="780" y="190" font-family="sans-serif" font-size="12" fill="#475569">ScratchGuard drops right after</text>
+  <text x="780" y="208" font-family="sans-serif" font-size="12" fill="#475569">one_pass / two_pass_layout, so</text>
+  <text x="780" y="226" font-family="sans-serif" font-size="12" fill="#475569">commit children reuse it immediately.</text>
+
+  <!-- Band 2: HoistedPass -->
+  <rect x="32" y="300" width="1056" height="196" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5" />
+  <text x="52" y="326" font-family="sans-serif" font-size="15" font-weight="700" fill="#1e293b">2. crates/seldon/src/compute/mod.rs — HoistedPass&lt;N&gt; Cached Across Loop &amp; Interleaved Calls</text>
+
+  <rect x="56" y="346" width="276" height="128" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3" />
+  <text x="72" y="370" font-family="monospace" font-size="13" font-weight="700" fill="#991b1b">LayoutTree::hoisted_revision()</text>
+  <text x="72" y="391" font-family="sans-serif" font-size="12" fill="#7f1d1d">terminus::TreeArenas returns</text>
+  <text x="72" y="408" font-family="monospace" font-size="12" fill="#7f1d1d">Some(state.hoisted_revision)</text>
+  <text x="72" y="428" font-family="sans-serif" font-size="12" fill="#7f1d1d">Bumped only on register_hoisted /</text>
+  <text x="72" y="445" font-family="sans-serif" font-size="12" fill="#7f1d1d">free_node mutations to hoisted_to</text>
+  <text x="72" y="463" font-family="sans-serif" font-size="11" fill="#7f1d1d">(Default None: re-checks once/batch)</text>
+
+  <line x1="332" y1="410" x2="382" y2="410" stroke="#d73a49" stroke-width="3" marker-end="url(#arrow-red)" />
+
+  <rect x="388" y="346" width="356" height="128" rx="8" fill="#f0fdf4" stroke="#16a34a" stroke-width="2" />
+  <text x="404" y="370" font-family="monospace" font-size="13" font-weight="700" fill="#166534">HoistedPass&lt;N&gt;::lay_out_listed</text>
+  <text x="404" y="392" font-family="sans-serif" font-size="12" fill="#14532d">1. Calls hoisted_children ONCE into self.cached</text>
+  <text x="404" y="410" font-family="sans-serif" font-size="12" fill="#14532d">2. Reuses self.cached across all before/inside/rest</text>
+  <text x="404" y="428" font-family="sans-serif" font-size="12" fill="#14532d">   while hoisted_revision == cached_revision</text>
+  <text x="404" y="446" font-family="sans-serif" font-size="12" fill="#14532d">3. If lay_out_hoisted spawns nested fixed child,</text>
+  <text x="404" y="463" font-family="sans-serif" font-size="12" fill="#14532d">   revision mismatch refreshes &amp; skips `skip` items</text>
+
+  <line x1="744" y1="410" x2="790" y2="410" stroke="#475569" stroke-width="2" marker-end="url(#arrow)" />
+
+  <rect x="796" y="362" width="266" height="96" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" />
+  <text x="812" y="388" font-family="sans-serif" font-size="13" font-weight="700" fill="#334155">1 query instead of O(H^2)</text>
+  <text x="812" y="409" font-family="sans-serif" font-size="12" fill="#475569">All H hoisted children and K</text>
+  <text x="812" y="427" font-family="sans-serif" font-size="12" fill="#475569">before/inside/rest boundaries</text>
+  <text x="812" y="445" font-family="sans-serif" font-size="12" fill="#475569">share one sorted SmallVec.</text>
+
+  <!-- Band 3: Paragraph Refresh Fast Path -->
+  <rect x="32" y="512" width="1056" height="230" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5" />
+  <text x="52" y="538" font-family="sans-serif" font-size="15" font-weight="700" fill="#1e293b">3. crates/terminus/src/layout/{text_block,inline_flow}.rs — Sound O(1) Pure-Resize Fast Path</text>
+
+  <rect x="56" y="556" width="296" height="164" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3" />
+  <text x="72" y="580" font-family="monospace" font-size="13" font-weight="700" fill="#991b1b">Sound Invalidation Boundaries</text>
+  <text x="72" y="601" font-family="sans-serif" font-size="12" fill="#7f1d1d">• mark_paragraph_dirty(id) called on:</text>
+  <text x="72" y="618" font-family="sans-serif" font-size="11" fill="#7f1d1d">  - invalidate_layout (DOM, text, editing)</text>
+  <text x="72" y="635" font-family="sans-serif" font-size="11" fill="#7f1d1d">  - harvest_style_damage &amp; animation ticks</text>
+  <text x="72" y="652" font-family="sans-serif" font-size="11" fill="#7f1d1d">    when refresh.changed (incl. color!)</text>
+  <text x="72" y="669" font-family="sans-serif" font-size="11" fill="#7f1d1d">  - rebuild_anonymous_boxes pseudo styles</text>
+  <text x="72" y="688" font-family="sans-serif" font-size="12" fill="#7f1d1d">• TextContext::generation() bumped on</text>
+  <text x="72" y="705" font-family="sans-serif" font-size="11" fill="#7f1d1d">  register_fonts / font_face / set_locale</text>
+
+  <line x1="352" y1="610" x2="398" y2="610" stroke="#d73a49" stroke-width="3" marker-end="url(#arrow-red)" />
+
+  <rect x="404" y="556" width="352" height="164" rx="8" fill="#f0fdf4" stroke="#16a34a" stroke-width="2" />
+  <text x="420" y="580" font-family="monospace" font-size="13" font-weight="700" fill="#166534">Fast-Path Guard in refresh()</text>
+  <text x="420" y="602" font-family="monospace" font-size="11" fill="#14532d">!store.dirty</text>
+  <text x="420" y="619" font-family="monospace" font-size="11" fill="#14532d">&amp;&amp; store.font_generation == text_ctx_gen</text>
+  <text x="420" y="636" font-family="monospace" font-size="11" fill="#14532d">&amp;&amp; (!basis_sensitive_insets ||</text>
+  <text x="420" y="653" font-family="monospace" font-size="11" fill="#14532d">    verified_basis == basis.map(to_bits))</text>
+  <text x="420" y="676" font-family="sans-serif" font-size="12" font-weight="700" fill="#166534">HIT =&gt; returns cached atoms &amp; out_of_flow</text>
+  <text x="420" y="694" font-family="sans-serif" font-size="11" fill="#14532d">Parent width resize skips DOM walk + FxHasher.</text>
+  <text x="420" y="710" font-family="sans-serif" font-size="11" fill="#14532d">MISS =&gt; existing stamp + shaped_with() check.</text>
+
+  <line x1="756" y1="638" x2="800" y2="638" stroke="#15803d" stroke-width="2.5" marker-end="url(#arrow-green)" />
+
+  <rect x="806" y="566" width="256" height="144" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" />
+  <text x="822" y="592" font-family="monospace" font-size="13" font-weight="700" fill="#334155">size_atoms + measure()</text>
+  <text x="822" y="614" font-family="sans-serif" font-size="12" fill="#475569">Atomic inline children still</text>
+  <text x="822" y="632" font-family="sans-serif" font-size="12" fill="#475569">re-measure at AvailableSpace</text>
+  <text x="822" y="650" font-family="sans-serif" font-size="12" fill="#475569">after refresh(), and BreakMemo</text>
+  <text x="822" y="668" font-family="sans-serif" font-size="12" fill="#475569">re-breaks lines directly at the</text>
+  <text x="822" y="686" font-family="sans-serif" font-size="12" fill="#475569">new container width.</text>
+</svg>

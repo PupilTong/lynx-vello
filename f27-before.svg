@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 740" width="1120" height="740">
+  <rect width="1120" height="740" fill="#f8fafc" />
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569" />
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49" />
+    </marker>
+  </defs>
+
+  <text x="32" y="40" font-family="sans-serif" font-size="22" font-weight="700" fill="#0f172a">Before F-27: Per-Pass Scratch Allocations, Repeated Hoisted Queries, Unconditional Paragraph Walks</text>
+  <text x="32" y="64" font-family="sans-serif" font-size="13" fill="#475569">Red borders mark hot-path allocation, quadratic query, and redundant DOM/style walk bottlenecks across seldon &amp; terminus.</text>
+
+  <!-- Band 1: Relative Layout Scratch -->
+  <rect x="32" y="88" width="1056" height="190" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5" />
+  <text x="52" y="114" font-family="sans-serif" font-size="15" font-weight="700" fill="#1e293b">1. crates/seldon/src/compute/relative.rs — compute_relative_layout</text>
+
+  <rect x="56" y="134" width="220" height="118" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5" />
+  <text x="72" y="160" font-family="monospace" font-size="13" font-weight="700" fill="#0f172a">compute_relative_layout()</text>
+  <text x="72" y="182" font-family="sans-serif" font-size="12" fill="#334155">Per call (and per nested</text>
+  <text x="72" y="199" font-family="sans-serif" font-size="12" fill="#334155">display: relative child):</text>
+  <text x="72" y="220" font-family="sans-serif" font-size="12" fill="#334155">Builds IdLookup + 1 or 2</text>
+  <text x="72" y="237" font-family="sans-serif" font-size="12" fill="#334155">dependency_order() passes</text>
+
+  <line x1="276" y1="170" x2="338" y2="170" stroke="#d73a49" stroke-width="3" marker-end="url(#arrow-red)" />
+  <line x1="276" y1="215" x2="338" y2="215" stroke="#d73a49" stroke-width="3" marker-end="url(#arrow-red)" />
+
+  <rect x="344" y="132" width="330" height="58" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3" />
+  <text x="360" y="156" font-family="monospace" font-size="13" font-weight="700" fill="#991b1b">IdLookup::new()</text>
+  <text x="360" y="176" font-family="sans-serif" font-size="12" fill="#7f1d1d">Fresh heap Vec&lt;(i32, usize)&gt; every call</text>
+
+  <rect x="344" y="198" width="330" height="62" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3" />
+  <text x="360" y="221" font-family="monospace" font-size="13" font-weight="700" fill="#991b1b">dependency_order()</text>
+  <text x="360" y="240" font-family="sans-serif" font-size="12" fill="#7f1d1d">6 fresh heap Vecs (dependencies, outgoing_counts,</text>
+  <text x="360" y="254" font-family="sans-serif" font-size="11" fill="#7f1d1d">indegree, offsets, dependents, order) per axis</text>
+
+  <line x1="674" y1="195" x2="736" y2="195" stroke="#475569" stroke-width="2" marker-end="url(#arrow)" />
+
+  <rect x="742" y="144" width="320" height="100" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" />
+  <text x="758" y="170" font-family="sans-serif" font-size="13" font-weight="700" fill="#334155">Dropped at function return</text>
+  <text x="758" y="192" font-family="sans-serif" font-size="12" fill="#475569">All 7-8 scratch buffers freed on exit;</text>
+  <text x="758" y="210" font-family="sans-serif" font-size="12" fill="#475569">next relative container or next frame</text>
+  <text x="758" y="228" font-family="sans-serif" font-size="12" fill="#475569">allocates from scratch again.</text>
+
+  <!-- Band 2: HoistedPass -->
+  <rect x="32" y="294" width="1056" height="190" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5" />
+  <text x="52" y="320" font-family="sans-serif" font-size="15" font-weight="700" fill="#1e293b">2. crates/seldon/src/compute/mod.rs — HoistedPass::lay_out_listed</text>
+
+  <rect x="56" y="340" width="230" height="120" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5" />
+  <text x="72" y="366" font-family="monospace" font-size="13" font-weight="700" fill="#0f172a">commit_out_of_flow</text>
+  <text x="72" y="388" font-family="sans-serif" font-size="12" fill="#334155">Calls before / inside / rest</text>
+  <text x="72" y="406" font-family="sans-serif" font-size="12" fill="#334155">up to 2K + 1 times per pass</text>
+  <text x="72" y="424" font-family="sans-serif" font-size="12" fill="#334155">(K = local abs/fixed items)</text>
+  <text x="72" y="444" font-family="monospace" font-size="11" fill="#475569">HoistedPass is stateless</text>
+
+  <line x1="286" y1="400" x2="346" y2="400" stroke="#d73a49" stroke-width="3" marker-end="url(#arrow-red)" />
+
+  <rect x="352" y="338" width="380" height="124" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3" />
+  <text x="368" y="364" font-family="monospace" font-size="13" font-weight="700" fill="#991b1b">lay_out_listed loop { ... nth(done) }</text>
+  <text x="368" y="386" font-family="sans-serif" font-size="12" fill="#7f1d1d">Re-calls tree.hoisted_children(state, node) on</text>
+  <text x="368" y="403" font-family="sans-serif" font-size="12" fill="#7f1d1d">EVERY iteration of loop AND every before/inside/rest!</text>
+  <text x="368" y="423" font-family="sans-serif" font-size="12" fill="#7f1d1d">In terminus: re-walks connected chains, sorts</text>
+  <text x="368" y="440" font-family="sans-serif" font-size="12" fill="#7f1d1d">tree order O(H log H), scans flattened_children</text>
+  <text x="368" y="454" font-family="monospace" font-size="11" font-weight="700" fill="#991b1b">=&gt; O(H^2 log H) / O(K * H log H) total</text>
+
+  <line x1="732" y1="400" x2="788" y2="400" stroke="#475569" stroke-width="2" marker-end="url(#arrow)" />
+
+  <rect x="794" y="352" width="268" height="96" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" />
+  <text x="810" y="378" font-family="monospace" font-size="13" font-weight="700" fill="#334155">lay_out_hoisted()</text>
+  <text x="810" y="399" font-family="sans-serif" font-size="12" fill="#475569">Lays out 1 child, increments</text>
+  <text x="810" y="416" font-family="sans-serif" font-size="12" fill="#475569">done += 1, then discards and</text>
+  <text x="810" y="433" font-family="sans-serif" font-size="12" fill="#475569">rebuilds list on next iteration.</text>
+
+  <!-- Band 3: Paragraph Refresh -->
+  <rect x="32" y="500" width="1056" height="214" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5" />
+  <text x="52" y="526" font-family="sans-serif" font-size="15" font-weight="700" fill="#1e293b">3. crates/terminus/src/layout/{text_block,inline_flow}.rs — refresh()</text>
+
+  <rect x="56" y="546" width="230" height="146" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5" />
+  <text x="72" y="572" font-family="sans-serif" font-size="13" font-weight="700" fill="#0f172a">Pure Width Resize / Probes</text>
+  <text x="72" y="594" font-family="sans-serif" font-size="12" fill="#334155">• Flex/Grid min/max/stretch</text>
+  <text x="72" y="611" font-family="sans-serif" font-size="12" fill="#334155">  probes (2–6 calls/layout)</text>
+  <text x="72" y="629" font-family="sans-serif" font-size="12" fill="#334155">• Parent width / viewport</text>
+  <text x="72" y="646" font-family="sans-serif" font-size="12" fill="#334155">  resize (0 DOM/style edits</text>
+  <text x="72" y="663" font-family="sans-serif" font-size="12" fill="#334155">  inside paragraph subtree)</text>
+
+  <line x1="286" y1="618" x2="346" y2="618" stroke="#d73a49" stroke-width="3" marker-end="url(#arrow-red)" />
+
+  <rect x="352" y="544" width="380" height="150" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3" />
+  <text x="368" y="570" font-family="monospace" font-size="13" font-weight="700" fill="#991b1b">Unconditional refresh() on every probe</text>
+  <text x="368" y="592" font-family="sans-serif" font-size="12" fill="#7f1d1d">1. collect_block / collect_flow walks all descendants</text>
+  <text x="368" y="610" font-family="sans-serif" font-size="12" fill="#7f1d1d">2. Extracts Stylo RunStyle / BreakStyle / InlineEdges</text>
+  <text x="368" y="628" font-family="sans-serif" font-size="12" fill="#7f1d1d">3. Allocates Collected, items, atoms Vecs</text>
+  <text x="368" y="646" font-family="sans-serif" font-size="12" fill="#7f1d1d">4. Hashes FxHasher fingerprint + runs shaped_with()</text>
+  <text x="368" y="668" font-family="sans-serif" font-size="12" font-weight="700" fill="#991b1b">Only to find stamp == store.fingerprint!</text>
+
+  <line x1="732" y1="618" x2="788" y2="618" stroke="#475569" stroke-width="2" marker-end="url(#arrow)" />
+
+  <rect x="794" y="556" width="268" height="124" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" />
+  <text x="810" y="582" font-family="monospace" font-size="13" font-weight="700" fill="#334155">paragraph::measure()</text>
+  <text x="810" y="604" font-family="sans-serif" font-size="12" fill="#475569">BreakMemo re-breaks lines</text>
+  <text x="810" y="622" font-family="sans-serif" font-size="12" fill="#475569">at new width without shaping,</text>
+  <text x="810" y="640" font-family="sans-serif" font-size="12" fill="#475569">but subtree walk + hashing</text>
+  <text x="810" y="658" font-family="sans-serif" font-size="12" fill="#475569">already paid on every call.</text>
+</svg>
