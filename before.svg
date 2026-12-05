@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" font-family="sans-serif">
+  <rect x="0" y="0" width="960" height="560" fill="#ffffff"/>
+
+  <text x="28" y="34" font-size="18" font-weight="700" fill="#1f2328">Before: Per-Element / String-Encoded Element PAPI Crossings</text>
+  <text x="28" y="54" font-size="12" fill="#57606a">Multiple QuickJS-to-Rust boundary crossings, decimal string joins/splits, and UTF-16 record framing</text>
+
+  <!-- JS Realm Column -->
+  <rect x="24" y="74" width="320" height="462" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+  <text x="40" y="98" font-size="14" font-weight="700" fill="#1f2328">bobcat:element (QuickJS Realm)</text>
+
+  <rect x="40" y="114" width="288" height="62" rx="6" fill="#ffffff" stroke="#d73a49" stroke-width="3"/>
+  <text x="52" y="136" font-size="12" font-weight="700" font-family="monospace" fill="#1f2328">__CreateRawText(text)</text>
+  <text x="52" y="154" font-size="11" fill="#57606a">2 FFI calls: createElement + setAttribute</text>
+  <text x="52" y="168" font-size="11" fill="#cf222e">Allocates node before validating text</text>
+
+  <rect x="40" y="190" width="288" height="66" rx="6" fill="#ffffff" stroke="#d73a49" stroke-width="3"/>
+  <text x="52" y="212" font-size="12" font-weight="700" font-family="monospace" fill="#1f2328">__GetChildren / Query / Exposure</text>
+  <text x="52" y="230" font-size="11" fill="#57606a">ids.split(",").map(Number) / ids.join(",")</text>
+  <text x="52" y="245" font-size="11" fill="#cf222e">String alloc + decimal parse/format per NodeId</text>
+
+  <rect x="40" y="270" width="288" height="66" rx="6" fill="#ffffff" stroke="#d73a49" stroke-width="3"/>
+  <text x="52" y="292" font-size="12" font-weight="700" font-family="monospace" fill="#1f2328">__SetInlineStyles(el, record)</text>
+  <text x="52" y="310" font-size="11" fill="#57606a">Builds "&lt;utf16Len&gt;:&lt;text&gt;" record string</text>
+  <text x="52" y="325" font-size="11" fill="#cf222e">String concat in JS + UTF-16 scan in Rust</text>
+
+  <rect x="40" y="350" width="288" height="76" rx="6" fill="#ffffff" stroke="#d73a49" stroke-width="3"/>
+  <text x="52" y="372" font-size="12" font-weight="700" font-family="monospace" fill="#1f2328">__ReplaceElements(p, news, olds)</text>
+  <text x="52" y="390" font-size="11" fill="#57606a">Loop removeElement(olds[1..]) + parentNode</text>
+  <text x="52" y="405" font-size="11" fill="#57606a">+ loop insertBefore + removeElement(olds[0])</text>
+  <text x="52" y="420" font-size="11" fill="#cf222e">N+M+2 FFI crossings; partial DOM edits on error</text>
+
+  <rect x="40" y="440" width="288" height="66" rx="6" fill="#ffffff" stroke="#d73a49" stroke-width="3"/>
+  <text x="52" y="462" font-size="12" font-weight="700" font-family="monospace" fill="#1f2328">__SetCSSId(elements, cssId)</text>
+  <text x="52" y="480" font-size="11" fill="#57606a">Loops setAttribute / removeAttribute</text>
+  <text x="52" y="495" font-size="11" fill="#cf222e">1 FFI crossing per element</text>
+
+  <!-- FFI Boundary Column -->
+  <rect x="376" y="74" width="236" height="462" rx="8" fill="#fff8c5" stroke="#d4a72c" stroke-width="1.5"/>
+  <text x="392" y="98" font-size="14" font-weight="700" fill="#1f2328">bobcat-internal:host FFI</text>
+
+  <rect x="392" y="122" width="204" height="46" rx="5" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+  <text x="402" y="142" font-size="11" font-family="monospace" fill="#1f2328">createElement("raw-text")</text>
+  <text x="402" y="158" font-size="11" font-family="monospace" fill="#1f2328">+ setAttribute("text", s)</text>
+
+  <rect x="392" y="200" width="204" height="46" rx="5" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+  <text x="402" y="220" font-size="11" font-family="monospace" fill="#1f2328">comma-joined string</text>
+  <text x="402" y="236" font-size="11" fill="#57606a">"3,4,5" &lt;-&gt; NodeId list</text>
+
+  <rect x="392" y="280" width="204" height="46" rx="5" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+  <text x="402" y="300" font-size="11" font-family="monospace" fill="#1f2328">setInlineStyles(id, rec)</text>
+  <text x="402" y="316" font-size="11" fill="#57606a">single length-prefixed str</text>
+
+  <rect x="392" y="362" width="204" height="52" rx="5" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+  <text x="402" y="382" font-size="11" font-family="monospace" fill="#1f2328">removeElement x K</text>
+  <text x="402" y="398" font-size="11" font-family="monospace" fill="#1f2328">parentNode + insertBefore</text>
+
+  <rect x="392" y="450" width="204" height="46" rx="5" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+  <text x="402" y="470" font-size="11" font-family="monospace" fill="#1f2328">setAttribute /</text>
+  <text x="402" y="486" font-size="11" font-family="monospace" fill="#1f2328">removeAttribute x N</text>
+
+  <!-- Rust Host Column -->
+  <rect x="644" y="74" width="292" height="462" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+  <text x="660" y="98" font-size="14" font-weight="700" fill="#1f2328">main/runtime/lib.rs + terminus</text>
+
+  <rect x="660" y="122" width="260" height="46" rx="5" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+  <text x="672" y="142" font-size="11" fill="#1f2328">Borrow slot twice</text>
+  <text x="672" y="158" font-size="11" fill="#57606a">create_element then set_attribute</text>
+
+  <rect x="660" y="200" width="260" height="46" rx="5" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+  <text x="672" y="220" font-size="11" fill="#1f2328">write! decimal / split(',').parse()</text>
+  <text x="672" y="236" font-size="11" fill="#57606a">u64::from_bits decimal formatting</text>
+
+  <rect x="660" y="280" width="260" height="46" rx="5" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+  <text x="672" y="300" font-size="11" fill="#1f2328">take_record_field()</text>
+  <text x="672" y="316" font-size="11" fill="#57606a">Counts char::len_utf16() per unit</text>
+
+  <rect x="660" y="362" width="260" height="52" rx="5" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+  <text x="672" y="382" font-size="11" fill="#1f2328">Per-call validate + mutate</text>
+  <text x="672" y="398" font-size="11" fill="#57606a">Early error leaves prior ops applied</text>
+
+  <rect x="660" y="450" width="260" height="46" rx="5" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+  <text x="672" y="470" font-size="11" fill="#1f2328">Per-element attribute write</text>
+  <text x="672" y="486" font-size="11" fill="#57606a">Borrow slot + lookup node N times</text>
+
+  <!-- Arrows -->
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <line x1="328" y1="145" x2="390" y2="145" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="596" y1="145" x2="658" y2="145" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <line x1="328" y1="223" x2="390" y2="223" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="596" y1="223" x2="658" y2="223" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <line x1="328" y1="303" x2="390" y2="303" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="596" y1="303" x2="658" y2="303" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <line x1="328" y1="388" x2="390" y2="388" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="596" y1="388" x2="658" y2="388" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <line x1="328" y1="473" x2="390" y2="473" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="596" y1="473" x2="658" y2="473" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+</svg>
