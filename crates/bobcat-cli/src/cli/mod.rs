@@ -47,6 +47,7 @@ Usage:
 Options:
   -i, --input URL       local web bundle or Lynx XML URL (file:/// only)
       --headless        render without opening a window
+      --glyph-atlas     enable the GPU glyph atlas cache
       --vsync FPS       headless frame-clock rate, 1..1000 (default: 60)
       --viewport WxH    initial CSS-pixel viewport (default: 393x727)
       --dpr RATIO       headless device-pixel ratio (default: 1)

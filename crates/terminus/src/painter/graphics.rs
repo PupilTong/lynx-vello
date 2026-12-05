@@ -171,8 +171,7 @@ impl WindowGraphics {
         gpu.configure(&surface, &config);
         let blitter = wgpu::util::TextureBlitter::new(&gpu.device, format);
         let target = RetainedTarget::new(&gpu.device, width, height);
-        let mut raster = Raster::new(&gpu);
-        raster.set_glyph_atlas(true);
+        let raster = Raster::new(&gpu);
         Ok(Self {
             gpu,
             surface: WindowSurface {
@@ -304,6 +303,10 @@ impl WindowGraphics {
 
     pub(super) fn lost_pixels(&self) -> u64 {
         self.raster.lost_pixels()
+    }
+
+    pub(super) fn set_glyph_atlas(&mut self, enabled: bool) {
+        self.raster.set_glyph_atlas(enabled);
     }
 
     pub(super) fn forget_filters(&mut self) {

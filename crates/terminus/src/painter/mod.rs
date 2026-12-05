@@ -374,6 +374,15 @@ impl Output {
         }
     }
 
+    fn set_glyph_atlas(&mut self, enabled: bool) {
+        match self {
+            #[cfg(feature = "painter-test-utils")]
+            Self::None => {}
+            Self::Offscreen(gpu) => gpu.set_glyph_atlas(enabled),
+            Self::Window(graphics) => graphics.set_glyph_atlas(enabled),
+        }
+    }
+
     fn prepare_vectors(
         &mut self,
         frame: &CommittedFrame,
@@ -1584,6 +1593,10 @@ impl Painter {
         }
     }
 
+    pub fn set_glyph_atlas(&mut self, enabled: bool) {
+        self.output.set_glyph_atlas(enabled);
+    }
+
     pub fn resize(
         &mut self,
         width: f32,
@@ -2021,5 +2034,12 @@ mod painter_tests {
         assert!(painter.adopt(Some(frame), Some(&NoImages)));
         assert!(painter.frame().is_some(), "a frame is adopted");
         assert!(matches!(painter.begin_draw(), Ok(None)));
+    }
+
+    #[test]
+    fn set_glyph_atlas_on_detached_output_is_a_no_op() {
+        let mut painter = painter();
+        painter.set_glyph_atlas(true);
+        painter.set_glyph_atlas(false);
     }
 }

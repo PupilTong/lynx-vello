@@ -12,7 +12,6 @@ pub struct FontBlob(Blob<u8>);
 struct Shared {
     address: usize,
     len: usize,
-    is_static: bool,
     payload: Weak<Payload>,
     id: u64,
 }
@@ -21,18 +20,6 @@ static SHARED: Mutex<Vec<Shared>> = Mutex::new(Vec::new());
 
 impl FontBlob {
     pub fn new<Data>(data: Data) -> Self
-    where
-        Data: AsRef<[u8]> + Send + Sync + 'static,
-    {
-        Self::intern(data, false)
-    }
-
-    #[must_use]
-    pub fn from_static(data: &'static [u8]) -> Self {
-        Self::intern(data, true)
-    }
-
-    fn intern<Data>(data: Data, is_static: bool) -> Self
     where
         Data: AsRef<[u8]> + Send + Sync + 'static,
     {
@@ -49,33 +36,21 @@ impl FontBlob {
         {
             return Self(blob);
         }
-        // Unoptimized builds can emit duplicate `.rodata` copies of the same
-        // `const` `include_bytes!` slice across crates/modules; share one
-        // `Blob::id()` across live `'static` handles with identical bytes so
-        // identical glyph runs hit the same GPU atlas entries.
-        if is_static
-            && let Some(blob) = shared
-                .iter()
-                .filter(|entry| entry.is_static && entry.len == len)
-                .find_map(|entry| {
-                    let payload = entry.payload.upgrade()?;
-                    let candidate = Blob::from_raw_parts(payload, entry.id);
-                    (candidate.as_ref() == bytes).then_some(candidate)
-                })
-        {
-            return Self(blob);
-        }
         shared.retain(|entry| entry.payload.strong_count() > 0);
         let blob = Blob::new(Arc::new(data));
         let (payload, id) = blob.clone().into_raw_parts();
         shared.push(Shared {
             address: blob.as_ref().as_ptr().addr(),
             len,
-            is_static,
             payload: Arc::downgrade(&payload),
             id,
         });
         Self(blob)
+    }
+
+    #[must_use]
+    pub fn from_static(data: &'static [u8]) -> Self {
+        Self::new(data)
     }
 
     #[must_use]
@@ -160,20 +135,5 @@ mod tests {
         for (byte, blob) in (0..4_u8).zip(&blobs) {
             assert_eq!(blob.as_ref(), [byte; 4]);
         }
-    }
-
-    #[test]
-    fn static_copies_at_different_addresses_share_one_blob() {
-        let first_bytes: &'static [u8] = Box::leak(vec![42, 43, 44, 45].into_boxed_slice());
-        let second_bytes: &'static [u8] = Box::leak(vec![42, 43, 44, 45].into_boxed_slice());
-        assert_ne!(first_bytes.as_ptr(), second_bytes.as_ptr());
-
-        let first = FontBlob::from_static(first_bytes);
-        let second = FontBlob::from_static(second_bytes);
-        assert_eq!(first.id(), second.id());
-
-        // Dynamic `FontBlob::new` with the same bytes stays distinct.
-        let owned = FontBlob::new(vec![42, 43, 44, 45]);
-        assert_ne!(owned.id(), first.id());
     }
 }
