@@ -20,6 +20,15 @@ CSS parsing belongs in `bobcat-core`. A canvas or image bitmap moves between a
 view's realms by token (`canvasDetach`/`canvasAttach`,
 `crates/bobcat-core/docs/canvas.md`).
 
+The network module is yours too: `crates/bobcat-core/src/network.rs`, the
+`bobcat-internal:network` host module of every worker realm, and the
+`bobcat:websocket` and `bobcat:event-source` modules
+(`packages/bobcat-element/src/websocket.ts`, `event-source.ts`) that install
+the standard `WebSocket` and `EventSource` globals over it. A connection is
+the embedder's: a realm hands it to `ResourceFetcher::connection`, and the
+sockets and streams themselves are `crates/bobcat-resources`' and
+`crates/bobcat-wasm`'s (`crates/bobcat-core/docs/network.md`).
+
 ## Read first
 
 - `AGENTS.md`: "JavaScript data ownership" and Standards policy.

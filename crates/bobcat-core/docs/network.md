@@ -15,8 +15,8 @@ that wants them: `bobcat:bts` imports `bobcat:websocket` and
 `Worker` script that wants one imports that module itself; without the
 import the name is a `ReferenceError`. The MTS realm and
 `ShadowRealm` children have neither, and no host module for them: there is
-no main-thread route. `lynx.EventSource`, native Lynx's own shape, is not
-built.
+no main-thread route. `lynx.EventSource`, lynx-core's class that native Lynx
+and web-core both carry, is not built (`docs/tracking/deviations.md`).
 
 `bobcat_core::network` (`crates/bobcat-core/src/network.rs`) is the protocol
 between a realm and the embedder's `ResourceFetcher`, the same kind of seam
@@ -163,5 +163,8 @@ connections are not either.
   socket and serves a stream, one with the default `connection`, and one
   that fails after a socket opened and still hands the fetcher its
   `Release`.
+- `crates/bobcat-resources/tests/connections.rs`: the same classes end to end
+  through `bobcat-resources`' `ViewResources`, its native WebSocket client
+  and libcurl event stream, against servers on `127.0.0.1`.
 - `packages/bobcat-element/test/websocket.test.ts` and
   `event-source.test.ts`: the classes over a stand-in host module.
