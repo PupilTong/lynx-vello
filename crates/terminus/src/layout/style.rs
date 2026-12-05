@@ -290,6 +290,15 @@ pub(crate) fn paragraph_limits_changed(old: &ComputedValues, new: &ComputedValue
     old.text_maxline() != new.text_maxline() || old.text_maxlength() != new.text_maxlength()
 }
 
+pub(crate) fn inline_truncation_changed(old: &ComputedValues, new: &ComputedValues) -> bool {
+    if old.custom_properties().non_inherited == new.custom_properties().non_inherited {
+        return false;
+    }
+
+    let (old, new) = (ParagraphStyle(old), ParagraphStyle(new));
+    old.is_inline_truncation() != new.is_inline_truncation()
+}
+
 pub(crate) fn converts_tail_color(style: &ComputedValues) -> bool {
     ParagraphStyle(style).tail_color_convert()
 }

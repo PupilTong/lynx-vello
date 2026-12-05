@@ -1813,8 +1813,12 @@ fn scroll_to(document: &mut crate::tree::document::Document<()>, scroller: NodeI
 }
 
 fn nudge(document: &mut crate::tree::document::Document<()>, scroller: NodeId, alternate: bool) {
-    let color = if alternate { "navy" } else { "teal" };
-    document.set_inline_style(scroller, &format!("background-color: {color}"));
+    let style = if alternate {
+        "background-color: navy; z-index: 1"
+    } else {
+        "background-color: teal"
+    };
+    document.set_inline_style(scroller, style);
     assert!(
         document.needs_render(),
         "the nudge must invalidate the frame"
@@ -3756,4 +3760,412 @@ fn clip_path_buffers_settle_without_reallocation() {
         h.doc.dom.hit_storage_capacities(),
         "clip_paths capacities must settle with zero reallocation"
     );
+}
+
+fn assert_paint_only_step(
+    h: &mut Harness,
+    front: NodeId,
+    label: NodeId,
+    prev_committed: &std::sync::Arc<crate::visual::CommittedFrame>,
+    step: (&str, &str, Option<&str>, &str),
+) -> std::sync::Arc<crate::visual::CommittedFrame> {
+    use std::sync::Arc;
+
+    use crate::render::image::NoImages;
+    use crate::tree::document::VisualDirty;
+
+    let (step_name, front_css, front_class, label_css) = step;
+
+    h.doc.set_inline(front, front_css);
+    if let Some(cls) = front_class {
+        h.doc.add_class(front, cls);
+    }
+    h.doc.set_inline(label, label_css);
+    assert_eq!(
+        h.doc.dom.visual_dirty_level(),
+        VisualDirty::Paint,
+        "{step_name}: pending style flush must mark Paint"
+    );
+    h.doc.dom.layout();
+    assert_eq!(
+        h.doc.dom.visual_dirty_level(),
+        VisualDirty::Paint,
+        "{step_name}: post-flush must remain Paint (no Full rebuild)"
+    );
+
+    let committed = h.doc.dom.commit();
+    assert_ne!(
+        committed.commit_id(),
+        prev_committed.commit_id(),
+        "{step_name}: commit_id must advance"
+    );
+    assert!(
+        Arc::ptr_eq(&committed.order, &prev_committed.order),
+        "{step_name}: PaintOrder must be reused without calling build_frame"
+    );
+    assert!(!h.doc.dom.needs_render(), "{step_name}: clean after commit");
+
+    let paint_scene = h.doc.dom.scene(&NoImages).clone();
+    h.doc.dom.note_visual_mutation();
+    let rebuilt = h.doc.dom.commit();
+    assert!(
+        !Arc::ptr_eq(&rebuilt.order, &committed.order),
+        "{step_name}: forced Full rebuild must produce a fresh PaintOrder"
+    );
+    crate::paint::equivalence::assert_scenes_identical(&paint_scene, &h.doc.dom.scene(&NoImages));
+    rebuilt
+}
+
+#[test]
+fn pure_paint_updates_reuse_paint_order_and_match_fresh_rebuild() {
+    const BASE_CSS: &str = "
+        page { display: flex; flex-direction: column; width: 320px; height: 240px; }
+        .stage { position: relative; width: 240px; height: 180px; overflow: hidden; border-radius: 10px; }
+        .back { position: absolute; left: 10px; top: 10px; width: 120px; height: 80px; z-index: 1;
+                opacity: 0.9; border: 3px solid rgb(10, 20, 30); border-radius: 6px;
+                background-color: rgb(200, 200, 200); }
+        .front { position: absolute; left: 40px; top: 30px; width: 140px; height: 90px; z-index: 2;
+                 border: 2px solid rgb(0, 0, 0); outline: 2px solid rgb(30, 30, 30);
+                 background-color: rgb(240, 240, 240);
+                 box-shadow: 0px 2px 6px rgba(0, 0, 0, 0.2); }
+        .label { font-size: 16px; color: rgb(10, 10, 10);
+                 text-decoration-line: underline; text-decoration-color: rgb(20, 20, 20); }
+        .hot { background-color: rgb(15, 160, 90); color: rgb(255, 255, 255); }
+    ";
+
+    let mut h = Harness::new(BASE_CSS);
+    h.doc.define_lynx_text("text");
+    h.doc.dom.register_fonts(FontBlob::from_static(AHEM));
+    let root = h.root();
+    let stage = h.el(root, "view.stage");
+    h.el(stage, "view.back");
+    let front = h.el(stage, "view.front");
+    let label = h.el(front, "text.label");
+    let text = h.doc.dom.create_text_node("hello", ());
+    h.doc.dom.append_child(label, text);
+    let mut prev_committed = h.doc.dom.commit();
+
+    let steps: &[(&str, &str, Option<&str>, &str)] = &[
+        (
+            "background-color",
+            "background-color: rgb(220, 40, 40);",
+            None,
+            "",
+        ),
+        (
+            "border-color",
+            "background-color: rgb(220, 40, 40); border-color: rgb(0, 180, 255);",
+            None,
+            "",
+        ),
+        (
+            "outline-color",
+            "background-color: rgb(220, 40, 40); border-color: rgb(0, 180, 255); outline-color: rgb(255, 140, 0);",
+            None,
+            "",
+        ),
+        (
+            "box-shadow",
+            "background-color: rgb(220, 40, 40); border-color: rgb(0, 180, 255); outline-color: rgb(255, 140, 0); box-shadow: 0px 4px 10px rgb(80, 20, 120);",
+            None,
+            "",
+        ),
+        (
+            "background-image",
+            "background-color: rgb(220, 40, 40); border-color: rgb(0, 180, 255); outline-color: rgb(255, 140, 0); box-shadow: 0px 4px 10px rgb(80, 20, 120); background-image: linear-gradient(90deg, red, blue);",
+            None,
+            "",
+        ),
+        (
+            "color",
+            "background-color: rgb(220, 40, 40); border-color: rgb(0, 180, 255); outline-color: rgb(255, 140, 0); box-shadow: 0px 4px 10px rgb(80, 20, 120); background-image: linear-gradient(90deg, red, blue);",
+            None,
+            "color: rgb(10, 200, 80);",
+        ),
+        (
+            "text-decoration-color",
+            "background-color: rgb(220, 40, 40); border-color: rgb(0, 180, 255); outline-color: rgb(255, 140, 0); box-shadow: 0px 4px 10px rgb(80, 20, 120); background-image: linear-gradient(90deg, red, blue);",
+            None,
+            "color: rgb(10, 200, 80); text-decoration-color: rgb(255, 0, 200);",
+        ),
+        (
+            "class-flip-paint",
+            "",
+            Some("hot"),
+            "color: rgb(10, 200, 80); text-decoration-color: rgb(255, 0, 200);",
+        ),
+    ];
+
+    for &step in steps {
+        prev_committed = assert_paint_only_step(&mut h, front, label, &prev_committed, step);
+    }
+}
+
+const NON_PAINT_TEST_CSS: &str = "
+    page { position: relative; width: 300px; height: 200px; }
+    .a { position: absolute; left: 20px; top: 20px; width: 80px; height: 80px;
+         z-index: 1; background-color: rgb(200, 0, 0); }
+    .b { position: absolute; left: 40px; top: 40px; width: 80px; height: 80px;
+         z-index: 2; background-color: rgb(0, 0, 200); }
+";
+
+fn assert_full_rebuild_matches_fresh(
+    h: &mut Harness,
+    nodes: (NodeId, NodeId),
+    prev: &std::sync::Arc<crate::visual::CommittedFrame>,
+    a_css: &str,
+    b_css: &str,
+    extra_child: bool,
+) -> std::sync::Arc<crate::visual::CommittedFrame> {
+    use std::sync::Arc;
+
+    use crate::render::image::NoImages;
+
+    let (a, b) = nodes;
+
+    h.doc.set_inline(a, a_css);
+    h.doc.set_inline(b, b_css);
+    let curr = h.doc.dom.commit();
+    assert!(
+        !Arc::ptr_eq(&prev.order, &curr.order),
+        "expected Full rebuild for {a_css} / {b_css}"
+    );
+
+    let mut fresh = Harness::new(NON_PAINT_TEST_CSS);
+    let root = fresh.root();
+    let fa = fresh.el(root, "view.a");
+    let fb = fresh.el(root, "view.b");
+    fresh.doc.set_inline(fa, a_css);
+    fresh.doc.set_inline(fb, b_css);
+    if extra_child {
+        let fc = fresh.el(root, "view.a");
+        fresh.doc.set_inline(
+            fc,
+            "left: 50px; top: 50px; z-index: 10; background-color: rgb(0, 255, 0);",
+        );
+    }
+    fresh.doc.dom.render();
+    crate::paint::equivalence::assert_scenes_identical(
+        &h.doc.dom.scene(&NoImages),
+        &fresh.doc.dom.scene(&NoImages),
+    );
+    curr
+}
+
+#[test]
+fn non_paint_hit_test_changes_rebuild_committed_frame() {
+    use crate::tree::document::VisualDirty;
+
+    let mut h = Harness::new(NON_PAINT_TEST_CSS);
+    let root = h.root();
+    let a = h.el(root, "view.a");
+    let b = h.el(root, "view.b");
+    let mut prev = h.doc.dom.commit();
+    assert_eq!(
+        h.doc
+            .dom
+            .elements_from_point(Point2D::new(60.0, 60.0))
+            .first()
+            .copied(),
+        Some(b)
+    );
+
+    // z-index change brings `a` on top of `b`.
+    h.doc.set_inline(a, "z-index: 5;");
+    h.doc.dom.layout();
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Full);
+    prev = assert_full_rebuild_matches_fresh(&mut h, (a, b), &prev, "z-index: 5;", "", false);
+    assert_eq!(
+        h.doc
+            .dom
+            .elements_from_point(Point2D::new(60.0, 60.0))
+            .first()
+            .copied(),
+        Some(a)
+    );
+
+    // pointer-events: none removes `a` from hit testing, uncovering `b`.
+    prev = assert_full_rebuild_matches_fresh(
+        &mut h,
+        (a, b),
+        &prev,
+        "z-index: 5; pointer-events: none;",
+        "",
+        false,
+    );
+    assert_eq!(
+        h.doc
+            .dom
+            .elements_from_point(Point2D::new(60.0, 60.0))
+            .first()
+            .copied(),
+        Some(b)
+    );
+
+    // visibility: hidden removes `b` from hit testing and painting, uncovering `root`.
+    prev = assert_full_rebuild_matches_fresh(
+        &mut h,
+        (a, b),
+        &prev,
+        "z-index: 5; pointer-events: none;",
+        "visibility: hidden;",
+        false,
+    );
+    assert_eq!(
+        h.doc
+            .dom
+            .elements_from_point(Point2D::new(60.0, 60.0))
+            .first()
+            .copied(),
+        Some(root)
+    );
+
+    // border-radius changes corner hit-test geometry on `b` ((42,42) falls outside rounded corner).
+    prev = assert_full_rebuild_matches_fresh(
+        &mut h,
+        (a, b),
+        &prev,
+        "z-index: 5; pointer-events: none;",
+        "border-radius: 40px;",
+        false,
+    );
+    assert_eq!(
+        h.doc
+            .dom
+            .elements_from_point(Point2D::new(42.0, 42.0))
+            .first()
+            .copied(),
+        Some(root)
+    );
+
+    // transform moves `b` so (130, 70) hits `b`.
+    let _curr = assert_full_rebuild_matches_fresh(
+        &mut h,
+        (a, b),
+        &prev,
+        "z-index: 5; pointer-events: none;",
+        "border-radius: 40px; transform: translateX(40px);",
+        false,
+    );
+    assert_eq!(
+        h.doc
+            .dom
+            .elements_from_point(Point2D::new(130.0, 70.0))
+            .first()
+            .copied(),
+        Some(b)
+    );
+}
+
+#[test]
+fn non_paint_effects_layout_and_dom_changes_rebuild_committed_frame() {
+    let mut h = Harness::new(NON_PAINT_TEST_CSS);
+    let root = h.root();
+    let a = h.el(root, "view.a");
+    let b = h.el(root, "view.b");
+    let mut prev = h.doc.dom.commit();
+
+    for (a_css, b_css) in [
+        ("z-index: 5; opacity: 0.5;", ""),
+        ("z-index: 5; opacity: 0.8;", ""),
+        ("z-index: 5; opacity: 0.8; filter: blur(4px);", ""),
+        (
+            "z-index: 5; opacity: 0.8; filter: blur(4px); backdrop-filter: blur(2px);",
+            "",
+        ),
+        (
+            "z-index: 5; opacity: 0.8; filter: blur(4px); backdrop-filter: blur(2px); clip-path: circle(20px);",
+            "",
+        ),
+        (
+            "z-index: 5; opacity: 0.8; filter: blur(4px); backdrop-filter: blur(2px); clip-path: circle(20px); width: 120px;",
+            "",
+        ),
+        // Mixed batch: `b` changes pure paint (`background-color`) while `a` changes `z-index`.
+        (
+            "z-index: 9; opacity: 0.8; filter: blur(4px); backdrop-filter: blur(2px); clip-path: circle(20px); width: 120px;",
+            "background-color: rgb(10, 220, 120);",
+        ),
+    ] {
+        prev = assert_full_rebuild_matches_fresh(&mut h, (a, b), &prev, a_css, b_css, false);
+    }
+
+    // DOM structural mutation triggers Full rebuild and updates hit testing.
+    let c = h.el(root, "view.a");
+    h.doc.set_inline(
+        c,
+        "left: 50px; top: 50px; z-index: 10; background-color: rgb(0, 255, 0);",
+    );
+    let _curr = assert_full_rebuild_matches_fresh(
+        &mut h,
+        (a, b),
+        &prev,
+        "z-index: 9; opacity: 0.8; filter: blur(4px); backdrop-filter: blur(2px); clip-path: circle(20px); width: 120px;",
+        "background-color: rgb(10, 220, 120);",
+        true,
+    );
+    assert_eq!(
+        h.doc
+            .dom
+            .elements_from_point(Point2D::new(60.0, 60.0))
+            .first()
+            .copied(),
+        Some(c)
+    );
+}
+
+#[test]
+fn background_color_animation_ticks_take_paint_only_fast_path() {
+    use std::sync::Arc;
+
+    use crate::render::image::NoImages;
+    use crate::tree::document::VisualDirty;
+
+    const CSS: &str = "
+        @keyframes fadebg {
+            from { background-color: rgb(0, 0, 0); }
+            to { background-color: rgb(200, 100, 40); }
+        }
+        page { width: 100px; height: 100px; }
+        .card { width: 60px; height: 60px; animation: fadebg 1s linear; }
+    ";
+
+    let mut h = Harness::new(CSS);
+    let _card = h.el(h.root(), "view.card");
+    h.doc.dom.render();
+    h.doc.dom.advance_animations(0.0);
+    let mut prev = h.doc.dom.commit();
+
+    for now in [0.25, 0.5, 0.75] {
+        let tick = h.doc.dom.advance_animations(now);
+        assert!(
+            tick.restyled > 0,
+            "tick at {now}s must restyle background-color"
+        );
+        assert!(
+            !tick.relayout,
+            "background-color animation must not relayout"
+        );
+        assert_eq!(
+            h.doc.dom.visual_dirty_level(),
+            VisualDirty::Paint,
+            "background-color animation tick at {now}s must keep VisualDirty::Paint"
+        );
+        let curr = h.doc.dom.commit();
+        assert!(
+            Arc::ptr_eq(&prev.order, &curr.order),
+            "background-color animation tick at {now}s must reuse PaintOrder"
+        );
+        assert_ne!(prev.commit_id(), curr.commit_id());
+
+        let paint_scene = h.doc.dom.scene(&NoImages).clone();
+        h.doc.dom.note_visual_mutation();
+        let rebuilt = h.doc.dom.commit();
+        assert!(!Arc::ptr_eq(&rebuilt.order, &curr.order));
+        crate::paint::equivalence::assert_scenes_identical(
+            &paint_scene,
+            &h.doc.dom.scene(&NoImages),
+        );
+        prev = rebuilt;
+    }
 }

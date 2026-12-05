@@ -920,15 +920,26 @@ rendered at instead of collapsing to its estimate.
 
 `Document<T>` owns one private concrete `Painter`
 (`crates/terminus/src/paint/painter.rs`), including its reusable walk scratch, its
-retained `DisplayList`, and the `Arc<CommittedFrame>` it retains. `render`
-privately builds `PaintOrder` and invokes that painter only for a dirty scene;
-it records which private visual epoch its scene represents, so
-`render`/`needs_render` own retained-scene scheduling without publishing that
-epoch. `commit` publishes the same retained `Arc`, whose tables answer hit
-tests and scroll-chain walks with no document; `committed_frame` hands it back,
-and `scene` lends a guarded shared borrow. There is no renderer type parameter,
-`DocumentRenderer` trait, `with_renderer`, public Painter, public visual epoch,
-or public paint-order constructor.
+retained `DisplayList`, and the `Arc<CommittedFrame>` it retains. Visual
+invalidation uses a three-level `VisualDirty` lattice (`None < Paint < Full`):
+structural DOM, layout, scroll, relevance, SVG, and `PaintOrder`-cached style
+mutations mark `Full` (rebuilding `Arc<PaintOrder>`), while pure paint updates
+(`color`, `background-*`, `border-*-color`, `outline-*`, `box-shadow`,
+`text-decoration-*`, image arrivals, editing caret/selection changes, devtools
+highlights) mark `Paint` — pending style flushes initially mark `Paint` and
+`harvest_style_damage` / `harvest_animation_damage` verify `is_paint_only_change`
+against `old` and `new` `ComputedValues`, downgrading pure-paint `border-color` /
+`box-shadow` / `text-decoration-color` diffs to `REPAINT` and escalating any
+layout or `PaintOrder`-cached change to `Full`. On `VisualDirty::Paint`, `render`
+reuses the retained `Arc<PaintOrder>` without running `build_frame_with_relevance`
+and invokes `FramePainter::paint` under a new `commit_id` (checking
+`paint_order_commit_id` in `assert_visually_fresh` so stale `PaintOrder`s still
+fail closed). `render`/`needs_render` own retained-scene scheduling without
+publishing that epoch. `commit` publishes the same retained `Arc`, whose tables
+answer hit tests and scroll-chain walks with no document; `committed_frame`
+hands it back, and `scene` lends a guarded shared borrow. There is no renderer
+type parameter, `DocumentRenderer` trait, `with_renderer`, public Painter,
+public visual epoch, or public paint-order constructor.
 
 **The frame is baked unscrolled** and carried split — per-space scene fragments
 plus a compose program — so a consumer composes at its own current offsets per

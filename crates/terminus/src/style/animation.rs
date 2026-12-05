@@ -478,7 +478,7 @@ impl<T: Sync> Document<T> {
         let mut tick = self.recascade_animated_elements(root);
         tick.relayout |= self.sync_animation_state();
         tick.needs_next_frame = self.animations().is_active();
-        if tick.restyled > 0 || moved || (was_active && !tick.needs_next_frame) {
+        if moved || (was_active && !tick.needs_next_frame) {
             self.note_visual_mutation();
         }
         tick
@@ -613,9 +613,6 @@ impl<T: Sync> Document<T> {
     fn recascade_cancelled_animations(&mut self, cancelled: &[NodeId]) -> bool {
         let root = self.hint_animated_elements(cancelled);
         let tick = self.recascade_animated_elements(root);
-        if tick.restyled > 0 {
-            self.note_visual_mutation();
-        }
         tick.relayout
     }
 
@@ -817,6 +814,7 @@ impl<T: Sync> Document<T> {
                     let harvested = StyleDamage::from_style_change(
                         damage.unwrap_or_default(),
                         refresh.paragraph_limits_changed,
+                        refresh.paint_only,
                     );
                     (
                         harvested,
@@ -850,6 +848,9 @@ impl<T: Sync> Document<T> {
                 refresh,
                 harvested.is_some_and(StyleDamage::needs_relayout),
             );
+            if refresh.changed && !refresh.paint_only {
+                self.note_visual_mutation();
+            }
             let Some(damage) = harvested else {
                 continue;
             };
@@ -861,6 +862,10 @@ impl<T: Sync> Document<T> {
             if damage.needs_relayout() && !boxless {
                 tick.relayout = true;
                 self.invalidate_layout(current);
+            } else if !svg && refresh.paint_only {
+                self.note_paint_mutation();
+            } else {
+                self.note_visual_mutation();
             }
         }
         for id in containing_blocks {
