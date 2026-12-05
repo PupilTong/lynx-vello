@@ -292,6 +292,20 @@ impl<S: Store, A: AsyncStore> CodeCache<S, A> {
             .ok()
     }
 
+    pub(crate) fn needs_preload(&self, text: &str) -> bool {
+        if text.len() < bobcat_core::MIN_CACHED_SOURCE_BYTES {
+            return false;
+        }
+        let digest = SourceDigest::of(text.as_bytes());
+        let now = transport::now();
+        match &self.driver {
+            CodeDriver::Blocking(cache) => cache.needs_preload(digest, now),
+            CodeDriver::Async { cache, .. } => cache
+                .get()
+                .is_none_or(|cache| cache.needs_preload(digest, now)),
+        }
+    }
+
     pub(crate) fn preload(&self, text: &str) {
         if let CodeDriver::Blocking(cache) = &self.driver
             && text.len() >= bobcat_core::MIN_CACHED_SOURCE_BYTES
@@ -801,6 +815,24 @@ impl<P: Platform> Resources<P> {
         Ok(url)
     }
 
+    pub fn register_text(
+        &self,
+        url: &str,
+        text: impl Into<Arc<str>>,
+        media_type: Option<&str>,
+    ) -> Result<Url, RegisterError> {
+        let url = parse_registration_url(url)?;
+        self.style_cache.borrow_mut().remove(&url);
+        self.shared.transports.registry.insert(
+            &url,
+            Registered::Text {
+                text: text.into(),
+                media_type: media_type.and_then(mime::MediaType::parse),
+            },
+        );
+        Ok(url)
+    }
+
     pub fn register_style_sheet(
         &self,
         url: &str,
@@ -964,6 +996,15 @@ impl<P: Platform> Register<PreparsedStyleSheet, ModuleBytecode> for Resources<P>
         media_type: Option<&str>,
     ) -> Result<Url, RegisterError> {
         Self::register(self, url, bytes, media_type)
+    }
+
+    fn register_text(
+        &self,
+        url: &str,
+        text: impl Into<Arc<str>>,
+        media_type: Option<&str>,
+    ) -> Result<Url, RegisterError> {
+        Self::register_text(self, url, text, media_type)
     }
 
     fn register_style_sheet(

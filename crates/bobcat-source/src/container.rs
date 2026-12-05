@@ -372,7 +372,7 @@ impl ContainerSources {
         for registration in self.registrations() {
             match registration {
                 Registration::Script(url, source) => {
-                    sink.register(url.as_str(), script_bytes(source), Some(SCRIPT_MEDIA_TYPE))?;
+                    sink.register_text(url.as_str(), Arc::clone(source), Some(SCRIPT_MEDIA_TYPE))?;
                 }
                 Registration::ModuleBytecode(url, module) => {
                     sink.register_module_bytecode(url.as_str(), module.clone())?;
@@ -423,16 +423,6 @@ struct Parts<'t> {
     style_info: Option<PreparsedStyleSheet>,
     style_sheets: BTreeMap<String, Arc<PreparsedStyleSheet>>,
     module_bytecode: Vec<(&'t str, ModuleBytecode)>,
-}
-
-fn script_bytes(source: &Arc<str>) -> Bytes {
-    struct Text(Arc<str>);
-    impl AsRef<[u8]> for Text {
-        fn as_ref(&self) -> &[u8] {
-            self.0.as_bytes()
-        }
-    }
-    Bytes::from_owner(Text(Arc::clone(source)))
 }
 
 #[derive(Clone, PartialEq)]
@@ -1375,6 +1365,45 @@ mod tests {
                     "{name} flipped at {at}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn container_scripts_register_as_arc_str_text_without_copying() {
+        let container = url(BUNDLE);
+        let sources = ContainerSources::from_template(
+            &container,
+            &template(
+                &[("root", "renderPage();")],
+                &[("/app-service.js", "globalThis.x = 1;")],
+                serde_json::json!({}),
+            ),
+            BundleTarget::Web,
+            None,
+        )
+        .expect("template decodes");
+
+        let registry = Arc::new(vant::registry::Registry::<
+            PreparsedStyleSheet,
+            ModuleBytecode,
+        >::default());
+        let registrar = vant::registry::Registrar::new(Arc::clone(&registry));
+        sources.register_through(&registrar).expect("registers");
+
+        for (script_url, expected) in sources.scripts() {
+            let Some(vant::registry::Registered::Text { text, media_type }) =
+                registry.get(script_url)
+            else {
+                panic!("expected Registered::Text for {script_url}");
+            };
+            assert!(
+                Arc::ptr_eq(&text, expected),
+                "registration for {script_url} must share the decoded Arc<str>"
+            );
+            assert_eq!(
+                media_type.as_ref().map(vant::mime::MediaType::essence),
+                Some("text/javascript")
+            );
         }
     }
 }

@@ -747,7 +747,10 @@ mod tests {
             matches!(&request, SourceRequest::Module(requested) if *requested == url),
             "the realm's root module is the module at the worker's URL: {request:?}"
         );
-        completion.complete(Ok(LoadedSource::Module { source, url }));
+        completion.complete(Ok(LoadedSource::Module {
+            source: source.into(),
+            url,
+        }));
         Started {
             worker,
             messages,

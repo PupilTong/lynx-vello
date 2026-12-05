@@ -63,7 +63,7 @@ pub(crate) enum ModuleBody<'a> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum LoadedModule {
-    Text(String),
+    Text(std::sync::Arc<str>),
     Bytecode(quickjs::ModuleBytecode),
 }
 

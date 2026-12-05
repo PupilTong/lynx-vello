@@ -137,7 +137,10 @@ type and depends only on `bytes`, `http`, `url`, `serde_json`, `thiserror`,
   the index lock across every `Store`/`AsyncStore` IO call (and across
   encoding/decoding), following the same overlap rules (two preloads of one
   source both read; a key whose put or delete is in flight is not written
-  again; a read that fails deletes only the indexing it was issued for). A key is a `SourceDigest` (128-bit
+  again; a read that fails deletes only the indexing it was issued for), and
+  both expose `needs_preload(SourceDigest, SystemTime)` over the shared `Index`
+  to report whether any stored variant is absent from `Artifacts` or due for
+  a touch. A key is a `SourceDigest` (128-bit
   SipHash-1-3 of the text) and a `Variant` (what the derivation bakes in
   beyond the text) under an `EngineId`; a stored entry is `magic | format |
   engine | source | variant | length | crc64 | payload`, and `decode` is the
@@ -147,7 +150,9 @@ type and depends only on `bytes`, `http`, `url`, `serde_json`, `thiserror`,
   all at once when the `EngineId` changes.
 - **The registry** (`registry`): contents the embedder already holds, served
   under a URL of its choosing. `Registry<S, M>` maps a normalized URL to a
-  `Registered<S, M>` — bytes with an optional media type, a stylesheet the
+  `Registered<S, M>` — bytes with an optional media type, validated UTF-8 text
+  (`Text { text: Arc<str>, media_type }`, whose `as_bytes` / `text_bytes`
+  borrows UTF-8 bytes as zero-copy `Bytes`), a stylesheet the
   host already parsed, or module bytecode of the host's script engine — and is
   generic over that stylesheet type `S` and that module bytecode type `M`,
   since this crate names no style type and no engine. It never reads a
@@ -155,7 +160,8 @@ type and depends only on `bytes`, `http`, `url`, `serde_json`, `thiserror`,
   whether its bytes can be trusted is settled by the host type before it is
   registered. A stylesheet answers only a stylesheet request and a module
   only a module request; a later registration of any form replaces an earlier
-  one under the same URL. `Register<S, M>` (`register`, `register_style_sheet`,
+  one under the same URL. `Register<S, M>` (`register`, `register_text`,
+  `register_style_sheet`,
   `register_module_bytecode`) is what a registration is written through, and
   `RegisterInBackground<S, M>` adds running an install off the calling thread
   while every source request under the container URL is held; a source parser

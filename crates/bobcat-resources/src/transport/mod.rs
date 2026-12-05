@@ -149,6 +149,12 @@ impl<P: Platform> Transports<P> {
                     url: url.clone(),
                     restorable: false,
                 }),
+                Registered::Text { text, media_type } => Ok(Fetched {
+                    bytes: vant::registry::text_bytes(text),
+                    media_type,
+                    url: url.clone(),
+                    restorable: false,
+                }),
                 Registered::StyleSheet(_) => Err(Failure::new(
                     ResourceErrorKind::UnsupportedOperation,
                     ResourceErrorPhase::Open,
@@ -578,6 +584,23 @@ mod tests {
                 .local(&Url::parse("https://x.test/a").unwrap())
                 .is_none()
         );
+
+        let text_url = Url::parse("app:///bundle/section.json").expect("a URL");
+        let text: std::sync::Arc<str> = std::sync::Arc::from(r#"{"ok":true}"#);
+        transports.registry.insert(
+            &text_url,
+            Registered::Text {
+                text: std::sync::Arc::clone(&text),
+                media_type: MediaType::parse("application/json"),
+            },
+        );
+        let fetched = transports
+            .local(&text_url)
+            .expect("registered text")
+            .expect("borrowed bytes");
+        assert_eq!(fetched.bytes.as_ptr(), text.as_ptr());
+        assert_eq!(&fetched.bytes[..], text.as_bytes());
+        assert_eq!(fetched.media_type.unwrap().essence(), "application/json");
     }
 
     #[test]

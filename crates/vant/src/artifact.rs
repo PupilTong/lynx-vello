@@ -520,6 +520,25 @@ impl Index {
             })
     }
 
+    fn needs_preload(
+        &self,
+        memory: &Artifacts,
+        engine: EngineId,
+        source: SourceDigest,
+        now: SystemTime,
+    ) -> bool {
+        let Some(variants) = self.sources.get(&source) else {
+            return false;
+        };
+        variants.iter().any(|stored| {
+            let key = ArtifactKey {
+                source,
+                variant: stored.variant,
+            };
+            !memory.contains(engine, key) || touch_due(stored.persisted, now)
+        })
+    }
+
     fn plan_preload(
         &mut self,
         memory: &Artifacts,
@@ -745,6 +764,12 @@ impl<S: Store> ArtifactCache<S> {
         }
     }
 
+    #[must_use]
+    pub fn needs_preload(&self, source: SourceDigest, now: SystemTime) -> bool {
+        self.index()
+            .needs_preload(&self.memory, self.engine, source, now)
+    }
+
     pub fn preload(&self, source: SourceDigest, now: SystemTime) -> usize {
         let plan = self
             .index()
@@ -950,6 +975,12 @@ impl<A: AsyncStore> AsyncArtifactCache<A> {
             budget,
             index: Mutex::new(index),
         }
+    }
+
+    #[must_use]
+    pub fn needs_preload(&self, source: SourceDigest, now: SystemTime) -> bool {
+        self.index()
+            .needs_preload(&self.memory, self.engine, source, now)
     }
 
     pub async fn preload(&self, source: SourceDigest, now: SystemTime) -> usize {
@@ -1393,6 +1424,34 @@ mod tests {
         assert!(reopened.memory().contains(ENGINE, script));
         assert!(!reopened.memory().contains(ENGINE, other));
         assert_eq!(reopened.preload(SourceDigest::of(b"unknown"), at(1)), 0);
+    }
+
+    #[test]
+    fn needs_preload_reflects_stored_memory_and_touch_state() {
+        let store = MemStore::default();
+        let cache = open(&store, 1 << 20, at(0));
+        let key = key_of("a", "module");
+        assert!(!cache.needs_preload(key.source, at(0)));
+
+        cache.memory().insert(ENGINE, key, bytes(b"code"));
+        assert_eq!(cache.flush(at(0)), 1);
+        assert!(
+            !cache.needs_preload(key.source, at(1)),
+            "already resident in memory and touch not due"
+        );
+        assert!(
+            cache.needs_preload(key.source, at(24 * 3600 + 1)),
+            "touch is due after 24 hours"
+        );
+
+        let reopened = open(&store, 1 << 20, at(1));
+        assert!(
+            reopened.needs_preload(key.source, at(1)),
+            "present on disk but absent from fresh memory tier"
+        );
+        assert!(!reopened.needs_preload(SourceDigest::of(b"missing"), at(1)));
+        assert_eq!(reopened.preload(key.source, at(1)), 1);
+        assert!(!reopened.needs_preload(key.source, at(1)));
     }
 
     #[test]
