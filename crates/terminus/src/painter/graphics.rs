@@ -171,7 +171,8 @@ impl WindowGraphics {
         gpu.configure(&surface, &config);
         let blitter = wgpu::util::TextureBlitter::new(&gpu.device, format);
         let target = RetainedTarget::new(&gpu.device, width, height);
-        let raster = Raster::new(&gpu);
+        let mut raster = Raster::new(&gpu);
+        raster.set_glyph_atlas(true);
         Ok(Self {
             gpu,
             surface: WindowSurface {

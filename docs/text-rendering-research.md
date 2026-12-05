@@ -48,6 +48,28 @@ measurements and the vello-specific sections below were taken on vello 0.9
 and are kept as the record they are; read them as history, not as a
 description of the current code.
 
+Glyph atlas update, 2026-12: `glifo`'s glyph atlas is now wired into
+`SparseBackend::render` in `crates/terminus/src/render/sparse.rs` via
+`vello_gpu::Scene::glyph_run(&mut resources, &font).atlas_cache(true)`.
+Interactive window targets (`WindowGraphics` / `DrawTarget::Window`, used by
+both native `bobcat` windows and `bobcat-wasm`'s `OffscreenCanvas`) enable it
+automatically via `Raster::set_glyph_atlas(true)`; `Headless` /
+`DrawTarget::Offscreen` and texture bakes default `glyph_atlas` to `false`
+(with `Headless::set_glyph_atlas(true)` opt-in) so single-frame captures keep
+exact uncached vector outlines (matching the immutable Chromium PNGs in
+`css_atlas` and screenshot goldens without subpixel-bucket snapping differences).
+It configures `vello_gpu`'s `AtlasConfig` with a mobile-sized budget: `1024×1024`
+RGBA8 pages (4 MiB each), `initial_atlas_count: 0` (lazy allocation),
+`auto_grow: true`, and `max_atlases` capped at 8 native (32 MiB) / 4 wasm32
+(16 MiB), with `glifo`'s default 128 ppem `max_cached_font_size` threshold.
+Runs that need `GlyphMask` (`ColorGlyphs::Mask` on fonts with `COLR` or bitmap
+tables), uncacheable `sbix`/`CBDT` bitmap runs (`> 128` effective ppem or
+skewed/mirrored, where `glifo` falls back to `ImageSource::Pixmap` which
+`vello_gpu` rejects), un-atlased offscreen renders, and device-free replays
+(`StripScene` for CPU `strips_*` benches and `render::sparse::canvas::encode`
+for Canvas 2D) stay on `Glyphs` + `GlyphScene` with `GlyphPrepCache` and
+`GlyphBitmaps`.
+
 ## Short answer
 
 Painting glyphs *correctly* is done: `terminus::paint::text` already drives

@@ -308,6 +308,10 @@ impl Headless {
         })
     }
 
+    pub fn set_glyph_atlas(&mut self, enabled: bool) {
+        self.raster.set_glyph_atlas(enabled);
+    }
+
     pub fn forget(&mut self) {
         self.target = None;
         self.readback = None;
