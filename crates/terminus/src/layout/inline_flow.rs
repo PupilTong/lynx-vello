@@ -427,7 +427,6 @@ fn refresh<T>(
             fingerprint: stamp,
             rebuilds,
         })));
-        state.mark_text_store_active(element);
     } else if let Some((_, store)) = context_and_store(state, element)
         && let Some(store) = store.as_flow_mut()
     {
@@ -661,7 +660,6 @@ pub(crate) fn compute_inline_flow_layout<T>(
         crate::layout::paragraph::measure(tree, state, element, basis, measure_input)
     });
     if input.goal.commits() {
-        state.mark_text_store_active(element);
         let block = BlockBox::of(&view, output.size, input.parent_size.width);
         let committed = state
             .text_store(element)

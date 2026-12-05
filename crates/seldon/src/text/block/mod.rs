@@ -926,10 +926,6 @@ impl Retained for TextBlock {
         (result.constraint.max_advance().is_none() && result.display.is_none())
             .then(|| self.paragraph.natural.width())
     }
-
-    fn release_excess_line_capacity(&mut self) {
-        self.paragraph.release_excess_line_capacity();
-    }
 }
 
 fn reported_line<'a>(
@@ -1281,38 +1277,5 @@ mod tests {
             "a native stop counts from the text start after the indent",
         );
         assert_eq!(block.break_count(), 5);
-    }
-
-    #[test]
-    fn commit_and_restore_release_excess_line_capacity_after_narrow_probe() {
-        let mut context = text_context();
-        let style = ahem_style();
-        let items = [InlineItem::Run(TextRunItem {
-            text: "one two three four five six seven eight",
-            style: &style,
-            white_space: WhiteSpaceCollapse::Collapse,
-            text_security: TextSecurity::None,
-        })];
-        let mut block = TextBlock::new(&mut context, BlockStyle::default(), &items, None);
-
-        block.probe(&mut context, BlockConstraint::new(Some(30.0), 0.0));
-        assert!(block.paragraph.natural.len() > 1);
-        assert!(!block.paragraph.has_excess_line_capacity());
-
-        block.commit(&mut context, BlockConstraint::new(Some(500.0), 0.0));
-        assert_eq!(block.paragraph.natural.len(), 1);
-        assert!(
-            !block.paragraph.has_excess_line_capacity(),
-            "commit must release excess line capacity left by a narrow probe",
-        );
-
-        block.probe(&mut context, BlockConstraint::new(Some(20.0), 0.0));
-        assert!(block.paragraph.natural.len() > 1);
-        assert!(block.restore_committed(&mut context));
-        assert_eq!(block.paragraph.natural.len(), 1);
-        assert!(
-            !block.paragraph.has_excess_line_capacity(),
-            "restore_committed must also release excess line capacity",
-        );
     }
 }

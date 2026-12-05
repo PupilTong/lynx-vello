@@ -215,9 +215,7 @@ impl<T> LayoutTree for TreeArenas<T> {
             }
             if view.skips_contents() {
                 if input.goal.commits() {
-                    let retain = *view.values().get_content_visibility()
-                        == seldon::style::ContentVisibility::Auto;
-                    self.hide_text_store(state, node, retain);
+                    self.hide_text_store(state, node);
                 }
                 hide_skipped_contents(self, state, node, input);
                 return compute_cached_layout(
@@ -308,17 +306,8 @@ impl<T> LayoutTree for TreeArenas<T> {
     }
 
     fn clear_layout_cache(&self, state: &mut Self::State, node: NodeSlot) {
-        state.clear_layout_cache(node);
-    }
-
-    fn clear_hidden_layout_cache(
-        &self,
-        state: &mut Self::State,
-        node: NodeSlot,
-        retain_retained_artifacts: bool,
-    ) {
         state.clear_box_cache(node);
-        self.hide_text_store(state, node, retain_retained_artifacts);
+        self.hide_text_store(state, node);
     }
 
     fn anchor_rect(
@@ -441,13 +430,8 @@ impl<T> TreeArenas<T> {
         slot == host || self.anonymous_container(slot) == Some(host)
     }
 
-    fn hide_text_store(&self, state: &mut DocumentLayoutState, node: NodeSlot, retain: bool) {
-        if self.is_protected_editing_text(node, state.protected_editing_host()) {
-            return;
-        }
-        if retain {
-            state.park_skipped_text(node);
-        } else {
+    fn hide_text_store(&self, state: &mut DocumentLayoutState, node: NodeSlot) {
+        if !self.is_protected_editing_text(node, state.protected_editing_host()) {
             state.clear_text_artifact(node);
         }
     }

@@ -284,7 +284,6 @@ pub(crate) fn refresh<T>(
             fingerprint: stamp,
             rebuilds,
         })));
-        state.mark_text_store_active(element);
     } else if let Some((_, store)) = context_and_store(state, element)
         && let Some(store) = store.as_block_mut()
     {
@@ -379,7 +378,6 @@ pub(crate) fn compute_text_block_layout<T>(
     });
 
     if input.goal.commits() {
-        state.mark_text_store_active(element);
         let block = BlockBox::of(&view, output.size, input.parent_size.width);
         let placements: Vec<PlacedBox> = state
             .text_block(element)

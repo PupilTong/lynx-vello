@@ -9,7 +9,6 @@
 //! a convention.
 
 use core::fmt;
-use std::collections::VecDeque;
 use std::hint::likely;
 use std::marker::PhantomData;
 use std::num::{NonZeroU32, NonZeroU64};
@@ -543,8 +542,6 @@ impl<T> TreeArenas<T> {
     }
 }
 
-pub(crate) const MAX_SKIPPED_TEXT_STORES: usize = 128;
-
 #[derive(Default)]
 pub(crate) struct NodeLayoutState {
     pub(crate) slot: LayoutSlot,
@@ -559,7 +556,6 @@ pub(crate) struct DocumentLayoutState {
     vacant: NodeLayoutState,
     pub(crate) text_context: Option<Box<TextContext>>,
     probed_text: Vec<NodeId>,
-    skipped_text_lru: VecDeque<NodeId>,
     protected_editing_host: Option<NodeId>,
     interleaves_containers: bool,
     container_deferrals: Vec<DeferredContainer>,
@@ -602,7 +598,6 @@ impl DocumentLayoutState {
             vacant: NodeLayoutState::default(),
             text_context: None,
             probed_text: Vec::new(),
-            skipped_text_lru: VecDeque::new(),
             protected_editing_host: None,
             interleaves_containers: false,
             container_deferrals: Vec::new(),
@@ -691,9 +686,6 @@ impl DocumentLayoutState {
 
     pub(crate) fn remove(&mut self, slot: NodeId) {
         if let Some(at) = self.entry_of(slot) {
-            if !self.skipped_text_lru.is_empty() {
-                self.remove_from_skipped_lru(slot);
-            }
             self.entries[at] = NodeLayoutState::default();
         }
         if !self.scroll_requests.is_empty() {
@@ -789,7 +781,6 @@ impl DocumentLayoutState {
             vacant: _,
             text_context,
             probed_text: _,
-            skipped_text_lru: _,
             protected_editing_host: _,
             interleaves_containers: _,
             container_deferrals: _,
@@ -838,7 +829,6 @@ impl DocumentLayoutState {
             vacant: _,
             text_context,
             probed_text: _,
-            skipped_text_lru: _,
             protected_editing_host: _,
             interleaves_containers: _,
             container_deferrals: _,
@@ -891,15 +881,7 @@ impl DocumentLayoutState {
     pub(crate) fn clear_text_artifact(&mut self, slot: NodeId) {
         if let Some(at) = self.entry_of(slot) {
             self.entries[at].text = None;
-            if !self.skipped_text_lru.is_empty() {
-                self.remove_from_skipped_lru(slot);
-            }
         }
-    }
-
-    pub(crate) fn clear_layout_cache(&mut self, slot: NodeId) {
-        self.clear_box_cache(slot);
-        self.clear_text_artifact(slot);
     }
 
     pub(crate) fn clear_all_layout_caches(&mut self) {
@@ -907,7 +889,6 @@ impl DocumentLayoutState {
             entry.slot.clear_layout_cache();
             entry.text = None;
         }
-        self.skipped_text_lru.clear();
     }
 
     #[inline]
@@ -918,42 +899,6 @@ impl DocumentLayoutState {
     #[inline]
     pub(crate) const fn protected_editing_host(&self) -> Option<NodeId> {
         self.protected_editing_host
-    }
-
-    pub(crate) fn park_skipped_text(&mut self, slot: NodeId) {
-        let Some(at) = self.entry_of(slot) else {
-            return;
-        };
-        if self.entries[at].text.is_none() || self.skipped_text_lru.contains(&slot) {
-            return;
-        }
-        self.skipped_text_lru.push_back(slot);
-        while self.skipped_text_lru.len() > MAX_SKIPPED_TEXT_STORES {
-            let Some(oldest) = self.skipped_text_lru.pop_front() else {
-                break;
-            };
-            if let Some(old_at) = self.entry_of(oldest) {
-                self.entries[old_at].text = None;
-            }
-        }
-    }
-
-    pub(crate) fn mark_text_store_active(&mut self, slot: NodeId) {
-        if self.skipped_text_lru.is_empty() {
-            return;
-        }
-        self.remove_from_skipped_lru(slot);
-    }
-
-    fn remove_from_skipped_lru(&mut self, slot: NodeId) {
-        if let Some(pos) = self.skipped_text_lru.iter().position(|&id| id == slot) {
-            self.skipped_text_lru.remove(pos);
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn skipped_text_lru_len(&self) -> usize {
-        self.skipped_text_lru.len()
     }
 
     #[cfg(test)]

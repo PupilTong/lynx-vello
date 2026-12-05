@@ -232,10 +232,9 @@ Subsystems:
   hit-only `PaintItemKind::InlineFragment` record so a hit on it targets the
   box, and `Document::bounding_client_rect` unions them. `paragraph.rs` holds
   what both kinds share: the `TextStore` a node's layout state keeps (evicted
-  immediately on `display: none` and `content-visibility: hidden` except for an
-  active focused editing host, and retained in `DocumentLayoutState`'s bounded
-  `MAX_SKIPPED_TEXT_STORES` = 128 offscreen LRU when skipped by
-  `content-visibility: auto`, with `committed_paragraph`/`painted_paragraph`/
+  immediately on `display: none`, `content-visibility: hidden`, and skipped
+  `content-visibility: auto`, except for an active focused editing host not in
+  `display: none`, with `committed_paragraph`/`painted_paragraph`/
   `paragraph_of` returning `None` while hidden or skipping), either
   kind, the probe/restore routing, the measure closure, the
   `PaintedParagraph` the painter reads, and `paragraph_of` /
