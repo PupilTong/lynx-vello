@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 440" width="920" height="440">
+  <rect width="920" height="440" fill="#ffffff"/>
+  <rect x="12" y="12" width="896" height="416" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+
+  <text x="32" y="42" font-family="sans-serif" font-size="18" font-weight="700" fill="#0f172a">After: SharedStylePool Reused Across Browser Navigations</text>
+  <text x="32" y="64" font-family="sans-serif" font-size="13" fill="#475569">Detached pool spawns N = (cores * 3 / 4).min(6) style Workers once (2..=6 when cores &gt;= 3; 0 when &lt;= 2); 0 style Workers spawned on later loads</text>
+
+  <!-- Render Worker -->
+  <rect x="32" y="88" width="246" height="240" rx="8" fill="#ffffff" stroke="#334155" stroke-width="2"/>
+  <text x="48" y="114" font-family="sans-serif" font-size="14" font-weight="700" fill="#0f172a">Render Worker</text>
+  <text x="48" y="134" font-family="sans-serif" font-size="12" fill="#475569">Browser JS Worker + Wasm</text>
+
+  <rect x="48" y="150" width="214" height="42" rx="6" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>
+  <text x="60" y="168" font-family="sans-serif" font-size="12" font-weight="600" fill="#1e3a8a">Painter (reused)</text>
+  <text x="60" y="184" font-family="monospace" font-size="11" fill="#1e40af">wgpu + OffscreenCanvas</text>
+
+  <rect x="48" y="206" width="214" height="58" rx="6" fill="#fef2f2" stroke="#d73a49" stroke-width="2.5"/>
+  <text x="60" y="226" font-family="sans-serif" font-size="12" font-weight="700" fill="#991b1b">SharedStylePool (cached)</text>
+  <text x="60" y="242" font-family="monospace" font-size="10.5" fill="#7f1d1d">Built lazily on load #1</text>
+  <text x="60" y="256" font-family="monospace" font-size="10.5" fill="#7f1d1d">Kept until dispose()</text>
+
+  <rect x="48" y="274" width="214" height="40" rx="6" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.5"/>
+  <text x="60" y="291" font-family="sans-serif" font-size="11.5" font-weight="600" fill="#166534">Subsequent load() calls</text>
+  <text x="60" y="306" font-family="monospace" font-size="10.5" fill="#15803d">LynxGroup::with_style_pool</text>
+
+  <!-- Sequential LynxGroups -->
+  <rect x="304" y="88" width="280" height="114" rx="8" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="318" y="110" font-family="sans-serif" font-size="13" font-weight="700" fill="#0f172a">Navigation #1: LynxGroup #1</text>
+  <rect x="318" y="122" width="122" height="66" rx="6" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="326" y="142" font-family="monospace" font-size="11.5" font-weight="700" fill="#0f172a">bobcat-main</text>
+  <text x="326" y="159" font-family="sans-serif" font-size="10.5" fill="#475569">No Rayon TLS bind</text>
+  <text x="326" y="175" font-family="monospace" font-size="10" fill="#334155">Arc&lt;StylePool&gt;</text>
+
+  <rect x="448" y="122" width="122" height="66" rx="6" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="456" y="142" font-family="monospace" font-size="11.5" font-weight="700" fill="#0f172a">bobcat-workers</text>
+  <text x="456" y="159" font-family="sans-serif" font-size="10.5" fill="#475569">BTS + Worker</text>
+  <text x="456" y="175" font-family="sans-serif" font-size="10.5" fill="#475569">QuickJS runtime</text>
+
+  <rect x="304" y="216" width="280" height="114" rx="8" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="318" y="238" font-family="sans-serif" font-size="13" font-weight="700" fill="#0f172a">Navigation #2: LynxGroup #2</text>
+  <rect x="318" y="250" width="122" height="66" rx="6" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="326" y="270" font-family="monospace" font-size="11.5" font-weight="700" fill="#0f172a">bobcat-main</text>
+  <text x="326" y="287" font-family="sans-serif" font-size="10.5" fill="#475569">No Rayon TLS bind</text>
+  <text x="326" y="303" font-family="monospace" font-size="10" fill="#334155">Arc&lt;StylePool&gt;</text>
+
+  <rect x="448" y="250" width="122" height="66" rx="6" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="456" y="270" font-family="monospace" font-size="11.5" font-weight="700" fill="#0f172a">bobcat-workers</text>
+  <text x="456" y="287" font-family="sans-serif" font-size="10.5" fill="#475569">BTS + Worker</text>
+  <text x="456" y="303" font-family="sans-serif" font-size="10.5" fill="#475569">QuickJS runtime</text>
+
+  <!-- Shared StylePool box (focus) -->
+  <rect x="612" y="88" width="276" height="242" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="628" y="114" font-family="sans-serif" font-size="14" font-weight="700" fill="#991b1b">SharedStylePool (reused)</text>
+  <text x="628" y="133" font-family="monospace" font-size="11" fill="#7f1d1d">use_current_thread = false</text>
+
+  <rect x="628" y="148" width="244" height="58" rx="6" fill="#ffffff" stroke="#d73a49" stroke-width="2"/>
+  <text x="640" y="168" font-family="monospace" font-size="11.5" font-weight="700" fill="#991b1b">traversal_lock: Mutex&lt;()&gt;</text>
+  <text x="640" y="185" font-family="sans-serif" font-size="11" fill="#475569">Serializes traverse_dom across</text>
+  <text x="640" y="199" font-family="sans-serif" font-size="11" fill="#475569">async teardown / new load overlap</text>
+
+  <rect x="628" y="218" width="244" height="96" rx="6" fill="#f0fdf4" stroke="#16a34a" stroke-width="2"/>
+  <text x="640" y="238" font-family="monospace" font-size="11.5" font-weight="700" fill="#166534">StyleThread#0.0..(N-1)</text>
+  <text x="640" y="256" font-family="sans-serif" font-size="11" fill="#166534">Up to 6 dedicated Workers reused</text>
+  <text x="640" y="272" font-family="sans-serif" font-size="11" fill="#166534">across every navigation</text>
+  <text x="640" y="292" font-family="sans-serif" font-size="11" font-weight="700" fill="#14532d">Saves up to 5 spawns per reload</text>
+
+  <!-- Arrows -->
+  <path d="M 278 235 L 304 160" fill="none" stroke="#475569" stroke-width="2"/>
+  <path d="M 278 250 L 304 275" fill="none" stroke="#475569" stroke-width="2"/>
+  <path d="M 584 155 L 612 185" fill="none" stroke="#d73a49" stroke-width="2.5"/>
+  <polygon points="612,185 603,183 607,175" fill="#d73a49"/>
+  <path d="M 584 280 L 612 245" fill="none" stroke="#d73a49" stroke-width="2.5"/>
+  <polygon points="612,245 607,255 603,247" fill="#d73a49"/>
+
+  <!-- Process-wide alarm worker (kept) -->
+  <rect x="32" y="346" width="856" height="66" rx="8" fill="#eff6ff" stroke="#1d4ed8" stroke-width="2"/>
+  <text x="48" y="370" font-family="monospace" font-size="13" font-weight="700" fill="#1e3a8a">bobcat-alarm Worker (1 process-wide, preserved from base)</text>
+  <text x="48" y="392" font-family="sans-serif" font-size="12" fill="#1e40af">Dedicated Worker with thread::park_timeout preserved — eliminates Render-Worker Atomics.wait deadlock, paint starvation, and 1-4ms timer clamping</text>
+</svg>
