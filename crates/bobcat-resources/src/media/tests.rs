@@ -118,12 +118,14 @@ impl Platform for TestPlatform {
     type AsyncStore = NoStore;
     type Decoder = NativeDecoder;
     type Media = TestMedia;
+    type Sockets = vant::NoSockets;
 
     fn into_parts(self) -> Parts<NativeFetch, NoStore, NoStore, NativeDecoder, TestMedia> {
         Parts {
             fetch: NativeFetch,
             decoder: NativeDecoder,
             media: self.0,
+            sockets: vant::NoSockets,
             bytes: None,
             artifacts: None,
         }

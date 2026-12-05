@@ -19,6 +19,8 @@ use web_sys::{Headers, RequestCache, RequestInit, WorkerGlobalScope};
 pub struct BrowserFetch;
 
 impl Fetch for BrowserFetch {
+    type Stream = vant::NoStream;
+
     fn fetch_blocking(&self, _request: &Request) -> Option<Result<Response, Failure>> {
         None
     }

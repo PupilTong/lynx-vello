@@ -618,6 +618,8 @@ mod dispatch_tests {
     }
 
     impl Fetch for Scripted {
+        type Stream = vant::NoStream;
+
         fn fetch_blocking(&self, request: &Request) -> Option<Result<Response, Failure>> {
             if !self.blocks {
                 return None;
@@ -639,6 +641,7 @@ mod dispatch_tests {
         type AsyncStore = vant::NoStore;
         type Decoder = NativeDecoder;
         type Media = vant::media::NoMedia;
+        type Sockets = vant::NoSockets;
 
         fn into_parts(self) -> vant::Parts<Scripted, FsStore, vant::NoStore, NativeDecoder> {
             unreachable!("the tests build their transports from parts")
