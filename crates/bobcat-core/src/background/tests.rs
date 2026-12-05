@@ -224,7 +224,7 @@ impl Group {
         self.views[view]
             .request_for(&url)
             .complete(Ok(LoadedSource::Module {
-                source: source.to_owned(),
+                source: source.into(),
                 url,
             }));
         key
@@ -290,7 +290,7 @@ impl Group {
 
     fn answer(&mut self, key: WorkerKey, url: &str, source: &str) {
         self.script_request(key).complete(Ok(LoadedSource::Module {
-            source: source.to_owned(),
+            source: source.into(),
             url: url.to_owned(),
         }));
     }
@@ -461,7 +461,7 @@ fn a_module_the_script_imports_statically_reads_the_workers_name() {
     let (url, completion) = group.views[0].source();
     assert_eq!(url, "app:///seen.js");
     completion.complete(Ok(LoadedSource::Module {
-        source: "export const seen = self.name;".to_owned(),
+        source: "export const seen = self.name;".into(),
         url,
     }));
     assert_eq!(group.message(0), wire("named"));
@@ -504,7 +504,7 @@ fn a_post_and_a_terminate_while_the_answered_script_still_imports_end_the_worker
     group.post(key, "queued");
     group.terminate(key);
     held.complete(Ok(LoadedSource::Module {
-        source: String::new(),
+        source: "".into(),
         url,
     }));
     group.quiet();
@@ -525,7 +525,7 @@ fn a_bts_imports_its_entry_through_bobcat_bts_once_initialized() {
     completion.complete(Ok(LoadedSource::Module {
         source: "import { lynx } from 'bobcat:bts-runtime';\n\
                  postMessage([self.name, typeof lynx.getNativeApp, import.meta.url].join(' '));"
-            .to_owned(),
+            .into(),
         url,
     }));
     assert_eq!(group.message(0), wire("lynx-bg function app:///bts.js"));
@@ -543,7 +543,7 @@ fn an_initialize_posted_before_the_bts_starts_waits_for_bobcat_bts() {
     let (url, completion) = group.views[0].source();
     assert_eq!(url, "app:///bts.js");
     completion.complete(Ok(LoadedSource::Module {
-        source: "postMessage('entry ran');".to_owned(),
+        source: "postMessage('entry ran');".into(),
         url,
     }));
     assert_eq!(group.message(0), wire("entry ran"));
@@ -582,7 +582,7 @@ fn a_bts_reads_its_screen_and_native_modules_from_initialize() {
                 lynx.getApp().NativeModules === NativeModules,
             ]);
         "
-        .to_owned(),
+        .into(),
         url,
     }));
     assert_eq!(
@@ -732,7 +732,7 @@ postMessage('resumed');",
     group.terminate(ended);
     group.wait_for_end(ended, "the terminated worker ended");
     held.complete(Ok(LoadedSource::Module {
-        source: String::new(),
+        source: "".into(),
         url,
     }));
     assert_eq!(group.message(0), wire("resumed"));
@@ -841,7 +841,7 @@ createRequire(import.meta.url)('./held.cjs');",
     group.wait_for_end(ended, "the terminated worker ended");
     group.tell(WorkerCommand::Panic);
     held.complete(Ok(LoadedSource::Module {
-        source: String::new(),
+        source: "".into(),
         url,
     }));
     for (view, key) in [(0, first), (1, second), (2, parked)] {
@@ -1111,8 +1111,7 @@ fn terminating_a_worker_whose_script_is_still_in_flight_leaves_nothing_behind() 
         "the request the host still holds is cancelled with the worker"
     );
     completion.complete(Ok(LoadedSource::Module {
-        source: "import 'bobcat:worker'; import 'bobcat:timers'; postMessage(\"too late\");"
-            .to_owned(),
+        source: "import 'bobcat:worker'; import 'bobcat:timers'; postMessage(\"too late\");".into(),
         url: "app:///w.js".to_owned(),
     }));
     group.quiet();
@@ -1352,14 +1351,14 @@ fn imported_worker_graph_uses_response_urls_and_queues_messages_until_entry_fini
     let (url, completion) = group.views[0].source();
     assert_eq!(url, "app:///dep.js");
     completion.complete(Ok(LoadedSource::Module {
-        source: "export { value } from './leaf.js';".to_owned(),
+        source: "export { value } from './leaf.js';".into(),
         url: "https://example.test/redirected/dep.js".to_owned(),
     }));
     let (url, completion) = group.views[0].source();
     assert_eq!(url, "https://example.test/redirected/leaf.js");
     group.post(worker, "second");
     completion.complete(Ok(LoadedSource::Module {
-        source: "export const value = 42;".to_owned(),
+        source: "export const value = 42;".into(),
         url,
     }));
     assert_eq!(wire_json(&group.views[0].message()), r#"[42,"first"]"#);
@@ -1383,19 +1382,19 @@ fn a_worker_requires_commonjs_and_json_against_its_own_response_url() {
     assert_eq!(url, "app:///lib/answer.cjs");
     completion.complete(Ok(LoadedSource::Module {
         source: "exports.answer = require('./deep.cjs').answer + 1;\nexports.dir = __dirname;"
-            .to_owned(),
+            .into(),
         url: "https://cdn.test/lib/answer.cjs".to_owned(),
     }));
     let (url, completion) = group.views[0].source();
     assert_eq!(url, "https://cdn.test/lib/deep.cjs");
     completion.complete(Ok(LoadedSource::Module {
-        source: "exports.answer = 41;".to_owned(),
+        source: "exports.answer = 41;".into(),
         url,
     }));
     let (url, completion) = group.views[0].source();
     assert_eq!(url, "app:///config.json");
     completion.complete(Ok(LoadedSource::Module {
-        source: r#"{"name": "card"}"#.to_owned(),
+        source: r#"{"name": "card"}"#.into(),
         url,
     }));
     assert_eq!(
@@ -1418,7 +1417,7 @@ fn a_bts_bundle_requires_a_chunk_under_its_container_url() {
     let (url, completion) = group.views[0].source();
     assert_eq!(url, "https://cdn.test/app/x.web.bundle/chunk.js");
     completion.complete(Ok(LoadedSource::Module {
-        source: "module.exports = { answer: 42 };".to_owned(),
+        source: "module.exports = { answer: 42 };".into(),
         url,
     }));
     assert_eq!(
@@ -1446,7 +1445,8 @@ fn a_registered_bundle_body_answers_through_its_modules_default_export() {
              card: typeof tt.define, entry: globalThis.globDynamicComponentEntry, \
              runtime: typeof lynx.getNativeApp}})}};",
             crate::esm::BTS_CHUNK_PREAMBLE
-        ),
+        )
+        .into(),
         url,
     }));
     assert_eq!(
@@ -1469,7 +1469,7 @@ fn a_worker_sync_load_resolves_against_the_views_base_not_its_own_url() {
     let (url, completion) = group.views[0].source();
     assert_eq!(url, "https://cdn.test/page/lazy.bundle/x.js");
     completion.complete(Ok(LoadedSource::Module {
-        source: "module.exports = 'section x';".to_owned(),
+        source: "module.exports = 'section x';".into(),
         url,
     }));
     assert_eq!(group.message(0), wire("section x"));
@@ -1489,7 +1489,7 @@ fn bts_bundle(source: &str) -> String {
 
 fn module(url: &str, source: &str) -> LoadedSource {
     LoadedSource::Module {
-        source: source.to_owned(),
+        source: source.into(),
         url: url.to_owned(),
     }
 }

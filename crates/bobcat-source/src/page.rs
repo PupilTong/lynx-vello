@@ -305,12 +305,22 @@ impl PageSource {
             Page::Container(container) => container.register_with(resources),
             Page::Xml(xml) => {
                 let (url, entry) = &xml.entry;
-                register_text(resources, url, entry, "text/javascript; charset=utf-8");
+                register_text(
+                    resources,
+                    url,
+                    Arc::clone(entry),
+                    "text/javascript; charset=utf-8",
+                );
                 if let Some((url, source)) = &xml.background {
-                    register_text(resources, url, source, "text/javascript; charset=utf-8");
+                    register_text(
+                        resources,
+                        url,
+                        Arc::clone(source),
+                        "text/javascript; charset=utf-8",
+                    );
                 }
                 if let Some((url, style)) = &xml.style {
-                    register_text(resources, url, style, "text/css; charset=utf-8");
+                    register_text(resources, url, Arc::clone(style), "text/css; charset=utf-8");
                 }
             }
         }
@@ -589,14 +599,14 @@ pub fn register_lynx_xml_response(
 ) -> Result<LynxXmlResponseRegistration, SourceError> {
     let mapped = map_lynx_xml(input, source, LynxXmlUrlPolicy::ResponseFragments)?;
     let background_thread_url = mapped.background_thread.map(|(url, source)| {
-        register_text(resources, &url, &source, "text/javascript; charset=utf-8");
+        register_text(resources, &url, source, "text/javascript; charset=utf-8");
         url
     });
     let (entry_url, main_thread_script) = mapped.main_thread;
     register_text(
         resources,
         &entry_url,
-        &main_thread_script,
+        main_thread_script,
         "text/javascript; charset=utf-8",
     );
 
@@ -653,15 +663,11 @@ const fn raw_lynx_xml_config() -> PageConfig {
 fn register_text(
     resources: &impl Register<PreparsedStyleSheet, ModuleBytecode>,
     url: &Url,
-    source: &str,
+    source: impl Into<Arc<str>>,
     media_type: &str,
 ) {
     resources
-        .register(
-            url.as_str(),
-            Bytes::copy_from_slice(source.as_bytes()),
-            Some(media_type),
-        )
+        .register_text(url.as_str(), source, Some(media_type))
         .expect("PageSource's registration URLs are valid");
 }
 
@@ -1836,5 +1842,67 @@ mod tests {
             )
             .entry;
         assert!(!resources.unregister(&entry));
+    }
+
+    #[test]
+    fn xml_page_and_response_register_sections_as_text_without_byte_copies() {
+        let xml_doc = r#"
+<lynx engine-version="1.0">
+  <style>.box { width: 10px; }</style>
+  <script thread="main">globalThis.main = true;</script>
+  <script thread="background">globalThis.bg = true;</script>
+</lynx>
+"#;
+        let input = Url::parse("https://cdn.test/cards/demo.lynx.xml").unwrap();
+        let page = PageSource::from_bytes(&input, xml_doc.as_bytes()).expect("parses XML");
+        let xml_page = xml(&page);
+
+        let registry = Arc::new(vant::registry::Registry::<
+            PreparsedStyleSheet,
+            ModuleBytecode,
+        >::default());
+        let registrar = vant::registry::Registrar::new(Arc::clone(&registry));
+        page.register_with(&registrar);
+
+        let Some(vant::registry::Registered::Text { text, .. }) = registry.get(&xml_page.entry.0)
+        else {
+            panic!("expected Registered::Text for XML entry");
+        };
+        assert!(Arc::ptr_eq(&text, &xml_page.entry.1));
+        let bg = xml_page.background.as_ref().unwrap();
+        let Some(vant::registry::Registered::Text { text, .. }) = registry.get(&bg.0) else {
+            panic!("expected Registered::Text for XML background");
+        };
+        assert!(Arc::ptr_eq(&text, &bg.1));
+        let style = xml_page.style.as_ref().unwrap();
+        let Some(vant::registry::Registered::Text { text, media_type }) = registry.get(&style.0)
+        else {
+            panic!("expected Registered::Text for XML style");
+        };
+        assert!(Arc::ptr_eq(&text, &style.1));
+        assert_eq!(
+            media_type.as_ref().map(vant::mime::MediaType::essence),
+            Some("text/css")
+        );
+
+        let response_registry = Arc::new(vant::registry::Registry::<
+            PreparsedStyleSheet,
+            ModuleBytecode,
+        >::default());
+        let response_registrar = vant::registry::Registrar::new(Arc::clone(&response_registry));
+        let registered = register_lynx_xml_response(&input, xml_doc, &response_registrar)
+            .expect("registers XML response");
+        assert!(matches!(
+            response_registry.get(registered.entry_url()),
+            Some(vant::registry::Registered::Text { .. })
+        ));
+        assert!(matches!(
+            response_registry.get(registered.background_thread_url().unwrap()),
+            Some(vant::registry::Registered::Text { .. })
+        ));
+        assert!(matches!(
+            response_registry.get(registered.style_sheet_url().unwrap()),
+            Some(vant::registry::Registered::Text { .. })
+        ));
     }
 }

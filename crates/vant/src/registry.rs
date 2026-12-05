@@ -33,8 +33,39 @@ pub enum Registered<S, M> {
         bytes: Bytes,
         media_type: Option<MediaType>,
     },
+    Text {
+        text: Arc<str>,
+        media_type: Option<MediaType>,
+    },
     StyleSheet(Arc<S>),
     ModuleBytecode(M),
+}
+
+impl<S, M> Registered<S, M> {
+    /// Returns the raw payload bytes and media type when this entry holds raw
+    /// bytes or UTF-8 text (zero-copy over the underlying `Arc<str>`).
+    #[must_use]
+    pub fn as_bytes(&self) -> Option<(Bytes, Option<MediaType>)> {
+        match self {
+            Self::Bytes { bytes, media_type } => Some((bytes.clone(), media_type.clone())),
+            Self::Text { text, media_type } => {
+                Some((text_bytes(Arc::clone(text)), media_type.clone()))
+            }
+            Self::StyleSheet(_) | Self::ModuleBytecode(_) => None,
+        }
+    }
+}
+
+/// Borrows an `Arc<str>`'s UTF-8 bytes as a zero-copy [`Bytes`].
+#[must_use]
+pub fn text_bytes(text: Arc<str>) -> Bytes {
+    struct TextOwner(Arc<str>);
+    impl AsRef<[u8]> for TextOwner {
+        fn as_ref(&self) -> &[u8] {
+            self.0.as_bytes()
+        }
+    }
+    Bytes::from_owner(TextOwner(text))
 }
 
 impl<S, M: Clone> Clone for Registered<S, M> {
@@ -42,6 +73,10 @@ impl<S, M: Clone> Clone for Registered<S, M> {
         match self {
             Self::Bytes { bytes, media_type } => Self::Bytes {
                 bytes: bytes.clone(),
+                media_type: media_type.clone(),
+            },
+            Self::Text { text, media_type } => Self::Text {
+                text: Arc::clone(text),
                 media_type: media_type.clone(),
             },
             Self::StyleSheet(sheet) => Self::StyleSheet(Arc::clone(sheet)),
@@ -125,6 +160,15 @@ pub trait Register<S, M> {
         media_type: Option<&str>,
     ) -> Result<Url, RegisterError>;
 
+    fn register_text(
+        &self,
+        url: &str,
+        text: impl Into<Arc<str>>,
+        media_type: Option<&str>,
+    ) -> Result<Url, RegisterError> {
+        self.register(url, text_bytes(text.into()), media_type)
+    }
+
     fn register_style_sheet(&self, url: &str, sheet: Arc<S>) -> Result<Url, RegisterError>;
 
     fn register_module_bytecode(&self, url: &str, module: M) -> Result<Url, RegisterError>;
@@ -163,6 +207,23 @@ impl<S, M> Registrar<S, M> {
         Ok(url)
     }
 
+    pub fn register_text(
+        &self,
+        url: &str,
+        text: impl Into<Arc<str>>,
+        media_type: Option<&str>,
+    ) -> Result<Url, RegisterError> {
+        let url = parse_registration_url(url)?;
+        self.registry.insert(
+            &url,
+            Registered::Text {
+                text: text.into(),
+                media_type: media_type.and_then(MediaType::parse),
+            },
+        );
+        Ok(url)
+    }
+
     pub fn register_style_sheet(&self, url: &str, sheet: Arc<S>) -> Result<Url, RegisterError> {
         let url = parse_registration_url(url)?;
         self.registry.insert(&url, Registered::StyleSheet(sheet));
@@ -185,6 +246,15 @@ impl<S, M> Register<S, M> for Registrar<S, M> {
         media_type: Option<&str>,
     ) -> Result<Url, RegisterError> {
         Self::register(self, url, bytes, media_type)
+    }
+
+    fn register_text(
+        &self,
+        url: &str,
+        text: impl Into<Arc<str>>,
+        media_type: Option<&str>,
+    ) -> Result<Url, RegisterError> {
+        Self::register_text(self, url, text, media_type)
     }
 
     fn register_style_sheet(&self, url: &str, sheet: Arc<S>) -> Result<Url, RegisterError> {
@@ -330,5 +400,105 @@ mod tests {
             Err(RegisterError::InvalidUrl { .. })
         ));
         assert!(registrar.registry.is_empty());
+    }
+
+    #[test]
+    fn text_registrations_share_arc_str_and_borrow_bytes_without_copying() {
+        let registry = Arc::new(Registry::<Sheet, Module>::default());
+        let registrar = Registrar::new(Arc::clone(&registry));
+        let source: Arc<str> = Arc::from("export default 42;");
+        let registered = registrar
+            .register_text(
+                "APP://host/entry.js",
+                Arc::clone(&source),
+                Some("text/javascript; charset=utf-8"),
+            )
+            .expect("a valid URL");
+        assert_eq!(registered.as_str(), "app://host/entry.js");
+
+        let found = registry
+            .get(&url("app://host/entry.js"))
+            .expect("text is registered");
+        let Registered::Text {
+            ref text,
+            ref media_type,
+        } = found
+        else {
+            panic!("expected Registered::Text");
+        };
+        assert!(Arc::ptr_eq(text, &source));
+        assert_eq!(
+            media_type.as_ref().map(MediaType::essence),
+            Some("text/javascript")
+        );
+
+        let (bytes, borrowed_media) = found.as_bytes().expect("text has raw UTF-8 bytes");
+        assert_eq!(bytes.as_ptr(), source.as_ptr());
+        assert_eq!(&bytes[..], source.as_bytes());
+        assert_eq!(
+            borrowed_media.as_ref().map(MediaType::essence),
+            Some("text/javascript")
+        );
+
+        // Replacing with bytes and back works cleanly.
+        registrar
+            .register("app://host/entry.js", b"1".as_slice(), None)
+            .expect("a valid URL");
+        assert!(matches!(
+            registry.get(&url("app://host/entry.js")),
+            Some(Registered::Bytes { .. })
+        ));
+    }
+
+    #[test]
+    fn default_register_text_delegates_to_register_bytes() {
+        struct BytesOnly(Registrar<Sheet, Module>);
+
+        impl Register<Sheet, Module> for BytesOnly {
+            fn register(
+                &self,
+                url: &str,
+                bytes: Bytes,
+                media_type: Option<&str>,
+            ) -> Result<Url, RegisterError> {
+                self.0.register(url, bytes, media_type)
+            }
+
+            fn register_style_sheet(
+                &self,
+                url: &str,
+                sheet: Arc<Sheet>,
+            ) -> Result<Url, RegisterError> {
+                self.0.register_style_sheet(url, sheet)
+            }
+
+            fn register_module_bytecode(
+                &self,
+                url: &str,
+                module: Module,
+            ) -> Result<Url, RegisterError> {
+                self.0.register_module_bytecode(url, module)
+            }
+        }
+
+        let registry = Arc::new(Registry::<Sheet, Module>::default());
+        let sink = BytesOnly(Registrar::new(Arc::clone(&registry)));
+        let source: Arc<str> = Arc::from("console.log('ok');");
+        sink.register_text(
+            "app://host/fallback.js",
+            Arc::clone(&source),
+            Some("text/javascript"),
+        )
+        .expect("a valid URL");
+        let Some(Registered::Bytes { bytes, media_type }) =
+            registry.get(&url("app://host/fallback.js"))
+        else {
+            panic!("default register_text delegates to register");
+        };
+        assert_eq!(bytes.as_ptr(), source.as_ptr());
+        assert_eq!(
+            media_type.as_ref().map(MediaType::essence),
+            Some("text/javascript")
+        );
     }
 }

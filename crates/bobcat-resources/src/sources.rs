@@ -68,10 +68,16 @@ pub(crate) fn preload<P: Platform>(resources: &Resources<P>, request: SourceRequ
             .shared
             .transports
             .resolve(&specifier, resources.base_url().as_ref())
-        && !matches!(
-            resources.shared.transports.registry.get(&url),
-            Some(Registered::StyleSheet(_))
-        )
+        && (resources
+            .shared
+            .transports
+            .installs
+            .install_covering(&url)
+            .is_some()
+            || !matches!(
+                resources.shared.transports.registry.get(&url),
+                Some(Registered::StyleSheet(_) | Registered::Text { .. })
+            ))
     {
         let _ = cached_style(resources, url);
     }
@@ -105,6 +111,43 @@ async fn answer_cached_style(mut response: CachedStyle, completion: SourceComple
     }
 }
 
+#[derive(Debug)]
+enum FastAnswer {
+    Immediate(SourceResult),
+    Preload { url: Url, answer: SourceResult },
+}
+
+fn fast_answer<P: Platform>(
+    resources: &Resources<P>,
+    url: &Url,
+    kind: SourceKind,
+) -> Option<FastAnswer> {
+    if resources
+        .shared
+        .transports
+        .installs
+        .install_covering(url)
+        .is_some()
+    {
+        return None;
+    }
+    let answer = registered_answer(&resources.shared, url, kind)?;
+    if let Ok(LoadedSource::Module { ref source, .. }) = answer
+        && resources
+            .shared
+            .code
+            .as_ref()
+            .is_some_and(|code| code.needs_preload(source))
+    {
+        Some(FastAnswer::Preload {
+            url: url.clone(),
+            answer,
+        })
+    } else {
+        Some(FastAnswer::Immediate(answer))
+    }
+}
+
 pub(crate) fn request<P: Platform>(
     resources: &Resources<P>,
     request: SourceRequest,
@@ -130,9 +173,16 @@ pub(crate) fn request<P: Platform>(
             return;
         }
     };
-    if let Some(answer) = registered_answer(&resources.shared, &url, kind) {
-        completion.complete(answer);
-        return;
+    match fast_answer(resources, &url, kind) {
+        Some(FastAnswer::Immediate(answer)) => {
+            completion.complete(answer);
+            return;
+        }
+        Some(FastAnswer::Preload { url, answer }) => {
+            spawn_preload(resources, url, answer, completion);
+            return;
+        }
+        None => {}
     }
     if kind == SourceKind::StyleSheet {
         let response = cached_style(resources, url);
@@ -164,6 +214,82 @@ fn start<P: Platform>(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn spawn_preload<P: Platform>(
+    resources: &Resources<P>,
+    url: Url,
+    answer: SourceResult,
+    completion: SourceCompletion,
+) {
+    let shared = SharedHandle::clone(&resources.shared);
+    let handle = resources.executor.handle();
+    resources.executor.spawn(async move {
+        if completion.is_cancelled() {
+            return;
+        }
+        completion.complete(preload_registered(&shared, &handle, &url, answer).await);
+    });
+}
+
+#[cfg(target_arch = "wasm32")]
+fn spawn_preload<P: Platform>(
+    resources: &Resources<P>,
+    _url: Url,
+    answer: SourceResult,
+    completion: SourceCompletion,
+) {
+    if resources
+        .shared
+        .code
+        .as_ref()
+        .is_some_and(|code| code.is_async())
+    {
+        let shared = SharedHandle::clone(&resources.shared);
+        wasm_bindgen_futures::spawn_local(async move {
+            if completion.is_cancelled() {
+                return;
+            }
+            completion.complete(preloaded(&shared, answer).await);
+        });
+    } else {
+        if let (Some(code), Ok(LoadedSource::Module { source, .. })) =
+            (&resources.shared.code, &answer)
+        {
+            code.preload(source);
+        }
+        completion.complete(answer);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn preload_registered<P: Platform>(
+    shared: &SharedHandle<P>,
+    handle: &tokio::runtime::Handle,
+    url: &Url,
+    answer: SourceResult,
+) -> SourceResult {
+    let (Some(code), Ok(LoadedSource::Module { source, .. })) = (&shared.code, &answer) else {
+        return answer;
+    };
+    if !code.needs_preload(source) {
+        return answer;
+    }
+    if code.is_async() {
+        code.preload_async(source).await;
+        return answer;
+    }
+    let code = crate::Handle::clone(code);
+    let source = Arc::clone(source);
+    match crate::executor::blocking(handle, "code cache preload", move || {
+        code.preload(&source);
+    })
+    .await
+    {
+        Ok(()) => answer,
+        Err(message) => Err(panicked(&message, url)),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn spawn<P: Platform>(
     resources: &Resources<P>,
     url: Url,
@@ -177,7 +303,7 @@ fn spawn<P: Platform>(
             return;
         }
         if let Some(answer) = after_install(&shared, &url, kind).await {
-            completion.complete(answer);
+            completion.complete(preload_registered(&shared, &handle, &url, answer).await);
             return;
         }
         let fetched = {
@@ -235,7 +361,12 @@ async fn run<P: Platform>(
         return;
     }
     if let Some(answer) = after_install(&shared, &url, kind).await {
-        completion.complete(answer);
+        if let (Some(code), Ok(LoadedSource::Module { source, .. })) = (&shared.code, &answer)
+            && !code.is_async()
+        {
+            code.preload(source);
+        }
+        completion.complete(preloaded(&shared, answer).await);
         return;
     }
     let fetched = shared
@@ -252,7 +383,7 @@ async fn run<P: Platform>(
 
 async fn preloaded<P: Platform>(shared: &SharedHandle<P>, prepared: SourceResult) -> SourceResult {
     let text = match &prepared {
-        Ok(LoadedSource::Module { source, .. }) => Some(source.as_str()),
+        Ok(LoadedSource::Module { source, .. }) => Some(&**source),
         _ => None,
     };
     if let (Some(code), Some(text)) = (&shared.code, text) {
@@ -302,12 +433,19 @@ fn registered_answer<P: Platform>(
         (SourceKind::StyleSheet, Registered::StyleSheet(sheet)) => Some(Ok(
             LoadedSource::StyleSheet(StyleSheetSource::Preparsed(sheet)),
         )),
+        (SourceKind::StyleSheet, Registered::Text { text, .. }) => Some(Ok(
+            LoadedSource::StyleSheet(StyleSheetSource::Text(text.as_ref().to_owned())),
+        )),
         (SourceKind::Script, Registered::ModuleBytecode(module)) => {
             Some(Ok(LoadedSource::ModuleBytecode {
                 module,
                 url: url.to_string(),
             }))
         }
+        (SourceKind::Script, Registered::Text { text, .. }) => Some(Ok(LoadedSource::Module {
+            source: text,
+            url: url.to_string(),
+        })),
         _ => None,
     }
 }
@@ -361,23 +499,30 @@ fn prepare<P: Platform>(
                 return Ok(LoadedSource::Font(FontBlob::new(processed.bytes)));
             }
             let style_sheet = kind == SourceKind::StyleSheet;
-            let source = std::str::from_utf8(&processed.bytes)
-                .map_err(|error| {
-                    if style_sheet {
-                        LynxViewError::InvalidStyleSheetEncoding {
-                            url: url.clone(),
-                            message: error.to_string(),
+            let source = match processed.payload {
+                vant::preprocess::Payload::Text(text) | vant::preprocess::Payload::Json(text) => {
+                    text
+                }
+                vant::preprocess::Payload::Image { .. } | vant::preprocess::Payload::Binary => {
+                    Arc::from(std::str::from_utf8(&processed.bytes).map_err(|error| {
+                        if style_sheet {
+                            LynxViewError::InvalidStyleSheetEncoding {
+                                url: url.clone(),
+                                message: error.to_string(),
+                            }
+                        } else {
+                            LynxViewError::InvalidScriptEncoding {
+                                url: url.clone(),
+                                message: error.to_string(),
+                            }
                         }
-                    } else {
-                        LynxViewError::InvalidScriptEncoding {
-                            url: url.clone(),
-                            message: error.to_string(),
-                        }
-                    }
-                })?
-                .to_owned();
+                    })?)
+                }
+            };
             if style_sheet {
-                return Ok(LoadedSource::StyleSheet(StyleSheetSource::Text(source)));
+                return Ok(LoadedSource::StyleSheet(StyleSheetSource::Text(
+                    source.as_ref().to_owned(),
+                )));
             }
             if let Some(code) = &shared.code {
                 code.preload(&source);

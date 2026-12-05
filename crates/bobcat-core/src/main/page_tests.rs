@@ -67,7 +67,7 @@ async fn open_realm(page: &Rc<Page>, entry: &str, url: &str) {
 fn answered_entry(entry: &str, url: &str, token: &CancellationToken) -> StartupSource {
     let (completion, answer) = SourceCompletion::new(token.clone());
     completion.complete(Ok(LoadedSource::Module {
-        source: card_entry(entry),
+        source: card_entry(entry).into(),
         url: url.to_owned(),
     }));
     StartupSource {
@@ -280,7 +280,7 @@ impl Harness {
     fn answer(&mut self, url: &str, source: &str) {
         let (_, completion) = self.sources.pop().expect("a source request is outstanding");
         completion.complete(Ok(LoadedSource::Module {
-            source: source.to_owned(),
+            source: source.into(),
             url: url.to_owned(),
         }));
     }
@@ -2573,7 +2573,7 @@ fn answer_module_at(harness: &mut Harness, url: &str, source: &str) {
         .expect("that module request is outstanding");
     let (_, completion) = harness.sources.remove(position);
     completion.complete(Ok(LoadedSource::Module {
-        source: source.to_owned(),
+        source: source.into(),
         url: url.to_owned(),
     }));
 }
@@ -4166,7 +4166,7 @@ fn answer_classed_entry(harness: &mut Harness) {
         .expect("the entry request is outstanding");
     let (_, completion) = harness.sources.remove(entry);
     completion.complete(Ok(LoadedSource::Module {
-        source: card_entry(CLASSED_BOX),
+        source: card_entry(CLASSED_BOX).into(),
         url: "app:///main.js".to_owned(),
     }));
 }

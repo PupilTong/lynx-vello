@@ -25,7 +25,7 @@ real QuickJS/Lepus bytecode rather than executing or decompiling it. Named
 external modules are preserved and acquire no invented page root.
 `PageSource::from_native_bundle` requires an explicit entry name, `from_bytes`
 a `root` for binary page inputs. A `.web.bundle` is read in place: bodies are
-borrowed and copied once, into their registered text, and each `StyleInfo` is
+borrowed and copied once, into their registered `Arc<str>` text (`Register::register_text`), and each `StyleInfo` is
 lowered from its validated archive through the `StyleInfoRead` traits, never
 deserialized into an owned tree on that path. The lowering (`lower_style.rs`)
 writes a `Type` selector component through `bobcat_core::document_tag`, the

@@ -30,12 +30,13 @@ the workspace.
 
 **Transports**: contents the embedder registers under any URL, kept in a
 `vant::registry::Registry<PreparsedStyleSheet, ModuleBytecode>` per scope
-(`Resources::register`, `register_style_sheet` and `register_module_bytecode`,
-which are also its
+(`Resources::register`, `register_text`, `register_style_sheet` and
+`register_module_bytecode`, which are also its
 `vant::registry::Register` implementation and add the stylesheet-cache
 invalidation a registration change needs, or a `ContainerInstaller`'s
 own `Registrar` for the sections of a container it recognized in a plain
-`SourceRequest::Fetch`'s bytes — a decoded bundle's scripts, named sheets
+`SourceRequest::Fetch`'s bytes — a decoded bundle's scripts registered as
+`Registered::Text(Arc<str>)`, named sheets
 and `StyleInfo` sheet, a browser-fetched script's bytes, a test's PNG), `data:`
 URLs, `file:` URLs natively, and `http(s)` through the platform's own client:
 libcurl loaded at runtime with `libloading` on macOS and Linux (no build-time
@@ -103,15 +104,24 @@ request for a URL whose path is the container's or under it until it has run;
 a held load is then answered from the registry, a pre-parsed sheet or module
 bytecode directly, or fails with the install's message, which is also noted.
 
-**Module bytecode** (`bobcat_core::ModuleBytecode`, the bridge's type) is
+**Module bytecode and registered text** (`bobcat_core::ModuleBytecode` and
+`Registered::Text { text: Arc<str>, .. }`): bytecode is
 registered with `register_module_bytecode` and answers a
 `SourceRequest::Module` for its URL — an entry, an import, a worker script, a
 synchronous load — with `LoadedSource::ModuleBytecode { module, url }` and no
 fetch (`sources.rs`, `registered_answer`, which also answers a pre-parsed
-sheet). Any other request for that URL fails in the transport with
-`UnsupportedOperation` ("registered as module bytecode"), as one for a URL
-registered as a pre-parsed sheet does. Neither this crate nor the engine
-checks the bytes: the embedder vouched for them when it made the value
+sheet and `Registered::Text`). When no background install holds the URL, a
+`Registered::Text` module request answers `LoadedSource::Module` directly
+from its `Arc<str>` with no copy, no `fetch_job`, and no `preprocess` —
+synchronously unless `CodeCache::needs_preload` indicates a stored artifact
+must be admitted first (in which case only code-cache preloading runs); a
+`Registered::Text` stylesheet request similarly answers `StyleSheetSource::Text`
+without fetching, while plain `Fetch`/`Font`/local reads borrow its UTF-8 bytes
+as zero-copy `Bytes` via `vant::registry::text_bytes`. Any other request for a
+`ModuleBytecode` URL fails in the transport with `UnsupportedOperation`
+("registered as module bytecode"), as one for a URL registered as a pre-parsed
+sheet does. Neither this crate nor the engine checks bytecode bytes: the
+embedder vouched for them when it made the value
 (`ModuleBytecode::from_framed` is `unsafe`), and a response is never read as
 bytecode. The registered URL should be the module name compiled into the
 bytes, since a realm refuses a module whose inner name differs from the URL it

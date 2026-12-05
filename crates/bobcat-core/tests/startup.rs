@@ -315,7 +315,8 @@ async fn metrics_that_arrive_before_the_document_are_what_it_is_created_at() {
                __SetInlineStyles(__CreatePage('card', 0), 'background-color:rgb(255,0,0)');
              }};",
                 bobcat_core::MTS_CHUNK_PREAMBLE
-            ),
+            )
+            .into(),
             url: "app:///main.js".into(),
         }));
         wait_for_script(&mut view).expect("the entry boots once its source arrives");
@@ -566,7 +567,7 @@ impl ResourceFetcher for TwoScriptFetcher {
     fn request_source(&self, request: SourceRequest, completion: SourceCompletion) {
         if matches!(&request, SourceRequest::Module(url) if url == "app:///worker.js") {
             completion.complete(Ok(bobcat_core::resource::LoadedSource::Module {
-                source: self.worker.to_owned(),
+                source: self.worker.into(),
                 url: "app:///worker.js".to_owned(),
             }));
             return;
