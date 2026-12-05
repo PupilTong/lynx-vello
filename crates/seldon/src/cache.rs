@@ -11,7 +11,7 @@ pub const MEASURE_CACHE_SLOTS: usize = 8;
 
 const MEASURE_CACHE_LIMIT: usize = 32;
 
-const MEASURE_CACHE_INLINE: usize = 2;
+const MEASURE_CACHE_HEAP_INLINE: usize = 4;
 
 const KNOWN_WIDTH_PRESENT: u32 = 1 << 0;
 const KNOWN_HEIGHT_PRESENT: u32 = 1 << 1;
@@ -298,10 +298,16 @@ impl MeasurementSlot {
     }
 }
 
-#[derive(Debug, PartialEq, Default)]
+#[derive(Debug, Default)]
 pub struct Cache {
     committed: Option<MeasurementSlot>,
-    measurements: SmallVec<[MeasurementSlot; MEASURE_CACHE_INLINE]>,
+    measurements: Option<Box<SmallVec<[MeasurementSlot; MEASURE_CACHE_HEAP_INLINE]>>>,
+}
+
+impl PartialEq for Cache {
+    fn eq(&self, other: &Self) -> bool {
+        self.committed == other.committed && self.measurements_slice() == other.measurements_slice()
+    }
 }
 
 impl Cache {
@@ -309,13 +315,18 @@ impl Cache {
     pub const fn new() -> Self {
         Self {
             committed: None,
-            measurements: SmallVec::new_const(),
+            measurements: None,
         }
+    }
+
+    #[inline]
+    fn measurements_slice(&self) -> &[MeasurementSlot] {
+        self.measurements.as_deref().map_or(&[], SmallVec::as_slice)
     }
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.committed.is_none() && self.measurements.is_empty()
+        self.committed.is_none() && self.measurements_slice().is_empty()
     }
 
     #[must_use]
@@ -348,7 +359,7 @@ impl Cache {
             return None;
         }
 
-        self.measurements
+        self.measurements_slice()
             .iter()
             .find(|slot| packed_inputs_match(slot.input, requested))
             .map(|slot| slot.unpack_output())
@@ -357,7 +368,7 @@ impl Cache {
     #[inline]
     fn recorded_flags(&self) -> u32 {
         self.committed
-            .or_else(|| self.measurements.first().copied())
+            .or_else(|| self.measurements_slice().first().copied())
             .map_or(0, |slot| slot.input.flags)
     }
 
@@ -421,10 +432,11 @@ impl Cache {
         match goal {
             LayoutGoal::Commit { .. } => self.committed = Some(slot),
             LayoutGoal::Measure(_) => {
-                let full = self.measurements.len() >= MEASURE_CACHE_LIMIT;
+                let measurements = self.measurements.get_or_insert_with(Default::default);
+                let full = measurements.len() >= MEASURE_CACHE_LIMIT;
                 let mut exact = None;
                 let mut same_shape = None;
-                for (index, cached) in self.measurements.iter().enumerate() {
+                for (index, cached) in measurements.iter().enumerate() {
                     if cached.input.key_eq(slot.input) {
                         exact = Some(index);
                         break;
@@ -437,13 +449,13 @@ impl Cache {
                     }
                 }
                 if let Some(target) = exact {
-                    self.measurements[target] = slot;
+                    measurements[target] = slot;
                 } else if !full {
-                    self.measurements.push(slot);
+                    measurements.push(slot);
                 } else if let Some(target) = same_shape {
-                    self.measurements[target] = slot;
+                    measurements[target] = slot;
                 } else {
-                    self.measurements[packed_constraint_shape_hash(slot.input)] = slot;
+                    measurements[packed_constraint_shape_hash(slot.input)] = slot;
                 }
             }
         }
@@ -451,7 +463,9 @@ impl Cache {
 
     pub fn clear(&mut self) {
         self.committed = None;
-        self.measurements.clear();
+        if let Some(measurements) = &mut self.measurements {
+            measurements.clear();
+        }
     }
 }
 
@@ -823,7 +837,7 @@ mod tests {
 
         cache.store(requested, exact);
         assert_eq!(
-            cache.measurements.len(),
+            cache.measurements_slice().len(),
             1,
             "the request is not part of the key"
         );
@@ -935,7 +949,7 @@ mod tests {
         }
 
         cache.store(requested, exact);
-        assert_eq!(cache.measurements.len(), 1);
+        assert_eq!(cache.measurements_slice().len(), 1);
         assert_eq!(cache.get(requested), Some(exact));
         assert_eq!(cache.get(plain), Some(exact));
         assert_eq!(cache.get(last), None, "a first-baseline entry");
@@ -1254,7 +1268,7 @@ mod tests {
             cache.store(input, output);
             assert_eq!(cache.get(input), Some(output));
         }
-        assert_eq!(cache.measurements.len(), MEASURE_CACHE_SLOTS);
+        assert_eq!(cache.measurements_slice().len(), MEASURE_CACHE_SLOTS);
     }
 
     #[test]
@@ -1269,7 +1283,7 @@ mod tests {
         cache.store(input, first);
         cache.store(input, latest);
 
-        assert_eq!(cache.measurements.len(), 1);
+        assert_eq!(cache.measurements_slice().len(), 1);
         assert_eq!(cache.get(input), Some(latest));
     }
 
@@ -1305,24 +1319,35 @@ mod tests {
             cache
         };
 
-        let inline = filled(MEASURE_CACHE_INLINE);
-        assert_eq!(inline.measurements.len(), MEASURE_CACHE_INLINE);
-        assert!(!inline.measurements.spilled());
-        let spilled = filled(MEASURE_CACHE_INLINE + 1);
-        assert_eq!(spilled.measurements.len(), MEASURE_CACHE_INLINE + 1);
-        assert!(spilled.measurements.spilled());
+        let heap_inline = filled(MEASURE_CACHE_HEAP_INLINE);
+        let heap_inline_pool = heap_inline
+            .measurements
+            .as_deref()
+            .expect("measured nodes allocate the pool");
+        assert_eq!(heap_inline_pool.len(), MEASURE_CACHE_HEAP_INLINE);
+        assert!(!heap_inline_pool.spilled());
+        let spilled = filled(MEASURE_CACHE_HEAP_INLINE + 1);
+        let spilled_pool = spilled
+            .measurements
+            .as_deref()
+            .expect("measured nodes allocate the pool");
+        assert_eq!(spilled_pool.len(), MEASURE_CACHE_HEAP_INLINE + 1);
+        assert!(spilled_pool.spilled());
 
         let mut cache = filled(MEASURE_CACHE_LIMIT);
-        assert_eq!(cache.measurements.len(), MEASURE_CACHE_LIMIT);
+        assert_eq!(cache.measurements_slice().len(), MEASURE_CACHE_LIMIT);
         cache.store(same_shape, LayoutOutput::new(Size::ZERO, Size::ZERO));
-        assert_eq!(cache.measurements.len(), MEASURE_CACHE_LIMIT);
-        assert_input_bits_eq(cache.measurements[0].input.unpack(), same_shape);
+        assert_eq!(cache.measurements_slice().len(), MEASURE_CACHE_LIMIT);
+        assert_input_bits_eq(cache.measurements_slice()[0].input.unpack(), same_shape);
 
         let mut cache = filled(MEASURE_CACHE_LIMIT);
         let target = constraint_shape_hash(different_shape);
         cache.store(different_shape, LayoutOutput::new(Size::ZERO, Size::ZERO));
-        assert_eq!(cache.measurements.len(), MEASURE_CACHE_LIMIT);
-        assert_input_bits_eq(cache.measurements[target].input.unpack(), different_shape);
+        assert_eq!(cache.measurements_slice().len(), MEASURE_CACHE_LIMIT);
+        assert_input_bits_eq(
+            cache.measurements_slice()[target].input.unpack(),
+            different_shape,
+        );
     }
 
     #[cfg(target_pointer_width = "64")]
@@ -1331,11 +1356,26 @@ mod tests {
         assert!(core::mem::size_of::<PackedLayoutInput>() <= 28);
         assert!(core::mem::size_of::<PackedLayoutOutput>() <= 24);
         assert!(core::mem::size_of::<MeasurementSlot>() <= 52);
-        assert!(core::mem::size_of::<Cache>() <= 288);
+        assert!(core::mem::size_of::<Cache>() <= 64);
     }
 
     #[test]
-    fn clear_preserves_the_spilled_full_budget_and_inline_small_use() {
+    fn commit_only_stays_unallocated_and_clear_preserves_measured_pool_capacity() {
+        let mut commit_only = Cache::new();
+        commit_only.store(
+            LayoutInput::commit(
+                Size::NONE,
+                Size::NONE,
+                Size::MAX_CONTENT,
+                Size::new(false, false),
+            ),
+            LayoutOutput::new(Size::ZERO, Size::ZERO),
+        );
+        assert!(
+            commit_only.measurements.is_none(),
+            "a committed-only node must not allocate a measurement pool"
+        );
+
         let mut small = Cache::new();
         small.store(
             measurement(Size::NONE, Size::MAX_CONTENT),
@@ -1346,8 +1386,12 @@ mod tests {
             LayoutOutput::new(Size::ZERO, Size::ZERO),
         );
         assert!(
-            !small.measurements.spilled(),
-            "a node measured under two shapes must stay allocation-free"
+            !small
+                .measurements
+                .as_deref()
+                .expect("measurements allocated")
+                .spilled(),
+            "a node measured up to {MEASURE_CACHE_HEAP_INLINE} shapes stays in one box allocation"
         );
 
         let mut cache = Cache::new();
@@ -1362,18 +1406,23 @@ mod tests {
                     measurement(Size::NONE, Size::new(width, height)),
                     LayoutOutput::new(Size::ZERO, Size::ZERO),
                 );
-                if cache.measurements.len() == MEASURE_CACHE_SLOTS {
+                if cache.measurements_slice().len() == MEASURE_CACHE_SLOTS {
                     break;
                 }
             }
         }
-        assert_eq!(cache.measurements.len(), MEASURE_CACHE_SLOTS);
+        assert_eq!(cache.measurements_slice().len(), MEASURE_CACHE_SLOTS);
 
         cache.clear();
 
         assert!(cache.is_empty());
         assert!(
-            cache.measurements.capacity() >= MEASURE_CACHE_SLOTS,
+            cache
+                .measurements
+                .as_deref()
+                .expect("pool stays installed across clear")
+                .capacity()
+                >= MEASURE_CACHE_SLOTS,
             "clear keeps the spilled budget so a busy node does not re-allocate"
         );
     }

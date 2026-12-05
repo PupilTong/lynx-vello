@@ -97,18 +97,17 @@ impl<T: Sync> Document<T> {
         context.scope_element = Some(Element::opaque(&node));
         let containing_host = Element::containing_shadow_host(&node);
 
-        let same = |own: &Option<Block>, block: &Block| {
-            own.as_ref().is_some_and(|own| Arc::ptr_eq(own, block))
-        };
+        let same =
+            |own: Option<&Block>, block: &Block| own.is_some_and(|own| Arc::ptr_eq(own, block));
         let mut matched = MatchedStyles {
             inline: None,
             presentational: None,
             rules: Vec::new(),
         };
         for block in &chain {
-            if same(&node.parsed_inline_style, block) {
+            if same(node.parsed_inline_style(), block) {
                 matched.inline = Some(declarations(block, author));
-            } else if same(&node.presentational_hints, block) {
+            } else if same(node.presentational_hints(), block) {
                 matched.presentational = Some(declarations(block, author));
             } else if let Some(rule) = found.get(&block.raw_ptr()) {
                 let host = rule.host.or(containing_host);
