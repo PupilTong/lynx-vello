@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 200" width="920" height="200">
+  <rect width="920" height="200" fill="#f8fafc"/>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#475569"/>
+    </marker>
+  </defs>
+  <text x="20" y="28" font-family="sans-serif" font-size="14" font-weight="bold" fill="#0f172a">Before: Coarse visual_dirty: bool forces full PaintOrder rebuild on every paint-only update</text>
+
+  <rect x="20" y="56" width="160" height="88" rx="6" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="100" y="88" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="bold" fill="#0f172a">Any Mutation</text>
+  <text x="100" y="108" text-anchor="middle" font-family="monospace" font-size="10.5" fill="#475569">DOM / layout / scroll</text>
+  <text x="100" y="124" text-anchor="middle" font-family="monospace" font-size="10.5" fill="#475569">or pure color/shadow</text>
+
+  <line x1="180" y1="100" x2="208" y2="100" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <rect x="210" y="56" width="165" height="88" rx="6" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="292" y="88" text-anchor="middle" font-family="monospace" font-size="12" font-weight="bold" fill="#991b1b">visual_dirty = true</text>
+  <text x="292" y="108" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#7f1d1d">Single coarse bool;</text>
+  <text x="292" y="124" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#7f1d1d">no paint-only distinction</text>
+
+  <line x1="375" y1="100" x2="403" y2="100" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <rect x="405" y="48" width="245" height="104" rx="6" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="527" y="76" text-anchor="middle" font-family="monospace" font-size="12" font-weight="bold" fill="#991b1b">build_frame_with_relevance()</text>
+  <text x="527" y="96" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#7f1d1d">Full DOM visual walk, stacking sort,</text>
+  <text x="527" y="112" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#7f1d1d">ClipNode / RenderLayer / Space,</text>
+  <text x="527" y="128" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#7f1d1d">&amp; hit-test tree rebuilt into PaintOrder</text>
+
+  <line x1="650" y1="100" x2="678" y2="100" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <rect x="680" y="56" width="220" height="88" rx="6" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="790" y="86" text-anchor="middle" font-family="monospace" font-size="12" font-weight="bold" fill="#0f172a">FramePainter::paint()</text>
+  <text x="790" y="106" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#475569">Record DisplayList + CommitMeta</text>
+  <text x="790" y="124" text-anchor="middle" font-family="monospace" font-size="11" fill="#475569">-&gt; new CommittedFrame</text>
+</svg>
