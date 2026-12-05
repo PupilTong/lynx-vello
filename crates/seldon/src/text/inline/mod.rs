@@ -764,7 +764,34 @@ impl InlineFlow {
 fn lay_in(items: &[InlineFlowItem<'_>]) -> (Flow<EdgeAdditions>, InlineBoxes) {
     let mut specs = Vec::new();
     let mut open = 0_usize;
-    let mut core: Vec<InlineItem<'_>> = items
+    let mut text_capacity = 0_usize;
+    for item in items {
+        match item {
+            InlineFlowItem::Run(run) => {
+                text_capacity += if run.text_security == TextSecurity::None {
+                    run.text.len()
+                } else {
+                    run.text.chars().count() * 3
+                };
+            }
+            InlineFlowItem::Atom(_) => {}
+            InlineFlowItem::Open(spec) => {
+                if spec.edges.start_margin != 0.0 || spec.edges.start_inset != 0.0 {
+                    text_capacity += 11;
+                }
+                if spec.edges.end_margin != 0.0 || spec.edges.end_inset != 0.0 {
+                    text_capacity += 3;
+                }
+                specs.push(BoxSpec::new(spec.style, spec.direction, spec.edges));
+                open += 1;
+            }
+            InlineFlowItem::Close => {
+                open = open.saturating_sub(1);
+            }
+        }
+    }
+    let item_count = items.len() + open;
+    let core_iter = items
         .iter()
         .enumerate()
         .map(|(index, item)| match item {
@@ -780,19 +807,15 @@ fn lay_in(items: &[InlineFlowItem<'_>]) -> (Flow<EdgeAdditions>, InlineBoxes) {
                 baseline: None,
                 vertical_align: atom.vertical_align,
             }),
-            InlineFlowItem::Open(spec) => {
-                specs.push(BoxSpec::new(spec.style, spec.direction, spec.edges));
-                open += 1;
-                InlineItem::Marker
-            }
-            InlineFlowItem::Close => {
-                open = open.saturating_sub(1);
-                InlineItem::Marker
-            }
+            InlineFlowItem::Open(_) | InlineFlowItem::Close => InlineItem::Marker,
         })
-        .collect();
-    core.extend(core::iter::repeat_n(InlineItem::Marker, open));
-    let (mut flow, places) = Flow::build(&core, WhiteSpaceProcessing::Css);
+        .chain(core::iter::repeat_n(InlineItem::Marker, open));
+    let (mut flow, places) = Flow::build_with(
+        core_iter,
+        item_count,
+        WhiteSpaceProcessing::Css,
+        text_capacity,
+    );
     let (boxes, additions) = edge::place(&mut flow.block, places, items, specs);
     flow.additions = additions;
     (flow, boxes)
@@ -906,5 +929,223 @@ impl Retained for InlineFlow {
             .max_advance()
             .is_none()
             .then(|| self.paragraph.natural.width())
+    }
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    #![allow(clippy::float_cmp)]
+
+    use stylo::Atom;
+    use stylo::values::computed::font::{
+        FamilyName, FontFamily, FontFamilyList, FontFamilyNameSyntax, SingleFontFamily,
+    };
+
+    use super::*;
+    use crate::text::FontBlob;
+    use crate::text::paragraph::LineHeight;
+
+    const AHEM: &[u8] = include_bytes!("../../../tests/fixtures/Ahem.ttf");
+
+    fn ahem_context() -> TextContext {
+        let mut context = TextContext::without_system_fonts();
+        assert_eq!(context.register_fonts(FontBlob::from_static(AHEM)), 1);
+        context
+    }
+
+    fn font_family(names: &[&str]) -> FontFamily {
+        FontFamily {
+            families: FontFamilyList {
+                list: stylo::ArcSlice::from_iter(names.iter().map(|name| {
+                    SingleFontFamily::FamilyName(FamilyName {
+                        name: Atom::from(*name),
+                        syntax: FontFamilyNameSyntax::Identifiers,
+                    })
+                })),
+            },
+            is_system_font: false,
+            is_initial: false,
+        }
+    }
+
+    fn ahem_style(size: f32, line_height: LineHeight, letter_spacing: f32) -> RunStyle {
+        RunStyle {
+            font_family: font_family(&["Ahem"]),
+            font_size: size,
+            line_height,
+            letter_spacing,
+            ..RunStyle::default()
+        }
+    }
+
+    #[test]
+    fn content_areas_cache_avoids_repeated_probing_across_thirty_spans() {
+        fn push_span<'a>(items: &mut Vec<InlineFlowItem<'a>>, style: &'a RunStyle, text: &'a str) {
+            items.push(InlineFlowItem::Open(InlineBoxOpen {
+                style,
+                breaking: BreakStyle::default(),
+                direction: Direction::Ltr,
+                edges: InlineEdges {
+                    start_inset: 2.0,
+                    end_inset: 2.0,
+                    ..InlineEdges::default()
+                },
+            }));
+            items.push(InlineFlowItem::Run(InlineRun {
+                text,
+                style,
+                white_space: WhiteSpaceCollapse::Collapse,
+                text_security: TextSecurity::None,
+                breaking: BreakStyle::default(),
+            }));
+            items.push(InlineFlowItem::Close);
+        }
+
+        let mut context = ahem_context();
+        let styles: Vec<RunStyle> = (0_u8..30)
+            .map(|i| {
+                ahem_style(
+                    10.0,
+                    if i % 2 == 0 {
+                        LineHeight::Normal
+                    } else {
+                        LineHeight::Px(14.0 + f32::from(i))
+                    },
+                    f32::from(i) * 0.25,
+                )
+            })
+            .collect();
+        let mut items = Vec::with_capacity(styles.len() * 3);
+        for style in &styles {
+            push_span(&mut items, style, "a");
+        }
+        let flow = InlineFlow::new(
+            &mut context,
+            InlineFlowStyle {
+                strut: styles[0].clone(),
+                ..InlineFlowStyle::default()
+            },
+            &items,
+        );
+        assert_eq!(context.shape_count(), 2, "30 spans share one probe");
+        assert_eq!(flow.boxes.areas.len(), 30);
+        assert!(
+            flow.boxes
+                .areas
+                .iter()
+                .all(|&(a, d)| (a - 8.0).abs() < 0.01 && (d - 2.0).abs() < 0.01),
+        );
+
+        let fallback_style = RunStyle {
+            font_family: font_family(&["NonExistent", "Ahem"]),
+            ..ahem_style(10.0, LineHeight::Normal, 0.0)
+        };
+        let mut second_items = Vec::new();
+        push_span(&mut second_items, &styles[0], "x");
+        push_span(&mut second_items, &fallback_style, "y");
+        let second = InlineFlow::new(
+            &mut context,
+            InlineFlowStyle {
+                strut: styles[0].clone(),
+                ..InlineFlowStyle::default()
+            },
+            &second_items,
+        );
+        assert_eq!(
+            context.shape_count(),
+            3,
+            "cached style and resolved-font fallback hit without re-probing",
+        );
+        assert_eq!(second.boxes.areas, vec![(8.0, 2.0), (8.0, 2.0)]);
+    }
+
+    #[test]
+    fn single_pass_edge_and_atom_assembly_preserves_offsets_and_fragments() {
+        let mut context = ahem_context();
+        let style = ahem_style(10.0, LineHeight::Normal, 0.0);
+        let run = |text| {
+            InlineFlowItem::Run(InlineRun {
+                text,
+                style: &style,
+                white_space: WhiteSpaceCollapse::Collapse,
+                text_security: TextSecurity::None,
+                breaking: BreakStyle::default(),
+            })
+        };
+        let open = |start, end| {
+            InlineFlowItem::Open(InlineBoxOpen {
+                style: &style,
+                breaking: BreakStyle::default(),
+                direction: Direction::Ltr,
+                edges: InlineEdges {
+                    start_inset: start,
+                    end_inset: end,
+                    ..InlineEdges::default()
+                },
+            })
+        };
+        let atom = InlineFlowItem::Atom(InlineAtom {
+            vertical_align: VerticalAlign::Baseline,
+        });
+
+        // Mix empty inline boxes, 12 nested spans, atoms, and multi-byte UTF-8.
+        let mut items = vec![run("a")];
+        items.push(open(2.0, 3.0));
+        items.push(InlineFlowItem::Close);
+        for _ in 0..12 {
+            items.push(open(1.0, 1.0));
+        }
+        items.push(run("😀中"));
+        items.push(atom);
+        let atom_item = u32::try_from(items.len() - 1).unwrap();
+        items.push(run("z"));
+        for _ in 0..12 {
+            items.push(InlineFlowItem::Close);
+        }
+        items.push(atom);
+        let trailing_atom_item = u32::try_from(items.len() - 1).unwrap();
+
+        let mut flow = InlineFlow::new(
+            &mut context,
+            InlineFlowStyle {
+                strut: style.clone(),
+                ..InlineFlowStyle::default()
+            },
+            &items,
+        );
+        flow.set_atom_size(atom_item, Size::new(10.0, 10.0), None);
+        flow.set_atom_size(trailing_atom_item, Size::new(12.0, 10.0), None);
+        flow.commit(&mut context, BlockConstraint::new(None, 0.0));
+
+        // Source units: "a" (1) + "😀" (2) + "中" (1) + atom (1) + "z" (1) + atom (1) = 7 units.
+        let map = flow.offset_map();
+        assert_eq!(map.source_len(), 7);
+        assert_eq!(flow.atoms().len(), 2);
+        assert_eq!(flow.fragments().len(), 13);
+
+        let a_byte = map.unit_to_byte(0).unwrap();
+        let emoji_byte = map.unit_to_byte(1).unwrap();
+        let cjk_byte = map.unit_to_byte(3).unwrap();
+        let atom_byte = map.unit_to_byte(4).unwrap();
+        let z_byte = map.unit_to_byte(5).unwrap();
+        let trailing_atom_byte = map.unit_to_byte(6).unwrap();
+
+        assert_eq!(a_byte, 0);
+        assert!(emoji_byte > 1, "empty + 12 nested edges precede emoji");
+        assert_eq!(cjk_byte, emoji_byte + '😀'.len_utf8());
+        assert_eq!(atom_byte, cjk_byte + '中'.len_utf8());
+        assert_eq!(z_byte, atom_byte + 3);
+        assert!(
+            trailing_atom_byte > z_byte + 1,
+            "12 end edges precede trailing atom"
+        );
+
+        assert_eq!(map.byte_to_unit(emoji_byte), 1);
+        assert_eq!(map.byte_to_unit(cjk_byte), 3);
+        assert_eq!(map.byte_to_unit(atom_byte), 4);
+        assert_eq!(map.byte_to_unit(z_byte), 5);
+        assert_eq!(map.byte_to_unit(trailing_atom_byte), 6);
+        assert_eq!(map.unit_to_byte_or_end(7), Some(map.cut_byte()));
     }
 }

@@ -1,6 +1,7 @@
 //! Reusable Parley font and layout contexts.
 
 use core::fmt;
+use core::hash::{Hash, Hasher};
 use core::ops::Range;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -15,9 +16,18 @@ use parley::fontique::{
     Attributes, Collection, CollectionOptions, FallbackKey, FamilyId, FontInfoOverride,
     GenericFamily, Language, QueryFamily, QueryFont, QueryStatus, Script, ScriptExt, SourceCache,
 };
-use parley::{FontContext, FontFamily, FontFamilyName, Layout, LayoutContext};
+use parley::{
+    FontContext, FontFamily, FontFamilyName, FontWeight as ParleyFontWeight, FontWidth, Layout,
+    LayoutContext,
+};
+use rustc_hash::{FxHashMap, FxHasher};
+use smallvec::SmallVec;
+use stylo::Atom;
+use stylo::values::computed::FontStyle;
+use stylo::values::computed::font::{GenericFontFamily, SingleFontFamily};
 
-use super::FontBlob;
+use super::paragraph::RunStyle;
+use super::{FontBlob, ResolvedFontStyle};
 use crate::style::TextBrush;
 
 fn system_font_template() -> &'static FontContext {
@@ -143,17 +153,203 @@ fn parse_script(code: &str) -> Option<Script> {
     script.sample().is_some().then_some(script)
 }
 
+fn resolve_stylo_families(
+    collection: &mut Collection,
+    families: &[SingleFontFamily],
+    out: &mut Vec<FamilyId>,
+) {
+    if families.is_empty() {
+        out.extend(collection.generic_families(GenericFamily::SansSerif));
+        return;
+    }
+    for single in families {
+        match single {
+            SingleFontFamily::FamilyName(name) => {
+                out.extend(collection.family_id(name.name.as_ref()));
+            }
+            SingleFontFamily::Generic(generic) => {
+                out.extend(collection.generic_families(super::line::generic_family(*generic)));
+            }
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum CachedFamily {
+    Named(Atom),
+    Generic(GenericFontFamily),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CachedFontStyle {
+    Normal,
+    Italic,
+    Oblique(u32),
+}
+
+impl From<FontStyle> for CachedFontStyle {
+    fn from(style: FontStyle) -> Self {
+        if style == FontStyle::NORMAL {
+            Self::Normal
+        } else if style == FontStyle::ITALIC {
+            Self::Italic
+        } else {
+            Self::Oblique(style.oblique_degrees().to_bits())
+        }
+    }
+}
+
+#[derive(Clone)]
+struct ContentAreaStyleKey {
+    families: SmallVec<[CachedFamily; 4]>,
+    font_size_bits: u32,
+    font_weight_bits: u32,
+    font_style: CachedFontStyle,
+    font_variations: SmallVec<[(u32, u32); 2]>,
+}
+
+impl ContentAreaStyleKey {
+    fn of(style: &RunStyle) -> Self {
+        let families = style
+            .font_family
+            .families
+            .list
+            .iter()
+            .map(|single| match single {
+                SingleFontFamily::FamilyName(name) => CachedFamily::Named(name.name.clone()),
+                SingleFontFamily::Generic(generic) => CachedFamily::Generic(*generic),
+            })
+            .collect();
+        let font_variations = style
+            .font_variations
+            .0
+            .iter()
+            .map(|setting| (setting.tag.0, setting.value.to_bits()))
+            .collect();
+        Self {
+            families,
+            font_size_bits: style.font_size.to_bits(),
+            font_weight_bits: style.font_weight.value().to_bits(),
+            font_style: CachedFontStyle::from(style.font_style),
+            font_variations,
+        }
+    }
+
+    fn matches(&self, style: &RunStyle) -> bool {
+        if self.font_size_bits != style.font_size.to_bits()
+            || self.font_weight_bits != style.font_weight.value().to_bits()
+            || self.font_style != CachedFontStyle::from(style.font_style)
+            || self.families.len() != style.font_family.families.list.len()
+            || self.font_variations.len() != style.font_variations.0.len()
+        {
+            return false;
+        }
+        let families_match = self
+            .families
+            .iter()
+            .zip(style.font_family.families.list.iter())
+            .all(|(cached, single)| match (cached, single) {
+                (CachedFamily::Named(a), SingleFontFamily::FamilyName(b)) => *a == b.name,
+                (CachedFamily::Generic(a), SingleFontFamily::Generic(b)) => a == b,
+                _ => false,
+            });
+        if !families_match {
+            return false;
+        }
+        self.font_variations
+            .iter()
+            .zip(style.font_variations.0.iter())
+            .all(|(&(tag, bits), setting)| tag == setting.tag.0 && bits == setting.value.to_bits())
+    }
+}
+
+fn hash_content_area_style(style: &RunStyle) -> u64 {
+    let mut hasher = FxHasher::default();
+    style.font_family.families.list.len().hash(&mut hasher);
+    for single in style.font_family.families.list.iter() {
+        match single {
+            SingleFontFamily::FamilyName(name) => {
+                0_u8.hash(&mut hasher);
+                let s: &str = name.name.as_ref();
+                s.hash(&mut hasher);
+            }
+            SingleFontFamily::Generic(generic) => {
+                1_u8.hash(&mut hasher);
+                (*generic as u8).hash(&mut hasher);
+            }
+        }
+    }
+    style.font_size.to_bits().hash(&mut hasher);
+    style.font_weight.value().to_bits().hash(&mut hasher);
+    match CachedFontStyle::from(style.font_style) {
+        CachedFontStyle::Normal => 0_u8.hash(&mut hasher),
+        CachedFontStyle::Italic => 1_u8.hash(&mut hasher),
+        CachedFontStyle::Oblique(bits) => {
+            2_u8.hash(&mut hasher);
+            bits.hash(&mut hasher);
+        }
+    }
+    style.font_variations.0.len().hash(&mut hasher);
+    for setting in &style.font_variations.0 {
+        setting.tag.0.hash(&mut hasher);
+        setting.value.to_bits().hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(in crate::text) struct ContentAreaFontKey {
+    blob_id: u64,
+    index: u32,
+    size_bits: u32,
+    embolden: bool,
+    skew_bits: Option<u32>,
+    synth_variations: SmallVec<[(u32, u32); 3]>,
+    style_variations: SmallVec<[(u32, u32); 2]>,
+}
+
+impl ContentAreaFontKey {
+    fn of(font: &QueryFont, style: &RunStyle) -> Self {
+        let synth_variations = font
+            .synthesis
+            .variation_settings()
+            .iter()
+            .map(|&(tag, value)| (u32::from_be_bytes(tag.into_bytes()), value.to_bits()))
+            .collect();
+        let style_variations = style
+            .font_variations
+            .0
+            .iter()
+            .map(|setting| (setting.tag.0, setting.value.to_bits()))
+            .collect();
+        Self {
+            blob_id: font.blob.id(),
+            index: font.index,
+            size_bits: style.font_size.to_bits(),
+            embolden: font.synthesis.embolden(),
+            skew_bits: font.synthesis.skew().map(f32::to_bits),
+            synth_variations,
+            style_variations,
+        }
+    }
+}
+
 const SCRATCH_KEEP_BYTES: usize = 16 * 1024;
+
+type ContentAreaStyleBuckets = FxHashMap<u64, SmallVec<[(ContentAreaStyleKey, (f32, f32)); 1]>>;
 
 pub struct TextContext {
     font: FontContext,
     layout: LayoutContext<TextBrush>,
     scratch: Layout<TextBrush>,
+    object_text: String,
     locale: Option<Language>,
     fallback_families: Vec<FamilyId>,
     system_fonts: bool,
     fallback_on_miss: bool,
     answered_scripts: Vec<Script>,
+    content_area_styles: ContentAreaStyleBuckets,
+    content_area_fonts: FxHashMap<ContentAreaFontKey, (f32, f32)>,
     #[cfg(test)]
     shape_count: usize,
 }
@@ -168,11 +364,14 @@ impl TextContext {
             font: system_font_template().clone(),
             layout: LayoutContext::new(),
             scratch: Layout::default(),
+            object_text: String::new(),
             locale: None,
             fallback_families: Vec::new(),
             system_fonts: true,
             fallback_on_miss: false,
             answered_scripts: Vec::new(),
+            content_area_styles: FxHashMap::default(),
+            content_area_fonts: FxHashMap::default(),
             #[cfg(test)]
             shape_count: 0,
         }
@@ -222,17 +421,26 @@ impl TextContext {
             },
             layout: LayoutContext::new(),
             scratch: Layout::default(),
+            object_text: String::new(),
             locale: None,
             fallback_families: Vec::new(),
             system_fonts: false,
             fallback_on_miss: false,
             answered_scripts: Vec::new(),
+            content_area_styles: FxHashMap::default(),
+            content_area_fonts: FxHashMap::default(),
             #[cfg(test)]
             shape_count: 0,
         }
     }
 
+    fn clear_content_area_cache(&mut self) {
+        self.content_area_styles.clear();
+        self.content_area_fonts.clear();
+    }
+
     pub fn register_fonts(&mut self, data: FontBlob) -> usize {
+        self.clear_content_area_cache();
         self.font
             .collection
             .register_fonts(data.into_inner(), None)
@@ -242,6 +450,7 @@ impl TextContext {
     }
 
     pub fn register_font_face(&mut self, family: &str, data: FontBlob) -> usize {
+        self.clear_content_area_cache();
         self.font
             .collection
             .register_fonts(
@@ -260,6 +469,7 @@ impl TextContext {
         let Some(family) = self.font.collection.family_id(family) else {
             return false;
         };
+        self.clear_content_area_cache();
         for generic in [
             GenericFamily::SystemUi,
             GenericFamily::SansSerif,
@@ -273,6 +483,7 @@ impl TextContext {
     }
 
     pub fn register_fallback_fonts(&mut self, data: FontBlob) -> usize {
+        self.clear_content_area_cache();
         let registered = self.font.collection.register_fonts(data.into_inner(), None);
         let families: Vec<FamilyId> = registered.iter().map(|(family, _)| *family).collect();
         for &(script, _) in Script::all_samples() {
@@ -302,6 +513,7 @@ impl TextContext {
         let Ok(locale) = Language::parse(tag) else {
             return false;
         };
+        self.clear_content_area_cache();
         self.locale = Some(locale);
         let fallback_families = std::mem::take(&mut self.fallback_families);
         self.append_locale_fallbacks(&fallback_families, &locale);
@@ -406,6 +618,65 @@ impl TextContext {
         collection.family_names().next().map(str::to_owned)
     }
 
+    pub(in crate::text) const fn needs_coverage(&self) -> bool {
+        self.fallback_on_miss
+    }
+
+    pub(in crate::text) fn cached_content_area(
+        &mut self,
+        style: &RunStyle,
+    ) -> Result<(f32, f32), (u64, Option<ContentAreaFontKey>)> {
+        let hash = hash_content_area_style(style);
+        if let Some(bucket) = self.content_area_styles.get(&hash)
+            && let Some(&(_, area)) = bucket.iter().find(|(key, _)| key.matches(style))
+        {
+            return Ok(area);
+        }
+        let mut family_ids = Vec::new();
+        resolve_stylo_families(
+            &mut self.font.collection,
+            &style.font_family.families.list,
+            &mut family_ids,
+        );
+        let mut query = self.font.collection.query(&mut self.font.source_cache);
+        query.set_families(family_ids.iter().copied().map(QueryFamily::Id));
+        query.set_attributes(Attributes {
+            width: FontWidth::NORMAL,
+            weight: ParleyFontWeight::new(style.font_weight.value()),
+            style: ResolvedFontStyle::from(style.font_style).into(),
+        });
+        let font_key = query
+            .first_available_font()
+            .map(|font| ContentAreaFontKey::of(&font, style));
+        drop(query);
+        if let Some(ref key) = font_key
+            && let Some(&area) = self.content_area_fonts.get(key)
+        {
+            self.content_area_styles
+                .entry(hash)
+                .or_default()
+                .push((ContentAreaStyleKey::of(style), area));
+            return Ok(area);
+        }
+        Err((hash, font_key))
+    }
+
+    pub(in crate::text) fn store_content_area(
+        &mut self,
+        hash: u64,
+        style: &RunStyle,
+        font_key: Option<ContentAreaFontKey>,
+        area: (f32, f32),
+    ) {
+        if let Some(key) = font_key {
+            self.content_area_fonts.insert(key, area);
+        }
+        self.content_area_styles
+            .entry(hash)
+            .or_default()
+            .push((ContentAreaStyleKey::of(style), area));
+    }
+
     pub(super) fn shaping_parts(
         &mut self,
     ) -> (
@@ -416,9 +687,26 @@ impl TextContext {
         (&mut self.font, &mut self.layout, &mut self.scratch)
     }
 
+    pub(super) fn shaping_parts_with_text(
+        &mut self,
+    ) -> (
+        &mut FontContext,
+        &mut LayoutContext<TextBrush>,
+        &mut Layout<TextBrush>,
+        &mut String,
+    ) {
+        (
+            &mut self.font,
+            &mut self.layout,
+            &mut self.scratch,
+            &mut self.object_text,
+        )
+    }
+
     pub(super) fn trim_scratch(&mut self, text_len: usize) {
         if text_len > SCRATCH_KEEP_BYTES {
             self.scratch = Layout::default();
+            self.object_text = String::new();
         }
     }
 
