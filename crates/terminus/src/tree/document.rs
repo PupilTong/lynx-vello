@@ -73,6 +73,7 @@ pub struct Document<T> {
     pub(crate) container_roots: crate::visual::container_timing::ContainerRoots,
     pub(crate) svg_roots: crate::svg::present::SvgRoots,
     pub(crate) animated_images: crate::svg::image::AnimatedImages,
+    pub(crate) svg_image_host: Option<Box<crate::svg::image::IsolatedSvgHost>>,
     #[cfg(feature = "devtools")]
     pub(crate) node_highlight: Option<crate::paint::highlight::NodeHighlight>,
     visual_dirty: bool,
@@ -133,6 +134,7 @@ impl<T> Document<T> {
             container_roots: crate::visual::container_timing::ContainerRoots::default(),
             svg_roots: crate::svg::present::SvgRoots::default(),
             animated_images: crate::svg::image::AnimatedImages::default(),
+            svg_image_host: None,
             #[cfg(feature = "devtools")]
             node_highlight: None,
             visual_dirty: true,
@@ -276,8 +278,13 @@ impl<T> Document<T> {
     ) -> (
         &mut crate::render::image::ImageRegistry,
         &mut Option<Box<seldon::text::TextContext>>,
+        &mut Option<Box<crate::svg::image::IsolatedSvgHost>>,
     ) {
-        (&mut self.images, &mut self.layout.text_context)
+        (
+            &mut self.images,
+            &mut self.layout.text_context,
+            &mut self.svg_image_host,
+        )
     }
 
     pub(crate) fn layout_parts(&mut self) -> (&TreeArenas<T>, &mut DocumentLayoutState) {
