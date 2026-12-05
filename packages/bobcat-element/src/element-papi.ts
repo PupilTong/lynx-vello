@@ -1,4 +1,5 @@
 import {
+  applyOps,
   attributeNames,
   callElementMethod,
   canvasDetach,
@@ -8,6 +9,7 @@ import {
   createDocument,
   createElement,
   createPage,
+  createRawText,
   dispatchEvent,
   dropElement,
   flushElementTree,
@@ -20,6 +22,7 @@ import {
   removeAttribute,
   removeElement,
   replaceElement,
+  replaceElements,
   scrollRelevanceSpan,
   setAttribute,
   setInlineStyles,
@@ -60,27 +63,27 @@ import { frameConnectionChanged, frameDataChanged, frameSourceChanged } from "bo
 // | `__CreateImage(parentComponentUniqueID)` | native `createElement` export |
 // | `__CreateView(parentComponentUniqueID)` | native `createElement` export |
 // | `__CreateScrollView(parentComponentUniqueID)` | native `createElement` export |
-// | `__CreateRawText(text)` | native `createElement` + `setAttribute` exports |
+// | `__CreateRawText(text)` | native `createRawText` export |
 // | `__CreateList(parentComponentUniqueID, ...)` | native `createElement` export + this runtime's own store |
 // | `__CreateFrame(parentComponentUniqueID)` | native `createElement` export; its `src`, `data` and `global-props` drive `bobcat:frame` |
 // | `__AppendElement(parent, child)` | native `insertBefore` export |
 // | `__InsertElementBefore(parent, child, reference?)` | native `insertBefore` export |
 // | `__RemoveElement(parent, child)` | native `removeElement` export |
 // | `__ReplaceElement(newElement, oldElement)` | native `replaceElement` export |
-// | `__ReplaceElements(parent, newChildren, oldChildren?)` | native `parentNode` + `insertBefore` + `removeElement` exports |
+// | `__ReplaceElements(parent, newChildren, oldChildren?)` | native `replaceElements` export |
 // | `__SwapElement(childA, childB)` | native `swapElement` / `replaceElement` exports |
 // | `__SetClasses(element, classNames)` | native `setAttribute` / `removeAttribute` exports |
 // | `__SetID(element, id)` | native `setAttribute` / `removeAttribute` exports |
 // | `__GetID(element)` | native `getAttribute` export |
 // | `__GetTag(element)` | native `tagName` export |
-// | `__GetChildren(element)` | native `childElementIds` export + this runtime's handle index |
+// | `__GetChildren(element)` | native `childElementIds` export (`Float64Array`) + this runtime's handle index |
 // | `__GetAttributeByName(element, name)` | native `getAttribute` export |
 // | `__GetAttributeNames(element)` | native `attributeNames` export |
 // | `__GetElementUniqueID(element)` | the handle's own node id |  // (= its Lynx unique id)
 // | `__SetInlineStyles(element, value)` | native `setAttribute` / `removeAttribute` / `setInlineStyles` exports |
 // | `__AddInlineStyle(element, property, value)` | native `setInlineStyleProperty`; CSS names, not numeric native IDs |
-// | `__SetDataset` / `__GetDataset` / `__AddDataset` | typed per-element values in this realm, each reflected as a `data-<key>` attribute through native `setAttribute` / `removeAttribute` |
-// | `__SetCSSId(elements, cssId, entryName?)` | native `setAttribute` / `removeAttribute` exports (`l-css-id`) |
+// | `__SetDataset` / `__GetDataset` / `__AddDataset` | typed per-element values in this realm, each reflected as a `data-<key>` attribute through native `setAttribute` / `removeAttribute` / `applyOps` |
+// | `__SetCSSId(elements, cssId, entryName?)` | native `applyOps` / `setAttribute` / `removeAttribute` exports (`l-css-id`) |
 // | `__SetAttribute(element, name, value)` | native `setAttribute` / `removeAttribute` exports; `update-list-info` instead drives the list callbacks over `childElementIds` / `insertBefore` / `removeElement` |
 // | `__UpdateListCallbacks(list, ...)` | this runtime's own store |
 // | `__AddEvent(element, type, name, handler)` | this runtime's own store |
@@ -1175,14 +1178,80 @@ export function __CreateScrollView(parentComponentUniqueID: unknown) {
   return createTag("scroll-view", parentComponentUniqueID);
 }
 
+const OP_SET_ATTRIBUTE = 1;
+const OP_REMOVE_ATTRIBUTE = 2;
+const OP_SET_INLINE_STYLE_PROPERTY = 4;
+const OP_SET_CSS_ID = 5;
+const OP_CLEAR_CSS_ID = 6;
+const MAX_BATCH_STRINGS = 64;
+const EMPTY_ARRAY_BUFFER = new ArrayBuffer(0);
+
+class OpBuffer {
+  #nums = new Float64Array(64);
+  #len = 0;
+  #strings: string[] = [];
+
+  #ensure(extra: number): void {
+    const needed = this.#len + extra;
+    if (needed <= this.#nums.length) return;
+    let cap = this.#nums.length;
+    while (cap < needed) cap *= 2;
+    const next = new Float64Array(cap);
+    next.set(this.#nums.subarray(0, this.#len));
+    this.#nums = next;
+  }
+
+  setAttribute(nodeId: number, name: string, value: string): void {
+    if (this.#strings.length + 2 > MAX_BATCH_STRINGS) this.flush();
+    this.#ensure(2);
+    this.#nums[this.#len++] = OP_SET_ATTRIBUTE;
+    this.#nums[this.#len++] = nodeId;
+    this.#strings.push(name, value);
+  }
+
+  removeAttribute(nodeId: number, name: string): void {
+    if (this.#strings.length + 1 > MAX_BATCH_STRINGS) this.flush();
+    this.#ensure(2);
+    this.#nums[this.#len++] = OP_REMOVE_ATTRIBUTE;
+    this.#nums[this.#len++] = nodeId;
+    this.#strings.push(name);
+  }
+
+  setInlineStyleProperty(nodeId: number, name: string, value: string): void {
+    if (this.#strings.length + 2 > MAX_BATCH_STRINGS) this.flush();
+    this.#ensure(2);
+    this.#nums[this.#len++] = OP_SET_INLINE_STYLE_PROPERTY;
+    this.#nums[this.#len++] = nodeId;
+    this.#strings.push(name, value);
+  }
+
+  flush(): void {
+    if (this.#len === 0) return;
+    const ops = this.#nums.buffer.slice(0, this.#len * 8);
+    const strings = this.#strings;
+    this.#len = 0;
+    this.#strings = [];
+    applyOps(ops, ...strings);
+  }
+}
+
+const opBuffer = new OpBuffer();
+
+function packElementIds(functionName: string, handles: unknown[]): ArrayBuffer {
+  if (handles.length === 0) return EMPTY_ARRAY_BUFFER;
+  const ids = new Float64Array(handles.length);
+  for (let i = 0; i < handles.length; i += 1) {
+    const id = nodeIdOf(handles[i]);
+    if (typeof id !== "number") {
+      throw new TypeError(`${functionName} expects a number for argument 1`);
+    }
+    ids[i] = id;
+  }
+  return ids.buffer;
+}
+
 export function __CreateRawText(text: unknown): object {
-  // The handle first, then the attribute. Nothing but a handle holds an
-  // element, so a host call that throws in between would leave a node no
-  // one could ever name or free — and `setAttribute` does throw, for a
-  // value that is not a string.
-  const handle = createHandle(createElement("raw-text"));
-  setAttribute(nodeIdOf(handle), "text", text as string);
-  return handle;
+  return createHandle(createRawText(text as string));
 }
 
 /**
@@ -1261,31 +1330,29 @@ export function __ReplaceElements(
   newChildren: unknown,
   oldChildren?: unknown,
 ): undefined {
+  const parentId = nodeIdOf(parent);
   const news = Array.isArray(newChildren) ? newChildren : [newChildren];
-  if (!oldChildren || (Array.isArray(oldChildren) && oldChildren.length === 0)) {
-    const parentNodeId = nodeIdOf(parent);
+  const olds = !oldChildren || (Array.isArray(oldChildren) && oldChildren.length === 0)
+    ? []
+    : Array.isArray(oldChildren) ? oldChildren : [oldChildren];
+  const newIds = packElementIds("replaceElements", news);
+  const oldIds = packElementIds("replaceElements", olds);
+  const actualParent = replaceElements(parentId, newIds, oldIds);
+  if (olds.length === 0) {
     for (const child of news) {
-      insertBefore(parentNodeId, nodeIdOf(child), null);
       adopt(parent, child);
     }
     return undefined;
   }
-  const olds = Array.isArray(oldChildren) ? oldChildren : [oldChildren];
   for (let index = 1; index < olds.length; index += 1) {
-    removeElement(nodeIdOf(olds[index]));
     disown(olds[index]);
   }
-  const first = nodeIdOf(olds[0]);
-  const actualParent = parentNode(first);
-  if (actualParent === null) {
-    return undefined;
+  if (actualParent !== null) {
+    for (const child of news) {
+      adoptUnder(actualParent, child);
+    }
+    disown(olds[0]);
   }
-  for (const child of news) {
-    insertBefore(actualParent, nodeIdOf(child), first);
-    adoptUnder(actualParent, child);
-  }
-  removeElement(first);
-  disown(olds[0]);
   return undefined;
 }
 
@@ -1442,20 +1509,19 @@ export function __GetAttributeNames(element: unknown): string[] {
  * would leave the host holding a node no handle names.
  */
 export function __GetChildren(element: unknown): object[] {
-  const record = childElementIds(nodeIdOf(element));
-  if (record === "") {
-    return [];
-  }
-  return record.split(",").map((field) => {
-    const nodeId = Number(field);
+  const ids = new Float64Array(childElementIds(nodeIdOf(element)));
+  const children: object[] = new Array(ids.length);
+  for (let i = 0; i < ids.length; i += 1) {
+    const nodeId = ids[i]!;
     const handle = handleOf(nodeId);
     if (handle === undefined) {
       throw new Error(
         `__GetChildren found no live handle for child element ${nodeId}`,
       );
     }
-    return handle;
-  });
+    children[i] = handle;
+  }
+  return children;
 }
 
 /**
@@ -1527,20 +1593,32 @@ function datasetAttributeText(value: unknown): string | null {
  * therefore left as it is by an equal dataset write, as web-core's
  * `set_dataset` leaves it (`dataset_apis.rs:40-42`).
  */
+function prepareDatasetWrite(
+  values: Map<string, unknown>,
+  key: string,
+  value: unknown,
+): string | null | undefined {
+  const known = values.has(key);
+  const previous = values.get(key);
+  values.set(key, value);
+  if (known && previous === value && (value === null || typeof value !== "object")) {
+    return undefined;
+  }
+  const text = datasetAttributeText(value);
+  if (known && text === datasetAttributeText(previous)) {
+    return undefined;
+  }
+  return text;
+}
+
 function setDatasetValue(
   nodeId: number,
   values: Map<string, unknown>,
   key: string,
   value: unknown,
 ): void {
-  const known = values.has(key);
-  const previous = values.get(key);
-  values.set(key, value);
-  if (known && previous === value && (value === null || typeof value !== "object")) {
-    return;
-  }
-  const text = datasetAttributeText(value);
-  if (known && text === datasetAttributeText(previous)) {
+  const text = prepareDatasetWrite(values, key, value);
+  if (text === undefined) {
     return;
   }
   if (text === null) {
@@ -1564,9 +1642,35 @@ export function __SetDataset(element: unknown, dataset: unknown) {
   if (dataset !== null && typeof dataset === "object") {
     const values = valuesOf(element, datasetSymbol);
     const nodeId = nodeIdOf(element);
-    for (const [key, value] of Object.entries(copyElementValue(dataset))) {
-      setDatasetValue(nodeId, values, key, value);
+    const entries = Object.entries(copyElementValue(dataset));
+    if (entries.length <= 1) {
+      if (entries.length === 1) {
+        const [key, value] = entries[0]!;
+        setDatasetValue(nodeId, values, key, value);
+      }
+      return;
     }
+    const writes: [string, string | null][] = [];
+    for (const [key, value] of entries) {
+      const text = prepareDatasetWrite(values, key, value);
+      if (text !== undefined) {
+        writes.push([datasetAttributeName(key), text]);
+      }
+    }
+    if (writes.length === 0) {
+      return;
+    }
+    if (writes.length === 1) {
+      const [name, text] = writes[0]!;
+      if (text === null) removeAttribute(nodeId, name);
+      else setAttribute(nodeId, name, text);
+      return;
+    }
+    for (const [name, text] of writes) {
+      if (text === null) opBuffer.removeAttribute(nodeId, name);
+      else opBuffer.setAttribute(nodeId, name, text);
+    }
+    opBuffer.flush();
   }
 }
 
@@ -1581,25 +1685,11 @@ export function __AddDataset(element: unknown, key: string, value: unknown) {
 }
 
 /**
- * Encodes one field of a style record: its length in UTF-16 code units,
- * a colon, then the text.
- *
- * `String.prototype.length` already counts the units the native side
- * decodes, so this costs one property read and no scan. The length is what
- * lets a value contain any character at all — a semicolon, a quote, a NUL
- * — without a delimiter having to be escaped or a declaration boundary
- * having to be guessed.
- */
-function styleField(text: string): string {
-  return `${text.length}:${text}`;
-}
-
-/**
  * A string is one complete style-attribute payload and is set verbatim. A
  * record is still a complete replacement, and crosses in one call: the
- * hyphenated names and stringified values are packed into a single
- * self-describing payload, and the native side builds the declaration block
- * from empty.
+ * hyphenated names and stringified values are passed directly as alternating
+ * string arguments without UTF-16 length framing, and the native side builds
+ * the declaration block from empty.
  *
  * The fan-out used to live here, one CSSOM-like `setProperty` per value.
  * That cost one crossing per property *and* made the native side clone and
@@ -1623,16 +1713,19 @@ export function __SetInlineStyles(element: unknown, value: unknown): undefined {
   }
   // Object enumeration order is the declaration order, so shorthand and
   // longhand precedence within the record is kept. An empty or all-nullish
-  // record sends an empty payload, which leaves an empty `style` attribute
+  // record sends no pairs, which leaves an empty `style` attribute
   // — observable, and what web-core's complete-record setter does.
-  const fields = [];
-  for (const [key, declaration] of Object.entries(value)) {
+  const args: unknown[] = [nodeId];
+  const record = value as Record<string, unknown>;
+  for (const key in record) {
+    if (!Object.hasOwn(record, key)) continue;
+    const declaration = record[key];
     if (declaration === null || declaration === undefined) {
       continue;
     }
-    fields.push(styleField(hyphenate(key)), styleField(String(declaration)));
+    args.push(hyphenate(key), String(declaration));
   }
-  setInlineStyles(nodeId, fields.join(""));
+  setInlineStyles(...(args as [number, ...string[]]));
   return undefined;
 }
 
@@ -1798,14 +1891,36 @@ export function __SetCSSId(
   entryName?: unknown,
 ): undefined {
   void entryName;
+  const list = Array.isArray(elements)
+    ? elements
+    : Array.from(elements as Iterable<unknown>);
+  if (list.length === 0) {
+    return undefined;
+  }
   const id = Number(cssId ?? 0) | 0;
-  for (const element of elements as unknown[]) {
-    const nodeId = nodeIdOf(element);
+  if (list.length === 1) {
+    const nodeId = nodeIdOf(list[0]);
     if (id !== 0) {
       setAttribute(nodeId, "l-css-id", String(id));
     } else {
       removeAttribute(nodeId, "l-css-id");
     }
+    return undefined;
+  }
+  const ops = new Float64Array(2 + list.length);
+  ops[0] = id !== 0 ? OP_SET_CSS_ID : OP_CLEAR_CSS_ID;
+  ops[1] = list.length;
+  for (let i = 0; i < list.length; i += 1) {
+    const nodeId = nodeIdOf(list[i]);
+    if (typeof nodeId !== "number") {
+      throw new TypeError("applyOps expects a number for argument 0");
+    }
+    ops[2 + i] = nodeId;
+  }
+  if (id !== 0) {
+    applyOps(ops.buffer, String(id));
+  } else {
+    applyOps(ops.buffer);
   }
   return undefined;
 }
@@ -1821,13 +1936,11 @@ type ListCallback = ((...args: unknown[]) => unknown) | null | undefined;
  *
  * web-core reads `element.children`, a *live* `HTMLCollection`, at every
  * step of the two loops in [`updateListInfo`]. Here one read is a host call
- * that joins every child's id and a split that parses them back, so reading
- * it per step made a batch of N insertions cost O(N²). A batch therefore
- * reads it once and keeps that array in step with its own edits.
+ * that returns packed `f64` ids, so reading it once and keeping that array
+ * in step with edits keeps a batch linear in the list's length.
  */
 function listChildren(listNodeId: number): number[] {
-  const record = childElementIds(listNodeId);
-  return record === "" ? [] : record.split(",").map(Number);
+  return Array.from(new Float64Array(childElementIds(listNodeId)));
 }
 
 /**
@@ -2410,20 +2523,15 @@ const STRUCTURED_PROPERTY_NAMES: ReadonlySet<string> = new Set(
  * removal — which the frame's card boots with, or takes as an update once
  * it booted, when it is the text of a plain object.
  */
-export function __SetAttribute(
+function prepareAttributeWrite(
   element: unknown,
+  nodeId: number,
   name: unknown,
   value: unknown,
-): undefined {
-  if (name === "update-list-info") {
-    return updateListInfo(element, value);
-  }
-  const nodeId = nodeIdOf(element);
+): { key: string; written: string | null } {
   let key = String(name);
-  // The text the attribute now holds, or `null` once it is removed.
   let written: string | null = null;
   if (value === null || value === undefined) {
-    removeAttribute(nodeId, key);
     (element as Handle)[attributeValuesSymbol]?.delete(key);
   } else {
     let text: string | undefined;
@@ -2438,23 +2546,49 @@ export function __SetAttribute(
       }
     }
     written = text ?? String(value);
-    setAttribute(nodeId, key, written);
     if (typeof value === "string" && !keepsAttributeString(key)) {
       (element as Handle)[attributeValuesSymbol]?.delete(key);
     } else {
       valuesOf(element, attributeValuesSymbol).set(key, copyElementValue(value));
     }
   }
+  return { key, written };
+}
+
+function syncAfterAttributeWrite(
+  element: Handle,
+  nodeId: number,
+  key: string,
+  written: string | null,
+): void {
   if (key === EXPOSURE_ID) {
-    syncExposureListener(element as Handle);
+    syncExposureListener(element);
   }
-  if ((element as Handle)[frameSymbol] === true) {
+  if (element[frameSymbol] === true) {
     if (key === "src") {
-      frameSourceChanged(element as object, nodeId, written);
+      frameSourceChanged(element, nodeId, written);
     } else if (key === "data" || key === "global-props") {
-      frameDataChanged(element as object, key, written);
+      frameDataChanged(element, key, written);
     }
   }
+}
+
+export function __SetAttribute(
+  element: unknown,
+  name: unknown,
+  value: unknown,
+): undefined {
+  if (name === "update-list-info") {
+    return updateListInfo(element, value);
+  }
+  const nodeId = nodeIdOf(element);
+  const { key, written } = prepareAttributeWrite(element, nodeId, name, value);
+  if (written === null) {
+    removeAttribute(nodeId, key);
+  } else {
+    setAttribute(nodeId, key, written);
+  }
+  syncAfterAttributeWrite(element as Handle, nodeId, key, written);
   return undefined;
 }
 
@@ -2794,8 +2928,8 @@ function nodeFields(element: Handle, fields: string[]): QueryNode {
       case "index": {
         const parent = parentNode(id);
         const hasElementParent = parent !== null && elementHandleOf(parent) !== undefined;
-        const siblings = hasElementParent ? childElementIds(parent).split(",").map(Number) : [];
-        result['index'] = hasElementParent ? siblings.indexOf(id) : 0;
+        const siblings = hasElementParent ? new Float64Array(childElementIds(parent)) : null;
+        result['index'] = siblings !== null ? siblings.indexOf(id) : 0;
         break;
       }
       case "attribute": {
@@ -2840,12 +2974,15 @@ export function __BobcatQueryNodes(request: NodeQueryRequest) {
     } else {
       try {
         // Inclusive: SelectorQuery's scope includes the root it is given.
-        const ids = queryElementIds(nodeIdOf(root), token.identifier, token.first_only ? 1 : 0, 1);
-        elements = ids ? ids.split(",").map(id => {
-          const element = elementHandleOf(Number(id));
+        const ids = new Float64Array(
+          queryElementIds(nodeIdOf(root), token.identifier, token.first_only ? 1 : 0, 1),
+        );
+        elements = new Array(ids.length);
+        for (let i = 0; i < ids.length; i += 1) {
+          const element = elementHandleOf(ids[i]!);
           if (!element) throw new Error("a queried live node has no handle");
-          return element;
-        }) : [];
+          elements[i] = element;
+        }
       } catch (error) {
         // Selector parsing is the only normal failure from this validated root.
         if (error instanceof Error && error.message.includes("not a valid selector")) code = 5;
@@ -2867,12 +3004,37 @@ export function __BobcatQueryNodes(request: NodeQueryRequest) {
   }
   if (operation === "setNativeProps") {
     if (code || params === null || typeof params !== "object" || Array.isArray(params)) return;
+    const entries = Object.entries(params);
+    if (entries.length === 0) {
+      __FlushElementTree();
+      return;
+    }
+    const isStyle = entries.map(([name]) => supportsStyleProperty(name));
+    const postSync: (() => void)[] = [];
     for (const element of elements) {
-      for (const [name, value] of Object.entries(params)) {
-        if (supportsStyleProperty(name)) __AddInlineStyle(element, name, value);
-        else __SetAttribute(element, name, value);
+      const nodeId = nodeIdOf(element);
+      for (let i = 0; i < entries.length; i += 1) {
+        const [name, value] = entries[i]!;
+        if (isStyle[i]) {
+          opBuffer.setInlineStyleProperty(nodeId, name, value == null ? "" : String(value));
+        } else if (name === "update-list-info") {
+          opBuffer.flush();
+          updateListInfo(element, value);
+        } else {
+          const { key, written } = prepareAttributeWrite(element, nodeId, name, value);
+          if (written === null) {
+            opBuffer.removeAttribute(nodeId, key);
+          } else {
+            opBuffer.setAttribute(nodeId, key, written);
+          }
+          if (key === EXPOSURE_ID || element[frameSymbol] === true) {
+            postSync.push(() => syncAfterAttributeWrite(element, nodeId, key, written));
+          }
+        }
       }
     }
+    opBuffer.flush();
+    for (const sync of postSync) sync();
     __FlushElementTree();
     return;
   }
@@ -4158,7 +4320,7 @@ function syncExposureListener(handle: Handle): undefined {
       // Registered while this realm's exposure is stopped: the host has it
       // registered and running now, so it is stopped at once, before any
       // update can report it, and waits for the resume.
-      if (exposureStopped) switchExposure(0, 0, String(nodeId));
+      if (exposureStopped) switchExposure(0, 0, new Float64Array([nodeId]).buffer);
     }
   } else if (state !== undefined && !state.exposed) {
     delete handle[exposureSymbol];
@@ -4215,8 +4377,12 @@ function registeredExposureHandles(): Handle[] {
  */
 export function __BobcatSwitchExposure(on: boolean, sendEvent: boolean): number {
   exposureStopped = !on;
-  const ids = registeredExposureHandles().map(nodeIdOf).join(",");
-  return switchExposure(on ? 1 : 0, !on && sendEvent ? 1 : 0, ids);
+  const handles = registeredExposureHandles();
+  const ids = new Float64Array(handles.length);
+  for (let i = 0; i < handles.length; i += 1) {
+    ids[i] = nodeIdOf(handles[i]!);
+  }
+  return switchExposure(on ? 1 : 0, !on && sendEvent ? 1 : 0, ids.buffer);
 }
 
 /**
@@ -5084,25 +5250,26 @@ function queryHandles(
   selector: unknown,
   firstOnly: 0 | 1,
 ): Handle[] {
-  const ids = queryElementIds(
-    nodeIdOf(element),
-    String(selector),
-    firstOnly,
-    0,
+  const ids = new Float64Array(
+    queryElementIds(
+      nodeIdOf(element),
+      String(selector),
+      firstOnly,
+      0,
+    ),
   );
-  if (ids === "") {
-    return [];
-  }
-  return ids.split(",").map((field) => {
-    const nodeId = Number(field);
+  const handles: Handle[] = new Array(ids.length);
+  for (let i = 0; i < ids.length; i += 1) {
+    const nodeId = ids[i]!;
     const handle = handleOf(nodeId);
     if (handle === undefined) {
       throw new Error(
         `a queried live node has no handle: element ${nodeId}`,
       );
     }
-    return handle;
-  });
+    handles[i] = handle;
+  }
+  return handles;
 }
 
 /**

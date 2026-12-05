@@ -1472,30 +1472,49 @@ fn a_style_record_value_cannot_inject_a_second_declaration() {
 }
 
 #[test]
-fn a_malformed_style_record_is_a_boundary_error_rather_than_a_guess() {
-    for payload in ["4:ab", "notalength:x0:", "3:ab", "2:ab", "1:\u{1F980}x0:"] {
-        assert!(
-            split_style_record("bobcat.setInlineStyles", payload).is_err(),
-            "{payload:?}"
-        );
-    }
+fn a_malformed_style_pair_list_is_a_boundary_error_rather_than_a_guess() {
+    assert!(
+        style_declarations_from_args("bobcat.setInlineStyles", &[HostArgument::String("width")])
+            .is_err()
+    );
+    assert!(
+        style_declarations_from_args(
+            "bobcat.setInlineStyles",
+            &[HostArgument::Number(1.0), HostArgument::String("10px")],
+        )
+        .is_err()
+    );
+    assert!(
+        style_declarations_from_args(
+            "bobcat.setInlineStyles",
+            &[HostArgument::String("width"), HostArgument::Number(10.0)],
+        )
+        .is_err()
+    );
 }
 
 #[test]
-fn a_style_record_splits_on_lengths_rather_than_delimiters() {
-    let payload = "5:width4:10px11:font-family9:a;b:c 3:x";
+fn style_declarations_read_borrowed_pairs_without_delimiters() {
+    let args = [
+        HostArgument::String("width"),
+        HostArgument::String("10px"),
+        HostArgument::String("font-family"),
+        HostArgument::String("a;b:c \u{1F980}\0x"),
+        HostArgument::String("--empty"),
+        HostArgument::String(""),
+    ];
     assert_eq!(
-        split_style_record("bobcat.setInlineStyles", payload).expect("well-formed")[..],
-        [("width", "10px"), ("font-family", "a;b:c 3:x")]
+        style_declarations_from_args("bobcat.setInlineStyles", &args).expect("well-formed")[..],
+        [
+            ("width", "10px"),
+            ("font-family", "a;b:c \u{1F980}\0x"),
+            ("--empty", ""),
+        ]
     );
     assert!(
-        split_style_record("bobcat.setInlineStyles", "")
+        style_declarations_from_args("bobcat.setInlineStyles", &[])
             .expect("an empty record")
             .is_empty()
-    );
-    assert_eq!(
-        split_style_record("bobcat.setInlineStyles", "7:--empty0:").expect("empty value")[..],
-        [("--empty", "")]
     );
 }
 
@@ -8515,8 +8534,9 @@ fn a_frame_realm_declares_the_page_members() {
         .unwrap();
 }
 
-const MTS_HOST_MEMBERS: [&str; 63] = [
+const MTS_HOST_MEMBERS: [&str; 66] = [
     "adoptStyleSheet",
+    "applyOps",
     "attributeNames",
     "bindPipelineTimingFlag",
     "callElementMethod",
@@ -8528,6 +8548,7 @@ const MTS_HOST_MEMBERS: [&str; 63] = [
     "createDocument",
     "createElement",
     "createPage",
+    "createRawText",
     "createWorker",
     "dispatchEvent",
     "dropElement",
@@ -8557,6 +8578,7 @@ const MTS_HOST_MEMBERS: [&str; 63] = [
     "removeAttribute",
     "removeElement",
     "replaceElement",
+    "replaceElements",
     "reportScriptError",
     "requestModule",
     "requestScriptFrame",
@@ -8708,37 +8730,22 @@ fn the_listener_members_register_exposure_and_switch_exposure_switches_detection
         listenerOpened(view, 'uiappear', 5);
         listenerOpened(view, 'uidisappear', 2);
     ");
-    assert_eq!(
-        exposure_observer(&elements, view),
-        Some(first),
-        "new kinds and the element events are no change of whether the element is registered",
+    assert_eq!(exposure_observer(&elements, view), Some(first));
+    run(r"
+        listenerClosed(view, 'uidisappear');
+        if (switchExposure(0, 1, new ArrayBuffer(0)) !== 0) throw Error('an empty list stops nothing');
+        if (switchExposure(1, 0, new Float64Array([view]).buffer) !== 0) throw Error('a resume queues nothing');
+    ");
+    assert_eq!(exposure_observer(&elements, view), Some(first));
+    run(
+        "if (switchExposure(0, 1, new Float64Array([view]).buffer) !== 0) throw Error('nothing was exposed');",
     );
-    run("listenerClosed(view, 'uidisappear');");
-    run("if (switchExposure(0, 1, '') !== 0) throw Error('an empty list stops nothing');");
-    run("if (switchExposure(1, 0, String(view)) !== 0) throw Error('a resume queues nothing');");
-    assert_eq!(
-        exposure_observer(&elements, view),
-        Some(first),
-        "resuming an element that is running leaves it alone"
-    );
-    run("if (switchExposure(0, 1, String(view)) !== 0) throw Error('nothing was exposed');");
-    assert_eq!(
-        exposure_observer(&elements, view),
-        Some(first),
-        "stopping keeps the observer, whose reports are ignored"
-    );
-    run("switchExposure(1, 0, `${view}`);");
+    assert_eq!(exposure_observer(&elements, view), Some(first));
+    run("switchExposure(1, 0, new Float64Array([view]).buffer);");
     let resumed = exposure_observer(&elements, view).expect("resuming observes it again");
-    assert_eq!(
-        resumed, first,
-        "on the observer of its options, which every element asking for them shares"
-    );
+    assert_eq!(resumed, first);
     run("listenerClosed(view, 'uiappear');");
-    assert_eq!(
-        exposure_observer(&elements, view),
-        Some(resumed),
-        "the element events going leave the registration"
-    );
+    assert_eq!(exposure_observer(&elements, view), Some(resumed));
     run("listenerClosed(view, 'bobcat:exposure');");
     assert_eq!(exposure_observer(&elements, view), None);
 
@@ -8746,11 +8753,11 @@ fn the_listener_members_register_exposure_and_switch_exposure_switches_detection
         for (const [call, expected] of [
           [() => listenerOpened(view, 'uiappear', 0), 'listenerOpened expects the kinds 1 to 7 for argument 2'],
           [() => listenerOpened(view, 'uiappear', 8), 'listenerOpened expects the kinds 1 to 7 for argument 2'],
-          [() => switchExposure(1, 2, ''), 'switchExposure expects 0 or 1 for argument 1'],
-          [() => switchExposure(1, 1), 'switchExposure expects comma-joined node ids for argument 2'],
-          [() => switchExposure(1, 1, view), 'switchExposure expects comma-joined node ids for argument 2'],
-          [() => switchExposure(1, 1, `${view},`), 'switchExposure expects comma-joined node ids for argument 2'],
-          [() => switchExposure(1, 1, '-1'), 'switchExposure expects comma-joined node ids for argument 2'],
+          [() => switchExposure(1, 2, new ArrayBuffer(0)), 'switchExposure expects 0 or 1 for argument 1'],
+          [() => switchExposure(1, 1), 'switchExposure expects an ArrayBuffer of 8-byte node ids for argument 2'],
+          [() => switchExposure(1, 1, view), 'switchExposure expects an ArrayBuffer of 8-byte node ids for argument 2'],
+          [() => switchExposure(1, 1, new ArrayBuffer(4)), 'switchExposure expects an ArrayBuffer of 8-byte node ids for argument 2'],
+          [() => switchExposure(1, 1, new Float64Array([-1]).buffer), 'switchExposure expects a non-negative integer node id for argument 2'],
           [() => listenerOpened(-1, 'uiappear', 1), 'listenerOpened'],
           [() => listenerClosed(view, 3), 'listenerClosed'],
         ]) {
@@ -9034,7 +9041,9 @@ fn a_stop_and_an_id_change_send_records_and_no_element_event() {
     run_exposure_script(
         &mut js,
         &mut runtime,
-        &format!("if (switchExposure(0, 1, '{ids}') !== 2) throw Error('two records are owed');"),
+        &format!(
+            "if (switchExposure(0, 1, new Float64Array([{ids}]).buffer) !== 2) throw Error('two records are owed');"
+        ),
     );
     notify_exposure(&mut js, &mut runtime);
     assert_eq!(
@@ -9051,7 +9060,7 @@ fn a_stop_and_an_id_change_send_records_and_no_element_event() {
     run_exposure_script(
         &mut js,
         &mut runtime,
-        &format!("switchExposure(1, 0, '{ids}');"),
+        &format!("switchExposure(1, 0, new Float64Array([{ids}]).buffer);"),
     );
     deliver_exposure(&mut js, &mut runtime);
     frame_lines(&mut js, &mut runtime);
@@ -12786,4 +12795,168 @@ fn the_painter_names_route_pointer_state_only_for_a_rule_or_a_boundary_listener(
     assert_eq!(routed(&mut names), [false, true], "listened for itself");
     step("__RemoveEventListener(page, 'pointerover', globalThis.listener, {});");
     assert_eq!(routed(&mut names), [false, false]);
+}
+
+#[test]
+fn apply_ops_batches_mutations_and_rejects_malformed_buffers() {
+    let (mut js_runtime, mut runtime, elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            r"
+                import { applyOps } from 'bobcat-internal:host';
+                globalThis.renderPage = function () {
+                  const page = __CreatePage('card', 0);
+                  const a = __CreateView(0);
+                  const b = __CreateView(0);
+                  __AppendElement(page, a);
+                  __AppendElement(page, b);
+                  const idA = __GetElementUniqueID(a);
+                  const idB = __GetElementUniqueID(b);
+                  // 1=setAttribute, 2=removeAttribute, 3=setInlineStyles, 4=setInlineStyleProperty,
+                  // 5=setCssId, 6=clearCssId
+                  const words = new Float64Array([
+                    1, idA,
+                    5, 2, idA, idB,
+                    3, idA, 2,
+                    4, idB,
+                    6, 1, idB,
+                  ]);
+                  applyOps(
+                    words.buffer,
+                    'role', 'row',
+                    '7',
+                    'width', '10px', 'height', '20px',
+                    'color', 'red',
+                  );
+                  for (const [call, expected] of [
+                    [() => applyOps('not-bytes'), 'expects an ArrayBuffer'],
+                    [() => applyOps(new ArrayBuffer(4)), 'truncated op buffer'],
+                    [() => applyOps(new Float64Array([99]).buffer), 'unknown opcode'],
+                    [() => applyOps(new Float64Array([1, -1]).buffer, 'k', 'v'), 'non-negative integer node id'],
+                    [() => applyOps(new Float64Array([1, idA]).buffer, 'only-name'), 'expects a string'],
+                    [() => applyOps(new Float64Array([6, 0]).buffer, 'extra'), 'trailing strings'],
+                    [() => applyOps(new Float64Array([1, 999999]).buffer, 'k', 'v'), 'stale element id'],
+                  ]) {
+                    let message;
+                    try { call(); } catch (err) { message = String(err?.message ?? err); }
+                    if (!message || !message.includes(expected)) {
+                      throw new Error(`expected '${expected}', got '${message}'`);
+                    }
+                  }
+                };
+                ",
+            "app:///apply-ops.js",
+        )
+        .expect("applyOps test script");
+
+    let tree = elements.tree();
+    let a = tree.get(node_id(3)).expect("view a");
+    let b = tree.get(node_id(4)).expect("view b");
+    assert_eq!(a.attribute("role").as_deref(), Some("row"));
+    assert_eq!(a.attribute("l-css-id").as_deref(), Some("7"));
+    assert_eq!(b.attribute("l-css-id"), None);
+    assert!(
+        a.attribute("style")
+            .unwrap_or_default()
+            .contains("width: 10px")
+    );
+    assert!(
+        a.attribute("style")
+            .unwrap_or_default()
+            .contains("height: 20px")
+    );
+    assert!(
+        b.attribute("style")
+            .unwrap_or_default()
+            .contains("color: red")
+    );
+}
+
+#[test]
+fn create_raw_text_and_replace_elements_work_in_single_host_calls() {
+    let (mut js_runtime, mut runtime, elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            r"
+                import { createRawText } from 'bobcat-internal:host';
+                globalThis.renderPage = function () {
+                  const page = __CreatePage('card', 0);
+                  let threw = false;
+                  try { createRawText(42); } catch { threw = true; }
+                  if (!threw) throw new Error('non-string createRawText must throw');
+                  const raw = __CreateRawText('hello');
+                  const a = __CreateView(0);
+                  const b = __CreateView(0);
+                  const c = __CreateView(0);
+                  __ReplaceElements(page, [a, b]);
+                  __ReplaceElements(page, [raw, c], [a, b]);
+                  const children = __GetChildren(page);
+                  if (children.length !== 2 || children[0] !== raw || children[1] !== c) {
+                    throw new Error('unexpected children after __ReplaceElements');
+                  }
+                };
+                ",
+            "app:///coalesced-calls.js",
+        )
+        .expect("coalesced host calls");
+
+    let tree = elements.tree();
+    // Node 3 would have been leaked if `createRawText(42)` allocated before checking `text`.
+    let raw = tree
+        .get(node_id(3))
+        .expect("raw-text is node 3 (no leaked node)");
+    assert_eq!(raw.tag_name(), Some("raw-text"));
+    assert_eq!(raw.attribute("text").as_deref(), Some("hello"));
+    let children: Vec<_> = tree
+        .document_element()
+        .children()
+        .map(terminus::link::Node::id)
+        .collect();
+    assert_eq!(children, [node_id(3), node_id(6)]);
+}
+
+#[test]
+fn child_element_ids_and_query_element_ids_return_packed_f64_buffers() {
+    let (mut js_runtime, mut runtime, _elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            r"
+                import { childElementIds, queryElementIds } from 'bobcat-internal:host';
+                globalThis.renderPage = function () {
+                  const page = __CreatePage('card', 0);
+                  const a = __CreateView(0);
+                  const b = __CreateView(0);
+                  __SetClasses(a, 'hit');
+                  __SetClasses(b, 'hit');
+                  __AppendElement(page, a);
+                  __AppendElement(page, b);
+                  const pageId = __GetElementUniqueID(page);
+                  const childBuf = childElementIds(pageId);
+                  if (!(childBuf instanceof ArrayBuffer) || childBuf.byteLength !== 16) {
+                    throw new Error('unexpected childElementIds buffer: ' + childBuf?.byteLength);
+                  }
+                  const childIds = new Float64Array(childBuf);
+                  if (childIds[0] !== __GetElementUniqueID(a) || childIds[1] !== __GetElementUniqueID(b)) {
+                    throw new Error('unexpected childIds: ' + Array.from(childIds));
+                  }
+                  const emptyBuf = childElementIds(__GetElementUniqueID(a));
+                  if (!(emptyBuf instanceof ArrayBuffer) || emptyBuf.byteLength !== 0) {
+                    throw new Error('expected empty ArrayBuffer');
+                  }
+                  const qBuf = queryElementIds(pageId, '.hit', 0, 0);
+                  if (!(qBuf instanceof ArrayBuffer) || qBuf.byteLength !== 16) {
+                    throw new Error('unexpected queryElementIds buffer');
+                  }
+                  const qIds = new Float64Array(qBuf);
+                  if (qIds[0] !== __GetElementUniqueID(a) || qIds[1] !== __GetElementUniqueID(b)) {
+                    throw new Error('unexpected qIds');
+                  }
+                };
+                ",
+            "app:///binary-ids.js",
+        )
+        .expect("binary id buffers");
 }

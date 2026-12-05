@@ -6,12 +6,18 @@ root [AGENTS.md](../../../AGENTS.md) holds the mission, the standards and
 dependency policies, the workspace map, the toolchain and testing. Paths in
 backticks are relative to the repository root.
 
-The members that answer with a list encode it in the return string, since
-the boundary's value type carries no array: `attributeNames` and
-`getComputedStyleMap` as the length-prefixed record `setInlineStyles` accepts,
-the latter a flat name-then-value sequence; `childElementIds` and
-`queryElementIds` as comma-joined ids — neither of which needs a length
-prefix. `callElementMethod` answers a number when the method has no data:
+The members that answer with a string list encode it in the return string,
+since the boundary's value type carries no array: `attributeNames` and
+`getComputedStyleMap` as the `<utf16Length>:<text>` record `splitRecord` reads,
+the latter a flat name-then-value sequence. The members that pass or return
+`NodeId` lists — `childElementIds`, `queryElementIds`, `replaceElements`, and
+`switchExposure` — use packed native-endian `f64` values inside a zero-copy
+adopted `ArrayBuffer` (`Float64Array` on the JavaScript side) rather than
+comma-joined decimal strings. Multi-op attribute, CSS-id, and
+`setNativeProps` mutations coalesce into a binary `OpBuffer` (`applyOps`,
+`ArrayBuffer` of native-endian `f64` opcodes/node ids plus sequential UTF-8
+string arguments), and `__CreateRawText` crosses in one `createRawText` call.
+`callElementMethod` answers a number when the method has no data:
 the status code, `0` for a success, `3` for no such method, `4` for params
 it refused, `7` for a state that refused it (a dialog's
 `InvalidStateError`), `8` for an operation that failed; a method with data,
@@ -108,9 +114,10 @@ steps below (`docs/tracking/dom-events.md`, "The synthetic dispatch entry").
 
 `__SetInlineStyles` keeps the whole-value policy in JavaScript: a string is one
 `style` attribute write, a record crosses in a single `setInlineStyles` call as
-a length-prefixed payload — `<utf16Length>:<text>` fields, name then value, in
-enumeration order — from which the host builds one declaration block from
-empty, so a value may contain any character, `;` included, without escaping.
+alternating property name and value string arguments in enumeration order (with
+zero UTF-16 length framing or `char::len_utf16` scanning in Rust) — from which
+the host builds one declaration block from empty, so a value may contain any
+character, `;` included, without escaping.
 Ordinary camelCase keys are hyphenated; case-sensitive `--*` custom property
 names pass through unchanged. The host operation implements the name/value
 subset of CSSOM `style.setProperty` (no priority argument, so an embedded
