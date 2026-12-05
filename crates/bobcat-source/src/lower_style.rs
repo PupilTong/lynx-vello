@@ -95,6 +95,19 @@ pub(crate) fn to_preparsed_style_sheet(style_info: &impl StyleInfoRead) -> Prepa
     PreparsedStyleSheet { rules }
 }
 
+#[must_use]
+pub(crate) fn to_preparsed_fragment<S: StyleInfoRead>(
+    style_info: &S,
+    root: i32,
+) -> PreparsedStyleSheet {
+    let scopes = [None];
+    PreparsedStyleSheet {
+        rules: fragment_rules(style_info, root)
+            .filter_map(|rule| convert_rule(rule, &scopes))
+            .collect(),
+    }
+}
+
 fn fragment_order(style_info: &impl StyleInfoRead) -> Vec<i32> {
     let mut ids: Vec<i32> = style_info.sheets().map(|(id, _)| id).collect();
     ids.sort_unstable();

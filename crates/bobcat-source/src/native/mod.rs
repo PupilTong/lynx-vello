@@ -22,6 +22,7 @@ mod reader;
 pub(crate) mod style;
 mod tokenize;
 
+pub(crate) use decode::decode_container;
 pub use error::ConvertError;
 
 pub fn convert(native_bundle: &[u8]) -> Result<Vec<u8>, ConvertError> {

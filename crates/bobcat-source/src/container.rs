@@ -75,7 +75,7 @@
 //! browser name a page's input URL as both.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use bobcat_core::{MTS_CHUNK_PREAMBLE, ModuleBytecode, PageConfig, PreparsedStyleSheet};
@@ -127,18 +127,32 @@ impl ContainerSources {
             return Err(SourceError::NotAContainer(diagnostic_url(url)));
         }
         if looks_like_native_bundle(bytes) {
-            return Self::from_template(url, &decode_native(url, bytes)?, BundleTarget::Lynx, None);
+            return Self::from_native(url, bytes, None);
         }
         Self::from_web_bundle(url, bytes, modules)
     }
 
     pub fn from_native_bundle(url: &Url, bytes: &[u8], entry: &str) -> Result<Self, SourceError> {
-        Self::from_template(
-            url,
-            &decode_native(url, bytes)?,
-            BundleTarget::Lynx,
-            Some(entry),
-        )
+        Self::from_native(url, bytes, Some(entry))
+    }
+
+    fn from_native(url: &Url, bytes: &[u8], entry: Option<&str>) -> Result<Self, SourceError> {
+        let native = crate::native::decode_container(bytes).map_err(|source| {
+            SourceError::DecodeNativeBundle {
+                input: diagnostic_url(url),
+                source,
+            }
+        })?;
+        let parts = Parts {
+            lepus_code: borrowed(&native.lepus_code),
+            manifest: borrowed(&native.manifest),
+            custom_sections: native.custom_sections.as_ref(),
+            config: native.config,
+            style_info: native.style_info,
+            style_sheets: native.style_sheets,
+            module_bytecode: Vec::new(),
+        };
+        Self::from_parts(url, parts, BundleTarget::Lynx, entry)
     }
 
     fn from_web_bundle(
@@ -209,6 +223,7 @@ impl ContainerSources {
         Self::from_parts(url, parts, BundleTarget::Web, None)
     }
 
+    #[cfg(test)]
     pub(crate) fn from_template(
         url: &Url,
         template: &crate::web::WebTemplate,
@@ -290,14 +305,14 @@ impl ContainerSources {
                 }
             }
         }
+        let alias_bare_manifest = target == BundleTarget::Web && entry_name.is_none();
         for (path, body) in &parts.manifest {
-            scripts.insert(bundle_path_url(url, path), body_source(target, path, body))?;
-        }
-        if target == BundleTarget::Web && entry_name.is_none() {
-            for (path, body) in &parts.manifest {
+            let text =
+                scripts.insert(bundle_path_url(url, path), body_source(target, path, body))?;
+            if alias_bare_manifest {
                 let name = bare(path);
                 if !name.is_empty() && !name.contains(['/', '.']) {
-                    scripts.insert(named_chunk_url(url, name), body_source(target, name, body))?;
+                    scripts.insert_text(named_chunk_url(url, name), text)?;
                 }
             }
         }
@@ -488,35 +503,59 @@ type Bodies = (Vec<(Url, Arc<str>)>, Vec<(Url, ModuleBytecode)>);
 
 struct Scripts<'a> {
     container: &'a Url,
-    scripts: BTreeMap<Url, Body>,
+    entries: BTreeMap<Url, Body>,
+    interned: HashSet<Arc<str>>,
 }
 
 impl<'a> Scripts<'a> {
-    const fn new(container: &'a Url) -> Self {
+    fn new(container: &'a Url) -> Self {
         Self {
             container,
-            scripts: BTreeMap::new(),
+            entries: BTreeMap::new(),
+            interned: HashSet::new(),
         }
     }
 
-    fn insert<'s>(&mut self, url: Url, source: impl Into<Cow<'s, str>>) -> Result<(), SourceError> {
+    fn insert<'s>(
+        &mut self,
+        url: Url,
+        source: impl Into<Cow<'s, str>>,
+    ) -> Result<Arc<str>, SourceError> {
         let source = source.into();
-        match self.scripts.get(&url) {
-            Some(Body::Text(existing)) if **existing == *source => Ok(()),
+        match self.entries.get(&url) {
+            Some(Body::Text(existing)) if **existing == *source => Ok(Arc::clone(existing)),
             Some(_) => Err(conflict(self.container, &url)),
             None => {
-                self.scripts.insert(url, Body::Text(Arc::from(source)));
+                let text = if let Some(existing) = self.interned.get(source.as_ref()) {
+                    Arc::clone(existing)
+                } else {
+                    let text: Arc<str> = Arc::from(source);
+                    self.interned.insert(Arc::clone(&text));
+                    text
+                };
+                self.entries.insert(url, Body::Text(Arc::clone(&text)));
+                Ok(text)
+            }
+        }
+    }
+
+    fn insert_text(&mut self, url: Url, text: Arc<str>) -> Result<(), SourceError> {
+        match self.entries.get(&url) {
+            Some(Body::Text(existing)) if **existing == *text => Ok(()),
+            Some(_) => Err(conflict(self.container, &url)),
+            None => {
+                self.entries.insert(url, Body::Text(text));
                 Ok(())
             }
         }
     }
 
     fn insert_module(&mut self, url: Url, module: ModuleBytecode) -> Result<(), SourceError> {
-        match self.scripts.get(&url) {
+        match self.entries.get(&url) {
             Some(Body::ModuleBytecode(existing)) if *existing == module => Ok(()),
             Some(_) => Err(conflict(self.container, &url)),
             None => {
-                self.scripts.insert(url, Body::ModuleBytecode(module));
+                self.entries.insert(url, Body::ModuleBytecode(module));
                 Ok(())
             }
         }
@@ -525,7 +564,7 @@ impl<'a> Scripts<'a> {
     fn finish(self) -> Bodies {
         let mut texts = Vec::new();
         let mut modules = Vec::new();
-        for (url, body) in self.scripts {
+        for (url, body) in self.entries {
             match body {
                 Body::Text(text) => texts.push((url, text)),
                 Body::ModuleBytecode(module) => modules.push((url, module)),
@@ -540,13 +579,6 @@ fn conflict(container: &Url, url: &Url) -> SourceError {
         input: diagnostic_url(container),
         url: diagnostic_url(url),
     }
-}
-
-fn decode_native(url: &Url, bytes: &[u8]) -> Result<crate::web::WebTemplate, SourceError> {
-    crate::native::decode(bytes).map_err(|source| SourceError::DecodeNativeBundle {
-        input: diagnostic_url(url),
-        source,
-    })
 }
 
 fn bare(name: &str) -> &str {
@@ -929,6 +961,72 @@ mod tests {
             script(&sources, &format!("{BUNDLE}/background")),
             "one body, the same module text at both URLs"
         );
+    }
+
+    #[test]
+    fn dual_registered_section_aliases_share_the_same_arc_and_registered_bytes() {
+        fn script_arc<'a>(sources: &'a ContainerSources, at: &str) -> &'a Arc<str> {
+            sources
+                .scripts()
+                .iter()
+                .find(|(url, _)| url.as_str() == at)
+                .map_or_else(
+                    || panic!("no script at {at}: {:?}", script_urls(sources)),
+                    |(_, source)| source,
+                )
+        }
+
+        let lazy_web = ContainerSources::from_template(
+            &url(BUNDLE),
+            &template(
+                &[("main-thread", "(function (e) {})")],
+                &[("/background", "(function(){})()")],
+                serde_json::json!({}),
+            ),
+            BundleTarget::Web,
+            None,
+        )
+        .expect("a lazy web container");
+        let native_like = ContainerSources::from_template(
+            &url(BUNDLE),
+            &template(
+                &[],
+                &[("/background", "(function(){})()")],
+                serde_json::json!({
+                    "background": {"content": "(function(){})()"},
+                }),
+            ),
+            BundleTarget::Lynx,
+            None,
+        )
+        .expect("a native container with custom section and manifest alias");
+
+        for sources in [lazy_web, native_like] {
+            let plain_url = format!("{BUNDLE}/background");
+            let js_url = format!("{BUNDLE}/background.js");
+            let plain_arc = script_arc(&sources, &plain_url);
+            let js_arc = script_arc(&sources, &js_url);
+            assert!(
+                Arc::ptr_eq(plain_arc, js_arc),
+                "dual-registered section URLs must share one Arc<str> backing allocation"
+            );
+
+            let registry = Arc::new(vant::registry::Registry::<
+                PreparsedStyleSheet,
+                ModuleBytecode,
+            >::default());
+            let registrar = Registrar::new(Arc::clone(&registry));
+            sources.register_with(&registrar);
+            let registered_bytes = |at: &str| match registry.get(&url(at)) {
+                Some(vant::registry::Registered::Bytes { bytes, .. }) => bytes,
+                other => panic!("expected registered bytes at {at}, got {other:?}"),
+            };
+            assert_eq!(
+                registered_bytes(&plain_url).as_ptr(),
+                registered_bytes(&js_url).as_ptr(),
+                "registered Bytes must share the underlying Arc<str> buffer"
+            );
+        }
     }
 
     #[test]

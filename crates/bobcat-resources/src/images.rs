@@ -653,8 +653,7 @@ async fn load<P: Platform>(
         let bytes = encoded.clone();
         crate::executor::blocking(handle, "decode", move || {
             let _permit = permit;
-            let bitmap = shared.decode_job(&bytes, format, header, bound)?;
-            Ok::<_, crate::decode::DecodeError>((bitmap, shared.frames_job(&bytes, format, header)))
+            shared.decode_and_frames_job(&bytes, format, header, bound)
         })
         .await?
         .map_err(|error| error.to_string())?

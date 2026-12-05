@@ -866,3 +866,85 @@ fn native_js_data_processor_requires_a_boolean_and_survives_web_conversion() {
         }
     }
 }
+
+#[test]
+fn native_container_direct_css_matches_web_conversion_bit_for_bit() {
+    let mut fragment = Vec::new();
+    u32_value(&mut fragment, 0);
+    u32_value(&mut fragment, 0);
+    u32_value(&mut fragment, 200);
+
+    for rule_index in 0..200 {
+        u32_value(&mut fragment, 1);
+        fragment.push(VALUE_ARRAY);
+        u32_value(&mut fragment, 3);
+        fragment.push(VALUE_UINT32);
+        fragment.extend_from_slice(&((3_u32 << 4) | (1 << 16) | (1 << 17)).to_le_bytes());
+        fragment.push(VALUE_UINT32);
+        fragment.extend_from_slice(&0_u32.to_le_bytes());
+        lepus_string(&mut fragment, &format!("item-{rule_index}"));
+
+        u32_value(&mut fragment, 10);
+        for decl_index in 0..10 {
+            let (prop, value, fallback) = match decl_index % 5 {
+                0 => (CssPropertyId::Width, "calc(100rpx - 2px)", None),
+                1 => (
+                    CssPropertyId::BackgroundColor,
+                    "{{--bg}}",
+                    Some(("--bg", "{{--inner}}")),
+                ),
+                2 => (CssPropertyId::Color, "#123456 !important", None),
+                3 => (CssPropertyId::MarginTop, "8px /* keep */ ! IMPORTANT", None),
+                _ => (CssPropertyId::PaddingLeft, "calc(10px !important)", None),
+            };
+            css_declaration(&mut fragment, prop, value, fallback);
+        }
+        u32_value(&mut fragment, 1);
+        string(&mut fragment, "--inner");
+        string(&mut fragment, "rebeccapurple");
+    }
+
+    // Keyframes + FontFace trailer
+    fragment.extend_from_slice(&(1_u32 << 16).to_le_bytes());
+    string(&mut fragment, "pulse");
+    u32_value(&mut fragment, 1);
+    string(&mut fragment, "to");
+    u32_value(&mut fragment, 1);
+    css_declaration(&mut fragment, CssPropertyId::Opacity, "0.25", None);
+    fragment.push(1);
+    u32_value(&mut fragment, 1);
+    u32_value(&mut fragment, 1);
+    u32_value(&mut fragment, 2);
+    string(&mut fragment, "font-family");
+    string(&mut fragment, "CardFont");
+    string(&mut fragment, "src");
+    string(&mut fragment, "url(card.woff2)");
+
+    let native = native_bundle(vec![custom_section(vec![
+        CustomSection::source("library", "globalThis.x = 1;"),
+        CustomSection::css("library:CSS", &fragment),
+    ])]);
+    let web = convert(&native).expect("convert large native stylesheet");
+    let url = url::Url::parse("https://cdn.test/lib/card.lynx.bundle").unwrap();
+    let from_native = bobcat_source::ContainerSources::from_bytes(&url, &native)
+        .expect("direct native container decode");
+    let from_web = bobcat_source::ContainerSources::from_bytes(&url, &web)
+        .expect("converted web container decode");
+
+    assert_eq!(from_native.style_sheets(), from_web.style_sheets());
+    assert_eq!(from_native.config(), from_web.config());
+    let (_, plain_arc) = from_native
+        .scripts()
+        .iter()
+        .find(|(script_url, _)| script_url.as_str().ends_with("/library"))
+        .expect("manifest alias");
+    let (_, js_arc) = from_native
+        .scripts()
+        .iter()
+        .find(|(script_url, _)| script_url.as_str().ends_with("/library.js"))
+        .expect("section alias");
+    assert!(
+        std::sync::Arc::ptr_eq(plain_arc, js_arc),
+        "native custom section and manifest alias must share one Arc<str>"
+    );
+}

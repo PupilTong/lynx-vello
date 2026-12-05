@@ -1,16 +1,20 @@
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use super::ConvertError;
-use super::decode::{LepusValue, Version, decode_value};
+use super::decode::{LepusValue, Version, decode_value, decode_value_with_tag};
 use super::reader::{PREALLOCATED_ELEMENTS, Reader};
-use super::tokenize::value_tokens;
+use super::tokenize::{TokenSpan, split_important, tokenize_spans};
+use crate::web::css_property::DeclarationRead;
 use crate::web::style_info::{
-    CssProperty, DeclarationBlock, ParsedDeclaration, Rule, RuleKind, RulePrelude, Selector,
-    SimpleSelector, SimpleSelectorKind, StyleSheet,
+    CssProperty, CssPropertyId, DeclarationBlock, ParsedDeclaration, Rule, RuleKind, RulePrelude,
+    RuleRead, Selector, SimpleSelector, SimpleSelectorKind, StyleInfoRead, StyleSheet,
+    StyleSheetRead, ValueToken,
 };
 
 const FONT_FACE_TRAILER: u8 = 1;
 const PLACEHOLDER_RECURSION_LIMIT: usize = 64;
+const WORK_LIMIT_BYTES: usize = 1 << 20;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CssOptions {
@@ -18,6 +22,236 @@ pub(crate) struct CssOptions {
     pub(crate) enable_css_parser: bool,
     pub(crate) enable_css_variable: bool,
     pub(crate) enable_css_selector: bool,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct NativeStyleInfo {
+    pub(crate) sheets: BTreeMap<i32, NativeStyleSheet>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct NativeStyleSheet {
+    pub(crate) imports: Vec<i32>,
+    pub(crate) rules: Vec<NativeRule>,
+}
+
+#[derive(Debug)]
+pub(crate) struct NativeRule {
+    pub(crate) kind: RuleKind,
+    pub(crate) prelude: RulePrelude,
+    pub(crate) declarations: Vec<NativeDeclaration>,
+    pub(crate) children: Vec<Self>,
+}
+
+#[derive(Debug)]
+pub(crate) struct NativeDeclaration {
+    pub(crate) property: CssProperty,
+    pub(crate) value: String,
+    pub(crate) is_important: bool,
+}
+
+impl StyleInfoRead for NativeStyleInfo {
+    type Sheet = NativeStyleSheet;
+
+    fn sheet(&self, css_id: i32) -> Option<&Self::Sheet> {
+        self.sheets.get(&css_id)
+    }
+
+    fn sheets(&self) -> impl Iterator<Item = (i32, &Self::Sheet)> {
+        self.sheets.iter().map(|(id, sheet)| (*id, sheet))
+    }
+}
+
+impl StyleSheetRead for NativeStyleSheet {
+    type Rule = NativeRule;
+
+    fn imports(&self) -> &[i32] {
+        &self.imports
+    }
+
+    fn rules(&self) -> &[Self::Rule] {
+        &self.rules
+    }
+}
+
+impl RuleRead for NativeRule {
+    type Selector = Selector;
+    type Declaration = NativeDeclaration;
+
+    fn kind(&self) -> RuleKind {
+        self.kind
+    }
+
+    fn selectors(&self) -> &[Self::Selector] {
+        &self.prelude.selectors
+    }
+
+    fn declarations(&self) -> &[Self::Declaration] {
+        &self.declarations
+    }
+
+    fn children(&self) -> &[Self] {
+        &self.children
+    }
+}
+
+impl DeclarationRead for NativeDeclaration {
+    fn property_id(&self) -> CssPropertyId {
+        self.property.id
+    }
+
+    fn unknown_name(&self) -> Option<&str> {
+        self.property.unknown_name.as_deref()
+    }
+
+    fn write_value_text(&self, out: &mut String) {
+        out.push_str(&self.value);
+    }
+
+    fn value_and_importance(&self) -> (String, bool) {
+        (self.value.clone(), self.is_important)
+    }
+}
+
+pub(crate) trait StyleRuleTarget: Sized {
+    type Decl;
+
+    fn style(selectors: Vec<Selector>, declarations: Vec<Self::Decl>) -> Self;
+    fn keyframes(prelude: RulePrelude, children: Vec<Self>) -> Self;
+    fn font_face(declarations: Vec<Self::Decl>) -> Self;
+    fn build_declaration(
+        property: CssProperty,
+        value: &str,
+        is_important: bool,
+        tokens: &mut Vec<TokenSpan>,
+    ) -> Result<Self::Decl, ConvertError>;
+    fn build_font_face_declaration(
+        property: CssProperty,
+        value: &str,
+        tokens: &mut Vec<TokenSpan>,
+    ) -> Result<Self::Decl, ConvertError>;
+}
+
+impl StyleRuleTarget for Rule {
+    type Decl = ParsedDeclaration;
+
+    fn style(selectors: Vec<Selector>, declarations: Vec<Self::Decl>) -> Self {
+        Self {
+            kind: RuleKind::Style,
+            prelude: RulePrelude { selectors },
+            declaration_block: DeclarationBlock { declarations },
+            children: Vec::new(),
+        }
+    }
+
+    fn keyframes(prelude: RulePrelude, children: Vec<Self>) -> Self {
+        Self {
+            kind: RuleKind::Keyframes,
+            prelude,
+            declaration_block: DeclarationBlock {
+                declarations: Vec::new(),
+            },
+            children,
+        }
+    }
+
+    fn font_face(declarations: Vec<Self::Decl>) -> Self {
+        Self {
+            kind: RuleKind::FontFace,
+            prelude: RulePrelude {
+                selectors: Vec::new(),
+            },
+            declaration_block: DeclarationBlock { declarations },
+            children: Vec::new(),
+        }
+    }
+
+    fn build_declaration(
+        property: CssProperty,
+        value: &str,
+        is_important: bool,
+        tokens: &mut Vec<TokenSpan>,
+    ) -> Result<Self::Decl, ConvertError> {
+        tokenize_spans(value, tokens)?;
+        let mut value_tokens = Vec::with_capacity(tokens.len());
+        value_tokens.extend(tokens.iter().map(|span| ValueToken {
+            token_type: span.token_type(),
+            value: span.slice(value).to_owned(),
+        }));
+        Ok(ParsedDeclaration {
+            property,
+            value_tokens,
+            is_important,
+        })
+    }
+
+    fn build_font_face_declaration(
+        property: CssProperty,
+        value: &str,
+        tokens: &mut Vec<TokenSpan>,
+    ) -> Result<Self::Decl, ConvertError> {
+        Self::build_declaration(property, value, false, tokens)
+    }
+}
+
+impl StyleRuleTarget for NativeRule {
+    type Decl = NativeDeclaration;
+
+    fn style(selectors: Vec<Selector>, declarations: Vec<Self::Decl>) -> Self {
+        Self {
+            kind: RuleKind::Style,
+            prelude: RulePrelude { selectors },
+            declarations,
+            children: Vec::new(),
+        }
+    }
+
+    fn keyframes(prelude: RulePrelude, children: Vec<Self>) -> Self {
+        Self {
+            kind: RuleKind::Keyframes,
+            prelude,
+            declarations: Vec::new(),
+            children,
+        }
+    }
+
+    fn font_face(declarations: Vec<Self::Decl>) -> Self {
+        Self {
+            kind: RuleKind::FontFace,
+            prelude: RulePrelude {
+                selectors: Vec::new(),
+            },
+            declarations,
+            children: Vec::new(),
+        }
+    }
+
+    fn build_declaration(
+        property: CssProperty,
+        value: &str,
+        is_important: bool,
+        _tokens: &mut Vec<TokenSpan>,
+    ) -> Result<Self::Decl, ConvertError> {
+        let (value, important) = split_important(value)?;
+        Ok(NativeDeclaration {
+            property,
+            value: value.to_owned(),
+            is_important: is_important || important,
+        })
+    }
+
+    fn build_font_face_declaration(
+        property: CssProperty,
+        value: &str,
+        _tokens: &mut Vec<TokenSpan>,
+    ) -> Result<Self::Decl, ConvertError> {
+        split_important(value)?;
+        Ok(NativeDeclaration {
+            property,
+            value: value.to_owned(),
+            is_important: false,
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -45,6 +279,22 @@ pub(crate) fn decode_fragment(
     bytes: &[u8],
     options: CssOptions,
 ) -> Result<(i32, StyleSheet), ConvertError> {
+    let (id, imports, rules) = decode_fragment_rules::<Rule>(bytes, options)?;
+    Ok((id, StyleSheet { imports, rules }))
+}
+
+pub(crate) fn decode_native_fragment(
+    bytes: &[u8],
+    options: CssOptions,
+) -> Result<(i32, NativeStyleSheet), ConvertError> {
+    let (id, imports, rules) = decode_fragment_rules::<NativeRule>(bytes, options)?;
+    Ok((id, NativeStyleSheet { imports, rules }))
+}
+
+fn decode_fragment_rules<R: StyleRuleTarget>(
+    bytes: &[u8],
+    options: CssOptions,
+) -> Result<(i32, Vec<i32>, Vec<R>), ConvertError> {
     if options.enable_css_parser {
         return Err(ConvertError::UnsupportedCss(
             "pre-parsed native CSS values do not retain their source token text".to_owned(),
@@ -68,6 +318,8 @@ pub(crate) fn decode_fragment(
     let selector_count_raw = reader.u32()?;
     let selector_count = checked_count(&reader, selector_count_raw, 4, "selector")?;
     let mut rules = Vec::with_capacity(selector_count.min(PREALLOCATED_ELEMENTS));
+    let mut scratch = String::new();
+    let mut tokens = Vec::new();
     for _ in 0..selector_count {
         let flattened_size_raw = reader.u32()?;
         let flattened_size = checked_count(&reader, flattened_size_raw, 1, "flattened selector")?;
@@ -79,15 +331,12 @@ pub(crate) fn decode_fragment(
             let value = decode_value(&mut reader, 0)?;
             native_selectors.push(decode_selector(&value)?);
         }
-        let declarations = decode_parse_token(&mut reader, options)?;
-        rules.push(Rule {
-            kind: RuleKind::Style,
-            prelude: RulePrelude {
-                selectors: convert_selector_list(&native_selectors)?,
-            },
-            declaration_block: DeclarationBlock { declarations },
-            children: Vec::new(),
-        });
+        let declarations =
+            decode_parse_token::<R>(&mut reader, options, &mut scratch, &mut tokens)?;
+        rules.push(R::style(
+            convert_selector_list(&native_selectors)?,
+            declarations,
+        ));
     }
 
     let combined_size = reader.u32()?;
@@ -100,7 +349,13 @@ pub(crate) fn decode_fragment(
     }
     for _ in 0..keyframes_count {
         let name = reader.string("keyframes name")?;
-        rules.push(decode_keyframes(&mut reader, options, name)?);
+        rules.push(decode_keyframes::<R>(
+            &mut reader,
+            options,
+            name,
+            &mut scratch,
+            &mut tokens,
+        )?);
     }
 
     while !reader.is_empty() {
@@ -126,43 +381,50 @@ pub(crate) fn decode_fragment(
                 1
             };
             for _ in 0..rule_count {
-                rules.push(decode_font_face(&mut reader)?);
+                rules.push(decode_font_face::<R>(&mut reader, &mut tokens)?);
             }
         }
     }
 
-    Ok((native_id, StyleSheet { imports, rules }))
+    Ok((native_id, imports, rules))
 }
 
-fn decode_parse_token(
+fn decode_parse_token<R: StyleRuleTarget>(
     reader: &mut Reader<'_>,
     options: CssOptions,
-) -> Result<Vec<ParsedDeclaration>, ConvertError> {
-    let mut declarations = decode_attributes(reader, options, false)?;
+    scratch: &mut String,
+    tokens: &mut Vec<TokenSpan>,
+) -> Result<Vec<R::Decl>, ConvertError> {
+    let mut declarations = decode_attributes::<R>(reader, options, false, scratch, tokens)?;
     if options.target_version.supports_important() {
-        declarations.extend(decode_attributes(reader, options, true)?);
+        declarations.extend(decode_attributes::<R>(
+            reader, options, true, scratch, tokens,
+        )?);
     }
     if options.target_version.supports_css_variables() && options.enable_css_variable {
         let count_raw = reader.u32()?;
         let count = checked_count(reader, count_raw, 8, "CSS variable")?;
         for _ in 0..count {
-            let name = reader.string("CSS variable name")?;
-            let value = reader.string("CSS variable value")?;
-            declarations.push(make_declaration(
-                CssProperty::from_name(name),
-                &value,
+            let name = reader.str("CSS variable name")?;
+            let value = reader.str("CSS variable value")?;
+            declarations.push(R::build_declaration(
+                CssProperty::from_name_str(name),
+                value,
                 false,
+                tokens,
             )?);
         }
     }
     Ok(declarations)
 }
 
-fn decode_attributes(
+fn decode_attributes<R: StyleRuleTarget>(
     reader: &mut Reader<'_>,
     options: CssOptions,
     important: bool,
-) -> Result<Vec<ParsedDeclaration>, ConvertError> {
+    scratch: &mut String,
+    tokens: &mut Vec<TokenSpan>,
+) -> Result<Vec<R::Decl>, ConvertError> {
     let count_raw = reader.u32()?;
     let count = checked_count(reader, count_raw, 5, "CSS declaration")?;
     let mut declarations = Vec::with_capacity(count.min(PREALLOCATED_ELEMENTS));
@@ -178,57 +440,160 @@ fn decode_attributes(
                 "native declaration uses the invalid property id 0".to_owned(),
             ));
         }
-        let value = decode_css_value(reader, options)?;
-        declarations.push(make_declaration(property, &value, important)?);
+        let value = decode_css_value_into(reader, options, scratch)?;
+        declarations.push(R::build_declaration(property, value, important, tokens)?);
     }
     Ok(declarations)
 }
 
-fn decode_css_value(reader: &mut Reader<'_>, options: CssOptions) -> Result<String, ConvertError> {
+enum ScalarText<'a> {
+    Input(&'a str),
+    Scratch,
+}
+
+fn decode_css_value_into<'a, 's>(
+    reader: &mut Reader<'a>,
+    options: CssOptions,
+    scratch: &'s mut String,
+) -> Result<&'s str, ConvertError>
+where
+    'a: 's,
+{
     if options.enable_css_parser {
         return Err(ConvertError::UnsupportedCss(
             "pre-parsed CSS values cannot be converted back to source tokens".to_owned(),
         ));
     }
-    let value = decode_value(reader, 0)?;
+    let source = read_scalar_text(reader, scratch)?;
     let mut defaults = BTreeMap::new();
     if options.target_version.supports_css_variables() && options.enable_css_variable {
         let _value_type = reader.u32()?;
-        let _default_value = reader.string("CSS variable default")?;
+        let _default_value = reader.str("CSS variable default")?;
         if options.target_version.supports_variable_default_map() {
-            let default_map = decode_value(reader, 0)?;
-            match default_map {
-                LepusValue::Nil => {}
-                LepusValue::Table(table) => {
-                    for (name, value) in table {
-                        let LepusValue::String(value) = value else {
-                            return Err(ConvertError::UnsupportedCss(format!(
-                                "CSS variable fallback {name:?} is not a string"
-                            )));
-                        };
-                        defaults.insert(name, value);
+            read_default_map(reader, &mut defaults)?;
+        }
+    }
+    match source {
+        ScalarText::Input(text) => {
+            if !text.contains("{{--") {
+                return Ok(text);
+            }
+            scratch.clear();
+            let mut budget = WORK_LIMIT_BYTES;
+            restore_placeholders_into(
+                text,
+                &|name| defaults.get(name).copied(),
+                0,
+                scratch,
+                &mut budget,
+            )?;
+            Ok(scratch.as_str())
+        }
+        ScalarText::Scratch => Ok(scratch.as_str()),
+    }
+}
+
+fn read_scalar_text<'a>(
+    reader: &mut Reader<'a>,
+    scratch: &mut String,
+) -> Result<ScalarText<'a>, ConvertError> {
+    let tag_offset = reader.position();
+    let tag = reader.u8()?;
+    match tag {
+        3 => Ok(ScalarText::Input(reader.str("Lepus string")?)),
+        1 | 9 | 10 | 11 | 12 => {
+            let value = match tag {
+                1 => reader.f64()?,
+                9 => f64::from(reader.i32()?),
+                10 => {
+                    #[expect(
+                        clippy::cast_precision_loss,
+                        reason = "matches `LepusValue::Number` formatting"
+                    )]
+                    {
+                        reader.u64()?.cast_signed() as f64
                     }
                 }
-                _ => {
-                    return Err(ConvertError::UnsupportedCss(
-                        "CSS variable fallback map is not a table".to_owned(),
+                11 => f64::from(reader.u32()?),
+                12 => {
+                    #[expect(
+                        clippy::cast_precision_loss,
+                        reason = "matches `LepusValue::Number` formatting"
+                    )]
+                    {
+                        reader.u64()? as f64
+                    }
+                }
+                _ => unreachable!("matched numeric Lepus tags"),
+            };
+            if !value.is_finite() {
+                return Err(ConvertError::UnsupportedCss(
+                    "raw CSS declaration value is not scalar source text".to_owned(),
+                ));
+            }
+            scratch.clear();
+            write!(scratch, "{value}").expect("writing to String cannot fail");
+            Ok(ScalarText::Scratch)
+        }
+        2 => {
+            let value = reader.u8()? != 0;
+            scratch.clear();
+            scratch.push_str(if value { "true" } else { "false" });
+            Ok(ScalarText::Scratch)
+        }
+        _ => {
+            let _ = decode_value_with_tag(reader, tag_offset, tag, 0)?;
+            Err(ConvertError::UnsupportedCss(
+                "raw CSS declaration value is not scalar source text".to_owned(),
+            ))
+        }
+    }
+}
+
+fn read_default_map<'a>(
+    reader: &mut Reader<'a>,
+    defaults: &mut BTreeMap<&'a str, &'a str>,
+) -> Result<(), ConvertError> {
+    let tag_offset = reader.position();
+    let tag = reader.u8()?;
+    match tag {
+        0 => Ok(()),
+        4 => {
+            let count = usize::try_from(reader.u32()?).map_err(|_| {
+                ConvertError::invalid(reader.position(), "Lepus table size overflow")
+            })?;
+            if count > reader.remaining() / 5 {
+                return Err(ConvertError::invalid(
+                    reader.position(),
+                    "Lepus table size exceeds the remaining input",
+                ));
+            }
+            for _ in 0..count {
+                let key = reader.str("Lepus table key")?;
+                let value_tag_offset = reader.position();
+                let value_tag = reader.u8()?;
+                if value_tag != 3 {
+                    let _ = decode_value_with_tag(reader, value_tag_offset, value_tag, 1)?;
+                    return Err(ConvertError::UnsupportedCss(format!(
+                        "CSS variable fallback {key:?} is not a string"
+                    )));
+                }
+                let value = reader.str("Lepus string")?;
+                if defaults.insert(key, value).is_some() {
+                    return Err(ConvertError::invalid(
+                        reader.position(),
+                        format!("duplicate Lepus table key {key:?}"),
                     ));
                 }
             }
+            Ok(())
         }
-    }
-    let source = css_value_text(value)?;
-    restore_placeholders(&source, &defaults, 0)
-}
-
-fn css_value_text(value: LepusValue) -> Result<String, ConvertError> {
-    match value {
-        LepusValue::String(value) => Ok(value),
-        LepusValue::Number(value) if value.is_finite() => Ok(value.to_string()),
-        LepusValue::Bool(value) => Ok(value.to_string()),
-        _ => Err(ConvertError::UnsupportedCss(
-            "raw CSS declaration value is not scalar source text".to_owned(),
-        )),
+        _ => {
+            let _ = decode_value_with_tag(reader, tag_offset, tag, 0)?;
+            Err(ConvertError::UnsupportedCss(
+                "CSS variable fallback map is not a table".to_owned(),
+            ))
+        }
     }
 }
 
@@ -237,7 +602,16 @@ pub(crate) fn restore_placeholders(
     defaults: &BTreeMap<String, String>,
     depth: usize,
 ) -> Result<String, ConvertError> {
-    restore_placeholders_inner(source, defaults, depth, &mut (1 << 20))
+    let mut output = String::with_capacity(source.len().min(WORK_LIMIT_BYTES));
+    let mut budget = WORK_LIMIT_BYTES;
+    restore_placeholders_into(
+        source,
+        &|name| defaults.get(name).map(String::as_str),
+        depth,
+        &mut output,
+        &mut budget,
+    )?;
+    Ok(output)
 }
 
 fn append_expansion(
@@ -254,118 +628,94 @@ fn append_expansion(
     Ok(())
 }
 
-fn restore_placeholders_inner(
-    source: &str,
-    defaults: &BTreeMap<String, String>,
+fn restore_placeholders_into<'a>(
+    source: &'a str,
+    lookup: &impl Fn(&str) -> Option<&'a str>,
     depth: usize,
+    output: &mut String,
     budget: &mut usize,
-) -> Result<String, ConvertError> {
+) -> Result<(), ConvertError> {
     if depth >= PLACEHOLDER_RECURSION_LIMIT {
         return Err(ConvertError::UnsupportedCss(
             "CSS variable fallback nesting limit exceeded".to_owned(),
         ));
     }
-    let mut output = String::with_capacity(source.len().min(*budget));
     let mut rest = source;
     while let Some(start) = rest.find("{{--") {
-        append_expansion(&mut output, &rest[..start], budget)?;
+        append_expansion(output, &rest[..start], budget)?;
         let placeholder = &rest[start + 2..];
         let Some(end) = placeholder.find("}}") else {
-            append_expansion(&mut output, &rest[start..], budget)?;
-            return Ok(output);
+            append_expansion(output, &rest[start..], budget)?;
+            return Ok(());
         };
         let name = &placeholder[..end];
         if name.contains('}') {
-            append_expansion(&mut output, &rest[start..start + 2 + end + 2], budget)?;
-        } else if let Some(fallback) = defaults.get(name) {
-            let fallback = restore_placeholders_inner(fallback, defaults, depth + 1, budget)?;
-            append_expansion(&mut output, "var(", budget)?;
-            append_expansion(&mut output, name, budget)?;
-            append_expansion(&mut output, ", ", budget)?;
-            append_expansion(&mut output, &fallback, budget)?;
-            append_expansion(&mut output, ")", budget)?;
+            append_expansion(output, &rest[start..start + 2 + end + 2], budget)?;
+        } else if let Some(fallback) = lookup(name) {
+            append_expansion(output, "var(", budget)?;
+            append_expansion(output, name, budget)?;
+            append_expansion(output, ", ", budget)?;
+            restore_placeholders_into(fallback, lookup, depth + 1, output, budget)?;
+            append_expansion(output, ")", budget)?;
         } else {
-            append_expansion(&mut output, "var(", budget)?;
-            append_expansion(&mut output, name, budget)?;
-            append_expansion(&mut output, ")", budget)?;
+            append_expansion(output, "var(", budget)?;
+            append_expansion(output, name, budget)?;
+            append_expansion(output, ")", budget)?;
         }
         rest = &placeholder[end + 2..];
     }
-    append_expansion(&mut output, rest, budget)?;
-    Ok(output)
+    append_expansion(output, rest, budget)
 }
 
-fn make_declaration(
-    property: CssProperty,
-    value: &str,
-    is_important: bool,
-) -> Result<ParsedDeclaration, ConvertError> {
-    Ok(ParsedDeclaration {
-        property,
-        value_tokens: value_tokens(value)?,
-        is_important,
-    })
-}
-
-fn decode_keyframes(
+fn decode_keyframes<R: StyleRuleTarget>(
     reader: &mut Reader<'_>,
     options: CssOptions,
     name: String,
-) -> Result<Rule, ConvertError> {
+    scratch: &mut String,
+    tokens: &mut Vec<TokenSpan>,
+) -> Result<R, ConvertError> {
     let count_raw = reader.u32()?;
     let count = checked_count(reader, count_raw, 8, "keyframe")?;
     let mut children = Vec::with_capacity(count.min(PREALLOCATED_ELEMENTS));
     for _ in 0..count {
         let key_text = reader.string("keyframe selector")?;
-        let declarations = decode_attributes(reader, options, false)?;
-        children.push(Rule {
-            kind: RuleKind::Style,
-            prelude: unknown_text_prelude(key_text),
-            declaration_block: DeclarationBlock { declarations },
-            children: Vec::new(),
-        });
+        let declarations = decode_attributes::<R>(reader, options, false, scratch, tokens)?;
+        children.push(R::style(unknown_text_selectors(key_text), declarations));
     }
-    Ok(Rule {
-        kind: RuleKind::Keyframes,
-        prelude: unknown_text_prelude(name),
-        declaration_block: DeclarationBlock {
-            declarations: Vec::new(),
-        },
-        children,
-    })
+    Ok(R::keyframes(unknown_text_prelude(name), children))
 }
 
-fn decode_font_face(reader: &mut Reader<'_>) -> Result<Rule, ConvertError> {
+fn decode_font_face<R: StyleRuleTarget>(
+    reader: &mut Reader<'_>,
+    tokens: &mut Vec<TokenSpan>,
+) -> Result<R, ConvertError> {
     let count_raw = reader.u32()?;
     let count = checked_count(reader, count_raw, 8, "font-face declaration")?;
     let mut declarations = Vec::with_capacity(count.min(PREALLOCATED_ELEMENTS));
     for _ in 0..count {
-        let name = reader.string("font-face descriptor name")?;
-        let value = reader.string("font-face descriptor value")?;
-        declarations.push(make_declaration(
-            CssProperty::from_name(name),
-            &value,
-            false,
+        let name = reader.str("font-face descriptor name")?;
+        let value = reader.str("font-face descriptor value")?;
+        declarations.push(R::build_font_face_declaration(
+            CssProperty::from_name_str(name),
+            value,
+            tokens,
         )?);
     }
-    Ok(Rule {
-        kind: RuleKind::FontFace,
-        prelude: RulePrelude {
-            selectors: Vec::new(),
-        },
-        declaration_block: DeclarationBlock { declarations },
-        children: Vec::new(),
-    })
+    Ok(R::font_face(declarations))
+}
+
+fn unknown_text_selectors(value: String) -> Vec<Selector> {
+    vec![Selector {
+        components: vec![SimpleSelector {
+            kind: SimpleSelectorKind::UnknownText,
+            value,
+        }],
+    }]
 }
 
 fn unknown_text_prelude(value: String) -> RulePrelude {
     RulePrelude {
-        selectors: vec![Selector {
-            components: vec![SimpleSelector {
-                kind: SimpleSelectorKind::UnknownText,
-                value,
-            }],
-        }],
+        selectors: unknown_text_selectors(value),
     }
 }
 

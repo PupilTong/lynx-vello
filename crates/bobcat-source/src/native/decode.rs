@@ -1,11 +1,15 @@
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
+use bobcat_core::{PageConfig, PreparsedStyleSheet};
 use serde_json::{Map, Value as JsonValue};
 
 use super::ConvertError;
 use super::reader::{PREALLOCATED_ELEMENTS, Reader};
-use super::style::{CssOptions, decode_fragment};
-use crate::web::style_info::StyleSheet;
+use super::style::{
+    CssOptions, NativeStyleInfo, StyleRuleTarget, decode_fragment, decode_native_fragment,
+};
+use crate::web::style_info::{Rule, StyleSheet};
 
 const QUICKJS_MAGIC: u32 = 0x0024_1922;
 const HEADER_INFO_MAGIC: u32 = 0x494e_464f;
@@ -143,7 +147,7 @@ pub(crate) enum LepusValue {
     String(String),
     Table(BTreeMap<String, Self>),
     Array(Vec<Self>),
-    ByteArray(Vec<u8>),
+    ByteArray,
     Undefined,
 }
 
@@ -188,7 +192,124 @@ impl LepusValue {
     }
 }
 
+pub(crate) struct NativeContainer {
+    pub(crate) config: PageConfig,
+    pub(crate) lepus_code: BTreeMap<String, String>,
+    pub(crate) manifest: BTreeMap<String, String>,
+    pub(crate) custom_sections: Option<JsonValue>,
+    pub(crate) style_info: Option<PreparsedStyleSheet>,
+    pub(crate) style_sheets: BTreeMap<String, Arc<PreparsedStyleSheet>>,
+}
+
+struct DecodedBundle<S> {
+    fields: HeaderFields,
+    target_version_source: String,
+    app_type: String,
+    page_config: Map<String, JsonValue>,
+    lepus_code: BTreeMap<String, String>,
+    manifest: BTreeMap<String, String>,
+    custom_sections: Map<String, JsonValue>,
+    styles: BTreeMap<i32, S>,
+    named_css: BTreeMap<String, i32>,
+}
+
 pub(crate) fn decode(bytes: &[u8]) -> Result<crate::web::WebTemplate, ConvertError> {
+    let decoded = decode_bundle::<Rule, _>(bytes, decode_fragment)?;
+    let style_info = crate::web::StyleInfo {
+        css_id_to_style_sheet: decoded.styles.into_iter().collect(),
+        style_text_size_hint: 0,
+    };
+    let custom_sections_style_info = named_style_infos(&style_info, decoded.named_css);
+    let config = build_web_config(
+        decoded.page_config,
+        &decoded.fields,
+        &decoded.target_version_source,
+        &decoded.app_type,
+    );
+
+    Ok(crate::web::WebTemplate {
+        version: 1,
+        config,
+        lepus_code: decoded.lepus_code,
+        manifest: decoded.manifest,
+        style_info: Some(style_info),
+        custom_sections: Some(JsonValue::Object(decoded.custom_sections)),
+        custom_sections_style_info,
+        ..crate::web::WebTemplate::default()
+    })
+}
+
+pub(crate) fn decode_container(bytes: &[u8]) -> Result<NativeContainer, ConvertError> {
+    let decoded = decode_bundle::<super::style::NativeRule, _>(bytes, decode_native_fragment)?;
+    let native_info = NativeStyleInfo {
+        sheets: decoded.styles,
+    };
+    let custom_sections = JsonValue::Object(decoded.custom_sections);
+    let mut style_sheets = crate::custom_style::named_style_sheets(
+        Some(&custom_sections),
+        std::iter::empty::<(&str, &NativeStyleInfo)>(),
+    );
+    for (name, id) in decoded.named_css {
+        style_sheets.insert(
+            name,
+            Arc::new(crate::lower_style::to_preparsed_fragment(&native_info, id)),
+        );
+    }
+    let style_info = (!native_info.sheets.is_empty())
+        .then(|| crate::lower_style::to_preparsed_style_sheet(&native_info));
+    let config = PageConfig {
+        default_display_linear: native_config_flag(
+            &decoded.page_config,
+            &decoded.fields,
+            "defaultDisplayLinear",
+            14,
+        ),
+        default_overflow_visible: native_config_flag(
+            &decoded.page_config,
+            &decoded.fields,
+            "defaultOverflowVisible",
+            5,
+        ),
+        enable_css_selector: native_config_flag(
+            &decoded.page_config,
+            &decoded.fields,
+            "enableCSSSelector",
+            29,
+        ),
+        enable_js_data_processor: decoded
+            .page_config
+            .get("enableJSDataProcessor")
+            .and_then(JsonValue::as_bool)
+            .unwrap_or(false),
+        enable_css_inheritance: config_flag(&decoded.page_config, "enableCSSInheritance"),
+    };
+    Ok(NativeContainer {
+        config,
+        lepus_code: decoded.lepus_code,
+        manifest: decoded.manifest,
+        custom_sections: Some(custom_sections),
+        style_info,
+        style_sheets,
+    })
+}
+
+fn native_config_flag(
+    page_config: &Map<String, JsonValue>,
+    fields: &HeaderFields,
+    key: &str,
+    field_id: u8,
+) -> bool {
+    if page_config.contains_key(key) {
+        config_flag(page_config, key)
+    } else {
+        fields.bool(field_id).unwrap_or(false)
+    }
+}
+
+fn decode_bundle<R: StyleRuleTarget, S>(
+    bytes: &[u8],
+    decode_css: impl Fn(&[u8], CssOptions) -> Result<(i32, S), ConvertError>,
+) -> Result<DecodedBundle<S>, ConvertError> {
     let mut reader = Reader::new(bytes);
     let declared_size = reader.u32()?;
     if usize::try_from(declared_size).ok() != Some(bytes.len()) {
@@ -269,6 +390,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<crate::web::WebTemplate, ConvertErr
                 content_start,
                 &header,
                 css_options,
+                &decode_css,
                 &mut lepus_code,
                 &mut manifest,
                 &mut styles,
@@ -278,22 +400,16 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<crate::web::WebTemplate, ConvertErr
         }
     }
 
-    let style_info = crate::web::StyleInfo {
-        css_id_to_style_sheet: styles.into_iter().collect(),
-        style_text_size_hint: 0,
-    };
-    let custom_sections_style_info = named_style_infos(&style_info, named_css);
-    let config = build_web_config(page_config, &fields, &target_version_source, &app_type);
-
-    Ok(crate::web::WebTemplate {
-        version: 1,
-        config,
+    Ok(DecodedBundle {
+        fields,
+        target_version_source,
+        app_type,
+        page_config,
         lepus_code,
         manifest,
-        style_info: Some(style_info),
-        custom_sections: Some(JsonValue::Object(custom_sections)),
-        custom_sections_style_info,
-        ..crate::web::WebTemplate::default()
+        custom_sections,
+        styles,
+        named_css,
     })
 }
 
@@ -707,15 +823,16 @@ fn decode_custom_headers(reader: &mut Reader<'_>) -> Result<Vec<CustomHeader>, C
     clippy::too_many_arguments,
     reason = "the arguments are the distinct output maps and section bounds being populated"
 )]
-fn decode_custom_content(
+fn decode_custom_content<S>(
     bytes: &[u8],
     section_end: usize,
     content_start: usize,
     header: &CustomHeader,
     css_options: CssOptions,
+    decode_css: &impl Fn(&[u8], CssOptions) -> Result<(i32, S), ConvertError>,
     lepus_code: &mut BTreeMap<String, String>,
     manifest: &mut BTreeMap<String, String>,
-    styles: &mut BTreeMap<i32, StyleSheet>,
+    styles: &mut BTreeMap<i32, S>,
     custom_sections: &mut Map<String, JsonValue>,
     named_css: &mut BTreeMap<String, i32>,
 ) -> Result<(), ConvertError> {
@@ -764,15 +881,22 @@ fn decode_custom_content(
             }
         }
         CUSTOM_CSS => {
-            let value = decode_value(&mut content, 0)?;
-            ensure_empty(&content, "custom CSS")?;
-            let LepusValue::ByteArray(fragment) = value else {
+            let tag_offset = content.position();
+            let tag = content.u8()?;
+            if tag != 18 {
+                let _ = decode_value_with_tag(&mut content, tag_offset, tag, 0)?;
+                ensure_empty(&content, "custom CSS")?;
                 return Err(ConvertError::invalid(
                     start,
                     format!("CSS custom section {:?} is not a byte array", header.name),
                 ));
-            };
-            let (id, style_sheet) = decode_fragment(&fragment, css_options)?;
+            }
+            let length = usize::try_from(content.u64()?).map_err(|_| {
+                ConvertError::invalid(content.position(), "byte-array length overflow")
+            })?;
+            let fragment = content.take(length)?;
+            ensure_empty(&content, "custom CSS")?;
+            let (id, style_sheet) = decode_css(fragment, css_options)?;
             named_css.insert(header.name.clone(), id);
             if styles.insert(id, style_sheet).is_some() {
                 return Err(ConvertError::invalid(
@@ -834,6 +958,21 @@ pub(crate) fn decode_value(
     }
     let tag_offset = reader.position();
     let tag = reader.u8()?;
+    decode_value_with_tag(reader, tag_offset, tag, depth)
+}
+
+pub(crate) fn decode_value_with_tag(
+    reader: &mut Reader<'_>,
+    tag_offset: usize,
+    tag: u8,
+    depth: usize,
+) -> Result<LepusValue, ConvertError> {
+    if depth >= VALUE_RECURSION_LIMIT {
+        return Err(ConvertError::invalid(
+            reader.position(),
+            "Lepus value nesting limit exceeded",
+        ));
+    }
     match tag {
         0 => Ok(LepusValue::Nil),
         1 => Ok(LepusValue::Number(reader.f64()?)),
@@ -916,7 +1055,8 @@ pub(crate) fn decode_value(
             let length = usize::try_from(reader.u64()?).map_err(|_| {
                 ConvertError::invalid(reader.position(), "byte-array length overflow")
             })?;
-            Ok(LepusValue::ByteArray(reader.take(length)?.to_vec()))
+            let _ = reader.take(length)?;
+            Ok(LepusValue::ByteArray)
         }
         other => Err(ConvertError::invalid(
             tag_offset,

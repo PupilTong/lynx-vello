@@ -309,10 +309,13 @@ with `enable_time`), the Render Worker's `setTimeout` in the browser
 host; a frame due before it is decoded arms no timer, and its decode's
 completion wakes the host. A frame decode that fails stops the playhead and
 is noted. `ImageIO` answers every frame, from a source kept open per playing
-animation (`decode/imageio.rs`, `Opened`: at most sixteen, keyed on the
-`Bytes` allocation, closed by `ImageDecoder::forget_frames` when the store's
-playhead stops), because a GIF frame decoded from a fresh source costs time in
-proportion to its index; the browser's `ImageDecoder` keeps one open per
+animation (`decode/imageio.rs`, `Opened`: at most sixteen entries and 16 MiB
+encoded bytes, keyed on the `Bytes` allocation, backed by zero-copy
+`CFDataCreateWithBytesNoCopy` with `kCFAllocatorNull`, seeded during
+`decode_and_frames` for animated containers so `decode`, `frames` and
+`decode_frame` share one `CGImageSource`, and closed by
+`ImageDecoder::forget_frames` when the store's playhead stops), because a GIF
+frame decoded from a fresh source costs time in proportion to its index; the browser's `ImageDecoder` keeps one open per
 animation the same way (`bobcat-wasm`), and decodes every frame once when
 asked for the frames, since `WebCodecs` states a frame's duration only on the
 decoded frame. gdk-pixbuf answers one frame, explicitly, and so does a
