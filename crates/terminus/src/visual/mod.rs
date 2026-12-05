@@ -116,7 +116,7 @@ pub(crate) struct PaintOrder {
     commit_id: u64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SlotSamples<S>(smallvec::SmallVec<[(u32, S); 4]>);
 
 impl<S> Default for SlotSamples<S> {
@@ -185,7 +185,7 @@ impl ComposedSlots {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct AnimationSample {
     pub(crate) delta: crate::kurbo::Affine,
     pub(crate) alpha: Option<f32>,

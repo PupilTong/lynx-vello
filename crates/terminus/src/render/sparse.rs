@@ -856,6 +856,7 @@ const PINNED_RENDERS: u64 = 4;
 
 pub(crate) struct SharedRaster {
     renderer: Mutex<Paired>,
+    surface_renderer: Mutex<Option<(wgpu::TextureFormat, Paired)>>,
     bitmaps: Mutex<Bitmaps>,
     uploads: AtomicU64,
 }
@@ -869,6 +870,25 @@ impl std::fmt::Debug for SharedRaster {
 struct Paired {
     renderer: Renderer,
     resources: Resources,
+}
+
+impl Paired {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+        let (renderer, resources) = Renderer::new_with(
+            device,
+            queue,
+            &RenderTargetConfig {
+                format,
+                width: 1,
+                height: 1,
+            },
+            render_settings(device),
+        );
+        Self {
+            renderer,
+            resources,
+        }
+    }
 }
 
 pub(crate) struct Bitmaps {
@@ -1218,21 +1238,9 @@ fn write_texels(
 
 impl SharedRaster {
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
-        let (renderer, resources) = Renderer::new_with(
-            device,
-            queue,
-            &RenderTargetConfig {
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                width: 1,
-                height: 1,
-            },
-            render_settings(device),
-        );
         Self {
-            renderer: Mutex::new(Paired {
-                renderer,
-                resources,
-            }),
+            renderer: Mutex::new(Paired::new(device, queue, wgpu::TextureFormat::Rgba8Unorm)),
+            surface_renderer: Mutex::new(None),
             bitmaps: Mutex::new(Bitmaps::new(MAX_BITMAP_BYTES)),
             uploads: AtomicU64::new(0),
         }
@@ -1490,19 +1498,64 @@ impl SharedRaster {
         clear: Option<Color>,
         stats: &mut Stats,
     ) -> Result<(), String> {
-        let mut encoder = gpu
+        let encoder = gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("terminus vello_gpu frame"),
             });
+        let format = view.texture().format();
         let waited = ClockInstant::now();
-        let mut paired = self.renderer();
+        let result = if format == wgpu::TextureFormat::Rgba8Unorm {
+            let mut paired = self.renderer();
+            Self::render_with(
+                gpu,
+                &mut paired,
+                encoder,
+                scene,
+                view,
+                bindings,
+                clear,
+                waited,
+                stats,
+            )
+        } else {
+            let mut surface_renderer = self
+                .surface_renderer
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let (_, paired) = match &mut *surface_renderer {
+                Some(entry) if entry.0 == format => entry,
+                slot => slot.insert((format, Paired::new(&gpu.device, &gpu.queue, format))),
+            };
+            Self::render_with(
+                gpu, paired, encoder, scene, view, bindings, clear, waited, stats,
+            )
+        };
+        self.bitmaps().release();
+        result
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one render submission's device, target-format renderer, encoder, scene and timing"
+    )]
+    fn render_with(
+        gpu: &SharedGpu,
+        paired: &mut Paired,
+        mut encoder: wgpu::CommandEncoder,
+        scene: &Scene,
+        view: &wgpu::TextureView,
+        bindings: &TextureBindings,
+        clear: Option<Color>,
+        waited: ClockInstant,
+        stats: &mut Stats,
+    ) -> Result<(), String> {
         let started = ClockInstant::now();
         stats.wait = started.duration_since(waited);
         let Paired {
             renderer,
             resources,
-        } = &mut *paired;
+        } = paired;
         let mut options = RenderOptions::default();
         if let Some(clear) = clear {
             options.target_init = TargetInit::Clear(ClearSettings::Viewport {
@@ -1523,9 +1576,7 @@ impl SharedRaster {
             options,
         );
         gpu.submit([encoder.finish()]);
-        drop(paired);
         stats.render = started.elapsed();
-        self.bitmaps().release();
         result.map_err(|error| error.to_string())
     }
 }

@@ -1131,10 +1131,25 @@ render-to-texture/readback backend (`gpu::Headless`, plus the
 against), over the one rasterizer `render::raster::Raster` (`vello_gpu`'s
 sparse strips, `render::sparse`). Every target in a process — each `Headless`
 and each painter window — draws through one `render::gpu::SharedGpu`: one wgpu
-device and queue, one `vello_gpu::Renderer` with the `Resources` paired to it,
-and one table of uploaded bitmaps (`render::sparse::SharedRaster`), so the
-shaders are compiled once and a bitmap two views draw is uploaded once. The
-stack is held weakly and goes with the last target; a native one is
+device and queue, an `Rgba8Unorm` `vello_gpu::Renderer` with its paired
+`Resources` (used for offscreen targets, filter/vector bakes, and canvases) plus
+one lazily initialized non-`Rgba8Unorm` `(TextureFormat, Paired)` slot in
+`render::sparse::SharedRaster` (used on macOS `Bgra8Unorm` `CAMetalLayer`
+surfaces when `WindowGraphics::from_surface` selects the swap chain's preferred
+format, weighed against avoiding an `11.85 MB` `RetainedTarget` texture at
+`1170 × 2532` @ 3x per window and the per-frame full-screen blit), and one table
+of uploaded bitmaps (`render::sparse::SharedRaster`), so the
+shaders are compiled once and a bitmap two views draw is uploaded once. Window
+presents (`WindowGraphics::render_and_present`) draw newly composed scenes
+directly into the acquired swap-chain texture (rendering unscaled — cropped or
+clear-padded — during live resize until surface reconfiguration) and allocate
+`RetainedTarget` and `TextureBlitter` lazily only for cached re-presents or CPU
+readback. When `animation_now` is active, `Painter` compares sampled
+`SampledAnimations` alongside the compose key: for a plateau of `k` identical
+vsyncs after a direct present, `k = 2` saves 1 blit and 0 renders (lazily
+populating `RetainedTarget` once from the cached display list), and render
+savings begin at `k >= 3` while vsync wakeups, animation sampling, and blits
+still occur. The stack is held weakly and goes with the last target; a native one is
 process-wide, a wasm32 one per thread. A window whose surface the shared
 adapter cannot present to gets a stack of its own. Each target's `Raster`
 keeps its own scene, replay caches and bound textures, and replays its list —
