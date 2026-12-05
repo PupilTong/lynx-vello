@@ -191,6 +191,7 @@ pub struct InlineFlow {
     memo: BreakMemo,
     intrinsic: Option<Intrinsic>,
     one_pass: bool,
+    excess_lines: bool,
     committed_atoms: Vec<(Size<f32>, Option<f32>)>,
 }
 
@@ -243,6 +244,7 @@ impl InlineFlow {
             memo: BreakMemo::new(),
             intrinsic: None,
             one_pass,
+            excess_lines: false,
             committed_atoms: Vec::new(),
         }
     }
@@ -717,6 +719,7 @@ impl InlineFlow {
             }
             (widths.min, widths.max)
         } else {
+            self.excess_lines = true;
             self.break_widths(context, indent, true)
         };
         let intrinsic = Intrinsic { indent, min, max };
@@ -863,7 +866,9 @@ impl Retained for InlineFlow {
         }
         let intrinsic = self.intrinsic(context, constraint.indent);
         let natural = self.break_at(context, constraint);
-        self.paragraph.release_excess_line_capacity();
+        if core::mem::take(&mut self.excess_lines) {
+            self.paragraph.release_line_capacity();
+        }
         let atoms = self.place_atoms(natural.len());
         let width = constraint.max_advance().map_or(intrinsic.max, |available| {
             intrinsic.max.min(intrinsic.min.max(available))
@@ -901,9 +906,5 @@ impl Retained for InlineFlow {
             .max_advance()
             .is_none()
             .then(|| self.paragraph.natural.width())
-    }
-
-    fn release_excess_line_capacity(&mut self) {
-        self.paragraph.release_excess_line_capacity();
     }
 }

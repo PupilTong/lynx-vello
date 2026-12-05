@@ -2890,7 +2890,6 @@ mod tests {
             !doc.layout_state().has_text_store(self_hidden),
             "content-visibility: hidden on a text element itself must evict its TextStore",
         );
-        assert_eq!(doc.layout_state().skipped_text_lru_len(), 0);
         assert_eq!(doc.text_lines(label), None);
         assert_eq!(doc.paragraph_of(run), None);
         assert_eq!(doc.text_range_boxes(label, 0, 2), None);
@@ -2953,6 +2952,22 @@ mod tests {
         doc.set_inline_style(container, "");
         doc.layout();
         assert!(doc.focus(host));
+        doc.set_inline_style(host, "content-visibility: hidden;");
+        doc.layout();
+        assert_eq!(doc.focused(), Some(host));
+        assert!(
+            doc.layout_state().has_text_store(host),
+            "focused editing host must keep its TextStore when skipping its own contents",
+        );
+        assert!(doc.blur());
+        assert!(
+            !doc.layout_state().has_text_store(host),
+            "blurring a self-skipped editing host under content-visibility: hidden evicts the TextStore",
+        );
+
+        doc.set_inline_style(host, "");
+        doc.layout();
+        assert!(doc.focus(host));
         doc.set_inline_style(container, "display: none;");
         doc.layout();
         assert_eq!(doc.focused(), None);
@@ -2962,15 +2977,8 @@ mod tests {
         );
     }
 
-    fn auto_scroll_list(
-        total_rows: usize,
-    ) -> (
-        Document<()>,
-        crate::tree::document::NodeId,
-        Vec<crate::tree::document::NodeId>,
-        Vec<crate::tree::document::NodeId>,
-        Vec<crate::tree::document::NodeId>,
-    ) {
+    #[test]
+    fn content_visibility_auto_skipped_drops_text_store_immediately_including_self() {
         let mut doc: Document<()> =
             Document::new(crate::tree::document::tests::device(), "page", ());
         doc.set_viewport(200.0, 40.0);
@@ -2985,127 +2993,61 @@ mod tests {
             "page { display: flex; width: 200px; height: 40px; font-family: Ahem; }
              .scroller { display: flex; flex-direction: column; width: 200px; height: 40px;
                          overflow: hidden; align-items: flex-start; }
-             .row { display: flex; width: 200px; flex-shrink: 0;
-                    content-visibility: auto;
-                    contain-intrinsic-width: 200px;
-                    contain-intrinsic-height: auto 20px; }
+             .spacer { width: 200px; height: 200px; flex-shrink: 0; }
+             .auto-box { display: flex; width: 200px; flex-shrink: 0;
+                         content-visibility: auto;
+                         contain-intrinsic-width: 200px;
+                         contain-intrinsic-height: auto 20px; }
+             .auto-self { width: 200px; flex-shrink: 0; font-size: 30px;
+                          content-visibility: auto;
+                          contain-intrinsic-width: 200px;
+                          contain-intrinsic-height: auto 20px; }
              .label { font-size: 30px; }",
             StylesheetOrigin::Author,
         );
         let root = doc.document_element().id();
         let scroller = child_of(&mut doc, root, "scroller");
-        let mut rows = Vec::with_capacity(total_rows);
-        let mut labels = Vec::with_capacity(total_rows);
-        let mut runs = Vec::with_capacity(total_rows);
-        for _ in 0..total_rows {
-            let row = child_of(&mut doc, scroller, "row");
-            let label = doc.create_element("text", ());
-            doc.add_class(label, "label");
-            doc.append_child(row, label);
-            let run = doc.create_text_node("a", ());
-            doc.append_child(label, run);
-            rows.push(row);
-            labels.push(label);
-            runs.push(run);
-        }
-        (doc, scroller, rows, labels, runs)
-    }
+        let container = child_of(&mut doc, scroller, "auto-box");
+        let label = doc.create_element("text", ());
+        doc.add_class(label, "label");
+        doc.append_child(container, label);
+        let run = doc.create_text_node("hello", ());
+        doc.append_child(label, run);
 
-    #[test]
-    fn content_visibility_auto_retains_lru_up_to_cap_and_keeps_remembered_size() {
-        use crate::tree::arena::MAX_SKIPPED_TEXT_STORES;
+        let self_auto = doc.create_element("text", ());
+        doc.add_class(self_auto, "auto-self");
+        doc.append_child(scroller, self_auto);
+        let self_run = doc.create_text_node("self", ());
+        doc.append_child(self_auto, self_run);
 
-        let total_rows = MAX_SKIPPED_TEXT_STORES + 20;
-        let (mut doc, scroller, rows, labels, runs) = auto_scroll_list(total_rows);
+        let _spacer = child_of(&mut doc, scroller, "spacer");
 
         assert!(doc.render());
-        assert!(doc.layout_state().has_text_store(labels[0]));
-        assert_eq!(doc.rounded_layout(rows[0]).unwrap().size.height, 30.0);
+        assert!(doc.layout_state().has_text_store(label));
+        assert!(doc.layout_state().has_text_store(self_auto));
+        assert!(doc.text_lines(label).is_some());
+        assert!(doc.text_lines(self_auto).is_some());
 
-        // Bump row 0's rebuild count to 1 so we can verify scrollback hits BreakMemo without
-        // rebuilding.
-        doc.set_text_node_data(runs[0], "b");
-        assert!(doc.render());
-        assert_eq!(doc.text_block_rebuilds(labels[0]), Some(1));
-
-        // Scroll slightly down so row 0 goes offscreen within the LRU bound.
         doc.scroll_to(scroller, euclid::default::Vector2D::new(0.0, 200.0));
         assert!(doc.render());
-        assert_eq!(doc.text_block_size(labels[0]), None);
-        assert_eq!(doc.text_lines(labels[0]), None);
-        assert_eq!(doc.paragraph_of(runs[0]), None);
-        assert_eq!(doc.text_range_boxes(labels[0], 0, 1), None);
         assert!(
-            doc.layout_state().has_text_store(labels[0]),
-            "row 0 is retained in the offscreen LRU",
-        );
-        let lru_before_scrollback = doc.layout_state().skipped_text_lru_len();
-        assert!(lru_before_scrollback > 0 && lru_before_scrollback <= MAX_SKIPPED_TEXT_STORES);
-
-        // Scroll back to top: row 0 must resume from retained TextStore without incrementing
-        // rebuilds.
-        doc.scroll_to(scroller, euclid::default::Vector2D::new(0.0, 0.0));
-        assert!(doc.render());
-        assert!(doc.layout_state().has_text_store(labels[0]));
-        assert!(doc.text_block_size(labels[0]).is_some());
-        assert_eq!(
-            doc.text_block_rebuilds(labels[0]),
-            Some(1),
-            "scrollback within LRU bound must preserve rebuilds without re-shaping",
-        );
-        assert_eq!(doc.rounded_layout(rows[0]).unwrap().size.height, 30.0);
-
-        // Now scroll progressively through all rows past MAX_SKIPPED_TEXT_STORES so row 0 is
-        // evicted.
-        let max_scroll = f32::from(u16::try_from(total_rows).expect("fits u16")) * 30.0;
-        let mut offset = 120.0;
-        while offset <= max_scroll {
-            doc.scroll_to(scroller, euclid::default::Vector2D::new(0.0, offset));
-            doc.render();
-            offset += 100.0;
-        }
-        assert_eq!(
-            doc.layout_state().skipped_text_lru_len(),
-            MAX_SKIPPED_TEXT_STORES,
-            "offscreen LRU size is capped at MAX_SKIPPED_TEXT_STORES",
+            !doc.layout_state().has_text_store(label),
+            "skipped content-visibility: auto container must drop child TextStore immediately",
         );
         assert!(
-            !doc.layout_state().has_text_store(labels[0]),
-            "oldest offscreen row 0 must be evicted past the LRU cap",
+            !doc.layout_state().has_text_store(self_auto),
+            "skipped content-visibility: auto paragraph root must drop its own TextStore immediately",
         );
-        assert_eq!(
-            doc.rounded_layout(rows[0]).unwrap().size.height,
-            30.0,
-            "remembered CommittedBox container height must remain intact after TextStore eviction",
-        );
+        assert_eq!(doc.text_lines(label), None);
+        assert_eq!(doc.paragraph_of(run), None);
+        assert_eq!(doc.text_lines(self_auto), None);
+        assert_eq!(doc.paragraph_of(self_run), None);
 
-        // Transitioning a parked offscreen row to content-visibility: hidden evicts its TextStore
-        // too.
-        let last_parked = labels[total_rows - 10];
-        let last_parked_row = rows[total_rows - 10];
-        if doc.layout_state().has_text_store(last_parked) {
-            let lru_before = doc.layout_state().skipped_text_lru_len();
-            doc.set_inline_style(last_parked_row, "content-visibility: hidden;");
-            doc.render();
-            assert!(!doc.layout_state().has_text_store(last_parked));
-            assert_eq!(doc.layout_state().skipped_text_lru_len(), lru_before - 1);
-        }
-
-        // Scroll back to row 0: evicted TextStore rebuilds cleanly from scratch.
         doc.scroll_to(scroller, euclid::default::Vector2D::new(0.0, 0.0));
         assert!(doc.render());
-        assert!(doc.layout_state().has_text_store(labels[0]));
-        assert!(doc.text_block_size(labels[0]).is_some());
-        assert_eq!(doc.text_block_rebuilds(labels[0]), Some(0));
-
-        // Freeing a parked node cleans up its LRU entry.
-        let row_to_free = rows[total_rows - 1];
-        let label_to_free = labels[total_rows - 1];
-        if doc.layout_state().has_text_store(label_to_free) {
-            let lru_before = doc.layout_state().skipped_text_lru_len();
-            doc.remove_element(row_to_free);
-            doc.drop_subtree(row_to_free);
-            assert_eq!(doc.layout_state().skipped_text_lru_len(), lru_before - 1);
-        }
+        assert!(doc.layout_state().has_text_store(label));
+        assert!(doc.layout_state().has_text_store(self_auto));
+        assert!(doc.text_lines(label).is_some());
+        assert!(doc.text_lines(self_auto).is_some());
     }
 }

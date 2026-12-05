@@ -198,8 +198,6 @@ pub(in crate::text) trait Retained {
 
     fn fits_from(&self) -> Option<f32>;
 
-    fn release_excess_line_capacity(&mut self) {}
-
     fn probe(&mut self, context: &mut TextContext, constraint: BlockConstraint) -> BlockMetrics {
         if let Some(remembered) = self.memo().remembered(constraint) {
             return remembered;
@@ -212,7 +210,6 @@ pub(in crate::text) trait Retained {
         self.layout_at(context, constraint);
         let metrics = self.remember(constraint);
         self.memo_mut().set_committed(constraint);
-        self.release_excess_line_capacity();
         metrics
     }
 
@@ -234,7 +231,6 @@ pub(in crate::text) trait Retained {
             return false;
         }
         self.layout_at(context, committed);
-        self.release_excess_line_capacity();
         true
     }
 }

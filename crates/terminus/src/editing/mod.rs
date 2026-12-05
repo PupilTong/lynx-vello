@@ -486,7 +486,6 @@ impl<T> Document<T> {
             None => ByteSelection::collapsed(0, Affinity::Downstream),
         };
         self.editing.session = Some(Session::new(node, selection));
-        self.mark_editing_host_text_active(node);
         self.editing.selectionchange_pending = true;
         self.update_element_state(node, stylo_dom::ElementState::FOCUS, true);
         self.note_visual_mutation();
@@ -655,12 +654,6 @@ impl<T> Document<T> {
         (self.arenas().anonymous_container(anonymous) == Some(host)).then_some(anonymous)
     }
 
-    fn mark_editing_host_text_active(&mut self, host: NodeId) {
-        if let Some(paragraph) = self.editing_paragraph_slot(host) {
-            self.layout_state_mut().mark_text_store_active(paragraph);
-        }
-    }
-
     fn reconcile_hidden_editing_text(&mut self, host: NodeId) {
         let Some(paragraph) = self.editing_paragraph_slot(host) else {
             return;
@@ -668,29 +661,13 @@ impl<T> Document<T> {
         let skips_self = self
             .get(paragraph)
             .and_then(|node| {
-                node.layout_computed_style().map(|style| {
-                    (
-                        crate::layout::skips_contents(node, style),
-                        *style.get_content_visibility()
-                            == stylo::values::specified::ContentVisibility::Auto,
-                    )
-                })
+                node.layout_computed_style()
+                    .map(|style| crate::layout::skips_contents(node, style))
             })
-            .unwrap_or((false, false));
+            .unwrap_or(false);
         let state = self.layout_state_mut();
-        let slot = state.slot_at(paragraph);
-        if slot.is_hidden() {
-            if slot.is_retained_hidden() {
-                state.park_skipped_text(paragraph);
-            } else {
-                state.clear_text_artifact(paragraph);
-            }
-        } else if skips_self.0 {
-            if skips_self.1 {
-                state.park_skipped_text(paragraph);
-            } else {
-                state.clear_text_artifact(paragraph);
-            }
+        if skips_self || state.slot_at(paragraph).is_hidden() {
+            state.clear_text_artifact(paragraph);
         }
     }
 
