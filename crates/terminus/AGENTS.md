@@ -397,9 +397,26 @@ Subsystems:
   chains and expands the boundary events, `event/boundary.rs`), the scroll kinematics (`motion.rs`)
   and the drags, flings, bounce backs, glides and auto-scrolls run over its
   scroll intents (`inertia.rs`), the pixels an adopted frame draws
-  (`images.rs`) and the window target (`graphics.rs`). Its compose key is
+  (`images.rs`) and the window target (`graphics.rs`). `WindowGraphics::from_surface`
+  picks the swap chain's first preferred `Rgba8Unorm` or `Bgra8Unorm` format
+  (on macOS `CAMetalLayer`, `Bgra8Unorm`). `WindowGraphics::render_and_present`
+  renders newly composed scenes directly into the swap-chain texture —
+  during live resize, an acquired image with stale dimensions renders unscaled
+  (cropped or clear-padded) until surface reconfiguration — using
+  `SharedRaster`'s `Rgba8Unorm` renderer or its lazily initialized single
+  non-`Rgba8Unorm` `(TextureFormat, Paired)` renderer alongside the `Rgba8Unorm`
+  offscreen/bake/canvas renderer, avoiding an `11.85 MB` (`1170 × 2532 × 4` @ 3x)
+  `RetainedTarget` texture per window and the per-frame full-screen blit;
+  `RetainedTarget` and its `TextureBlitter` allocate lazily only for cached
+  re-presents or CPU readback. Its compose key is
   the commit, the scroll generation and the revision of what the commit's
-  image draws resolve to, and a `filter`/`backdrop-filter` bake keys on the
+  image draws resolve to, plus equality of the sampled `SampledAnimations`
+  when `animation_now` is active (delay phases, `steps()` plateaus, and
+  clamped scroll timelines: across a plateau of `k` identical vsyncs after a
+  direct present, `k = 2` saves 1 blit and 0 renders while lazily building
+  `RetainedTarget` once, and render savings begin at `k >= 3` while vsync
+  wakeups, sampling, and blits still occur); and a
+  `filter`/`backdrop-filter` bake keys on the
   bitmaps its own range draws (`FilterGroup::pictures`), so a picture's new
   frame or a restore recomposes with no commit and re-bakes only the bakes
   that draw it; each owes one frame, and a picture that names its next

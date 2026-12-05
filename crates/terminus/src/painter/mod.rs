@@ -60,6 +60,7 @@ use crate::scroll::{
 use crate::style::device::Device;
 use crate::tree::document::NodeId;
 use crate::visual::container_timing::{ContainerPaint, ContainerTimer};
+use crate::visual::frame::SampledAnimations;
 use crate::visual::{CommittedFrame, HitTarget};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -336,7 +337,7 @@ impl Output {
             #[cfg(feature = "painter-test-utils")]
             Self::None => {}
             Self::Offscreen(gpu) => gpu.forget(),
-            Self::Window(graphics) => graphics.forget_filters(),
+            Self::Window(graphics) => graphics.forget_target(),
         }
     }
 
@@ -536,6 +537,8 @@ pub struct Painter {
     clock: FrameClock,
     scroll_intents: ScrollIntents,
     composed: Option<(ComposeKey, FrameSize)>,
+    composed_animations: Option<SampledAnimations>,
+    composed_uses_frame_scene: bool,
     composed_scene: DisplayList,
     composed_filters: Vec<Option<Texture>>,
     composed_vectors: Vec<Option<Texture>>,
@@ -1183,10 +1186,10 @@ fn settle_stretch_aware(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "one frame's whole path to pixels: the target, the three compose buffers, the \
-              frame, and the pixel table it draws from"
+    reason = "one frame's whole path to a display list: the target's bake caches, the three \
+              compose buffers, the frame, and the pixel table it draws from"
 )]
-fn compose_and_render(
+fn prepare_and_compose(
     output: &mut Output,
     buffer: &mut DisplayList,
     filtered: &mut Vec<Option<Texture>>,
@@ -1196,7 +1199,8 @@ fn compose_and_render(
     images: &[Option<ImageRef>],
     size: FrameSize,
     animation_now: Option<f64>,
-) -> Result<(), PainterError> {
+    sampled: Option<&SampledAnimations>,
+) -> Result<bool, PainterError> {
     if frame.draws_vectors() {
         output.prepare_vectors(frame, vectors)?;
     } else {
@@ -1215,25 +1219,45 @@ fn compose_and_render(
             filtered,
         )?;
     }
-    let scene = if intents.offsets.is_empty()
-        && animation_now.is_none()
-        && let Some(scene) = frame.scene()
-    {
-        scene
+    if intents.offsets.is_empty() && animation_now.is_none() && frame.scene().is_some() {
+        Ok(true)
     } else {
         buffer.reset();
-        frame.compose_target_into(
-            buffer,
-            (size.width, size.height),
-            images,
-            filtered,
-            vectors,
-            &|slot| intents.offset_for(slot.node),
-            animation_now,
-        );
-        &*buffer
-    };
-    output.render(scene, size)
+        if let Some(sampled) = sampled {
+            frame.compose_target_with_animations_into(
+                buffer,
+                (size.width, size.height),
+                images,
+                filtered,
+                vectors,
+                &|slot| intents.offset_for(slot.node),
+                sampled,
+            );
+        } else {
+            frame.compose_target_into(
+                buffer,
+                (size.width, size.height),
+                images,
+                filtered,
+                vectors,
+                &|slot| intents.offset_for(slot.node),
+                animation_now,
+            );
+        }
+        Ok(false)
+    }
+}
+
+fn cached_scene<'a>(
+    uses_frame_scene: bool,
+    composed_scene: &'a DisplayList,
+    frame: &'a CommittedFrame,
+) -> &'a DisplayList {
+    if uses_frame_scene {
+        frame.scene().expect("cached compose used frame.scene()")
+    } else {
+        composed_scene
+    }
 }
 
 fn route_published(
@@ -1294,6 +1318,8 @@ impl Painter {
             clock: FrameClock::new(),
             scroll_intents: ScrollIntents::new(),
             composed: None,
+            composed_animations: None,
+            composed_uses_frame_scene: false,
             composed_scene: DisplayList::new(),
             composed_filters: Vec::new(),
             composed_vectors: Vec::new(),
@@ -1433,6 +1459,8 @@ impl Painter {
 
     pub fn forget_target(&mut self) {
         self.composed = None;
+        self.composed_animations = None;
+        self.composed_uses_frame_scene = false;
         self.composed_filters.clear();
         self.composed_vectors.clear();
         self.output.forget();
@@ -1603,6 +1631,23 @@ impl Painter {
         Ok(true)
     }
 
+    fn invalidate_composed(&mut self) {
+        self.composed = None;
+        self.composed_animations = None;
+        self.composed_uses_frame_scene = false;
+    }
+
+    fn sync_lost_pixels(&mut self) {
+        let lost = self.output.lost_pixels();
+        if lost != self.lost_pixels {
+            self.lost_pixels = lost;
+            if !self.images.is_stale() {
+                self.images.mark_stale();
+                self.redraw_pending.set(true);
+            }
+        }
+    }
+
     fn render_frame(
         &mut self,
         frame: &CommittedFrame,
@@ -1610,8 +1655,42 @@ impl Painter {
         animation_now: Option<f64>,
         force: bool,
     ) -> Result<Option<Rendered>, PainterError> {
+        self.render_frame_with(frame, key, animation_now, force, None)
+    }
+
+    fn render_frame_with(
+        &mut self,
+        frame: &CommittedFrame,
+        key: ComposeKey,
+        animation_now: Option<f64>,
+        force: bool,
+        acquired: Option<AcquiredFrame>,
+    ) -> Result<Option<Rendered>, PainterError> {
         let size = self.frame_size;
-        if self.composed == Some((key, size)) && !force && animation_now.is_none() {
+        let cache_hit = self.composed == Some((key, size)) && !force;
+        let sampled = animation_now.map(|now| {
+            frame.sample_composed_animations(
+                &|slot| self.scroll_intents.offset_for(slot.node),
+                Some(now),
+            )
+        });
+        let unchanged = cache_hit
+            && match &sampled {
+                None => true,
+                Some(sampled) => self.composed_animations.as_ref() == Some(sampled),
+            };
+        if unchanged {
+            if let Some(acquired) = acquired {
+                let Output::Window(graphics) = &mut self.output else {
+                    unreachable!("a window frame is only begun on a window");
+                };
+                if !graphics.has_retained_target(size) {
+                    let scene =
+                        cached_scene(self.composed_uses_frame_scene, &self.composed_scene, frame);
+                    graphics.render_to_target(scene, size)?;
+                }
+                graphics.present(acquired);
+            }
             return Ok(None);
         }
         let start = self.paint_timing.enabled.then(ClockInstant::now);
@@ -1624,7 +1703,7 @@ impl Painter {
             images,
             ..
         } = &mut *self;
-        let rendered = compose_and_render(
+        let composed = prepare_and_compose(
             output,
             composed_scene,
             composed_filters,
@@ -1634,15 +1713,27 @@ impl Painter {
             images.resolved(),
             size,
             animation_now,
+            sampled.as_ref(),
         );
-        let lost = self.output.lost_pixels();
-        if lost != self.lost_pixels {
-            self.lost_pixels = lost;
-            if !self.images.is_stale() {
-                self.images.mark_stale();
-                self.redraw_pending.set(true);
+        let uses_frame_scene = match composed {
+            Ok(uses_frame_scene) => uses_frame_scene,
+            Err(error) => {
+                self.sync_lost_pixels();
+                self.invalidate_composed();
+                return Err(error);
             }
-        }
+        };
+        let scene = cached_scene(uses_frame_scene, composed_scene, frame);
+        let rendered = match acquired {
+            Some(acquired) => {
+                let Output::Window(graphics) = output else {
+                    unreachable!("a window frame is only begun on a window");
+                };
+                graphics.render_and_present(scene, acquired)
+            }
+            None => output.render(scene, size),
+        };
+        self.sync_lost_pixels();
         match rendered {
             Ok(()) => {
                 let span = start.map(|start| ComposeSpan {
@@ -1650,10 +1741,12 @@ impl Painter {
                     end: ClockInstant::now(),
                 });
                 self.composed = Some((key, size));
+                self.composed_animations = sampled;
+                self.composed_uses_frame_scene = uses_frame_scene;
                 Ok(Some(Rendered { span }))
             }
             Err(error) => {
-                self.composed = None;
+                self.invalidate_composed();
                 Err(error)
             }
         }
@@ -1701,17 +1794,14 @@ impl Painter {
             self.images.revision(),
         );
         let animation_now = frame.has_live_curves().then_some(now);
-        let rendered = match self.render_frame(&frame, key, animation_now, false) {
-            Ok(rendered) => rendered,
-            Err(error) => {
-                self.render_failed = true;
-                return Err(error);
-            }
-        };
-        let Output::Window(graphics) = &mut self.output else {
-            unreachable!("a window frame is only begun on a window");
-        };
-        graphics.present(acquired);
+        let rendered =
+            match self.render_frame_with(&frame, key, animation_now, false, Some(acquired)) {
+                Ok(rendered) => rendered,
+                Err(error) => {
+                    self.render_failed = true;
+                    return Err(error);
+                }
+            };
         if let Some(rendered) = rendered {
             self.note_presented(&frame, rendered);
         }
@@ -1788,6 +1878,13 @@ impl Painter {
             );
             let animation_now = frame.has_live_curves().then_some(now);
             self.render_frame(&frame, key, animation_now, false)?;
+            if let Output::Window(ref mut graphics) = self.output
+                && !graphics.has_retained_target(size)
+            {
+                let scene =
+                    cached_scene(self.composed_uses_frame_scene, &self.composed_scene, &frame);
+                graphics.render_to_target(scene, size)?;
+            }
         }
         if self.images.awaits() {
             return Err(awaited());
@@ -2021,5 +2118,258 @@ mod painter_tests {
         assert!(painter.adopt(Some(frame), Some(&NoImages)));
         assert!(painter.frame().is_some(), "a frame is adopted");
         assert!(matches!(painter.begin_draw(), Ok(None)));
+    }
+
+    #[test]
+    fn unchanged_animation_samples_skip_recompose_and_render() {
+        let mut document: Document<()> = Document::new(device(), "page", ());
+        document.add_stylesheet(
+            "page { width: 200px; height: 200px; }
+             .mover { position: absolute; left: 0; top: 0; width: 40px; height: 40px;
+                      background-color: blue;
+                      animation: step-slide 2s steps(2, end) 1s infinite; }
+             @keyframes step-slide {
+                 from { transform: translateX(20px); }
+                 to { transform: translateX(100px); }
+             }",
+            crate::style::engine::StylesheetOrigin::Author,
+        );
+        let root = document.document_element().id();
+        let mover = document.create_element("view", ());
+        document.add_class(mover, "mover");
+        document.append_child(root, mover);
+        document.render();
+        document.advance_animations(0.0);
+        let frame = document.commit();
+        assert!(frame.has_live_curves());
+
+        let mut painter = painter();
+        assert!(painter.adopt(Some(frame.clone()), Some(&NoImages)));
+        let key = (
+            frame.commit_id(),
+            painter.scroll_intents.generation,
+            painter.images.revision(),
+        );
+
+        assert!(
+            painter
+                .render_frame(&frame, key, Some(0.1), false)
+                .expect("first delay frame renders")
+                .is_some(),
+            "initial compose renders"
+        );
+        assert!(
+            painter
+                .render_frame(&frame, key, Some(0.8), false)
+                .expect("second delay frame succeeds")
+                .is_none(),
+            "delay plateau with identical samples skips re-compose and render"
+        );
+
+        assert!(
+            painter
+                .render_frame(&frame, key, Some(1.1), false)
+                .expect("step 0 renders")
+                .is_some(),
+            "entering step 0 produces a new sample and renders"
+        );
+        assert!(
+            painter
+                .render_frame(&frame, key, Some(1.8), false)
+                .expect("step 0 hold succeeds")
+                .is_none(),
+            "step 0 plateau skips re-compose and render"
+        );
+
+        assert!(
+            painter
+                .render_frame(&frame, key, Some(2.1), false)
+                .expect("step 1 renders")
+                .is_some(),
+            "step 1 transition renders"
+        );
+        assert!(
+            painter
+                .render_frame(&frame, key, Some(2.8), false)
+                .expect("step 1 hold succeeds")
+                .is_none(),
+            "step 1 plateau skips re-compose and render"
+        );
+        assert!(
+            painter
+                .render_frame(&frame, key, Some(2.8), true)
+                .expect("forced render succeeds")
+                .is_some(),
+            "force = true still renders"
+        );
+    }
+
+    #[test]
+    fn clamped_scroll_timeline_with_held_clock_curve_skips_until_scroll_or_step_changes() {
+        let mut document: Document<()> = Document::new(device(), "page", ());
+        document.add_stylesheet(
+            "page { display: flex; width: 200px; height: 200px; }
+             .scroller { display: flex; overflow: scroll; width: 100px; height: 100px;
+                         scroll-timeline-name: --track; }
+             .filler { flex-shrink: 0; width: 100px; height: 300px; }
+             .bar { width: 50px; height: 20px; background-color: green;
+                    animation: bar-move 1s linear both;
+                    animation-timeline: --track; }
+             .clock { width: 20px; height: 20px; background-color: red;
+                      animation: clock-step 2s steps(2, end) infinite; }
+             @keyframes bar-move {
+                 from { transform: translateX(0px); }
+                 to { transform: translateX(50px); }
+             }
+             @keyframes clock-step {
+                 from { opacity: 0.2; }
+                 to { opacity: 1.0; }
+             }",
+            crate::style::engine::StylesheetOrigin::Author,
+        );
+        let root = document.document_element().id();
+        let scroller = document.create_element("view", ());
+        document.add_class(scroller, "scroller");
+        document.append_child(root, scroller);
+        let filler = document.create_element("view", ());
+        document.add_class(filler, "filler");
+        document.append_child(scroller, filler);
+        let bar = document.create_element("view", ());
+        document.add_class(bar, "bar");
+        document.append_child(scroller, bar);
+        let clock = document.create_element("view", ());
+        document.add_class(clock, "clock");
+        document.append_child(root, clock);
+        document.render();
+        document.advance_animations(0.0);
+        let frame = document.commit();
+        assert!(frame.has_live_curves());
+
+        let mut painter = painter();
+        assert!(painter.adopt(Some(frame.clone()), Some(&NoImages)));
+        let key = |painter: &Painter| {
+            (
+                frame.commit_id(),
+                painter.scroll_intents.generation,
+                painter.images.revision(),
+            )
+        };
+
+        assert!(
+            painter
+                .render_frame(&frame, key(&painter), Some(0.1), false)
+                .expect("initial render")
+                .is_some()
+        );
+        assert!(
+            painter
+                .render_frame(&frame, key(&painter), Some(0.8), false)
+                .expect("plateau render")
+                .is_none(),
+            "clamped scroll timeline + step hold skips redundant render"
+        );
+
+        painter
+            .scroll_intents
+            .write(scroller, euclid::default::Vector2D::new(0.0, 100.0));
+        painter.scroll_intents.generation += 1;
+        assert!(
+            painter
+                .render_frame(&frame, key(&painter), Some(0.9), false)
+                .expect("scroll update renders")
+                .is_some(),
+            "changing scroll generation invalidates compose key and renders"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn window_capture_while_attached_populates_retained_target_and_forget_view_does_not() {
+        use objc2_quartz_core::CAMetalLayer;
+
+        use super::graphics::WindowGraphics;
+        use super::{FrameSize, Output, Viewport};
+        use crate::render::gpu::SharedGpu;
+
+        let size = FrameSize {
+            width: 80,
+            height: 60,
+        };
+        let window_painter = |layer: &CAMetalLayer| {
+            let shared = SharedGpu::offscreen().expect("a usable GPU adapter is mandatory");
+            let instance = shared.instance().clone();
+            #[expect(
+                unsafe_code,
+                reason = "wgpu takes a bare CAMetalLayer as a raw pointer"
+            )]
+            // SAFETY: `layer` outlives the returned painter, which owns the surface.
+            let surface = unsafe {
+                instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(
+                    std::ptr::from_ref::<CAMetalLayer>(layer).cast_mut().cast(),
+                ))
+            }
+            .expect("wgpu builds a surface over a CAMetalLayer");
+            let gpu = pollster::block_on(SharedGpu::presenting(Some(shared), instance, &surface))
+                .expect("the shared adapter presents to the layer");
+            let graphics = WindowGraphics::from_surface_for_test(gpu, surface, size)
+                .expect("the window stack builds over the layer");
+            Painter::with_output(
+                Viewport::new(80.0, 60.0),
+                size,
+                Output::Window(Box::new(graphics)),
+                POLICY,
+            )
+        };
+
+        let mut document: Document<()> = Document::new(device(), "page", ());
+        document.add_stylesheet(
+            "page { display: block; width: 80px; height: 60px; background-color: rgb(20, 140, 220); }",
+            crate::style::engine::StylesheetOrigin::Author,
+        );
+        document.render();
+        let frame = document.commit();
+
+        let layer_a = CAMetalLayer::new();
+        let mut attached = window_painter(&layer_a);
+        assert!(attached.adopt(Some(frame.clone()), Some(&NoImages)));
+        let wf = attached
+            .begin_draw()
+            .expect("begin_draw succeeds")
+            .expect("window frame acquired");
+        attached.finish_draw(wf).expect("finish_draw succeeds");
+        assert!(
+            matches!(&attached.output, Output::Window(g) if !g.has_retained_target(size)),
+            "direct swapchain present leaves RetainedTarget unallocated"
+        );
+        let shot = attached
+            .capture(0.0)
+            .expect("capture while attached lazily populates RetainedTarget");
+        assert!(
+            matches!(&attached.output, Output::Window(g) if g.has_retained_target(size)),
+            "capture populates RetainedTarget from the cached display list"
+        );
+        assert_eq!(shot.pixels[..4], [20, 140, 220, 255]);
+        drop(attached);
+        drop(layer_a);
+
+        let layer_b = CAMetalLayer::new();
+        let mut detached = window_painter(&layer_b);
+        assert!(detached.adopt(Some(frame), Some(&NoImages)));
+        let wf = detached
+            .begin_draw()
+            .expect("begin_draw succeeds")
+            .expect("window frame acquired");
+        detached.finish_draw(wf).expect("finish_draw succeeds");
+        detached.forget_view();
+        assert!(
+            matches!(&detached.output, Output::Window(g) if !g.has_retained_target(size)),
+            "forget_view does not allocate or render RetainedTarget"
+        );
+        assert!(
+            detached.capture(0.0).is_err(),
+            "capture after forget_view without a retained target fails"
+        );
+        drop(detached);
+        drop(layer_b);
     }
 }
