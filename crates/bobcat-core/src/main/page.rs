@@ -397,6 +397,7 @@ impl Page {
             }
             ToMain::TextInputSource(source) => runtime.set_text_input_source(source),
             ToMain::DeviceSize(device) => runtime.set_device_size(device),
+            ToMain::RegisterFallbackFont(font) => runtime.register_fallback_font(font),
             ToMain::Vsync(milliseconds) => {
                 if let Err(error) = runtime.vsync(js, milliseconds) {
                     policy::report(self, Scene::Frame, error.into_script_error());

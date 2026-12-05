@@ -55,6 +55,7 @@ mod link;
 #[path = "main/lib.rs"]
 mod main;
 pub mod native_module;
+pub mod network;
 #[path = "paint/lib.rs"]
 mod paint;
 pub mod performance;

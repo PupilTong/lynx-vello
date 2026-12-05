@@ -6,8 +6,10 @@
 //! constructing the [`Resources`](crate::Resources) and hands to a thread
 //! named `bobcat-resources-driver`, which drives it and shuts it down. Its
 //! blocking pool runs every transport read, preprocessing pass, platform
-//! decode and SVG document parse. Browser IO has no runtime here at all — it
-//! runs as local futures on the Render Worker's event loop.
+//! decode and SVG document parse. Its IO driver carries the native WebSocket
+//! connections, each one task (`transport::socket`). Browser IO has no
+//! runtime here at all — it runs as local futures on the Render Worker's
+//! event loop.
 //!
 //! Images wake the host to service reports; sources complete directly into
 //! main's FIFO, whose lifecycle notifications subsequently wake the host. An
@@ -46,6 +48,7 @@ impl Executor {
             .thread_name("bobcat-resources")
             .max_blocking_threads(threads)
             .enable_time()
+            .enable_io()
             .build()
             .expect("the bobcat-resources runtime must initialize");
         let handle = runtime.handle().clone();
@@ -121,8 +124,13 @@ impl Drop for Executor {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) async fn sleep(duration: std::time::Duration) {
+    tokio::time::sleep(duration).await;
+}
+
+#[cfg(target_arch = "wasm32")]
+pub async fn sleep(duration: std::time::Duration) {
     use js_sys::wasm_bindgen::{JsCast, JsValue};
 
     let millis = i32::try_from(duration.as_millis().saturating_add(1)).unwrap_or(i32::MAX);

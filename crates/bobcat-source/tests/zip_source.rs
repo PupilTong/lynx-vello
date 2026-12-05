@@ -60,6 +60,8 @@ mod offline {
     pub struct NoFetch;
 
     impl Fetch for NoFetch {
+        type Stream = vant::NoStream;
+
         fn fetch_blocking(&self, _request: &Request) -> Option<Result<Response, Failure>> {
             None
         }
@@ -99,12 +101,14 @@ mod offline {
         type AsyncStore = NoStore;
         type Decoder = NoDecoder;
         type Media = vant::media::NoMedia;
+        type Sockets = vant::NoSockets;
 
         fn into_parts(self) -> Parts<NoFetch, NoStore, NoStore, NoDecoder> {
             Parts {
                 fetch: NoFetch,
                 decoder: NoDecoder,
                 media: vant::media::NoMedia,
+                sockets: vant::NoSockets,
                 bytes: None,
                 artifacts: None,
             }

@@ -20,6 +20,15 @@ CSS parsing belongs in `bobcat-core`. A canvas or image bitmap moves between a
 view's realms by token (`canvasDetach`/`canvasAttach`,
 `crates/bobcat-core/docs/canvas.md`).
 
+The network module is yours too: `crates/bobcat-core/src/network.rs`, the
+`bobcat-internal:network` host module of every worker realm, and the
+`bobcat:websocket` and `bobcat:event-source` modules
+(`packages/bobcat-element/src/websocket.ts`, `event-source.ts`) that install
+the standard `WebSocket` and `EventSource` globals over it. A connection is
+the embedder's: a realm hands it to `ResourceFetcher::connection`, and the
+sockets and streams themselves are `crates/bobcat-resources`' and
+`crates/bobcat-wasm`'s (`crates/bobcat-core/docs/network.md`).
+
 ## Read first
 
 - `AGENTS.md`: "JavaScript data ownership" and Standards policy.
@@ -329,7 +338,7 @@ Shorthand `lynx/`, `lynx-stack/`, `Paws/`; absolute paths live once in AGENTS.md
   (Rstest). CI also asserts `packages/bobcat-element/dist` stays untracked.
 - Screenshot goldens: `PRIME_RADIANT_UPDATE_SNAPSHOTS=1` only after looking at the
   PNG.
-- The PR body needs before/after Mermaid diagrams
+- The PR body needs before/after diagrams as SVG or PNG images, not Mermaid
   (`.github/pull_request_template.md`, AGENTS.md "Pull-request descriptions").
 - In your report: each new file and why it is in that crate; anything you wrote
   that repeats existing code, with the reason; the checks you ran with their

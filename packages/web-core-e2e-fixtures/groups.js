@@ -108,7 +108,10 @@ export const groups = [
     splitChunks: { preset: "per-package", filename: "[name].[contenthash:8].js" },
   },
   // A development-mode card whose asset prefix deliberately points nowhere:
-  // the case is that a card still comes up when its own assets 404.
+  // the case is that a card still comes up when its own assets 404. Its
+  // hot-update client opens `ws://<the building machine's first non-internal
+  // IPv4 address>/rsbuild-hmr` on the background thread; when that fails it
+  // logs to the console and retries with a growing delay.
   {
     name: "mode-dev-with-all-in-one",
     matches: (name) => name === "config-mode-dev-with-all-in-one",

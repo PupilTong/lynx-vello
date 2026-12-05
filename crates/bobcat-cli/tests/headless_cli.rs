@@ -277,6 +277,94 @@ fn the_editing_commands_type_compose_and_commit_into_a_host() {
     );
 }
 
+#[test]
+fn the_measurement_commands_time_frames_and_turn_the_wheel() {
+    let gpu = prime_radiant::headless("the_measurement_commands_time_frames_and_turn_the_wheel");
+    drop(gpu);
+
+    let root = std::env::temp_dir().join(format!(
+        "bobcat-cli-e2e-{}-{}",
+        std::process::id(),
+        NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&root).unwrap();
+    let xml_path = root.join("measured.lynx.xml");
+    std::fs::write(&xml_path, styled_lynx_xml()).unwrap();
+    let input = url::Url::from_file_path(&xml_path)
+        .expect("absolute temporary path")
+        .to_string();
+
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_bobcat"))
+        .args(["-i", &input, "--headless", "--viewport", "32x24"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start interactive bobcat");
+    write!(
+        child.stdin.take().expect("piped stdin"),
+        "frames 3\nwheel 16 12 0 10\nframe\nshow memory steady\nshow memory a=b\nframes 0\nquit\n"
+    )
+    .unwrap();
+    let output = child
+        .wait_with_output()
+        .expect("wait for interactive bobcat");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "interactive bobcat failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    let frames: Vec<&str> = stdout
+        .lines()
+        .filter(|line| line.starts_with("frames "))
+        .collect();
+    assert_eq!(frames.len(), 1, "one frames line in:\n{stdout}");
+    let fields: Vec<(&str, u128)> = frames[0]
+        .split_whitespace()
+        .skip(1)
+        .map(|field| {
+            let (key, value) = field.split_once('=').expect("key=value field");
+            (key, value.parse().expect("integer value"))
+        })
+        .collect();
+    let keys: Vec<&str> = fields.iter().map(|(key, _)| *key).collect();
+    assert_eq!(
+        keys,
+        [
+            "count",
+            "draw_us_median",
+            "draw_us_min",
+            "draw_us_max",
+            "turn_us_median",
+            "turn_us_min",
+            "turn_us_max",
+        ]
+    );
+    assert_eq!(fields[0].1, 3);
+    assert!(fields[2].1 <= fields[1].1 && fields[1].1 <= fields[3].1);
+    assert!(fields[5].1 <= fields[4].1 && fields[4].1 <= fields[6].1);
+    assert!(fields[3].1 <= fields[6].1, "a draw is part of its turn");
+    assert!(
+        stdout.contains("Rendered one frame."),
+        "the frame after the wheel turn: {stdout}"
+    );
+    assert_eq!(
+        stdout
+            .lines()
+            .filter(|line| line.starts_with("memory: this binary has no memory probe"))
+            .count(),
+        1,
+        "the probe-less reading in:\n{stdout}"
+    );
+    assert!(
+        stderr.contains("usage: show memory [LABEL]") && stderr.contains("usage: frames N"),
+        "the invalid label and count are refused: {stderr}"
+    );
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 fn styled_lynx_xml() -> String {
     concat!(
         "\u{feff}\n",

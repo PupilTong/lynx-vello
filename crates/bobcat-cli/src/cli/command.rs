@@ -16,10 +16,13 @@ Commands:
   set vsync FPS            set the headless frame rate (1..1000)
   show vsync               print the current headless frame rate
   tap X Y                  tap with a finger at viewport CSS px X,Y
+  wheel X Y DX DY          turn the wheel by DX,DY at viewport CSS px X,Y
   key KEY [TEXT]           press and release KEY (a W3C key value), typing TEXT
   compose TEXT [START END] set the input-method composition, selection in UTF-16 units
   commit TEXT              commit TEXT through the input method
   show text-input          print the focused editing host's text input state
+  show memory [LABEL]      print one memory reading (default label: memory)
+  frames N                 render N frames (1..10000) and print their timings
   help | ?                 show this help
   quit | q                 exit";
 
@@ -32,6 +35,12 @@ pub(crate) enum Command {
     SetVsync(NonZeroU32),
     ShowVsync,
     Tap(f32, f32),
+    Wheel {
+        x: f32,
+        y: f32,
+        dx: f32,
+        dy: f32,
+    },
     Key {
         key: String,
         text: Option<String>,
@@ -42,6 +51,8 @@ pub(crate) enum Command {
     },
     Commit(String),
     ShowTextInput,
+    ShowMemory(String),
+    Frames(u32),
     Help,
     Quit,
     Invalid(String),
@@ -64,6 +75,8 @@ pub(crate) fn parse(line: &str) -> Option<Command> {
         "set" => Some(parse_set(arguments)),
         "show" => Some(parse_show(arguments)),
         "tap" => Some(parse_tap(arguments)),
+        "wheel" => Some(parse_wheel(arguments)),
+        "frames" => Some(parse_frames(arguments)),
         "key" => Some(parse_key(arguments)),
         "compose" => Some(parse_compose(arguments)),
         "commit" => Some(parse_commit(arguments)),
@@ -127,10 +140,38 @@ fn parse_set(arguments: &str) -> Command {
 }
 
 fn parse_show(arguments: &str) -> Command {
-    match arguments {
-        "vsync" => Command::ShowVsync,
-        "text-input" => Command::ShowTextInput,
-        _ => Command::Invalid("usage: show vsync | show text-input".to_owned()),
+    let usage =
+        || Command::Invalid("usage: show vsync | show text-input | show memory [LABEL]".to_owned());
+    let mut words = arguments.split_whitespace();
+    match (words.next(), words.next(), words.next()) {
+        (Some("vsync"), None, None) => Command::ShowVsync,
+        (Some("text-input"), None, None) => Command::ShowTextInput,
+        (Some("memory"), None, None) => Command::ShowMemory("memory".to_owned()),
+        (Some("memory"), Some(label), None) if !label.contains('=') => {
+            Command::ShowMemory(label.to_owned())
+        }
+        (Some("memory"), ..) => {
+            Command::Invalid("usage: show memory [LABEL] (one word with no `=`)".to_owned())
+        }
+        _ => usage(),
+    }
+}
+
+fn parse_frames(arguments: &str) -> Command {
+    match arguments.parse::<u32>() {
+        Ok(count) if (1..=10_000).contains(&count) => Command::Frames(count),
+        _ => Command::Invalid("usage: frames N (where N is from 1 through 10000)".to_owned()),
+    }
+}
+
+fn parse_wheel(arguments: &str) -> Command {
+    let numbers: Option<Vec<f32>> = arguments
+        .split_whitespace()
+        .map(|word| word.parse::<f32>().ok().filter(|value| value.is_finite()))
+        .collect();
+    match numbers.as_deref() {
+        Some(&[x, y, dx, dy]) => Command::Wheel { x, y, dx, dy },
+        _ => Command::Invalid("usage: wheel X Y DX DY (viewport CSS px)".to_owned()),
     }
 }
 
@@ -337,6 +378,64 @@ mod tests {
             parse("show text-input"),
             Some(Command::ShowTextInput)
         ));
+    }
+
+    #[test]
+    fn parses_the_measurement_commands() {
+        assert!(matches!(
+            parse("show memory"),
+            Some(Command::ShowMemory(label)) if label == "memory"
+        ));
+        assert!(matches!(
+            parse("show memory after-wheel"),
+            Some(Command::ShowMemory(label)) if label == "after-wheel"
+        ));
+        assert!(matches!(
+            parse("show memory a=b"),
+            Some(Command::Invalid(_))
+        ));
+        assert!(matches!(
+            parse("show memory two words"),
+            Some(Command::Invalid(_))
+        ));
+        assert!(matches!(parse("show vsync now"), Some(Command::Invalid(_))));
+
+        assert!(matches!(parse("frames 60"), Some(Command::Frames(60))));
+        assert!(matches!(
+            parse("frames 10000"),
+            Some(Command::Frames(10_000))
+        ));
+        for invalid in [
+            "frames",
+            "frames 0",
+            "frames 10001",
+            "frames 5 5",
+            "frames x",
+        ] {
+            assert!(
+                matches!(parse(invalid), Some(Command::Invalid(_))),
+                "`{invalid}` must be rejected"
+            );
+        }
+
+        let Some(Command::Wheel { x, y, dx, dy }) = parse("wheel 195 400 0 -300.5") else {
+            panic!("expected wheel command");
+        };
+        assert_eq!(
+            [x, y, dx, dy].map(f32::to_bits),
+            [195f32, 400.0, 0.0, -300.5].map(f32::to_bits)
+        );
+        for invalid in [
+            "wheel 1 2 3",
+            "wheel 1 2 3 4 5",
+            "wheel 1 2 3 NaN",
+            "wheel 1 2 inf 4",
+        ] {
+            assert!(
+                matches!(parse(invalid), Some(Command::Invalid(_))),
+                "`{invalid}` must be rejected"
+            );
+        }
     }
 
     #[test]
