@@ -113,11 +113,16 @@ fetch (`sources.rs`, `registered_answer`, which also answers a pre-parsed
 sheet and `Registered::Text`). When no background install holds the URL, a
 `Registered::Text` module request answers `LoadedSource::Module` directly
 from its `Arc<str>` with no copy, no `fetch_job`, and no `preprocess` —
-synchronously unless `CodeCache::needs_preload` indicates a stored artifact
-must be admitted first (in which case only code-cache preloading runs); a
-`Registered::Text` stylesheet request similarly answers `StyleSheetSource::Text`
-without fetching, while plain `Fetch`/`Font`/local reads borrow its UTF-8 bytes
-as zero-copy `Bytes` via `vant::registry::text_bytes`. Any other request for a
+synchronously unless `CodeCache::plan_preload` (which takes the index mutex
+synchronously to refresh `last_used` for resident entries and returns `None` when
+no disk read or touch is due) returns preload work to run off the embedder's
+thread without re-hashing; a `Registered::Text` stylesheet request similarly
+answers `StyleSheetSource::Text` without fetching, while plain
+`Fetch`/`Font`/local reads borrow its UTF-8 bytes as zero-copy `Bytes` via
+`vant::registry::text_bytes`. `Registered::Text` skips `vant::preprocess`
+U+FEFF BOM stripping (ECMAScript treats U+FEFF as whitespace so scripts are
+unaffected; an XML `<style>` starting with U+FEFF reaches the CSS parser as
+registered). Any other request for a
 `ModuleBytecode` URL fails in the transport with `UnsupportedOperation`
 ("registered as module bytecode"), as one for a URL registered as a pre-parsed
 sheet does. Neither this crate nor the engine checks bytecode bytes: the

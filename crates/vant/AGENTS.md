@@ -133,9 +133,10 @@ type and depends only on `bytes`, `http`, `url`, `serde_json`, `thiserror`,
   docs stating the rule each overlap of calls follows (two preloads of one
   source both read; a key whose put or delete is in flight is not written
   again; a read that fails deletes only the indexing it was issued for), and
-  both expose `needs_preload(SourceDigest, SystemTime)` over the shared `Index`
-  to report whether any stored variant is absent from `Artifacts` or due for
-  a touch. A key is a `SourceDigest` (128-bit
+  both expose `plan_preload(SourceDigest, SystemTime) -> Option<PreloadPlan>` and
+  `run_preload(PreloadPlan)` over the shared `Index` (`plan_preload` refreshes
+  `last_used` in memory for resident variants even within the 24h touch window
+  and returns `None` when no disk read or touch is due). A key is a `SourceDigest` (128-bit
   SipHash-1-3 of the text) and a `Variant` (what the derivation bakes in
   beyond the text) under an `EngineId`; a stored entry is `magic | format |
   engine | source | variant | length | crc64 | payload`, and `decode` is the
@@ -146,8 +147,8 @@ type and depends only on `bytes`, `http`, `url`, `serde_json`, `thiserror`,
 - **The registry** (`registry`): contents the embedder already holds, served
   under a URL of its choosing. `Registry<S, M>` maps a normalized URL to a
   `Registered<S, M>` — bytes with an optional media type, validated UTF-8 text
-  (`Text { text: Arc<str>, media_type }`, whose `as_bytes` / `text_bytes`
-  borrows UTF-8 bytes as zero-copy `Bytes`), a stylesheet the
+  (`Text { text: Arc<str>, media_type }`, whose UTF-8 bytes can be borrowed as
+  zero-copy `Bytes` via `text_bytes`), a stylesheet the
   host already parsed, or module bytecode of the host's script engine — and is
   generic over that stylesheet type `S` and that module bytecode type `M`,
   since this crate names no style type and no engine. It never reads a

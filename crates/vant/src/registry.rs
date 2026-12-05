@@ -41,22 +41,6 @@ pub enum Registered<S, M> {
     ModuleBytecode(M),
 }
 
-impl<S, M> Registered<S, M> {
-    /// Returns the raw payload bytes and media type when this entry holds raw
-    /// bytes or UTF-8 text (zero-copy over the underlying `Arc<str>`).
-    #[must_use]
-    pub fn as_bytes(&self) -> Option<(Bytes, Option<MediaType>)> {
-        match self {
-            Self::Bytes { bytes, media_type } => Some((bytes.clone(), media_type.clone())),
-            Self::Text { text, media_type } => {
-                Some((text_bytes(Arc::clone(text)), media_type.clone()))
-            }
-            Self::StyleSheet(_) | Self::ModuleBytecode(_) => None,
-        }
-    }
-}
-
-/// Borrows an `Arc<str>`'s UTF-8 bytes as a zero-copy [`Bytes`].
 #[must_use]
 pub fn text_bytes(text: Arc<str>) -> Bytes {
     struct TextOwner(Arc<str>);
@@ -165,9 +149,7 @@ pub trait Register<S, M> {
         url: &str,
         text: impl Into<Arc<str>>,
         media_type: Option<&str>,
-    ) -> Result<Url, RegisterError> {
-        self.register(url, text_bytes(text.into()), media_type)
-    }
+    ) -> Result<Url, RegisterError>;
 
     fn register_style_sheet(&self, url: &str, sheet: Arc<S>) -> Result<Url, RegisterError>;
 
@@ -432,15 +414,10 @@ mod tests {
             Some("text/javascript")
         );
 
-        let (bytes, borrowed_media) = found.as_bytes().expect("text has raw UTF-8 bytes");
+        let bytes = text_bytes(Arc::clone(text));
         assert_eq!(bytes.as_ptr(), source.as_ptr());
         assert_eq!(&bytes[..], source.as_bytes());
-        assert_eq!(
-            borrowed_media.as_ref().map(MediaType::essence),
-            Some("text/javascript")
-        );
 
-        // Replacing with bytes and back works cleanly.
         registrar
             .register("app://host/entry.js", b"1".as_slice(), None)
             .expect("a valid URL");
@@ -451,7 +428,7 @@ mod tests {
     }
 
     #[test]
-    fn default_register_text_delegates_to_register_bytes() {
+    fn register_text_can_forward_to_bytes_via_text_bytes() {
         struct BytesOnly(Registrar<Sheet, Module>);
 
         impl Register<Sheet, Module> for BytesOnly {
@@ -462,6 +439,15 @@ mod tests {
                 media_type: Option<&str>,
             ) -> Result<Url, RegisterError> {
                 self.0.register(url, bytes, media_type)
+            }
+
+            fn register_text(
+                &self,
+                url: &str,
+                text: impl Into<Arc<str>>,
+                media_type: Option<&str>,
+            ) -> Result<Url, RegisterError> {
+                self.0.register(url, text_bytes(text.into()), media_type)
             }
 
             fn register_style_sheet(
