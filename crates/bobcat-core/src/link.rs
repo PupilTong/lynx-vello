@@ -195,6 +195,7 @@ pub(crate) enum ToMain {
     Edit(terminus::link::editing::Command),
     TextInputSource(crate::editing::TextInputSource),
     DeviceSize(crate::view::DeviceSize),
+    RegisterFallbackFont(terminus::link::FontBlob),
     Posted,
     ImageEvents(Vec<terminus::link::ImageEvent>),
     ModuleCallback {
