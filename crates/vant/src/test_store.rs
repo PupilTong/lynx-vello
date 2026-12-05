@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Barrier, Condvar, Mutex, MutexGuard};
 use std::task::{Context, Poll, Waker};
 use std::time::SystemTime;
 
@@ -203,4 +203,176 @@ pub(crate) fn block_on<F: Future>(future: F) -> F::Output {
         }
     }
     panic!("the future waits on a held store call")
+}
+
+pub(crate) struct Gate {
+    state: Mutex<(bool, bool)>,
+    condvar: Condvar,
+}
+
+impl Gate {
+    pub(crate) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            state: Mutex::new((false, false)),
+            condvar: Condvar::new(),
+        })
+    }
+
+    pub(crate) fn enter_and_wait(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.0 = true;
+        self.condvar.notify_all();
+        while !state.1 {
+            state = self.condvar.wait(state).unwrap();
+        }
+    }
+
+    pub(crate) fn wait_entered(&self) {
+        let mut state = self.state.lock().unwrap();
+        while !state.0 {
+            state = self.condvar.wait(state).unwrap();
+        }
+    }
+
+    pub(crate) fn release(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.1 = true;
+        self.condvar.notify_all();
+    }
+}
+
+#[derive(Clone)]
+pub(crate) enum BlockHook {
+    Gate(Arc<Gate>),
+    Barrier {
+        barrier: Arc<Barrier>,
+        remaining: usize,
+    },
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct BlockingStore {
+    pub(crate) inner: MemStore,
+    hooks: Arc<Mutex<HashMap<(Op, String), BlockHook>>>,
+    after_hooks: Arc<Mutex<HashMap<(Op, String), BlockHook>>>,
+}
+
+impl BlockingStore {
+    pub(crate) fn gate(&self, op: Op, key: impl Into<String>) -> Arc<Gate> {
+        let gate = Gate::new();
+        self.hooks
+            .lock()
+            .unwrap()
+            .insert((op, key.into()), BlockHook::Gate(Arc::clone(&gate)));
+        gate
+    }
+
+    pub(crate) fn gate_after(&self, op: Op, key: impl Into<String>) -> Arc<Gate> {
+        let gate = Gate::new();
+        self.after_hooks
+            .lock()
+            .unwrap()
+            .insert((op, key.into()), BlockHook::Gate(Arc::clone(&gate)));
+        gate
+    }
+
+    pub(crate) fn barrier(
+        &self,
+        op: Op,
+        key: impl Into<String>,
+        barrier: Arc<Barrier>,
+        parties: usize,
+    ) {
+        self.hooks.lock().unwrap().insert(
+            (op, key.into()),
+            BlockHook::Barrier {
+                barrier,
+                remaining: parties,
+            },
+        );
+    }
+
+    fn run_hook(hooks: &Mutex<HashMap<(Op, String), BlockHook>>, op: Op, key: &str) {
+        let map_key = (op, key.to_owned());
+        let mut hooks = hooks.lock().unwrap();
+        match hooks.get_mut(&map_key) {
+            Some(BlockHook::Gate(_)) => {
+                let Some(BlockHook::Gate(gate)) = hooks.remove(&map_key) else {
+                    unreachable!();
+                };
+                drop(hooks);
+                gate.enter_and_wait();
+            }
+            Some(BlockHook::Barrier { barrier, remaining }) => {
+                let barrier = Arc::clone(barrier);
+                *remaining -= 1;
+                if *remaining == 0 {
+                    hooks.remove(&map_key);
+                }
+                drop(hooks);
+                barrier.wait();
+            }
+            None => {}
+        }
+    }
+
+    fn pause_if_hooked(&self, op: Op, key: &str) {
+        Self::run_hook(&self.hooks, op, key);
+    }
+
+    fn pause_after_if_hooked(&self, op: Op, key: &str) {
+        Self::run_hook(&self.after_hooks, op, key);
+    }
+}
+
+impl Store for BlockingStore {
+    fn scan(&self) -> Result<Vec<Meta>, StoreError> {
+        self.inner.scan()
+    }
+
+    fn get(&self, key: &str) -> Result<Option<(Meta, Bytes)>, StoreError> {
+        self.pause_if_hooked(Op::Get, key);
+        let result = self.inner.get(key);
+        self.pause_after_if_hooked(Op::Get, key);
+        result
+    }
+
+    fn get_meta(&self, key: &str) -> Result<Option<Meta>, StoreError> {
+        self.inner.get_meta(key)
+    }
+
+    fn put(&self, meta: &Meta, body: &[u8]) -> Result<(), StoreError> {
+        self.pause_if_hooked(Op::Put, &meta.key);
+        self.inner.put(meta, body)
+    }
+
+    fn put_meta(&self, meta: &Meta) -> Result<(), StoreError> {
+        self.inner.put_meta(meta)
+    }
+
+    fn delete(&self, key: &str) -> Result<(), StoreError> {
+        self.pause_if_hooked(Op::Delete, key);
+        self.inner.delete(key)
+    }
+
+    fn touch(&self, key: &str, now: SystemTime) -> Result<(), StoreError> {
+        self.pause_if_hooked(Op::Touch, key);
+        self.inner.touch(key, now)
+    }
+
+    fn map_body(&self, key: &str) -> Option<Bytes> {
+        self.inner.map_body(key)
+    }
+
+    fn estimate(&self) -> Estimate {
+        self.inner.estimate()
+    }
+
+    fn quota(&self) -> Option<u64> {
+        self.inner.quota()
+    }
+
+    fn volatility(&self) -> Volatility {
+        self.inner.volatility()
+    }
 }
