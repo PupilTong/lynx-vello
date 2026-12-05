@@ -216,7 +216,7 @@ impl<'a, T: Sync> TElement for &'a Node<T> {
     }
 
     fn style_attribute(&self) -> Option<ArcBorrow<'_, Locked<PropertyDeclarationBlock>>> {
-        self.parsed_inline_style().map(Arc::borrow_arc)
+        self.parsed_inline_style.as_ref().map(Arc::borrow_arc)
     }
 
     fn animation_rule(
@@ -258,7 +258,7 @@ impl<'a, T: Sync> TElement for &'a Node<T> {
     }
 
     fn id(&self) -> Option<&Atom> {
-        self.id_atom()
+        self.id_attribute.as_ref()
     }
 
     fn each_class<F>(&self, mut callback: F)
@@ -622,11 +622,22 @@ impl<T: Sync> Element for &Node<T> {
     }
 
     fn apply_selector_flags(&self, flags: ElementSelectorFlags) {
+        fn selector_flag_bits(flags: ElementSelectorFlags) -> u32 {
+            debug_assert!(u32::try_from(flags.bits()).is_ok());
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "ElementSelectorFlags uses only 12 bits"
+            )]
+            {
+                flags.bits() as u32
+            }
+        }
+
         let self_flags = flags.for_self();
         if !self_flags.is_empty() {
             self.styling_data()
                 .selector_flags
-                .fetch_or(self_flags.bits(), Ordering::Relaxed);
+                .fetch_or(selector_flag_bits(self_flags), Ordering::Relaxed);
         }
         let parent_flags = flags.for_parent();
         if !parent_flags.is_empty()
@@ -635,7 +646,7 @@ impl<T: Sync> Element for &Node<T> {
             parent
                 .styling_data()
                 .selector_flags
-                .fetch_or(parent_flags.bits(), Ordering::Relaxed);
+                .fetch_or(selector_flag_bits(parent_flags), Ordering::Relaxed);
         }
     }
 
@@ -657,7 +668,8 @@ impl<T: Sync> Element for &Node<T> {
     }
 
     fn has_id(&self, id: &AtomIdent, case_sensitivity: CaseSensitivity) -> bool {
-        self.id_atom()
+        self.id_attribute
+            .as_ref()
             .is_some_and(|my_id| case_sensitivity.eq_atom(my_id, id))
     }
 

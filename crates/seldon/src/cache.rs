@@ -1,5 +1,7 @@
 //! The engine-provided per-node measurement cache.
 
+use core::num::NonZeroU32;
+
 use smallvec::SmallVec;
 
 use crate::geometry::Size;
@@ -11,7 +13,7 @@ pub const MEASURE_CACHE_SLOTS: usize = 8;
 
 const MEASURE_CACHE_LIMIT: usize = 32;
 
-const MEASURE_CACHE_HEAP_INLINE: usize = 4;
+const MEASURE_CACHE_INLINE: usize = 2;
 
 const KNOWN_WIDTH_PRESENT: u32 = 1 << 0;
 const KNOWN_HEIGHT_PRESENT: u32 = 1 << 1;
@@ -45,6 +47,7 @@ const READS_FIRST_BASELINE: u32 = 1 << 21;
 const BASIS_FREE: u32 = 1 << 22;
 const BASIS_READ: u32 = 1 << 23;
 const DEFINITENESS_FREE: u32 = 1 << 24;
+const OCCUPIED: u32 = 1 << 31;
 const INPUT_FLAGS: u32 = EXACT_INPUT_FLAGS
     | (AVAILABLE_TAG_MASK << AVAILABLE_WIDTH_SHIFT)
     | (AVAILABLE_TAG_MASK << AVAILABLE_HEIGHT_SHIFT)
@@ -59,14 +62,14 @@ pub struct InputReads {
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct PackedLayoutInput {
     values: [f32; 6],
-    flags: u32,
+    flags: NonZeroU32,
 }
 
 impl PackedLayoutInput {
     #[inline]
     fn new(input: LayoutInput) -> Self {
         let mut values = [0.0; 6];
-        let mut flags = 0;
+        let mut flags = OCCUPIED;
         pack_option(
             input.known_dimensions.width,
             &mut values[0],
@@ -137,17 +140,29 @@ impl PackedLayoutInput {
             flags |= READS_FIRST_BASELINE;
         }
 
-        Self { values, flags }
+        Self {
+            values,
+            flags: NonZeroU32::new(flags)
+                .expect("OCCUPIED keeps PackedLayoutInput::flags non-zero"),
+        }
+    }
+
+    #[inline]
+    fn or_flags(mut self, bits: u32) -> Self {
+        self.flags = NonZeroU32::new(self.flags.get() | bits)
+            .expect("OCCUPIED keeps PackedLayoutInput::flags non-zero");
+        self
     }
 
     #[inline]
     fn unpack(self) -> LayoutInput {
+        let flags = self.flags.get();
         LayoutInput {
-            goal: match (self.flags >> GOAL_SHIFT) & GOAL_MASK {
+            goal: match (flags >> GOAL_SHIFT) & GOAL_MASK {
                 GOAL_COMMIT => LayoutGoal::Commit {
                     content_independent: Size::new(
-                        self.flags & INDEPENDENT_WIDTH != 0,
-                        self.flags & INDEPENDENT_HEIGHT != 0,
+                        flags & INDEPENDENT_WIDTH != 0,
+                        flags & INDEPENDENT_HEIGHT != 0,
                     ),
                 },
                 GOAL_HORIZONTAL => LayoutGoal::Measure(RequestedAxis::Horizontal),
@@ -155,29 +170,29 @@ impl PackedLayoutInput {
                 GOAL_BOTH => LayoutGoal::Measure(RequestedAxis::Both),
                 _ => unreachable!("the two-bit goal tag covers every bit pattern"),
             },
-            sizing_mode: if self.flags & IGNORE_SIZE_STYLES == 0 {
+            sizing_mode: if flags & IGNORE_SIZE_STYLES == 0 {
                 SizingMode::ApplySizeStyles
             } else {
                 SizingMode::IgnoreSizeStyles
             },
             known_dimensions: Size::new(
-                unpack_option(self.values[0], self.flags, KNOWN_WIDTH_PRESENT),
-                unpack_option(self.values[1], self.flags, KNOWN_HEIGHT_PRESENT),
+                unpack_option(self.values[0], flags, KNOWN_WIDTH_PRESENT),
+                unpack_option(self.values[1], flags, KNOWN_HEIGHT_PRESENT),
             ),
             definite_dimensions: Size::new(
-                self.flags & DEFINITE_WIDTH != 0,
-                self.flags & DEFINITE_HEIGHT != 0,
+                flags & DEFINITE_WIDTH != 0,
+                flags & DEFINITE_HEIGHT != 0,
             ),
             parent_size: Size::new(
-                unpack_option(self.values[2], self.flags, PARENT_WIDTH_PRESENT),
-                unpack_option(self.values[3], self.flags, PARENT_HEIGHT_PRESENT),
+                unpack_option(self.values[2], flags, PARENT_WIDTH_PRESENT),
+                unpack_option(self.values[3], flags, PARENT_HEIGHT_PRESENT),
             ),
             available_space: Size::new(
-                unpack_available_space(self.values[4], self.flags, AVAILABLE_WIDTH_SHIFT),
-                unpack_available_space(self.values[5], self.flags, AVAILABLE_HEIGHT_SHIFT),
+                unpack_available_space(self.values[4], flags, AVAILABLE_WIDTH_SHIFT),
+                unpack_available_space(self.values[5], flags, AVAILABLE_HEIGHT_SHIFT),
             ),
-            reads_last_baseline: self.flags & READS_LAST_BASELINE != 0,
-            reads_first_baseline: self.flags & READS_FIRST_BASELINE != 0,
+            reads_last_baseline: flags & READS_LAST_BASELINE != 0,
+            reads_first_baseline: flags & READS_FIRST_BASELINE != 0,
         }
     }
 
@@ -185,19 +200,23 @@ impl PackedLayoutInput {
     fn without_basis(mut self) -> Self {
         self.values[2] = 0.0;
         self.values[3] = 0.0;
-        self.flags &= !(PARENT_WIDTH_PRESENT | PARENT_HEIGHT_PRESENT);
+        self.flags =
+            NonZeroU32::new(self.flags.get() & !(PARENT_WIDTH_PRESENT | PARENT_HEIGHT_PRESENT))
+                .expect("OCCUPIED keeps PackedLayoutInput::flags non-zero");
         self
     }
 
     #[inline]
     fn without_definiteness(mut self) -> Self {
-        self.flags &= !(DEFINITE_WIDTH | DEFINITE_HEIGHT);
+        self.flags = NonZeroU32::new(self.flags.get() & !(DEFINITE_WIDTH | DEFINITE_HEIGHT))
+            .expect("OCCUPIED keeps PackedLayoutInput::flags non-zero");
         self
     }
 
     #[inline]
     fn key_eq(self, other: Self) -> bool {
-        self.values == other.values && self.flags & INPUT_FLAGS == other.flags & INPUT_FLAGS
+        self.values == other.values
+            && self.flags.get() & INPUT_FLAGS == other.flags.get() & INPUT_FLAGS
     }
 }
 
@@ -284,8 +303,7 @@ impl MeasurementSlot {
     #[inline]
     fn new(input: LayoutInput, output: LayoutOutput) -> Self {
         let (packed, presence) = PackedLayoutOutput::new(output);
-        let mut input = PackedLayoutInput::new(input);
-        input.flags |= presence;
+        let input = PackedLayoutInput::new(input).or_flags(presence);
         Self {
             input,
             output: packed,
@@ -294,20 +312,14 @@ impl MeasurementSlot {
 
     #[inline]
     fn unpack_output(self) -> LayoutOutput {
-        self.output.unpack(self.input.flags)
+        self.output.unpack(self.input.flags.get())
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, PartialEq, Default)]
 pub struct Cache {
     committed: Option<MeasurementSlot>,
-    measurements: Option<Box<SmallVec<[MeasurementSlot; MEASURE_CACHE_HEAP_INLINE]>>>,
-}
-
-impl PartialEq for Cache {
-    fn eq(&self, other: &Self) -> bool {
-        self.committed == other.committed && self.measurements_slice() == other.measurements_slice()
-    }
+    measurements: SmallVec<[MeasurementSlot; MEASURE_CACHE_INLINE]>,
 }
 
 impl Cache {
@@ -315,18 +327,13 @@ impl Cache {
     pub const fn new() -> Self {
         Self {
             committed: None,
-            measurements: None,
+            measurements: SmallVec::new_const(),
         }
-    }
-
-    #[inline]
-    fn measurements_slice(&self) -> &[MeasurementSlot] {
-        self.measurements.as_deref().map_or(&[], SmallVec::as_slice)
     }
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.committed.is_none() && self.measurements_slice().is_empty()
+        self.committed.is_none() && self.measurements.is_empty()
     }
 
     #[must_use]
@@ -359,7 +366,7 @@ impl Cache {
             return None;
         }
 
-        self.measurements_slice()
+        self.measurements
             .iter()
             .find(|slot| packed_inputs_match(slot.input, requested))
             .map(|slot| slot.unpack_output())
@@ -368,8 +375,8 @@ impl Cache {
     #[inline]
     fn recorded_flags(&self) -> u32 {
         self.committed
-            .or_else(|| self.measurements_slice().first().copied())
-            .map_or(0, |slot| slot.input.flags)
+            .or_else(|| self.measurements.first().copied())
+            .map_or(0, |slot| slot.input.flags.get())
     }
 
     #[must_use]
@@ -421,9 +428,11 @@ impl Cache {
             "a definiteness-free entry is computed with none"
         );
         let mut slot = MeasurementSlot::new(input, output);
-        slot.input.flags |= if reads.basis { BASIS_READ } else { BASIS_FREE };
+        slot.input = slot
+            .input
+            .or_flags(if reads.basis { BASIS_READ } else { BASIS_FREE });
         if !reads.definiteness {
-            slot.input.flags |= DEFINITENESS_FREE;
+            slot.input = slot.input.or_flags(DEFINITENESS_FREE);
         }
         self.store_slot(slot, input.goal);
     }
@@ -432,11 +441,10 @@ impl Cache {
         match goal {
             LayoutGoal::Commit { .. } => self.committed = Some(slot),
             LayoutGoal::Measure(_) => {
-                let measurements = self.measurements.get_or_insert_with(Default::default);
-                let full = measurements.len() >= MEASURE_CACHE_LIMIT;
+                let full = self.measurements.len() >= MEASURE_CACHE_LIMIT;
                 let mut exact = None;
                 let mut same_shape = None;
-                for (index, cached) in measurements.iter().enumerate() {
+                for (index, cached) in self.measurements.iter().enumerate() {
                     if cached.input.key_eq(slot.input) {
                         exact = Some(index);
                         break;
@@ -449,13 +457,13 @@ impl Cache {
                     }
                 }
                 if let Some(target) = exact {
-                    measurements[target] = slot;
+                    self.measurements[target] = slot;
                 } else if !full {
-                    measurements.push(slot);
+                    self.measurements.push(slot);
                 } else if let Some(target) = same_shape {
-                    measurements[target] = slot;
+                    self.measurements[target] = slot;
                 } else {
-                    measurements[packed_constraint_shape_hash(slot.input)] = slot;
+                    self.measurements[packed_constraint_shape_hash(slot.input)] = slot;
                 }
             }
         }
@@ -463,9 +471,7 @@ impl Cache {
 
     pub fn clear(&mut self) {
         self.committed = None;
-        if let Some(measurements) = &mut self.measurements {
-            measurements.clear();
-        }
+        self.measurements.clear();
     }
 }
 
@@ -475,18 +481,20 @@ impl Cache {
     reason = "packed layout-cache keys preserve LayoutInput's exact f32 PartialEq semantics"
 )]
 fn packed_inputs_match(stored: PackedLayoutInput, requested: PackedLayoutInput) -> bool {
-    let stored_goal = (stored.flags >> GOAL_SHIFT) & GOAL_MASK;
-    let requested_goal = (requested.flags >> GOAL_SHIFT) & GOAL_MASK;
+    let stored_flags = stored.flags.get();
+    let requested_flags = requested.flags.get();
+    let stored_goal = (stored_flags >> GOAL_SHIFT) & GOAL_MASK;
+    let requested_goal = (requested_flags >> GOAL_SHIFT) & GOAL_MASK;
     let goal_matches = if stored_goal == GOAL_COMMIT {
         requested_goal == GOAL_COMMIT || requested_goal == GOAL_BOTH
     } else {
         stored_goal == requested_goal
     };
     let baselines_exact = stored_goal == GOAL_COMMIT
-        || requested.flags & !stored.flags & (READS_LAST_BASELINE | READS_FIRST_BASELINE) == 0;
+        || requested_flags & !stored_flags & (READS_LAST_BASELINE | READS_FIRST_BASELINE) == 0;
     if !goal_matches
         || !baselines_exact
-        || (stored.flags ^ requested.flags) & EXACT_INPUT_FLAGS != 0
+        || (stored_flags ^ requested_flags) & EXACT_INPUT_FLAGS != 0
         || stored.values[0] != requested.values[0]
         || stored.values[1] != requested.values[1]
         || stored.values[2] != requested.values[2]
@@ -525,8 +533,10 @@ fn packed_available_space_matches(
     known_index: usize,
     known_present: u32,
 ) -> bool {
-    let stored_tag = (stored.flags >> tag_shift) & AVAILABLE_TAG_MASK;
-    let requested_tag = (requested.flags >> tag_shift) & AVAILABLE_TAG_MASK;
+    let stored_flags = stored.flags.get();
+    let requested_flags = requested.flags.get();
+    let stored_tag = (stored_flags >> tag_shift) & AVAILABLE_TAG_MASK;
+    let requested_tag = (requested_flags >> tag_shift) & AVAILABLE_TAG_MASK;
     if stored_tag == requested_tag
         && (stored_tag != AVAILABLE_DEFINITE
             || stored.values[available_index] == requested.values[available_index])
@@ -534,7 +544,7 @@ fn packed_available_space_matches(
         return true;
     }
 
-    requested.flags & known_present != 0
+    requested_flags & known_present != 0
         && ((stored_tag == AVAILABLE_DEFINITE
             && stored.values[available_index] == requested.values[known_index])
             || (requested_tag == AVAILABLE_DEFINITE
@@ -602,16 +612,17 @@ fn packed_axis_constraint_shape(
     known_present: u32,
     available_shift: u32,
 ) -> usize {
-    if input.flags & known_present != 0 {
+    let flags = input.flags.get();
+    if flags & known_present != 0 {
         3
     } else {
-        ((input.flags >> available_shift) & AVAILABLE_TAG_MASK) as usize
+        ((flags >> available_shift) & AVAILABLE_TAG_MASK) as usize
     }
 }
 
 #[inline]
 fn packed_same_constraint_shape(left: PackedLayoutInput, right: PackedLayoutInput) -> bool {
-    (left.flags ^ right.flags) & (DEFINITE_WIDTH | DEFINITE_HEIGHT) == 0
+    (left.flags.get() ^ right.flags.get()) & (DEFINITE_WIDTH | DEFINITE_HEIGHT) == 0
         && packed_axis_constraint_shape(left, KNOWN_WIDTH_PRESENT, AVAILABLE_WIDTH_SHIFT)
             == packed_axis_constraint_shape(right, KNOWN_WIDTH_PRESENT, AVAILABLE_WIDTH_SHIFT)
         && packed_axis_constraint_shape(left, KNOWN_HEIGHT_PRESENT, AVAILABLE_HEIGHT_SHIFT)
@@ -837,7 +848,7 @@ mod tests {
 
         cache.store(requested, exact);
         assert_eq!(
-            cache.measurements_slice().len(),
+            cache.measurements.len(),
             1,
             "the request is not part of the key"
         );
@@ -949,7 +960,7 @@ mod tests {
         }
 
         cache.store(requested, exact);
-        assert_eq!(cache.measurements_slice().len(), 1);
+        assert_eq!(cache.measurements.len(), 1);
         assert_eq!(cache.get(requested), Some(exact));
         assert_eq!(cache.get(plain), Some(exact));
         assert_eq!(cache.get(last), None, "a first-baseline entry");
@@ -1268,7 +1279,7 @@ mod tests {
             cache.store(input, output);
             assert_eq!(cache.get(input), Some(output));
         }
-        assert_eq!(cache.measurements_slice().len(), MEASURE_CACHE_SLOTS);
+        assert_eq!(cache.measurements.len(), MEASURE_CACHE_SLOTS);
     }
 
     #[test]
@@ -1283,7 +1294,7 @@ mod tests {
         cache.store(input, first);
         cache.store(input, latest);
 
-        assert_eq!(cache.measurements_slice().len(), 1);
+        assert_eq!(cache.measurements.len(), 1);
         assert_eq!(cache.get(input), Some(latest));
     }
 
@@ -1319,63 +1330,38 @@ mod tests {
             cache
         };
 
-        let heap_inline = filled(MEASURE_CACHE_HEAP_INLINE);
-        let heap_inline_pool = heap_inline
-            .measurements
-            .as_deref()
-            .expect("measured nodes allocate the pool");
-        assert_eq!(heap_inline_pool.len(), MEASURE_CACHE_HEAP_INLINE);
-        assert!(!heap_inline_pool.spilled());
-        let spilled = filled(MEASURE_CACHE_HEAP_INLINE + 1);
-        let spilled_pool = spilled
-            .measurements
-            .as_deref()
-            .expect("measured nodes allocate the pool");
-        assert_eq!(spilled_pool.len(), MEASURE_CACHE_HEAP_INLINE + 1);
-        assert!(spilled_pool.spilled());
+        let inline = filled(MEASURE_CACHE_INLINE);
+        assert_eq!(inline.measurements.len(), MEASURE_CACHE_INLINE);
+        assert!(!inline.measurements.spilled());
+        let spilled = filled(MEASURE_CACHE_INLINE + 1);
+        assert_eq!(spilled.measurements.len(), MEASURE_CACHE_INLINE + 1);
+        assert!(spilled.measurements.spilled());
 
         let mut cache = filled(MEASURE_CACHE_LIMIT);
-        assert_eq!(cache.measurements_slice().len(), MEASURE_CACHE_LIMIT);
+        assert_eq!(cache.measurements.len(), MEASURE_CACHE_LIMIT);
         cache.store(same_shape, LayoutOutput::new(Size::ZERO, Size::ZERO));
-        assert_eq!(cache.measurements_slice().len(), MEASURE_CACHE_LIMIT);
-        assert_input_bits_eq(cache.measurements_slice()[0].input.unpack(), same_shape);
+        assert_eq!(cache.measurements.len(), MEASURE_CACHE_LIMIT);
+        assert_input_bits_eq(cache.measurements[0].input.unpack(), same_shape);
 
         let mut cache = filled(MEASURE_CACHE_LIMIT);
         let target = constraint_shape_hash(different_shape);
         cache.store(different_shape, LayoutOutput::new(Size::ZERO, Size::ZERO));
-        assert_eq!(cache.measurements_slice().len(), MEASURE_CACHE_LIMIT);
-        assert_input_bits_eq(
-            cache.measurements_slice()[target].input.unpack(),
-            different_shape,
-        );
+        assert_eq!(cache.measurements.len(), MEASURE_CACHE_LIMIT);
+        assert_input_bits_eq(cache.measurements[target].input.unpack(), different_shape);
     }
 
     #[cfg(target_pointer_width = "64")]
     #[test]
     fn packed_cache_stays_within_the_layout_state_budget() {
-        assert!(core::mem::size_of::<PackedLayoutInput>() <= 28);
-        assert!(core::mem::size_of::<PackedLayoutOutput>() <= 24);
-        assert!(core::mem::size_of::<MeasurementSlot>() <= 52);
-        assert!(core::mem::size_of::<Cache>() <= 64);
+        assert_eq!(core::mem::size_of::<PackedLayoutInput>(), 28);
+        assert_eq!(core::mem::size_of::<PackedLayoutOutput>(), 24);
+        assert_eq!(core::mem::size_of::<MeasurementSlot>(), 52);
+        assert_eq!(core::mem::size_of::<Option<MeasurementSlot>>(), 52);
+        assert_eq!(core::mem::size_of::<Cache>(), 168);
     }
 
     #[test]
-    fn commit_only_stays_unallocated_and_clear_preserves_measured_pool_capacity() {
-        let mut commit_only = Cache::new();
-        commit_only.store(
-            LayoutInput::commit(
-                Size::NONE,
-                Size::NONE,
-                Size::MAX_CONTENT,
-                Size::new(false, false),
-            ),
-            LayoutOutput::new(Size::ZERO, Size::ZERO),
-        );
-        assert!(
-            commit_only.measurements.is_none(),
-            "a committed-only node must not allocate a measurement pool"
-        );
-
+    fn clear_preserves_the_spilled_full_budget_and_inline_small_use() {
         let mut small = Cache::new();
         small.store(
             measurement(Size::NONE, Size::MAX_CONTENT),
@@ -1386,12 +1372,8 @@ mod tests {
             LayoutOutput::new(Size::ZERO, Size::ZERO),
         );
         assert!(
-            !small
-                .measurements
-                .as_deref()
-                .expect("measurements allocated")
-                .spilled(),
-            "a node measured up to {MEASURE_CACHE_HEAP_INLINE} shapes stays in one box allocation"
+            !small.measurements.spilled(),
+            "a node measured under two shapes must stay allocation-free"
         );
 
         let mut cache = Cache::new();
@@ -1406,23 +1388,18 @@ mod tests {
                     measurement(Size::NONE, Size::new(width, height)),
                     LayoutOutput::new(Size::ZERO, Size::ZERO),
                 );
-                if cache.measurements_slice().len() == MEASURE_CACHE_SLOTS {
+                if cache.measurements.len() == MEASURE_CACHE_SLOTS {
                     break;
                 }
             }
         }
-        assert_eq!(cache.measurements_slice().len(), MEASURE_CACHE_SLOTS);
+        assert_eq!(cache.measurements.len(), MEASURE_CACHE_SLOTS);
 
         cache.clear();
 
         assert!(cache.is_empty());
         assert!(
-            cache
-                .measurements
-                .as_deref()
-                .expect("pool stays installed across clear")
-                .capacity()
-                >= MEASURE_CACHE_SLOTS,
+            cache.measurements.capacity() >= MEASURE_CACHE_SLOTS,
             "clear keeps the spilled budget so a busy node does not re-allocate"
         );
     }

@@ -105,7 +105,7 @@ impl<T: Sync> Document<T> {
             rules: Vec::new(),
         };
         for block in &chain {
-            if same(node.parsed_inline_style(), block) {
+            if same(node.parsed_inline_style.as_ref(), block) {
                 matched.inline = Some(declarations(block, author));
             } else if same(node.presentational_hints(), block) {
                 matched.presentational = Some(declarations(block, author));

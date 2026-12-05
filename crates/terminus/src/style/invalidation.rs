@@ -328,7 +328,7 @@ impl<T> Document<T> {
         }
         self.note_id_attribute_change(id);
         let node = self.live_node_mut(id);
-        node.set_id_atom(value.map(Atom::from));
+        node.id_attribute = value.map(Atom::from);
         match value {
             Some(value) => node.set_attr_local_name(ID.clone(), value.to_owned()),
             None => node.remove_attr_local_name(&ID),
@@ -619,7 +619,7 @@ impl<T> Document<T> {
 
     pub fn set_inline_style_property(&mut self, id: NodeId, property: &str, value: &str) {
         let Ok(update) = self.style_engine().parse_style_update(
-            self.live_element(id).parsed_inline_style(),
+            self.live_element(id).parsed_inline_style.as_ref(),
             property,
             value,
             ParsingMode::DEFAULT,
@@ -630,7 +630,7 @@ impl<T> Document<T> {
         let base = self.begin_reactions();
         let old = self.observed_style_value(id);
         self.note_attribute_change(id, &STYLE);
-        let mut block = self.live_node_mut(id).take_parsed_inline_style();
+        let mut block = self.live_node_mut(id).parsed_inline_style.take();
         self.style_engine().apply_style_update(&mut block, update);
         self.apply_inline_style_block(id, block, Some(String::new()));
         let new = self.observed_style_value(id);
@@ -694,7 +694,7 @@ impl<T> Document<T> {
     ) {
         self.note_visual_mutation();
         let node = self.live_node_mut(id);
-        node.set_parsed_inline_style(block);
+        node.parsed_inline_style = block;
         match css {
             Some(css) => node.set_attr_local_name(STYLE.clone(), css),
             None => node.remove_attr_local_name(&STYLE),
@@ -810,7 +810,7 @@ impl<T> Document<T> {
             return None;
         }
         let opaque = OpaqueNode(id.arena_key());
-        let style_text = node.parsed_inline_style().is_some()
+        let style_text = node.parsed_inline_style.is_some()
             && !self.has_pending_snapshot(opaque)
             && self.any_rule_depends_on_attribute(id, &STYLE);
         let (nodes, pending_snapshots) = self.snapshot_storage();
@@ -926,7 +926,7 @@ fn push_changed_attr(snapshot: &mut Snapshot, name: &LocalName) {
 fn build_snapshot<T>(node: &Node<T>, style_text: bool) -> Snapshot {
     let mut attrs: Vec<(AttrIdentifier, AttrValue)> = Vec::new();
 
-    if let Some(id_atom) = node.id_atom() {
+    if let Some(id_atom) = &node.id_attribute {
         attrs.push((
             attr_identifier(ID.clone()),
             AttrValue::Atom(id_atom.clone()),
@@ -1217,7 +1217,8 @@ mod tests {
         doc.dom
             .get(id)
             .expect("a live element")
-            .parsed_inline_style()
+            .parsed_inline_style
+            .as_ref()
             .map(stylo::servo_arc::Arc::heap_ptr)
     }
 

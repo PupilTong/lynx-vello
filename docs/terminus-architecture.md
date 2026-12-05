@@ -177,8 +177,7 @@ with the append path reassigning the whole tree, building a 1024-row host cost
 51× the same rows with no shadow root, and 1.4× after
 (`benches/shadow.rs::build_wide_host_{plain,shadow}`, paired
 plain-versus-shadow throughout). Per-node cost is the boxed `ShadowLinks` stored inside `Node`'s
-lazily-allocated `NodeColdData` (shared with `id_attribute`,
-`parsed_inline_style`, `presentational_hints` and `content`), allocated only for
+lazily-allocated `NodeRareData` (shared with `presentational_hints`), allocated only for
 hosts, slots and slotted nodes; the flat tree costs nothing on a no-op commit
 and ~1.02× on a frame.
 Recorded limits: `TElement::slotted_nodes` keeps Stylo's empty default
