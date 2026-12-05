@@ -10,14 +10,12 @@ The members that answer with a string list encode it in the return string,
 since the boundary's value type carries no array: `attributeNames` and
 `getComputedStyleMap` as the `<utf16Length>:<text>` record `splitRecord` reads,
 the latter a flat name-then-value sequence. The members that pass or return
-`NodeId` lists — `childElementIds`, `queryElementIds`, `replaceElements`, and
-`switchExposure` — use packed native-endian `f64` values inside a zero-copy
-adopted `ArrayBuffer` (`Float64Array` on the JavaScript side) rather than
-comma-joined decimal strings. Multi-op attribute, CSS-id, and
-`setNativeProps` mutations coalesce into a binary `OpBuffer` (`applyOps`,
-`ArrayBuffer` of native-endian `f64` opcodes/node ids plus sequential UTF-8
-string arguments), and `__CreateRawText` crosses in one `createRawText` call.
-`callElementMethod` answers a number when the method has no data:
+`NodeId` lists — `childElementIds`, `queryElementIds`, `replaceElements`,
+`setCssIds`, and `switchExposure` — use packed native-endian `f64` values inside
+a zero-copy adopted `ArrayBuffer` (`Float64Array` on the JavaScript side)
+rather than comma-joined decimal strings. Multi-element `__SetCSSId` calls
+coalesce into `setCssIds`, and `__CreateRawText` crosses in one `createRawText`
+call. `callElementMethod` answers a number when the method has no data:
 the status code, `0` for a success, `3` for no such method, `4` for params
 it refused, `7` for a state that refused it (a dialog's
 `InvalidStateError`), `8` for an operation that failed; a method with data,

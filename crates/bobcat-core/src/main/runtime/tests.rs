@@ -8536,7 +8536,6 @@ fn a_frame_realm_declares_the_page_members() {
 
 const MTS_HOST_MEMBERS: [&str; 66] = [
     "adoptStyleSheet",
-    "applyOps",
     "attributeNames",
     "bindPipelineTimingFlag",
     "callElementMethod",
@@ -8588,6 +8587,7 @@ const MTS_HOST_MEMBERS: [&str; 66] = [
     "scrollRelevanceSpan",
     "sendWorkerMessage",
     "setAttribute",
+    "setCssIds",
     "setInlineStyleProperty",
     "setInlineStyles",
     "setTimer",
@@ -12798,45 +12798,28 @@ fn the_painter_names_route_pointer_state_only_for_a_rule_or_a_boundary_listener(
 }
 
 #[test]
-fn apply_ops_batches_mutations_and_rejects_malformed_buffers() {
+fn set_css_ids_batches_and_validates_all_ids_before_mutating() {
     let (mut js_runtime, mut runtime, elements) = runtime();
     runtime
         .run_main_thread_script(
             &mut js_runtime,
             r"
-                import { applyOps } from 'bobcat-internal:host';
+                import { setCssIds } from 'bobcat-internal:host';
                 globalThis.renderPage = function () {
                   const page = __CreatePage('card', 0);
                   const a = __CreateView(0);
                   const b = __CreateView(0);
                   __AppendElement(page, a);
                   __AppendElement(page, b);
+                  __SetCSSId([a, b], 7);
                   const idA = __GetElementUniqueID(a);
                   const idB = __GetElementUniqueID(b);
-                  // 1=setAttribute, 2=removeAttribute, 3=setInlineStyles, 4=setInlineStyleProperty,
-                  // 5=setCssId, 6=clearCssId
-                  const words = new Float64Array([
-                    1, idA,
-                    5, 2, idA, idB,
-                    3, idA, 2,
-                    4, idB,
-                    6, 1, idB,
-                  ]);
-                  applyOps(
-                    words.buffer,
-                    'role', 'row',
-                    '7',
-                    'width', '10px', 'height', '20px',
-                    'color', 'red',
-                  );
                   for (const [call, expected] of [
-                    [() => applyOps('not-bytes'), 'expects an ArrayBuffer'],
-                    [() => applyOps(new ArrayBuffer(4)), 'truncated op buffer'],
-                    [() => applyOps(new Float64Array([99]).buffer), 'unknown opcode'],
-                    [() => applyOps(new Float64Array([1, -1]).buffer, 'k', 'v'), 'non-negative integer node id'],
-                    [() => applyOps(new Float64Array([1, idA]).buffer, 'only-name'), 'expects a string'],
-                    [() => applyOps(new Float64Array([6, 0]).buffer, 'extra'), 'trailing strings'],
-                    [() => applyOps(new Float64Array([1, 999999]).buffer, 'k', 'v'), 'stale element id'],
+                    [() => setCssIds('not-bytes', 1), 'expects an ArrayBuffer'],
+                    [() => setCssIds(new ArrayBuffer(4), 1), 'ArrayBuffer of 8-byte node ids'],
+                    [() => setCssIds(new Float64Array([idA, 999999]).buffer, 9), 'stale element id'],
+                    [() => setCssIds(new Float64Array([idA, -1]).buffer, 9), 'non-negative integer node id'],
+                    [() => setCssIds(new Float64Array([idA, idB]).buffer, 1.5), '32-bit integer cssId'],
                   ]) {
                     let message;
                     try { call(); } catch (err) { message = String(err?.message ?? err); }
@@ -12844,33 +12827,21 @@ fn apply_ops_batches_mutations_and_rejects_malformed_buffers() {
                       throw new Error(`expected '${expected}', got '${message}'`);
                     }
                   }
+                  if (__GetAttributeByName(a, 'l-css-id') !== '7' || __GetAttributeByName(b, 'l-css-id') !== '7') {
+                    throw new Error('failed setCssIds mutated earlier element');
+                  }
+                  __SetCSSId([a, b], 0);
                 };
                 ",
-            "app:///apply-ops.js",
+            "app:///set-css-ids.js",
         )
-        .expect("applyOps test script");
+        .expect("setCssIds test script");
 
     let tree = elements.tree();
     let a = tree.get(node_id(3)).expect("view a");
     let b = tree.get(node_id(4)).expect("view b");
-    assert_eq!(a.attribute("role").as_deref(), Some("row"));
-    assert_eq!(a.attribute("l-css-id").as_deref(), Some("7"));
+    assert_eq!(a.attribute("l-css-id"), None);
     assert_eq!(b.attribute("l-css-id"), None);
-    assert!(
-        a.attribute("style")
-            .unwrap_or_default()
-            .contains("width: 10px")
-    );
-    assert!(
-        a.attribute("style")
-            .unwrap_or_default()
-            .contains("height: 20px")
-    );
-    assert!(
-        b.attribute("style")
-            .unwrap_or_default()
-            .contains("color: red")
-    );
 }
 
 #[test]
@@ -12903,7 +12874,6 @@ fn create_raw_text_and_replace_elements_work_in_single_host_calls() {
         .expect("coalesced host calls");
 
     let tree = elements.tree();
-    // Node 3 would have been leaked if `createRawText(42)` allocated before checking `text`.
     let raw = tree
         .get(node_id(3))
         .expect("raw-text is node 3 (no leaked node)");
@@ -12915,6 +12885,92 @@ fn create_raw_text_and_replace_elements_work_in_single_host_calls() {
         .map(terminus::link::Node::id)
         .collect();
     assert_eq!(children, [node_id(3), node_id(6)]);
+}
+
+#[test]
+fn replace_elements_is_atomic_on_validation_failure_and_ignores_parent_with_old_children() {
+    let (mut js_runtime, mut runtime, elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            r"
+                globalThis.renderPage = function () {
+                  const page = __CreatePage('card', 0);
+                  const outer = __CreateView(0);
+                  const parent = __CreateView(0);
+                  const otherParent = __CreateView(0);
+                  const oldA = __CreateView(0);
+                  const oldB = __CreateView(0);
+                  const newA = __CreateView(0);
+                  const newB = __CreateView(0);
+                  __AppendElement(page, outer);
+                  __AppendElement(outer, parent);
+                  __AppendElement(page, otherParent);
+                  __AppendElement(parent, oldA);
+                  __AppendElement(parent, oldB);
+                  __AppendElement(otherParent, newA);
+
+                  let threw = false;
+                  try {
+                    __ReplaceElements(parent, [newA, newB, outer], [oldA, oldB]);
+                  } catch {
+                    threw = true;
+                  }
+                  if (!threw) throw new Error('expected cycle error');
+
+                  threw = false;
+                  try {
+                    __ReplaceElements(parent, [newA, newB, {}], [oldA, oldB]);
+                  } catch {
+                    threw = true;
+                  }
+                  if (!threw) throw new Error('expected foreign-handle error');
+
+                  threw = false;
+                  try {
+                    __ReplaceElements(parent, [newA, newB], [oldA, oldA]);
+                  } catch {
+                    threw = true;
+                  }
+                  if (!threw) throw new Error('expected duplicate old id error');
+
+                  const parentChildren = __GetChildren(parent);
+                  const otherChildren = __GetChildren(otherParent);
+                  if (parentChildren.length !== 2 || parentChildren[0] !== oldA || parentChildren[1] !== oldB) {
+                    throw new Error('partial mutation under parent');
+                  }
+                  if (otherChildren.length !== 1 || otherChildren[0] !== newA) {
+                    throw new Error('partial mutation under otherParent');
+                  }
+
+                  __ReplaceElements(null, [newA, newB], [oldA, oldB]);
+                  const afterNullParent = __GetChildren(parent);
+                  if (afterNullParent.length !== 2 || afterNullParent[0] !== newA || afterNullParent[1] !== newB) {
+                    throw new Error('expected non-handle parent with oldChildren to succeed');
+                  }
+                  if (__GetChildren(otherParent).length !== 0) {
+                    throw new Error('expected newA to be adopted under parent');
+                  }
+
+                  const detached = __CreateView(0);
+                  const replacement = __CreateView(0);
+                  __ReplaceElements({}, [replacement], [detached]);
+                  const afterDetached = __GetChildren(parent);
+                  if (afterDetached.length !== 2 || afterDetached[0] !== newA || afterDetached[1] !== newB) {
+                    throw new Error('detached oldChildren[0] should be a no-op');
+                  }
+                };
+                ",
+            "app:///replace-elements-atomic.js",
+        )
+        .expect("atomic replaceElements script");
+
+    let tree = elements.tree();
+    let parent = tree.get(node_id(4)).expect("parent");
+    let parent_children: Vec<_> = parent.children().map(terminus::link::Node::id).collect();
+    assert_eq!(parent_children, [node_id(8), node_id(9)]);
+    let other_parent = tree.get(node_id(5)).expect("otherParent");
+    assert!(other_parent.children().next().is_none());
 }
 
 #[test]

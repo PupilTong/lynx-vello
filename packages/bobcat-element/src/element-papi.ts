@@ -1,5 +1,4 @@
 import {
-  applyOps,
   attributeNames,
   callElementMethod,
   canvasDetach,
@@ -25,6 +24,7 @@ import {
   replaceElements,
   scrollRelevanceSpan,
   setAttribute,
+  setCssIds,
   setInlineStyles,
   setInlineStyleProperty,
   supportsStyleProperty,
@@ -82,8 +82,8 @@ import { frameConnectionChanged, frameDataChanged, frameSourceChanged } from "bo
 // | `__GetElementUniqueID(element)` | the handle's own node id |  // (= its Lynx unique id)
 // | `__SetInlineStyles(element, value)` | native `setAttribute` / `removeAttribute` / `setInlineStyles` exports |
 // | `__AddInlineStyle(element, property, value)` | native `setInlineStyleProperty`; CSS names, not numeric native IDs |
-// | `__SetDataset` / `__GetDataset` / `__AddDataset` | typed per-element values in this realm, each reflected as a `data-<key>` attribute through native `setAttribute` / `removeAttribute` / `applyOps` |
-// | `__SetCSSId(elements, cssId, entryName?)` | native `applyOps` / `setAttribute` / `removeAttribute` exports (`l-css-id`) |
+// | `__SetDataset` / `__GetDataset` / `__AddDataset` | typed per-element values in this realm, each reflected as a `data-<key>` attribute through native `setAttribute` / `removeAttribute` |
+// | `__SetCSSId(elements, cssId, entryName?)` | native `setCssIds` / `setAttribute` / `removeAttribute` exports (`l-css-id`) |
 // | `__SetAttribute(element, name, value)` | native `setAttribute` / `removeAttribute` exports; `update-list-info` instead drives the list callbacks over `childElementIds` / `insertBefore` / `removeElement` |
 // | `__UpdateListCallbacks(list, ...)` | this runtime's own store |
 // | `__AddEvent(element, type, name, handler)` | this runtime's own store |
@@ -1178,72 +1178,19 @@ export function __CreateScrollView(parentComponentUniqueID: unknown) {
   return createTag("scroll-view", parentComponentUniqueID);
 }
 
-const OP_SET_ATTRIBUTE = 1;
-const OP_REMOVE_ATTRIBUTE = 2;
-const OP_SET_INLINE_STYLE_PROPERTY = 4;
-const OP_SET_CSS_ID = 5;
-const OP_CLEAR_CSS_ID = 6;
-const MAX_BATCH_STRINGS = 64;
 const EMPTY_ARRAY_BUFFER = new ArrayBuffer(0);
 
-class OpBuffer {
-  #nums = new Float64Array(64);
-  #len = 0;
-  #strings: string[] = [];
-
-  #ensure(extra: number): void {
-    const needed = this.#len + extra;
-    if (needed <= this.#nums.length) return;
-    let cap = this.#nums.length;
-    while (cap < needed) cap *= 2;
-    const next = new Float64Array(cap);
-    next.set(this.#nums.subarray(0, this.#len));
-    this.#nums = next;
-  }
-
-  setAttribute(nodeId: number, name: string, value: string): void {
-    if (this.#strings.length + 2 > MAX_BATCH_STRINGS) this.flush();
-    this.#ensure(2);
-    this.#nums[this.#len++] = OP_SET_ATTRIBUTE;
-    this.#nums[this.#len++] = nodeId;
-    this.#strings.push(name, value);
-  }
-
-  removeAttribute(nodeId: number, name: string): void {
-    if (this.#strings.length + 1 > MAX_BATCH_STRINGS) this.flush();
-    this.#ensure(2);
-    this.#nums[this.#len++] = OP_REMOVE_ATTRIBUTE;
-    this.#nums[this.#len++] = nodeId;
-    this.#strings.push(name);
-  }
-
-  setInlineStyleProperty(nodeId: number, name: string, value: string): void {
-    if (this.#strings.length + 2 > MAX_BATCH_STRINGS) this.flush();
-    this.#ensure(2);
-    this.#nums[this.#len++] = OP_SET_INLINE_STYLE_PROPERTY;
-    this.#nums[this.#len++] = nodeId;
-    this.#strings.push(name, value);
-  }
-
-  flush(): void {
-    if (this.#len === 0) return;
-    const ops = this.#nums.buffer.slice(0, this.#len * 8);
-    const strings = this.#strings;
-    this.#len = 0;
-    this.#strings = [];
-    applyOps(ops, ...strings);
-  }
-}
-
-const opBuffer = new OpBuffer();
-
-function packElementIds(functionName: string, handles: unknown[]): ArrayBuffer {
+function packElementIds(
+  functionName: string,
+  handles: unknown[],
+  argIndex: number,
+): ArrayBuffer {
   if (handles.length === 0) return EMPTY_ARRAY_BUFFER;
   const ids = new Float64Array(handles.length);
   for (let i = 0; i < handles.length; i += 1) {
     const id = nodeIdOf(handles[i]);
     if (typeof id !== "number") {
-      throw new TypeError(`${functionName} expects a number for argument 1`);
+      throw new TypeError(`${functionName} expects a number for argument ${argIndex}`);
     }
     ids[i] = id;
   }
@@ -1330,13 +1277,13 @@ export function __ReplaceElements(
   newChildren: unknown,
   oldChildren?: unknown,
 ): undefined {
-  const parentId = nodeIdOf(parent);
   const news = Array.isArray(newChildren) ? newChildren : [newChildren];
   const olds = !oldChildren || (Array.isArray(oldChildren) && oldChildren.length === 0)
     ? []
     : Array.isArray(oldChildren) ? oldChildren : [oldChildren];
-  const newIds = packElementIds("replaceElements", news);
-  const oldIds = packElementIds("replaceElements", olds);
+  const parentId = olds.length === 0 ? nodeIdOf(parent) : 0;
+  const newIds = packElementIds("replaceElements", news, 1);
+  const oldIds = packElementIds("replaceElements", olds, 2);
   const actualParent = replaceElements(parentId, newIds, oldIds);
   if (olds.length === 0) {
     for (const child of news) {
@@ -1593,32 +1540,20 @@ function datasetAttributeText(value: unknown): string | null {
  * therefore left as it is by an equal dataset write, as web-core's
  * `set_dataset` leaves it (`dataset_apis.rs:40-42`).
  */
-function prepareDatasetWrite(
-  values: Map<string, unknown>,
-  key: string,
-  value: unknown,
-): string | null | undefined {
-  const known = values.has(key);
-  const previous = values.get(key);
-  values.set(key, value);
-  if (known && previous === value && (value === null || typeof value !== "object")) {
-    return undefined;
-  }
-  const text = datasetAttributeText(value);
-  if (known && text === datasetAttributeText(previous)) {
-    return undefined;
-  }
-  return text;
-}
-
 function setDatasetValue(
   nodeId: number,
   values: Map<string, unknown>,
   key: string,
   value: unknown,
 ): void {
-  const text = prepareDatasetWrite(values, key, value);
-  if (text === undefined) {
+  const known = values.has(key);
+  const previous = values.get(key);
+  values.set(key, value);
+  if (known && previous === value && (value === null || typeof value !== "object")) {
+    return;
+  }
+  const text = datasetAttributeText(value);
+  if (known && text === datasetAttributeText(previous)) {
     return;
   }
   if (text === null) {
@@ -1642,35 +1577,9 @@ export function __SetDataset(element: unknown, dataset: unknown) {
   if (dataset !== null && typeof dataset === "object") {
     const values = valuesOf(element, datasetSymbol);
     const nodeId = nodeIdOf(element);
-    const entries = Object.entries(copyElementValue(dataset));
-    if (entries.length <= 1) {
-      if (entries.length === 1) {
-        const [key, value] = entries[0]!;
-        setDatasetValue(nodeId, values, key, value);
-      }
-      return;
+    for (const [key, value] of Object.entries(copyElementValue(dataset))) {
+      setDatasetValue(nodeId, values, key, value);
     }
-    const writes: [string, string | null][] = [];
-    for (const [key, value] of entries) {
-      const text = prepareDatasetWrite(values, key, value);
-      if (text !== undefined) {
-        writes.push([datasetAttributeName(key), text]);
-      }
-    }
-    if (writes.length === 0) {
-      return;
-    }
-    if (writes.length === 1) {
-      const [name, text] = writes[0]!;
-      if (text === null) removeAttribute(nodeId, name);
-      else setAttribute(nodeId, name, text);
-      return;
-    }
-    for (const [name, text] of writes) {
-      if (text === null) opBuffer.removeAttribute(nodeId, name);
-      else opBuffer.setAttribute(nodeId, name, text);
-    }
-    opBuffer.flush();
   }
 }
 
@@ -1907,21 +1816,7 @@ export function __SetCSSId(
     }
     return undefined;
   }
-  const ops = new Float64Array(2 + list.length);
-  ops[0] = id !== 0 ? OP_SET_CSS_ID : OP_CLEAR_CSS_ID;
-  ops[1] = list.length;
-  for (let i = 0; i < list.length; i += 1) {
-    const nodeId = nodeIdOf(list[i]);
-    if (typeof nodeId !== "number") {
-      throw new TypeError("applyOps expects a number for argument 0");
-    }
-    ops[2 + i] = nodeId;
-  }
-  if (id !== 0) {
-    applyOps(ops.buffer, String(id));
-  } else {
-    applyOps(ops.buffer);
-  }
+  setCssIds(packElementIds("setCssIds", list, 0), id);
   return undefined;
 }
 
@@ -2523,15 +2418,20 @@ const STRUCTURED_PROPERTY_NAMES: ReadonlySet<string> = new Set(
  * removal — which the frame's card boots with, or takes as an update once
  * it booted, when it is the text of a plain object.
  */
-function prepareAttributeWrite(
+export function __SetAttribute(
   element: unknown,
-  nodeId: number,
   name: unknown,
   value: unknown,
-): { key: string; written: string | null } {
+): undefined {
+  if (name === "update-list-info") {
+    return updateListInfo(element, value);
+  }
+  const nodeId = nodeIdOf(element);
   let key = String(name);
+  // The text the attribute now holds, or `null` once it is removed.
   let written: string | null = null;
   if (value === null || value === undefined) {
+    removeAttribute(nodeId, key);
     (element as Handle)[attributeValuesSymbol]?.delete(key);
   } else {
     let text: string | undefined;
@@ -2546,49 +2446,23 @@ function prepareAttributeWrite(
       }
     }
     written = text ?? String(value);
+    setAttribute(nodeId, key, written);
     if (typeof value === "string" && !keepsAttributeString(key)) {
       (element as Handle)[attributeValuesSymbol]?.delete(key);
     } else {
       valuesOf(element, attributeValuesSymbol).set(key, copyElementValue(value));
     }
   }
-  return { key, written };
-}
-
-function syncAfterAttributeWrite(
-  element: Handle,
-  nodeId: number,
-  key: string,
-  written: string | null,
-): void {
   if (key === EXPOSURE_ID) {
-    syncExposureListener(element);
+    syncExposureListener(element as Handle);
   }
-  if (element[frameSymbol] === true) {
+  if ((element as Handle)[frameSymbol] === true) {
     if (key === "src") {
-      frameSourceChanged(element, nodeId, written);
+      frameSourceChanged(element as object, nodeId, written);
     } else if (key === "data" || key === "global-props") {
-      frameDataChanged(element, key, written);
+      frameDataChanged(element as object, key, written);
     }
   }
-}
-
-export function __SetAttribute(
-  element: unknown,
-  name: unknown,
-  value: unknown,
-): undefined {
-  if (name === "update-list-info") {
-    return updateListInfo(element, value);
-  }
-  const nodeId = nodeIdOf(element);
-  const { key, written } = prepareAttributeWrite(element, nodeId, name, value);
-  if (written === null) {
-    removeAttribute(nodeId, key);
-  } else {
-    setAttribute(nodeId, key, written);
-  }
-  syncAfterAttributeWrite(element as Handle, nodeId, key, written);
   return undefined;
 }
 
@@ -3004,37 +2878,12 @@ export function __BobcatQueryNodes(request: NodeQueryRequest) {
   }
   if (operation === "setNativeProps") {
     if (code || params === null || typeof params !== "object" || Array.isArray(params)) return;
-    const entries = Object.entries(params);
-    if (entries.length === 0) {
-      __FlushElementTree();
-      return;
-    }
-    const isStyle = entries.map(([name]) => supportsStyleProperty(name));
-    const postSync: (() => void)[] = [];
     for (const element of elements) {
-      const nodeId = nodeIdOf(element);
-      for (let i = 0; i < entries.length; i += 1) {
-        const [name, value] = entries[i]!;
-        if (isStyle[i]) {
-          opBuffer.setInlineStyleProperty(nodeId, name, value == null ? "" : String(value));
-        } else if (name === "update-list-info") {
-          opBuffer.flush();
-          updateListInfo(element, value);
-        } else {
-          const { key, written } = prepareAttributeWrite(element, nodeId, name, value);
-          if (written === null) {
-            opBuffer.removeAttribute(nodeId, key);
-          } else {
-            opBuffer.setAttribute(nodeId, key, written);
-          }
-          if (key === EXPOSURE_ID || element[frameSymbol] === true) {
-            postSync.push(() => syncAfterAttributeWrite(element, nodeId, key, written));
-          }
-        }
+      for (const [name, value] of Object.entries(params)) {
+        if (supportsStyleProperty(name)) __AddInlineStyle(element, name, value);
+        else __SetAttribute(element, name, value);
       }
     }
-    opBuffer.flush();
-    for (const sync of postSync) sync();
     __FlushElementTree();
     return;
   }

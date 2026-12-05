@@ -39,12 +39,11 @@ interface BobcatNative {
   createRawText(text: string): number;
   setAttribute(nodeId: number, name: string, value: string): void;
   /**
-   * Applies a packed binary `OpBuffer` of attribute, CSS-id, and inline-style
-   * mutations in one host call. `ops` carries native-endian `f64` opcodes,
-   * node ids, and counts; `strings` carries the sequential UTF-8 strings each
-   * op consumes.
+   * Sets (`cssId !== 0`) or removes (`cssId === 0`) the `l-css-id` attribute
+   * on every element in `idsBuffer` (packed native-endian `f64` node ids),
+   * validating all ids before applying any mutation.
    */
-  applyOps(ops: ArrayBuffer, ...strings: string[]): void;
+  setCssIds(idsBuffer: ArrayBuffer, cssId: number): void;
   /**
    * Replaces the whole inline declaration block from alternating property
    * name and value strings. Passing no pairs leaves an empty `style`
@@ -300,11 +299,13 @@ interface BobcatNative {
    */
   replaceElement(newElement: number, oldElement: number): void;
   /**
-   * Coalesced `ChildNode.replaceWith`: without `oldIds`, appends all `newIds`
-   * under `parent` and returns `parent`; with `oldIds`, detaches `oldIds[1..]`,
-   * inserts `newIds` before `oldIds[0]` under its actual parent, detaches
-   * `oldIds[0]`, and returns that parent (or `null` if `oldIds[0]` was
-   * detached). Both id lists are packed native-endian `f64`s.
+   * Coalesced `ChildNode.replaceWith`: without `oldIds`, validates `parent` and
+   * all `newIds`, appends all `newIds` under `parent`, and returns `parent`;
+   * with `oldIds`, ignores `parent`, validates all `oldIds` (unique,
+   * removable) and `newIds` before mutating, detaches `oldIds[1..]`, inserts
+   * `newIds` before `oldIds[0]` under its actual parent, detaches `oldIds[0]`,
+   * and returns that parent (or `null` if `oldIds[0]` was detached). Both id
+   * lists are packed native-endian `f64`s.
    */
   replaceElements(
     parent: number,
@@ -547,7 +548,7 @@ declare module "bobcat-internal:host" {
   export const createElement: BobcatNative["createElement"];
   export const createRawText: BobcatNative["createRawText"];
   export const setAttribute: BobcatNative["setAttribute"];
-  export const applyOps: BobcatNative["applyOps"];
+  export const setCssIds: BobcatNative["setCssIds"];
   export const setInlineStyles: BobcatNative["setInlineStyles"];
   export const queryElementIds: BobcatNative["queryElementIds"];
   export const supportsStyleProperty: BobcatNative["supportsStyleProperty"];

@@ -26,7 +26,7 @@ rstest.mockRequire("bobcat-internal:host", () => {
     createElement: native.createElement,
     createRawText: native.createRawText,
     setAttribute: native.setAttribute,
-    applyOps: native.applyOps,
+    setCssIds: native.setCssIds,
     setInlineStyles: native.setInlineStyles,
     setInlineStyleProperty: native.setInlineStyleProperty,
     supportsStyleProperty: native.supportsStyleProperty,
@@ -319,83 +319,32 @@ function createMockBobcat(issuedIds?: number[]): MockBobcat {
       element.set(name, value);
       calls.push(["setAttribute", id, name, value]);
     },
-    applyOps: (ops: ArrayBuffer, ...strings: string[]) => {
-      if (!(ops instanceof ArrayBuffer) || ops.byteLength % 8 !== 0) {
-        throw new TypeError("applyOps expects an 8-byte aligned ArrayBuffer");
+    setCssIds: (idsBuffer: ArrayBuffer, cssId: number) => {
+      if (!(idsBuffer instanceof ArrayBuffer) || idsBuffer.byteLength % 8 !== 0) {
+        throw new TypeError("setCssIds expects an 8-byte aligned ArrayBuffer");
       }
-      const words = new Float64Array(ops);
-      let cursor = 0;
-      let strIdx = 0;
-      const decoded: unknown[][] = [];
-      const setAttr = (id: number, name: string, value: string) => {
+      if (!Number.isInteger(cssId) || cssId < -2147483648 || cssId > 2147483647) {
+        throw new TypeError("setCssIds expects a 32-bit integer cssId");
+      }
+      const words = new Float64Array(idsBuffer);
+      const ids: number[] = [];
+      for (const word of words) {
+        ids.push(nodeId("setCssIds", word));
+      }
+      const value = String(cssId);
+      for (const id of ids) {
         let element = attributes.get(id);
         if (element === undefined) {
           element = new Map();
           attributes.set(id, element);
         }
-        element.set(name, value);
-        decoded.push(["setAttribute", id, name, value]);
-      };
-      const remAttr = (id: number, name: string) => {
-        attributes.get(id)?.delete(name);
-        decoded.push(["removeAttribute", id, name]);
-      };
-      while (cursor < words.length) {
-        const opcode = words[cursor++];
-        switch (opcode) {
-          case 1: {
-            const id = nodeId("applyOps", words[cursor++]);
-            const name = strings[strIdx++]!;
-            const value = strings[strIdx++]!;
-            setAttr(id, name, value);
-            break;
-          }
-          case 2: {
-            const id = nodeId("applyOps", words[cursor++]);
-            const name = strings[strIdx++]!;
-            remAttr(id, name);
-            break;
-          }
-          case 3: {
-            const id = nodeId("applyOps", words[cursor++]);
-            const pairs = words[cursor++]!;
-            const decls: [string, string][] = [];
-            for (let i = 0; i < pairs; i += 1) {
-              decls.push([strings[strIdx++]!, strings[strIdx++]!]);
-            }
-            decoded.push(["setInlineStyles", id, decls]);
-            break;
-          }
-          case 4: {
-            const id = nodeId("applyOps", words[cursor++]);
-            const name = strings[strIdx++]!;
-            const value = strings[strIdx++]!;
-            decoded.push(["setInlineStyleProperty", id, name, value]);
-            break;
-          }
-          case 5: {
-            const count = words[cursor++]!;
-            const idStr = strings[strIdx++]!;
-            for (let i = 0; i < count; i += 1) {
-              setAttr(nodeId("applyOps", words[cursor++]), "l-css-id", idStr);
-            }
-            break;
-          }
-          case 6: {
-            const count = words[cursor++]!;
-            for (let i = 0; i < count; i += 1) {
-              remAttr(nodeId("applyOps", words[cursor++]), "l-css-id");
-            }
-            break;
-          }
-          default:
-            throw new TypeError(`applyOps unknown opcode ${opcode}`);
+        if (cssId !== 0) {
+          element.set("l-css-id", value);
+        } else {
+          element.delete("l-css-id");
         }
       }
-      if (strIdx !== strings.length) {
-        throw new TypeError("applyOps trailing strings");
-      }
-      calls.push(["applyOps", decoded]);
+      calls.push(["setCssIds", ids, cssId]);
     },
     setInlineStyleProperty: (node: unknown, name: string, value: string) => {
       calls.push(["setInlineStyleProperty", nodeId("setInlineStyleProperty", node), name, value]);
@@ -569,11 +518,24 @@ function createMockBobcat(issuedIds?: number[]): MockBobcat {
       calls.push(["replaceElement", newId, oldId]);
     },
     replaceElements: (parent: unknown, newBuf: ArrayBuffer, oldBuf: ArrayBuffer) => {
-      const parentId = nodeId("replaceElements", parent);
       const newIds = Array.from(new Float64Array(newBuf));
       const oldIds = Array.from(new Float64Array(oldBuf));
-      calls.push(["replaceElements", parentId, newIds, oldIds]);
+      const isAncestor = (candidate: number, node: number): boolean => {
+        let cursor: number | undefined = node;
+        while (cursor !== undefined) {
+          if (cursor === candidate) return true;
+          cursor = parents.get(cursor);
+        }
+        return false;
+      };
       if (oldIds.length === 0) {
+        const parentId = nodeId("replaceElements", parent);
+        for (const childId of newIds) {
+          if (isAncestor(childId, parentId)) {
+            throw new Error("replaceElements cannot create an element-tree cycle");
+          }
+        }
+        calls.push(["replaceElements", parentId, newIds, oldIds]);
         const list = siblingsOf(parentId);
         for (const childId of newIds) {
           unlink(childId);
@@ -582,13 +544,27 @@ function createMockBobcat(issuedIds?: number[]): MockBobcat {
         }
         return parentId;
       }
+      if (new Set(oldIds).size !== oldIds.length) {
+        throw new Error("replaceElements received duplicate old element id");
+      }
+      const first = oldIds[0]!;
+      const actualParent = parents.get(first) ?? null;
+      if (actualParent !== null) {
+        for (const childId of newIds) {
+          if (childId === first) {
+            throw new Error("replaceElements requires the reference and child to differ");
+          }
+          if (isAncestor(childId, actualParent)) {
+            throw new Error("replaceElements cannot create an element-tree cycle");
+          }
+        }
+      }
+      calls.push(["replaceElements", 0, newIds, oldIds]);
       for (let i = 1; i < oldIds.length; i += 1) {
         const oldId = oldIds[i]!;
         unlink(oldId);
         parents.delete(oldId);
       }
-      const first = oldIds[0]!;
-      const actualParent = parents.get(first) ?? null;
       if (actualParent === null) {
         return null;
       }
@@ -872,10 +848,7 @@ describe("installation", () => {
     // The entry name is not written: no lazy bundle's StyleInfo is mounted.
     expect(__SetCSSId([first, second], 7, "entry")).toBeUndefined();
     expect(mock.calls).toEqual([
-      ["applyOps", [
-        ["setAttribute", 3, "l-css-id", "7"],
-        ["setAttribute", 4, "l-css-id", "7"],
-      ]],
+      ["setCssIds", [3, 4], 7],
     ]);
     expect(__GetAttributeByName(first, "l-css-id")).toBe("7");
     expect(__GetAttributeByName(second, "l-css-id")).toBe("7");
@@ -889,10 +862,7 @@ describe("installation", () => {
     mock.calls.length = 0;
     expect(__SetCSSId([first, second], 0)).toBeUndefined();
     expect(mock.calls).toEqual([
-      ["applyOps", [
-        ["removeAttribute", 3, "l-css-id"],
-        ["removeAttribute", 4, "l-css-id"],
-      ]],
+      ["setCssIds", [3, 4], 0],
     ]);
     expect(__GetAttributeByName(first, "l-css-id")).toBe(null);
     expect(__GetAttributeByName(second, "l-css-id")).toBe(null);
@@ -1043,7 +1013,7 @@ describe("__ReplaceElements", () => {
 
     __ReplaceElements(page, [newA, newB], [oldA, oldB]);
     expect(mock.calls).toEqual([
-      ["replaceElements", 2, [5, 6], [3, 4]],
+      ["replaceElements", 0, [5, 6], [3, 4]],
     ]);
     expect(__GetChildren(page)).toEqual([newA, newB]);
   });
@@ -1056,7 +1026,7 @@ describe("__ReplaceElements", () => {
     mock.calls.length = 0;
 
     __ReplaceElements(page, replacement, detached);
-    expect(mock.calls).toEqual([["replaceElements", 2, [4], [3]]]);
+    expect(mock.calls).toEqual([["replaceElements", 0, [4], [3]]]);
     expect(__GetChildren(page)).toEqual([]);
   });
 
@@ -1074,7 +1044,7 @@ describe("__ReplaceElements", () => {
 
     __ReplaceElements(page, replacement, moved);
     expect(mock.calls).toEqual([
-      ["replaceElements", 2, [5], [4]],
+      ["replaceElements", 0, [5], [4]],
     ]);
     expect(__GetChildren(wrapper)).toEqual([replacement]);
   });
@@ -1088,8 +1058,60 @@ describe("__ReplaceElements", () => {
     mock.calls.length = 0;
 
     __ReplaceElements(page, replacement, removed);
-    expect(mock.calls).toEqual([["replaceElements", 2, [4], [3]]]);
+    expect(mock.calls).toEqual([["replaceElements", 0, [4], [3]]]);
     expect(__GetChildren(page)).toEqual([]);
+  });
+
+  it("ignores non-handle parent when oldChildren is non-empty", () => {
+    const page = __CreatePage("card", 0);
+    const oldA = __CreateView(0);
+    const oldB = __CreateView(0);
+    __AppendElement(page, oldA);
+    __AppendElement(page, oldB);
+    mock.calls.length = 0;
+
+    for (const parentArg of [null, undefined, {}, "not-a-handle"]) {
+      const target = __CreateView(0);
+      const next = __CreateView(0);
+      __ReplaceElements(page, [target], [oldA, oldB]);
+      expect(__GetChildren(page)).toEqual([target]);
+      __ReplaceElements(parentArg, [next], [target]);
+      expect(__GetChildren(page)).toEqual([next]);
+      expect(() => __ReplaceElements(page, [oldA, oldB], [next])).not.toThrow();
+    }
+  });
+
+  it("leaves DOM and JS ownership intact if the 3rd new child fails validation", () => {
+    const page = __CreatePage("card", 0);
+    const outer = __CreateView(0);
+    const parent = __CreateView(0);
+    const oldA = __CreateView(0);
+    const oldB = __CreateView(0);
+    const newA = __CreateView(0);
+    const newB = __CreateView(0);
+    const otherParent = __CreateView(0);
+    __AppendElement(page, outer);
+    __AppendElement(outer, parent);
+    __AppendElement(parent, oldA);
+    __AppendElement(parent, oldB);
+    __AppendElement(page, otherParent);
+    __AppendElement(otherParent, newA);
+    mock.calls.length = 0;
+
+    // 3rd new child is an ancestor of `parent` (`outer`).
+    expect(() => __ReplaceElements(parent, [newA, newB, outer], [oldA, oldB])).toThrow(
+      "cycle",
+    );
+    expect(__GetChildren(parent)).toEqual([oldA, oldB]);
+    expect(__GetChildren(otherParent)).toEqual([newA]);
+
+    // 3rd new child is a foreign handle.
+    expect(() => __ReplaceElements(parent, [newA, newB, {}], [oldA, oldB])).toThrow(
+      "expects a number",
+    );
+    expect(__GetChildren(parent)).toEqual([oldA, oldB]);
+    expect(__GetChildren(otherParent)).toEqual([newA]);
+    expect(mock.named("replaceElements")).toEqual([]);
   });
 });
 
@@ -1162,7 +1184,7 @@ describe("__SwapElement", () => {
 
     __ReplaceElements(page, replacement, a);
     expect(mock.calls).toEqual([
-      ["replaceElements", 2, [6], [4]],
+      ["replaceElements", 0, [6], [4]],
     ]);
     mock.calls.length = 0;
 
@@ -4711,19 +4733,9 @@ describe("exposure", () => {
 describe("the dataset's data-* attributes", () => {
   /** The attribute writes the host received since the calls were cleared. */
   function attributeWrites() {
-    const writes: unknown[][] = [];
-    for (const call of mock.calls) {
-      if (call[0] === "setAttribute" || call[0] === "removeAttribute") {
-        writes.push(call);
-      } else if (call[0] === "applyOps") {
-        for (const op of call[1] as unknown[][]) {
-          if (op[0] === "setAttribute" || op[0] === "removeAttribute") {
-            writes.push(op);
-          }
-        }
-      }
-    }
-    return writes;
+    return mock.calls.filter(
+      (call) => call[0] === "setAttribute" || call[0] === "removeAttribute",
+    );
   }
 
   it("reflects an __AddDataset entry as data-<key>", () => {
@@ -4743,7 +4755,6 @@ describe("the dataset's data-* attributes", () => {
     mock.calls.length = 0;
 
     __SetDataset(view, { test: "x", kind: "row" });
-    expect(mock.named("applyOps")).toHaveLength(1);
     // Native's merge: `test` stays in the typed store, so its attribute
     // stays too. web-core replaces the dataset and would remove it.
     __SetDataset(view, { kind: "cell" });
@@ -4907,40 +4918,6 @@ describe("the dataset's data-* attributes", () => {
       status: { code: 0, data: "success" },
       data: { attribute: { role: "row" }, dataset: { test: "x", count: 7 } },
     });
-  });
-
-  it("coalesces setNativeProps across multiple matched elements into applyOps", () => {
-    const { page, outer, inner } = tree();
-    mock.answerQuery = () =>
-      new Float64Array([__GetElementUniqueID(outer), __GetElementUniqueID(inner)]).buffer;
-    mock.calls.length = 0;
-
-    elementModule.__BobcatQueryNodes({
-      bobcat: "runtime",
-      method: "nodeQuery",
-      operation: "setNativeProps",
-      token: {
-        type: 0,
-        identifier: ".row",
-        component_id: "",
-        first_only: false,
-        root_unique_id: undefined,
-      },
-      params: { "background-color": "red", role: "item" },
-    });
-
-    expect(mock.named("setAttribute")).toEqual([]);
-    expect(mock.named("setInlineStyleProperty")).toEqual([]);
-    expect(mock.named("applyOps")).toEqual([
-      ["applyOps", [
-        ["setInlineStyleProperty", __GetElementUniqueID(outer), "background-color", "red"],
-        ["setAttribute", __GetElementUniqueID(outer), "role", "item"],
-        ["setInlineStyleProperty", __GetElementUniqueID(inner), "background-color", "red"],
-        ["setAttribute", __GetElementUniqueID(inner), "role", "item"],
-      ]],
-    ]);
-    expect(mock.named("flushElementTree")).toHaveLength(1);
-    void page;
   });
 });
 
