@@ -425,6 +425,25 @@ impl AnimationDriver {
             .values()
             .any(stylo::servo::animation::ElementAnimationSet::needs_animation_ticks);
     }
+
+    pub(crate) fn reset(&mut self, now: f64) {
+        self.now = now;
+        self.active = false;
+        self.frozen = false;
+        self.carried.clear();
+        self.carried_spare.clear();
+        self.marked.clear();
+        self.flagged.clear();
+        self.anchored.clear();
+        self.anchored_spare.clear();
+        self.held.clear();
+        self.owed.clear();
+        self.timelines.clear();
+        let mut sets = self.sets.sets.write();
+        if !sets.is_empty() {
+            sets.clear();
+        }
+    }
 }
 
 impl<T: Sync> Document<T> {

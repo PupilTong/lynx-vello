@@ -16,8 +16,14 @@
 //! The recording is then drawn as an inline root's is: planned into paint
 //! items and group layers (`Document::plan_svg_image`) and painted by the
 //! paint walk, with nothing culled, into the image's one display list. The
-//! root is not a CSS box: the document is never laid out or rendered. The
-//! isolated document is dropped once the image is drawn.
+//! root is not a CSS box: the document is never laid out or rendered.
+//!
+//! Static SVGs do not drop that warmed `Document<()>`, its UA-mounted
+//! `Stylist`, or its paint [`Scratch`] / [`FrameBuffers`] after drawing:
+//! [`IsolatedSvgHost`] strips the `<svg>` subtree and any author `<style>`
+//! sheets, updates the viewport and clock, and reuses the host for the next
+//! SVG image. Animated SVGs keep their own `IsolatedSvg` in
+//! `Document::animated_images` until their animations end.
 //!
 //! CSS inside the document applies: its `style` elements are author sheets
 //! of the isolated document and its `style` attributes are inline styles,
@@ -32,6 +38,7 @@
 
 use std::cell::Cell;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use rustc_hash::FxHashMap;
 use seldon::text::TextContext;
@@ -48,6 +55,7 @@ use crate::render::image::{NoImages, VectorImage};
 use crate::style::device::Device;
 use crate::tree::document::{Document, NodeId};
 use crate::tree::xml::{XmlError, XmlItem, XmlMarkup, XmlNamespace};
+use crate::visual::FrameBuffers;
 
 #[derive(Clone, Debug)]
 pub struct VectorDocument {
@@ -115,6 +123,8 @@ impl std::error::Error for SvgError {
     }
 }
 
+const MAX_POOLED_SVG_SLOTS: usize = 4096;
+
 pub(crate) struct IsolatedSvg {
     document: Document<()>,
     root: NodeId,
@@ -137,9 +147,8 @@ impl IsolatedSvg {
             "svg-image",
             (),
         );
-        document.sync_animation_clock(now);
-        document.add_svg_user_agent_stylesheet();
-        document.add_svg_image_stylesheet();
+        document.animations_mut().reset(now);
+        document.add_svg_image_stylesheets();
         let parent = document.document_element().id();
         let root = document.append_svg_markup(parent, &parsed.markup, || ());
         document.flush_styles_with_damage_sink(&mut |_, _| {});
@@ -151,27 +160,116 @@ impl IsolatedSvg {
         record(&self.document, self.root, RootGroup::Recorded)
     }
 
+    #[cfg(test)]
     pub(crate) fn image(&mut self, context: &mut Option<Box<TextContext>>) -> VectorImage {
+        self.image_with(
+            context,
+            &mut Scratch::default(),
+            &mut FrameBuffers::default(),
+        )
+    }
+
+    pub(crate) fn image_with(
+        &mut self,
+        context: &mut Option<Box<TextContext>>,
+        scratch: &mut Scratch,
+        buffers: &mut FrameBuffers,
+    ) -> VectorImage {
         let document = &mut self.document;
         let mut recording = record(document, self.root, RootGroup::Recorded);
         shape(&mut recording, context);
         let (viewport, aspect) = (recording.viewport, recording.aspect);
         document.keep_svg_recording(self.root, recording);
-        let plan = document.plan_svg_image(self.root);
+        let plan = document.plan_svg_image(self.root, std::mem::take(buffers));
         let mut scene = DisplayList::new();
         walk_uncultured(
             &mut scene,
-            &mut Scratch::default(),
+            scratch,
             document,
             &plan,
             &document.images,
             &NoImages,
         );
+        scratch.trim();
+        *buffers = plan.into_buffers();
+        buffers.trim();
         VectorImage::new(scene, viewport, aspect)
     }
 
     pub(crate) fn runs(&self) -> bool {
         self.document.has_active_animations()
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct IsolatedSvgHost {
+    document: Option<Document<()>>,
+    scratch: Scratch,
+    buffers: FrameBuffers,
+}
+
+impl IsolatedSvgHost {
+    fn mount(&mut self, parsed: &VectorDocument, now: f64) -> IsolatedSvg {
+        let Some(mut document) = self.document.take() else {
+            return IsolatedSvg::build(parsed, now);
+        };
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a whole-px natural size, far below f32's integer range"
+        )]
+        let (width, height) = (parsed.natural.0 as f32, parsed.natural.1 as f32);
+        let current = document.viewport_size();
+        #[expect(
+            clippy::float_cmp,
+            reason = "exact integer-derived viewport dimensions"
+        )]
+        if current.width != width || current.height != height {
+            document.set_viewport_and_device_size(width, height);
+        }
+        document.animations_mut().reset(now);
+        let parent = document.document_element().id();
+        let root = document.append_svg_markup(parent, &parsed.markup, || ());
+        document.flush_styles_with_damage_sink(&mut |_, _| {});
+        IsolatedSvg { document, root }
+    }
+
+    fn recycle(&mut self, isolated: IsolatedSvg) {
+        let IsolatedSvg { mut document, root } = isolated;
+        document.drop_subtree(root);
+        if document.arenas().slot_bound() > MAX_POOLED_SVG_SLOTS {
+            return;
+        }
+        let had_author = document.style_engine_mut().clear_author_stylesheets();
+        document.animations_mut().reset(0.0);
+        document
+            .arenas()
+            .container_units_flag()
+            .store(false, Ordering::Relaxed);
+        let doc_element = document.document_element().id();
+        if let Some(node) = document.get(doc_element) {
+            node.clear_reset_styling_flags();
+        }
+        if had_author {
+            document.mark_subtree_dirty(doc_element);
+            document.style_engine().stylist().rule_tree().maybe_gc();
+        }
+        self.document = Some(document);
+    }
+
+    pub(crate) fn build_image(
+        &mut self,
+        parsed: &VectorDocument,
+        now: f64,
+        context: &mut Option<Box<TextContext>>,
+    ) -> (VectorImage, Option<IsolatedSvg>) {
+        let mut isolated = self.mount(parsed, now);
+        let image = isolated.image_with(context, &mut self.scratch, &mut self.buffers);
+        if isolated.runs() {
+            (image, Some(isolated))
+        } else {
+            self.recycle(isolated);
+            (image, None)
+        }
     }
 }
 
@@ -232,13 +330,11 @@ impl<T> Document<T> {
         let now = self.animations().now();
         let mut running = None;
         let applied = {
-            let (images, context) = self.image_apply_parts();
+            let (images, context, host_slot) = self.image_apply_parts();
             images.apply(event, |parsed| {
-                let mut isolated = IsolatedSvg::build(parsed, now);
-                let image = isolated.image(context);
-                if isolated.runs() {
-                    running = Some(isolated);
-                }
+                let host = host_slot.get_or_insert_with(|| Box::new(IsolatedSvgHost::default()));
+                let (image, isolated) = host.build_image(parsed, now, context);
+                running = isolated;
                 image
             })
         };
@@ -268,15 +364,19 @@ impl<T: Sync> Document<T> {
         tick: &mut crate::style::animation::AnimationTick,
     ) {
         let mut table = std::mem::take(&mut self.animated_images);
+        let mut host = self.svg_image_host.take();
         table.entries.retain(|source, animated| {
             if !self.image_in_use(source, animated) {
                 return true;
             }
             let moved = animated.isolated.document.advance_animations(now);
             if moved.restyled > 0 {
-                let image = animated
-                    .isolated
-                    .image(&mut self.layout_state_mut().text_context);
+                let host = host.get_or_insert_with(|| Box::new(IsolatedSvgHost::default()));
+                let image = animated.isolated.image_with(
+                    &mut self.layout_state_mut().text_context,
+                    &mut host.scratch,
+                    &mut host.buffers,
+                );
                 self.images.replace_vector(source, image);
                 self.note_visual_mutation();
                 tick.restyled += moved.restyled;
@@ -285,6 +385,7 @@ impl<T: Sync> Document<T> {
             tick.needs_next_frame |= runs;
             runs
         });
+        self.svg_image_host = host;
         if table.entries.is_empty() {
             table = AnimatedImages::default();
         }
@@ -424,5 +525,258 @@ mod tests {
         doc.dom.set_picture(node, None);
         assert!(!doc.dom.images.knows(&source));
         assert!(doc.dom.animated_images.is_empty());
+    }
+
+    const AHEM: &[u8] = include_bytes!("../../../seldon/tests/fixtures/Ahem.ttf");
+
+    fn assert_matches_fresh(doc: &mut Doc, source: &str, svg: &str) {
+        let parsed = super::VectorDocument::parse(svg.as_bytes()).expect("valid svg");
+        let fresh = super::IsolatedSvg::build(&parsed, doc.dom.animations().now())
+            .image(&mut doc.dom.layout_state_mut().text_context);
+        let (_, _, resolved) = doc
+            .dom
+            .images
+            .resolve(source)
+            .expect("image should be ready");
+        let pooled = resolved.expect("vector image");
+        assert_eq!(pooled.viewport(), fresh.viewport(), "{source}: viewport");
+        assert_eq!(pooled.aspect(), fresh.aspect(), "{source}: aspect");
+        pooled.scene().assert_bit_identical(fresh.scene(), source);
+    }
+
+    fn assert_pooled_host_clean(doc: &Doc) {
+        let host = doc
+            .dom
+            .svg_image_host
+            .as_deref()
+            .expect("pooled host present");
+        let pooled_doc = host.document.as_ref().expect("warmed document present");
+        assert_eq!(
+            pooled_doc.arenas().live_elements(),
+            1,
+            "only document_element remains live"
+        );
+        assert_eq!(pooled_doc.document_element().child_ids(), []);
+        assert!(pooled_doc.svg_roots.is_empty());
+        assert_eq!(
+            pooled_doc
+                .style_engine()
+                .stylist()
+                .sheet_count(stylo::stylesheets::Origin::Author),
+            0,
+            "no author stylesheets leak across SVGs"
+        );
+        assert_eq!(
+            pooled_doc
+                .style_engine()
+                .stylist()
+                .sheet_count(stylo::stylesheets::Origin::UserAgent),
+            2,
+            "both SVG UA sheets stay mounted"
+        );
+        assert!(pooled_doc.animations().is_empty());
+    }
+
+    #[test]
+    fn non_svg_events_allocate_no_isolated_svg_host() {
+        let mut doc = Doc::new();
+        doc.dom.apply_image_events(&[
+            ImageEvent::Loaded {
+                source: Arc::from("app:///a.png"),
+                width: 10,
+                height: 10,
+                animated: false,
+            },
+            ImageEvent::Failed {
+                source: Arc::from("app:///missing.svg"),
+            },
+        ]);
+        assert!(
+            doc.dom.svg_image_host.is_none(),
+            "raster and failed events do not allocate IsolatedSvgHost"
+        );
+    }
+
+    #[test]
+    fn pooled_isolated_svg_matches_fresh_build_bit_for_bit_with_zero_bleed() {
+        let mut doc = Doc::new();
+        assert_eq!(
+            doc.dom
+                .register_fonts(seldon::text::FontBlob::from_static(AHEM)),
+            1
+        );
+
+        let cases: &[(&str, &str)] = &[
+            (
+                "app:///1-styled-root-100.svg",
+                r#"<svg viewBox="0 0 100 100">
+                    <style>
+                        :root { color: rgb(255, 0, 0); --brand: rgb(0, 255, 0); font-size: 36px; }
+                        :root:empty { fill: yellow; }
+                        rect { fill: rgb(255, 0, 0) !important; }
+                        @keyframes unused { to { fill: purple; } }
+                    </style>
+                    <rect id="r" width="100" height="100"/>
+                </svg>"#,
+            ),
+            (
+                "app:///2-plain-24.svg",
+                r#"<svg viewBox="0 0 24 24"><rect width="24" height="24"/></svg>"#,
+            ),
+            (
+                "app:///3-var-current-color-24.svg",
+                r#"<svg width="24" height="24" viewBox="0 0 24 24">
+                    <rect width="24" height="24" fill="var(--brand, rgb(0, 0, 0))"/>
+                    <circle cx="12" cy="12" r="4" fill="currentColor"/>
+                    <text x="2" y="16">ab</text>
+                </svg>"#,
+            ),
+            (
+                "app:///4-use-inline-style-48x32.svg",
+                r##"<svg width="48" height="32" viewBox="0 0 48 32">
+                    <defs>
+                        <rect id="r" width="10" height="10" style="fill: rgb(10, 20, 30); opacity: 0.5"/>
+                    </defs>
+                    <use href="#r" x="5" y="5"/>
+                    <text x="0" y="20">hi</text>
+                </svg>"##,
+            ),
+            (
+                "app:///5-stale-id-check-48x32.svg",
+                r##"<svg width="48" height="32" viewBox="0 0 48 32">
+                    <use href="#r" x="0" y="0"/>
+                    <text x="0" y="20">hi</text>
+                </svg>"##,
+            ),
+            (
+                "app:///6-styled-16.svg",
+                r#"<svg width="16" height="16">
+                    <style>circle { fill: rgb(12, 34, 56); }</style>
+                    <circle cx="8" cy="8" r="6"/>
+                </svg>"#,
+            ),
+            (
+                "app:///7-unstyled-same-size-16.svg",
+                r#"<svg width="16" height="16"><circle cx="8" cy="8" r="6"/></svg>"#,
+            ),
+            (
+                "app:///8-custom-font-size-and-transform.svg",
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 32 32">
+                    <g transform="translate(4 6)"><path d="M0 0 L10 10 Z" fill="rgb(7, 8, 9)"/></g>
+                </svg>"#,
+            ),
+        ];
+
+        for &(source, svg) in cases {
+            let event =
+                ImageEvent::parse_document(Arc::from(source), svg.as_bytes(), DocumentKind::Svg);
+            doc.dom.apply_image_events(&[event]);
+            assert_matches_fresh(&mut doc, source, svg);
+            assert_pooled_host_clean(&doc);
+        }
+    }
+
+    #[test]
+    fn pooled_host_resets_clock_without_clamping_and_interleaves_with_animated_svgs() {
+        let mut doc = Doc::with_css("image { display: flex; width: 40px; height: 40px; }");
+        let anim_node = doc.el(doc.root, "image");
+        let anim_src = "app:///anim.svg";
+        let anim_svg = format!("{SVG_OPEN}{FADING}");
+        let anim_event =
+            ImageEvent::parse_document(Arc::from(anim_src), anim_svg.as_bytes(), DocumentKind::Svg);
+        doc.dom.advance_animations(5.0);
+        doc.dom.apply_image_events(&[anim_event]);
+        let natural = doc.dom.request_image(anim_src).natural_size();
+        doc.dom.set_picture(
+            anim_node,
+            Some((PictureKey::Url(Arc::from(anim_src)), natural)),
+        );
+        doc.dom.render();
+        assert!(!doc.dom.animated_images.is_empty());
+        doc.dom.advance_animations(5.0);
+
+        let still_src = "app:///still.svg";
+        let still_svg = r#"<svg width="30" height="30"><rect width="30" height="30" fill="rgb(1, 2, 3)"/></svg>"#;
+        let still_event = ImageEvent::parse_document(
+            Arc::from(still_src),
+            still_svg.as_bytes(),
+            DocumentKind::Svg,
+        );
+        doc.dom.apply_image_events(&[still_event]);
+        assert_matches_fresh(&mut doc, still_src, still_svg);
+        assert_pooled_host_clean(&doc);
+
+        let tick = doc.dom.advance_animations(5.5);
+        assert!(tick.needs_next_frame && tick.restyled > 0);
+        assert_pooled_host_clean(&doc);
+
+        let mut host = super::IsolatedSvgHost::default();
+        let parsed_anim = super::VectorDocument::parse(anim_svg.as_bytes()).expect("parses");
+        let (at_ten, running_at_ten) = host.build_image(&parsed_anim, 10.0, &mut None);
+        assert!(running_at_ten.is_some());
+        drop(running_at_ten);
+        let parsed_still = super::VectorDocument::parse(still_svg.as_bytes()).expect("parses");
+        let (_, still_running) = host.build_image(&parsed_still, 10.0, &mut None);
+        assert!(still_running.is_none());
+        let (at_zero, running_at_zero) = host.build_image(&parsed_anim, 0.0, &mut None);
+        assert!(running_at_zero.is_some());
+        let fresh_t0 = super::IsolatedSvg::build(&parsed_anim, 0.0).image(&mut None);
+        at_zero
+            .scene()
+            .assert_bit_identical(fresh_t0.scene(), "clock reset back to 0.0");
+        at_ten
+            .scene()
+            .assert_bit_identical(fresh_t0.scene(), "initial frame at 10.0");
+    }
+
+    #[test]
+    fn oversized_svg_drops_bloated_arena_and_trims_scratch_capacities() {
+        let mut doc = Doc::new();
+        let mut big = String::from(r#"<svg width="200" height="200" viewBox="0 0 200 200">"#);
+        for i in 0..4500 {
+            use std::fmt::Write;
+            let _ = write!(
+                big,
+                r#"<rect x="{}" y="0" width="1" height="1" fill="rgb(1,2,3)"/>"#,
+                i % 200
+            );
+        }
+        big.push_str("</svg>");
+
+        let big_src = "app:///huge.svg";
+        let big_event =
+            ImageEvent::parse_document(Arc::from(big_src), big.as_bytes(), DocumentKind::Svg);
+        doc.dom.apply_image_events(&[big_event]);
+        assert_matches_fresh(&mut doc, big_src, &big);
+
+        let host = doc
+            .dom
+            .svg_image_host
+            .as_deref()
+            .expect("host exists after SVG");
+        assert!(
+            host.document.is_none(),
+            "oversized SVG document (> MAX_POOLED_SVG_SLOTS) is dropped rather than pinned"
+        );
+        let (item_plan_cap, layer_bounds_cap) = host.scratch.capacities();
+        assert!(
+            item_plan_cap * std::mem::size_of::<Option<crate::kurbo::Affine>>() <= 64 * 1024 + 64,
+            "Scratch::item_plan capacity was trimmed after oversized SVG: {item_plan_cap}"
+        );
+        assert!(
+            layer_bounds_cap * std::mem::size_of::<crate::kurbo::Rect>() <= 64 * 1024 + 64,
+            "Scratch::layer_bounds capacity was trimmed: {layer_bounds_cap}"
+        );
+
+        let small_src = "app:///small-after-huge.svg";
+        let small_svg = r#"<svg width="12" height="12"><rect width="12" height="12"/></svg>"#;
+        let small_event = ImageEvent::parse_document(
+            Arc::from(small_src),
+            small_svg.as_bytes(),
+            DocumentKind::Svg,
+        );
+        doc.dom.apply_image_events(&[small_event]);
+        assert_matches_fresh(&mut doc, small_src, small_svg);
+        assert_pooled_host_clean(&doc);
     }
 }

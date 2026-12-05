@@ -516,6 +516,20 @@ impl StyleEngine {
         self.device_size
     }
 
+    pub(crate) fn set_viewport_and_device_size(
+        &mut self,
+        width: f32,
+        height: f32,
+    ) -> StyleInvalidation {
+        let size = euclid::Size2D::new(width, height);
+        self.device_size = size;
+        let ratio = self.stylist.device().device_pixel_ratio();
+        self.update_device(|device| {
+            device.set_viewport_size(size);
+            device.set_device_size(size * ratio);
+        })
+    }
+
     pub(crate) fn set_device_size(&mut self, width: f32, height: f32) -> StyleInvalidation {
         self.device_size = euclid::Size2D::new(width, height);
         let device_size = self.device_size * self.stylist.device().device_pixel_ratio();
@@ -541,6 +555,39 @@ impl StyleEngine {
 
     pub(crate) fn add_user_agent_stylesheet(&mut self, sheet: &UserAgentStylesheet) {
         self.mount_document_sheet(DocumentStyleSheet(Arc::clone(&sheet.0)), Origin::UserAgent);
+    }
+
+    pub(crate) fn add_user_agent_stylesheets(&mut self, sheets: &[&UserAgentStylesheet]) {
+        if sheets.is_empty() {
+            return;
+        }
+        let guards = rule_guards(&self.lock);
+        for sheet in sheets {
+            self.stylist.append_stylesheet(
+                DocumentStyleSheet(Arc::clone(&sheet.0)),
+                guards.for_origin(Origin::UserAgent),
+            );
+        }
+        let invalidations = self.stylist.flush(&guards.guards());
+        drop(guards);
+        Self::note_flush(&mut self.changed_position_try_names, &invalidations);
+        self.font_faces_dirty = true;
+    }
+
+    pub(crate) fn clear_author_stylesheets(&mut self) -> bool {
+        let had_author = self.stylist.sheet_count(Origin::Author) > 0;
+        if had_author {
+            let guards = rule_guards(&self.lock);
+            while let Some(sheet) = self.stylist.sheet_at(Origin::Author, 0).cloned() {
+                self.stylist
+                    .remove_stylesheet(sheet, guards.for_origin(Origin::Author));
+            }
+            let _ = self.stylist.flush(&guards.guards());
+        }
+        self.font_faces_dirty = false;
+        self.reported_font_faces.clear();
+        self.changed_position_try_names.clear();
+        had_author
     }
 
     fn mount_document_sheet(&mut self, sheet: DocumentStyleSheet, origin: Origin) {
@@ -833,12 +880,20 @@ impl<T> Document<T> {
         self.change_device(|engine| engine.set_device_size(width, height));
     }
 
+    pub(crate) fn set_viewport_and_device_size(&mut self, width: f32, height: f32) {
+        self.change_device(|engine| engine.set_viewport_and_device_size(width, height));
+    }
+
     pub fn add_stylesheet(&mut self, css: &str, origin: Origin) {
         self.change_style_rules(|engine| engine.add_stylesheet(css, origin));
     }
 
     pub fn add_user_agent_stylesheet(&mut self, sheet: &UserAgentStylesheet) {
         self.change_style_rules(|engine| engine.add_user_agent_stylesheet(sheet));
+    }
+
+    pub(crate) fn add_user_agent_stylesheets(&mut self, sheets: &[&UserAgentStylesheet]) {
+        self.change_style_rules(|engine| engine.add_user_agent_stylesheets(sheets));
     }
 
     pub fn append_rules(&mut self, rules: Vec<CssRule>) {

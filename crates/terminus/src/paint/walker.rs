@@ -391,7 +391,37 @@ pub(crate) struct Scratch {
     container_hits: Vec<ContainerHit>,
 }
 
+const MAX_SCRATCH_VEC_BYTES: usize = 64 * 1024;
+
+fn trim_vec<T>(vec: &mut Vec<T>) {
+    vec.clear();
+    let max_elements = (MAX_SCRATCH_VEC_BYTES / std::mem::size_of::<T>().max(1)).max(16);
+    if vec.capacity() > max_elements {
+        vec.shrink_to(max_elements);
+    }
+}
+
 impl Scratch {
+    pub(crate) fn trim(&mut self) {
+        trim_vec(&mut self.clip_stack);
+        trim_vec(&mut self.chain);
+        trim_vec(&mut self.scopes);
+        trim_vec(&mut self.push_holds);
+        self.push_cursor = 0;
+        trim_vec(&mut self.layer_floored);
+        trim_vec(&mut self.layer_bounds);
+        trim_vec(&mut self.open_layers);
+        trim_vec(&mut self.bounds_acc);
+        trim_vec(&mut self.layer_moves);
+        trim_vec(&mut self.layer_sigma);
+        trim_vec(&mut self.item_plan);
+        trim_vec(&mut self.layer_live);
+        self.plan.trim();
+        self.paths.ring.truncate(0);
+        self.paths.quad.truncate(0);
+        trim_vec(&mut self.container_hits);
+    }
+
     pub(crate) const fn paints_content(&self) -> bool {
         self.contentful
     }
@@ -399,6 +429,11 @@ impl Scratch {
     #[cfg(test)]
     pub(crate) const fn times_containers(&self) -> bool {
         self.container_timing
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn capacities(&self) -> (usize, usize) {
+        (self.item_plan.capacity(), self.layer_bounds.capacity())
     }
 }
 
@@ -411,6 +446,18 @@ pub(crate) struct CullPlan {
     layer_inflate: Vec<f64>,
     blur_roots: Vec<Option<usize>>,
     inner_blurs: Vec<Option<usize>>,
+}
+
+impl CullPlan {
+    fn trim(&mut self) {
+        self.cull = None;
+        trim_vec(&mut self.clip_bounds);
+        trim_vec(&mut self.slot_windows);
+        trim_vec(&mut self.clip_extent);
+        trim_vec(&mut self.layer_inflate);
+        trim_vec(&mut self.blur_roots);
+        trim_vec(&mut self.inner_blurs);
+    }
 }
 
 type SlotWindow = fn(&crate::visual::ScrollSlot) -> (Vector2D<f32>, Vector2D<f32>);

@@ -556,10 +556,13 @@ through the image pipeline's own functions.
 a `VectorDocument`: the parsed `XmlMarkup` and the natural size from the root's
 attributes. `Document::apply_image_events` passes each report to
 `Document::apply_image_event`, which hands `ImageRegistry::apply` a closure
-that builds an `IsolatedSvg` (`IsolatedSvg::build`: a `Document<()>` sized to the
-natural size, with the SVG UA sheet and the image sheet `:root { font-family:
-sans-serif }` mounted, the markup built under its document element, styles
-flushed), and asks it for its image (`IsolatedSvg::image`): the root is
+that mounts the document onto `Document::svg_image_host`'s pooled
+`IsolatedSvgHost` (reusing a warmed `Document<()>` sized to the natural size
+with the SVG UA sheet and the image sheet `:root { font-family: sans-serif }`
+already mounted and flushed, plus its paint `Scratch` and `FrameBuffers`, or
+building a fresh `IsolatedSvg` when the pool is empty, then appending the
+markup under its document element and flushing styles), and asks it for its
+image (`IsolatedSvg::image_with`): the root is
 recorded with `RootGroup::Recorded`, its text shaped with the host
 document's `TextContext`, and the recording filed in the isolated
 document's own `svg_roots` (`keep_svg_recording`). `Document::plan_svg_image`
@@ -569,8 +572,12 @@ clip, space, scroll slot or animation slot, and claims a commit id for it;
 `paint::walker::walk_uncultured`, the monolithic sink with culling off,
 walks that plan into one display list, so every recorded item is drawn, one
 outside the viewport included, which a `meet` destination can show. No
-layout, render or stacking-context build runs for an image document. The
-isolated document is then dropped. The image sheet keeps text with no
+layout, render or stacking-context build runs for an image document. For a
+static image, the host drops the `<svg>` subtree, clears any author `<style>`
+sheets and root styling flags, resets the animation clock and container-units
+flag, trims `Scratch` / `FrameBuffers` to cap, and returns the warmed
+`Document<()>` to `IsolatedSvgHost` (dropping it instead if its arena slab
+exceeded `MAX_POOLED_SVG_SLOTS`). The image sheet keeps text with no
 `font-family` on `sans-serif`, the generic the shaper takes for an empty
 family list (stylo's initial family is `serif`).
 

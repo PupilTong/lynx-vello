@@ -31,7 +31,7 @@ static IMAGE_SHEET: LazyLock<UserAgentStylesheet> =
     LazyLock::new(|| UserAgentStylesheet::parse(IMAGE_RULES));
 
 impl<T> Document<T> {
-    pub(crate) fn add_svg_image_stylesheet(&mut self) {
-        self.add_user_agent_stylesheet(&IMAGE_SHEET);
+    pub(crate) fn add_svg_image_stylesheets(&mut self) {
+        self.add_user_agent_stylesheets(&[&SVG_SHEET, &IMAGE_SHEET]);
     }
 }
