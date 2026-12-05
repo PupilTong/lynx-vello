@@ -31,6 +31,10 @@ use crate::file_body::{self, Body};
 pub struct FsStore {
     dir: PathBuf,
     next_temp: AtomicU64,
+    #[cfg(test)]
+    scans: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    estimates: std::sync::atomic::AtomicUsize,
 }
 
 impl FsStore {
@@ -41,6 +45,10 @@ impl FsStore {
         Ok(Self {
             dir,
             next_temp: AtomicU64::new(0),
+            #[cfg(test)]
+            scans: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            estimates: std::sync::atomic::AtomicUsize::new(0),
         })
     }
 
@@ -101,6 +109,8 @@ impl FsStore {
 
 impl Store for FsStore {
     fn scan(&self) -> Result<Vec<Meta>, StoreError> {
+        #[cfg(test)]
+        self.scans.fetch_add(1, Ordering::Relaxed);
         let mut bodies: FxHashMap<String, u64> = FxHashMap::default();
         let mut records: Vec<PathBuf> = Vec::new();
         for item in fs::read_dir(&self.dir)? {
@@ -206,6 +216,8 @@ impl Store for FsStore {
     }
 
     fn estimate(&self) -> Estimate {
+        #[cfg(test)]
+        self.estimates.fetch_add(1, Ordering::Relaxed);
         let used = fs::read_dir(&self.dir)
             .into_iter()
             .flatten()
@@ -219,6 +231,10 @@ impl Store for FsStore {
             .map(|metadata| metadata.len())
             .sum();
         Estimate { used, quota: None }
+    }
+
+    fn quota(&self) -> Option<u64> {
+        None
     }
 
     fn volatility(&self) -> Volatility {
@@ -535,5 +551,64 @@ mod tests {
                 dir.display()
             );
         }
+    }
+
+    #[test]
+    fn byte_cache_open_performs_a_single_directory_scan() {
+        let dir = TempDir::new();
+        let now = SystemTime::now();
+        let initial = ByteCache::open(FsStore::open(&dir.0).expect("open"), 1024);
+        assert!(initial.store(
+            "https://a.test/one",
+            None,
+            &response("https://a.test/one", &[], b"one"),
+            now,
+        ));
+        drop(initial);
+
+        let reopened = ByteCache::open(FsStore::open(&dir.0).expect("reopen"), 1024);
+        assert_eq!(reopened.len(), 1);
+        assert_eq!(reopened.store_ref().scans.load(Ordering::Relaxed), 1);
+        assert_eq!(reopened.store_ref().estimates.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn artifact_cache_open_performs_a_single_directory_scan() {
+        use std::sync::Arc;
+
+        use vant::artifact::{
+            ArtifactCache, ArtifactConfig, ArtifactKey, Artifacts, EngineId, SourceDigest, Variant,
+        };
+
+        let dir = TempDir::new();
+        let now = SystemTime::now();
+        let engine = EngineId(1);
+        let key = ArtifactKey {
+            source: SourceDigest::of(b"export default 1;"),
+            variant: Variant::of(&[b"module"]),
+        };
+        let initial = ArtifactCache::open(
+            Arc::new(Artifacts::new(1024)),
+            FsStore::open(&dir.0).expect("open"),
+            engine,
+            ArtifactConfig::default(),
+            now,
+        );
+        initial
+            .memory()
+            .insert(engine, key, Bytes::from_static(b"bytecode"));
+        assert_eq!(initial.flush(now), 1);
+        drop(initial);
+
+        let reopened = ArtifactCache::open(
+            Arc::new(Artifacts::new(1024)),
+            FsStore::open(&dir.0).expect("reopen"),
+            engine,
+            ArtifactConfig::default(),
+            now,
+        );
+        assert_eq!(reopened.len(), 1);
+        assert_eq!(reopened.store_ref().scans.load(Ordering::Relaxed), 1);
+        assert_eq!(reopened.store_ref().estimates.load(Ordering::Relaxed), 0);
     }
 }
