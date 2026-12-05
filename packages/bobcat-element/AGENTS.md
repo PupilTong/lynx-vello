@@ -169,10 +169,15 @@ with a `FinalizationRegistry` whose cleanup calls the imported native
 `dropElement`, which frees that element and nothing else; cleanup runs as a
 pending job at the host's job checkpoints, and never at realm teardown, which
 preserves the last committed tree. A collection comes from QuickJS's allocation
-pressure, or from the runtime itself: every `REMOVALS_PER_COLLECTION` removals,
-the batch that crosses the count ends with one, so the handles an unmount left
-behind are finalized — including any caught in a cycle, which reference
-counting cannot free — without waiting for allocation to reach the threshold.
+pressure, or from the runtime itself: ordinary removals below
+`HIGH_WATERMARK_REMOVALS` (2048) schedule a coalesced deferred collection on
+`bobcat-main` (`DeferredGc`, `JobKind::GarbageCollect`) after frame publication
+and an idle slack window (debounced across active `begin_frame`/`vsync` bursts
+up to `SOFT_WATERMARK_REMOVALS` or `DEFERRED_COLLECTION_MAX_AGE`), while
+crossing `HIGH_WATERMARK_REMOVALS` in one batch triggers an immediate
+synchronous safety collection — so the handles an unmount left behind are
+finalized (including any caught in a cycle, which reference counting cannot
+free) without stalling normal list updates on the critical frame path.
 
 **The handle is the one thing that holds its element**, and the handle above it
 is what keeps it alive while its element is on screen: every handle carries an

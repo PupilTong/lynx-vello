@@ -156,8 +156,10 @@
 
 use std::cell::{Cell, RefCell};
 use std::future::poll_fn;
-use std::rc::Rc;
+use std::pin::pin;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
+use std::time::Duration;
 
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
@@ -167,7 +169,9 @@ use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
 use super::quickjs::{ScriptRuntime, SharedRuntime};
-use super::runtime::{Deliveries, DocumentIngredients, MainThreadRuntime, RealmStartup};
+use super::runtime::{
+    Deliveries, DocumentIngredients, MainThreadRuntime, RealmStartup, SOFT_WATERMARK_REMOVALS,
+};
 use super::{AttachedView, GroupContext};
 use crate::background::WorkerEvent;
 use crate::clock::ClockInstant;
@@ -198,6 +202,7 @@ pub(super) struct Page {
     applied: Cell<u64>,
     pending_begin_frame: Cell<Option<u64>>,
     boot_reported: Cell<bool>,
+    frame_activity: Cell<bool>,
     content_visibility_posted: Cell<bool>,
     intersections_posted: Cell<bool>,
     resizes_posted: Cell<bool>,
@@ -230,6 +235,7 @@ impl Page {
             applied: Cell::new(0),
             pending_begin_frame: Cell::new(None),
             boot_reported: Cell::new(false),
+            frame_activity: Cell::new(false),
             content_visibility_posted: Cell::new(false),
             intersections_posted: Cell::new(false),
             resizes_posted: Cell::new(false),
@@ -346,6 +352,7 @@ impl Page {
                 page.frame_due.set(None);
                 let pending = page.pending_begin_frame.get().unwrap_or(0);
                 page.pending_begin_frame.set(Some(frame.seq.max(pending)));
+                page.frame_activity.set(true);
                 runtime.begin_frame(frame.now);
             }
         })
@@ -399,6 +406,7 @@ impl Page {
             ToMain::DeviceSize(device) => runtime.set_device_size(device),
             ToMain::RegisterFallbackFont(font) => runtime.register_fallback_font(font),
             ToMain::Vsync(milliseconds) => {
+                self.frame_activity.set(true);
                 if let Err(error) = runtime.vsync(js, milliseconds) {
                     policy::report(self, Scene::Frame, error.into_script_error());
                 }
@@ -709,13 +717,23 @@ impl RealmOwner for Page {
         runtime.entry_module_name().ok()
     }
 
-    fn after_settles(page: &Rc<Self>, runtime: &mut MainThreadRuntime) {
+    fn after_settles(page: &Rc<Self>, runtime: &mut MainThreadRuntime, js: &ScriptRuntime) {
         for request in runtime.take_font_face_requests() {
             owner::spawn(page, load_font_face(Rc::clone(page), request));
         }
+        runtime.sync_gc_epoch(js);
+        let pending = runtime.pending_removals();
+        let frame_busy = page.frame_activity.replace(false)
+            || page.frame_due.get().is_some()
+            || page.pending_begin_frame.get().is_some()
+            || runtime.has_active_frame_work();
+        page.context
+            .gc
+            .update(page, pending, js.gc_epoch(), frame_busy, &page.context);
     }
 
     fn on_end(&self) {
+        self.context.gc.remove_page(self);
         let due = self.frame_due.take().map(|frame| frame.seq);
         if let Some(seq) = self.pending_begin_frame.take().max(due) {
             self.outbox.begin_frame_serviced(seq);
@@ -729,6 +747,15 @@ impl RealmOwner for Page {
         {
             page.send(policy::main_thread_disposal().event_for(error.into_script_error()));
         }
+        owner::after_end(page, |realm, js| {
+            if let Some(runtime) = realm.as_deref_mut() {
+                runtime.sync_gc_epoch(js);
+                if runtime.pending_removals() > 0 {
+                    let _ = runtime.collect_garbage(js);
+                }
+            }
+        })
+        .await;
     }
 }
 
@@ -947,6 +974,204 @@ async fn request_source(
     request: SourceRequest,
 ) -> Result<LoadedSource, LynxViewError> {
     owner::await_source(outbox.request_source(request)).await
+}
+
+pub(super) const DEFERRED_COLLECTION_DELAY: Duration = Duration::from_millis(32);
+pub(super) const DEFERRED_COLLECTION_MAX_AGE: Duration = Duration::from_millis(250);
+
+struct PendingPage {
+    page: Weak<Page>,
+    removals: u32,
+    epoch: u64,
+}
+
+struct DeferredGcState {
+    pages: Vec<PendingPage>,
+    first_pending_at: Option<ClockInstant>,
+    running: bool,
+}
+
+pub(super) struct DeferredGc {
+    state: RefCell<DeferredGcState>,
+    deadline: watch::Sender<Option<ClockInstant>>,
+}
+
+impl DeferredGc {
+    pub(super) fn new() -> Self {
+        Self {
+            state: RefCell::new(DeferredGcState {
+                pages: Vec::new(),
+                first_pending_at: None,
+                running: false,
+            }),
+            deadline: watch::channel(None).0,
+        }
+    }
+
+    fn set_deadline(&self, next: Option<ClockInstant>) {
+        self.deadline.send_if_modified(|armed| {
+            if *armed == next {
+                return false;
+            }
+            *armed = next;
+            true
+        });
+    }
+
+    fn update(
+        &self,
+        page: &Rc<Page>,
+        removals: u32,
+        epoch: u64,
+        frame_busy: bool,
+        context: &Rc<GroupContext>,
+    ) {
+        let mut state = self.state.borrow_mut();
+        state.pages.retain(|entry| {
+            entry.epoch == epoch && entry.page.upgrade().is_some_and(|p| !p.ended())
+        });
+        let mut pending_changed = false;
+        if let Some(index) = state
+            .pages
+            .iter()
+            .position(|entry| std::ptr::eq(entry.page.as_ptr(), Rc::as_ptr(page)))
+        {
+            if removals == 0 {
+                state.pages.swap_remove(index);
+            } else {
+                if state.pages[index].removals != removals {
+                    pending_changed = true;
+                }
+                state.pages[index].removals = removals;
+            }
+        } else if removals > 0 {
+            state.pages.push(PendingPage {
+                page: Rc::downgrade(page),
+                removals,
+                epoch,
+            });
+            pending_changed = true;
+        }
+        let total_pending = state
+            .pages
+            .iter()
+            .fold(0u32, |total, entry| total.saturating_add(entry.removals));
+        if total_pending == 0 {
+            state.first_pending_at = None;
+            self.set_deadline(None);
+            return;
+        }
+        let now = ClockInstant::now();
+        let first = *state.first_pending_at.get_or_insert(now);
+        let max_deadline = first + DEFERRED_COLLECTION_MAX_AGE;
+        if total_pending >= SOFT_WATERMARK_REMOVALS || now >= max_deadline {
+            self.set_deadline(Some(now));
+        } else if pending_changed || frame_busy || self.deadline.borrow().is_none() {
+            let next = (now + DEFERRED_COLLECTION_DELAY).min(max_deadline);
+            self.set_deadline(Some(next));
+        }
+        if !state.running {
+            state.running = true;
+            let weak_context = Rc::downgrade(context);
+            let receiver = self.deadline.subscribe();
+            drop(state);
+            context
+                .thread
+                .spawn(serve_deferred_gc(weak_context, receiver));
+        }
+    }
+
+    fn remove_page(&self, page: &Page) {
+        let mut state = self.state.borrow_mut();
+        state.pages.retain(|entry| {
+            !std::ptr::eq(entry.page.as_ptr(), page) && entry.page.strong_count() > 0
+        });
+        if state.pages.is_empty() {
+            state.first_pending_at = None;
+            self.set_deadline(None);
+        }
+    }
+
+    fn take_target(&self) -> Option<(Rc<Page>, u64)> {
+        let mut state = self.state.borrow_mut();
+        state
+            .pages
+            .retain(|entry| entry.page.upgrade().is_some_and(|p| !p.ended()));
+        let target = state
+            .pages
+            .iter()
+            .find_map(|entry| entry.page.upgrade().map(|page| (page, entry.epoch)));
+        if target.is_none() {
+            state.first_pending_at = None;
+        }
+        self.set_deadline(None);
+        target
+    }
+
+    fn rearm_if_pending(&self) {
+        let mut state = self.state.borrow_mut();
+        state
+            .pages
+            .retain(|entry| entry.page.upgrade().is_some_and(|p| !p.ended()));
+        if state.pages.is_empty() {
+            state.first_pending_at = None;
+            self.set_deadline(None);
+        } else {
+            self.set_deadline(Some(ClockInstant::now()));
+        }
+    }
+}
+
+async fn serve_deferred_gc(
+    context: Weak<GroupContext>,
+    mut deadlines: watch::Receiver<Option<ClockInstant>>,
+) {
+    let mut armed: Option<ClockInstant> = None;
+    let mut sleep = pin!(crate::clock::sleep_until(ClockInstant::now()));
+    loop {
+        let deadline = *deadlines.borrow_and_update();
+        if deadline != armed {
+            if let Some(deadline) = deadline {
+                sleep.set(crate::clock::sleep_until(deadline));
+            }
+            armed = deadline;
+        }
+        tokio::select! {
+            () = &mut sleep, if armed.is_some() => {
+                armed = None;
+                let target = {
+                    let Some(context) = context.upgrade() else {
+                        return;
+                    };
+                    context.gc.take_target()
+                };
+                let Some((page, expected_epoch)) = target else {
+                    continue;
+                };
+                let report_page = Rc::downgrade(&page);
+                let ran = owner::enter(&page, JobKind::GarbageCollect, move |runtime, js| {
+                    runtime.sync_gc_epoch(js);
+                    if js.gc_epoch() == expected_epoch
+                        && let Err(error) = runtime.collect_garbage(js)
+                        && let Some(page) = report_page.upgrade()
+                    {
+                        policy::report(&page, Scene::HostCall, error.into_script_error());
+                    }
+                });
+                drop(page);
+                if ran.await.is_none()
+                    && let Some(context) = context.upgrade()
+                {
+                    context.gc.rearm_if_pending();
+                }
+            }
+            changed = deadlines.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

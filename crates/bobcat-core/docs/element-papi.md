@@ -163,4 +163,8 @@ every element under the page, whose css id is 0). `docs/style-assumptions.md`
 **element** children are unlinked and go on as detached roots, each held by its
 own handle, while what no handle could ever name goes with it — host-owned text
 nodes and a host's shadow tree in full. Generated `raw-text` content has no DOM
-node.
+node. Ordinary element removals below `HIGH_WATERMARK_REMOVALS` (2048) defer
+`JS_RunGC` to a group-wide coalesced idle/post-publish `JobKind::GarbageCollect`
+task (`DeferredGc`) after frame publication so `Painter` renders in parallel
+without commit stalls; only batches crossing `HIGH_WATERMARK_REMOVALS` collect
+synchronously as a safety ceiling.

@@ -83,6 +83,7 @@ struct GroupContext {
     requester: Arc<dyn EventRequester>,
     workers: WorkerFactory,
     thread: JsThreadHandle,
+    gc: Rc<page::DeferredGc>,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -154,6 +155,7 @@ fn run_group(style_threads: StyleThreads, link: GroupLink) {
         requester,
         workers: WorkerFactory::new(workers, workers_trapped),
         thread: thread.handle(),
+        gc: Rc::new(page::DeferredGc::new()),
     });
     thread.run(group_task(context, attach));
     drop(thread);

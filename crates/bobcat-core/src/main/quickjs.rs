@@ -89,6 +89,7 @@ pub(crate) struct ScriptRuntime {
     runtime: quickjs::Runtime,
     config: QuickJsConfig,
     checkpoint: tokio::sync::watch::Sender<u64>,
+    gc_epoch: u64,
     artifacts: Arc<vant::artifact::Artifacts>,
 }
 
@@ -103,6 +104,7 @@ impl ScriptRuntime {
             runtime: quickjs::Runtime::with_options(config.runtime_options)?,
             config,
             checkpoint: tokio::sync::watch::channel(0).0,
+            gc_epoch: 0,
             artifacts: Arc::clone(vant::artifact::Artifacts::global()),
         })
     }
@@ -128,6 +130,15 @@ impl ScriptRuntime {
     pub(crate) fn mark_checkpoint(&self) {
         self.checkpoint
             .send_modify(|generation| *generation = generation.wrapping_add(1));
+    }
+
+    pub(crate) const fn gc_epoch(&self) -> u64 {
+        self.gc_epoch
+    }
+
+    pub(crate) fn run_gc(&mut self) {
+        self.runtime.run_gc();
+        self.gc_epoch = self.gc_epoch.wrapping_add(1);
     }
 
     pub(crate) fn memory_usage(&self) -> quickjs::MemoryUsage {
@@ -293,7 +304,7 @@ impl ScriptEngine {
     }
 
     pub(crate) fn collect_garbage(&self, runtime: &mut ScriptRuntime) -> Result<(), ScriptError> {
-        runtime.runtime.run_gc();
+        runtime.run_gc();
         self.checkpoint(runtime, ScriptErrorPhase::CollectGarbage)
             .map(|_| ())
     }
