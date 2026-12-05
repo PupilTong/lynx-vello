@@ -40,12 +40,12 @@
 //! a failure), which is handed over wanted or not, so a picture drawn again
 //! after its video stopped shows where it stopped.
 //!
-//! Bytes ([`MediaSource::Bytes`]) are written to a file in the temporary
-//! directory named for their type, which `AVFoundation` reads by its
-//! extension, and the file is removed when the thread ends. The player reads
-//! `file` URLs itself and nothing else ([`AvMedia::reads`]): an `http` video
-//! is fetched by the resource system first, since an asset reader is not
-//! meant for a network source.
+//! Bytes ([`MediaSource::Bytes`]) are reserved in a temporary file named for
+//! their type, written on the `bobcat-video` worker thread so the caller
+//! never blocks on disk IO, and removed by an RAII guard when the thread ends
+//! or if spawning fails. The player reads `file` URLs itself and nothing else
+//! ([`AvMedia::reads`]): an `http` video is fetched by the resource system
+//! first, since an asset reader is not meant for a network source.
 //!
 //! Dropping the [`AvPlayer`] tells the thread to stop; it lets go of every
 //! object as it leaves, without the dropping thread waiting for it.
@@ -61,6 +61,7 @@
 )]
 
 use std::ffi::{CStr, c_char, c_void};
+use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -206,7 +207,7 @@ impl<F: 'static> Media<F> for AvMedia {
         settings: MediaSettings,
         sink: S,
     ) -> Result<AvPlayer, MediaError> {
-        let (path, file) = match source {
+        let worker_source = match source {
             MediaSource::Url(url) => {
                 let path = url.to_file_path().map_err(|()| {
                     MediaError::new(
@@ -214,36 +215,30 @@ impl<F: 'static> Media<F> for AvMedia {
                         format!("`{url}` is not a file AVFoundation can read"),
                     )
                 })?;
-                (path, None)
+                WorkerSource::File(path)
             }
             MediaSource::Bytes {
                 url,
                 bytes,
                 media_type,
             } => {
-                let path = temporary_file(media_type.as_deref(), &url);
-                std::fs::write(&path, &bytes).map_err(|error| {
-                    MediaError::new(
-                        MediaErrorKind::Source,
-                        format!("`{url}` could not be handed to AVFoundation: {error}"),
-                    )
-                })?;
-                (path.clone(), Some(path))
+                let (file, guard) =
+                    create_temporary_file(media_type.as_deref(), &url).map_err(|error| {
+                        MediaError::new(
+                            MediaErrorKind::Source,
+                            format!("`{url}` could not be handed to AVFoundation: {error}"),
+                        )
+                    })?;
+                WorkerSource::Staged {
+                    url,
+                    bytes,
+                    file,
+                    guard,
+                }
             }
         };
         let (commands, receiver) = mpsc::channel();
-        std::thread::Builder::new()
-            .name("bobcat-video".to_owned())
-            .spawn(move || {
-                let _file = file.map(TemporaryFile);
-                run(&path, settings, &receiver, &sink);
-            })
-            .map_err(|error| {
-                MediaError::new(
-                    MediaErrorKind::Playback,
-                    format!("the video thread could not start: {error}"),
-                )
-            })?;
+        spawn_worker(worker_source, settings, receiver, sink)?;
         Ok(AvPlayer { commands })
     }
 }
@@ -287,12 +282,85 @@ impl Drop for AvPlayer {
     }
 }
 
+enum WorkerSource {
+    File(std::path::PathBuf),
+    Staged {
+        url: url::Url,
+        bytes: bytes::Bytes,
+        file: std::fs::File,
+        guard: TemporaryFile,
+    },
+}
+
+fn spawn_worker<F, S: MediaSink<F>>(
+    source: WorkerSource,
+    settings: MediaSettings,
+    receiver: mpsc::Receiver<Command>,
+    sink: S,
+) -> Result<(), MediaError> {
+    spawn_worker_with(source, settings, receiver, sink, |task| {
+        std::thread::Builder::new()
+            .name("bobcat-video".to_owned())
+            .spawn(task)
+            .map(|_| ())
+    })
+}
+
+fn spawn_worker_with<F, S: MediaSink<F>, Spawner>(
+    source: WorkerSource,
+    settings: MediaSettings,
+    receiver: mpsc::Receiver<Command>,
+    sink: S,
+    spawn: Spawner,
+) -> Result<(), MediaError>
+where
+    Spawner: FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<()>,
+{
+    let task: Box<dyn FnOnce() + Send> = Box::new(move || {
+        run_worker(source, settings, &receiver, &sink);
+    });
+    spawn(task).map_err(|error| {
+        MediaError::new(
+            MediaErrorKind::Playback,
+            format!("the video thread could not start: {error}"),
+        )
+    })
+}
+
 struct TemporaryFile(std::path::PathBuf);
+
+impl TemporaryFile {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
 
 impl Drop for TemporaryFile {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
     }
+}
+
+fn create_temporary_file(
+    media_type: Option<&str>,
+    url: &url::Url,
+) -> std::io::Result<(std::fs::File, TemporaryFile)> {
+    const MAX_ATTEMPTS: usize = 16;
+    for attempt in 0..MAX_ATTEMPTS {
+        let path = temporary_file(media_type, url);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => return Ok((file, TemporaryFile(path))),
+            Err(error)
+                if error.kind() == std::io::ErrorKind::AlreadyExists
+                    && attempt + 1 < MAX_ATTEMPTS => {}
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!("loop returns on final attempt");
 }
 
 fn temporary_file(media_type: Option<&str>, url: &url::Url) -> std::path::PathBuf {
@@ -691,6 +759,36 @@ fn hand_over<F, S: MediaSink<F>>(sink: &S, buffer: &SampleBuffer) -> Option<(u32
     let descriptor = ImageDescriptor::of(&pixels);
     sink.frame(PictureFrame::Pixels(pixels), descriptor);
     Some(size)
+}
+
+fn run_worker<F, S: MediaSink<F>>(
+    source: WorkerSource,
+    settings: MediaSettings,
+    commands: &mpsc::Receiver<Command>,
+    sink: &S,
+) {
+    let (path, _guard) = match source {
+        WorkerSource::File(path) => (path, None),
+        WorkerSource::Staged {
+            url,
+            bytes,
+            mut file,
+            guard,
+        } => {
+            if let Err(error) = file.write_all(&bytes) {
+                sink.event(MediaEvent::Failed(MediaError::new(
+                    MediaErrorKind::Source,
+                    format!("`{url}` could not be handed to AVFoundation: {error}"),
+                )));
+                return;
+            }
+            drop(file);
+            drop(bytes);
+            let path = guard.path().to_owned();
+            (path, Some(guard))
+        }
+    };
+    run(&path, settings, commands, sink);
 }
 
 fn run<F, S: MediaSink<F>>(

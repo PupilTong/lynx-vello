@@ -4,7 +4,7 @@
 //! command that made it).
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use bobcat_core::{ImageDescriptor, PictureFrame};
@@ -14,7 +14,10 @@ use vant::media::{
     Media, MediaErrorKind, MediaEvent, MediaPlayer, MediaSettings, MediaSink, MediaSource,
 };
 
-use super::{AvMedia, AvPlayer};
+use super::{
+    AvMedia, AvPlayer, Command, TemporaryFile, WorkerSource, create_temporary_file, run_worker,
+    spawn_worker_with,
+};
 
 fn fixture() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/video/rgb.mp4")
@@ -324,4 +327,151 @@ fn an_unreadable_file_fails() {
     assert_eq!(error.kind, MediaErrorKind::Playback);
     assert_ne!(error.message, "");
     assert_eq!(sink.frames(), [] as [[u8; 4]; 0]);
+}
+
+#[test]
+fn temporary_file_cleans_up_on_drop_and_on_spawn_failure() {
+    let url = Url::parse("app:///clip.mp4").unwrap();
+    let (file, guard) = create_temporary_file(Some("video/mp4"), &url).expect("create temp file");
+    let direct_path = guard.path().to_owned();
+    assert!(direct_path.exists());
+    assert_eq!(
+        direct_path.extension().and_then(|ext| ext.to_str()),
+        Some("mp4")
+    );
+    drop(file);
+    drop(guard);
+    assert!(
+        !direct_path.exists(),
+        "dropping TemporaryFile removes the reserved file"
+    );
+
+    let (file, guard) = create_temporary_file(Some("video/quicktime"), &url).expect("reserve file");
+    let staged_path = guard.path().to_owned();
+    assert!(staged_path.exists());
+    let (_commands, receiver) = mpsc::channel();
+    let sink = Sink::new(true);
+    let error = spawn_worker_with(
+        WorkerSource::Staged {
+            url,
+            bytes: Bytes::from_static(b"video-bytes"),
+            file,
+            guard,
+        },
+        MediaSettings::default(),
+        receiver,
+        sink,
+        |_task| Err(std::io::Error::other("simulated spawn failure")),
+    )
+    .expect_err("spawn failure surfaces an error");
+    assert_eq!(error.kind, MediaErrorKind::Playback);
+    assert!(
+        !staged_path.exists(),
+        "spawn failure must drop the RAII guard and unlink the temp file"
+    );
+}
+
+#[test]
+fn staged_write_failure_reports_source_error_and_removes_temp_file() {
+    let url = Url::parse("app:///readonly.mp4").unwrap();
+    let (write_file, guard) = create_temporary_file(Some("video/mp4"), &url).expect("create temp");
+    let staged_path = guard.path().to_owned();
+    drop(write_file);
+    let read_only = std::fs::File::open(&staged_path).expect("open read-only");
+    let (_commands, receiver) = mpsc::channel();
+    let sink = Sink::new(true);
+    run_worker(
+        WorkerSource::Staged {
+            url,
+            bytes: Bytes::from_static(b"not-writable"),
+            file: read_only,
+            guard: TemporaryFile(staged_path.clone()),
+        },
+        MediaSettings::default(),
+        &receiver,
+        &sink,
+    );
+    assert!(
+        !staged_path.exists(),
+        "temp file must be unlinked when worker write fails"
+    );
+    let events = sink.events();
+    let [MediaEvent::Failed(error)] = events.as_slice() else {
+        panic!("one source failure: {events:?}");
+    };
+    assert_eq!(error.kind, MediaErrorKind::Source);
+    assert_ne!(error.message, "");
+}
+
+#[test]
+fn staged_worker_plays_bytes_and_removes_temp_file_on_exit() {
+    let url = Url::parse("app:///clip.mp4").unwrap();
+    let bytes = Bytes::from(std::fs::read(fixture()).unwrap());
+    let (file, guard) = create_temporary_file(Some("video/mp4"), &url).expect("create temp");
+    let staged_path = guard.path().to_owned();
+    let (commands, receiver) = mpsc::channel();
+    let sink = Sink::new(true);
+    let worker_sink = sink.clone();
+    let handle = std::thread::spawn(move || {
+        run_worker(
+            WorkerSource::Staged {
+                url,
+                bytes,
+                file,
+                guard,
+            },
+            MediaSettings {
+                looping: false,
+                muted: true,
+            },
+            &receiver,
+            &worker_sink,
+        );
+    });
+    sink.until("the first frame", || !sink.frames().is_empty());
+    commands
+        .send(Command::Media(vant::media::MediaCommand::Play))
+        .unwrap();
+    sink.until("the end", || sink.ended() == 1);
+    commands.send(Command::Close).unwrap();
+    handle.join().expect("worker exits cleanly");
+    assert!(
+        !staged_path.exists(),
+        "temp file must be unlinked when worker finishes"
+    );
+}
+
+#[test]
+fn staged_worker_writes_bytes_and_removes_temp_file_when_asset_fails() {
+    let url = Url::parse("app:///invalid-staged.mp4").unwrap();
+    let (file, guard) = create_temporary_file(Some("video/mp4"), &url).expect("create temp");
+    let staged_path = guard.path().to_owned();
+    let (_commands, receiver) = mpsc::channel();
+    let sink = Sink::new(true);
+    let worker_sink = sink.clone();
+    let handle = std::thread::spawn(move || {
+        run_worker(
+            WorkerSource::Staged {
+                url,
+                bytes: Bytes::from_static(b"not a video at all"),
+                file,
+                guard,
+            },
+            MediaSettings::default(),
+            &receiver,
+            &worker_sink,
+        );
+    });
+    sink.until("the playback failure", || !sink.events().is_empty());
+    handle.join().expect("worker exits cleanly");
+    assert!(
+        !staged_path.exists(),
+        "temp file must be unlinked after staged worker fails to open asset"
+    );
+    let events = sink.events();
+    let [MediaEvent::Failed(error)] = events.as_slice() else {
+        panic!("one failure: {events:?}");
+    };
+    assert_eq!(error.kind, MediaErrorKind::Playback);
+    assert_ne!(error.message, "");
 }

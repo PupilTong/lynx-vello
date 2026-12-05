@@ -38,7 +38,9 @@ and `StyleInfo` sheet, a browser-fetched script's bytes, a test's PNG), `data:`
 URLs, `file:` URLs natively, and `http(s)` through the platform's own client:
 libcurl loaded at runtime with `libloading` on macOS and Linux (no build-time
 link, no bundled HTTP or TLS stack; a host without it gets a precise
-`Unavailable`), and the Render Worker's `fetch` in the browser.
+`Unavailable`; `transport/curl.rs` pools up to 8 `curl_easy_reset` easy handles
+so live keep-alive connections, TLS sessions, and DNS entries persist across
+requests), and the Render Worker's `fetch` in the browser.
 
 **Background installs**: `Resources::register_in_background(container,
 install)` runs `install` with a `Registrar` off the embedder's thread (the
@@ -308,7 +310,9 @@ view, close the player. The macOS player (`media/avfoundation.rs`) is
 `AVAssetReader` (BGRA video output, linear PCM audio output) on a
 `bobcat-video` thread per video, timed by an `AVSampleBufferRenderSynchronizer`
 that an `AVSampleBufferAudioRenderer` drives when the video has audio; it
-reads `file:` URLs and writes bytes to a temporary file. `AVPlayer` is not
+reads `file:` URLs itself and stages `MediaSource::Bytes` by reserving a
+temporary file under an RAII guard on open and writing the bytes off the
+caller thread on `bobcat-video`. `AVPlayer` is not
 used because it advances only while the process's main run loop runs. It is
 reached through `objc2`'s `msg_send!`, macOS only, already in the tree
 through wgpu's Metal backend; `debug_assertions` builds check every
