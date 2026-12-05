@@ -124,31 +124,43 @@ pub(super) fn edge_advance(specs: &[BoxSpec], edge: &EdgeRun) -> f32 {
 
 pub(super) fn content_areas(context: &mut TextContext, specs: &[BoxSpec]) -> Vec<(f32, f32)> {
     const PROBE: &str = "0";
-    let mut measured: Vec<(&RunStyle, (f32, f32))> = Vec::new();
-    specs
-        .iter()
-        .map(|spec| {
-            let style = &spec.style;
-            if let Some(&(_, area)) = measured.iter().find(|(seen, _)| *seen == style) {
-                return area;
+    if specs.is_empty() {
+        return Vec::new();
+    }
+    let mut areas = Vec::with_capacity(specs.len());
+    let mut last: Option<(&RunStyle, (f32, f32))> = None;
+    for spec in specs {
+        let style = &spec.style;
+        if let Some((prev_style, area)) = last
+            && prev_style == style
+        {
+            areas.push(area);
+            continue;
+        }
+        let area = match context.cached_content_area(style) {
+            Ok(area) => area,
+            Err((hash, font_key)) => {
+                let spans = [ShapeSpan {
+                    bytes: 0..PROBE.len(),
+                    style,
+                    breaking: BreakStyle::default(),
+                    hanging: ParleyWhiteSpace::Collapse,
+                    source: (),
+                    extra_spacing: 0.0,
+                }];
+                let area = shape::with_probe(context, PROBE, &spans, Vec::new(), |layout| {
+                    layout
+                        .root_span_metrics()
+                        .map(|metrics| (metrics.ascent, metrics.descent))
+                })
+                .flatten()
+                .unwrap_or((style.font_size, 0.0));
+                context.store_content_area(hash, style, font_key, area);
+                area
             }
-            let spans = [ShapeSpan {
-                bytes: 0..PROBE.len(),
-                style,
-                breaking: BreakStyle::default(),
-                hanging: ParleyWhiteSpace::Collapse,
-                source: (),
-                extra_spacing: 0.0,
-            }];
-            let area = shape::with_probe(context, PROBE, &spans, Vec::new(), |layout| {
-                layout
-                    .root_span_metrics()
-                    .map(|metrics| (metrics.ascent, metrics.descent))
-            })
-            .flatten()
-            .unwrap_or((style.font_size, 0.0));
-            measured.push((style, area));
-            area
-        })
-        .collect()
+        };
+        last = Some((style, area));
+        areas.push(area);
+    }
+    areas
 }
