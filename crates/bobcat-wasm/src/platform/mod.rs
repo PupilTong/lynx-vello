@@ -90,12 +90,14 @@ impl Platform for BrowserPlatform {
     type AsyncStore = CacheStore;
     type Decoder = BrowserDecoder;
     type Media = BrowserMedia;
+    type Sockets = vant::NoSockets;
 
     fn into_parts(self) -> Parts<BrowserFetch, NoStore, CacheStore, BrowserDecoder, BrowserMedia> {
         Parts {
             fetch: self.fetch,
             decoder: self.decoder,
             media: self.media,
+            sockets: vant::NoSockets,
             bytes: None,
             artifacts: self.artifacts.map(|tier| Tier {
                 store: ArtifactStore::Async(tier.store),

@@ -675,6 +675,7 @@ impl<P: Platform> Resources<P> {
             fetch,
             decoder,
             media,
+            sockets: _,
             bytes,
             artifacts,
         } = platform.into_parts();

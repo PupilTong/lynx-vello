@@ -1,8 +1,20 @@
 //! The capabilities an embedder provides: a transport ([`Fetch`]),
 //! persistent bytes ([`Store`], or [`AsyncStore`] for the artifact tier of a
 //! host whose storage answers asynchronously), platform pixels
-//! ([`ImageDecoder`]) and a video player ([`Media`](crate::media::Media)),
-//! bundled as one [`Platform`].
+//! ([`ImageDecoder`]), a video player ([`Media`](crate::media::Media)) and
+//! WebSocket connections ([`Sockets`](crate::socket::Sockets)), bundled as
+//! one [`Platform`].
+//!
+//! Besides whole responses, a [`Fetch`] may answer a streaming GET
+//! ([`Fetch::open_stream`]), which an `EventSource` reads. Its future
+//! resolves when the header block of the final response has been received,
+//! redirects followed up to `Request::max_redirects`, before any body byte,
+//! with a [`ResponseHead`] and a [`ByteStream`] of the body. `Request::timeout`
+//! bounds the time to that head and not the body, and `Request::max_body`
+//! does not apply. [`ByteStream::chunk`] answers `None` at the end of the
+//! body, and dropping the stream aborts the transfer. A transport without
+//! streaming names [`NoStream`] and keeps the default `open_stream`, which
+//! fails with `UnsupportedOperation`.
 //!
 //! They are shaped after the web platform's Fetch and Cache APIs. [`Store`]
 //! adds what this engine needs and the Cache API lacks: synchronous storage,
@@ -65,6 +77,27 @@ pub struct Request {
 }
 
 #[derive(Clone, Debug)]
+pub struct ResponseHead {
+    pub url: Url,
+    pub status: u16,
+    pub headers: HeaderMap,
+}
+
+pub trait ByteStream: MaybeSend + 'static {
+    fn chunk(&mut self) -> impl Future<Output = Option<Result<Bytes, Failure>>> + MaybeSend;
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum NoStream {}
+
+impl ByteStream for NoStream {
+    fn chunk(&mut self) -> impl Future<Output = Option<Result<Bytes, Failure>>> + MaybeSend {
+        let never = *self;
+        async move { match never {} }
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct Response {
     pub url: Url,
     pub status: u16,
@@ -73,6 +106,8 @@ pub struct Response {
 }
 
 pub trait Fetch: Threaded {
+    type Stream: ByteStream;
+
     fn fetch_blocking(&self, request: &Request) -> Option<Result<Response, Failure>>;
 
     fn fetch(&self, request: Request) -> impl Future<Output = Result<Response, Failure>> {
@@ -85,6 +120,18 @@ pub trait Fetch: Threaded {
                 ))
             })
         }
+    }
+
+    fn open_stream(
+        &self,
+        request: Request,
+    ) -> impl Future<Output = Result<(ResponseHead, Self::Stream), Failure>> + MaybeSend {
+        let _ = request;
+        std::future::ready(Err(Failure::new(
+            ResourceErrorKind::UnsupportedOperation,
+            ResourceErrorPhase::Open,
+            "this transport has no streaming",
+        )))
     }
 
     fn owns_http_cache(&self) -> bool;
@@ -352,10 +399,11 @@ pub enum ArtifactStore<S, A> {
 }
 
 #[derive(Debug)]
-pub struct Parts<F, S, A, D, M = crate::media::NoMedia> {
+pub struct Parts<F, S, A, D, M = crate::media::NoMedia, K = crate::socket::NoSockets> {
     pub fetch: F,
     pub decoder: D,
     pub media: M,
+    pub sockets: K,
     pub bytes: Option<Tier<S>>,
     pub artifacts: Option<Tier<ArtifactStore<S, A>>>,
 }
@@ -366,6 +414,7 @@ pub trait Platform: 'static {
     type AsyncStore: AsyncStore;
     type Decoder: ImageDecoder;
     type Media: crate::media::Media<<Self::Decoder as ImageDecoder>::Frame>;
+    type Sockets: crate::socket::Sockets;
 
     fn into_parts(self) -> PartsOf<Self>;
 }
@@ -376,4 +425,5 @@ pub type PartsOf<P> = Parts<
     <P as Platform>::AsyncStore,
     <P as Platform>::Decoder,
     <P as Platform>::Media,
+    <P as Platform>::Sockets,
 >;

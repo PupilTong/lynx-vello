@@ -17,6 +17,8 @@ use crate::file_body::Body;
 pub struct NativeFetch;
 
 impl Fetch for NativeFetch {
+    type Stream = vant::NoStream;
+
     fn fetch_blocking(&self, request: &Request) -> Option<Result<Response, Failure>> {
         Some(match request.url.scheme() {
             "file" => file::read(&request.url, Body::Read).map(|body| Response {

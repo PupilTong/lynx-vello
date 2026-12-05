@@ -71,12 +71,14 @@ impl Platform for NativePlatform {
     type AsyncStore = NoStore;
     type Decoder = NativeDecoder;
     type Media = NativeMedia;
+    type Sockets = vant::NoSockets;
 
     fn into_parts(self) -> Parts<NativeFetch, FsStore, NoStore, NativeDecoder, NativeMedia> {
         Parts {
             fetch: self.fetch,
             decoder: self.decoder,
             media: NativeMedia::default(),
+            sockets: vant::NoSockets,
             bytes: self.bytes,
             artifacts: self.artifacts.map(|tier| Tier {
                 store: ArtifactStore::Blocking(tier.store),
