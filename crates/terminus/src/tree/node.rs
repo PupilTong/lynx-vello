@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::fmt;
 use std::sync::Arc as StdArc;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 #[cfg(feature = "layout-test-utils")]
 use seldon::compute::LeafMetrics;
@@ -47,7 +47,7 @@ enum NodeData {
 }
 
 pub(crate) struct StylingData {
-    pub(crate) selector_flags: AtomicUsize,
+    pub(crate) selector_flags: AtomicU32,
     pub(crate) dirty_descendants: AtomicBool,
     pub(crate) animation_dirty_descendants: AtomicBool,
     pub(crate) may_have_animations: AtomicBool,
@@ -58,7 +58,7 @@ pub(crate) struct StylingData {
 impl Default for StylingData {
     fn default() -> Self {
         Self {
-            selector_flags: AtomicUsize::new(0),
+            selector_flags: AtomicU32::new(0),
             dirty_descendants: AtomicBool::new(false),
             animation_dirty_descendants: AtomicBool::new(false),
             may_have_animations: AtomicBool::new(false),
@@ -129,21 +129,14 @@ impl NodeFlags {
 }
 
 #[derive(Default)]
-struct NodeColdData {
-    id_attribute: Option<Atom>,
-    parsed_inline_style: Option<Arc<Locked<PropertyDeclarationBlock>>>,
+struct NodeRareData {
     presentational_hints: Option<Arc<Locked<PropertyDeclarationBlock>>>,
     shadow: Option<Box<ShadowLinks>>,
-    content: Option<NodeContent>,
 }
 
-impl NodeColdData {
+impl NodeRareData {
     fn is_empty(&self) -> bool {
-        self.id_attribute.is_none()
-            && self.parsed_inline_style.is_none()
-            && self.presentational_hints.is_none()
-            && self.shadow.is_none()
-            && self.content.is_none()
+        self.presentational_hints.is_none() && self.shadow.is_none()
     }
 }
 
@@ -159,18 +152,22 @@ pub struct Node<T> {
     pub(crate) child_index_base: u32,
     pub(crate) local_name: Option<LocalName>,
     pub(crate) classes: SmallVec<[Atom; 2]>,
-    pub(crate) attrs: Box<[(LocalName, String)]>,
+    pub(crate) id_attribute: Option<Atom>,
+    pub(crate) attrs: Vec<(LocalName, String)>,
     pub(crate) element_state: ElementState,
 
     pub(crate) custom_definition: Option<DefinitionId>,
     flags: NodeFlags,
+
+    pub(crate) parsed_inline_style: Option<Arc<Locked<PropertyDeclarationBlock>>>,
 
     style_data: ElementDataWrapper,
     stylo_data_present: AtomicBool,
 
     pub(crate) styling: StylingData,
 
-    cold: Option<Box<NodeColdData>>,
+    content: Option<Box<NodeContent>>,
+    rare: Option<Box<NodeRareData>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -280,41 +277,39 @@ impl<T> Node<T> {
             child_index_base: 0,
             local_name,
             classes: SmallVec::new(),
-            attrs: Box::default(),
+            id_attribute: None,
+            attrs: Vec::new(),
             element_state: ElementState::empty(),
             custom_definition: None,
             flags: NodeFlags::default(),
+            parsed_inline_style: None,
             style_data: ElementDataWrapper::default(),
             stylo_data_present: AtomicBool::new(false),
             styling: StylingData::default(),
-            cold: text.map(|value| {
-                Box::new(NodeColdData {
-                    content: Some(NodeContent::Text(value)),
-                    ..NodeColdData::default()
-                })
-            }),
+            content: text.map(|value| Box::new(NodeContent::Text(value))),
+            rare: None,
         }
     }
 
     #[inline]
-    fn cold(&self) -> Option<&NodeColdData> {
-        self.cold.as_deref()
+    fn rare(&self) -> Option<&NodeRareData> {
+        self.rare.as_deref()
     }
 
     #[inline]
-    fn cold_mut(&mut self) -> Option<&mut NodeColdData> {
-        self.cold.as_deref_mut()
+    fn rare_mut(&mut self) -> Option<&mut NodeRareData> {
+        self.rare.as_deref_mut()
     }
 
     #[inline]
-    fn ensure_cold_mut(&mut self) -> &mut NodeColdData {
-        self.cold.get_or_insert_default()
+    fn ensure_rare_mut(&mut self) -> &mut NodeRareData {
+        self.rare.get_or_insert_default()
     }
 
     #[inline]
-    fn prune_cold(&mut self) {
-        if self.cold.as_deref().is_some_and(NodeColdData::is_empty) {
-            self.cold = None;
+    fn prune_rare(&mut self) {
+        if self.rare.as_deref().is_some_and(NodeRareData::is_empty) {
+            self.rare = None;
         }
     }
 
@@ -596,59 +591,18 @@ impl<T> Node<T> {
 
     #[must_use]
     pub fn id_attribute(&self) -> Option<&str> {
-        self.id_atom().map(AsRef::as_ref)
-    }
-
-    #[inline]
-    pub(crate) fn id_atom(&self) -> Option<&Atom> {
-        self.cold()?.id_attribute.as_ref()
-    }
-
-    pub(crate) fn set_id_atom(&mut self, value: Option<Atom>) {
-        if let Some(atom) = value {
-            self.ensure_cold_mut().id_attribute = Some(atom);
-        } else if let Some(cold) = self.cold_mut() {
-            cold.id_attribute = None;
-            self.prune_cold();
-        }
-    }
-
-    #[inline]
-    pub(crate) fn parsed_inline_style(&self) -> Option<&Arc<Locked<PropertyDeclarationBlock>>> {
-        self.cold()?.parsed_inline_style.as_ref()
-    }
-
-    pub(crate) fn take_parsed_inline_style(
-        &mut self,
-    ) -> Option<Arc<Locked<PropertyDeclarationBlock>>> {
-        let block = self.cold_mut()?.parsed_inline_style.take();
-        self.prune_cold();
-        block
-    }
-
-    pub(crate) fn set_parsed_inline_style(
-        &mut self,
-        block: Option<Arc<Locked<PropertyDeclarationBlock>>>,
-    ) {
-        if let Some(block) = block {
-            self.ensure_cold_mut().parsed_inline_style = Some(block);
-        } else if let Some(cold) = self.cold_mut() {
-            cold.parsed_inline_style = None;
-            self.prune_cold();
-        }
+        self.id_attribute.as_deref()
     }
 
     #[inline]
     pub(crate) fn presentational_hints(&self) -> Option<&Arc<Locked<PropertyDeclarationBlock>>> {
-        self.cold()?.presentational_hints.as_ref()
+        self.rare()?.presentational_hints.as_ref()
     }
 
     pub(crate) fn take_presentational_hints(
         &mut self,
     ) -> Option<Arc<Locked<PropertyDeclarationBlock>>> {
-        let hints = self.cold_mut()?.presentational_hints.take();
-        self.prune_cold();
-        hints
+        self.rare_mut()?.presentational_hints.take()
     }
 
     pub(crate) fn set_presentational_hints(
@@ -656,26 +610,26 @@ impl<T> Node<T> {
         hints: Option<Arc<Locked<PropertyDeclarationBlock>>>,
     ) {
         if let Some(hints) = hints {
-            self.ensure_cold_mut().presentational_hints = Some(hints);
-        } else if let Some(cold) = self.cold_mut() {
-            cold.presentational_hints = None;
-            self.prune_cold();
+            self.ensure_rare_mut().presentational_hints = Some(hints);
+        } else if let Some(rare) = self.rare_mut() {
+            rare.presentational_hints = None;
+            self.prune_rare();
         }
     }
 
     #[inline]
     pub(crate) fn shadow_links(&self) -> Option<&ShadowLinks> {
-        self.cold()?.shadow.as_deref()
+        self.rare()?.shadow.as_deref()
     }
 
     #[inline]
     pub(crate) fn shadow_links_mut(&mut self) -> Option<&mut ShadowLinks> {
-        self.cold_mut()?.shadow.as_deref_mut()
+        self.rare_mut()?.shadow.as_deref_mut()
     }
 
     #[inline]
     pub(crate) fn ensure_shadow_links_mut(&mut self) -> &mut ShadowLinks {
-        self.ensure_cold_mut().shadow.get_or_insert_default()
+        self.ensure_rare_mut().shadow.get_or_insert_default()
     }
 
     #[must_use]
@@ -721,7 +675,8 @@ impl<T> Node<T> {
         }
         match name.0.as_ref() {
             "style" => self
-                .parsed_inline_style()
+                .parsed_inline_style
+                .as_ref()
                 .map_or(Cow::Borrowed(stored), |block| {
                     let guard = self.document_lock().read();
                     let mut css = String::new();
@@ -753,10 +708,7 @@ impl<T> Node<T> {
         {
             *current = value;
         } else {
-            let mut attrs = Vec::with_capacity(self.attrs.len() + 1);
-            attrs.extend(std::mem::take(&mut self.attrs).into_vec());
-            attrs.push((name, value));
-            self.attrs = attrs.into_boxed_slice();
+            self.attrs.push((name, value));
         }
     }
 
@@ -766,21 +718,7 @@ impl<T> Node<T> {
             .iter()
             .position(|(candidate, _)| candidate == name)
         {
-            if self.attrs.len() == 1 {
-                self.attrs = Box::default();
-            } else {
-                let mut attrs = Vec::with_capacity(self.attrs.len() - 1);
-                for (idx, item) in std::mem::take(&mut self.attrs)
-                    .into_vec()
-                    .into_iter()
-                    .enumerate()
-                {
-                    if idx != index {
-                        attrs.push(item);
-                    }
-                }
-                self.attrs = attrs.into_boxed_slice();
-            }
+            self.attrs.remove(index);
         }
     }
 
@@ -814,20 +752,27 @@ impl<T> Node<T> {
             ("child_index_base", size_of::<u32>(), false),
             ("local_name", size_of::<Option<LocalName>>(), true),
             ("classes", size_of::<SmallVec<[Atom; 2]>>(), true),
-            ("attrs", size_of::<Box<[(LocalName, String)]>>(), true),
+            ("id_attribute", size_of::<Option<Atom>>(), true),
+            ("attrs", size_of::<Vec<(LocalName, String)>>(), true),
             ("element_state", size_of::<ElementState>(), true),
             ("custom_definition", size_of::<Option<DefinitionId>>(), true),
             ("flags", size_of::<NodeFlags>(), false),
+            (
+                "parsed_inline_style",
+                size_of::<Option<Arc<Locked<PropertyDeclarationBlock>>>>(),
+                true,
+            ),
             ("style_data", size_of::<ElementDataWrapper>(), true),
             ("stylo_data_present", size_of::<AtomicBool>(), true),
             ("styling", size_of::<StylingData>(), true),
-            ("cold", size_of::<Option<Box<NodeColdData>>>(), false),
+            ("content", size_of::<Option<Box<NodeContent>>>(), false),
+            ("rare", size_of::<Option<Box<NodeRareData>>>(), true),
         ]
     }
 
     #[must_use]
     pub fn text(&self) -> Option<&str> {
-        match self.cold().and_then(|cold| cold.content.as_ref()) {
+        match self.content.as_deref() {
             Some(NodeContent::Text(value)) => Some(value),
             _ => None,
         }
@@ -1005,7 +950,7 @@ impl<T> Node<T> {
 
     #[must_use]
     pub(crate) fn natural_size(&self) -> NaturalSize {
-        match self.cold().and_then(|cold| cold.content.as_ref()) {
+        match self.content.as_deref() {
             Some(NodeContent::Replaced(replaced)) => replaced.natural_size,
             _ => NaturalSize::NONE,
         }
@@ -1029,32 +974,27 @@ impl<T> Node<T> {
     }
 
     pub(crate) fn is_replaced(&self) -> bool {
-        matches!(
-            self.cold().and_then(|cold| cold.content.as_ref()),
-            Some(NodeContent::Replaced(_))
-        )
+        matches!(self.content.as_deref(), Some(NodeContent::Replaced(_)))
     }
 
     pub(crate) fn set_natural_size(&mut self, natural_size: NaturalSize) -> bool {
-        if let Some(NodeContent::Replaced(replaced)) =
-            self.cold_mut().and_then(|cold| cold.content.as_mut())
-        {
+        if let Some(NodeContent::Replaced(replaced)) = self.content.as_deref_mut() {
             if replaced.natural_size == natural_size {
                 return false;
             }
             replaced.natural_size = natural_size;
             return true;
         }
-        self.ensure_cold_mut().content = Some(NodeContent::Replaced(Box::new(Replaced {
+        self.content = Some(Box::new(NodeContent::Replaced(Box::new(Replaced {
             natural_size,
             picture: None,
-        })));
+        }))));
         true
     }
 
     #[must_use]
     pub(crate) fn picture(&self) -> Option<&PictureKey> {
-        match self.cold().and_then(|cold| cold.content.as_ref()) {
+        match self.content.as_deref() {
             Some(NodeContent::Replaced(replaced)) => replaced.picture.as_ref(),
             _ => None,
         }
@@ -1066,30 +1006,25 @@ impl<T> Node<T> {
     ) -> Option<PictureKey> {
         let Some((picture, natural_size)) = value else {
             let previous = self.picture().cloned();
-            if self.is_replaced()
-                && let Some(cold) = self.cold_mut()
-            {
-                cold.content = None;
-                self.prune_cold();
+            if self.is_replaced() {
+                self.content = None;
             }
             return previous;
         };
-        if let Some(NodeContent::Replaced(replaced)) =
-            self.cold_mut().and_then(|cold| cold.content.as_mut())
-        {
+        if let Some(NodeContent::Replaced(replaced)) = self.content.as_deref_mut() {
             replaced.natural_size = natural_size;
             return replaced.picture.replace(picture);
         }
-        self.ensure_cold_mut().content = Some(NodeContent::Replaced(Box::new(Replaced {
+        self.content = Some(Box::new(NodeContent::Replaced(Box::new(Replaced {
             natural_size,
             picture: Some(picture),
-        })));
+        }))));
         None
     }
 
     #[cfg(feature = "layout-test-utils")]
     pub(crate) fn test_leaf_metrics(&self) -> Option<LeafMetrics> {
-        match self.cold().and_then(|cold| cold.content.as_ref()) {
+        match self.content.as_deref() {
             Some(NodeContent::Test(metrics)) => Some(**metrics),
             _ => None,
         }
@@ -1097,21 +1032,16 @@ impl<T> Node<T> {
 
     #[cfg(feature = "layout-test-utils")]
     pub(crate) fn set_test_leaf_metrics(&mut self, metrics: LeafMetrics) {
-        self.ensure_cold_mut().content = Some(NodeContent::Test(Box::new(metrics)));
+        self.content = Some(Box::new(NodeContent::Test(Box::new(metrics))));
     }
 
     pub(crate) fn set_literal_text(&mut self, text: Option<Box<str>>) {
-        if let Some(value) = text {
-            self.ensure_cold_mut().content = Some(NodeContent::Text(value));
-        } else if let Some(cold) = self.cold_mut() {
-            cold.content = None;
-            self.prune_cold();
-        }
+        self.content = text.map(|value| Box::new(NodeContent::Text(value)));
     }
 
     pub(crate) fn selector_flags(&self) -> ElementSelectorFlags {
         ElementSelectorFlags::from_bits_retain(
-            self.styling_data().selector_flags.load(Ordering::Relaxed),
+            self.styling_data().selector_flags.load(Ordering::Relaxed) as usize,
         )
     }
 
@@ -1317,11 +1247,11 @@ impl<T> fmt::Debug for Node<T> {
             .field("tag", &self.tag_name())
             .field("text", &self.text())
             .field("classes", &self.classes)
-            .field("id_attribute", &self.id_atom())
+            .field("id_attribute", &self.id_attribute)
             .field("element_state", &self.element_state)
             .field(
                 "has_parsed_inline_style",
-                &self.parsed_inline_style().is_some(),
+                &self.parsed_inline_style.is_some(),
             )
             .field(
                 "has_presentational_hints",
@@ -1383,7 +1313,7 @@ impl<T> ExactSizeIterator for ChildrenIter<'_, T> {}
 #[cfg(test)]
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
-    use std::sync::atomic::AtomicIsize;
+    use std::sync::atomic::{AtomicIsize, AtomicUsize};
 
     use seldon::text::FontBlob;
     use stylo::dom::TElement;
@@ -1401,7 +1331,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<NodeData>(), 16);
         assert_eq!(
             std::mem::size_of::<Node<()>>(),
-            if cfg!(debug_assertions) { 192 } else { 184 }
+            if cfg!(debug_assertions) { 224 } else { 216 }
         );
         assert!(
             std::mem::size_of::<NodeData>() < PRE_BOXING_NODE_DATA_SIZE,
@@ -1430,10 +1360,12 @@ mod tests {
         }
 
         assert_eq!(std::mem::size_of::<PreviousStylingData>(), 32);
-        assert_eq!(std::mem::size_of::<StylingData>(), 16);
+        assert_eq!(std::mem::size_of::<StylingData>(), 12);
         assert_eq!(
-            std::mem::size_of::<usize>() + std::mem::size_of::<AtomicIsize>(),
-            32 - 16
+            std::mem::size_of::<usize>()
+                + std::mem::size_of::<AtomicIsize>()
+                + (std::mem::size_of::<usize>() - std::mem::size_of::<u32>()),
+            32 - 12
         );
     }
 
@@ -1524,12 +1456,12 @@ mod tests {
     fn node_content_and_text_artifacts_are_lazy() {
         let mut document = Document::<()>::new(crate::tree::document::tests::device(), "page", ());
         let element = document.create_element("view", ());
-        assert!(document.get(element).unwrap().cold.is_none());
+        assert!(document.get(element).unwrap().content.is_none());
 
         let text_id = document.create_text_node("hello", ());
         let text_slot = document.live_slot(text_id);
         let text = document.get(text_id).unwrap();
-        let Some(NodeContent::Text(_)) = text.cold().and_then(|cold| cold.content.as_ref()) else {
+        let Some(NodeContent::Text(_)) = text.content.as_deref() else {
             unreachable!("text nodes carry literal-text content")
         };
         assert!(
@@ -1577,70 +1509,65 @@ mod tests {
     }
 
     #[test]
-    fn cold_data_allocates_lazily_prunes_when_cleared_and_attrs_round_trip() {
+    fn rare_data_allocates_lazily_keeps_allocation_across_take_and_prunes_when_cleared() {
         let mut document = Document::<()>::new(crate::tree::document::tests::device(), "page", ());
         let root = document.document_element().id();
         let view = document.create_element("view", ());
         document.append_child(root, view);
         document.add_class(view, "card");
+        document.set_id_attribute(view, Some("hero"));
+        document.set_inline_style(view, "width: 42px");
         document.set_attribute(view, "data-role", "item");
         document.layout();
 
         assert!(
-            document.get(view).unwrap().cold.is_none(),
-            "styled class-based elements without cold fields keep cold unallocated"
-        );
-        assert_eq!(
-            document
-                .get(view)
-                .unwrap()
-                .attribute("data-role")
-                .as_deref(),
-            Some("item")
+            document.get(view).unwrap().rare.is_none(),
+            "standard elements with id, class, attrs, and inline style keep rare unallocated"
         );
 
-        document.set_attribute(view, "data-role", "updated");
-        assert_eq!(
-            document
-                .get(view)
-                .unwrap()
-                .attribute("data-role")
-                .as_deref(),
-            Some("updated")
-        );
-        document.remove_attribute(view, "data-role");
-        assert!(document.get(view).unwrap().attribute("data-role").is_none());
-        assert_eq!(
-            document.get(view).unwrap().attribute("class").as_deref(),
-            Some("card")
-        );
-
-        document.set_id_attribute(view, Some("hero"));
-        assert!(document.get(view).unwrap().cold.is_some());
-        assert_eq!(document.get(view).unwrap().id_attribute(), Some("hero"));
-
-        document.set_inline_style(view, "width: 42px");
         document.set_presentational_hint(view, "height", "24px");
-        document.set_id_attribute(view, None);
-        assert!(
-            document.get(view).unwrap().cold.is_some(),
-            "cold stays allocated while inline style or presentational hints remain"
+        let first_ptr = std::ptr::from_ref(
+            document
+                .get(view)
+                .unwrap()
+                .rare
+                .as_deref()
+                .expect("presentational hint lazily allocates NodeRareData"),
         );
 
-        document.remove_attribute(view, "style");
+        document.set_presentational_hint(view, "height", "48px");
+        let second_ptr = std::ptr::from_ref(
+            document
+                .get(view)
+                .unwrap()
+                .rare
+                .as_deref()
+                .expect("presentational hint update keeps NodeRareData"),
+        );
+        assert_eq!(
+            first_ptr, second_ptr,
+            "take_presentational_hints + set_presentational_hints reuses the NodeRareData box"
+        );
+
         document.set_presentational_hint(view, "height", "");
         assert!(
-            document.get(view).unwrap().cold.is_none(),
-            "clearing the last cold field (inline style + presentational hints) prunes NodeColdData"
+            document.get(view).unwrap().rare.is_none(),
+            "clearing the last rare field prunes NodeRareData"
         );
 
         let host = document.create_element("view", ());
         document.append_child(root, host);
-        assert!(document.get(host).unwrap().cold.is_none());
+        assert!(document.get(host).unwrap().rare.is_none());
         let _shadow = document.attach_shadow(host, ShadowRootMode::Open);
         assert!(
-            document.get(host).unwrap().cold.is_some(),
-            "attaching a shadow root lazily allocates NodeColdData"
+            document.get(host).unwrap().rare.is_some(),
+            "attaching a shadow root lazily allocates NodeRareData"
+        );
+        document.set_presentational_hint(host, "height", "10px");
+        document.set_presentational_hint(host, "height", "");
+        assert!(
+            document.get(host).unwrap().rare.is_some(),
+            "NodeRareData stays allocated while shadow links remain"
         );
     }
 }

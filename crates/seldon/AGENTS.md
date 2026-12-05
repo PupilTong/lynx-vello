@@ -143,10 +143,10 @@ construction; a measurement carries no such claim, which is why only a commit
 has the field). They ride inside the committed cache entry, outside its key, so
 `LayoutSlot::committed_input` hands a host the complete input it can relayout a
 subtree in place under and verify by output comparison. The per-node
-measurement cache keeps its committed slot inline and lazily allocates a
-4-slot `Box<SmallVec>` measurement pool (32-entry ceiling, spilling only for
-nodes probed across >4 shapes) so committed-only nodes pay 8 bytes instead of
-inline measurement slots. Read
+measurement cache has a 32-entry ceiling and inlines two slots (with a
+`NonZeroU32` flag niche on `PackedLayoutInput` packing `Option<MeasurementSlot>`
+into 52 bytes), spilling to the heap only for nodes whose containers probe more
+than two constraint shapes. Read
 `docs/layout-architecture.md` before touching it. It must not depend on other
 workspace crates or own host tree/style storage, DOM/runtime types, resolved
 device-unit policy, or paint order.
