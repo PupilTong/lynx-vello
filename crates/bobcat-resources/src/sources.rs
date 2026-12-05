@@ -1,6 +1,6 @@
 //! Active source loading owned by the fetcher, with concrete completion values.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use bobcat_core::performance::Instant;
 use bobcat_core::resource::{
@@ -28,12 +28,76 @@ fn is_retryable_error(result: &SourceResult) -> bool {
     )
 }
 
+#[derive(Clone)]
+struct FetchSharedOutcome {
+    size_bytes: Option<u64>,
+    received: Instant,
+    installed: Option<std::ops::Range<Instant>>,
+}
+
+impl FetchSharedOutcome {
+    fn for_caller(&self, timed: bool, initiator: bool) -> FetchOutcome {
+        if !timed {
+            return FetchOutcome::default();
+        }
+        FetchOutcome {
+            size_bytes: self.size_bytes,
+            received: initiator.then_some(self.received),
+            installed: initiator.then(|| self.installed.clone()).flatten(),
+        }
+    }
+}
+
+type FetchResult = Result<FetchSharedOutcome, LynxViewError>;
+type PendingFetch = watch::Receiver<Option<FetchResult>>;
+
+#[derive(Default)]
+pub(crate) struct InFlightFetches(Mutex<FxHashMap<Url, PendingFetch>>);
+
+impl InFlightFetches {
+    fn cancel_if_unused(&self, url: &Url, sender: &watch::Sender<Option<FetchResult>>) -> bool {
+        let mut entries = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let same = entries
+            .get(url)
+            .is_some_and(|rx| rx.same_channel(&sender.subscribe()));
+        if same && sender.receiver_count() <= 1 {
+            entries.remove(url);
+            return true;
+        }
+        false
+    }
+
+    fn remove_if_same(&self, url: &Url, sender: &watch::Sender<Option<FetchResult>>) {
+        let mut entries = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if entries
+            .get(url)
+            .is_some_and(|rx| rx.same_channel(&sender.subscribe()))
+        {
+            entries.remove(url);
+        }
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    fn is_empty(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty()
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SourceKind {
     StyleSheet,
     Script,
     Font,
-    Fetch { timed: bool },
+    Fetch,
 }
 
 impl SourceKind {
@@ -41,7 +105,7 @@ impl SourceKind {
     fn body(self) -> crate::file_body::Body {
         match self {
             Self::Font => crate::file_body::Body::Mapped,
-            Self::StyleSheet | Self::Script | Self::Fetch { .. } => crate::file_body::Body::Read,
+            Self::StyleSheet | Self::Script | Self::Fetch => crate::file_body::Body::Read,
         }
     }
 }
@@ -64,6 +128,48 @@ impl Destination {
             Self::Request(completion) => completion.complete(result),
             Self::Cache(sender) => {
                 let _ = sender.send(Some(result));
+            }
+        }
+    }
+}
+
+enum LoadSink {
+    Source(Destination),
+    Fetch(watch::Sender<Option<FetchResult>>),
+}
+
+enum Prepared {
+    Source(SourceResult),
+    Fetch(FetchResult),
+}
+
+impl LoadSink {
+    fn is_cancelled<P: Platform>(&self, shared: &SharedHandle<P>, url: &Url) -> bool {
+        match self {
+            Self::Source(destination) => destination.is_cancelled(),
+            Self::Fetch(sender) => shared.in_flight_fetches.cancel_if_unused(url, sender),
+        }
+    }
+
+    async fn finish<P: Platform>(self, shared: &SharedHandle<P>, url: &Url, prepared: Prepared) {
+        match (self, prepared) {
+            (Self::Source(destination), Prepared::Source(result)) => {
+                destination.complete(preloaded(shared, result).await);
+            }
+            (Self::Fetch(sender), Prepared::Fetch(result)) => {
+                shared.in_flight_fetches.remove_if_same(url, &sender);
+                let _ = sender.send(Some(result));
+            }
+            _ => unreachable!("load sink kind always matches prepared result kind"),
+        }
+    }
+
+    fn fail<P: Platform>(self, shared: &SharedHandle<P>, url: &Url, error: LynxViewError) {
+        match self {
+            Self::Source(destination) => destination.complete(Err(error)),
+            Self::Fetch(sender) => {
+                shared.in_flight_fetches.remove_if_same(url, &sender);
+                let _ = sender.send(Some(Err(error)));
             }
         }
     }
@@ -98,7 +204,7 @@ fn cached_style<P: Platform>(resources: &Resources<P>, url: Url) -> CachedStyle 
         resources,
         url,
         SourceKind::StyleSheet,
-        Destination::Cache(sender),
+        LoadSink::Source(Destination::Cache(sender)),
     );
     response
 }
@@ -115,6 +221,61 @@ async fn answer_cached_style(mut response: CachedStyle, completion: SourceComple
     }
 }
 
+enum FetchLoad {
+    AlreadyFetched(FetchOutcome),
+    Pending {
+        receiver: PendingFetch,
+        initiator: bool,
+    },
+}
+
+fn coalesced_fetch<P: Platform>(resources: &Resources<P>, url: Url, timed: bool) -> FetchLoad {
+    let mut entries = resources
+        .shared
+        .in_flight_fetches
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(receiver) = entries.get(&url)
+        && receiver.has_changed().is_ok()
+    {
+        return FetchLoad::Pending {
+            receiver: receiver.clone(),
+            initiator: false,
+        };
+    }
+    if let Some(outcome) = resources.shared.fetches.outcome(&url, timed) {
+        return FetchLoad::AlreadyFetched(outcome);
+    }
+    let (sender, receiver) = watch::channel(None);
+    entries.insert(url.clone(), receiver.clone());
+    drop(entries);
+    start(resources, url, SourceKind::Fetch, LoadSink::Fetch(sender));
+    FetchLoad::Pending {
+        receiver,
+        initiator: true,
+    }
+}
+
+async fn answer_in_flight_fetch(
+    mut receiver: PendingFetch,
+    completion: SourceCompletion,
+    timed: bool,
+    initiator: bool,
+) {
+    let result = receiver.wait_for(Option::is_some).await.map(|value| {
+        value
+            .as_ref()
+            .expect("wait_for required a completed result")
+            .as_ref()
+            .map(|outcome| LoadedSource::Fetched(outcome.for_caller(timed, initiator)))
+            .map_err(Clone::clone)
+    });
+    if let Ok(result) = result {
+        completion.complete(result);
+    }
+}
+
 pub(crate) fn request<P: Platform>(
     resources: &Resources<P>,
     request: SourceRequest,
@@ -123,11 +284,11 @@ pub(crate) fn request<P: Platform>(
     if completion.is_cancelled() {
         return;
     }
-    let (specifier, kind) = match request {
-        SourceRequest::StyleSheet(url) => (url, SourceKind::StyleSheet),
-        SourceRequest::Module(url) => (url, SourceKind::Script),
-        SourceRequest::Font { url } => (url, SourceKind::Font),
-        SourceRequest::Fetch { url, timed } => (url, SourceKind::Fetch { timed }),
+    let (specifier, kind, timed) = match request {
+        SourceRequest::StyleSheet(url) => (url, SourceKind::StyleSheet, false),
+        SourceRequest::Module(url) => (url, SourceKind::Script, false),
+        SourceRequest::Font { url } => (url, SourceKind::Font, false),
+        SourceRequest::Fetch { url, timed } => (url, SourceKind::Fetch, timed),
     };
     let url = match resources
         .shared
@@ -144,50 +305,64 @@ pub(crate) fn request<P: Platform>(
         completion.complete(answer);
         return;
     }
-    if kind == SourceKind::StyleSheet {
-        let response = cached_style(resources, url);
-        let answer = answer_cached_style(response, completion);
-        #[cfg(not(target_arch = "wasm32"))]
-        resources.executor.spawn(answer);
-        #[cfg(target_arch = "wasm32")]
-        wasm_bindgen_futures::spawn_local(answer);
-    } else {
-        start(resources, url, kind, Destination::Request(completion));
+    match kind {
+        SourceKind::StyleSheet => {
+            let response = cached_style(resources, url);
+            let answer = answer_cached_style(response, completion);
+            #[cfg(not(target_arch = "wasm32"))]
+            resources.executor.spawn(answer);
+            #[cfg(target_arch = "wasm32")]
+            wasm_bindgen_futures::spawn_local(answer);
+        }
+        SourceKind::Fetch => match coalesced_fetch(resources, url, timed) {
+            FetchLoad::AlreadyFetched(outcome) => {
+                completion.complete(Ok(LoadedSource::Fetched(outcome)));
+            }
+            FetchLoad::Pending {
+                receiver,
+                initiator,
+            } => {
+                let answer = answer_in_flight_fetch(receiver, completion, timed, initiator);
+                #[cfg(not(target_arch = "wasm32"))]
+                resources.executor.spawn(answer);
+                #[cfg(target_arch = "wasm32")]
+                wasm_bindgen_futures::spawn_local(answer);
+            }
+        },
+        SourceKind::Script | SourceKind::Font => {
+            start(
+                resources,
+                url,
+                kind,
+                LoadSink::Source(Destination::Request(completion)),
+            );
+        }
     }
 }
 
-fn start<P: Platform>(
-    resources: &Resources<P>,
-    url: Url,
-    kind: SourceKind,
-    completion: Destination,
-) {
+fn start<P: Platform>(resources: &Resources<P>, url: Url, kind: SourceKind, sink: LoadSink) {
     #[cfg(not(target_arch = "wasm32"))]
-    spawn(resources, url, kind, completion);
+    spawn(resources, url, kind, sink);
     #[cfg(target_arch = "wasm32")]
-    wasm_bindgen_futures::spawn_local(run(
-        SharedHandle::clone(&resources.shared),
-        url,
-        kind,
-        completion,
-    ));
+    wasm_bindgen_futures::spawn_local(run(SharedHandle::clone(&resources.shared), url, kind, sink));
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn spawn<P: Platform>(
-    resources: &Resources<P>,
-    url: Url,
-    kind: SourceKind,
-    completion: Destination,
-) {
+fn spawn<P: Platform>(resources: &Resources<P>, url: Url, kind: SourceKind, sink: LoadSink) {
     let shared = SharedHandle::clone(&resources.shared);
     let handle = resources.executor.handle();
     resources.executor.spawn(async move {
-        if completion.is_cancelled() {
+        if sink.is_cancelled(&shared, &url) {
             return;
         }
         if let Some(answer) = after_install(&shared, &url, kind).await {
-            completion.complete(answer);
+            match answer {
+                Ok(source) => {
+                    sink.finish(&shared, &url, Prepared::Source(Ok(source)))
+                        .await;
+                }
+                Err(error) => sink.fail(&shared, &url, error),
+            }
             return;
         }
         let fetched = {
@@ -201,12 +376,12 @@ fn spawn<P: Platform>(
         let fetched = match fetched {
             Ok(fetched) => fetched,
             Err(message) => {
-                completion.complete(Err(panicked(&message, &url)));
+                sink.fail(&shared, &url, panicked(&message, &url));
                 return;
             }
         };
         let received = arrival(kind);
-        if completion.is_cancelled() {
+        if sink.is_cancelled(&shared, &url) {
             return;
         }
         let prepared = crate::executor::blocking(&handle, "source load", {
@@ -215,11 +390,10 @@ fn spawn<P: Platform>(
             move || prepare(fetched, &url, kind, received, &shared)
         })
         .await;
-        let prepared = match prepared {
-            Ok(result) => result,
-            Err(message) => Err(panicked(&message, &url)),
-        };
-        completion.complete(preloaded(&shared, prepared).await);
+        match prepared {
+            Ok(prepared) => sink.finish(&shared, &url, prepared).await,
+            Err(message) => sink.fail(&shared, &url, panicked(&message, &url)),
+        }
     });
 }
 
@@ -235,17 +409,18 @@ fn panicked(message: &str, url: &Url) -> LynxViewError {
 }
 
 #[cfg(target_arch = "wasm32")]
-async fn run<P: Platform>(
-    shared: SharedHandle<P>,
-    url: Url,
-    kind: SourceKind,
-    completion: Destination,
-) {
-    if completion.is_cancelled() {
+async fn run<P: Platform>(shared: SharedHandle<P>, url: Url, kind: SourceKind, sink: LoadSink) {
+    if sink.is_cancelled(&shared, &url) {
         return;
     }
     if let Some(answer) = after_install(&shared, &url, kind).await {
-        completion.complete(answer);
+        match answer {
+            Ok(source) => {
+                sink.finish(&shared, &url, Prepared::Source(Ok(source)))
+                    .await;
+            }
+            Err(error) => sink.fail(&shared, &url, error),
+        }
         return;
     }
     let fetched = shared
@@ -253,11 +428,11 @@ async fn run<P: Platform>(
         .fetch(&url, CachePolicy::Default, &HeaderMap::new())
         .await;
     let received = arrival(kind);
-    if completion.is_cancelled() {
+    if sink.is_cancelled(&shared, &url) {
         return;
     }
     let prepared = prepare(fetched, &url, kind, received, &shared);
-    completion.complete(preloaded(&shared, prepared).await);
+    sink.finish(&shared, &url, prepared).await;
 }
 
 async fn preloaded<P: Platform>(shared: &SharedHandle<P>, prepared: SourceResult) -> SourceResult {
@@ -272,7 +447,34 @@ async fn preloaded<P: Platform>(shared: &SharedHandle<P>, prepared: SourceResult
 }
 
 fn arrival(kind: SourceKind) -> Option<Instant> {
-    matches!(kind, SourceKind::Fetch { timed: true }).then(Instant::now)
+    (kind == SourceKind::Fetch).then(Instant::now)
+}
+
+async fn wait_for_install<P: Platform>(
+    shared: &SharedHandle<P>,
+    url: &Url,
+) -> Result<(), LynxViewError> {
+    if let Some(mut done) = shared.transports.installs.install_covering(url) {
+        let ended = done
+            .wait_for(Option::is_some)
+            .await
+            .map(|result| result.clone().expect("wait_for required a result"));
+        let failure = |message: &str| {
+            Err(vant::error::Failure::new(
+                ResourceErrorKind::ResponseBody,
+                ResourceErrorPhase::ReadBody,
+                message,
+            )
+            .into_error(Some(Arc::from(url.as_str())))
+            .into())
+        };
+        match ended {
+            Ok(Ok(())) => {}
+            Ok(Err(message)) => return failure(&message),
+            Err(_) => return failure("the container install ended without an answer"),
+        }
+    }
+    Ok(())
 }
 
 async fn after_install<P: Platform>(
@@ -280,25 +482,8 @@ async fn after_install<P: Platform>(
     url: &Url,
     kind: SourceKind,
 ) -> Option<SourceResult> {
-    if let Some(mut done) = shared.transports.installs.install_covering(url) {
-        let ended = done
-            .wait_for(Option::is_some)
-            .await
-            .map(|result| result.clone().expect("wait_for required a result"));
-        let failure = |message: &str| {
-            Some(Err(vant::error::Failure::new(
-                ResourceErrorKind::ResponseBody,
-                ResourceErrorPhase::ReadBody,
-                message,
-            )
-            .into_error(Some(Arc::from(url.as_str())))
-            .into()))
-        };
-        match ended {
-            Ok(Ok(())) => {}
-            Ok(Err(message)) => return failure(&message),
-            Err(_) => return failure("the container install ended without an answer"),
-        }
+    if let Err(error) = wait_for_install(shared, url).await {
+        return Some(Err(error));
     }
     registered_answer(shared, url, kind)
 }
@@ -322,46 +507,44 @@ fn registered_answer<P: Platform>(
     }
 }
 
-fn prepare<P: Platform>(
+fn prepare_fetch<P: Platform>(
+    fetched: Result<crate::Fetched, vant::error::Failure>,
+    url: &Url,
+    received: Instant,
+    shared: &SharedHandle<P>,
+) -> FetchResult {
+    let bytes = fetched
+        .map_err(|failure| LynxViewError::from(failure.into_error(Some(Arc::from(url.as_str())))))?
+        .bytes;
+    let size_bytes = u64::try_from(bytes.len()).ok();
+    let install_start = Instant::now();
+    shared
+        .install_container(url, &bytes)
+        .map(|installed| {
+            shared.fetches.remember(url, size_bytes);
+            FetchSharedOutcome {
+                size_bytes,
+                received,
+                installed: installed.then(|| install_start..Instant::now()),
+            }
+        })
+        .map_err(|message| {
+            vant::error::Failure::new(
+                ResourceErrorKind::ResponseBody,
+                ResourceErrorPhase::ReadBody,
+                message,
+            )
+            .into_error(Some(Arc::from(url.as_str())))
+            .into()
+        })
+}
+
+fn prepare_source<P: Platform>(
     fetched: Result<crate::Fetched, vant::error::Failure>,
     url: &Url,
     kind: SourceKind,
-    received: Option<Instant>,
     shared: &SharedHandle<P>,
-) -> Result<LoadedSource, LynxViewError> {
-    if let SourceKind::Fetch { timed } = kind {
-        let bytes = fetched
-            .map_err(|failure| {
-                LynxViewError::from(failure.into_error(Some(Arc::from(url.as_str()))))
-            })?
-            .bytes;
-        let install_start = timed.then(Instant::now);
-        return shared
-            .install_container(url, &bytes)
-            .map(|installed| {
-                shared.fetches.remember(url);
-                LoadedSource::Fetched(if timed {
-                    FetchOutcome {
-                        size_bytes: u64::try_from(bytes.len()).ok(),
-                        received,
-                        installed: install_start
-                            .filter(|_| installed)
-                            .map(|start| start..Instant::now()),
-                    }
-                } else {
-                    FetchOutcome::default()
-                })
-            })
-            .map_err(|message| {
-                vant::error::Failure::new(
-                    ResourceErrorKind::ResponseBody,
-                    ResourceErrorPhase::ReadBody,
-                    message,
-                )
-                .into_error(Some(Arc::from(url.as_str())))
-                .into()
-            });
-    }
+) -> SourceResult {
     fetched
         .and_then(|fetched| preprocess_fetched(fetched, url))
         .map_err(|failure| LynxViewError::from(failure.into_error(Some(Arc::from(url.as_str())))))
@@ -394,6 +577,24 @@ fn prepare<P: Platform>(
             }
             Ok(LoadedSource::Module { source, url })
         })
+}
+
+fn prepare<P: Platform>(
+    fetched: Result<crate::Fetched, vant::error::Failure>,
+    url: &Url,
+    kind: SourceKind,
+    received: Option<Instant>,
+    shared: &SharedHandle<P>,
+) -> Prepared {
+    if kind == SourceKind::Fetch {
+        return Prepared::Fetch(prepare_fetch(
+            fetched,
+            url,
+            received.unwrap_or_else(Instant::now),
+            shared,
+        ));
+    }
+    Prepared::Source(prepare_source(fetched, url, kind, shared))
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
