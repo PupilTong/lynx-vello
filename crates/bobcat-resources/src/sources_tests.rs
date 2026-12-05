@@ -46,14 +46,85 @@ async fn text(response: CachedStyle) -> String {
 }
 
 fn load(resources: &Resources, url: &str, kind: SourceKind) -> CachedStyle {
+    let url = Url::parse(url).expect("a URL");
     let (sender, response) = watch::channel(None);
-    start(
-        resources,
-        Url::parse(url).expect("a URL"),
-        kind,
-        Destination::Cache(sender),
-    );
+    if kind == SourceKind::Fetch {
+        let fetch = start_test_fetch(resources, url, false);
+        resources.executor.spawn(async move {
+            let _ = sender.send(Some(fetch.finish().await));
+        });
+    } else {
+        start(
+            resources,
+            url,
+            kind,
+            LoadSink::Source(Destination::Cache(sender)),
+        );
+    }
     response
+}
+
+enum TestFetch {
+    Ready(SourceResult),
+    Pending {
+        receiver: PendingFetch,
+        timed: bool,
+        initiator: bool,
+    },
+}
+
+impl TestFetch {
+    fn is_pending(&self) -> bool {
+        matches!(self, Self::Pending { receiver, .. } if receiver.borrow().is_none())
+    }
+
+    async fn finish(self) -> SourceResult {
+        match self {
+            Self::Ready(result) => result,
+            Self::Pending {
+                mut receiver,
+                timed,
+                initiator,
+            } => {
+                let value = tokio::time::timeout(
+                    Duration::from_secs(10),
+                    receiver.wait_for(Option::is_some),
+                )
+                .await
+                .expect("fetch load finishes")
+                .expect("loader answers");
+                value
+                    .as_ref()
+                    .expect("wait_for required a completed result")
+                    .as_ref()
+                    .map(|outcome| LoadedSource::Fetched(outcome.for_caller(timed, initiator)))
+                    .map_err(Clone::clone)
+            }
+        }
+    }
+}
+
+fn start_test_fetch(resources: &Resources, url: Url, timed: bool) -> TestFetch {
+    match coalesced_fetch(resources, url, timed) {
+        FetchLoad::AlreadyFetched(outcome) => TestFetch::Ready(Ok(LoadedSource::Fetched(outcome))),
+        FetchLoad::Pending {
+            receiver,
+            initiator,
+        } => TestFetch::Pending {
+            receiver,
+            timed,
+            initiator,
+        },
+    }
+}
+
+fn load_specifier_fetch(resources: &Resources, specifier: &str, timed: bool) -> TestFetch {
+    let url = resources
+        .shared
+        .transports
+        .resolve(specifier, resources.base_url().as_ref())
+        .expect("a fetch URL");
+    start_test_fetch(resources, url, timed)
 }
 
 async fn font(resources: &Resources, url: &str) -> Vec<u8> {
@@ -295,7 +366,7 @@ async fn a_fetch_completes_where_the_host_installs_no_containers() {
         result(load(
             &resources,
             "app:///page/lazy.bundle",
-            SourceKind::Fetch { timed: false }
+            SourceKind::Fetch
         ))
         .await,
         Ok(LoadedSource::Fetched(_))
@@ -313,12 +384,7 @@ async fn an_unrecognized_body_completes_the_fetch_and_registers_nothing() {
         .unwrap();
 
     assert!(matches!(
-        result(load(
-            &resources,
-            "app:///page/photo.png",
-            SourceKind::Fetch { timed: false }
-        ))
-        .await,
+        result(load(&resources, "app:///page/photo.png", SourceKind::Fetch)).await,
         Ok(LoadedSource::Fetched(_))
     ));
     assert_eq!(installer.installed.lock().unwrap().len(), 1);
@@ -351,7 +417,7 @@ async fn an_installed_container_answers_the_module_requests_it_registered() {
         result(load(
             &resources,
             "app:///lazy-bundle/child.bundle",
-            SourceKind::Fetch { timed: false }
+            SourceKind::Fetch
         ))
         .await,
         Ok(LoadedSource::Fetched(_))
@@ -409,7 +475,7 @@ async fn an_installer_that_refuses_the_bytes_reports_its_own_message() {
     let Err(LynxViewError::Resource(error)) = result(load(
         &resources,
         "app:///page/bad.bundle",
-        SourceKind::Fetch { timed: false },
+        SourceKind::Fetch,
     ))
     .await
     else {
@@ -443,7 +509,7 @@ async fn a_completed_fetch_is_what_the_probe_answers_true_for() {
         result(load(
             &resources,
             "app:///lazy-bundle/child.bundle",
-            SourceKind::Fetch { timed: false }
+            SourceKind::Fetch
         ))
         .await,
         Ok(LoadedSource::Fetched(_))
@@ -476,7 +542,7 @@ async fn a_failed_fetch_and_every_other_kind_leave_the_probe_false() {
         result(load(
             &resources,
             "app:///page/gone.bundle",
-            SourceKind::Fetch { timed: false }
+            SourceKind::Fetch
         ))
         .await
         .is_err()
@@ -1091,7 +1157,7 @@ mod code_cache {
                 resources,
                 Url::parse(url).unwrap(),
                 SourceKind::Script,
-                Destination::Cache(sender),
+                LoadSink::Source(Destination::Cache(sender)),
             );
             match result(response).await.unwrap() {
                 LoadedSource::Module { source, .. } => assert_eq!(source, text),
@@ -1214,7 +1280,7 @@ async fn registered_module_bytecode_answers_only_a_module_request() {
     for (kind, name) in [
         (SourceKind::StyleSheet, "stylesheet"),
         (SourceKind::Font, "font"),
-        (SourceKind::Fetch { timed: false }, "fetch"),
+        (SourceKind::Fetch, "fetch"),
     ] {
         let Err(LynxViewError::Resource(error)) = result(load(&resources, url, kind)).await else {
             panic!("a {name} request does not read module bytecode");
@@ -1278,4 +1344,301 @@ async fn a_later_registration_replaces_module_bytecode_and_is_replaced_by_it() {
         panic!("the text replaced the bytecode");
     };
     assert_eq!(source, "export default 'text';");
+}
+
+#[tokio::test]
+async fn concurrent_fetches_coalesce_transport_and_container_install_and_update_probe_first() {
+    let installer = Arc::new(ScriptInstaller {
+        installed: Mutex::new(Vec::new()),
+    });
+    let resources = installing(Arc::clone(&installer));
+    resources
+        .register(
+            "app:///lazy-bundle/child.bundle",
+            b"export default 42;".to_vec(),
+            None,
+        )
+        .unwrap();
+    let (reports, _inbox) = bobcat_core::ImageInbox::new();
+    let probe = bobcat_core::resource::ResourceFetcher::fetch_probe(&resources.for_view(reports))
+        .expect("the reference fetcher always offers a probe");
+
+    let reads = Arc::new(AtomicUsize::new(0));
+    let (started, pending) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    let gate = Mutex::new(gate);
+    resources.shared.set_fetch_hook(Arc::new({
+        let reads = Arc::clone(&reads);
+        move |_| {
+            reads.fetch_add(1, Ordering::SeqCst);
+            started.send(()).unwrap();
+            gate.lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap();
+        }
+    }));
+
+    let first = load_specifier_fetch(&resources, "/lazy-bundle/child.bundle", false);
+    pending.recv_timeout(Duration::from_secs(10)).unwrap();
+    let second = load_specifier_fetch(&resources, "/page/../lazy-bundle/child.bundle", false);
+    assert!(first.is_pending());
+    assert!(second.is_pending());
+
+    release.send(()).unwrap();
+
+    assert!(matches!(
+        first.finish().await,
+        Ok(LoadedSource::Fetched(outcome)) if outcome == FetchOutcome::default()
+    ));
+    assert!(
+        probe("app:///lazy-bundle/child.bundle"),
+        "FetchIndex is updated before waiters settle"
+    );
+    assert!(matches!(
+        second.finish().await,
+        Ok(LoadedSource::Fetched(outcome)) if outcome == FetchOutcome::default()
+    ));
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+    assert_eq!(installer.installed.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn concurrent_fetches_report_timestamps_only_to_timed_initiator() {
+    let installer = Arc::new(ScriptInstaller {
+        installed: Mutex::new(Vec::new()),
+    });
+    let resources = installing(Arc::clone(&installer));
+    let payload = b"export default 7;";
+    resources
+        .register("app:///lazy-bundle/timed.bundle", payload.to_vec(), None)
+        .unwrap();
+    resources
+        .register(
+            "app:///lazy-bundle/timed-initiator.bundle",
+            payload.to_vec(),
+            None,
+        )
+        .unwrap();
+
+    let (started, pending) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    let gate = Mutex::new(gate);
+    resources.shared.set_fetch_hook(Arc::new(move |_| {
+        started.send(()).unwrap();
+        gate.lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
+    }));
+
+    let untimed = load_specifier_fetch(&resources, "/lazy-bundle/timed.bundle", false);
+    pending.recv_timeout(Duration::from_secs(10)).unwrap();
+    let timed_joiner = load_specifier_fetch(&resources, "/lazy-bundle/timed.bundle", true);
+
+    release.send(()).unwrap();
+
+    assert!(matches!(
+        untimed.finish().await,
+        Ok(LoadedSource::Fetched(outcome)) if outcome == FetchOutcome::default()
+    ));
+    let Ok(LoadedSource::Fetched(joiner_outcome)) = timed_joiner.finish().await else {
+        panic!("timed waiter succeeds");
+    };
+    assert_eq!(joiner_outcome.size_bytes, Some(payload.len() as u64));
+    assert!(joiner_outcome.received.is_none());
+    assert!(joiner_outcome.installed.is_none());
+
+    let late_timed = load_specifier_fetch(&resources, "/lazy-bundle/timed.bundle", true);
+    let Ok(LoadedSource::Fetched(late_outcome)) = late_timed.finish().await else {
+        panic!("late timed waiter hits FetchIndex");
+    };
+    assert_eq!(late_outcome, joiner_outcome);
+
+    let timed_initiator =
+        load_specifier_fetch(&resources, "/lazy-bundle/timed-initiator.bundle", true);
+    pending.recv_timeout(Duration::from_secs(10)).unwrap();
+    let second_timed_joiner =
+        load_specifier_fetch(&resources, "/lazy-bundle/timed-initiator.bundle", true);
+    release.send(()).unwrap();
+
+    let Ok(LoadedSource::Fetched(initiator_outcome)) = timed_initiator.finish().await else {
+        panic!("timed initiator succeeds");
+    };
+    assert_eq!(initiator_outcome.size_bytes, Some(payload.len() as u64));
+    assert!(initiator_outcome.received.is_some());
+    assert!(initiator_outcome.installed.is_some());
+
+    let Ok(LoadedSource::Fetched(second_joiner_outcome)) = second_timed_joiner.finish().await
+    else {
+        panic!("second timed joiner succeeds");
+    };
+    assert_eq!(second_joiner_outcome.size_bytes, Some(payload.len() as u64));
+    assert!(second_joiner_outcome.received.is_none());
+    assert!(second_joiner_outcome.installed.is_none());
+
+    let second_late_timed =
+        load_specifier_fetch(&resources, "/lazy-bundle/timed-initiator.bundle", true);
+    let Ok(LoadedSource::Fetched(second_late_outcome)) = second_late_timed.finish().await else {
+        panic!("late timed caller hits FetchIndex");
+    };
+    assert_eq!(second_late_outcome, second_joiner_outcome);
+}
+
+#[tokio::test]
+async fn failed_coalesced_fetch_notifies_all_waiters_and_clears_in_flight_entry_for_retry() {
+    let installer = Arc::new(ScriptInstaller {
+        installed: Mutex::new(Vec::new()),
+    });
+    let resources = installing(Arc::clone(&installer));
+    resources
+        .register(
+            "app:///page/retry.bundle",
+            b"not a container".to_vec(),
+            None,
+        )
+        .unwrap();
+    let (reports, _inbox) = bobcat_core::ImageInbox::new();
+    let probe = bobcat_core::resource::ResourceFetcher::fetch_probe(&resources.for_view(reports))
+        .expect("the reference fetcher always offers a probe");
+
+    let reads = Arc::new(AtomicUsize::new(0));
+    let (started, pending) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    let gate = Mutex::new(gate);
+    resources.shared.set_fetch_hook(Arc::new({
+        let reads = Arc::clone(&reads);
+        move |_| {
+            reads.fetch_add(1, Ordering::SeqCst);
+            let _ = started.send(());
+            let _ = gate.lock().unwrap().recv_timeout(Duration::from_secs(10));
+        }
+    }));
+
+    let first = load_specifier_fetch(&resources, "/page/retry.bundle", false);
+    pending.recv_timeout(Duration::from_secs(10)).unwrap();
+    let second = load_specifier_fetch(&resources, "/page/retry.bundle", true);
+    release.send(()).unwrap();
+
+    assert!(first.finish().await.is_err());
+    assert!(second.finish().await.is_err());
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+    assert!(!probe("app:///page/retry.bundle"));
+    assert!(resources.shared.in_flight_fetches.is_empty());
+
+    resources
+        .register(
+            "app:///page/retry.bundle",
+            b"export default 99;".to_vec(),
+            None,
+        )
+        .unwrap();
+    release.send(()).unwrap();
+    let third = load_specifier_fetch(&resources, "/page/retry.bundle", false);
+    assert!(matches!(third.finish().await, Ok(LoadedSource::Fetched(_))));
+    assert_eq!(reads.load(Ordering::SeqCst), 2);
+    assert!(probe("app:///page/retry.bundle"));
+}
+
+#[tokio::test]
+async fn cancelling_all_fetch_waiters_aborts_before_install_and_clears_entry() {
+    let installer = Arc::new(ScriptInstaller {
+        installed: Mutex::new(Vec::new()),
+    });
+    let resources = installing(Arc::clone(&installer));
+    resources
+        .register(
+            "app:///page/cancel.bundle",
+            b"export default 1;".to_vec(),
+            None,
+        )
+        .unwrap();
+
+    let (started, pending) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    let gate = Mutex::new(gate);
+    resources.shared.set_fetch_hook(Arc::new(move |_| {
+        let _ = started.send(());
+        let _ = gate.lock().unwrap().recv_timeout(Duration::from_secs(10));
+    }));
+
+    let dropped_waiter = load_specifier_fetch(&resources, "/page/cancel.bundle", false);
+    pending.recv_timeout(Duration::from_secs(10)).unwrap();
+    drop(dropped_waiter);
+    release.send(()).unwrap();
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !resources.shared.in_flight_fetches.is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("in-flight fetch cleans up after cancellation");
+    assert!(installer.installed.lock().unwrap().is_empty());
+
+    release.send(()).unwrap();
+    let first = load_specifier_fetch(&resources, "/page/cancel.bundle", false);
+    pending.recv_timeout(Duration::from_secs(10)).unwrap();
+    let second = load_specifier_fetch(&resources, "/page/cancel.bundle", false);
+    drop(first);
+    release.send(()).unwrap();
+    assert!(matches!(
+        second.finish().await,
+        Ok(LoadedSource::Fetched(_))
+    ));
+    assert_eq!(installer.installed.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn new_scope_isolates_in_flight_fetches() {
+    let installer = Arc::new(ScriptInstaller {
+        installed: Mutex::new(Vec::new()),
+    });
+    let resources = installing(Arc::clone(&installer));
+    resources
+        .register(
+            "app:///page/shared.bundle",
+            b"export default 1;".to_vec(),
+            None,
+        )
+        .unwrap();
+
+    let (started, pending) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    let gate = Mutex::new(gate);
+    resources.shared.set_fetch_hook(Arc::new(move |_| {
+        let _ = started.send(());
+        let _ = gate.lock().unwrap().recv_timeout(Duration::from_secs(10));
+    }));
+
+    let old = load_specifier_fetch(&resources, "/page/shared.bundle", false);
+    pending.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    let replacement = resources.new_scope();
+    replacement
+        .register(
+            "app:///page/shared.bundle",
+            b"export default 2;".to_vec(),
+            None,
+        )
+        .unwrap();
+    let new_scope = load_specifier_fetch(&replacement, "app:///page/shared.bundle", false);
+    assert!(matches!(
+        new_scope.finish().await,
+        Ok(LoadedSource::Fetched(_))
+    ));
+    let Ok(LoadedSource::Module { source, .. }) = result(load(
+        &replacement,
+        "app:///page/shared.bundle/x.js",
+        SourceKind::Script,
+    ))
+    .await
+    else {
+        panic!("replacement scope installs its own bundle");
+    };
+    assert_eq!(source, "export default 2;");
+
+    release.send(()).unwrap();
+    assert!(matches!(old.finish().await, Ok(LoadedSource::Fetched(_))));
+    assert_eq!(installer.installed.lock().unwrap().len(), 2);
 }
