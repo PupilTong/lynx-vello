@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 520" width="1120" height="520">
+  <rect x="0" y="0" width="1120" height="520" fill="#ffffff"/>
+
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+  </defs>
+
+  <text x="32" y="38" font-family="sans-serif" font-size="20" font-weight="bold" fill="#0f172a">Before F-21: Unconditional ArrayBuffer Copy &amp; Unbounded return_bytes</text>
+  <text x="32" y="60" font-family="sans-serif" font-size="13" fill="#475569">All bobcat-core leaf members share the general copying trampoline; large return_bytes allocations stay parked forever.</text>
+
+  <!-- Step 1: JS callers -->
+  <rect x="32" y="92" width="230" height="175" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="48" y="118" font-family="sans-serif" font-size="14" font-weight="bold" fill="#0f172a">QuickJS Callers</text>
+  <text x="48" y="142" font-family="monospace" font-size="12" fill="#334155">canvasPutImageData(ab, ...)</text>
+  <text x="48" y="162" font-family="monospace" font-size="12" fill="#334155">canvasBitmapFromPixels(ab)</text>
+  <text x="48" y="182" font-family="monospace" font-size="12" fill="#334155">postWorkerMessage(ab)</text>
+  <text x="48" y="202" font-family="monospace" font-size="12" fill="#334155">sendWorkerMessage(k, ab)</text>
+  <text x="48" y="230" font-family="sans-serif" font-size="11" fill="#64748b">All registered via general</text>
+  <text x="48" y="246" font-family="monospace" font-size="11" fill="#64748b">register_host_module_function</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="262" y1="175" x2="310" y2="175" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Step 2: Single-pass trampoline (HIGHLIGHTED) -->
+  <rect x="314" y="92" width="290" height="175" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="330" y="118" font-family="monospace" font-size="13" font-weight="bold" fill="#9f1239">qjs_host_trampoline (Single Pass)</text>
+  <text x="330" y="144" font-family="monospace" font-size="12" fill="#1e293b">qjs_host_describe():</text>
+  <text x="330" y="166" font-family="sans-serif" font-size="12" fill="#1e293b">1. Check fixed ArrayBuffer</text>
+  <text x="330" y="186" font-family="monospace" font-size="12" fill="#b91c1c">2. js_malloc(len) + memcpy(copy, data)</text>
+  <text x="330" y="208" font-family="sans-serif" font-size="12" fill="#334155">Unconditional heap copy on every</text>
+  <text x="330" y="226" font-family="sans-serif" font-size="12" fill="#334155">call, even when Rust never re-enters JS.</text>
+  <text x="330" y="250" font-family="monospace" font-size="11" fill="#64748b">Cleanup: js_free(copy)</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="604" y1="175" x2="652" y2="175" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Step 3: Rust dispatch -->
+  <rect x="656" y="92" width="430" height="175" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="674" y="118" font-family="monospace" font-size="13" font-weight="bold" fill="#0f172a">host_dispatch -&gt; HostSlot::Exclusive</text>
+  <text x="674" y="144" font-family="sans-serif" font-size="12" fill="#334155">Receives HostArgument::Bytes(&amp;[u8]) borrowing js_malloc copy</text>
+  <text x="674" y="172" font-family="sans-serif" font-size="12" fill="#334155">• canvasPutImageData / BitmapFromPixels: extra copy paid up front</text>
+  <text x="674" y="194" font-family="sans-serif" font-size="12" fill="#334155">• postWorkerMessage / sendWorkerMessage: to_value() copies a</text>
+  <text x="674" y="212" font-family="sans-serif" font-size="12" fill="#334155">  second time into Box&lt;[u8]&gt; (double copy for every ArrayBuffer)</text>
+  <text x="674" y="246" font-family="sans-serif" font-size="11" fill="#64748b">Unchanged: HostSlot::Exclusive / Reentrant / Values / Transfer</text>
+
+  <!-- Return path section -->
+  <text x="32" y="315" font-family="sans-serif" font-size="15" font-weight="bold" fill="#0f172a">Return Buffer Path (String / Structured / Transferred / HostFunctionError)</text>
+
+  <rect x="32" y="335" width="320" height="145" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="48" y="362" font-family="monospace" font-size="13" font-weight="bold" fill="#0f172a">HostTable::write_result / write_failure</text>
+  <text x="48" y="388" font-family="sans-serif" font-size="12" fill="#334155">Parks owned Vec&lt;u8&gt; in return_bytes</text>
+  <text x="48" y="408" font-family="sans-serif" font-size="12" fill="#334155">and hands raw ptr + len to C via</text>
+  <text x="48" y="428" font-family="monospace" font-size="12" fill="#334155">QjsHostResult { text, text_len }</text>
+  <text x="48" y="458" font-family="sans-serif" font-size="11" fill="#64748b">e.g. large String / Structured (16 MiB)</text>
+
+  <line x1="352" y1="408" x2="408" y2="408" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <rect x="412" y="335" width="290" height="145" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="428" y="362" font-family="monospace" font-size="13" font-weight="bold" fill="#0f172a">qjs_host_build / qjs_host_failure</text>
+  <text x="428" y="388" font-family="sans-serif" font-size="12" fill="#334155">Copies bytes into QuickJS heap</text>
+  <text x="428" y="408" font-family="monospace" font-size="11" fill="#334155">JS_NewStringLen / JS_ReadObject /</text>
+  <text x="428" y="426" font-family="monospace" font-size="11" fill="#334155">JS_ThrowInternalError</text>
+  <text x="428" y="458" font-family="sans-serif" font-size="11" fill="#64748b">Returns directly to JS caller</text>
+
+  <line x1="702" y1="408" x2="758" y2="408" stroke="#d73a49" stroke-width="3" marker-end="url(#arrow-red)"/>
+
+  <!-- Highlighted unbounded retention box -->
+  <rect x="762" y="335" width="324" height="145" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="778" y="362" font-family="monospace" font-size="13" font-weight="bold" fill="#9f1239">No Post-Call Shrink Notification</text>
+  <text x="778" y="388" font-family="sans-serif" font-size="12" fill="#1e293b">HostTable::return_bytes keeps the</text>
+  <text x="778" y="408" font-family="sans-serif" font-size="12" fill="#1e293b">entire peak Vec&lt;u8&gt; allocation parked</text>
+  <text x="778" y="428" font-family="sans-serif" font-size="12" fill="#b91c1c">indefinitely after C finishes copying,</text>
+  <text x="778" y="448" font-family="sans-serif" font-size="12" fill="#b91c1c">even across Undefined/Number calls.</text>
+</svg>

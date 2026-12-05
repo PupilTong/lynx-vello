@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1140 620" width="1140" height="620">
+  <rect x="0" y="0" width="1140" height="620" fill="#ffffff"/>
+
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+  </defs>
+
+  <text x="32" y="38" font-family="sans-serif" font-size="20" font-weight="bold" fill="#0f172a">After F-21: Two-Pass Zero-Copy Leaf Borrow, Re-Entrancy Guard &amp; Bounded return_bytes</text>
+  <text x="32" y="60" font-family="sans-serif" font-size="13" fill="#475569">Leaf host functions borrow fixed ArrayBuffer storage directly; non-leaf paths remain unchanged; return_bytes caps idle capacity at 64 KiB.</text>
+
+  <!-- Unchanged General Path -->
+  <rect x="32" y="84" width="1076" height="86" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="48" y="108" font-family="sans-serif" font-size="13" font-weight="bold" fill="#475569">Unchanged Non-Leaf Paths (dispatchEvent, DOM/runtime members that may re-enter JS)</text>
+  <text x="48" y="130" font-family="monospace" font-size="12" fill="#475569">register_host_module_function / _reentrant / _with_transfer -&gt; qjs_host_trampoline (borrow_bytes=0: js_malloc + memcpy) -&gt; Exclusive / Reentrant</text>
+  <text x="48" y="152" font-family="sans-serif" font-size="11" fill="#64748b">Keeps full copy safety because general/reentrant callbacks can mutate, resize, or transfer the ArrayBuffer while holding &amp;[u8].</text>
+
+  <!-- Leaf Callers -->
+  <rect x="32" y="192" width="248" height="205" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="48" y="218" font-family="sans-serif" font-size="13" font-weight="bold" fill="#9f1239">bobcat-core Leaf Members</text>
+  <text x="48" y="242" font-family="monospace" font-size="12" fill="#1e293b">canvas/* (PutImageData,</text>
+  <text x="48" y="258" font-family="monospace" font-size="12" fill="#1e293b">  BitmapFromPixels, ...)</text>
+  <text x="48" y="280" font-family="monospace" font-size="12" fill="#1e293b">postWorkerMessage(ab)</text>
+  <text x="48" y="298" font-family="monospace" font-size="12" fill="#1e293b">sendWorkerMessage(k, ab)</text>
+  <text x="48" y="316" font-family="monospace" font-size="12" fill="#1e293b">create/terminateWorker</text>
+  <text x="48" y="346" font-family="monospace" font-size="11" fill="#9f1239">register_leaf_host_module_</text>
+  <text x="48" y="362" font-family="monospace" font-size="11" fill="#9f1239">function -&gt; QJS_HOST_LEAF (-3)</text>
+  <text x="48" y="382" font-family="sans-serif" font-size="11" fill="#475569">Pure Rust; never enters JS</text>
+
+  <line x1="280" y1="294" x2="318" y2="294" stroke="#d73a49" stroke-width="3" marker-end="url(#arrow-red)"/>
+
+  <!-- Two-Pass C Trampoline -->
+  <rect x="322" y="192" width="400" height="205" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="338" y="218" font-family="monospace" font-size="13" font-weight="bold" fill="#9f1239">qjs_host_leaf_trampoline (Two Passes)</text>
+  <text x="338" y="244" font-family="sans-serif" font-size="12" font-weight="bold" fill="#0f172a">Pass 1 (left-to-right validation, borrow_bytes=1):</text>
+  <text x="338" y="264" font-family="sans-serif" font-size="12" fill="#1e293b">• Convert primitives &amp; JS_WriteObject; check fixed AB</text>
+  <text x="338" y="282" font-family="sans-serif" font-size="12" fill="#1e293b">  &amp; detached status (first-refusal TypeError parity);</text>
+  <text x="338" y="300" font-family="sans-serif" font-size="12" fill="#1e293b">  leave text = NULL across Pass 1.</text>
+  <text x="338" y="326" font-family="sans-serif" font-size="12" font-weight="bold" fill="#0f172a">Pass 2 (after ALL JS-touching checks finish):</text>
+  <text x="338" y="346" font-family="monospace" font-size="11.5" fill="#9f1239">• JS_GetArrayBuffer -&gt; direct borrow of abuf-&gt;data</text>
+  <text x="338" y="366" font-family="sans-serif" font-size="12" fill="#1e293b">• No QuickJS call runs between Pass 2 &amp; Rust</text>
+  <text x="338" y="384" font-family="monospace" font-size="11" fill="#475569">Cleanup: qjs_host_release_arg_with(..., borrowed=1)</text>
+
+  <line x1="722" y1="294" x2="760" y2="294" stroke="#d73a49" stroke-width="3" marker-end="url(#arrow-red)"/>
+
+  <!-- Re-entrancy Guard + Rust Leaf -->
+  <rect x="764" y="192" width="344" height="205" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="780" y="218" font-family="monospace" font-size="13" font-weight="bold" fill="#9f1239">HostSlot::Leaf + Re-entrancy Guard</text>
+  <text x="780" y="244" font-family="monospace" font-size="12" fill="#1e293b">let _guard = table.enter_leaf();</text>
+  <text x="780" y="264" font-family="sans-serif" font-size="12" fill="#1e293b">• Increments in_leaf_host_call (RAII Drop</text>
+  <text x="780" y="282" font-family="sans-serif" font-size="12" fill="#1e293b">  decrements even on panic).</text>
+  <text x="780" y="304" font-family="sans-serif" font-size="12" fill="#1e293b">• Context::begin / construct / Value::to_utf16 /</text>
+  <text x="780" y="322" font-family="sans-serif" font-size="12" fill="#1e293b">  Runtime::run_gc assert in_leaf_host_call == 0</text>
+  <text x="780" y="340" font-family="sans-serif" font-size="12" fill="#b91c1c">  (panics -&gt; caught by catch_unwind -&gt; JS Error).</text>
+  <text x="780" y="366" font-family="sans-serif" font-size="12" fill="#1e293b">• Rust reads &amp;[u8] zero-copy directly from</text>
+  <text x="780" y="384" font-family="sans-serif" font-size="12" fill="#1e293b">  JSArrayBuffer storage.</text>
+
+  <!-- Bounded return_bytes section -->
+  <text x="32" y="434" font-family="sans-serif" font-size="15" font-weight="bold" fill="#0f172a">Bounded Return Buffer Path (All 4 Trampolines)</text>
+
+  <rect x="32" y="452" width="320" height="140" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="48" y="478" font-family="monospace" font-size="13" font-weight="bold" fill="#0f172a">host_dispatch -&gt; status bits</text>
+  <text x="48" y="502" font-family="sans-serif" font-size="12" fill="#334155">Parks String / Structured / Transferred /</text>
+  <text x="48" y="520" font-family="sans-serif" font-size="12" fill="#334155">failure in HostTable::return_bytes.</text>
+  <text x="48" y="546" font-family="monospace" font-size="11.5" fill="#1e293b">bit 0: failure  |  bit 1: cap &gt; 64 KiB</text>
+  <text x="48" y="572" font-family="sans-serif" font-size="11" fill="#64748b">Fast path (primitives / &lt;= 64 KiB): bit 1 = 0</text>
+
+  <line x1="352" y1="522" x2="396" y2="522" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <rect x="400" y="452" width="320" height="140" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="416" y="478" font-family="monospace" font-size="13" font-weight="bold" fill="#9f1239">qjs_host_finish_call()</text>
+  <text x="416" y="502" font-family="sans-serif" font-size="12" fill="#1e293b">1. Copies result bytes into QuickJS via</text>
+  <text x="416" y="520" font-family="monospace" font-size="11.5" fill="#1e293b">   qjs_host_build / qjs_host_failure</text>
+  <text x="416" y="544" font-family="sans-serif" font-size="12" fill="#b91c1c">2. If (status &amp; 2) != 0, calls</text>
+  <text x="416" y="562" font-family="monospace" font-size="11.5" fill="#9f1239">   runtime-&gt;host_finish_result(opaque)</text>
+
+  <line x1="720" y1="522" x2="764" y2="522" stroke="#d73a49" stroke-width="3" marker-end="url(#arrow-red)"/>
+
+  <rect x="768" y="452" width="340" height="140" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="784" y="478" font-family="monospace" font-size="13" font-weight="bold" fill="#9f1239">HostTable::finish_result()</text>
+  <text x="784" y="504" font-family="monospace" font-size="12" fill="#1e293b">parked.clear();</text>
+  <text x="784" y="524" font-family="monospace" font-size="12" fill="#1e293b">if parked.capacity() &gt; 64 * 1024 {</text>
+  <text x="784" y="544" font-family="monospace" font-size="12" fill="#9f1239">    parked.shrink_to(64 * 1024);</text>
+  <text x="784" y="564" font-family="monospace" font-size="12" fill="#1e293b">}</text>
+</svg>
