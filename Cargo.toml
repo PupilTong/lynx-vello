@@ -96,6 +96,7 @@ url = "2"
 percent-encoding = "2"
 zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 js-sys = "0.3"
+libc = "0.2.186"
 libloading = "0.8"
 memmap2 = "0.9"
 rayon = "1"
