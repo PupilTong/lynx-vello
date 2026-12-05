@@ -266,6 +266,7 @@ impl Group {
             name: name.to_owned(),
             url: url.to_owned(),
             messages: incoming,
+            inbox: messages.downgrade(),
             events: self.views[view].events.clone(),
             token: token.clone(),
             sources,

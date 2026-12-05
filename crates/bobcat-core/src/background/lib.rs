@@ -109,6 +109,7 @@ pub(crate) struct WorkerStart {
     pub(crate) name: String,
     pub(crate) url: String,
     pub(crate) messages: mpsc::UnboundedReceiver<WorkerMessage>,
+    pub(crate) inbox: mpsc::WeakUnboundedSender<WorkerMessage>,
     pub(crate) events: mpsc::UnboundedSender<WorkerEvent>,
     pub(crate) token: CancellationToken,
     pub(crate) sources: crate::link::HostOutbox,
@@ -135,6 +136,7 @@ pub(crate) enum WorkerMessage {
         arguments: Option<String>,
         enqueued: Option<ClockInstant>,
     },
+    Connection(Box<crate::network::ConnectionEvent>),
     PerformanceReady {
         enqueued: Option<ClockInstant>,
     },

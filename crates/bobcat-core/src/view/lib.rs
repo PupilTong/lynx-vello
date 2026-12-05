@@ -777,6 +777,13 @@ impl<F: ResourceFetcher + 'static> LynxView<F> {
                         }
                     }
                 }
+                ViewNotice::Connection(request) => {
+                    if matches!(*request, crate::network::ConnectionRequest::Release { .. })
+                        || (self.state != ViewState::Failed && !self.cancel.is_cancelled())
+                    {
+                        self.fetcher.connection(*request);
+                    }
+                }
             }
         }
         self.serve_images(requests);

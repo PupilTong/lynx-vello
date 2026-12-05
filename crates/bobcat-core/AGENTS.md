@@ -34,7 +34,8 @@ table both runtimes register (`BUILTIN_MODULES`), `build_runtime` that
 registers it, and the engine's module names and reserved prefixes, `script.rs`
 the sanitized error a failure is reported with, `style.rs` the
 `PreparsedStyleSheet` vocabulary, `resource.rs` the host protocol,
-`performance/` the public `performance` module — the Lynx-shaped
+`network.rs` the public `network` module (a worker realm's connections,
+`docs/network.md`), `performance/` the public `performance` module — the Lynx-shaped
 `PerformanceEntry` types, the per-view `PipelineRegistry` every thread of a
 view writes its marks into, the host members both realm kinds' `lynx.performance`
 is written over, the two job monitors in `monitors.rs` (the long task
@@ -71,6 +72,11 @@ the main-thread flush binding — and
 - [The host module, realm construction and ShadowRealm](docs/host-module.md) —
   the host module, `open_realm` (`realm/`) and `ShadowRealm` children
   (`child.rs`).
+- [Network connections](docs/network.md) — `bobcat_core::network`
+  (`network.rs`): the worker realms' `WebSocket` and `EventSource`, the
+  `bobcat-internal:network` members, the route through
+  `ResourceFetcher::connection` and back as `WorkerMessage::Connection`,
+  and what `Release` means.
 - [The frame element](docs/frame.md) — the `tree::frame` component and the
   `bobcat:frame`/`bobcat:frame-boot` modules.
 - [The Element PAPI runtime](docs/element-papi.md) — the Element PAPI members
