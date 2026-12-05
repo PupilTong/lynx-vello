@@ -286,7 +286,7 @@ QuickJS ESM graph — a worker realm, on bobcat-workers' runtime
                 completion
   A realm in which bobcat:worker never ran has no global scope: a message
   posted to it is dropped, with nothing reported.
-  Both runtimes register the same twenty-three built-ins (esm.rs BUILTIN_MODULES),
+  Both runtimes register the same twenty-six built-ins (esm.rs BUILTIN_MODULES),
   and a realm's host modules decide which of them link. Here bobcat:element,
   bobcat:runtime and bobcat-internal fail at link with a SyntaxError: they
   import bobcat-internal:host members only an MTS realm has. In an MTS realm
@@ -988,7 +988,7 @@ in any other worker or in the MTS realm that imports the internal module
 `bobcat:native-modules` directly can still call a module the view has.
 
 **One built-in table.** Both runtimes are built by `esm.rs`'s `build_runtime`,
-which registers the same twenty-three built-ins, `BUILTIN_MODULES`, and reserves
+which registers the same twenty-six built-ins, `BUILTIN_MODULES`, and reserves
 the two engine prefixes `bobcat:` and `bobcat-internal:` on the runtime. The
 host modules a realm declares decide which built-ins it can link: importing a
 host module the realm does not declare fails with a `ReferenceError`, and

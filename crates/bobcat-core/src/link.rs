@@ -130,6 +130,10 @@ impl HostOutbox {
         &self.registry
     }
 
+    pub(crate) fn base(&self) -> &Url {
+        &self.base
+    }
+
     pub(crate) fn wake(&self) {
         self.requester.request_event();
     }
@@ -273,6 +277,7 @@ pub(crate) enum ViewNotice {
         arguments: String,
         callbacks: Vec<u32>,
     },
+    Connection(Box<crate::network::ConnectionRequest>),
 }
 
 #[derive(Clone, Default)]

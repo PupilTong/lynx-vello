@@ -79,6 +79,24 @@ a script does. `bobcat-resources` answers with it for a URL registered with
 `Resources::register_module_bytecode`; a network response is never read as
 bytecode.
 
+**`ResourceFetcher::connection` carries a worker realm's network
+connections**, a card's `WebSocket` and `EventSource`
+(`docs/network.md`). It takes one `bobcat_core::network::ConnectionRequest`
+at a time, on the embedder's thread inside `LynxView::pump`: an open
+request with the `SocketEvents` or `EventStreamEvents` its connection
+answers through, a send, a close, and `Release`, which says the realm is
+done with the id, so the fetcher removes its entry and drops the
+connection. The fetcher's table of connections lives on that thread and
+changes only through these requests; the event types may be moved to an
+adapter's own thread. `pump` hands `Release` over in every state of the
+view, a failed one included, and the other requests only while the view
+has not failed and its token is not cancelled. The default body drops the
+request, and dropping the
+events reports the failure: a socket ends in `error` and a `close` with
+1006, not clean, and an event source in `error` with `readyState` CLOSED.
+`vant` holds the IO-free parts (`vant::socket`, `vant::event_stream`); the
+adapters are `bobcat-resources`' and `bobcat-wasm`'s.
+
 **`NativeModules` is the other host-injected, thread-bound capability.**
 `LynxGroup::create_lynx_view` takes a `Vec<Box<dyn NativeModule>>` beside the
 fetcher builder, and for the same reason: a module runs on the embedder's own

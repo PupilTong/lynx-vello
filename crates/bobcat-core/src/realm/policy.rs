@@ -107,6 +107,7 @@ pub(crate) enum Scene {
     Listener,
     Frame,
     HostCall,
+    Connection,
     ShadowRealm,
     #[cfg(feature = "devtools")]
     Devtools,
@@ -152,6 +153,11 @@ pub(crate) fn main_thread(scene: Scene) -> Row<EngineEvent> {
         Scene::Open => (|error| EngineEvent::StartupFailed(error.into()), true, None),
         Scene::Boot | Scene::Frame | Scene::HostCall => (EngineEvent::ScriptRunError, false, None),
         Scene::ShadowRealm => (EngineEvent::ScriptRunError, false, Some("in a ShadowRealm")),
+        Scene::Connection => (
+            EngineEvent::ScriptRunError,
+            false,
+            Some("delivering a network event"),
+        ),
         #[cfg(feature = "devtools")]
         Scene::Devtools => (
             EngineEvent::ScriptRunError,
@@ -210,6 +216,7 @@ pub(crate) fn worker(scene: Scene) -> Row<WorkerPayload> {
         Scene::Listener => "delivering a message to a worker",
         Scene::Frame => "running animation callbacks",
         Scene::HostCall => "running a native module callback",
+        Scene::Connection => "delivering a network event to a worker",
         Scene::ShadowRealm => "running a ShadowRealm job",
         #[cfg(feature = "devtools")]
         Scene::Devtools => "in a devtools request",
@@ -253,7 +260,7 @@ mod tests {
         Option<&'static str>,
     );
 
-    fn main_thread_rows() -> [Expected<EngineEvent>; 11] {
+    fn main_thread_rows() -> [Expected<EngineEvent>; 12] {
         let startup_failed: fn(&EngineEvent) -> bool =
             |event| matches!(event, EngineEvent::StartupFailed(LynxViewError::Script(_)));
         let script_run_error: fn(&EngineEvent) -> bool =
@@ -315,6 +322,13 @@ mod tests {
                 None,
             ),
             (
+                "Connection",
+                main_thread(Scene::Connection),
+                script_run_error,
+                false,
+                Some("delivering a network event"),
+            ),
+            (
                 "ShadowRealm",
                 main_thread(Scene::ShadowRealm),
                 script_run_error,
@@ -338,7 +352,7 @@ mod tests {
         ]
     }
 
-    fn worker_rows() -> [Expected<WorkerPayload>; 10] {
+    fn worker_rows() -> [Expected<WorkerPayload>; 11] {
         let failed: fn(&WorkerPayload) -> bool = |event| matches!(event, WorkerPayload::Failed(_));
         let errored: fn(&WorkerPayload) -> bool =
             |event| matches!(event, WorkerPayload::Errored(_));
@@ -392,6 +406,13 @@ mod tests {
                 errored,
                 false,
                 Some("running a native module callback"),
+            ),
+            (
+                "Connection",
+                worker(Scene::Connection),
+                errored,
+                false,
+                Some("delivering a network event to a worker"),
             ),
             (
                 "ShadowRealm",
