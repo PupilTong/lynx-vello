@@ -7,6 +7,7 @@
 //!   into a texture.
 //! - [`BrowserMedia`]: the video player, an `HTMLVideoElement` on the page's main thread whose
 //!   `VideoFrame`s are transferred here and copied into a texture the same way.
+//! - [`BrowserSockets`]: the Render Worker's own `WebSocket`.
 //! - The code cache's store: a [`CacheStore`] over one cache of the web Cache API, so compiled
 //!   scripts outlive the page and are shared by every tab of the origin.
 //!
@@ -20,12 +21,14 @@ mod decode;
 mod fetch;
 mod frame;
 mod media;
+mod socket;
 
 pub use cache::CacheStore;
 pub use decode::BrowserDecoder;
-pub use fetch::BrowserFetch;
+pub use fetch::{BrowserFetch, BrowserStream};
 pub use frame::BrowserFrame;
 pub use media::{BrowserMedia, BrowserPlayer, deliver_media_event, deliver_media_frame};
+pub use socket::{BrowserSocket, BrowserSockets};
 use vant::{ArtifactStore, NoStore, Parts, Platform, Tier};
 
 #[derive(Clone, Debug)]
@@ -90,14 +93,17 @@ impl Platform for BrowserPlatform {
     type AsyncStore = CacheStore;
     type Decoder = BrowserDecoder;
     type Media = BrowserMedia;
-    type Sockets = vant::NoSockets;
+    type Sockets = BrowserSockets;
 
-    fn into_parts(self) -> Parts<BrowserFetch, NoStore, CacheStore, BrowserDecoder, BrowserMedia> {
+    fn into_parts(
+        self,
+    ) -> Parts<BrowserFetch, NoStore, CacheStore, BrowserDecoder, BrowserMedia, BrowserSockets>
+    {
         Parts {
             fetch: self.fetch,
             decoder: self.decoder,
             media: self.media,
-            sockets: vant::NoSockets,
+            sockets: BrowserSockets,
             bytes: None,
             artifacts: self.artifacts.map(|tier| Tier {
                 store: ArtifactStore::Async(tier.store),

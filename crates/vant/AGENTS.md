@@ -55,7 +55,11 @@ type and depends only on `bytes`, `http`, `url`, `serde_json`, `thiserror`,
   the time to that head and not the body, and `Request::max_body` does not
   apply. A transport without streaming names `NoStream` (uninhabited) and
   keeps the default `open_stream`, which fails with `UnsupportedOperation`
-  during `Open`. Every future is `MaybeSend`.
+  during `Open`. Every future is `MaybeSend`. `Request::include_credentials`
+  is the Fetch standard's credentials mode "include" (an `EventSource` built
+  with `withCredentials`; `false` everywhere else): the browser's transport
+  maps it to `RequestCredentials::Include`, and the native one, whose
+  libcurl keeps no cookie store, ignores it.
 - **The WebSocket capability** (`socket.rs`, WHATWG WebSockets Standard):
   `Sockets` (`Threaded`) opens a `SocketRequest` with a `SocketSink` and
   answers its `Socket` at once (`send(SocketMessage)`, `close(code,
@@ -69,18 +73,31 @@ type and depends only on `bytes`, `http`, `url`, `serde_json`, `thiserror`,
   to `ws` and `https` to `wss`, any other scheme, a non-null fragment, a
   protocol that is not an RFC 7230 token (`mime::is_token`) or that repeats
   (case-sensitive) refused with a `SocketRequestError`, each a `SyntaxError`
-  for the caller to raise. `validate_close(code, reason)` is the argument
+  for the caller to raise. The request also carries what the connection is
+  made with, as `Request` does for HTTP: `user_agent()` (empty sends none)
+  and `timeout()`, the bound on the TCP connect, TLS and the handshake
+  together (`DEFAULT_CONNECT_TIMEOUT`, 30 s), both set by
+  `with_transport(user_agent, timeout)`; a browser adapter ignores them.
+  `SocketClose::ABNORMAL_CODE` (1006) and `SocketClose::NO_STATUS_CODE`
+  (1005, a Close frame with no code) are the close codes an adapter
+  reports itself. `validate_close(code, reason)` is the argument
   check of `close()`: `CloseError::InvalidCode` (`InvalidAccessError`)
   unless the code is 1000 or in 3000..=4999, `CloseError::ReasonTooLong`
   (`SyntaxError`) past 123 UTF-8 bytes. `NoSockets` is the capability of a
   platform with none: every open calls `closed(SocketClose::abnormal())`
   (1006, no reason, not clean) at once and answers a `NoSocket` that does
-  nothing. The `WebSocket` object and its states are not here.
+  nothing. The `WebSocket` object and its states are not here. `open` is
+  called on the embedder's thread by `bobcat-resources`' connection table
+  (`ResourceFetcher::connection`), natively inside its executor's tokio
+  runtime context, so a native adapter may `tokio::spawn` from it; the
+  answered `Socket` stays on that thread.
 - **The `EventSource` processing model** (`event_stream`, HTML Standard
   §9.2), here because the crate already holds the Fetch-side WHATWG
   algorithms (`data_url`, `mime`). Pure and synchronous, reading no clock:
-  `request(url, last_event_id, timeout, max_redirects, user_agent)` builds a
-  connection's `Request` (`Accept: text/event-stream`, `CachePolicy::NoStore`,
+  `request(url, last_event_id, timeout, max_redirects, user_agent,
+  with_credentials)` builds a connection's `Request` (`Accept:
+  text/event-stream`, `CachePolicy::NoStore`, `include_credentials` from
+  `withCredentials`,
   `Last-Event-ID` when the ID is non-empty and a valid header value);
   `judge(&ResponseHead)` answers `Verdict::Open` for status 200 with a
   `Content-Type` of essence `text/event-stream` and `Verdict::Fail` (no

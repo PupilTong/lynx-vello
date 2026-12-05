@@ -14,7 +14,7 @@ use vant::{ArtifactStore, ImageDecoder as _, NoStore, Parts, Platform, Tier};
 
 use crate::decode::NativeDecoder;
 use crate::store::FsStore;
-use crate::transport::NativeFetch;
+use crate::transport::{NativeFetch, NativeSockets};
 
 #[derive(Debug)]
 pub struct NativePlatform {
@@ -71,14 +71,16 @@ impl Platform for NativePlatform {
     type AsyncStore = NoStore;
     type Decoder = NativeDecoder;
     type Media = NativeMedia;
-    type Sockets = vant::NoSockets;
+    type Sockets = NativeSockets;
 
-    fn into_parts(self) -> Parts<NativeFetch, FsStore, NoStore, NativeDecoder, NativeMedia> {
+    fn into_parts(
+        self,
+    ) -> Parts<NativeFetch, FsStore, NoStore, NativeDecoder, NativeMedia, NativeSockets> {
         Parts {
             fetch: self.fetch,
             decoder: self.decoder,
             media: NativeMedia::default(),
-            sockets: vant::NoSockets,
+            sockets: NativeSockets,
             bytes: self.bytes,
             artifacts: self.artifacts.map(|tier| Tier {
                 store: ArtifactStore::Blocking(tier.store),
