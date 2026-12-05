@@ -116,6 +116,7 @@ pub(crate) struct WorkerStart {
 
 pub(crate) enum WorkerCommand {
     Start(WorkerStart),
+    WaitIdle(tokio::sync::oneshot::Sender<bool>),
     #[cfg(test)]
     Panic,
 }
