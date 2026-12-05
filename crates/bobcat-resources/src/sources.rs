@@ -124,7 +124,11 @@ async fn answer_cached_style(mut response: CachedStyle, completion: SourceComple
 #[derive(Debug)]
 enum FastAnswer {
     Immediate(SourceResult),
-    Preload { url: Url, answer: SourceResult },
+    Preload {
+        url: Url,
+        answer: SourceResult,
+        plan: crate::CodePreload,
+    },
 }
 
 fn fast_answer<P: Platform>(
@@ -143,15 +147,16 @@ fn fast_answer<P: Platform>(
     }
     let answer = registered_answer(&resources.shared, url, kind)?;
     if let Ok(LoadedSource::Module { ref source, .. }) = answer
-        && resources
+        && let Some(plan) = resources
             .shared
             .code
             .as_ref()
-            .is_some_and(|code| code.needs_preload(source))
+            .and_then(|code| code.plan_preload(source))
     {
         Some(FastAnswer::Preload {
             url: url.clone(),
             answer,
+            plan,
         })
     } else {
         Some(FastAnswer::Immediate(answer))
@@ -188,8 +193,8 @@ pub(crate) fn request<P: Platform>(
             completion.complete(answer);
             return;
         }
-        Some(FastAnswer::Preload { url, answer }) => {
-            spawn_preload(resources, url, answer, completion);
+        Some(FastAnswer::Preload { url, answer, plan }) => {
+            spawn_preload(resources, url, answer, plan, completion);
             return;
         }
         None => {}
@@ -228,6 +233,7 @@ fn spawn_preload<P: Platform>(
     resources: &Resources<P>,
     url: Url,
     answer: SourceResult,
+    plan: crate::CodePreload,
     completion: SourceCompletion,
 ) {
     let shared = SharedHandle::clone(&resources.shared);
@@ -236,7 +242,7 @@ fn spawn_preload<P: Platform>(
         if completion.is_cancelled() {
             return;
         }
-        completion.complete(preload_registered(&shared, &handle, &url, answer).await);
+        completion.complete(preload_registered(&shared, &handle, &url, answer, plan).await);
     });
 }
 
@@ -245,28 +251,28 @@ fn spawn_preload<P: Platform>(
     resources: &Resources<P>,
     _url: Url,
     answer: SourceResult,
+    plan: crate::CodePreload,
     completion: SourceCompletion,
 ) {
-    if resources
-        .shared
-        .code
-        .as_ref()
-        .is_some_and(|code| code.is_async())
-    {
-        let shared = SharedHandle::clone(&resources.shared);
-        wasm_bindgen_futures::spawn_local(async move {
-            if completion.is_cancelled() {
-                return;
+    match plan {
+        crate::CodePreload::Blocking(plan) => {
+            if let Some(code) = &resources.shared.code {
+                code.run_blocking_preload(plan);
             }
-            completion.complete(preloaded(&shared, answer).await);
-        });
-    } else {
-        if let (Some(code), Ok(LoadedSource::Module { source, .. })) =
-            (&resources.shared.code, &answer)
-        {
-            code.preload(source);
+            completion.complete(answer);
         }
-        completion.complete(answer);
+        plan @ (crate::CodePreload::Async(_) | crate::CodePreload::AsyncOpen(_)) => {
+            let shared = SharedHandle::clone(&resources.shared);
+            wasm_bindgen_futures::spawn_local(async move {
+                if completion.is_cancelled() {
+                    return;
+                }
+                if let Some(code) = &shared.code {
+                    code.run_async_preload(plan).await;
+                }
+                completion.complete(answer);
+            });
+        }
     }
 }
 
@@ -276,26 +282,27 @@ async fn preload_registered<P: Platform>(
     handle: &tokio::runtime::Handle,
     url: &Url,
     answer: SourceResult,
+    plan: crate::CodePreload,
 ) -> SourceResult {
-    let (Some(code), Ok(LoadedSource::Module { source, .. })) = (&shared.code, &answer) else {
+    let Some(code) = &shared.code else {
         return answer;
     };
-    if !code.needs_preload(source) {
-        return answer;
-    }
-    if code.is_async() {
-        code.preload_async(source).await;
-        return answer;
-    }
-    let code = crate::Handle::clone(code);
-    let source = Arc::clone(source);
-    match crate::executor::blocking(handle, "code cache preload", move || {
-        code.preload(&source);
-    })
-    .await
-    {
-        Ok(()) => answer,
-        Err(message) => Err(panicked(&message, url)),
+    match plan {
+        crate::CodePreload::Blocking(plan) => {
+            let code = crate::Handle::clone(code);
+            match crate::executor::blocking(handle, "code cache preload", move || {
+                code.run_blocking_preload(plan);
+            })
+            .await
+            {
+                Ok(()) => answer,
+                Err(message) => Err(panicked(&message, url)),
+            }
+        }
+        plan @ (crate::CodePreload::Async(_) | crate::CodePreload::AsyncOpen(_)) => {
+            code.run_async_preload(plan).await;
+            answer
+        }
     }
 }
 
@@ -313,7 +320,15 @@ fn spawn<P: Platform>(
             return;
         }
         if let Some(answer) = after_install(&shared, &url, kind).await {
-            completion.complete(preload_registered(&shared, &handle, &url, answer).await);
+            let plan = match (&shared.code, &answer) {
+                (Some(code), Ok(LoadedSource::Module { source, .. })) => code.plan_preload(source),
+                _ => None,
+            };
+            let answer = match plan {
+                Some(plan) => preload_registered(&shared, &handle, &url, answer, plan).await,
+                None => answer,
+            };
+            completion.complete(answer);
             return;
         }
         let fetched = {
@@ -371,12 +386,19 @@ async fn run<P: Platform>(
         return;
     }
     if let Some(answer) = after_install(&shared, &url, kind).await {
-        if let (Some(code), Ok(LoadedSource::Module { source, .. })) = (&shared.code, &answer)
-            && !code.is_async()
-        {
-            code.preload(source);
+        let plan = match (&shared.code, &answer) {
+            (Some(code), Ok(LoadedSource::Module { source, .. })) => code.plan_preload(source),
+            _ => None,
+        };
+        if let (Some(code), Some(plan)) = (&shared.code, plan) {
+            match plan {
+                crate::CodePreload::Blocking(plan) => code.run_blocking_preload(plan),
+                plan @ (crate::CodePreload::Async(_) | crate::CodePreload::AsyncOpen(_)) => {
+                    code.run_async_preload(plan).await;
+                }
+            }
         }
-        completion.complete(preloaded(&shared, answer).await);
+        completion.complete(answer);
         return;
     }
     let fetched = shared

@@ -131,7 +131,7 @@ A realm reads one wherever it reads module text. `Context::complete_module_bytec
 url, &ModuleBytecode)` completes a realm-local module as `complete_module`
 does, through the `Bytecode` strict source above, with no text; a synchronous
 load answers `RequiredSource { body: RequiredBody::ModuleBytecode(..), .. }`
-instead of `RequiredBody::Text`, and the load is a module's whatever its
+instead of `RequiredBody::Text(Arc<str>)`, and the load is a module's whatever its
 `kind` says, for a `loadModuleSync` and for an import linked inside one
 (`QJS_REQUIRED_MODULE_BYTECODE`, `qjs_complete_required`). The response URL is
 its `import.meta.url`; the module name compiled into the bytes must be the

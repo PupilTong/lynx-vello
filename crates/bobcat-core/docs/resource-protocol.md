@@ -59,7 +59,7 @@ re-exports its error vocabulary (`ResourceError` and friends).
 `LoadedSource::ModuleBytecode { module, url }` carries a `ModuleBytecode`
 (the bridge's type, re-exported as `bobcat_core::ModuleBytecode` and
 `bobcat_core::resource::ModuleBytecode`) where `LoadedSource::Module` carries
-text, and is read on every path text is: the MTS entry (`load_entry`, whose
+`Arc<str>` text, and is read on every path text is: the MTS entry (`load_entry`, whose
 `module_answer` yields a `LoadedModule`), an `import` or `import()` of either
 realm kind, a worker's root module, a `ShadowRealm` child's import, and a
 `require` (`require.rs` answers `RequiredBody::ModuleBytecode`). The response

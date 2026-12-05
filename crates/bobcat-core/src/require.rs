@@ -131,7 +131,7 @@ async fn required_source(answer: SourceAnswer) -> Result<RequiredSource, String>
         LoadedSource::Module { source, url } => Ok(RequiredSource {
             kind: kind_of(&url),
             url,
-            body: RequiredBody::Text(source.as_ref().to_owned()),
+            body: RequiredBody::Text(source),
         }),
         LoadedSource::ModuleBytecode { module, url } => Ok(RequiredSource {
             kind: RequiredKind::Module,

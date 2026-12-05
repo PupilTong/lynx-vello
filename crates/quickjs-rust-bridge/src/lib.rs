@@ -1582,7 +1582,7 @@ mod implementation {
 
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub enum RequiredBody {
-        Text(String),
+        Text(Arc<str>),
         ModuleBytecode(ModuleBytecode),
     }
 
@@ -1608,7 +1608,7 @@ mod implementation {
     #[derive(Default)]
     struct ParkedRequire {
         url: CString,
-        text: String,
+        text: Option<Arc<str>>,
         module: Option<ModuleBytecode>,
         cached: Vec<u8>,
         error: CString,
@@ -1781,9 +1781,9 @@ mod implementation {
                 capture,
             } = loaded;
             let (text, module, kind, cached, capture) = match body {
-                RequiredBody::Text(text) => (text, None, kind.as_raw(), cached, capture),
+                RequiredBody::Text(text) => (Some(text), None, kind.as_raw(), cached, capture),
                 RequiredBody::ModuleBytecode(module) => (
-                    String::new(),
+                    None,
                     Some(module),
                     ffi::REQUIRED_MODULE_BYTECODE,
                     None,
@@ -1800,9 +1800,10 @@ mod implementation {
                 parked.url = url;
                 parked.text = text;
                 parked.module = module;
-                let body = match &parked.module {
-                    Some(module) => module.payload(),
-                    None => parked.text.as_bytes(),
+                let body = match (&parked.module, &parked.text) {
+                    (Some(module), _) => module.payload(),
+                    (None, Some(text)) => text.as_bytes(),
+                    (None, None) => &[],
                 };
                 let body = (body.as_ptr(), body.len());
                 let had_cache = cached.is_some();
@@ -3832,7 +3833,7 @@ mod implementation {
                     url.to_owned(),
                     RequiredSource {
                         url: url.to_owned(),
-                        body: RequiredBody::Text(text.to_owned()),
+                        body: RequiredBody::Text(Arc::from(text)),
                         kind: RequiredKind::CommonJs,
                     },
                 );
@@ -3844,7 +3845,7 @@ mod implementation {
                     url.to_owned(),
                     RequiredSource {
                         url: response.to_owned(),
-                        body: RequiredBody::Text(text.to_owned()),
+                        body: RequiredBody::Text(Arc::from(text)),
                         kind: RequiredKind::CommonJs,
                     },
                 );
@@ -3856,7 +3857,7 @@ mod implementation {
                     url.to_owned(),
                     RequiredSource {
                         url: url.to_owned(),
-                        body: RequiredBody::Text(text.to_owned()),
+                        body: RequiredBody::Text(Arc::from(text)),
                         kind: RequiredKind::Json,
                     },
                 );
@@ -3868,7 +3869,7 @@ mod implementation {
                     url.to_owned(),
                     RequiredSource {
                         url: url.to_owned(),
-                        body: RequiredBody::Text(text.to_owned()),
+                        body: RequiredBody::Text(Arc::from(text)),
                         kind: RequiredKind::Module,
                     },
                 );
@@ -3880,7 +3881,7 @@ mod implementation {
                     url.to_owned(),
                     RequiredSource {
                         url: response.to_owned(),
-                        body: RequiredBody::Text(text.to_owned()),
+                        body: RequiredBody::Text(Arc::from(text)),
                         kind: RequiredKind::Module,
                     },
                 );
@@ -3892,7 +3893,7 @@ mod implementation {
                     url.to_owned(),
                     RequiredSource {
                         url: url.to_owned(),
-                        body: RequiredBody::Text(text.to_owned()),
+                        body: RequiredBody::Text(Arc::from(text)),
                         kind: RequiredKind::Detect,
                     },
                 );
@@ -4281,9 +4282,9 @@ mod implementation {
                     };
                     Ok(RequiredSource {
                         url: url.to_owned(),
-                        body: RequiredBody::Text(format!(
+                        body: RequiredBody::Text(Arc::from(format!(
                             "{text}\nexport const entered = {entered};"
-                        )),
+                        ))),
                         kind: RequiredKind::Module,
                     })
                 })
@@ -6511,7 +6512,7 @@ mod implementation {
                     url.to_owned(),
                     RequiredSource {
                         url: url.to_owned(),
-                        body: RequiredBody::Text(text.to_owned()),
+                        body: RequiredBody::Text(Arc::from(text)),
                         kind,
                     },
                 );
@@ -8169,7 +8170,7 @@ mod implementation {
                             }
                             Ok(RequiredSource {
                                 url: "app:///a.js".to_owned(),
-                                body: RequiredBody::Text("module.exports = 1;".to_owned()),
+                                body: RequiredBody::Text(Arc::from("module.exports = 1;")),
                                 kind: RequiredKind::CommonJs,
                             })
                         })
@@ -8261,9 +8262,9 @@ mod implementation {
                                 if url == "app:///a.mjs" {
                                     return Ok(RequiredSource {
                                         url: "app:///a.mjs".to_owned(),
-                                        body: RequiredBody::Text(
-                                            "import 'app:///b.mjs'; export const a = 1;".to_owned(),
-                                        ),
+                                        body: RequiredBody::Text(Arc::from(
+                                            "import 'app:///b.mjs'; export const a = 1;",
+                                        )),
                                         kind: RequiredKind::Module,
                                     });
                                 }
@@ -8272,7 +8273,7 @@ mod implementation {
                                 }
                                 Ok(RequiredSource {
                                     url: url.to_owned(),
-                                    body: RequiredBody::Text("export const b = 2;".to_owned()),
+                                    body: RequiredBody::Text(Arc::from("export const b = 2;")),
                                     kind: RequiredKind::Module,
                                 })
                             },
@@ -8329,9 +8330,9 @@ mod implementation {
                         .register_synchronous_loader("bobcat:module", "loadModuleSync", |url| {
                             Ok(RequiredSource {
                                 url: url.to_owned(),
-                                body: RequiredBody::Text(
-                                    "release(); export const a = 1;".to_owned(),
-                                ),
+                                body: RequiredBody::Text(Arc::from(
+                                    "release(); export const a = 1;",
+                                )),
                                 kind: RequiredKind::Module,
                             })
                         })
@@ -8389,7 +8390,7 @@ mod implementation {
                             };
                             Ok(RequiredSource {
                                 url: url.to_owned(),
-                                body: RequiredBody::Text(text.to_owned()),
+                                body: RequiredBody::Text(Arc::from(text)),
                                 kind: RequiredKind::Module,
                             })
                         })

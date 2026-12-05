@@ -1165,12 +1165,12 @@ mod code_cache {
                     )
                     .unwrap();
                 let handle = resources.executor.handle();
-                let Some(FastAnswer::Preload { url, answer }) =
+                let Some(FastAnswer::Preload { url, answer, plan }) =
                     fast_answer(&resources, &url, SourceKind::Script)
                 else {
                     panic!("unopened async store should schedule preload");
                 };
-                let delivered = preload_registered(&resources.shared, &handle, &url, answer)
+                let delivered = preload_registered(&resources.shared, &handle, &url, answer, plan)
                     .await
                     .unwrap();
                 let LoadedSource::Module { source, .. } = delivered else {
@@ -1198,8 +1198,8 @@ mod code_cache {
                 .unwrap();
             let handle = resources.executor.handle();
             let answer = match fast_answer(&resources, &url, SourceKind::Script) {
-                Some(FastAnswer::Preload { url, answer }) => {
-                    preload_registered(&resources.shared, &handle, &url, answer)
+                Some(FastAnswer::Preload { url, answer, plan }) => {
+                    preload_registered(&resources.shared, &handle, &url, answer, plan)
                         .await
                         .unwrap()
                 }
@@ -1432,8 +1432,6 @@ mod registered_text {
         resources
             .shared
             .set_fetch_hook(Arc::new(|url| panic!("unexpected fetch_job for {url}")));
-        // Pre-register an older version under the same URL to verify an in-flight
-        // background install still holds fast_answer until the install finishes.
         let container = Url::parse("app:///page/card.web.bundle").unwrap();
         let script_url = Url::parse("app:///page/card.web.bundle/root.js").unwrap();
         resources
@@ -1521,7 +1519,6 @@ mod registered_text {
             )
         };
 
-        // 1. Cold cache: even with a persistent code cache, fast_answer answers immediately.
         let cold = open_disk();
         cold.shared
             .set_fetch_hook(Arc::new(|url| panic!("unexpected fetch_job for {url}")));
@@ -1537,7 +1534,6 @@ mod registered_text {
             Some(FastAnswer::Immediate(Ok(LoadedSource::Module { .. })))
         ));
 
-        // Plant an artifact on disk and clear the in-memory tier.
         {
             let memory = Arc::new(Artifacts::new(1 << 20));
             memory.insert(engine, key, bytes::Bytes::from_static(b"compiled-text"));
@@ -1552,8 +1548,6 @@ mod registered_text {
         }
         Artifacts::global().remove(engine, key);
 
-        // 2. Warm disk cache: fast_answer requests preload without fetch_job, and
-        // preload_registered admits the artifact before returning the Arc<str>.
         let warm = open_disk();
         warm.shared
             .set_fetch_hook(Arc::new(|url| panic!("unexpected fetch_job for {url}")));
@@ -1563,13 +1557,13 @@ mod registered_text {
             Some("text/javascript"),
         )
         .unwrap();
-        let Some(FastAnswer::Preload { url, answer }) =
+        let Some(FastAnswer::Preload { url, answer, plan }) =
             fast_answer(&warm, &script_url, SourceKind::Script)
         else {
             panic!("expected FastAnswer::Preload when warm artifact is absent from memory");
         };
         let handle = warm.executor.handle();
-        let preloaded = preload_registered(&warm.shared, &handle, &url, answer)
+        let preloaded = preload_registered(&warm.shared, &handle, &url, answer, plan)
             .await
             .expect("preload succeeds");
         let LoadedSource::Module { source, .. } = preloaded else {
@@ -1581,7 +1575,6 @@ mod registered_text {
             Some(&b"compiled-text"[..])
         );
 
-        // 3. Now resident in memory: subsequent requests are Immediate again.
         assert!(matches!(
             fast_answer(&warm, &script_url, SourceKind::Script),
             Some(FastAnswer::Immediate(Ok(LoadedSource::Module { .. })))
