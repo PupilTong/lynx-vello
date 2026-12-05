@@ -7915,6 +7915,88 @@ fn update_list_info_builds_the_run_the_relevance_region_covers() {
 }
 
 #[test]
+fn empty_hydrated_list_item_keeps_its_own_size_without_snapping_to_estimate() {
+    let (mut js_runtime, mut runtime, elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            r"
+                globalThis.renderPage = function () {
+                  const page = __CreatePage('card', 0);
+                  const list = __CreateList(0, null, null);
+                  __SetID(list, 'cells');
+                  __SetInlineStyles(list, 'width:100px;height:200px');
+                  __AppendElement(page, list);
+                  __SetAttribute(list, 'update-list-info', {
+                    insertAction: [
+                      { position: 0, 'item-key': 'sized-empty', 'estimated-main-axis-size-px': 80 },
+                      { position: 1, 'item-key': 'bare-empty', 'estimated-main-axis-size-px': 80 },
+                    ],
+                    removeAction: [],
+                  });
+                  __UpdateListCallbacks(
+                    list,
+                    (element, _id, index) => {
+                      const cell = __CreateElement('list-item', 0);
+                      if (index === 0) {
+                        __SetInlineStyles(cell, 'height:12px');
+                      }
+                      __AppendElement(element, cell);
+                      return __GetElementUniqueID(cell);
+                    },
+                    () => undefined,
+                    null,
+                  );
+                };
+                ",
+            "app:///empty-cells.js",
+        )
+        .expect("empty cell script");
+
+    for _ in 0..3 {
+        runtime.commit_if_dirty();
+        assert!(
+            runtime
+                .dispatch_content_visibility_changes(&mut js_runtime)
+                .is_empty()
+        );
+    }
+    runtime.commit_if_dirty();
+
+    let tree = elements.tree();
+    let list = tree
+        .document_element()
+        .children()
+        .find(|node| node.attribute("id").as_deref() == Some("cells"))
+        .expect("the list element");
+    let cells: Vec<_> = list.children().collect();
+    assert_eq!(cells.len(), 2);
+    for (index, expected_height) in [(0, 12.0), (1, 0.0)] {
+        let cell = cells[index];
+        assert!(
+            cell.attribute("l-list-placeholder").is_none(),
+            "hydrated cell {index} must not carry placeholder marker"
+        );
+        assert!(cell.children().next().is_none(), "cell {index} is empty");
+        assert_eq!(
+            tree.computed_style_text(cell.id(), "contain-intrinsic-height", false)
+                .as_deref(),
+            Some("auto none"),
+            "empty hydrated cell {index} must not snap back to estimate or 100cqh"
+        );
+        let height = tree
+            .rounded_layout(cell.id())
+            .expect("cell laid out")
+            .size
+            .height;
+        assert!(
+            (height - expected_height).abs() < 0.1,
+            "cell {index} height {height} != {expected_height}"
+        );
+    }
+}
+
+#[test]
 fn a_timeout_runs_once_with_the_arguments_it_was_given() {
     let (mut js_runtime, mut runtime, _elements) = runtime();
     runtime

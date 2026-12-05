@@ -4945,6 +4945,11 @@ describe("update-list-info", () => {
       "list-item",
       "list-item",
     ]);
+    expect(placeholders.map((child) => __GetAttributeByName(child, "l-list-placeholder"))).toEqual([
+      "",
+      "",
+      "",
+    ]);
     // The platform info a built cell would carry, and nothing else.
     expect(placeholders.map((child) => __GetAttributeByName(child, "item-key"))).toEqual([
       "a",
@@ -5055,6 +5060,7 @@ describe("update-list-info", () => {
     __AppendElement(list, cells[2]!);
     // ReactLynx's reuse path answers a cell from its pool without appending
     // it.
+    __SetAttribute(cells[1]!, "l-list-placeholder", "");
     const componentAtIndex = () => __GetElementUniqueID(cells[1]!);
     __SetAttribute(list, "update-list-info", {
       insertAction: [{ position: 1 }],
@@ -5065,6 +5071,7 @@ describe("update-list-info", () => {
     reveal(list, __GetChildren(list)[1]!);
 
     expect(childIds(list)).toEqual(cells.map(__GetElementUniqueID));
+    expect(__GetAttributeByName(cells[1]!, "l-list-placeholder")).toBe(null);
   });
 
   it("leaves a nested list's placeholder to that list", async () => {

@@ -1875,6 +1875,13 @@ const lazyCellsSymbol = Symbol("lazyCells");
 const LAZY_CELLS_ATTRIBUTE = "l-lazy-cells";
 
 /**
+ * Attribute placed on unbuilt placeholder `<list-item>` elements so UA CSS
+ * distinguishes placeholders from empty built `<list-item />` cells
+ * (`crates/bobcat-core/src/main/tree/list.rs`).
+ */
+const LIST_PLACEHOLDER_ATTRIBUTE = "l-list-placeholder";
+
+/**
  * css-contain-2 §4.4's event, which tells this file a placeholder stopped
  * skipping.
  */
@@ -1904,6 +1911,7 @@ function createPlaceholder(action: unknown): Handle {
   const nodeId = createElement("list-item");
   const placeholder = createHandle(nodeId);
   placeholder[placeholderSymbol] = true;
+  setAttribute(nodeId, LIST_PLACEHOLDER_ATTRIBUTE, "");
   if (typeof action === "object" && action !== null) {
     const info = action as Record<string, unknown>;
     for (const key of PLACEHOLDER_ATTRIBUTES) {
@@ -2029,6 +2037,8 @@ function buildCell(
   replaceElement(sign, placeholderNodeId);
   adopt(list, cell);
   disown(placeholder);
+  removeAttribute(sign, LIST_PLACEHOLDER_ATTRIBUTE);
+  cell[placeholderSymbol] = undefined;
   placeholder[placeholderSymbol] = undefined;
   countPlaceholders(list, -1);
   return sign;
