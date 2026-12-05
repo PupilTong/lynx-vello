@@ -37,8 +37,12 @@ supported.
 root/leaf/cache/positioned/rounding machinery, CSS Flexbox Level 1, numeric CSS
 Grid Level 2 (excluding subgrid/named areas), CSS Grid Level 3
 `display: grid-lanes` on that Grid machinery, id-constrained Starlight Relative
-Layout Level 1, and Lynx's `display: linear` algorithm and `linear-*`
-style/source protocol are live. `LayoutOutput` carries a box's first and
+Layout Level 1 (whose `IdLookup` and CSR topological-sort scratch buffers are
+pooled per thread in a re-entrant `RELATIVE_SCRATCH` stack capped at 4096
+entries per `Vec` and pool depth 8), and Lynx's `display: linear` algorithm and `linear-*`
+style/source protocol are live. `HoistedPass` caches `hoisted_children` across
+its loop and interleaved `before`/`inside`/`rest` calls while
+`LayoutTree::hoisted_revision` stays unchanged. `LayoutOutput` carries a box's first and
 last baselines; flexbox and grid align items by either (`baseline`, and
 `last baseline` by the user's ruling of 2026-10-16), Linear exports a first
 baseline only and Relative none, and the fork's `lynx` grammar parses

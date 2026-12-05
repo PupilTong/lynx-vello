@@ -179,6 +179,11 @@ impl<T> LayoutTree for TreeArenas<T> {
         state.hoisted_to.contains_key(&node)
     }
 
+    #[inline]
+    fn hoisted_revision(&self, state: &Self::State, _node: NodeSlot) -> Option<u64> {
+        Some(state.hoisted_revision)
+    }
+
     fn hoisted_parent_offset(
         &self,
         state: &Self::State,

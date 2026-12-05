@@ -80,7 +80,7 @@ impl ResolvedReference {
     const PARENT: Self = Self(u32::MAX - 1);
 
     #[inline]
-    fn resolve(reference: RelativeReference, lookup: &IdLookup) -> Self {
+    fn resolve(reference: RelativeReference, lookup: IdLookup<'_>) -> Self {
         if reference == RELATIVE_REFERENCE_NONE {
             Self::NONE
         } else if reference == RELATIVE_REFERENCE_PARENT {
@@ -160,7 +160,7 @@ fn resolve_item<N, S>(
     key: ItemKey<N>,
     size_percentage_basis: Size<Option<f32>>,
     edge_inline_basis: Option<f32>,
-    lookup: &IdLookup,
+    lookup: IdLookup<'_>,
     container_independent: Option<Size<bool>>,
 ) -> RelativeItem<N>
 where
@@ -202,22 +202,109 @@ where
     }
 }
 
-#[derive(Debug)]
-struct IdLookup {
-    entries: Vec<(i32, usize)>,
+const MAX_RETAINED_SCRATCH_DEPTH: usize = 8;
+const MAX_RETAINED_SCRATCH_CAPACITY: usize = 4096;
+
+#[derive(Default)]
+struct CsrScratch {
+    dependencies: Vec<Dependencies>,
+    outgoing_counts: Vec<usize>,
+    indegree: Vec<u8>,
+    offsets: Vec<usize>,
+    dependents: Vec<usize>,
 }
 
-impl IdLookup {
-    fn new<'tree, T>(tree: &'tree T, items: &[OrderedItem<T::NodeId>]) -> Self
+#[derive(Default)]
+struct RelativeScratch {
+    id_entries: Vec<(i32, usize)>,
+    csr: CsrScratch,
+    order_primary: Vec<usize>,
+    order_secondary: Vec<usize>,
+}
+
+fn clear_capped<T>(vec: &mut Vec<T>) {
+    vec.clear();
+    if vec.capacity() > MAX_RETAINED_SCRATCH_CAPACITY {
+        vec.shrink_to(0);
+    }
+}
+
+impl RelativeScratch {
+    fn clear_capped(&mut self) {
+        clear_capped(&mut self.id_entries);
+        clear_capped(&mut self.csr.dependencies);
+        clear_capped(&mut self.csr.outgoing_counts);
+        clear_capped(&mut self.csr.indegree);
+        clear_capped(&mut self.csr.offsets);
+        clear_capped(&mut self.csr.dependents);
+        clear_capped(&mut self.order_primary);
+        clear_capped(&mut self.order_secondary);
+    }
+}
+
+thread_local! {
+    static RELATIVE_SCRATCH: core::cell::RefCell<Vec<RelativeScratch>> =
+        const { core::cell::RefCell::new(Vec::new()) };
+}
+
+struct ScratchGuard {
+    scratch: Option<RelativeScratch>,
+    #[cfg(test)]
+    reused_from_pool: bool,
+}
+
+impl ScratchGuard {
+    fn acquire() -> Self {
+        let popped = RELATIVE_SCRATCH.with(|pool| pool.borrow_mut().pop());
+        #[cfg(test)]
+        let reused_from_pool = popped.is_some();
+        Self {
+            scratch: Some(popped.unwrap_or_default()),
+            #[cfg(test)]
+            reused_from_pool,
+        }
+    }
+
+    fn as_mut(&mut self) -> &mut RelativeScratch {
+        self.scratch
+            .as_mut()
+            .expect("relative scratch guard always holds scratch until drop")
+    }
+}
+
+impl Drop for ScratchGuard {
+    fn drop(&mut self) {
+        let Some(mut scratch) = self.scratch.take() else {
+            return;
+        };
+        scratch.clear_capped();
+        RELATIVE_SCRATCH.with(|pool| {
+            let mut pool = pool.borrow_mut();
+            if pool.len() < MAX_RETAINED_SCRATCH_DEPTH {
+                pool.push(scratch);
+            }
+        });
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct IdLookup<'a>(&'a [(i32, usize)]);
+
+impl<'a> IdLookup<'a> {
+    fn populate<'tree, T>(
+        entries: &'a mut Vec<(i32, usize)>,
+        tree: &'tree T,
+        items: &[OrderedItem<T::NodeId>],
+    ) -> Self
     where
         T: LayoutTree + 'tree,
         T::Style<'tree>: RelativeStyle,
     {
-        let mut entries = Vec::new();
+        entries.clear();
         for (index, item) in items.iter().enumerate() {
             let relative_id = tree.style(item.node).relative_id();
             if reference_is_item(relative_id) {
-                if entries.is_empty() {
+                if entries.is_empty() && entries.capacity() < items.len() {
                     entries.reserve(items.len());
                 }
                 entries.push((relative_id, index));
@@ -236,18 +323,18 @@ impl IdLookup {
             }
         }
         entries.truncate(write);
-        Self { entries }
+        Self(entries.as_slice())
     }
 
     #[inline]
-    fn get(&self, id: RelativeReference) -> Option<usize> {
+    fn get(self, id: RelativeReference) -> Option<usize> {
         if !reference_is_item(id) {
             return None;
         }
-        self.entries
+        self.0
             .binary_search_by_key(&id, |entry| entry.0)
             .ok()
-            .map(|index| self.entries[index].1)
+            .map(|index| self.0[index].1)
     }
 }
 
@@ -311,7 +398,74 @@ fn add_axis_dependencies<N>(item: &RelativeItem<N>, axis: Axis, dependencies: &m
     }
 }
 
-fn dependency_order<N>(items: &[RelativeItem<N>], scope: DependencyScope) -> Vec<usize> {
+fn populate_csr_dependencies<N>(
+    items: &[RelativeItem<N>],
+    scope: DependencyScope,
+    csr: &mut CsrScratch,
+) {
+    let count = items.len();
+    csr.dependencies.clear();
+    csr.dependencies.resize(count, Dependencies::EMPTY);
+    for (index, item) in items.iter().enumerate() {
+        match scope {
+            DependencyScope::Horizontal => {
+                add_axis_dependencies(item, Axis::Horizontal, &mut csr.dependencies[index]);
+            }
+            DependencyScope::Vertical => {
+                add_axis_dependencies(item, Axis::Vertical, &mut csr.dependencies[index]);
+            }
+            DependencyScope::Combined => {
+                add_axis_dependencies(item, Axis::Horizontal, &mut csr.dependencies[index]);
+                add_axis_dependencies(item, Axis::Vertical, &mut csr.dependencies[index]);
+            }
+        }
+    }
+
+    csr.outgoing_counts.clear();
+    csr.outgoing_counts.resize(count, 0);
+    csr.indegree.clear();
+    csr.indegree.reserve(count);
+    let mut edge_count = 0;
+    for item_dependencies in &csr.dependencies {
+        let len = item_dependencies.as_slice().len();
+        csr.indegree
+            .push(u8::try_from(len).expect("relative item has at most eight dependencies"));
+        edge_count += len;
+        for &dependency in item_dependencies.as_slice() {
+            let dependency =
+                usize::try_from(dependency).expect("relative dependency index does not fit usize");
+            csr.outgoing_counts[dependency] += 1;
+        }
+    }
+
+    csr.offsets.clear();
+    csr.offsets.reserve(count + 1);
+    csr.offsets.push(0);
+    for &outgoing in &csr.outgoing_counts {
+        csr.offsets
+            .push(csr.offsets.last().copied().unwrap_or(0) + outgoing);
+    }
+    csr.outgoing_counts.fill(0);
+    csr.dependents.clear();
+    csr.dependents.resize(edge_count, 0);
+    for (dependent, item_dependencies) in csr.dependencies.iter().enumerate() {
+        for &dependency in item_dependencies.as_slice() {
+            let dependency =
+                usize::try_from(dependency).expect("relative dependency index does not fit usize");
+            let cursor = csr.offsets[dependency] + csr.outgoing_counts[dependency];
+            csr.dependents[cursor] = dependent;
+            csr.outgoing_counts[dependency] += 1;
+        }
+    }
+}
+
+fn dependency_order_into<N>(
+    items: &[RelativeItem<N>],
+    scope: DependencyScope,
+    csr: &mut CsrScratch,
+    order: &mut Vec<usize>,
+) {
+    order.clear();
     let count = items.len();
     let has_dependencies = items.iter().any(|item| match scope {
         DependencyScope::Horizontal => has_axis_dependencies(item, Axis::Horizontal),
@@ -322,67 +476,21 @@ fn dependency_order<N>(items: &[RelativeItem<N>], scope: DependencyScope) -> Vec
         }
     });
     if !has_dependencies {
-        return Vec::new();
+        return;
     }
 
-    let mut dependencies = vec![Dependencies::EMPTY; count];
-    for (index, item) in items.iter().enumerate() {
-        match scope {
-            DependencyScope::Horizontal => {
-                add_axis_dependencies(item, Axis::Horizontal, &mut dependencies[index]);
-            }
-            DependencyScope::Vertical => {
-                add_axis_dependencies(item, Axis::Vertical, &mut dependencies[index]);
-            }
-            DependencyScope::Combined => {
-                add_axis_dependencies(item, Axis::Horizontal, &mut dependencies[index]);
-                add_axis_dependencies(item, Axis::Vertical, &mut dependencies[index]);
-            }
-        }
-    }
+    populate_csr_dependencies(items, scope, csr);
 
-    let mut outgoing_counts = vec![0_usize; count];
-    let mut indegree = Vec::with_capacity(count);
-    let mut edge_count = 0;
-    for item_dependencies in &dependencies {
-        let len = item_dependencies.as_slice().len();
-        indegree.push(u8::try_from(len).expect("relative item has at most eight dependencies"));
-        edge_count += len;
-        for &dependency in item_dependencies.as_slice() {
-            let dependency =
-                usize::try_from(dependency).expect("relative dependency index does not fit usize");
-            outgoing_counts[dependency] += 1;
-        }
-    }
-
-    let mut offsets = Vec::with_capacity(count + 1);
-    offsets.push(0);
-    for &outgoing in &outgoing_counts {
-        offsets.push(offsets.last().copied().unwrap_or(0) + outgoing);
-    }
-    outgoing_counts.fill(0);
-    let mut dependents = vec![0_usize; edge_count];
-    for (dependent, item_dependencies) in dependencies.iter().enumerate() {
-        for &dependency in item_dependencies.as_slice() {
-            let dependency =
-                usize::try_from(dependency).expect("relative dependency index does not fit usize");
-            let cursor = offsets[dependency] + outgoing_counts[dependency];
-            dependents[cursor] = dependent;
-            outgoing_counts[dependency] += 1;
-        }
-    }
-    drop(dependencies);
-
-    outgoing_counts.clear();
-    let mut ready = outgoing_counts;
-    for (index, &degree) in indegree.iter().enumerate() {
+    let ready = &mut csr.outgoing_counts;
+    ready.clear();
+    for (index, &degree) in csr.indegree.iter().enumerate() {
         if degree == 0 {
             ready.push(index);
         }
     }
     let mut ready_head = 0;
     let mut lowest_remaining = 0;
-    let mut order = Vec::with_capacity(count);
+    order.reserve(count);
 
     while order.len() < count {
         let current = if ready_head < ready.len() {
@@ -390,31 +498,29 @@ fn dependency_order<N>(items: &[RelativeItem<N>], scope: DependencyScope) -> Vec
             ready_head += 1;
             current
         } else {
-            while indegree[lowest_remaining] == u8::MAX {
+            while csr.indegree[lowest_remaining] == u8::MAX {
                 lowest_remaining += 1;
             }
             let current = lowest_remaining;
             lowest_remaining += 1;
             current
         };
-        if indegree[current] == u8::MAX {
+        if csr.indegree[current] == u8::MAX {
             continue;
         }
-        indegree[current] = u8::MAX;
+        csr.indegree[current] = u8::MAX;
         order.push(current);
 
-        for &dependent in &dependents[offsets[current]..offsets[current + 1]] {
-            if indegree[dependent] == u8::MAX {
+        for &dependent in &csr.dependents[csr.offsets[current]..csr.offsets[current + 1]] {
+            if csr.indegree[dependent] == u8::MAX {
                 continue;
             }
-            indegree[dependent] -= 1;
-            if indegree[dependent] == 0 {
+            csr.indegree[dependent] -= 1;
+            if csr.indegree[dependent] == 0 {
                 ready.push(dependent);
             }
         }
     }
-
-    order
 }
 
 #[inline]
@@ -1112,7 +1218,7 @@ fn refresh_item_bases<'tree, T>(
     items: &mut [RelativeItem<T::NodeId>],
     size_percentage_basis: Size<Option<f32>>,
     edge_inline_basis: Option<f32>,
-    lookup: &IdLookup,
+    lookup: IdLookup<'_>,
     container_independent: Option<Size<bool>>,
 ) where
     T: LayoutTree + 'tree,
@@ -1175,7 +1281,7 @@ fn two_pass_layout<'tree, T>(
     vertical_order: &[usize],
     initial_parent_size: Size<Option<f32>>,
     mut available_content: Size<AvailableSpace>,
-    lookup: &IdLookup,
+    lookup: IdLookup<'_>,
     initial_outer: Size<Option<f32>>,
     caller_known: Size<Option<f32>>,
     box_inset: Size<f32>,
@@ -1530,7 +1636,9 @@ where
         generated.sort_unstable_by_key(|item| (item.css_order, item.document_index));
     }
 
-    let lookup = IdLookup::new(tree, &generated);
+    let mut scratch_guard = ScratchGuard::acquire();
+    let scratch = scratch_guard.as_mut();
+    let lookup = IdLookup::populate(&mut scratch.id_entries, tree, &generated);
     let mut items = generated
         .into_iter()
         .map(|item| {
@@ -1540,19 +1648,24 @@ where
                 key,
                 initial_parent_size,
                 edge_inline_basis,
-                &lookup,
+                lookup,
                 container_independent,
             )
         })
         .collect::<Vec<_>>();
 
     let outer_size = if layout_once {
-        let order = dependency_order(&items, DependencyScope::Combined);
+        dependency_order_into(
+            &items,
+            DependencyScope::Combined,
+            &mut scratch.csr,
+            &mut scratch.order_primary,
+        );
         let bounds = one_pass_layout(
             tree,
             state,
             &mut items,
-            &order,
+            &scratch.order_primary,
             initial_parent_size,
             available_content,
             container_independent,
@@ -1576,17 +1689,27 @@ where
             ),
         )
     } else {
-        let horizontal_order = dependency_order(&items, DependencyScope::Horizontal);
-        let vertical_order = dependency_order(&items, DependencyScope::Vertical);
+        dependency_order_into(
+            &items,
+            DependencyScope::Horizontal,
+            &mut scratch.csr,
+            &mut scratch.order_primary,
+        );
+        dependency_order_into(
+            &items,
+            DependencyScope::Vertical,
+            &mut scratch.csr,
+            &mut scratch.order_secondary,
+        );
         two_pass_layout(
             tree,
             state,
             &mut items,
-            &horizontal_order,
-            &vertical_order,
+            &scratch.order_primary,
+            &scratch.order_secondary,
             initial_parent_size,
             available_content,
-            &lookup,
+            lookup,
             initial_outer,
             input.known_dimensions,
             box_inset,
@@ -1596,6 +1719,7 @@ where
             container_independent,
         )
     };
+    drop(scratch_guard);
     let content_size = Size::new(
         (outer_size.width - box_inset.width).max(0.0),
         (outer_size.height - box_inset.height).max(0.0),
@@ -1933,5 +2057,224 @@ mod tests {
             constrained_border_size(Line::new(Some(20.0), Some(10.0)), 3.0),
             Some(0.0)
         );
+    }
+
+    #[derive(Debug, Clone)]
+    struct NestedStyle {
+        display: Display,
+        size: Size<StyleSize>,
+        relative_id: RelativeReference,
+        adjacent: Edges<RelativeReference>,
+    }
+
+    impl NestedStyle {
+        fn container(width: f32, height: f32, relative_id: RelativeReference) -> Self {
+            Self {
+                display: Display::LynxRelative,
+                size: Size::new(size_px(width), size_px(height)),
+                relative_id,
+                adjacent: Edges::uniform(RELATIVE_REFERENCE_NONE),
+            }
+        }
+
+        fn leaf(
+            width: f32,
+            height: f32,
+            relative_id: RelativeReference,
+            left_of_end: RelativeReference,
+        ) -> Self {
+            let mut adjacent = Edges::uniform(RELATIVE_REFERENCE_NONE);
+            adjacent.right = left_of_end;
+            Self {
+                display: Display::Flex,
+                size: Size::new(size_px(width), size_px(height)),
+                relative_id,
+                adjacent,
+            }
+        }
+    }
+
+    impl CoreStyle for NestedStyle {
+        fn display(&self) -> Display {
+            self.display
+        }
+
+        fn size(&self) -> Size<&StyleSize> {
+            self.size.as_ref()
+        }
+    }
+
+    impl RelativeStyle for NestedStyle {
+        fn relative_id(&self) -> RelativeReference {
+            self.relative_id
+        }
+
+        fn relative_adjacent(&self) -> Edges<RelativeReference> {
+            self.adjacent
+        }
+    }
+
+    struct NestedTree {
+        styles: [NestedStyle; 5],
+        children: [&'static [usize]; 5],
+    }
+
+    impl LayoutTree for NestedTree {
+        type NodeId = usize;
+        type State = [crate::tree::LayoutSlot; 5];
+        type Style<'tree>
+            = &'tree NestedStyle
+        where
+            Self: 'tree;
+        type ChildIter<'tree>
+            = core::iter::Copied<core::slice::Iter<'static, usize>>
+        where
+            Self: 'tree;
+
+        fn children(&self, node: usize) -> Self::ChildIter<'_> {
+            self.children[node].iter().copied()
+        }
+
+        fn style(&self, node: usize) -> Self::Style<'_> {
+            &self.styles[node]
+        }
+
+        fn layout<'state>(
+            &self,
+            state: &'state Self::State,
+            node: usize,
+        ) -> &'state crate::tree::LayoutSlot {
+            &state[node]
+        }
+
+        fn layout_mut<'state>(
+            &self,
+            state: &'state mut Self::State,
+            node: usize,
+        ) -> &'state mut crate::tree::LayoutSlot {
+            &mut state[node]
+        }
+
+        fn compute_layout(
+            &self,
+            state: &mut Self::State,
+            node: usize,
+            input: LayoutInput,
+        ) -> LayoutOutput {
+            if self.styles[node].display == Display::LynxRelative {
+                compute_relative_layout(self, state, node, input)
+            } else {
+                let size = Size::new(
+                    match self.styles[node].size.width {
+                        StyleSize::LengthPercentage(ref lp) => lp.0.to_length().unwrap().px(),
+                        _ => 0.0,
+                    },
+                    match self.styles[node].size.height {
+                        StyleSize::LengthPercentage(ref lp) => lp.0.to_length().unwrap().px(),
+                        _ => 0.0,
+                    },
+                );
+                let resolved = input.known_dimensions.zip_map(size, Option::unwrap_or);
+                LayoutOutput::new(resolved, resolved)
+            }
+        }
+    }
+
+    #[test]
+    fn nested_relative_containers_reuse_reentrant_scratch_buffers() {
+        // Node 0: outer relative (auto size -> triggers two-pass measure + nested relative!)
+        //   Node 1: inner relative (auto size, relative_id = 1)
+        //     Node 3: leaf (30x20, right-of node 4)
+        //     Node 4: leaf (40x15, relative_id = 10)
+        //   Node 2: leaf (25x10, right-of node 1)
+        let tree = NestedTree {
+            styles: [
+                NestedStyle::container(200.0, 120.0, RELATIVE_REFERENCE_NONE),
+                NestedStyle {
+                    display: Display::LynxRelative,
+                    size: Size::new(StyleSize::auto(), StyleSize::auto()),
+                    relative_id: 1,
+                    adjacent: Edges::uniform(RELATIVE_REFERENCE_NONE),
+                },
+                NestedStyle::leaf(25.0, 10.0, RELATIVE_REFERENCE_NONE, 1),
+                NestedStyle::leaf(30.0, 20.0, RELATIVE_REFERENCE_NONE, 10),
+                NestedStyle::leaf(40.0, 15.0, 10, RELATIVE_REFERENCE_NONE),
+            ],
+            children: [&[1, 2], &[3, 4], &[], &[], &[]],
+        };
+
+        RELATIVE_SCRATCH.with(|pool| pool.borrow_mut().clear());
+
+        let commit = LayoutInput::commit(
+            Size::new(Some(200.0), Some(120.0)),
+            Size::NONE,
+            Size::new(
+                AvailableSpace::Definite(200.0),
+                AvailableSpace::Definite(120.0),
+            ),
+            Size::new(false, false),
+        );
+
+        let mut first_state: [crate::tree::LayoutSlot; 5] = Default::default();
+        let first = compute_relative_layout(&tree, &mut first_state, 0, commit);
+        let pooled_after_first = RELATIVE_SCRATCH.with(|pool| pool.borrow().len());
+        assert_eq!(
+            pooled_after_first, 2,
+            "nested relative layout retains one scratch per active recursion depth"
+        );
+
+        // Verify computed nested positions:
+        // Inner relative 1: node 4 (40x15) at x=0, node 3 (30x20) to right of 4 -> x=40, total
+        // inner width = 70. Outer relative 0: node 1 (70x20) at x=0, node 2 (25x10) to right of 1
+        // -> x=70.
+        assert_eq!(first_state[4].unrounded.location, Point::new(0.0, 0.0));
+        assert_eq!(first_state[3].unrounded.location, Point::new(40.0, 0.0));
+        assert_eq!(first_state[1].unrounded.size, Size::new(70.0, 20.0));
+        assert_eq!(first_state[2].unrounded.location, Point::new(70.0, 0.0));
+
+        // Second call must reuse the pooled scratches and produce identical layouts.
+        let guard = ScratchGuard::acquire();
+        assert!(guard.reused_from_pool);
+        drop(guard);
+
+        let mut second_state: [crate::tree::LayoutSlot; 5] = Default::default();
+        let second = compute_relative_layout(&tree, &mut second_state, 0, commit);
+        assert_eq!(first, second);
+        for (first_slot, second_slot) in first_state.iter().zip(second_state.iter()) {
+            assert_eq!(
+                first_slot.unrounded.location,
+                second_slot.unrounded.location
+            );
+            assert_eq!(first_slot.unrounded.size, second_slot.unrounded.size);
+        }
+        assert_eq!(
+            RELATIVE_SCRATCH.with(|pool| pool.borrow().len()),
+            2,
+            "reusing scratch buffers does not grow the thread-local pool"
+        );
+    }
+
+    #[test]
+    fn oversized_relative_scratch_capacity_is_dropped_on_return() {
+        RELATIVE_SCRATCH.with(|pool| pool.borrow_mut().clear());
+        {
+            let mut guard = ScratchGuard::acquire();
+            let scratch = guard.as_mut();
+            scratch
+                .id_entries
+                .reserve(MAX_RETAINED_SCRATCH_CAPACITY + 64);
+            scratch
+                .csr
+                .dependents
+                .reserve(MAX_RETAINED_SCRATCH_CAPACITY + 64);
+            scratch.order_primary.reserve(64);
+        }
+        RELATIVE_SCRATCH.with(|pool| {
+            let pool = pool.borrow();
+            assert_eq!(pool.len(), 1);
+            assert_eq!(pool[0].id_entries.capacity(), 0);
+            assert_eq!(pool[0].csr.dependents.capacity(), 0);
+            assert!(pool[0].order_primary.capacity() >= 64);
+        });
     }
 }

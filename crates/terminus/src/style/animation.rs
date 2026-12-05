@@ -921,6 +921,9 @@ impl<T: Sync> Document<T> {
                 refresh,
                 harvested.is_some_and(StyleDamage::needs_relayout),
             );
+            if refresh.changed {
+                self.mark_paragraph_dirty(current);
+            }
             let Some(damage) = harvested else {
                 continue;
             };

@@ -710,7 +710,48 @@ impl<T> Document<T> {
         )
     }
 
+    #[must_use]
+    #[cfg(test)]
+    pub(crate) fn text_store_refreshes(&self, id: crate::tree::document::NodeId) -> Option<u32> {
+        let slot = self.slot(id)?;
+        self.layout_state()
+            .text_store(slot)
+            .map(paragraph::TextStore::refreshes)
+    }
+
+    pub(crate) fn mark_paragraph_dirty(&mut self, id: crate::tree::document::NodeId) {
+        let (tree, state) = self.layout_parts();
+        if let Some(anonymous) = tree.anonymous().box_of(id)
+            && let Some(slot) = tree.slot(anonymous)
+        {
+            state.mark_text_dirty(slot);
+        }
+        if let Some(slot) = tree.slot(id) {
+            state.mark_text_dirty(slot);
+        }
+        let mut current = tree.get(id).and_then(crate::tree::node::Node::flat_parent);
+        while let Some(node) = current {
+            let Some(style) = node.layout_computed_style() else {
+                break;
+            };
+            match display_mode(node, *style.get_display()) {
+                DisplayMode::Text => {
+                    state.mark_text_dirty(node.slot());
+                }
+                DisplayMode::Contents => {}
+                DisplayMode::BlockFlow if inline_flow::is_inline_box(node) => {}
+                DisplayMode::BlockFlow => {
+                    state.mark_text_dirty(node.slot());
+                    break;
+                }
+                _ => break,
+            }
+            current = node.flat_parent();
+        }
+    }
+
     pub(crate) fn invalidate_layout(&mut self, id: crate::tree::document::NodeId) {
+        self.mark_paragraph_dirty(id);
         let id = if let Some(paragraph) = self.paragraph_container(id) {
             if paragraph != id
                 && let Some(slot) = self.slot(id)
