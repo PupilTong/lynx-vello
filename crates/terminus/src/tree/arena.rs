@@ -1,14 +1,15 @@
 //! The node arenas: identity, storage, and the table that maps one onto the
 //! other.
 //!
-//! This is its own module so the raw slabs are unreachable from the rest of
+//! This is its own module so the raw slot table is unreachable from the rest of
 //! the tree — a [`NodeId`] cannot be used as an arena key anywhere outside
-//! this file, because the only things that can index a slab are the private
+//! this file, because the only things that can index a slot are the private
 //! fields here. Everything else goes through [`TreeArenas::slot`], which is
 //! what makes "an id names one node forever" an enforced property instead of
 //! a convention.
 
 use core::fmt;
+use std::collections::VecDeque;
 use std::hint::likely;
 use std::marker::PhantomData;
 use std::num::{NonZeroU32, NonZeroU64};
@@ -19,8 +20,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use seldon::geometry::Edges;
 use seldon::text::TextContext;
 use seldon::tree::{LayoutInput, LayoutSlot};
-use slab::Slab;
 use smallvec::SmallVec;
+use stylo_atoms::Atom;
 
 use crate::layout::anchors::{AnchorBuckets, AnchorRegistry, AnchoredBox, PendingReads};
 use crate::layout::committed_box::{CommittedBox, CommittedBoxTable};
@@ -29,6 +30,7 @@ use crate::layout::relevance::{Freshness, Relevance, RelevanceTable};
 use crate::layout::text_block::TextBlockStore;
 use crate::scroll::{AutoScrollRequest, ScrollRequest};
 use crate::tree::anonymous::AnonymousBoxes;
+use crate::tree::id_index::IdIndex;
 use crate::tree::node::Node;
 use crate::tree::top_layer::TopLayer;
 
@@ -87,6 +89,7 @@ impl fmt::Display for NodeId {
     }
 }
 
+#[cfg(test)]
 const RESERVED: usize = 0;
 
 pub(crate) const DOCUMENT_NODE_ID: NodeId = NodeId::at_key(NonZeroU32::new(1).unwrap(), 0);
@@ -94,8 +97,10 @@ pub(crate) const DOCUMENT_ELEMENT_NODE_ID: NodeId = NodeId::at_key(NonZeroU32::n
 const INITIAL_NODE_CAPACITY: usize = 8;
 
 pub(crate) struct TreeArenas<T> {
-    nodes: Slab<Node<T>>,
+    nodes: Vec<Option<Node<T>>>,
     generations: Vec<u32>,
+    free_keys: VecDeque<u32>,
+    id_index: IdIndex,
     relevance: RelevanceTable,
     committed_boxes: CommittedBoxTable,
     anchors: AnchorRegistry,
@@ -132,8 +137,7 @@ impl<T> ArenaBox<T> {
             ptr: NonNull::from(Box::leak(Box::new(TreeArenas::new()))),
             _owns: PhantomData,
         };
-        let owner = arenas.owner();
-        arenas.reserve_zero(owner);
+        arenas.reserve_zero();
         arenas
     }
 
@@ -144,7 +148,7 @@ impl<T> ArenaBox<T> {
 
     #[expect(
         clippy::inline_always,
-        reason = "keep the slab insert in the node-allocation hot path"
+        reason = "keep the arena slot insert in the node-allocation hot path"
     )]
     #[inline(always)]
     pub(crate) fn insert_node(
@@ -208,14 +212,55 @@ impl<T> Drop for ArenaBox<T> {
 impl<T> TreeArenas<T> {
     fn new() -> Self {
         Self {
-            nodes: Slab::with_capacity(INITIAL_NODE_CAPACITY),
+            nodes: Vec::with_capacity(INITIAL_NODE_CAPACITY),
             generations: Vec::with_capacity(INITIAL_NODE_CAPACITY),
+            free_keys: VecDeque::new(),
+            id_index: IdIndex::default(),
             relevance: RelevanceTable::default(),
             committed_boxes: CommittedBoxTable::default(),
             anchors: AnchorRegistry::default(),
             top_layer: TopLayer::default(),
             anonymous: AnonymousBoxes::default(),
             live_elements: 0,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn id_index(&self) -> &IdIndex {
+        &self.id_index
+    }
+
+    #[inline]
+    pub(crate) fn id_index_mut(&mut self) -> &mut IdIndex {
+        &mut self.id_index
+    }
+
+    #[inline]
+    pub(crate) fn insert_id(&mut self, scope: NodeId, id: Atom, node: NodeId) {
+        let Self {
+            nodes, id_index, ..
+        } = self;
+        id_index.insert(nodes, scope, id, node);
+    }
+
+    #[inline]
+    pub(crate) fn remove_id(&mut self, scope: NodeId, id: &Atom, node: NodeId) {
+        self.id_index.remove(scope, id, node);
+    }
+
+    #[inline]
+    pub(crate) fn nodes_slice(&self) -> &[Option<Node<T>>] {
+        &self.nodes
+    }
+
+    pub(crate) fn tree_scope_root(&self, id: NodeId) -> Option<NodeId> {
+        let mut current = self.get(id)?;
+        loop {
+            if current.id() == DOCUMENT_NODE_ID || current.is_shadow_root() {
+                return Some(current.id());
+            }
+            let parent = current.parent_id()?;
+            current = self.get(parent)?;
         }
     }
 
@@ -324,17 +369,12 @@ impl<T> TreeArenas<T> {
         self.committed_boxes.units_flag()
     }
 
-    fn reserve_zero(&mut self, owner: ArenaPtr<T>) {
+    fn reserve_zero(&mut self) {
         debug_assert!(
-            self.generations.is_empty(),
+            self.nodes.is_empty() && self.generations.is_empty(),
             "zero is reserved before any node"
         );
-        let placeholder = NodeId::at_key(NonZeroU32::new(1).expect("one is non-zero"), 0);
-        assert_eq!(
-            self.nodes
-                .insert(Node::new_text(owner, placeholder, Box::default())),
-            RESERVED
-        );
+        self.nodes.push(None);
         self.generations.push(0);
     }
 
@@ -373,7 +413,7 @@ impl<T> TreeArenas<T> {
 
     #[inline]
     pub(crate) fn get_mut(&mut self, id: NodeId) -> Option<&mut Node<T>> {
-        let node = self.nodes.get_mut(id.arena_key())?;
+        let node = self.nodes.get_mut(id.arena_key())?.as_mut()?;
         likely(node.id() == id).then_some(node)
     }
 
@@ -390,7 +430,7 @@ impl<T> TreeArenas<T> {
 
     #[inline]
     pub(crate) fn try_at(&self, slot: NodeId) -> Option<&Node<T>> {
-        let node = self.nodes.get(slot.arena_key())?;
+        let node = self.nodes.get(slot.arena_key())?.as_ref()?;
         likely(node.id() == slot).then_some(node)
     }
 
@@ -461,14 +501,15 @@ impl<T> TreeArenas<T> {
         }
     }
 
-    pub(crate) const fn nodes(&self) -> &Slab<Node<T>> {
+    pub(crate) fn nodes(&self) -> &[Option<Node<T>>] {
         &self.nodes
     }
 
     #[inline]
     pub(crate) fn id_at_arena_key(&self, key: usize) -> Option<NodeId> {
         self.nodes
-            .get(key)
+            .get(key)?
+            .as_ref()
             .map(Node::id)
             .filter(|id| id.arena_key() == key)
     }
@@ -476,14 +517,15 @@ impl<T> TreeArenas<T> {
     pub(crate) fn ids(&self) -> impl Iterator<Item = NodeId> + '_ {
         self.nodes
             .iter()
-            .map(|(key, node)| (key, node.id()))
+            .enumerate()
+            .filter_map(|(key, slot)| slot.as_ref().map(|node| (key, node.id())))
             .filter(|&(key, id)| id.arena_key() == key)
             .map(|(_, id)| id)
     }
 
     #[expect(
         clippy::inline_always,
-        reason = "keep the slab insert in the node-allocation hot path"
+        reason = "keep the arena slot insert in the node-allocation hot path"
     )]
     #[inline(always)]
     fn file_node(
@@ -491,16 +533,21 @@ impl<T> TreeArenas<T> {
         owner: ArenaPtr<T>,
         make: impl FnOnce(ArenaPtr<T>, NodeId) -> Node<T>,
     ) -> NodeId {
-        let arena_key = self.nodes.vacant_key();
+        let arena_key = if let Some(key) = self.free_keys.pop_front() {
+            key as usize
+        } else {
+            let key = self.nodes.len();
+            self.nodes.push(None);
+            self.generations.push(0);
+            key
+        };
         let key = u32::try_from(arena_key).expect("a document holds fewer than u32::MAX nodes");
         let key = NonZeroU32::new(key).expect("arena key zero is reserved and never allocated");
-        if arena_key == self.generations.len() {
-            self.generations.push(0);
-        }
         let id = NodeId::at_key(key, self.generations[arena_key]);
         let node = make(owner, id);
         self.live_elements += usize::from(node.is_element());
-        assert_eq!(self.nodes.insert(node), arena_key);
+        debug_assert!(self.nodes[arena_key].is_none());
+        self.nodes[arena_key] = Some(node);
         id
     }
 
@@ -509,36 +556,23 @@ impl<T> TreeArenas<T> {
             self.slot_is_current(id),
             "subtree links always resolve while removing"
         );
+        let key = id.arena_key();
         let node = self
             .nodes
-            .try_remove(id.arena_key())
+            .get_mut(key)
+            .and_then(Option::take)
             .expect("a current handle always selects its node");
         self.live_elements -= usize::from(node.is_element());
-        let key = id.arena_key();
         let generation = self.generations[key] + 1;
         self.generations[key] = generation;
-        if generation == 1 << GENERATION_BITS {
-            self.retire_key(key, node.owner());
+        if generation < 1 << GENERATION_BITS {
+            let key_u32 = u32::try_from(key).expect("a document holds fewer than u32::MAX nodes");
+            self.free_keys.push_back(key_u32);
         }
         self.relevance.reset(key);
         self.committed_boxes.reset(key);
         self.anchors.forget(id);
         node
-    }
-
-    #[cold]
-    fn retire_key(&mut self, key: usize, owner: ArenaPtr<T>) {
-        let placeholder = if key == DOCUMENT_NODE_ID.arena_key() {
-            DOCUMENT_ELEMENT_NODE_ID
-        } else {
-            DOCUMENT_NODE_ID
-        };
-        assert_eq!(self.nodes.vacant_key(), key);
-        assert_eq!(
-            self.nodes
-                .insert(Node::new_text(owner, placeholder, Box::default())),
-            key
-        );
     }
 }
 
@@ -984,6 +1018,80 @@ mod tests {
         assert_eq!(arenas.id_at_arena_key(retired), None);
         assert_eq!(arenas.id_at_arena_key(RESERVED), None);
         assert_eq!(arenas.id_at_arena_key(kept.arena_key()), Some(kept));
+        assert!(arenas.nodes[retired].is_none());
+        assert!(
+            !arenas
+                .free_keys
+                .contains(&u32::try_from(retired).expect("arena key fits u32"))
+        );
+    }
+
+    #[test]
+    fn freed_slots_are_reused_in_fifo_order() {
+        let mut arenas: ArenaBox<u32> = ArenaBox::new();
+        let a = arenas.insert_node(text(1));
+        let b = arenas.insert_node(text(2));
+        let c = arenas.insert_node(text(3));
+        let kept = arenas.insert_node(text(4));
+
+        arenas.remove_node(a);
+        arenas.remove_node(b);
+        arenas.remove_node(c);
+
+        let r1 = arenas.insert_node(text(10));
+        let r2 = arenas.insert_node(text(20));
+        let r3 = arenas.insert_node(text(30));
+        let fresh = arenas.insert_node(text(40));
+
+        assert_eq!(
+            [r1.arena_key(), r2.arena_key(), r3.arena_key()],
+            [a.arena_key(), b.arena_key(), c.arena_key()],
+            "freed arena keys must come back in strict FIFO order, not LIFO"
+        );
+        assert_eq!(r1.generation(), a.generation() + 1);
+        assert_eq!(r2.generation(), b.generation() + 1);
+        assert_eq!(r3.generation(), c.generation() + 1);
+        assert_ne!(fresh.arena_key(), kept.arena_key());
+        assert!(fresh.arena_key() > kept.arena_key());
+    }
+
+    #[test]
+    fn churning_spreads_generation_increments_across_free_pool() {
+        let mut arenas: ArenaBox<u32> = ArenaBox::new();
+        let mut pool = Vec::new();
+        for payload in 0..4 {
+            pool.push(arenas.insert_node(text(payload)));
+        }
+        let anchor = arenas.insert_node(text(99));
+
+        for id in &pool {
+            arenas.remove_node(*id);
+        }
+
+        for step in 0..40_u32 {
+            let temp = arenas.insert_node(text(step));
+            assert_eq!(
+                temp.arena_key(),
+                pool[(step as usize) % pool.len()].arena_key(),
+                "churn step {step} must rotate through the free pool in FIFO order"
+            );
+            arenas.remove_node(temp);
+        }
+
+        for id in &pool {
+            assert_eq!(
+                arenas.generations[id.arena_key()],
+                11,
+                "generation increments must be spread evenly across all freed slots"
+            );
+        }
+        assert_eq!(arenas.generations[anchor.arena_key()], 0);
+    }
+
+    #[test]
+    fn option_node_uses_niche_optimization() {
+        assert_eq!(size_of::<Option<Node<u32>>>(), size_of::<Node<u32>>());
+        assert_eq!(size_of::<Option<Node<()>>>(), size_of::<Node<()>>());
     }
 
     #[test]
