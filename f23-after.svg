@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 680" width="980" height="680">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+  </defs>
+
+  <rect width="980" height="680" fill="#f8fafc"/>
+
+  <text x="28" y="34" font-family="sans-serif" font-size="18" font-weight="bold" fill="#0f172a">After F-23: O(1) Tree-Scoped IdIndex and FIFO Arena Slot Reuse in terminus</text>
+  <text x="28" y="54" font-family="sans-serif" font-size="12" fill="#475569">Red borders mark review-critical components, boundaries, and invariants.</text>
+
+  <!-- Panel 1: IdIndex After -->
+  <rect x="24" y="72" width="932" height="316" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="42" y="98" font-family="sans-serif" font-size="14" font-weight="bold" fill="#1e293b">1. O(1) Tree-Scoped IdIndex (tree/id_index.rs + style/query.rs)</text>
+
+  <!-- Left: Entry points -->
+  <rect x="44" y="120" width="210" height="78" rx="8" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.5"/>
+  <text x="149" y="143" text-anchor="middle" font-family="monospace" font-size="11.5" font-weight="bold" fill="#1e3a8a">Document::get_element_by_id</text>
+  <text x="149" y="162" text-anchor="middle" font-family="monospace" font-size="11.5" font-weight="bold" fill="#1e3a8a">query_selector / _all</text>
+  <text x="149" y="181" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#1d4ed8">(#id, [id="..."], compound, ancestor)</text>
+
+  <line x1="254" y1="159" x2="294" y2="159" stroke="#d73a49" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+
+  <!-- Middle: Scope check -->
+  <rect x="298" y="114" width="246" height="90" rx="8" fill="#fff1f2" stroke="#d73a49" stroke-width="3"/>
+  <text x="421" y="137" text-anchor="middle" font-family="monospace" font-size="12" font-weight="bold" fill="#9f1239">query_scope_root(root)</text>
+  <text x="421" y="156" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#881337">Connected -&gt; DOCUMENT_NODE_ID</text>
+  <text x="421" y="172" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#881337">or nearest ShadowRoot</text>
+  <text x="421" y="190" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#475569">Detached / non-ID -&gt; stylo::dom_apis</text>
+
+  <line x1="544" y1="159" x2="584" y2="159" stroke="#d73a49" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+
+  <!-- Right: IdIndex -->
+  <rect x="588" y="110" width="346" height="106" rx="8" fill="#fff1f2" stroke="#d73a49" stroke-width="3"/>
+  <text x="761" y="133" text-anchor="middle" font-family="monospace" font-size="12" font-weight="bold" fill="#9f1239">TreeArenas::id_index (IdIndex)</text>
+  <text x="761" y="152" text-anchor="middle" font-family="monospace" font-size="11" fill="#881337">document: FxHashMap&lt;Atom, SmallVec&lt;[NodeId; 1]&gt;&gt;</text>
+  <text x="761" y="169" text-anchor="middle" font-family="monospace" font-size="11" fill="#881337">shadows: FxHashMap&lt;NodeId, FxHashMap&lt;...&gt;&gt;</text>
+  <text x="761" y="188" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#881337">Unique ID (len==1): O(1) zero-walk hit</text>
+  <text x="761" y="204" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#881337">Duplicate IDs: sorted in pre-order via index_in</text>
+
+  <!-- Mutation Sync Box -->
+  <rect x="44" y="236" width="890" height="80" rx="8" fill="#fff1f2" stroke="#d73a49" stroke-width="3"/>
+  <text x="64" y="260" font-family="sans-serif" font-size="12" font-weight="bold" fill="#9f1239">Synchronized Mutation Paths (Pruned by NodeFlags::SUBTREE_MAY_HAVE_ID bit 14, 0-byte Node stride impact):</text>
+  <text x="64" y="280" font-family="monospace" font-size="11" fill="#881337">- insert_before -&gt; note_id_subtree_inserted (light subtree only; stops at ShadowRoot boundary)</text>
+  <text x="64" y="298" font-family="monospace" font-size="11" fill="#881337">- unlink_from_parent -&gt; note_id_subtree_removed | set_id_attribute / remove_attribute | free_node(shadow_root) -&gt; remove_scope</text>
+
+  <rect x="44" y="328" width="890" height="44" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="5,4"/>
+  <text x="64" y="355" font-family="sans-serif" font-size="11.5" fill="#475569">Unchanged: TDocument/TShadowRoot::elements_with_id stay Err(()) (avoids unsafe self-referential &amp;Node slices); Stylo invalidation unchanged.</text>
+
+  <!-- Panel 2: FIFO Arena After -->
+  <rect x="24" y="406" width="932" height="252" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="42" y="432" font-family="sans-serif" font-size="14" font-weight="bold" fill="#1e293b">2. FIFO Free-Slot Queue &amp; Niche-Optimized Storage (tree/arena.rs)</text>
+
+  <rect x="44" y="454" width="266" height="86" rx="8" fill="#fff1f2" stroke="#d73a49" stroke-width="3"/>
+  <text x="177" y="478" text-anchor="middle" font-family="monospace" font-size="12" font-weight="bold" fill="#9f1239">TreeArenas&lt;T&gt;</text>
+  <text x="177" y="497" text-anchor="middle" font-family="monospace" font-size="11" fill="#881337">nodes: Vec&lt;Option&lt;Node&lt;T&gt;&gt;&gt;</text>
+  <text x="177" y="514" text-anchor="middle" font-family="monospace" font-size="11" fill="#881337">free_keys: VecDeque&lt;u32&gt;</text>
+  <text x="177" y="531" text-anchor="middle" font-family="sans-serif" font-size="10.5" fill="#881337">Niche: size_of Option&lt;Node&gt; == Node</text>
+
+  <line x1="310" y1="497" x2="352" y2="497" stroke="#d73a49" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+
+  <rect x="356" y="454" width="286" height="86" rx="8" fill="#fff1f2" stroke="#d73a49" stroke-width="3"/>
+  <text x="499" y="478" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="bold" fill="#9f1239">Strict FIFO Slot Ring</text>
+  <text x="499" y="497" text-anchor="middle" font-family="monospace" font-size="11" fill="#881337">remove_node -&gt; push_back(key)</text>
+  <text x="499" y="514" text-anchor="middle" font-family="monospace" font-size="11" fill="#881337">file_node   -&gt; pop_front()</text>
+  <text x="499" y="531" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#881337">free [A, B, C] -&gt; reissues [A, B, C]</text>
+
+  <line x1="642" y1="497" x2="684" y2="497" stroke="#d73a49" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+
+  <rect x="688" y="454" width="246" height="86" rx="8" fill="#ecfdf5" stroke="#10b981" stroke-width="2"/>
+  <text x="811" y="478" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="bold" fill="#065f46">Clean Retirement</text>
+  <text x="811" y="497" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#047857">Churn spreads gen++ across pool</text>
+  <text x="811" y="514" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#047857">If gen == 1 &lt;&lt; 21: omit push_back</text>
+  <text x="811" y="531" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#047857">Slot stays None (0 leaked nodes)</text>
+
+  <rect x="44" y="558" width="890" height="80" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="5,4"/>
+  <text x="64" y="584" font-family="sans-serif" font-size="12" font-weight="bold" fill="#334155">Unchanged safety &amp; identity boundaries:</text>
+  <text x="64" y="604" font-family="sans-serif" font-size="11.5" fill="#475569">- Zero new unsafe blocks in terminus (same 5 SAFETY-documented blocks); slab dependency removed from Cargo.toml.</text>
+  <text x="64" y="624" font-family="sans-serif" font-size="11.5" fill="#475569">- NodeId 32-bit key + 21-bit generation, slot 0 reserved as None, ArenaBox fixed NonNull provenance unchanged.</text>
+</svg>

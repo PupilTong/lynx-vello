@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 620" width="980" height="620">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+  </defs>
+
+  <rect width="980" height="620" fill="#f8fafc"/>
+
+  <text x="28" y="34" font-family="sans-serif" font-size="18" font-weight="bold" fill="#0f172a">Before F-23: O(N) #id Queries and LIFO Slab Slot Reuse in terminus</text>
+  <text x="28" y="54" font-family="sans-serif" font-size="12" fill="#475569">Red borders mark bottlenecks fixed in this PR; unchanged Stylo cascade/trait boundaries remain gray.</text>
+
+  <!-- Panel 1: #id Queries Before -->
+  <rect x="24" y="72" width="932" height="252" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="42" y="98" font-family="sans-serif" font-size="14" font-weight="bold" fill="#1e293b">1. #id Selector Queries (No Tree-Scoped ID Index)</text>
+
+  <rect x="44" y="124" width="200" height="64" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+  <text x="144" y="150" text-anchor="middle" font-family="monospace" font-size="12" font-weight="bold" fill="#0f172a">Document::query_selector</text>
+  <text x="144" y="168" text-anchor="middle" font-family="monospace" font-size="11" fill="#475569">(root, "#last-row")</text>
+
+  <line x1="244" y1="156" x2="292" y2="156" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <rect x="296" y="124" width="220" height="64" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+  <text x="406" y="150" text-anchor="middle" font-family="monospace" font-size="12" font-weight="bold" fill="#0f172a">stylo::dom_apis</text>
+  <text x="406" y="168" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#475569">calls TDocument::elements_with_id</text>
+
+  <line x1="516" y1="156" x2="564" y2="156" stroke="#d73a49" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+
+  <rect x="568" y="118" width="366" height="76" rx="8" fill="#fff1f2" stroke="#d73a49" stroke-width="3"/>
+  <text x="751" y="142" text-anchor="middle" font-family="monospace" font-size="12" font-weight="bold" fill="#9f1239">elements_with_id -&gt; Err(())</text>
+  <text x="751" y="161" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#881337">Falls back to O(N) pre-order walk of entire light tree</text>
+  <text x="751" y="178" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#881337">~61 us over 4,096 rows (~350x slower on last row vs first)</text>
+
+  <rect x="44" y="216" width="890" height="88" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="5,4"/>
+  <text x="64" y="242" font-family="sans-serif" font-size="12" font-weight="bold" fill="#334155">Other paths in terminus:</text>
+  <text x="64" y="263" font-family="sans-serif" font-size="11.5" fill="#475569">- No Document::get_element_by_id API; callers had to run query_selector(root, "#id") with full tree walk.</text>
+  <text x="64" y="283" font-family="sans-serif" font-size="11.5" fill="#475569">- Stylo cascade invalidation (SnapshotMap) and SVG build/record local ID maps remain unchanged.</text>
+
+  <!-- Panel 2: Slab LIFO Arena Before -->
+  <rect x="24" y="344" width="932" height="252" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="42" y="370" font-family="sans-serif" font-size="14" font-weight="bold" fill="#1e293b">2. TreeArenas Slot Storage &amp; Free-Key Reuse (LIFO Slab)</text>
+
+  <rect x="44" y="396" width="215" height="72" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+  <text x="151" y="422" text-anchor="middle" font-family="monospace" font-size="12" font-weight="bold" fill="#0f172a">TreeArenas&lt;T&gt;</text>
+  <text x="151" y="440" text-anchor="middle" font-family="monospace" font-size="11" fill="#475569">nodes: Slab&lt;Node&lt;T&gt;&gt;</text>
+  <text x="151" y="456" text-anchor="middle" font-family="monospace" font-size="11" fill="#475569">generations: Vec&lt;u32&gt;</text>
+
+  <line x1="259" y1="432" x2="307" y2="432" stroke="#d73a49" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+
+  <rect x="311" y="392" width="290" height="80" rx="8" fill="#fff1f2" stroke="#d73a49" stroke-width="3"/>
+  <text x="456" y="416" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="bold" fill="#9f1239">Slab Internal LIFO Freelist</text>
+  <text x="456" y="435" text-anchor="middle" font-family="monospace" font-size="11" fill="#881337">free [A, B, C] -&gt; reissues [C, B, A]</text>
+  <text x="456" y="454" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#881337">1-node churn loop reuses slot C 2^21 times</text>
+
+  <line x1="601" y1="432" x2="649" y2="432" stroke="#d73a49" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+
+  <rect x="653" y="392" width="281" height="80" rx="8" fill="#fff1f2" stroke="#d73a49" stroke-width="3"/>
+  <text x="793" y="416" text-anchor="middle" font-family="monospace" font-size="12" font-weight="bold" fill="#9f1239">retire_key (gen == 1 &lt;&lt; 21)</text>
+  <text x="793" y="435" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#881337">Premature exhaustion while pool sits idle;</text>
+  <text x="793" y="454" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#881337">inserts dummy Node&lt;T&gt; tombstone in Slab</text>
+
+  <rect x="44" y="492" width="890" height="84" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="5,4"/>
+  <text x="64" y="518" font-family="sans-serif" font-size="12" font-weight="bold" fill="#334155">NodeId &amp; ArenaBox invariants (unchanged):</text>
+  <text x="64" y="538" font-family="sans-serif" font-size="11.5" fill="#475569">- NodeId packs 32-bit slot key + 21-bit generation (&lt; 2^53 JS safe int); stale handles always fail lookup.</text>
+  <text x="64" y="558" font-family="sans-serif" font-size="11.5" fill="#475569">- ArenaBox keeps fixed heap address via NonNull (same 5 documented unsafe blocks across terminus).</text>
+</svg>
