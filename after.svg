@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 710" width="1120" height="710">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#ef4444"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b"/>
+    </marker>
+  </defs>
+
+  <!-- Opaque dark background -->
+  <rect width="1120" height="710" fill="#0f172a"/>
+
+  <!-- Header -->
+  <text x="36" y="42" fill="#f8fafc" font-family="sans-serif" font-size="22" font-weight="700">After: Direct Swap-Chain Present + SampledAnimations Plateau Skip</text>
+  <text x="36" y="66" fill="#94a3b8" font-family="sans-serif" font-size="13">New frames render directly into the acquired SurfaceTexture (zero RetainedTarget VRAM, zero blit); unchanged plateaus lazily build RetainedTarget only on k=2.</text>
+
+  <!-- Legend -->
+  <rect x="652" y="24" width="432" height="44" rx="8" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+  <rect x="666" y="39" width="14" height="14" rx="3" fill="#450a0a" stroke="#ef4444" stroke-width="2"/>
+  <text x="687" y="51" fill="#fca5a5" font-family="sans-serif" font-size="12" font-weight="600">Critical path / invariant</text>
+  <rect x="826" y="39" width="14" height="14" rx="3" fill="#451a03" stroke="#f59e0b" stroke-width="2"/>
+  <text x="847" y="51" fill="#fcd34d" font-family="sans-serif" font-size="12" font-weight="600">Tradeoff / plateau rule</text>
+  <rect x="992" y="39" width="14" height="14" rx="3" fill="#1e293b" stroke="#475569" stroke-width="1.5"/>
+  <text x="1013" y="51" fill="#cbd5e1" font-family="sans-serif" font-size="12">Unchanged</text>
+
+  <!-- Section 1: SampledAnimations + Direct vs Cached Path -->
+  <rect x="36" y="92" width="1048" height="446" rx="12" fill="#111827" stroke="#1e293b" stroke-width="1.5"/>
+  <text x="56" y="118" fill="#cbd5e1" font-family="sans-serif" font-size="14" font-weight="700">1. Animation Sampling &amp; Window Present Routing (Painter::render_frame_with)</text>
+
+  <!-- Node: acquire -->
+  <rect x="56" y="142" width="188" height="84" rx="8" fill="#1e293b" stroke="#475569" stroke-width="1.5"/>
+  <text x="150" y="168" text-anchor="middle" fill="#f8fafc" font-family="monospace" font-size="12.5" font-weight="700">acquire(size)</text>
+  <text x="150" y="187" text-anchor="middle" fill="#94a3b8" font-family="sans-serif" font-size="11.5">Prefers swap-chain's first</text>
+  <text x="150" y="204" text-anchor="middle" fill="#94a3b8" font-family="monospace" font-size="11">Rgba8Unorm | Bgra8Unorm</text>
+
+  <line x1="244" y1="184" x2="282" y2="184" stroke="#94a3b8" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Node: Sample & Compare (AMBER FOCUS) -->
+  <rect x="284" y="134" width="260" height="100" rx="8" fill="#451a03" stroke="#f59e0b" stroke-width="2.5"/>
+  <text x="414" y="158" text-anchor="middle" fill="#fef3c7" font-family="monospace" font-size="12.5" font-weight="700">SampledAnimations Match</text>
+  <text x="414" y="177" text-anchor="middle" fill="#fde68a" font-family="monospace" font-size="11">cache_hit &amp;&amp; composed_animations ==</text>
+  <text x="414" y="193" text-anchor="middle" fill="#fde68a" font-family="monospace" font-size="11">Some(sample_composed_animations())</text>
+  <text x="414" y="216" text-anchor="middle" fill="#fbbf24" font-family="sans-serif" font-size="11.5" font-weight="600">Catches delay, steps(), clamped scroll</text>
+
+  <!-- Branch A: Changed / Cache Miss (Direct Present) -->
+  <line x1="544" y1="170" x2="594" y2="170" stroke="#ef4444" stroke-width="2" marker-end="url(#arrow-red)"/>
+  <text x="569" y="160" text-anchor="middle" fill="#fca5a5" font-family="sans-serif" font-size="11" font-weight="600">Miss</text>
+
+  <rect x="596" y="134" width="206" height="86" rx="8" fill="#1e293b" stroke="#475569" stroke-width="1.5"/>
+  <text x="699" y="158" text-anchor="middle" fill="#f8fafc" font-family="monospace" font-size="12.5" font-weight="700">prepare_and_compose</text>
+  <text x="699" y="177" text-anchor="middle" fill="#94a3b8" font-family="sans-serif" font-size="11.5">Reuses frame.scene() or writes</text>
+  <text x="699" y="194" text-anchor="middle" fill="#94a3b8" font-family="monospace" font-size="11">composed_scene</text>
+  <text x="699" y="210" text-anchor="middle" fill="#94a3b8" font-family="sans-serif" font-size="11">Caches key + sampled curves</text>
+
+  <line x1="802" y1="177" x2="834" y2="177" stroke="#ef4444" stroke-width="2" marker-end="url(#arrow-red)"/>
+
+  <!-- Node: render_and_present (RED FOCUS) -->
+  <rect x="836" y="128" width="228" height="114" rx="8" fill="#450a0a" stroke="#ef4444" stroke-width="2.5"/>
+  <text x="950" y="152" text-anchor="middle" fill="#fecaca" font-family="monospace" font-size="12.5" font-weight="700">render_and_present</text>
+  <text x="950" y="172" text-anchor="middle" fill="#fca5a5" font-family="sans-serif" font-size="11.5" font-weight="600">Direct to SurfaceTexture</text>
+  <text x="950" y="190" text-anchor="middle" fill="#fca5a5" font-family="sans-serif" font-size="11">No RetainedTarget (saves 11.85 MB)</text>
+  <text x="950" y="207" text-anchor="middle" fill="#fca5a5" font-family="sans-serif" font-size="11">No TextureBlitter; retained_valid=false</text>
+  <text x="950" y="226" text-anchor="middle" fill="#f87171" font-family="sans-serif" font-size="11">Live resize: unscaled until reconfig</text>
+
+  <!-- Arrow from render_and_present down to SharedRaster -->
+  <path d="M 950 242 L 950 264 L 690 264 L 690 294" fill="none" stroke="#f59e0b" stroke-width="2" marker-end="url(#arrow-amber)"/>
+
+  <!-- SharedRaster Dual Slot (AMBER FOCUS) -->
+  <rect x="596" y="296" width="468" height="122" rx="8" fill="#451a03" stroke="#f59e0b" stroke-width="2.5"/>
+  <text x="830" y="320" text-anchor="middle" fill="#fef3c7" font-family="monospace" font-size="13" font-weight="700">SharedRaster::render (Format Dispatch)</text>
+  <rect x="614" y="334" width="204" height="68" rx="6" fill="#1e293b" stroke="#64748b" stroke-width="1"/>
+  <text x="716" y="355" text-anchor="middle" fill="#f8fafc" font-family="monospace" font-size="11.5" font-weight="700">renderer: Mutex&lt;Paired&gt;</text>
+  <text x="716" y="374" text-anchor="middle" fill="#cbd5e1" font-family="monospace" font-size="11">Rgba8Unorm</text>
+  <text x="716" y="391" text-anchor="middle" fill="#94a3b8" font-family="sans-serif" font-size="10.5">Offscreen, bakes, canvases, Retained</text>
+
+  <rect x="834" y="334" width="214" height="68" rx="6" fill="#291708" stroke="#f59e0b" stroke-width="1.5"/>
+  <text x="941" y="354" text-anchor="middle" fill="#fef3c7" font-family="monospace" font-size="11">surface_renderer:</text>
+  <text x="941" y="369" text-anchor="middle" fill="#fde68a" font-family="monospace" font-size="10.5">Mutex&lt;Option&lt;(Format, Paired)&gt;&gt;</text>
+  <text x="941" y="389" text-anchor="middle" fill="#fbbf24" font-family="sans-serif" font-size="10.5">Lazy Bgra8Unorm on macOS CAMetalLayer</text>
+
+  <!-- Branch B: Unchanged Plateau (AMBER FOCUS) -->
+  <path d="M 414 234 L 414 294" fill="none" stroke="#f59e0b" stroke-width="2" marker-end="url(#arrow-amber)"/>
+  <text x="424" y="268" fill="#fbbf24" font-family="sans-serif" font-size="11" font-weight="600">Unchanged (plateau vsyncs)</text>
+
+  <rect x="56" y="296" width="496" height="122" rx="8" fill="#451a03" stroke="#f59e0b" stroke-width="2.5"/>
+  <text x="304" y="320" text-anchor="middle" fill="#fef3c7" font-family="monospace" font-size="13" font-weight="700">Plateau Re-Present (k identical vsyncs after direct present)</text>
+  <text x="74" y="344" fill="#fde68a" font-family="sans-serif" font-size="12" font-weight="600">k = 2 (first identical repeat): !has_retained_target(size)</text>
+  <text x="90" y="362" fill="#e2e8f0" font-family="sans-serif" font-size="11.5">Lazily builds RetainedTarget from cached_scene, then blits -&gt; saves 1 blit, 0 renders.</text>
+  <text x="74" y="385" fill="#fde68a" font-family="sans-serif" font-size="12" font-weight="600">k &gt;= 3 (subsequent repeats): has_retained_target(size) == true</text>
+  <text x="90" y="403" fill="#e2e8f0" font-family="sans-serif" font-size="11.5">Skips rasterization and blits RetainedTarget -&gt; render savings begin at k &gt;= 3 (vsync/sample/blit remain).</text>
+
+  <!-- Tradeoff banner -->
+  <rect x="56" y="438" width="1008" height="82" rx="8" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+  <text x="74" y="460" fill="#f8fafc" font-family="sans-serif" font-size="12.5" font-weight="700">Memory &amp; Work Tradeoff:</text>
+  <text x="74" y="480" fill="#cbd5e1" font-family="sans-serif" font-size="12">- Per-frame steady state: avoids 11.85 MB RetainedTarget (1170 x 2532 x 4 @ 3x) per window and eliminates the full-screen TextureBlitter copy.</text>
+  <text x="74" y="498" fill="#cbd5e1" font-family="sans-serif" font-size="12">- Process-wide cost on non-Rgba8Unorm surfaces (macOS Bgra8Unorm): one lazily initialized Paired vello_gpu::Renderer in SharedRaster::surface_renderer.</text>
+  <text x="74" y="514" fill="#94a3b8" font-family="sans-serif" font-size="11.5">- Offscreen / Headless / Painter::without_output paths remain unchanged on the Rgba8Unorm renderer.</text>
+
+  <!-- Section 2: Lazy Capture and Clean Detach -->
+  <rect x="36" y="556" width="1048" height="126" rx="12" fill="#111827" stroke="#1e293b" stroke-width="1.5"/>
+  <text x="56" y="582" fill="#cbd5e1" font-family="sans-serif" font-size="14" font-weight="700">2. Lazy Readback &amp; Detach Invariant (No Detach-Time GPU Work)</text>
+
+  <rect x="56" y="596" width="500" height="68" rx="8" fill="#450a0a" stroke="#ef4444" stroke-width="2.5"/>
+  <text x="74" y="618" fill="#fecaca" font-family="monospace" font-size="12.5" font-weight="700">Painter::capture (while attached)</text>
+  <text x="74" y="636" fill="#fca5a5" font-family="sans-serif" font-size="11.5">If !graphics.has_retained_target(size), lazily renders cached_scene</text>
+  <text x="74" y="652" fill="#fca5a5" font-family="sans-serif" font-size="11.5">into RetainedTarget and reads back RGBA8 pixels.</text>
+
+  <rect x="580" y="596" width="484" height="68" rx="8" fill="#450a0a" stroke="#ef4444" stroke-width="2.5"/>
+  <text x="598" y="618" fill="#fecaca" font-family="monospace" font-size="12.5" font-weight="700">Painter::forget_view (detach)</text>
+  <text x="598" y="636" fill="#fca5a5" font-family="sans-serif" font-size="11.5">Drops frame with zero GPU rendering or RetainedTarget allocation.</text>
+  <text x="598" y="652" fill="#f87171" font-family="sans-serif" font-size="11.5">capture() after forget_view() on a direct-presented window returns Err.</text>
+</svg>
