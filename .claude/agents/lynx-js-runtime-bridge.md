@@ -342,7 +342,7 @@ Shorthand `lynx/`, `lynx-stack/`, `Paws/`; absolute paths live once in AGENTS.md
   (Rstest). CI also asserts `packages/bobcat-element/dist` stays untracked.
 - Screenshot goldens: `PRIME_RADIANT_UPDATE_SNAPSHOTS=1` only after looking at the
   PNG.
-- The PR body needs before/after Mermaid diagrams
+- The PR body needs before/after diagrams as SVG or PNG images, not Mermaid
   (`.github/pull_request_template.md`, AGENTS.md "Pull-request descriptions").
 - In your report: each new file and why it is in that crate; anything you wrote
   that repeats existing code, with the reason; the checks you ran with their
