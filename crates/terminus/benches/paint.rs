@@ -10,9 +10,14 @@
 //!   page on screen once.
 //! - Every `frame_*` benchmark is a **steady-state** number: the page is built, rendered, and both
 //!   phases of its mutation are exercised before timing starts, so one iteration is one mutation
-//!   plus one repaint of an already-warm document. These are the frames a running app actually
-//!   produces — a scroll tick, a color change, a transform write — and none of them were observable
-//!   before, because a fresh document's first render swamped them.
+//!   plus one repaint of an already-warm document. The repaint ends as the production painter's
+//!   does: it takes the committed frame and uses the frame's own scene when the frame is one root
+//!   fragment, and otherwise describes the frame's pictures into image and source vectors and
+//!   composes the frame into a `DisplayList`, all three kept across iterations. Both warm-up phases
+//!   run that step too, so the kept vectors and list have their capacity before timing starts and
+//!   the peak-memory value is the frame's, not fresh allocations per iteration. These are the
+//!   frames a running app actually produces — a scroll tick, a color change, a transform write —
+//!   and none of them were observable before, because a fresh document's first render swamped them.
 //! - Every `strips_*` benchmark is the rasterizer's **CPU half** of one frame: a committed display
 //!   list replayed into a `vello_gpu` scene, where every path is flattened and turned into sparse
 //!   strips. That is the per-frame cost of drawing a list at all — every render pays it, a scroll
@@ -457,10 +462,12 @@ fn bench_frames(
         !page.needs_render(),
         "a rendered page must start the frame loop clean"
     );
+    let mut kept = KeptScene::new();
     let mut repaints = 0_u32;
     for phase in [true, false] {
         step(&mut page, phase);
         repaints += u32::from(page.render());
+        divan::black_box(compose_frame(&page, &mut kept));
     }
     assert!(
         repaints > 0 || staleness == Staleness::Unconstrained,
@@ -473,8 +480,48 @@ fn bench_frames(
         phase = !phase;
         step(&mut page, phase);
         divan::black_box(page.render());
-        divan::black_box(page.scene(&terminus::link::NoImages).len());
+        divan::black_box(compose_frame(&page, &mut kept));
     });
+}
+
+struct KeptScene {
+    scene: terminus::link::DisplayList,
+    images: Vec<Option<terminus::link::ImageRef>>,
+    sources: Vec<PictureKey>,
+}
+
+impl KeptScene {
+    fn new() -> Self {
+        Self {
+            scene: terminus::link::DisplayList::new(),
+            images: Vec::new(),
+            sources: Vec::new(),
+        }
+    }
+}
+
+fn compose_frame(page: &Document<()>, kept: &mut KeptScene) -> usize {
+    let frame = page
+        .committed_frame()
+        .expect("render always leaves a committed frame retained");
+    if let Some(own) = frame.scene() {
+        return own.len();
+    }
+    divan::black_box(frame.resolve_images(
+        &terminus::link::NoImages,
+        &mut kept.images,
+        &mut kept.sources,
+    ));
+    kept.scene.reset();
+    frame.compose_into(
+        &mut kept.scene,
+        &kept.images,
+        &[],
+        &[],
+        &|slot| Some(page.scroll_offset(slot.node)),
+        None,
+    );
+    kept.scene.len()
 }
 
 const fn flip_color(phase: bool) -> &'static str {
