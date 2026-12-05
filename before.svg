@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 420" width="920" height="420">
+  <rect width="920" height="420" fill="#ffffff"/>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+  </defs>
+
+  <text x="24" y="34" font-family="sans-serif" font-size="18" font-weight="700" fill="#0f172a">Before: Glyph Replay Without GPU Glyph Atlas (origin/main)</text>
+  <text x="24" y="54" font-family="sans-serif" font-size="13" fill="#475569">All targets outline every glyph run on the CPU each frame; lock-free CPU strip generation precedes renderer lock.</text>
+
+  <!-- Targets -->
+  <rect x="24" y="88" width="190" height="58" rx="8" fill="#f8fafc" stroke="#64748b" stroke-width="1.5"/>
+  <text x="119" y="112" text-anchor="middle" font-family="monospace" font-size="13" font-weight="700" fill="#0f172a">WindowGraphics</text>
+  <text x="119" y="132" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#475569">DrawTarget::Window</text>
+
+  <rect x="24" y="172" width="190" height="58" rx="8" fill="#f8fafc" stroke="#64748b" stroke-width="1.5"/>
+  <text x="119" y="196" text-anchor="middle" font-family="monospace" font-size="13" font-weight="700" fill="#0f172a">Headless</text>
+  <text x="119" y="216" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#475569">DrawTarget::Offscreen</text>
+
+  <rect x="24" y="256" width="190" height="58" rx="8" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <text x="119" y="280" text-anchor="middle" font-family="monospace" font-size="12" font-weight="700" fill="#475569">StripScene / canvas</text>
+  <text x="119" y="300" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#64748b">device-free replay (unchanged)</text>
+
+  <line x1="214" y1="117" x2="278" y2="162" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="214" y1="201" x2="278" y2="180" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="214" y1="285" x2="278" y2="210" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrow)"/>
+
+  <!-- Lock-free replay zone -->
+  <rect x="280" y="78" width="330" height="252" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="296" y="100" font-family="sans-serif" font-size="12" font-weight="700" fill="#92400e">No SharedGpu lock held (parallel CPU strip generation)</text>
+
+  <rect x="300" y="118" width="290" height="68" rx="8" fill="#ffffff" stroke="#d73a49" stroke-width="3"/>
+  <text x="445" y="142" text-anchor="middle" font-family="monospace" font-size="13" font-weight="700" fill="#991b1b">replay(..., None)</text>
+  <text x="445" y="160" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#334155">Every glyph run -&gt; Glyphs + GlyphScene</text>
+  <text x="445" y="176" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#d73a49">AtlasCacher::Disabled (outlines every frame)</text>
+
+  <rect x="300" y="206" width="290" height="106" rx="8" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="445" y="228" text-anchor="middle" font-family="monospace" font-size="12" font-weight="700" fill="#0f172a">Replay (per-target CPU state)</text>
+  <text x="445" y="248" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#475569">- GlyphPrepCache (outline cache)</text>
+  <text x="445" y="266" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#475569">- GlyphBitmaps (sbix/CBDT PNG uploads)</text>
+  <text x="445" y="284" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#475569">- GlyphMask (SrcIn mask for ColorGlyphs::Mask)</text>
+  <text x="445" y="302" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#64748b">No font table cache; no GPU glyph atlas option</text>
+
+  <line x1="445" y1="186" x2="445" y2="206" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Locked render zone -->
+  <rect x="652" y="102" width="244" height="196" rx="10" fill="#f8fafc" stroke="#334155" stroke-width="1.5"/>
+  <text x="774" y="124" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="700" fill="#1e293b">SharedRaster::renderer() lock</text>
+
+  <rect x="670" y="142" width="208" height="72" rx="8" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="774" y="166" text-anchor="middle" font-family="monospace" font-size="12" font-weight="700" fill="#0f172a">SharedRaster::render</text>
+  <text x="774" y="186" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#475569">vello_gpu sparse strips + submit</text>
+  <text x="774" y="202" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#64748b">Default AtlasConfig (unused)</text>
+
+  <rect x="670" y="228" width="208" height="54" rx="8" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="774" y="250" text-anchor="middle" font-family="monospace" font-size="12" font-weight="700" fill="#0f172a">Target Texture / Surface</text>
+  <text x="774" y="268" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#475569">RGBA8 pixels</text>
+
+  <line x1="590" y1="152" x2="668" y2="174" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-red)"/>
+  <line x1="774" y1="214" x2="774" y2="228" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Legend -->
+  <rect x="24" y="352" width="872" height="46" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+  <rect x="40" y="366" width="18" height="18" rx="3" fill="#ffffff" stroke="#d73a49" stroke-width="3"/>
+  <text x="66" y="380" font-family="sans-serif" font-size="12" fill="#0f172a">Changed / bottleneck: every glyph run re-flattens and rasterizes outlines on CPU every frame; no opt-in GPU glyph atlas.</text>
+</svg>
