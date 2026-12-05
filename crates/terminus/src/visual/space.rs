@@ -213,11 +213,90 @@ pub(crate) fn nearest_animation(spaces: &[Space], space: Option<u32>) -> Option<
     })
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SeamPass {
     pub(crate) slot: u32,
     pub(crate) shift: Vector2D<f32>,
     pub(crate) animations: AnimationSamples,
+}
+
+pub(crate) fn seam_passes_for(
+    slots: &[ScrollSlot],
+    offset_of: &dyn Fn(&ScrollSlot) -> Option<Vector2D<f32>>,
+) -> SmallVec<[(u32, Vector2D<f32>); 2]> {
+    let mut passes = SmallVec::new();
+    for (slot, index) in slots.iter().zip(0_u32..) {
+        let (period_x, period_y) = slot.wrap_period();
+        if period_x.is_none() && period_y.is_none() {
+            continue;
+        }
+        let offset = offset_of(slot).unwrap_or(slot.offset);
+        let x = period_x.filter(|_| offset.x > slot.max_offset.x);
+        let y = period_y.filter(|_| offset.y > slot.max_offset.y);
+        if let Some(x) = x {
+            passes.push((index, Vector2D::new(-x, 0.0)));
+        }
+        if let Some(y) = y {
+            passes.push((index, Vector2D::new(0.0, -y)));
+        }
+        if let (Some(x), Some(y)) = (x, y) {
+            passes.push((index, Vector2D::new(-x, -y)));
+        }
+    }
+    passes
+}
+
+pub(crate) fn shifted_offsets_for<'a>(
+    slots: &'a [ScrollSlot],
+    offset_of: &'a dyn Fn(&ScrollSlot) -> Option<Vector2D<f32>>,
+    slot: u32,
+    shift: Vector2D<f32>,
+) -> impl Fn(&ScrollSlot) -> Option<Vector2D<f32>> + 'a {
+    let node = slots[slot as usize].node;
+    move |each: &ScrollSlot| {
+        let offset = offset_of(each).unwrap_or(each.offset);
+        Some(if each.node == node {
+            offset + shift
+        } else {
+            offset
+        })
+    }
+}
+
+pub(crate) fn seam_passes_for_animations(
+    slots: &[ScrollSlot],
+    offset_of: &dyn Fn(&ScrollSlot) -> Option<Vector2D<f32>>,
+    animations: &AnimationSamples,
+    curves: &[AnimationSlot],
+    now: Option<f64>,
+) -> SmallVec<[SeamPass; 2]> {
+    let passes = seam_passes_for(slots, offset_of);
+    if passes.is_empty() {
+        return SmallVec::new();
+    }
+    let mut values = AnimationValueMap::default();
+    passes
+        .into_iter()
+        .map(|(slot, shift)| {
+            let mut animations = animations.clone();
+            let shifted = shifted_offsets_for(slots, offset_of, slot, shift);
+            let offsets = super::ScrollOffsets {
+                slots,
+                offset_of: &shifted,
+            };
+            for (index, sample) in animations.entries_mut() {
+                let curve = &curves[index as usize];
+                if curve.curve.views(slot) {
+                    *sample = curve.sample(now, &offsets, &mut values);
+                }
+            }
+            SeamPass {
+                slot,
+                shift,
+                animations,
+            }
+        })
+        .collect()
 }
 
 #[derive(Clone, Copy)]
@@ -232,57 +311,12 @@ pub(crate) struct SpaceSamples<'a> {
 }
 
 impl<'a> SpaceSamples<'a> {
-    pub(crate) fn seam_passes(&self) -> SmallVec<[(u32, Vector2D<f32>); 2]> {
-        let mut passes = SmallVec::new();
-        for (slot, index) in self.slots.iter().zip(0_u32..) {
-            let (period_x, period_y) = slot.wrap_period();
-            if period_x.is_none() && period_y.is_none() {
-                continue;
-            }
-            let offset = (self.offset_of)(slot).unwrap_or(slot.offset);
-            let x = period_x.filter(|_| offset.x > slot.max_offset.x);
-            let y = period_y.filter(|_| offset.y > slot.max_offset.y);
-            if let Some(x) = x {
-                passes.push((index, Vector2D::new(-x, 0.0)));
-            }
-            if let Some(y) = y {
-                passes.push((index, Vector2D::new(0.0, -y)));
-            }
-            if let (Some(x), Some(y)) = (x, y) {
-                passes.push((index, Vector2D::new(-x, -y)));
-            }
-        }
-        passes
-    }
-
     pub(crate) fn seam_passes_with(
         &self,
         curves: &[AnimationSlot],
         now: Option<f64>,
     ) -> SmallVec<[SeamPass; 2]> {
-        let mut values = AnimationValueMap::default();
-        self.seam_passes()
-            .into_iter()
-            .map(|(slot, shift)| {
-                let mut animations = self.animations.clone();
-                let shifted = self.shifted_offsets(slot, shift);
-                let offsets = super::ScrollOffsets {
-                    slots: self.slots,
-                    offset_of: &shifted,
-                };
-                for (index, sample) in animations.entries_mut() {
-                    let curve = &curves[index as usize];
-                    if curve.curve.views(slot) {
-                        *sample = curve.sample(now, &offsets, &mut values);
-                    }
-                }
-                SeamPass {
-                    slot,
-                    shift,
-                    animations,
-                }
-            })
-            .collect()
+        seam_passes_for_animations(self.slots, self.offset_of, self.animations, curves, now)
     }
 
     pub(crate) fn shifted_offsets(
@@ -290,16 +324,7 @@ impl<'a> SpaceSamples<'a> {
         slot: u32,
         shift: Vector2D<f32>,
     ) -> impl Fn(&ScrollSlot) -> Option<Vector2D<f32>> + 'a {
-        let offset_of = self.offset_of;
-        let node = self.slots[slot as usize].node;
-        move |each: &ScrollSlot| {
-            let offset = offset_of(each).unwrap_or(each.offset);
-            Some(if each.node == node {
-                offset + shift
-            } else {
-                offset
-            })
-        }
+        shifted_offsets_for(self.slots, self.offset_of, slot, shift)
     }
 
     pub(crate) fn css(&self, space: Option<u32>) -> Affine {

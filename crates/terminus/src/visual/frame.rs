@@ -19,7 +19,7 @@ use euclid::default::{Point2D, Size2D, Vector2D};
 use smallvec::SmallVec;
 use stylo::properties::animated_properties::AnimationValueMap;
 
-use super::{AnimationSample, PaintOrder, SpaceSamples};
+use super::{AnimationSample, AnimationSamples, PaintOrder, SpaceSamples, space};
 use crate::kurbo::Affine;
 use crate::paint::compose::{self, ComposeOp, FilterGroup};
 use crate::paint::display_list::{DisplayList, ImageRef, Texture};
@@ -274,6 +274,12 @@ impl AnimationSlot {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SampledAnimations {
+    pub(crate) animations: AnimationSamples,
+    pub(crate) seam_passes: SmallVec<[space::SeamPass; 2]>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HitTarget {
     pub node: NodeId,
@@ -377,22 +383,68 @@ impl CommittedFrame {
         offset_of: &dyn Fn(&ScrollSlot) -> Option<Vector2D<f32>>,
         animation_now: Option<f64>,
     ) {
+        let sampled = self.sample_composed_animations(offset_of, animation_now);
+        self.compose_target_with_animations_into(
+            scene, target, images, filtered, vectors, offset_of, &sampled,
+        );
+    }
+
+    pub(crate) fn sample_composed_animations(
+        &self,
+        offset_of: &dyn Fn(&ScrollSlot) -> Option<Vector2D<f32>>,
+        animation_now: Option<f64>,
+    ) -> SampledAnimations {
+        let wrapped = wrapped_offsets(offset_of);
+        let offset_of: &dyn Fn(&ScrollSlot) -> Option<Vector2D<f32>> = &wrapped;
+        let animations = self.order.sample_composed_animations(
+            &self.presentation.composed.animations,
+            animation_now,
+            offset_of,
+        );
+        let seam_passes = space::seam_passes_for_animations(
+            self.order.slots(),
+            offset_of,
+            &animations,
+            self.order.animations(),
+            animation_now,
+        );
+        SampledAnimations {
+            animations,
+            seam_passes,
+        }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one composition's full inputs: the target, its size, the three pixel tables, \
+                  live scroll offsets, and pre-sampled animations"
+    )]
+    pub(crate) fn compose_target_with_animations_into(
+        &self,
+        scene: &mut DisplayList,
+        target: (u32, u32),
+        images: &[Option<ImageRef>],
+        filtered: &[Option<Texture>],
+        vectors: &[Option<Texture>],
+        offset_of: &dyn Fn(&ScrollSlot) -> Option<Vector2D<f32>>,
+        animations: &SampledAnimations,
+    ) {
         let wrapped = wrapped_offsets(offset_of);
         let offset_of: &dyn Fn(&ScrollSlot) -> Option<Vector2D<f32>> = &wrapped;
         let composed = &self.presentation.composed;
-        let animations =
-            self.order
-                .sample_composed_animations(&composed.animations, animation_now, offset_of);
         let stickies = self.order.sample_composed_stickies(
             &composed.stickies,
             self.device_pixel_ratio,
             offset_of,
         );
-        let anchored =
-            self.order
-                .sample_anchored(&animations, &stickies, self.device_pixel_ratio, offset_of);
+        let anchored = self.order.sample_anchored(
+            &animations.animations,
+            &stickies,
+            self.device_pixel_ratio,
+            offset_of,
+        );
         let samples = self.order.space_samples(
-            &animations,
+            &animations.animations,
             &stickies,
             &anchored,
             self.device_pixel_ratio,
@@ -410,7 +462,7 @@ impl CommittedFrame {
             &self.presentation.filter_groups,
             filtered,
             &samples,
-            &samples.seam_passes_with(self.order.animations(), animation_now),
+            &animations.seam_passes,
         );
     }
 
@@ -1138,5 +1190,43 @@ mod tests {
             .expect("escapee hit");
         assert_eq!(hit.node, escapee);
         assert_eq!(hit.scroll, None, "the escapee left both scrollers");
+    }
+
+    #[test]
+    fn sample_composed_animations_matches_across_step_and_delay_plateaus() {
+        let mut document: Document<()> = Document::new(device(), "page", ());
+        document.add_stylesheet(
+            "page { width: 200px; height: 200px; }
+             .mover { position: absolute; left: 0; top: 0; width: 40px; height: 40px;
+                      background-color: blue;
+                      animation: step-slide 2s steps(2, end) 1s infinite; }
+             @keyframes step-slide {
+                 from { transform: translateX(20px); }
+                 to { transform: translateX(100px); }
+             }",
+            StylesheetOrigin::Author,
+        );
+        let root = document.document_element().id();
+        let mover = document.create_element("view", ());
+        document.add_class(mover, "mover");
+        document.append_child(root, mover);
+        document.render();
+        document.advance_animations(0.0);
+        let frame = document.commit();
+        assert!(frame.has_live_curves());
+
+        let delay_a = frame.sample_composed_animations(&|_| None, Some(0.1));
+        let delay_b = frame.sample_composed_animations(&|_| None, Some(0.8));
+        assert_eq!(delay_a, delay_b, "samples stay identical during delay");
+
+        let step0_a = frame.sample_composed_animations(&|_| None, Some(1.1));
+        let step0_b = frame.sample_composed_animations(&|_| None, Some(1.9));
+        assert_ne!(delay_b, step0_a, "entering active phase changes sample");
+        assert_eq!(step0_a, step0_b, "samples stay identical within step 0");
+
+        let step1_a = frame.sample_composed_animations(&|_| None, Some(2.1));
+        let step1_b = frame.sample_composed_animations(&|_| None, Some(2.8));
+        assert_ne!(step0_b, step1_a, "crossing step boundary changes sample");
+        assert_eq!(step1_a, step1_b, "samples stay identical within step 1");
     }
 }

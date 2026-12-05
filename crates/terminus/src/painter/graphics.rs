@@ -3,15 +3,20 @@
 //! Built on the thread that owns the window, because creating a surface from
 //! a window handle is a main-thread-only call on macOS — and that is the same
 //! thread that draws, so it is never handed anywhere: every acquire, render
-//! and present happens on the thread that built the painter. Rendering into the
-//! retained target texture and presenting it are separate steps: the target is
-//! re-rendered only when a new scene was produced, while surface
-//! invalidation and re-exposure re-present the retained target with a blit
-//! alone.
+//! and present happens on the thread that built the painter.
 //!
-//! A frame is three calls in order: [`WindowGraphics::acquire`], then
-//! [`WindowGraphics::render_to_target`] if a new scene was produced, then
-//! [`WindowGraphics::present`]. Acquiring first is deliberate. On
+//! When a new scene is rendered for an acquired swap-chain image,
+//! [`WindowGraphics::render_and_present`] renders directly into the swap-chain
+//! texture (using the surface's negotiated `Rgba8Unorm` or `Bgra8Unorm`
+//! format) and presents it with no intermediate offscreen target and no
+//! full-screen blit. During live resize, if an acquired swap-chain image still
+//! holds the previous dimensions, it renders unscaled (cropped or clear-padded)
+//! until surface reconfiguration. An intermediate [`RetainedTarget`] is
+//! allocated and populated lazily only when an unchanged frame must be
+//! re-presented from cache ([`WindowGraphics::present`]) or read back on the
+//! CPU ([`WindowGraphics::capture_frame`]).
+//!
+//! Acquiring first ([`WindowGraphics::acquire`]) is deliberate. On
 //! `PresentMode::AutoVsync` the swap chain hands over an image only once one
 //! is free, so `acquire` is where a frame's back-pressure lands, and every
 //! swap-chain image in flight is another display refresh between the wait and
@@ -57,7 +62,8 @@ pub(super) enum FrameAcquisition {
 pub(super) struct WindowGraphics {
     gpu: Arc<SharedGpu>,
     surface: WindowSurface,
-    target: RetainedTarget,
+    target: Option<RetainedTarget>,
+    retained_valid: bool,
     raster: Raster,
     filters: FilterTextures,
     vectors: VectorTextures,
@@ -66,7 +72,7 @@ pub(super) struct WindowGraphics {
 struct WindowSurface {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
-    blitter: wgpu::util::TextureBlitter,
+    blitter: Option<wgpu::util::TextureBlitter>,
 }
 
 struct RetainedTarget {
@@ -169,17 +175,16 @@ impl WindowGraphics {
             view_formats: vec![],
         };
         gpu.configure(&surface, &config);
-        let blitter = wgpu::util::TextureBlitter::new(&gpu.device, format);
-        let target = RetainedTarget::new(&gpu.device, width, height);
         let raster = Raster::new(&gpu);
         Ok(Self {
             gpu,
             surface: WindowSurface {
                 surface,
                 config,
-                blitter,
+                blitter: None,
             },
-            target,
+            target: None,
+            retained_valid: false,
             raster,
             filters: FilterTextures::default(),
             vectors: VectorTextures::default(),
@@ -192,8 +197,8 @@ impl WindowGraphics {
             && (self.surface.config.width != size.width
                 || self.surface.config.height != size.height)
         {
-            let device = &self.gpu.device;
-            self.target = RetainedTarget::new(device, size.width, size.height);
+            self.target = None;
+            self.retained_valid = false;
             self.surface.config.width = size.width;
             self.surface.config.height = size.height;
             self.gpu
@@ -235,21 +240,66 @@ impl WindowGraphics {
         }))
     }
 
+    pub(super) fn has_retained_target(&self, size: FrameSize) -> bool {
+        let (width, height) = (size.width.max(1), size.height.max(1));
+        self.retained_valid
+            && self
+                .target
+                .as_ref()
+                .is_some_and(|target| target.width == width && target.height == height)
+    }
+
     pub(super) fn render_to_target(
         &mut self,
         scene: &DisplayList,
         size: FrameSize,
     ) -> Result<(), PainterError> {
         self.configure_for(size);
+        let (width, height) = (size.width.max(1), size.height.max(1));
+        let needs_target = self
+            .target
+            .as_ref()
+            .is_none_or(|target| target.width != width || target.height != height);
+        if needs_target {
+            self.target = Some(RetainedTarget::new(&self.gpu.device, width, height));
+        }
+        self.retained_valid = false;
+        let target = self
+            .target
+            .as_ref()
+            .expect("the retained target was ensured above");
         self.raster
-            .render_to_texture(
-                scene,
-                &self.target.view,
-                self.target.width,
-                self.target.height,
-                CANVAS,
-            )
-            .map_err(|error| PainterError::Render(error.to_string()))
+            .render_to_texture(scene, &target.view, target.width, target.height, CANVAS)
+            .map_err(|error| PainterError::Render(error.to_string()))?;
+        self.retained_valid = true;
+        Ok(())
+    }
+
+    pub(super) fn render_and_present(
+        &mut self,
+        scene: &DisplayList,
+        acquired: AcquiredFrame,
+    ) -> Result<(), PainterError> {
+        let AcquiredFrame {
+            texture: surface_texture,
+            reconfigure_after,
+        } = acquired;
+        let (width, height) = (
+            surface_texture.texture.width(),
+            surface_texture.texture.height(),
+        );
+        let output_view = surface_texture
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        self.retained_valid = false;
+        self.raster
+            .render_to_texture(scene, &output_view, width, height, CANVAS)
+            .map_err(|error| PainterError::Render(error.to_string()))?;
+        self.gpu.queue.present(surface_texture);
+        if reconfigure_after {
+            self.reconfigure();
+        }
+        Ok(())
     }
 
     pub(super) fn prepare_vectors(
@@ -309,11 +359,31 @@ impl WindowGraphics {
         self.filters.forget();
     }
 
+    #[cfg(all(test, target_os = "macos", feature = "painter-test-utils"))]
+    pub(super) fn from_surface_for_test(
+        gpu: Arc<SharedGpu>,
+        surface: wgpu::Surface<'static>,
+        size: FrameSize,
+    ) -> Result<Self, PainterError> {
+        Self::from_surface(gpu, surface, size)
+    }
+
+    pub(super) fn forget_target(&mut self) {
+        self.filters.forget();
+        self.target = None;
+        self.retained_valid = false;
+    }
+
     pub(super) fn present(&mut self, acquired: AcquiredFrame) {
         let AcquiredFrame {
             texture: surface_texture,
             reconfigure_after,
         } = acquired;
+        let target = self
+            .target
+            .as_ref()
+            .filter(|_| self.retained_valid)
+            .expect("present requires a rendered retained target");
         let SharedGpu { device, queue, .. } = &*self.gpu;
         let output_view = surface_texture
             .texture
@@ -321,9 +391,12 @@ impl WindowGraphics {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("painter window blit"),
         });
-        self.surface
+        let format = self.surface.config.format;
+        let blitter = self
+            .surface
             .blitter
-            .copy(device, &mut encoder, &self.target.view, &output_view);
+            .get_or_insert_with(|| wgpu::util::TextureBlitter::new(device, format));
+        blitter.copy(device, &mut encoder, &target.view, &output_view);
         self.gpu.submit([encoder.finish()]);
         queue.present(surface_texture);
         if reconfigure_after {
@@ -333,13 +406,18 @@ impl WindowGraphics {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn capture_frame(&mut self, size: FrameSize) -> Result<Vec<u8>, PainterError> {
-        if self.target.width != size.width || self.target.height != size.height {
+        let Some(target) = self.target.as_ref().filter(|_| self.retained_valid) else {
+            return Err(PainterError::Render(
+                "the window target has no retained frame to capture".to_owned(),
+            ));
+        };
+        if target.width != size.width || target.height != size.height {
             return Err(PainterError::Render(format!(
                 "the window target is {}\u{d7}{}, not the {}\u{d7}{} being captured",
-                self.target.width, self.target.height, size.width, size.height
+                target.width, target.height, size.width, size.height
             )));
         }
-        read_texture(&self.gpu, &self.target.texture, size.width, size.height)
+        read_texture(&self.gpu, &target.texture, size.width, size.height)
             .map_err(|error| PainterError::Gpu(error.to_string()))
     }
 }
@@ -490,6 +568,52 @@ mod tests {
                 size.height
             );
         }
+        drop(window);
+        drop(layer);
+    }
+
+    #[test]
+    fn a_direct_window_present_skips_retained_target_until_capture_or_re_present() {
+        let layer = CAMetalLayer::new();
+        let size = FrameSize {
+            width: 80,
+            height: 60,
+        };
+        let mut window = window_over(&layer, size);
+        let mut headless = Headless::new().expect("a usable GPU adapter is mandatory");
+
+        let acquired = loop {
+            match window
+                .acquire(size)
+                .expect("the layer's swap chain hands out images")
+            {
+                FrameAcquisition::Ready(acquired) => break acquired,
+                FrameAcquisition::Retry => {}
+            }
+        };
+        window
+            .render_and_present(&scene(size), acquired)
+            .expect("direct swapchain render succeeds");
+        assert!(
+            window.target.is_none(),
+            "direct render allocates no intermediate retained target"
+        );
+        assert!(
+            !window.has_retained_target(size),
+            "direct render leaves retained target unpopulated"
+        );
+        assert!(
+            window.surface.blitter.is_none(),
+            "direct render builds no texture blitter"
+        );
+
+        let captured = present_and_capture(&mut window, size);
+        assert!(window.has_retained_target(size));
+        let expected = headless
+            .render(&scene(size), size.width, size.height, CANVAS)
+            .expect("the headless render succeeds");
+        assert_eq!(captured, expected);
+
         drop(window);
         drop(layer);
     }
