@@ -7622,8 +7622,6 @@ fn ordinary_removals_do_not_stall_synchronously_until_high_watermark() {
         .expect("main-thread script");
 
     let epoch_before = js_runtime.gc_epoch();
-    // Typical 32-200 row list updates must not run a synchronous JS_RunGC stall
-    // inside `finish_batch`.
     runtime
         .evaluate_module(
             &mut js_runtime,

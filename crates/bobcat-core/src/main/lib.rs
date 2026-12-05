@@ -214,6 +214,9 @@ async fn group_task(context: Rc<GroupContext>, mut attach: mpsc::UnboundedReceiv
             Some(finished) = views.join_next_with_id(), if !views.is_empty() => {
                 finish_view(&context, finished, &mut outboxes);
             }
+            (page, expected_epoch) = context.gc.wait_due() => {
+                context.gc.run_due(page, expected_epoch).await;
+            }
         }
     }
     while let Some(finished) = views.join_next_with_id().await {

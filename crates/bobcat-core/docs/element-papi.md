@@ -165,6 +165,6 @@ own handle, while what no handle could ever name goes with it — host-owned tex
 nodes and a host's shadow tree in full. Generated `raw-text` content has no DOM
 node. Ordinary element removals below `HIGH_WATERMARK_REMOVALS` (2048) defer
 `JS_RunGC` to a group-wide coalesced idle/post-publish `JobKind::GarbageCollect`
-task (`DeferredGc`) after frame publication so `Painter` renders in parallel
-without commit stalls; only batches crossing `HIGH_WATERMARK_REMOVALS` collect
-synchronously as a safety ceiling.
+job (`DeferredGc`, driven inside `group_task`) after frame publication so `Painter`
+renders in parallel without commit stalls; only batches crossing
+`HIGH_WATERMARK_REMOVALS` collect synchronously as a safety ceiling.

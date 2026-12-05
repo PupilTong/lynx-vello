@@ -694,16 +694,8 @@ enum Checkpoint<'a> {
 
 impl std::error::Error for MainThreadError {}
 
-/// Synchronous safety ceiling for uncollected element removals in a single
-/// batch. Ordinary 32-200 row updates stay below this ceiling and collect
-/// asynchronously via the deferred idle/post-publish scheduler so `JS_RunGC`
-/// never stalls the critical frame-commit path; only pathological tight loops
-/// that detach thousands of elements without yielding hit this ceiling.
 pub(crate) const HIGH_WATERMARK_REMOVALS: u32 = 2048;
 
-/// Soft pending-removal threshold at which deferred collection stops
-/// debouncing across an active frame/vsync burst and schedules a post-publish
-/// cleanup job immediately after the current frame is published.
 pub(crate) const SOFT_WATERMARK_REMOVALS: u32 = 512;
 
 pub(crate) struct DocumentIngredients {

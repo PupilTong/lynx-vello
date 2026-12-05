@@ -130,7 +130,8 @@
 //! - **the top loop's turn** — one per engine thread, inside
 //!   [`JsThread::run`](crate::jobs::JsThread), waiting on its `main` task finishing versus a job
 //!   having been pushed;
-//! - **thread lifetime** — `group_task` and `serve_workers`, each waiting on attach versus join;
+//! - **thread lifetime** — `group_task` (waiting on attach, view join, and deferred GC deadlines)
+//!   and `serve_workers`;
 //! - **an object's lifetime** — one [`Lifetime::serve`] per view and per worker, waiting on the end
 //!   versus the next task of that object to finish;
 //! - **a realm's clock** — one [`serve_clock`] per live realm, a view's and a worker's alike,
@@ -727,9 +728,13 @@ impl RealmOwner for Page {
             || page.frame_due.get().is_some()
             || page.pending_begin_frame.get().is_some()
             || runtime.has_active_frame_work();
-        page.context
-            .gc
-            .update(page, pending, js.gc_epoch(), frame_busy, &page.context);
+        page.context.gc.update(
+            page,
+            pending,
+            js.gc_epoch(),
+            frame_busy,
+            page.context.gc.now(),
+        );
     }
 
     fn on_end(&self) {
@@ -749,10 +754,7 @@ impl RealmOwner for Page {
         }
         owner::after_end(page, |realm, js| {
             if let Some(runtime) = realm.as_deref_mut() {
-                runtime.sync_gc_epoch(js);
-                if runtime.pending_removals() > 0 {
-                    let _ = runtime.collect_garbage(js);
-                }
+                let _ = runtime.collect_garbage(js);
             }
         })
         .await;
@@ -988,12 +990,13 @@ struct PendingPage {
 struct DeferredGcState {
     pages: Vec<PendingPage>,
     first_pending_at: Option<ClockInstant>,
-    running: bool,
 }
 
 pub(super) struct DeferredGc {
     state: RefCell<DeferredGcState>,
     deadline: watch::Sender<Option<ClockInstant>>,
+    #[cfg(test)]
+    test_clock: Cell<Option<ClockInstant>>,
 }
 
 impl DeferredGc {
@@ -1002,10 +1005,23 @@ impl DeferredGc {
             state: RefCell::new(DeferredGcState {
                 pages: Vec::new(),
                 first_pending_at: None,
-                running: false,
             }),
             deadline: watch::channel(None).0,
+            #[cfg(test)]
+            test_clock: Cell::new(None),
         }
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(clippy::unused_self, reason = "test builds read test_clock")
+    )]
+    fn now(&self) -> ClockInstant {
+        #[cfg(test)]
+        if let Some(now) = self.test_clock.get() {
+            return now;
+        }
+        ClockInstant::now()
     }
 
     fn set_deadline(&self, next: Option<ClockInstant>) {
@@ -1024,7 +1040,7 @@ impl DeferredGc {
         removals: u32,
         epoch: u64,
         frame_busy: bool,
-        context: &Rc<GroupContext>,
+        now: ClockInstant,
     ) {
         let mut state = self.state.borrow_mut();
         state.pages.retain(|entry| {
@@ -1061,7 +1077,6 @@ impl DeferredGc {
             self.set_deadline(None);
             return;
         }
-        let now = ClockInstant::now();
         let first = *state.first_pending_at.get_or_insert(now);
         let max_deadline = first + DEFERRED_COLLECTION_MAX_AGE;
         if total_pending >= SOFT_WATERMARK_REMOVALS || now >= max_deadline {
@@ -1069,15 +1084,6 @@ impl DeferredGc {
         } else if pending_changed || frame_busy || self.deadline.borrow().is_none() {
             let next = (now + DEFERRED_COLLECTION_DELAY).min(max_deadline);
             self.set_deadline(Some(next));
-        }
-        if !state.running {
-            state.running = true;
-            let weak_context = Rc::downgrade(context);
-            let receiver = self.deadline.subscribe();
-            drop(state);
-            context
-                .thread
-                .spawn(serve_deferred_gc(weak_context, receiver));
         }
     }
 
@@ -1117,60 +1123,85 @@ impl DeferredGc {
             state.first_pending_at = None;
             self.set_deadline(None);
         } else {
-            self.set_deadline(Some(ClockInstant::now()));
+            self.set_deadline(Some(self.now()));
         }
     }
-}
 
-async fn serve_deferred_gc(
-    context: Weak<GroupContext>,
-    mut deadlines: watch::Receiver<Option<ClockInstant>>,
-) {
-    let mut armed: Option<ClockInstant> = None;
-    let mut sleep = pin!(crate::clock::sleep_until(ClockInstant::now()));
-    loop {
-        let deadline = *deadlines.borrow_and_update();
-        if deadline != armed {
-            if let Some(deadline) = deadline {
-                sleep.set(crate::clock::sleep_until(deadline));
+    pub(super) async fn wait_due(&self) -> (Rc<Page>, u64) {
+        let mut deadlines = self.deadline.subscribe();
+        let mut armed: Option<ClockInstant> = None;
+        let mut sleep = pin!(crate::clock::sleep_until(ClockInstant::now()));
+        loop {
+            let deadline = *deadlines.borrow_and_update();
+            if deadline != armed {
+                if let Some(deadline) = deadline {
+                    sleep.set(crate::clock::sleep_until(deadline));
+                }
+                armed = deadline;
             }
-            armed = deadline;
-        }
-        tokio::select! {
-            () = &mut sleep, if armed.is_some() => {
-                armed = None;
-                let target = {
-                    let Some(context) = context.upgrade() else {
-                        return;
-                    };
-                    context.gc.take_target()
-                };
-                let Some((page, expected_epoch)) = target else {
-                    continue;
-                };
-                let report_page = Rc::downgrade(&page);
-                let ran = owner::enter(&page, JobKind::GarbageCollect, move |runtime, js| {
-                    runtime.sync_gc_epoch(js);
-                    if js.gc_epoch() == expected_epoch
-                        && let Err(error) = runtime.collect_garbage(js)
-                        && let Some(page) = report_page.upgrade()
-                    {
-                        policy::report(&page, Scene::HostCall, error.into_script_error());
+            tokio::select! {
+                () = &mut sleep, if armed.is_some() => {
+                    armed = None;
+                    if let Some(target) = self.take_target() {
+                        return target;
                     }
-                });
-                drop(page);
-                if ran.await.is_none()
-                    && let Some(context) = context.upgrade()
-                {
-                    context.gc.rearm_if_pending();
                 }
-            }
-            changed = deadlines.changed() => {
-                if changed.is_err() {
-                    return;
+                changed = deadlines.changed() => {
+                    if changed.is_err() {
+                        std::future::pending::<()>().await;
+                    }
                 }
             }
         }
+    }
+
+    pub(super) async fn run_due(&self, page: Rc<Page>, expected_epoch: u64) {
+        let report_page = Rc::downgrade(&page);
+        let ran = owner::enter(&page, JobKind::GarbageCollect, move |runtime, js| {
+            runtime.sync_gc_epoch(js);
+            if js.gc_epoch() == expected_epoch
+                && let Err(error) = runtime.collect_garbage(js)
+                && let Some(page) = report_page.upgrade()
+            {
+                policy::report(&page, Scene::HostCall, error.into_script_error());
+            }
+        });
+        drop(page);
+        if ran.await.is_none() {
+            self.rearm_if_pending();
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn pause_clock(&self, now: ClockInstant) {
+        self.test_clock.set(Some(now));
+    }
+
+    #[cfg(test)]
+    pub(super) fn advance_clock(&self, delta: Duration) -> ClockInstant {
+        let next = self.now() + delta;
+        self.test_clock.set(Some(next));
+        next
+    }
+
+    #[cfg(test)]
+    pub(super) fn armed_deadline(&self) -> Option<ClockInstant> {
+        *self.deadline.borrow()
+    }
+
+    #[cfg(test)]
+    pub(super) async fn step_if_due(&self) -> bool {
+        let Some(deadline) = *self.deadline.borrow() else {
+            return false;
+        };
+        if self.now() < deadline {
+            return false;
+        }
+        let Some((page, expected_epoch)) = self.take_target() else {
+            return false;
+        };
+        self.run_due(page, expected_epoch).await;
+        true
     }
 }
 

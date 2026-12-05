@@ -214,13 +214,6 @@ impl JsThreadHandle {
         async move { answer.await.ok() }
     }
 
-    pub(crate) fn spawn(&self, future: impl Future<Output = ()> + 'static) {
-        let Some(thread) = self.0.upgrade() else {
-            return;
-        };
-        thread.local.spawn_local(future);
-    }
-
     pub(crate) fn spawn_into(
         &self,
         tasks: &mut JoinSet<()>,

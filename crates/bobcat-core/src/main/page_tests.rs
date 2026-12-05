@@ -5006,6 +5006,8 @@ async fn live_elements(page: &Rc<Page>) -> usize {
 fn normal_row_update_publishes_without_synchronous_gc_and_reclaims_when_idle() {
     on_a_js_thread(|thread| async move {
         let (context, _workers) = group(&thread);
+        let t0 = ClockInstant::now();
+        context.gc.pause_clock(t0);
         let mut owned = OwnedPage::new(Rc::clone(&context));
         let booted = owned.boot(&list_removal_script(100)).await;
         assert_eq!(live_elements(&owned.page).await, 102);
@@ -5039,15 +5041,20 @@ fn normal_row_update_publishes_without_synchronous_gc_and_reclaims_when_idle() {
             102,
             "detached elements stay uncollected until the deferred idle pass runs FinalizationRegistry"
         );
+        assert_eq!(
+            context.gc.armed_deadline(),
+            Some(t0 + DEFERRED_COLLECTION_DELAY)
+        );
+        assert!(
+            !context.gc.step_if_due().await,
+            "deferred idle collection waits for the idle delay"
+        );
 
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while gc_epoch(&context) == epoch_before {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "deferred idle collection never ran"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
-        }
+        context.gc.advance_clock(DEFERRED_COLLECTION_DELAY);
+        assert!(
+            context.gc.step_if_due().await,
+            "deferred idle collection runs once the idle delay elapses"
+        );
         assert_eq!(gc_epoch(&context), epoch_before + 1);
         assert_eq!(pending_removals(&owned.page).await, 0);
         assert_eq!(
@@ -5055,6 +5062,7 @@ fn normal_row_update_publishes_without_synchronous_gc_and_reclaims_when_idle() {
             2,
             "idle collection reclaimed all 100 detached elements"
         );
+        assert_eq!(context.gc.armed_deadline(), None);
     });
 }
 
@@ -5062,11 +5070,13 @@ fn normal_row_update_publishes_without_synchronous_gc_and_reclaims_when_idle() {
 fn active_vsync_burst_coalesces_deferred_gc_until_idle() {
     on_a_js_thread(|thread| async move {
         let (context, _workers) = group(&thread);
+        let t0 = ClockInstant::now();
+        context.gc.pause_clock(t0);
         let mut owned = OwnedPage::new(Rc::clone(&context));
         owned.boot(&list_removal_script(120)).await;
         let epoch_before = gc_epoch(&context);
 
-        for _ in 0..3 {
+        for step in 0..3 {
             owned
                 .page
                 .apply(vec![
@@ -5083,17 +5093,21 @@ fn active_vsync_burst_coalesces_deferred_gc_until_idle() {
                 epoch_before,
                 "active frame burst coalesces deferred GC instead of collecting mid-burst"
             );
-            tokio::time::sleep(std::time::Duration::from_millis(8)).await;
+            let expected_deadline =
+                t0 + Duration::from_millis(8 * step) + DEFERRED_COLLECTION_DELAY;
+            assert_eq!(context.gc.armed_deadline(), Some(expected_deadline));
+            context.gc.advance_clock(Duration::from_millis(8));
+            assert!(
+                !context.gc.step_if_due().await,
+                "8ms frame cadence debounces the 32ms deferred GC deadline"
+            );
         }
 
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while gc_epoch(&context) == epoch_before {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "coalesced idle collection never ran after the burst"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
-        }
+        context.gc.advance_clock(Duration::from_millis(24));
+        assert!(
+            context.gc.step_if_due().await,
+            "coalesced idle collection runs once the burst stops"
+        );
         assert_eq!(
             gc_epoch(&context),
             epoch_before + 1,
@@ -5101,6 +5115,7 @@ fn active_vsync_burst_coalesces_deferred_gc_until_idle() {
         );
         assert_eq!(pending_removals(&owned.page).await, 0);
         assert_eq!(live_elements(&owned.page).await, 2);
+        assert_eq!(context.gc.armed_deadline(), None);
     });
 }
 
@@ -5108,6 +5123,8 @@ fn active_vsync_burst_coalesces_deferred_gc_until_idle() {
 fn soft_watermark_collects_post_publish_without_waiting_for_idle_or_high_watermark() {
     on_a_js_thread(|thread| async move {
         let (context, _workers) = group(&thread);
+        let t0 = ClockInstant::now();
+        context.gc.pause_clock(t0);
         let mut owned = OwnedPage::new(Rc::clone(&context));
         let rows = usize::try_from(crate::main::runtime::SOFT_WATERMARK_REMOVALS).unwrap() + 88;
         let booted = owned.boot(&list_removal_script(rows)).await;
@@ -5134,16 +5151,56 @@ fn soft_watermark_collects_post_publish_without_waiting_for_idle_or_high_waterma
             epoch_before,
             "even above the soft watermark, collection is deferred past frame publication"
         );
-
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while gc_epoch(&context) == epoch_before {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "post-publish soft-watermark collection never ran"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
-        }
+        assert_eq!(
+            context.gc.armed_deadline(),
+            Some(t0),
+            "crossing the soft watermark arms an immediate post-publish deadline"
+        );
+        assert!(
+            context.gc.step_if_due().await,
+            "post-publish soft-watermark collection runs without waiting for idle"
+        );
         assert_eq!(gc_epoch(&context), epoch_before + 1);
+        assert_eq!(live_elements(&owned.page).await, 2);
+    });
+}
+
+#[test]
+fn wait_due_and_run_due_collect_soft_watermark_without_detached_spawn() {
+    on_a_js_thread(|thread| async move {
+        let (context, _workers) = group(&thread);
+        let mut gc_tasks = task::JoinSet::new();
+        let gc = Rc::clone(&context.gc);
+        gc_tasks.spawn_local(async move {
+            let (page, expected_epoch) = gc.wait_due().await;
+            gc.run_due(page, expected_epoch).await;
+        });
+
+        let mut owned = OwnedPage::new(Rc::clone(&context));
+        let rows = usize::try_from(crate::main::runtime::SOFT_WATERMARK_REMOVALS).unwrap() + 88;
+        owned.boot(&list_removal_script(rows)).await;
+        let epoch_before = gc_epoch(&context);
+
+        owned
+            .page
+            .apply(vec![
+                ToMain::Vsync(16.0),
+                ToMain::PageUpdate(PageUpdate::Data {
+                    data: format!(r#"{{"remove":{rows}}}"#),
+                    processor_name: String::new(),
+                    reset: false,
+                }),
+            ])
+            .await;
+        assert_eq!(gc_epoch(&context), epoch_before);
+
+        gc_tasks
+            .join_next()
+            .await
+            .expect("the group GC driver task ran")
+            .expect("wait_due/run_due completed without panic");
+        assert_eq!(gc_epoch(&context), epoch_before + 1);
+        assert_eq!(pending_removals(&owned.page).await, 0);
         assert_eq!(live_elements(&owned.page).await, 2);
     });
 }
@@ -5152,6 +5209,8 @@ fn soft_watermark_collects_post_publish_without_waiting_for_idle_or_high_waterma
 fn two_views_in_a_group_share_one_coalesced_deferred_gc() {
     on_a_js_thread(|thread| async move {
         let (context, _workers) = group(&thread);
+        let t0 = ClockInstant::now();
+        context.gc.pause_clock(t0);
         let mut first = OwnedPage::new(Rc::clone(&context));
         let mut second = OwnedPage::new(Rc::clone(&context));
         first.boot(&list_removal_script(50)).await;
@@ -5175,16 +5234,13 @@ fn two_views_in_a_group_share_one_coalesced_deferred_gc() {
             })])
             .await;
         assert_eq!(gc_epoch(&context), epoch_before);
+        assert_eq!(
+            context.gc.armed_deadline(),
+            Some(t0 + DEFERRED_COLLECTION_DELAY)
+        );
 
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while gc_epoch(&context) == epoch_before {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "shared deferred GC never ran"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
-        }
-        tokio::time::sleep(DEFERRED_COLLECTION_DELAY + std::time::Duration::from_millis(20)).await;
+        context.gc.advance_clock(DEFERRED_COLLECTION_DELAY);
+        assert!(context.gc.step_if_due().await);
         assert_eq!(
             gc_epoch(&context),
             epoch_before + 1,
@@ -5194,6 +5250,7 @@ fn two_views_in_a_group_share_one_coalesced_deferred_gc() {
         assert_eq!(pending_removals(&second.page).await, 0);
         assert_eq!(live_elements(&first.page).await, 2);
         assert_eq!(live_elements(&second.page).await, 2);
+        assert_eq!(context.gc.armed_deadline(), None);
     });
 }
 
@@ -5201,6 +5258,8 @@ fn two_views_in_a_group_share_one_coalesced_deferred_gc() {
 fn ending_first_view_before_deferred_gc_still_collects_remaining_sibling() {
     on_a_js_thread(|thread| async move {
         let (context, mut workers) = group(&thread);
+        let t0 = ClockInstant::now();
+        context.gc.pause_clock(t0);
         let mut first = OwnedPage::new(Rc::clone(&context));
         let mut second = OwnedPage::new(Rc::clone(&context));
         first.boot(&list_removal_script(50)).await;
@@ -5224,24 +5283,116 @@ fn ending_first_view_before_deferred_gc_still_collects_remaining_sibling() {
             })])
             .await;
 
-        // Cancel and dispose the first view while both views have pending removals.
         let mut backgrounds = Vec::new();
         while let Ok(WorkerCommand::Start(background)) = workers.try_recv() {
             backgrounds.push(background);
         }
         first.token.cancel();
         let mut first_bg = backgrounds.remove(0);
+        let owner = task::spawn_local({
+            let page = Rc::clone(&first.page);
+            async move {
+                page.run_owner().await;
+            }
+        });
+        while let Some(message) = first_bg.messages.recv().await {
+            if is_dispose(&message) {
+                break;
+            }
+        }
+        assert_eq!(gc_epoch(&context), epoch_before);
+        assert_eq!(
+            context.gc.armed_deadline(),
+            Some(t0 + DEFERRED_COLLECTION_DELAY)
+        );
+
+        context.gc.advance_clock(DEFERRED_COLLECTION_DELAY);
+        assert!(
+            context.gc.step_if_due().await,
+            "remaining sibling view still drains its deferred GC while first is disposing"
+        );
+        assert_eq!(gc_epoch(&context), epoch_before + 1);
+        assert_eq!(pending_removals(&second.page).await, 0);
+        assert_eq!(live_elements(&second.page).await, 2);
+
+        acknowledge_disposal(&first_bg);
+        owner.await.expect("first owner finished cleanly");
+    });
+}
+
+#[test]
+fn tearing_down_view_with_unattached_orphans_drains_finalizers_for_sibling() {
+    on_a_js_thread(|thread| async move {
+        let (context, mut workers) = group(&thread);
+        let t0 = ClockInstant::now();
+        context.gc.pause_clock(t0);
+        let mut first = OwnedPage::new(Rc::clone(&context));
+        let mut second = OwnedPage::new(Rc::clone(&context));
+        first
+            .boot(
+                r"
+                globalThis.renderPage = function () {
+                  __CreatePage('card', 0);
+                  for (let i = 0; i < 64; i += 1) {
+                    __CreateView(0);
+                  }
+                };
+                ",
+            )
+            .await;
+        second.boot(&list_removal_script(50)).await;
+
+        assert_eq!(pending_removals(&first.page).await, 0);
+        let mut backgrounds = Vec::new();
+        while let Ok(WorkerCommand::Start(background)) = workers.try_recv() {
+            backgrounds.push(background);
+        }
+        let epoch_before_teardown = gc_epoch(&context);
+        first.token.cancel();
+        let mut first_bg = backgrounds.remove(0);
         tokio::join!(first.page.run_owner(), answer_disposal(&mut first_bg));
 
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while pending_removals(&second.page).await > 0 {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "remaining sibling view never drained its deferred GC"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
-        }
-        assert!(gc_epoch(&context) > epoch_before);
+        assert!(
+            gc_epoch(&context) > epoch_before_teardown,
+            "teardown collects unconditionally even when pending_removals == 0"
+        );
+        assert!(
+            first
+                .events()
+                .iter()
+                .all(|event| matches!(event, EngineEvent::ScriptFinished)),
+            "first view tore down without script or panic errors"
+        );
+
+        let epoch_after_teardown = gc_epoch(&context);
+        second
+            .page
+            .apply(vec![ToMain::PageUpdate(PageUpdate::Data {
+                data: r#"{"remove":50}"#.to_owned(),
+                processor_name: String::new(),
+                reset: false,
+            })])
+            .await;
+        assert!(
+            second
+                .events()
+                .iter()
+                .all(|event| matches!(event, EngineEvent::ScriptFinished)),
+            "sibling view drained jobs cleanly without realm error"
+        );
+        assert_eq!(pending_removals(&second.page).await, 50);
+
+        context.gc.advance_clock(DEFERRED_COLLECTION_DELAY);
+        assert!(context.gc.step_if_due().await);
+        assert_eq!(gc_epoch(&context), epoch_after_teardown + 1);
+        assert_eq!(pending_removals(&second.page).await, 0);
         assert_eq!(live_elements(&second.page).await, 2);
+        assert!(
+            second
+                .events()
+                .iter()
+                .all(|event| matches!(event, EngineEvent::ScriptFinished)),
+            "sibling view completed its own deferred GC without realm error"
+        );
     });
 }
