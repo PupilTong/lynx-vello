@@ -14,8 +14,15 @@
 //! plain clip is intersected into the strips of what it holds with no layer
 //! texture, a rectangle one by the same fast path, unless the list marked
 //! it isolated because a blend opens inside it ([`Item::PushClip`]). A glyph
-//! run is outlined by glifo through [`Glyphs`], with the outline cache the
-//! backend keeps across renders.
+//! run is drawn through `vello_gpu`'s `glifo` glyph atlas when
+//! `SparseBackend::glyph_atlas` is enabled (opt-in on both
+//! [`super::gpu::Headless`] and [`crate::painter::graphics::WindowGraphics`];
+//! both default to `false`), using a mobile-sized [`AtlasConfig`] (`1024×1024`
+//! pages, lazily allocated, capped at [`MAX_GLYPH_ATLAS_PAGES`]). Fonts with
+//! `sbix`/`CBDT` bitmap strikes, [`ColorGlyphs::Mask`] runs on `COLR` fonts
+//! ([`GlyphMask`]), un-atlased renders, and device-free replays
+//! ([`StripScene`] and [`canvas::encode`]) use [`Glyphs`] and [`GlyphScene`]
+//! with `glifo`'s outline cache kept across renders.
 //!
 //! A texture paint (the `filter: blur()`, `backdrop-filter` and vector-image
 //! bakes, bound by [`SparseBackend::bind`]) is drawn as an external texture
@@ -40,7 +47,10 @@
 //! Every target on a device renders through the one `vello_gpu` renderer
 //! of its [`SharedGpu`] ([`SharedRaster`]); each target's
 //! [`SparseBackend`] keeps its own scene, replay state and bound textures,
-//! so the replay runs on the target's thread without the renderer's lock.
+//! so when `glyph_atlas` is `false` the replay runs on the target's thread
+//! without the renderer's lock, and when `glyph_atlas` is `true` the lock
+//! is held across replay so eligible glyph runs can populate the shared
+//! glyph atlas.
 
 #![allow(
     clippy::cast_possible_truncation,
@@ -58,15 +68,18 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use glifo::{
-    AtlasCacher, AtlasPaint, AtlasSlot, GlyphPrepCache, GlyphRenderError, GlyphRunBackend,
+    AtlasCacher, AtlasPaint, AtlasSlot, GlyphAtlas, GlyphPrepCache, GlyphRenderError,
+    GlyphRunBackend, ImageCache,
 };
 use rustc_hash::FxHashMap;
+use skrifa::raw::TableProvider as _;
+use skrifa::{FontRef, MetadataProvider as _};
 use smallvec::SmallVec;
 use vello_gpu::filter_effects::{EdgeMode, Filter, FilterPrimitive};
 use vello_gpu::{
-    ClearSettings, Image, ImageSource, LayersConfig, MemorySettings, PaintType, Pixmap, RectU16,
-    RenderOptions, RenderSettings, RenderTarget, RenderTargetConfig, Renderer, Resources, Scene,
-    SizeU16, TargetInit, TextureBindings, TextureId, TextureRegion, Tint,
+    AtlasConfig, ClearSettings, Image, ImageSource, LayersConfig, MemorySettings, PaintType,
+    Pixmap, RectU16, RenderOptions, RenderSettings, RenderTarget, RenderTargetConfig, Renderer,
+    Resources, Scene, SizeU16, TargetInit, TextureBindings, TextureId, TextureRegion, Tint,
 };
 
 use super::gpu::SharedGpu;
@@ -103,6 +116,7 @@ pub(crate) struct SparseBackend {
     replay: Replay,
     bound: FxHashMap<u64, wgpu::TextureView>,
     textures: Vec<(TextureId, wgpu::TextureView)>,
+    glyph_atlas: bool,
     pub(crate) last: Stats,
     lost: u64,
 }
@@ -116,10 +130,17 @@ impl std::fmt::Debug for SparseBackend {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct FontGlyphKind {
+    has_bitmaps: bool,
+    has_colr: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct Replay {
     glyphs: GlyphPrepCache,
     bitmaps: GlyphBitmaps,
+    font_kinds: FxHashMap<(u64, u32), FontGlyphKind>,
     path: BezPath,
     open: Vec<bool>,
 }
@@ -270,16 +291,11 @@ pub(crate) fn replay(
     scene: &mut Scene,
     list: &DisplayList,
     kept: &mut Replay,
+    mut resources: Option<&mut Resources>,
     pictures: &mut Pictures<'_>,
 ) -> Stats {
     let mut stats = Stats::default();
-    let Replay {
-        glyphs,
-        bitmaps,
-        path,
-        open,
-    } = kept;
-    open.clear();
+    kept.open.clear();
     for item in list.items() {
         match item {
             Item::Fill(draw) => {
@@ -297,7 +313,9 @@ pub(crate) fn replay(
                 scene.set_fill_rule(draw.rule);
                 match draw.shape {
                     Shape::Rect(rect) => scene.fill_rect(&rect),
-                    shape => scene.fill_path(shape_path(path, list, shape, FILL_TOLERANCE)),
+                    shape => {
+                        scene.fill_path(shape_path(&mut kept.path, list, shape, FILL_TOLERANCE));
+                    }
                 }
             }
             Item::Stroke(draw, stroke) => {
@@ -313,7 +331,12 @@ pub(crate) fn replay(
                 stats.draws += 1;
                 scene.set_transform(list.transform(draw.transform));
                 scene.set_stroke((**stroke).clone());
-                scene.stroke_path(shape_path(path, list, draw.shape, STROKE_TOLERANCE));
+                scene.stroke_path(shape_path(
+                    &mut kept.path,
+                    list,
+                    draw.shape,
+                    STROKE_TOLERANCE,
+                ));
             }
             Item::PushClip {
                 region, isolated, ..
@@ -324,13 +347,23 @@ pub(crate) fn replay(
                 match (isolated, region.shape) {
                     (false, Shape::Rect(rect)) => scene.push_clip_rect(&rect),
                     (false, shape) => {
-                        scene.push_clip_path(shape_path(path, list, shape, FILL_TOLERANCE));
+                        scene.push_clip_path(shape_path(
+                            &mut kept.path,
+                            list,
+                            shape,
+                            FILL_TOLERANCE,
+                        ));
                     }
                     (true, shape) => {
-                        scene.push_clip_layer(shape_path(path, list, shape, FILL_TOLERANCE));
+                        scene.push_clip_layer(shape_path(
+                            &mut kept.path,
+                            list,
+                            shape,
+                            FILL_TOLERANCE,
+                        ));
                     }
                 }
-                open.push(!isolated);
+                kept.open.push(!isolated);
             }
             Item::PushLayer {
                 region,
@@ -341,20 +374,25 @@ pub(crate) fn replay(
                 scene.set_transform(list.transform(region.transform));
                 scene.set_fill_rule(region.rule);
                 scene.push_layer(
-                    Some(shape_path(path, list, region.shape, FILL_TOLERANCE)),
+                    Some(shape_path(
+                        &mut kept.path,
+                        list,
+                        region.shape,
+                        FILL_TOLERANCE,
+                    )),
                     Some(*blend),
                     Some(*alpha),
                     None,
                     None,
                 );
-                open.push(false);
+                kept.open.push(false);
             }
             Item::PushShadow(shadow) => {
                 stats.layers += 1;
                 push_shadow(scene, shadow);
-                open.push(false);
+                kept.open.push(false);
             }
-            Item::Pop => match open.pop() {
+            Item::Pop => match kept.open.pop() {
                 Some(true) => scene.pop_clip(),
                 Some(false) => scene.pop_layer(),
                 None => {}
@@ -363,16 +401,15 @@ pub(crate) fn replay(
                 let run = &list.runs()[*index as usize];
                 if set_paint(scene, &run.paint, run.paint_transform, pictures, &mut stats) {
                     stats.glyph_runs += 1;
-                    let mask = (run.color_glyphs == ColorGlyphs::Mask)
-                        .then(|| GlyphMask::new(scene.paint().clone(), run));
-                    let target = GlyphScene {
+                    replay_glyphs(
                         scene,
+                        list,
+                        run,
+                        kept,
+                        resources.as_deref_mut(),
                         pictures,
-                        bitmaps,
-                        stats: &mut stats,
-                        mask,
-                    };
-                    replay_glyphs(target, list, run, glyphs);
+                        &mut stats,
+                    );
                 }
             }
             Item::BlurredRoundedRect(blur) => {
@@ -409,36 +446,47 @@ fn push_shadow(scene: &mut Scene, shadow: &DropShadow) {
     }));
 }
 
-fn replay_glyphs(
-    target: GlyphScene<'_, '_>,
-    list: &DisplayList,
+fn font_glyph_kind(
+    font_kinds: &mut FxHashMap<(u64, u32), FontGlyphKind>,
+    font: &crate::peniko::FontData,
+) -> FontGlyphKind {
+    *font_kinds
+        .entry((font.data.id(), font.index))
+        .or_insert_with(|| {
+            let Ok(parsed) = FontRef::from_index(font.data.data(), font.index) else {
+                return FontGlyphKind::default();
+            };
+            FontGlyphKind {
+                has_bitmaps: parsed.bitmap_strikes().format().is_some(),
+                has_colr: parsed.colr().is_ok(),
+            }
+        })
+}
+
+fn can_use_gpu_glyph_atlas(
+    font_kinds: &mut FxHashMap<(u64, u32), FontGlyphKind>,
     run: &GlyphRun,
-    cache: &mut GlyphPrepCache,
+) -> bool {
+    let kind = font_glyph_kind(font_kinds, &run.font);
+    !(kind.has_bitmaps || run.color_glyphs == ColorGlyphs::Mask && kind.has_colr)
+}
+
+fn submit_glyph_run<'a, B: GlyphRunBackend<'a>>(
+    builder: glifo::GlyphRunBuilder<'a, B>,
+    list: &'a DisplayList,
+    run: &'a GlyphRun,
 ) {
-    target.scene.set_transform(run.transform);
-    target.scene.set_fill_rule(Fill::NonZero);
-    if let GlyphStyle::Stroke(stroke) = &run.style {
-        target.scene.set_stroke((**stroke).clone());
-    }
     let embolden = run.embolden;
-    let mut builder = glifo::GlyphRunBuilder::new(
-        run.font.clone(),
-        run.transform,
-        run.paint_transform.unwrap_or(Affine::IDENTITY),
-        Glyphs {
-            scene: target,
-            cache,
-        },
-    )
-    .font_size(run.font_size)
-    .hint(run.hint)
-    .normalized_coords(list.coords_of(run))
-    .font_embolden(glifo::FontEmbolden {
-        amount: Diagonal2::new(embolden.x, embolden.y),
-        join: embolden.join,
-        miter_limit: embolden.miter_limit,
-        tolerance: embolden.tolerance,
-    });
+    let mut builder = builder
+        .font_size(run.font_size)
+        .hint(run.hint)
+        .normalized_coords(list.coords_of(run))
+        .font_embolden(glifo::FontEmbolden {
+            amount: Diagonal2::new(embolden.x, embolden.y),
+            join: embolden.join,
+            miter_limit: embolden.miter_limit,
+            tolerance: embolden.tolerance,
+        });
     if let Some(transform) = run.glyph_transform {
         builder = builder.glyph_transform(transform);
     }
@@ -447,6 +495,50 @@ fn replay_glyphs(
         GlyphStyle::Fill => builder.fill_glyphs(glyphs),
         GlyphStyle::Stroke(_) => builder.stroke_glyphs(glyphs),
     };
+}
+
+fn replay_glyphs(
+    scene: &mut Scene,
+    list: &DisplayList,
+    run: &GlyphRun,
+    kept: &mut Replay,
+    resources: Option<&mut Resources>,
+    pictures: &mut Pictures<'_>,
+    stats: &mut Stats,
+) {
+    scene.set_transform(run.transform);
+    scene.set_fill_rule(Fill::NonZero);
+    if let GlyphStyle::Stroke(stroke) = &run.style {
+        scene.set_stroke((**stroke).clone());
+    }
+    if let Some(resources) = resources
+        && can_use_gpu_glyph_atlas(&mut kept.font_kinds, run)
+    {
+        let builder = scene.glyph_run(resources, &run.font).atlas_cache(true);
+        submit_glyph_run(builder, list, run);
+        return;
+    }
+    let mask =
+        (run.color_glyphs == ColorGlyphs::Mask).then(|| GlyphMask::new(scene.paint().clone(), run));
+    let target = GlyphScene {
+        scene,
+        pictures,
+        bitmaps: &mut kept.bitmaps,
+        stats,
+        mask,
+    };
+    let builder = glifo::GlyphRunBuilder::new(
+        run.font.clone(),
+        run.transform,
+        run.paint_transform.unwrap_or(Affine::IDENTITY),
+        Glyphs {
+            scene: target,
+            cache: &mut kept.glyphs,
+            atlas: None,
+            atlas_cache_enabled: false,
+        },
+    );
+    submit_glyph_run(builder, list, run);
 }
 
 pub struct StripScene {
@@ -479,6 +571,7 @@ impl StripScene {
             &mut self.scene,
             list,
             &mut self.replay,
+            None,
             &mut Pictures {
                 bitmap: &mut |paint| {
                     Ok(Image {
@@ -501,10 +594,26 @@ impl StripScene {
 struct Glyphs<'a, 'p> {
     scene: GlyphScene<'a, 'p>,
     cache: &'a mut GlyphPrepCache,
+    atlas: Option<(&'a mut GlyphAtlas, &'a mut ImageCache)>,
+    atlas_cache_enabled: bool,
+}
+
+impl<'a> Glyphs<'a, '_> {
+    fn take_atlas_cacher(
+        atlas_cache_enabled: bool,
+        atlas: Option<(&'a mut GlyphAtlas, &'a mut ImageCache)>,
+    ) -> AtlasCacher<'a> {
+        if atlas_cache_enabled && let Some((glyph_atlas, image_cache)) = atlas {
+            AtlasCacher::Enabled(glyph_atlas, image_cache)
+        } else {
+            AtlasCacher::Disabled
+        }
+    }
 }
 
 impl<'a> GlyphRunBackend<'a> for Glyphs<'a, '_> {
-    fn atlas_cache(self, _enabled: bool) -> Self {
+    fn atlas_cache(mut self, enabled: bool) -> Self {
+        self.atlas_cache_enabled = enabled;
         self
     }
 
@@ -516,7 +625,8 @@ impl<'a> GlyphRunBackend<'a> for Glyphs<'a, '_> {
     where
         Iter: Iterator<Item = glifo::Glyph> + Clone,
     {
-        run.build(glyphs, self.cache.as_mut(), AtlasCacher::Disabled)
+        let atlas_cacher = Self::take_atlas_cacher(self.atlas_cache_enabled, self.atlas);
+        run.build(glyphs, self.cache.as_mut(), atlas_cacher)
             .fill_glyphs(&mut self.scene)
     }
 
@@ -528,7 +638,8 @@ impl<'a> GlyphRunBackend<'a> for Glyphs<'a, '_> {
     where
         Iter: Iterator<Item = glifo::Glyph> + Clone,
     {
-        let mut glyph_run = run.build(glyphs, self.cache.as_mut(), AtlasCacher::Disabled);
+        let atlas_cacher = Self::take_atlas_cacher(self.atlas_cache_enabled, self.atlas);
+        let mut glyph_run = run.build(glyphs, self.cache.as_mut(), atlas_cacher);
         let stroke = self.scene.scene.stroke().clone();
         let mut adjusted = stroke.clone();
         adjusted.width *= glyph_run.stroke_adjustment();
@@ -550,7 +661,8 @@ impl<'a> GlyphRunBackend<'a> for Glyphs<'a, '_> {
     ) where
         Iter: Iterator<Item = glifo::Glyph> + Clone,
     {
-        run.build(glyphs, self.cache.as_mut(), AtlasCacher::Disabled)
+        let atlas_cacher = Self::take_atlas_cacher(self.atlas_cache_enabled, self.atlas);
+        run.build(glyphs, self.cache.as_mut(), atlas_cacher)
             .render_decoration(x_range, baseline_y, offset, size, buffer, &mut self.scene);
     }
 }
@@ -571,6 +683,7 @@ struct GlyphMask {
     transform: Affine,
     depth: u32,
     bitmap: bool,
+    tinted: bool,
     area: Option<(Rect, Affine)>,
 }
 
@@ -582,6 +695,7 @@ impl GlyphMask {
             transform: run.transform,
             depth: 0,
             bitmap: false,
+            tinted: false,
             area: None,
         }
     }
@@ -723,31 +837,43 @@ impl glifo::GlyphRenderer for GlyphScene<'_, '_> {
     }
 
     fn set_paint_image(&mut self, image: Image) {
-        let ImageSource::Pixmap(pixmap) = &image.image else {
-            glifo::GlyphRenderer::set_paint_image(self.scene, image);
-            return;
-        };
-        if let Some(mask) = &mut self.mask {
-            mask.bitmap = true;
-        }
-        let paint = ImagePaint {
-            image: self.bitmaps.image(pixmap),
-            sampler: image.sampler,
-        };
-        match (self.pictures.bitmap)(&paint) {
-            Ok(image) => self.scene.set_paint(image),
-            Err(missing) => {
-                match missing {
-                    Missing::Unreadable => self.stats.images_skipped += 1,
-                    Missing::Lost => self.stats.images_lost += 1,
+        match &image.image {
+            ImageSource::Pixmap(pixmap) => {
+                if let Some(mask) = &mut self.mask {
+                    mask.bitmap = true;
                 }
-                self.scene.set_paint(Color::TRANSPARENT);
+                let paint = ImagePaint {
+                    image: self.bitmaps.image(pixmap),
+                    sampler: image.sampler,
+                };
+                match (self.pictures.bitmap)(&paint) {
+                    Ok(image) => self.scene.set_paint(image),
+                    Err(missing) => {
+                        match missing {
+                            Missing::Unreadable => self.stats.images_skipped += 1,
+                            Missing::Lost => self.stats.images_lost += 1,
+                        }
+                        self.scene.set_paint(Color::TRANSPARENT);
+                    }
+                }
+                self.scene.reset_paint_transform();
+            }
+            ImageSource::Atlas(_) => {
+                if let Some(mask) = &mut self.mask {
+                    mask.bitmap = !mask.tinted;
+                }
+                glifo::GlyphRenderer::set_paint_image(self.scene, image);
+            }
+            ImageSource::ExternalTexture { .. } => {
+                glifo::GlyphRenderer::set_paint_image(self.scene, image);
             }
         }
-        self.scene.reset_paint_transform();
     }
 
     fn set_tint(&mut self, tint: Option<Tint>) {
+        if let Some(mask) = &mut self.mask {
+            mask.tinted = tint.is_some();
+        }
         glifo::GlyphRenderer::set_tint(self.scene, tint);
     }
 
@@ -774,16 +900,32 @@ const MAX_BITMAP_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_BITMAP_BYTES: u64 = 64 * 1024 * 1024;
 
 const MIN_LAYER_SIDE: u16 = 512;
+const GLYPH_ATLAS_SIDE: u16 = 1024;
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_GLYPH_ATLAS_PAGES: usize = 8;
+#[cfg(target_arch = "wasm32")]
+const MAX_GLYPH_ATLAS_PAGES: usize = 4;
+
+fn glyph_atlas_config(max_texture_dimension_2d: u16) -> AtlasConfig {
+    let side = GLYPH_ATLAS_SIDE.min(max_texture_dimension_2d);
+    AtlasConfig {
+        initial_atlas_count: 0,
+        max_atlases: MAX_GLYPH_ATLAS_PAGES,
+        atlas_size: (side, side),
+        auto_grow: true,
+        ..AtlasConfig::default()
+    }
+}
 
 fn render_settings(device: &wgpu::Device) -> RenderSettings {
     let longest = u16::try_from(device.limits().max_texture_dimension_2d).unwrap_or(u16::MAX);
     RenderSettings::default().with_memory_settings(MemorySettings {
+        glyph_atlas_config: glyph_atlas_config(longest),
         layers_config: LayersConfig {
             max_textures: None,
             min_texture_size: SizeU16::new(MIN_LAYER_SIDE.min(longest)),
             max_texture_size: SizeU16::new(longest),
         },
-        ..MemorySettings::default()
     })
 }
 
@@ -1515,19 +1657,34 @@ impl SharedRaster {
         clear: Option<Color>,
         stats: &mut Stats,
     ) -> Result<(), String> {
+        let waited = ClockInstant::now();
+        let mut paired = self.renderer();
+        stats.wait = waited.elapsed();
+        let result = Self::render_paired(gpu, &mut paired, scene, view, bindings, clear, stats);
+        drop(paired);
+        self.bitmaps().release();
+        result
+    }
+
+    fn render_paired(
+        gpu: &SharedGpu,
+        paired: &mut Paired,
+        scene: &Scene,
+        view: &wgpu::TextureView,
+        bindings: &TextureBindings,
+        clear: Option<Color>,
+        stats: &mut Stats,
+    ) -> Result<(), String> {
         let mut encoder = gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("terminus vello_gpu frame"),
             });
-        let waited = ClockInstant::now();
-        let mut paired = self.renderer();
         let started = ClockInstant::now();
-        stats.wait = started.duration_since(waited);
         let Paired {
             renderer,
             resources,
-        } = &mut *paired;
+        } = paired;
         let mut options = RenderOptions::default();
         if let Some(clear) = clear {
             options.target_init = TargetInit::Clear(ClearSettings::Viewport {
@@ -1548,9 +1705,7 @@ impl SharedRaster {
             options,
         );
         gpu.submit([encoder.finish()]);
-        drop(paired);
         stats.render = started.elapsed();
-        self.bitmaps().release();
         result.map_err(|error| error.to_string())
     }
 }
@@ -1607,9 +1762,14 @@ impl SparseBackend {
             replay: Replay::default(),
             bound: FxHashMap::default(),
             textures: Vec::new(),
+            glyph_atlas: false,
             last: Stats::default(),
             lost: 0,
         }
+    }
+
+    pub(crate) fn set_glyph_atlas(&mut self, enabled: bool) {
+        self.glyph_atlas = enabled;
     }
 
     pub(crate) fn lost(&self) -> u64 {
@@ -1652,6 +1812,7 @@ impl SparseBackend {
             replay: kept,
             bound,
             textures,
+            glyph_atlas,
             last,
             lost,
         } = self;
@@ -1662,6 +1823,13 @@ impl SparseBackend {
             ..
         } = &**gpu;
 
+        let mut wait = Duration::ZERO;
+        let mut paired = (*glyph_atlas).then(|| {
+            let waited = ClockInstant::now();
+            let guard = shared.renderer();
+            wait = waited.elapsed();
+            guard
+        });
         let started = ClockInstant::now();
         scene.reset_and_resize(w, h);
         let underlay = base_color.components[3] > 0.0 && list.blends_at_root();
@@ -1688,6 +1856,7 @@ impl SparseBackend {
             scene,
             list,
             kept,
+            paired.as_mut().map(|paired| &mut paired.resources),
             &mut Pictures {
                 bitmap: &mut |paint| {
                     shared.bitmap(device, queue, &paint.image, paint.sampler, &mut drawing)
@@ -1703,9 +1872,27 @@ impl SparseBackend {
         for (id, view) in drawing.textures.drain(..) {
             bindings.insert(id, view);
         }
-        stats.encode = started.elapsed();
+        let encode = started.elapsed();
+        let mut paired = paired.unwrap_or_else(|| {
+            let waited = ClockInstant::now();
+            let guard = shared.renderer();
+            wait = waited.elapsed();
+            guard
+        });
+        stats.wait = wait;
+        stats.encode = encode;
 
-        let result = shared.render(gpu, scene, view, &bindings, Some(clear), &mut stats);
+        let result = SharedRaster::render_paired(
+            gpu,
+            &mut paired,
+            scene,
+            view,
+            &bindings,
+            Some(clear),
+            &mut stats,
+        );
+        drop(paired);
+        shared.bitmaps().release();
         *lost += u64::from(stats.images_lost);
         *last = stats;
         result
@@ -2447,21 +2634,82 @@ mod tests {
         assert_eq!(pixels.at(2, 92), [255; 4]);
     }
 
+    const AHEM_FONT: &[u8] = include_bytes!("../../../seldon/tests/fixtures/Ahem.ttf");
+    const ROBOTO_FONT: &[u8] = include_bytes!("../../../seldon/tests/fixtures/Roboto-Regular.ttf");
+
     #[test]
     fn a_png_bitmap_glyph_draws_from_one_upload() {
         let scene = check_mark(BITMAP_EMOJI, Color::BLACK, ColorGlyphs::Own);
         let mut rig = Rig::new(96, 96);
+        assert!(
+            !rig.backend.glyph_atlas,
+            "offscreen SparseBackend defaults to exact outline/bitmap rendering"
+        );
+        rig.backend.set_glyph_atlas(true);
+        let uploads = rig.gpu.raster.uploads.load(Ordering::Acquire);
+        let first = rig.render(&scene);
+        let second = rig.render(&scene);
+        for pixels in [&first, &second] {
+            let green = counted(pixels, 16..72, green);
+            assert!(green > 400, "{green} green pixels in the glyph box");
+            assert_white_corners(pixels);
+        }
+        assert_eq!(first.rgba, second.rgba, "repeated render matches first");
+        assert_eq!(
+            rig.gpu.raster.uploads.load(Ordering::Acquire) - uploads,
+            1,
+            "bitmap-strike fonts route through SharedRaster::bitmaps and reuse one upload"
+        );
+        assert_eq!(rig.backend.last.images_skipped, 0);
+        assert_eq!(rig.backend.last.images_lost, 0);
+    }
+
+    fn bitmap_emoji_run(font: &FontData, check: u32, size: f32, transform: Affine) -> DisplayList {
+        let mut scene = DisplayList::new();
+        scene
+            .draw_glyphs(font)
+            .font_size(size)
+            .transform(transform)
+            .brush(Color::BLACK)
+            .color_glyphs(ColorGlyphs::Own)
+            .draw(
+                Fill::NonZero,
+                std::iter::once(Glyph {
+                    id: check,
+                    x: 0.0,
+                    y: 0.0,
+                }),
+            );
+        scene
+    }
+
+    #[test]
+    fn uncacheable_bitmap_glyph_falls_back_to_one_bitmap_upload() {
+        let check = FontRef::new(BITMAP_EMOJI)
+            .expect("the fixture is a font")
+            .charmap()
+            .map('\u{2705}')
+            .expect("the fixture maps U+2705")
+            .to_u32();
+        let font = FontData::new(Blob::from(BITMAP_EMOJI.to_vec()), 0);
+        let scene = bitmap_emoji_run(
+            &font,
+            check,
+            48.0,
+            Affine::translate((24.0, 64.0)) * Affine::rotate(0.25),
+        );
+        let mut rig = Rig::new(96, 96);
+        rig.backend.set_glyph_atlas(true);
         let uploads = rig.gpu.raster.uploads.load(Ordering::Acquire);
         for _ in 0..2 {
             let pixels = rig.render(&scene);
-            let green = counted(&pixels, 16..72, green);
-            assert!(green > 400, "{green} green pixels in the glyph box");
-            assert_white_corners(&pixels);
+            let green = counted(&pixels, 0..96, green);
+            assert!(green > 400, "{green} green pixels in the rotated fallback");
         }
         assert_eq!(
             rig.gpu.raster.uploads.load(Ordering::Acquire) - uploads,
             1,
-            "the second render reuses the first one's texture"
+            "the second fallback render reuses the first one's bitmap texture"
         );
         assert_eq!(rig.backend.last.images_skipped, 0);
         assert_eq!(rig.backend.last.images_lost, 0);
@@ -2470,6 +2718,7 @@ mod tests {
     #[test]
     fn color_glyphs_ignore_the_paint_alpha() {
         let mut rig = Rig::new(96, 96);
+        rig.backend.set_glyph_atlas(true);
         for font in [BITMAP_EMOJI, COLR_EMOJI] {
             let opaque = rig.render(&check_mark(font, Color::BLACK, ColorGlyphs::Own));
             let green = counted(&opaque, 0..96, green);
@@ -2489,6 +2738,7 @@ mod tests {
     #[test]
     fn a_masked_color_glyph_is_its_alpha_in_the_paint() {
         let mut rig = Rig::new(96, 96);
+        rig.backend.set_glyph_atlas(true);
         for font in [BITMAP_EMOJI, COLR_EMOJI] {
             let pixels = rig.render(&check_mark(
                 font,
@@ -2508,6 +2758,7 @@ mod tests {
         let gradient = Gradient::new_linear((0.0, 0.0), (56.0, 0.0))
             .with_stops([Color::from_rgb8(255, 0, 0), Color::from_rgb8(0, 0, 255)]);
         let mut rig = Rig::new(96, 96);
+        rig.backend.set_glyph_atlas(true);
         for font in [BITMAP_EMOJI, COLR_EMOJI] {
             let pixels = rig.render(&check_mark(font, &gradient, ColorGlyphs::Mask));
             let (left, right) = (16..34, 54..72);
@@ -2545,6 +2796,384 @@ mod tests {
                 [r, g, b, a]
             );
         }
+    }
+
+    #[test]
+    fn glyph_atlas_config_uses_mobile_1024_budget() {
+        let config = super::glyph_atlas_config(4096);
+        assert_eq!(config.initial_atlas_count, 0);
+        assert_eq!(config.atlas_size, (1024, 1024));
+        assert_eq!(config.max_atlases, super::MAX_GLYPH_ATLAS_PAGES);
+        assert!(config.auto_grow);
+
+        let clamped = super::glyph_atlas_config(512);
+        assert_eq!(clamped.atlas_size, (512, 512));
+    }
+
+    #[test]
+    fn glyphs_backend_honors_atlas_cache_toggle() {
+        use glifo::{GlyphAtlas, GlyphPrepCache, ImageCache};
+        use vello_gpu::Scene;
+
+        let gid = FontRef::new(ROBOTO_FONT)
+            .expect("the fixture is a font")
+            .charmap()
+            .map('A')
+            .expect("Roboto maps 'A'")
+            .to_u32();
+        let font = FontData::new(Blob::from(ROBOTO_FONT.to_vec()), 0);
+        let glyphs = [Glyph {
+            id: gid,
+            x: 0.0,
+            y: 0.0,
+        }];
+
+        let mut scene = Scene::new(128, 128);
+        let mut prep = GlyphPrepCache::default();
+        let mut atlas = GlyphAtlas::new();
+        let mut images = ImageCache::new_with_config(super::glyph_atlas_config(4096));
+        let mut bitmaps = super::GlyphBitmaps::default();
+        let mut stats = super::Stats::default();
+        let mut pictures = super::Pictures {
+            bitmap: &mut |_| Err(super::Missing::Unreadable),
+            bound: &|_| false,
+        };
+
+        glifo::GlyphRunBuilder::new(
+            font.clone(),
+            Affine::translate((16.0, 48.0)),
+            Affine::IDENTITY,
+            super::Glyphs {
+                scene: super::GlyphScene {
+                    scene: &mut scene,
+                    pictures: &mut pictures,
+                    bitmaps: &mut bitmaps,
+                    stats: &mut stats,
+                    mask: None,
+                },
+                cache: &mut prep,
+                atlas: Some((&mut atlas, &mut images)),
+                atlas_cache_enabled: true,
+            },
+        )
+        .font_size(24.0)
+        .hint(false)
+        .atlas_cache(false)
+        .fill_glyphs(glyphs.into_iter())
+        .unwrap();
+        assert!(atlas.is_empty(), "atlas_cache(false) must bypass the atlas");
+
+        glifo::GlyphRunBuilder::new(
+            font,
+            Affine::translate((16.0, 48.0)),
+            Affine::IDENTITY,
+            super::Glyphs {
+                scene: super::GlyphScene {
+                    scene: &mut scene,
+                    pictures: &mut pictures,
+                    bitmaps: &mut bitmaps,
+                    stats: &mut stats,
+                    mask: None,
+                },
+                cache: &mut prep,
+                atlas: Some((&mut atlas, &mut images)),
+                atlas_cache_enabled: false,
+            },
+        )
+        .font_size(24.0)
+        .hint(false)
+        .atlas_cache(true)
+        .fill_glyphs(glyphs.into_iter())
+        .unwrap();
+        assert_eq!(atlas.len(), 1, "atlas_cache(true) must populate the atlas");
+    }
+
+    #[test]
+    fn glyph_mask_distinguishes_tinted_atlas_outlines_from_atlas_color_glyphs() {
+        use glifo::{DrawSink as _, GlyphAtlas, GlyphRenderer as _, ImageCache};
+        use vello_gpu::{Image, ImageSource, Scene, Tint};
+
+        let mut list = DisplayList::new();
+        let font = FontData::new(Blob::from(ROBOTO_FONT.to_vec()), 0);
+        list.draw_glyphs(&font)
+            .font_size(24.0)
+            .brush(Color::from_rgb8(255, 0, 0))
+            .color_glyphs(ColorGlyphs::Mask)
+            .draw(
+                Fill::NonZero,
+                std::iter::once(Glyph {
+                    id: 1,
+                    x: 0.0,
+                    y: 0.0,
+                }),
+            );
+        let run = &list.runs()[0];
+
+        let mut images = ImageCache::new_with_config(super::glyph_atlas_config(4096));
+        let mut atlas = GlyphAtlas::new();
+        let slot = atlas
+            .insert_entry(
+                &mut images,
+                glifo::atlas::GlyphCacheKey::new(
+                    0,
+                    0,
+                    1,
+                    24.0,
+                    false,
+                    0.0,
+                    Color::BLACK,
+                    0,
+                    glifo::FontEmbolden::default(),
+                    &[],
+                ),
+                glifo::atlas::RasterMetrics {
+                    width: 12,
+                    height: 12,
+                    bearing_x: 0,
+                    bearing_y: 0,
+                },
+            )
+            .expect("atlas slot fits");
+        let atlas_image = Image {
+            image: ImageSource::Atlas(slot.image_id),
+            sampler: ImageSampler::new(),
+        };
+
+        let mut scene = Scene::new(64, 64);
+        let mut bitmaps = super::GlyphBitmaps::default();
+        let mut stats = super::Stats::default();
+        let mut pictures = super::Pictures {
+            bitmap: &mut |_| Err(super::Missing::Unreadable),
+            bound: &|_| false,
+        };
+        let mut target = super::GlyphScene {
+            scene: &mut scene,
+            pictures: &mut pictures,
+            bitmaps: &mut bitmaps,
+            stats: &mut stats,
+            mask: Some(super::GlyphMask::new(
+                Color::from_rgb8(255, 0, 0).into(),
+                run,
+            )),
+        };
+
+        target.set_tint(Some(Tint {
+            color: Color::from_rgb8(255, 0, 0),
+            mode: vello_gpu::TintMode::AlphaMask,
+        }));
+        target.set_paint_image(atlas_image.clone());
+        assert!(
+            !target.mask.as_ref().unwrap().bitmap,
+            "tinted outline atlas draw is already monochrome"
+        );
+        target.fill_rect(&Rect::new(0.0, 0.0, 12.0, 12.0));
+
+        target.set_tint(None);
+        target.set_paint_image(atlas_image);
+        assert!(
+            target.mask.as_ref().unwrap().bitmap,
+            "untinted atlas color glyph must be masked into run paint"
+        );
+        target.fill_rect(&Rect::new(0.0, 0.0, 12.0, 12.0));
+        assert!(
+            !target.mask.as_ref().unwrap().bitmap,
+            "fill_rect consumes mask.bitmap"
+        );
+    }
+
+    #[test]
+    fn can_use_gpu_glyph_atlas_routing() {
+        let mut replay = super::Replay::default();
+        let roboto = FontData::new(Blob::from(ROBOTO_FONT.to_vec()), 0);
+        let colr = FontData::new(Blob::from(COLR_EMOJI.to_vec()), 0);
+        let bitmap = FontData::new(Blob::from(BITMAP_EMOJI.to_vec()), 0);
+        let build_run = |font: &FontData, size: f32, transform: Affine, mask: ColorGlyphs| {
+            let mut list = DisplayList::new();
+            list.draw_glyphs(font)
+                .font_size(size)
+                .transform(transform)
+                .color_glyphs(mask)
+                .draw(
+                    Fill::NonZero,
+                    std::iter::once(Glyph {
+                        id: 1,
+                        x: 0.0,
+                        y: 0.0,
+                    }),
+                );
+            list
+        };
+
+        for (size, transform, mask) in [
+            (16.0, Affine::IDENTITY, ColorGlyphs::Own),
+            (16.0, Affine::IDENTITY, ColorGlyphs::Mask),
+            (180.0, Affine::IDENTITY, ColorGlyphs::Own),
+            (24.0, Affine::rotate(0.4), ColorGlyphs::Own),
+        ] {
+            let list = build_run(&roboto, size, transform, mask);
+            assert!(super::can_use_gpu_glyph_atlas(
+                &mut replay.font_kinds,
+                &list.runs()[0]
+            ));
+        }
+
+        assert!(super::can_use_gpu_glyph_atlas(
+            &mut replay.font_kinds,
+            &build_run(&colr, 48.0, Affine::IDENTITY, ColorGlyphs::Own).runs()[0]
+        ));
+        assert!(!super::can_use_gpu_glyph_atlas(
+            &mut replay.font_kinds,
+            &build_run(&colr, 48.0, Affine::IDENTITY, ColorGlyphs::Mask).runs()[0]
+        ));
+
+        for (size, transform, mask) in [
+            (48.0, Affine::IDENTITY, ColorGlyphs::Own),
+            (48.0, Affine::scale(2.0), ColorGlyphs::Own),
+            (140.0, Affine::IDENTITY, ColorGlyphs::Own),
+            (48.0, Affine::scale(3.0), ColorGlyphs::Own),
+            (48.0, Affine::rotate(0.2), ColorGlyphs::Own),
+            (48.0, Affine::scale_non_uniform(-1.0, 1.0), ColorGlyphs::Own),
+            (48.0, Affine::IDENTITY, ColorGlyphs::Mask),
+        ] {
+            assert!(!super::can_use_gpu_glyph_atlas(
+                &mut replay.font_kinds,
+                &build_run(&bitmap, size, transform, mask).runs()[0]
+            ));
+        }
+
+        assert_eq!(replay.font_kinds.len(), 3);
+    }
+
+    #[test]
+    fn outline_glyphs_render_across_subpixel_buckets_and_large_ppem_fallback() {
+        let glyph_h = FontRef::new(AHEM_FONT)
+            .expect("the fixture is a font")
+            .charmap()
+            .map('H')
+            .expect("Ahem maps 'H'")
+            .to_u32();
+        let font = FontData::new(Blob::from(AHEM_FONT.to_vec()), 0);
+        let mut rig = Rig::new(200, 200);
+        rig.backend.set_glyph_atlas(true);
+
+        let mut left_alphas = Vec::new();
+        for dx in [0.0, 0.25, 0.5, 0.75] {
+            let mut scene = DisplayList::new();
+            scene
+                .draw_glyphs(&font)
+                .font_size(20.0)
+                .transform(Affine::translate((10.0 + dx, 30.0)))
+                .brush(Color::BLACK)
+                .color_glyphs(ColorGlyphs::Mask)
+                .draw(
+                    Fill::NonZero,
+                    std::iter::once(Glyph {
+                        id: glyph_h,
+                        x: 0.0,
+                        y: 0.0,
+                    }),
+                );
+            let first = rig.render(&scene);
+            let second = rig.render(&scene);
+            assert_eq!(first.rgba, second.rgba, "atlas hit matches miss at dx={dx}");
+            assert_eq!(
+                first.at(20, 22),
+                [0, 0, 0, 255],
+                "interior black at dx={dx}"
+            );
+            assert_eq!(
+                first.at(5, 22),
+                [255, 255, 255, 255],
+                "outside white at dx={dx}"
+            );
+            left_alphas.push(255 - first.at(10, 22)[0]);
+        }
+        assert!(
+            left_alphas.windows(2).all(|w| w[0] >= w[1]),
+            "subpixel shift monotonically reduces leftmost column coverage: {left_alphas:?}"
+        );
+
+        let mut large = DisplayList::new();
+        large
+            .draw_glyphs(&font)
+            .font_size(160.0)
+            .transform(Affine::translate((10.0, 140.0)))
+            .brush(Color::BLACK)
+            .draw(
+                Fill::NonZero,
+                std::iter::once(Glyph {
+                    id: glyph_h,
+                    x: 0.0,
+                    y: 0.0,
+                }),
+            );
+        let pixels = rig.render(&large);
+        assert_eq!(
+            pixels.at(90, 90),
+            [0, 0, 0, 255],
+            "large outline interior is solid"
+        );
+        assert_eq!(pixels.at(2, 2), [255, 255, 255, 255], "outside stays white");
+    }
+
+    #[test]
+    fn large_ppem_bitmap_emoji_falls_back_cleanly() {
+        let check = FontRef::new(BITMAP_EMOJI)
+            .expect("the fixture is a font")
+            .charmap()
+            .map('\u{2705}')
+            .expect("the fixture maps U+2705")
+            .to_u32();
+        let font = FontData::new(Blob::from(BITMAP_EMOJI.to_vec()), 0);
+        let scene = bitmap_emoji_run(&font, check, 140.0, Affine::translate((16.0, 150.0)));
+        let mut rig = Rig::new(192, 192);
+        rig.backend.set_glyph_atlas(true);
+        let uploads = rig.gpu.raster.uploads.load(Ordering::Acquire);
+        let pixels = rig.render(&scene);
+        let green_count = (0..192)
+            .flat_map(|y| (0..192).map(move |x| (x, y)))
+            .filter(|&(x, y)| green(pixels.at(x, y)))
+            .count();
+        assert!(green_count > 1000, "{green_count} green pixels at 140 ppem");
+        assert_eq!(
+            rig.gpu.raster.uploads.load(Ordering::Acquire) - uploads,
+            1,
+            ">128 ppem bitmap emoji falls back to SharedRaster::bitmaps"
+        );
+    }
+
+    #[test]
+    fn bitmap_strike_font_with_glyph_atlas_renders_above_128_ppem_and_rotated() {
+        let check = FontRef::new(BITMAP_EMOJI)
+            .expect("the fixture is a font")
+            .charmap()
+            .map('\u{2705}')
+            .expect("the fixture maps U+2705")
+            .to_u32();
+        let font = FontData::new(Blob::from(BITMAP_EMOJI.to_vec()), 0);
+        let mut rig = Rig::new(192, 192);
+        rig.backend.set_glyph_atlas(true);
+
+        let large = bitmap_emoji_run(&font, check, 140.0, Affine::translate((16.0, 150.0)));
+        let large_pixels = rig.render(&large);
+        let large_green = (0..192)
+            .flat_map(|y| (0..192).map(move |x| (x, y)))
+            .filter(|&(x, y)| green(large_pixels.at(x, y)))
+            .count();
+        assert!(large_green > 1000, "{large_green} green pixels at 140 ppem");
+
+        let rotated = bitmap_emoji_run(
+            &font,
+            check,
+            64.0,
+            Affine::translate((48.0, 120.0)) * Affine::rotate(0.3),
+        );
+        let rotated_pixels = rig.render(&rotated);
+        let rotated_green = (0..192)
+            .flat_map(|y| (0..192).map(move |x| (x, y)))
+            .filter(|&(x, y)| green(rotated_pixels.at(x, y)))
+            .count();
+        assert!(rotated_green > 400, "{rotated_green} green pixels rotated");
     }
 }
 

@@ -48,6 +48,25 @@ measurements and the vello-specific sections below were taken on vello 0.9
 and are kept as the record they are; read them as history, not as a
 description of the current code.
 
+Glyph atlas update, 2026-12: `glifo`'s glyph atlas is now wired into
+`SparseBackend::render` in `crates/terminus/src/render/sparse.rs` via
+`vello_gpu::Scene::glyph_run(&mut resources, &font).atlas_cache(true)`. Both
+`WindowGraphics` / `DrawTarget::Window` and `Headless` / `DrawTarget::Offscreen`
+default `glyph_atlas` to `false` so shipping windows and headless screenshot
+goldens stay unified (opt-in via `Painter::set_glyph_atlas(true)`,
+`Headless::set_glyph_atlas(true)`, or `bobcat --glyph-atlas`), and non-atlas
+targets replay CPU strip generation without holding the shared renderer lock.
+When enabled, `SparseBackend::render` holds the shared renderer lock across
+`replay` and `render_paired`, and configures `vello_gpu`'s `AtlasConfig` with a
+mobile-sized budget: `1024×1024` RGBA8 pages (4 MiB each),
+`initial_atlas_count: 0` (lazy allocation), `auto_grow: true`, and `max_atlases`
+capped at 8 native (32 MiB) / 4 wasm32 (16 MiB). Fonts with `sbix`/`CBDT`
+bitmap strikes (`has_bitmaps`), `ColorGlyphs::Mask` runs on `COLR` fonts
+(using per-font table flags cached in `Replay`), un-atlased renders, and
+device-free replays (`StripScene` for CPU `strips_*` benches and
+`render::sparse::canvas::encode` for Canvas 2D) stay on `Glyphs` + `GlyphScene`
+with `GlyphPrepCache` and `GlyphBitmaps`.
+
 ## Short answer
 
 Painting glyphs *correctly* is done: `terminus::paint::text` already drives

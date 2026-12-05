@@ -305,6 +305,10 @@ impl WindowGraphics {
         self.raster.lost_pixels()
     }
 
+    pub(super) fn set_glyph_atlas(&mut self, enabled: bool) {
+        self.raster.set_glyph_atlas(enabled);
+    }
+
     pub(super) fn forget_filters(&mut self) {
         self.filters.forget();
     }

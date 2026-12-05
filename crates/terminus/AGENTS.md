@@ -334,9 +334,17 @@ Subsystems:
   (`SharedGpu`: one device, one `vello_gpu` renderer and one bitmap table
   shared by every target in a process), and the rasterizer `render::raster::Raster`,
   which replays a display list into `vello_gpu` (`render::sparse`), drawing
-  glyphs as outlines (glifo's glyph atlas cache is off) and a PNG bitmap
-  glyph (`sbix`/`CBDT` color emoji) as a bitmap from the bitmap table, since
-  `vello_gpu` draws no pixmap image. A bitmap paint is an
+  glyphs through `vello_gpu`'s `glifo` glyph atlas (`1024×1024` pages, lazily
+  allocated, capped at `MAX_GLYPH_ATLAS_PAGES` — 8 native / 4 wasm32) when
+  `glyph_atlas` is enabled (opt-in via `Painter::set_glyph_atlas(true)` or
+  `Headless::set_glyph_atlas(true)`), while defaulting both `Headless` /
+  `DrawTarget::Offscreen` and `WindowGraphics` / `DrawTarget::Window` to `false`
+  (lock-free CPU strip replay over exact vector outlines) and routing fonts
+  with `sbix`/`CBDT` bitmap strikes (`has_bitmaps`), `ColorGlyphs::Mask` runs
+  on `COLR` fonts (`GlyphMask`), and device-free replays (`StripScene` and
+  `render::sparse::canvas::encode`) to `Glyphs` / `GlyphScene` (`GlyphMask` and
+  `GlyphBitmaps` in the bitmap table, since `vello_gpu` draws no pixmap image),
+  with per-font table flags cached in `Replay`. A bitmap paint is an
   `ImageRef`: the `ImageDescriptor` an upload is keyed on, and pixels that are
   held, lent (a weak blob — what a painter's per-commit table hands a composed
   list and a filter bake, so neither keeps a bitmap alive) or only uploaded;

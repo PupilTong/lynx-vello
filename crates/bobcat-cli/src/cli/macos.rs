@@ -112,6 +112,7 @@ struct MacApplication {
     initial_height: f32,
     locale: String,
     preload_scripts: Vec<String>,
+    glyph_atlas: bool,
     vsync: Option<DisplayLink>,
     painter: Option<Painter>,
     view: Option<LynxView<ViewResources>>,
@@ -155,6 +156,7 @@ impl MacApplication {
             initial_height: options.viewport_height,
             locale: options.locale.clone(),
             preload_scripts: options.preload_scripts.clone(),
+            glyph_atlas: options.glyph_atlas,
             vsync: None,
             painter: None,
             view: None,
@@ -235,6 +237,9 @@ impl MacApplication {
             scale_factor,
         ))
         .map_err(CliError::Engine)?;
+        if self.glyph_atlas {
+            painter.set_glyph_atlas(true);
+        }
         painter.attach(&view).map_err(CliError::Engine)?;
 
         self.painter = Some(painter);

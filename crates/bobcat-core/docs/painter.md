@@ -46,7 +46,7 @@ retained frame without a commit; the painter posts its offsets into the view's
 only past a slot's `ScrollSlot::encode_window` or when the committed slot finds
 the offset `recenter_due`. Embedders provide input, device metrics, OS initialization, a draw
 target and IO primitives, and relay OS facts in
-(`Painter::{dispatch_input, resize, set_occluded, refresh, pump, tick, capture}`
+(`Painter::{dispatch_input, resize, set_occluded, set_glyph_atlas, refresh, pump, tick, capture}`
 and `LynxView::pump`); they never start or steer the pipeline. Engine events are
 enqueued and wake the host through the group's `EventRequester` for the next
 `LynxView::pump`: `ScriptFinished` (entry-module boot), `StartupFailed`

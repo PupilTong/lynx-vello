@@ -43,6 +43,10 @@ impl Raster {
         }
     }
 
+    pub(crate) fn set_glyph_atlas(&mut self, enabled: bool) {
+        self.sparse.set_glyph_atlas(enabled);
+    }
+
     pub(crate) fn render_to_texture(
         &mut self,
         scene: &DisplayList,

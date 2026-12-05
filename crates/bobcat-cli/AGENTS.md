@@ -13,7 +13,9 @@ and boots one web bundle or one raw Lynx XML source card; other URL schemes are
 rejected at the boundary.
 
 The CLI is an **embedder** of the opaque `bobcat_core::LynxGroup`, `LynxView`
-and `Painter`: it owns argument parsing, local input IO, the `PageSource`
+and `Painter`: it owns argument parsing (`--glyph-atlas` enables the GPU glyph
+atlas cache via `Painter::set_glyph_atlas(true)` on both headed and headless
+targets), local input IO, the `PageSource`
 instance, the reference resource system with the extracted scripts/styles
 registered, the winit window and event loop, device metrics, input translation,
 the stdin prompt, and PNG writing — and nothing of the pipeline. It builds the

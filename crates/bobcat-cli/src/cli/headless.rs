@@ -177,6 +177,9 @@ fn open_view(
     measure::report(meter, "view");
     let mut painter =
         pollster::block_on(Painter::new(DrawTarget::Offscreen, width, height, ratio))?;
+    if options.glyph_atlas {
+        painter.set_glyph_atlas(true);
+    }
     painter.attach(&view)?;
     measure::report(meter, "painter");
     Ok((view, painter))

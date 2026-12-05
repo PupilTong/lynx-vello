@@ -553,6 +553,10 @@ impl<P: FrameWriter + 'static> Painter<P> {
         self.core.set_occluded(occluded);
     }
 
+    pub fn set_glyph_atlas(&mut self, enabled: bool) {
+        self.core.set_glyph_atlas(enabled);
+    }
+
     pub fn pump(&mut self) -> Result<(), EngineError> {
         #[cfg(target_arch = "wasm32")]
         terminus::link::render::canvas::drain();

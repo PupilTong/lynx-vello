@@ -20,6 +20,7 @@ pub(crate) const DEFAULT_LOCALE: &str = "en-US";
 pub(crate) struct Options {
     pub(crate) input: Url,
     pub(crate) headless: bool,
+    pub(crate) glyph_atlas: bool,
     pub(crate) vsync_hz: NonZeroU32,
     pub(crate) viewport_width: f32,
     pub(crate) viewport_height: f32,
@@ -40,12 +41,11 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Inv
     let mut arguments = arguments.into_iter().collect::<VecDeque<_>>();
     let mut input = None;
     let mut headless = false;
-    let mut vsync_hz = DEFAULT_VSYNC_HZ;
-    let mut vsync_set = false;
+    let mut glyph_atlas = false;
+    let mut vsync_hz = None;
     let mut viewport = (DEFAULT_VIEWPORT_WIDTH, DEFAULT_VIEWPORT_HEIGHT);
     let mut viewport_set = false;
-    let mut device_pixel_ratio = DEFAULT_DEVICE_PIXEL_RATIO;
-    let mut dpr_set = false;
+    let mut device_pixel_ratio = None;
     let mut locale: Option<String> = None;
     let mut preload_scripts: Option<Vec<String>> = None;
 
@@ -65,6 +65,12 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Inv
                 }
                 headless = true;
             }
+            "--glyph-atlas" => {
+                if glyph_atlas {
+                    return Err(CliError::arguments("`--glyph-atlas` was provided twice"));
+                }
+                glyph_atlas = true;
+            }
             "-i" | "--input" => {
                 if input.is_some() {
                     return Err(CliError::arguments("the input URL was provided twice"));
@@ -73,12 +79,11 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Inv
                 input = Some(parse_input_url(&value)?);
             }
             "--vsync" => {
-                if vsync_set {
+                if vsync_hz.is_some() {
                     return Err(CliError::arguments("`--vsync` was provided twice"));
                 }
                 let value = next_utf8(&mut arguments, "--vsync")?;
-                vsync_hz = parse_vsync(&value)?;
-                vsync_set = true;
+                vsync_hz = Some(parse_vsync(&value)?);
             }
             "--viewport" => {
                 if viewport_set {
@@ -89,12 +94,11 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Inv
                 viewport_set = true;
             }
             "--dpr" => {
-                if dpr_set {
+                if device_pixel_ratio.is_some() {
                     return Err(CliError::arguments("`--dpr` was provided twice"));
                 }
                 let value = next_utf8(&mut arguments, "--dpr")?;
-                device_pixel_ratio = parse_dpr(&value)?;
-                dpr_set = true;
+                device_pixel_ratio = Some(parse_dpr(&value)?);
             }
             "--locale" => set_locale(&mut locale, &next_utf8(&mut arguments, "--locale")?)?,
             _ if argument_text.starts_with("--locale=") => {
@@ -117,11 +121,10 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Inv
                 input = Some(parse_input_url(&argument_text["--input=".len()..])?);
             }
             _ if argument_text.starts_with("--vsync=") => {
-                if vsync_set {
+                if vsync_hz.is_some() {
                     return Err(CliError::arguments("`--vsync` was provided twice"));
                 }
-                vsync_hz = parse_vsync(&argument_text["--vsync=".len()..])?;
-                vsync_set = true;
+                vsync_hz = Some(parse_vsync(&argument_text["--vsync=".len()..])?);
             }
             _ if argument_text.starts_with("--viewport=") => {
                 if viewport_set {
@@ -131,11 +134,10 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Inv
                 viewport_set = true;
             }
             _ if argument_text.starts_with("--dpr=") => {
-                if dpr_set {
+                if device_pixel_ratio.is_some() {
                     return Err(CliError::arguments("`--dpr` was provided twice"));
                 }
-                device_pixel_ratio = parse_dpr(&argument_text["--dpr=".len()..])?;
-                dpr_set = true;
+                device_pixel_ratio = Some(parse_dpr(&argument_text["--dpr=".len()..])?);
             }
             _ => {
                 return Err(CliError::arguments(format!(
@@ -148,11 +150,10 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Inv
     finish(
         input,
         headless,
+        glyph_atlas,
         vsync_hz,
-        vsync_set,
         viewport,
         device_pixel_ratio,
-        dpr_set,
         locale,
         preload_scripts.unwrap_or_default(),
     )
@@ -162,21 +163,20 @@ pub(crate) fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Inv
 fn finish(
     input: Option<Url>,
     headless: bool,
-    vsync_hz: NonZeroU32,
-    vsync_set: bool,
+    glyph_atlas: bool,
+    vsync_hz: Option<NonZeroU32>,
     viewport: (f32, f32),
-    device_pixel_ratio: f32,
-    dpr_set: bool,
+    device_pixel_ratio: Option<f32>,
     locale: Option<String>,
     preload_scripts: Vec<String>,
 ) -> Result<Invocation, CliError> {
     let input = input.ok_or_else(|| CliError::arguments("missing `-i <file:///...>`"))?;
-    if vsync_set && !headless {
+    if vsync_hz.is_some() && !headless {
         return Err(CliError::arguments(
             "`--vsync` is available only with `--headless`",
         ));
     }
-    if dpr_set && !headless {
+    if device_pixel_ratio.is_some() && !headless {
         return Err(CliError::arguments(
             "`--dpr` is available only with `--headless`; headed mode uses the window's scale \
              factor",
@@ -185,10 +185,11 @@ fn finish(
     Ok(Invocation::Run(Options {
         input,
         headless,
-        vsync_hz,
+        glyph_atlas,
+        vsync_hz: vsync_hz.unwrap_or(DEFAULT_VSYNC_HZ),
         viewport_width: viewport.0,
         viewport_height: viewport.1,
-        device_pixel_ratio,
+        device_pixel_ratio: device_pixel_ratio.unwrap_or(DEFAULT_DEVICE_PIXEL_RATIO),
         locale: locale
             .or_else(environment_locale)
             .unwrap_or_else(|| DEFAULT_LOCALE.to_owned()),
@@ -349,6 +350,7 @@ mod tests {
         };
 
         assert!(options.headless);
+        assert!(!options.glyph_atlas);
         assert_eq!(options.vsync_hz.get(), 120);
         assert_eq!(options.viewport_width.to_bits(), 800.0_f32.to_bits());
         assert_eq!(options.viewport_height.to_bits(), 600.0_f32.to_bits());
@@ -535,5 +537,40 @@ mod tests {
         ]))
         .unwrap_err();
         assert!(error.to_string().contains("unrecognized argument"));
+    }
+
+    #[test]
+    fn parses_glyph_atlas_and_rejects_duplicate() {
+        let Invocation::Run(headed) = parse(args(&[
+            "-i",
+            "file:///tmp/card.web.bundle",
+            "--glyph-atlas",
+        ]))
+        .unwrap() else {
+            panic!("expected a runnable invocation");
+        };
+        assert!(!headed.headless);
+        assert!(headed.glyph_atlas);
+
+        let Invocation::Run(headless) = parse(args(&[
+            "-i",
+            "file:///tmp/card.web.bundle",
+            "--headless",
+            "--glyph-atlas",
+        ]))
+        .unwrap() else {
+            panic!("expected a runnable invocation");
+        };
+        assert!(headless.headless);
+        assert!(headless.glyph_atlas);
+
+        let error = parse(args(&[
+            "-i",
+            "file:///tmp/card.web.bundle",
+            "--glyph-atlas",
+            "--glyph-atlas",
+        ]))
+        .unwrap_err();
+        assert!(error.to_string().contains("--glyph-atlas"));
     }
 }
