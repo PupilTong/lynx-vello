@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 720" width="1120" height="720" font-family="sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+  </defs>
+
+  <rect width="1120" height="720" fill="#f8fafc"/>
+
+  <!-- Header -->
+  <text x="32" y="38" font-size="20" font-weight="700" fill="#0f172a">Before (F-22): Per-Step FFI getAttribute("id"), Eager datasetOf Clones, and Full Capture Walk</text>
+  <text x="32" y="60" font-size="13" fill="#475569">Every active capture/bubble/global step crosses QuickJS-&gt;Rust FFI for "id" and allocates fresh dataset objects</text>
+
+  <!-- Realm container -->
+  <rect x="24" y="80" width="760" height="616" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
+  <text x="42" y="106" font-size="14" font-weight="700" fill="#1e293b">QuickJS MTS Realm (packages/bobcat-element/src/element-papi.ts)</text>
+
+  <!-- dispatchHostEvent -->
+  <rect x="44" y="124" width="320" height="76" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+  <text x="60" y="148" font-size="14" font-weight="700" fill="#0f172a">dispatchHostEvent(...)</text>
+  <text x="60" y="168" font-size="12" fill="#334155">1. first = firstHeldIndex(rest, steps)</text>
+  <text x="60" y="186" font-size="12" fill="#334155">2. event.target = targetInfo(targetNodeId)</text>
+
+  <!-- Arrow to walkEvent -->
+  <line x1="364" y1="162" x2="416" y2="162" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- walkEvent box -->
+  <rect x="418" y="124" width="344" height="76" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+  <text x="434" y="148" font-size="14" font-weight="700" fill="#0f172a">walkEvent(event, name, values, ...)</text>
+  <text x="434" y="168" font-size="12" fill="#334155">Runs 3 passes sequentially on every dispatch:</text>
+  <text x="434" y="186" font-size="12" fill="#334155">CAPTURE -&gt; BUBBLE -&gt; GLOBAL</text>
+
+  <!-- Pass 1: CAPTURE (RED FOCUS) -->
+  <rect x="44" y="228" width="340" height="122" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="60" y="252" font-size="14" font-weight="700" fill="#991b1b">1. runPass(CAPTURE) — Unconditional</text>
+  <text x="60" y="274" font-size="12" fill="#7f1d1d">Walks ALL steps (steps - 1 down to 0) even when</text>
+  <text x="60" y="292" font-size="12" fill="#7f1d1d">0 capture handlers exist in the entire realm.</text>
+  <text x="60" y="312" font-size="12" font-family="monospace" fill="#7f1d1d">handleOf(node) + filedHandler x2 + listenersOf</text>
+  <text x="60" y="332" font-size="12" font-weight="700" fill="#d73a49">Wastes O(steps) Map/WeakRef lookups per event</text>
+
+  <!-- Pass 2: BUBBLE -->
+  <rect x="44" y="370" width="340" height="114" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+  <text x="60" y="394" font-size="14" font-weight="700" fill="#0f172a">2. runPass(BUBBLE)</text>
+  <text x="60" y="416" font-size="12" fill="#334155">Walks index 0 .. steps - 1 (even before first).</text>
+  <text x="60" y="434" font-size="12" fill="#334155">On each active step with handlers/closures:</text>
+  <text x="60" y="454" font-size="12" font-family="monospace" fill="#1e293b">aim(node, target, phase)</text>
+  <text x="60" y="472" font-size="12" fill="#475569">Then runs string / worklet / closure listeners.</text>
+
+  <!-- Pass 3: GLOBAL -->
+  <rect x="44" y="504" width="340" height="74" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+  <text x="60" y="528" font-size="14" font-weight="700" fill="#0f172a">3. runGlobalPass()</text>
+  <text x="60" y="548" font-size="12" fill="#334155">Enters closure even if globalNodes.get(name) is</text>
+  <text x="60" y="566" font-size="12" fill="#334155">undefined; calls aim(...) for each global node.</text>
+
+  <!-- Arrows from walkEvent to passes -->
+  <path d="M 480 200 L 480 214 L 214 214 L 214 228" fill="none" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="214" y1="350" x2="214" y2="370" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="214" y1="484" x2="214" y2="504" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <!-- aim() detail box (RED FOCUS) -->
+  <rect x="418" y="228" width="344" height="236" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="434" y="252" font-size="14" font-weight="700" fill="#991b1b">aim(node, target, phase) — Per Active Step</text>
+  <text x="434" y="276" font-size="12" font-family="monospace" fill="#1e293b">event.currentTarget = targetInfo(node)</text>
+  <text x="446" y="294" font-size="12" fill="#7f1d1d">- Calls host.getAttribute(node, "id") via FFI</text>
+  <text x="446" y="312" font-size="12" fill="#7f1d1d">- Calls datasetOf(node): allocates Set +</text>
+  <text x="454" y="328" font-size="12" fill="#7f1d1d">fromEntries + copyElementValue + spread</text>
+
+  <line x1="434" y1="344" x2="746" y2="344" stroke="#fecaca" stroke-width="1.5"/>
+
+  <text x="434" y="366" font-size="12" font-family="monospace" fill="#1e293b">if (target === targetNodeId):</text>
+  <text x="446" y="386" font-size="12" font-family="monospace" fill="#7f1d1d">event.target.dataset = datasetOf(target)</text>
+  <text x="446" y="404" font-size="12" fill="#7f1d1d">- Unconditionally re-clones on step 0 and</text>
+  <text x="454" y="420" font-size="12" fill="#7f1d1d">every step even when nothing mutated</text>
+  <text x="446" y="438" font-size="12" fill="#991b1b">- event.target.id stays frozen from step 0</text>
+  <text x="454" y="454" font-size="12" fill="#991b1b">(mid-bubble __SetID invisible to parents)</text>
+
+  <!-- Arrow from bubble/global to aim -->
+  <line x1="384" y1="422" x2="418" y2="346" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-red)"/>
+  <line x1="384" y1="538" x2="418" y2="420" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <!-- __GetID / __GetAttributeByName / nodeFields -->
+  <rect x="418" y="484" width="344" height="94" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+  <text x="434" y="508" font-size="13" font-weight="700" fill="#0f172a">Other Read Paths (No Handle Cache)</text>
+  <text x="434" y="528" font-size="12" font-family="monospace" fill="#334155">__GetID(el), __GetAttributeByName(el,"id")</text>
+  <text x="434" y="546" font-size="12" font-family="monospace" fill="#334155">nodeFields("id"), layoutDetailOf("id")</text>
+  <text x="434" y="566" font-size="12" fill="#475569">All call host.getAttribute(nodeId, "id").</text>
+
+  <!-- Unchanged note -->
+  <rect x="44" y="596" width="718" height="82" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="60" y="620" font-size="13" font-weight="700" fill="#334155">Unchanged Semantics &amp; Transport Contract</text>
+  <text x="60" y="640" font-size="12" fill="#475569">event.target &amp; event.currentTarget are plain objects with own enumerable properties {dataset, id, uid, elementRefptr}</text>
+  <text x="60" y="658" font-size="12" fill="#475569">so QuickJS JS_WriteObject structured clone via __BobcatPublishEvent -&gt; BTS Worker stays compatible.</text>
+
+  <!-- FFI Boundary line -->
+  <line x1="806" y1="80" x2="806" y2="696" stroke="#94a3b8" stroke-width="2" stroke-dasharray="8 6"/>
+  <text x="806" y="72" text-anchor="middle" font-size="12" font-weight="700" fill="#64748b">QuickJS &lt;-&gt; Rust FFI</text>
+
+  <!-- Rust Host Box -->
+  <rect x="830" y="80" width="266" height="616" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
+  <text x="848" y="106" font-size="14" font-weight="700" fill="#1e293b">Rust Host (bobcat-core)</text>
+
+  <rect x="848" y="228" width="230" height="160" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="864" y="254" font-size="14" font-weight="700" fill="#991b1b">host.getAttribute(id, "id")</text>
+  <text x="864" y="278" font-size="12" fill="#7f1d1d">Crosses FFI + borrows</text>
+  <text x="864" y="296" font-size="12" fill="#7f1d1d">DocumentSlot + scans</text>
+  <text x="864" y="314" font-size="12" fill="#7f1d1d">node.attrs + allocates</text>
+  <text x="864" y="332" font-size="12" fill="#7f1d1d">JSString on EVERY</text>
+  <text x="864" y="350" font-size="12" fill="#7f1d1d">active capture/bubble</text>
+  <text x="864" y="368" font-size="12" font-weight="700" fill="#d73a49">step! (N+1 FFI calls)</text>
+
+  <rect x="848" y="420" width="230" height="158" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+  <text x="864" y="446" font-size="13" font-weight="700" fill="#0f172a">terminus::Document</text>
+  <text x="864" y="468" font-size="12" fill="#334155">Unchanged:</text>
+  <text x="864" y="488" font-size="12" fill="#475569">- Computes event_steps(...)</text>
+  <text x="864" y="506" font-size="12" fill="#475569">- Releases document lock</text>
+  <text x="864" y="524" font-size="12" fill="#475569">- Calls __BobcatDispatchEvent</text>
+  <text x="864" y="542" font-size="12" fill="#475569">- Never mutates script node</text>
+  <text x="864" y="560" font-size="12" fill="#475569">  "id" behind JS's back</text>
+
+  <!-- FFI arrows -->
+  <line x1="762" y1="286" x2="846" y2="286" stroke="#d73a49" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+  <line x1="762" y1="530" x2="846" y2="330" stroke="#d73a49" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#arrow-red)"/>
+</svg>

@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 760" width="1120" height="760" font-family="sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#15803d"/>
+    </marker>
+  </defs>
+
+  <rect width="1120" height="760" fill="#f8fafc"/>
+
+  <!-- Header -->
+  <text x="32" y="38" font-size="20" font-weight="700" fill="#0f172a">After (F-22): Handle-Cached id, Versioned Dataset Snapshot, and O(1) Capture Skip</text>
+  <text x="32" y="60" font-size="13" fill="#475569">0 getAttribute("id") FFI calls on JS-created elements, 0 dataset clones on unchanged steps, O(1) capture skip</text>
+
+  <!-- Realm container -->
+  <rect x="24" y="80" width="760" height="656" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
+  <text x="42" y="106" font-size="14" font-weight="700" fill="#1e293b">QuickJS MTS Realm (packages/bobcat-element/src/element-papi.ts)</text>
+
+  <!-- Handle Cache & Mutators (RED FOCUS) -->
+  <rect x="44" y="122" width="346" height="170" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="60" y="146" font-size="14" font-weight="700" fill="#991b1b">Per-Handle Cache &amp; Synced Mutators</text>
+  <text x="60" y="168" font-size="12" font-family="monospace" fill="#1e293b">[idSymbol]: string | null | undefined</text>
+  <text x="68" y="186" font-size="12" fill="#334155">- createHandle -&gt; null; holdPageRoot -&gt; undefined</text>
+  <text x="68" y="204" font-size="12" fill="#334155">- __SetID / __SetAttribute("id") syncs in JS</text>
+  <text x="60" y="226" font-size="12" font-family="monospace" fill="#1e293b">[datasetVersionSymbol], [datasetCacheSymbol]</text>
+  <text x="68" y="244" font-size="12" fill="#334155">- 0 =&gt; datasetOfHandle returns {} in O(1)</text>
+  <text x="68" y="262" font-size="12" fill="#334155">- __SetDataset / __AddDataset / data-* bump</text>
+  <text x="68" y="278" font-size="12" fill="#334155">  version; DatasetSnapshot cached per version</text>
+
+  <!-- Capture Counter Bookkeeping (RED FOCUS) -->
+  <rect x="414" y="122" width="348" height="170" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="430" y="146" font-size="14" font-weight="700" fill="#991b1b">Capture Registration Counters (Exact)</text>
+  <text x="430" y="168" font-size="12" font-family="monospace" fill="#1e293b">captureRegistrationCount: number</text>
+  <text x="430" y="186" font-size="12" font-family="monospace" fill="#1e293b">captureCountByName: Map&lt;string, number&gt;</text>
+  <text x="430" y="204" font-size="12" font-family="monospace" fill="#1e293b">captureCountsByNodeId: Map&lt;id, Map&gt;</text>
+  <text x="430" y="226" font-size="12" fill="#334155">Updated by addListener, removeListener,</text>
+  <text x="430" y="244" font-size="12" fill="#334155">fileEvent (__AddEvent), __SetEvents, and</text>
+  <text x="430" y="262" font-size="12" fill="#334155">FinalizationRegistry cleanup (weak, id-only).</text>
+  <text x="430" y="280" font-size="12" font-weight="700" fill="#15803d">0 capture handlers =&gt; O(1) integer check</text>
+
+  <!-- walkEvent flow -->
+  <rect x="44" y="314" width="346" height="92" rx="8" fill="#f0fdf4" stroke="#15803d" stroke-width="2"/>
+  <text x="60" y="338" font-size="14" font-weight="700" fill="#166534">1. O(1) Capture Pass Gate</text>
+  <text x="60" y="360" font-size="12" font-family="monospace" fill="#1e293b">if (captureRegistrationCount &gt; 0 &amp;&amp;</text>
+  <text x="60" y="378" font-size="12" font-family="monospace" fill="#1e293b">    (captureCountByName.get(name) ?? 0) &gt; 0)</text>
+  <text x="60" y="396" font-size="12" fill="#166534">Otherwise skipped completely! (start..first)</text>
+
+  <rect x="44" y="424" width="346" height="106" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+  <text x="60" y="448" font-size="14" font-weight="700" fill="#0f172a">2. runPass(BUBBLE) from index = first</text>
+  <text x="60" y="468" font-size="12" fill="#334155">Skips unheld prefix (&lt; first) &amp; non-bubbling</text>
+  <text x="60" y="486" font-size="12" fill="#334155">ancestors; reads handle[handlersSymbol] once.</text>
+  <text x="60" y="504" font-size="12" font-family="monospace" fill="#1e293b">aim(node, target, phase, handle)</text>
+  <text x="60" y="522" font-size="12" fill="#334155">3. runGlobalPass() gated by globalNodes.has(name)</text>
+
+  <!-- Arrow from Capture Counter to Gate -->
+  <path d="M 520 292 L 520 304 L 217 304 L 217 314" fill="none" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-red)"/>
+  <line x1="217" y1="406" x2="217" y2="424" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <!-- aim + refreshTargetDataset (RED FOCUS) -->
+  <rect x="414" y="314" width="348" height="304" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="430" y="338" font-size="14" font-weight="700" fill="#991b1b">aim() &amp; refreshTargetDataset() — Zero-FFI</text>
+  <text x="430" y="362" font-size="12" font-family="monospace" fill="#1e293b">currentTarget = targetInfoForHandle(node, h)</text>
+  <text x="440" y="380" font-size="12" fill="#15803d">- id = idOf(h): 0 FFI on JS-created elements</text>
+  <text x="440" y="398" font-size="12" fill="#15803d">- dataset = datasetOfHandle: {} if ver==0,</text>
+  <text x="448" y="414" font-size="12" fill="#334155">else shallow spread { ...snapshot.data }</text>
+
+  <line x1="430" y1="428" x2="746" y2="428" stroke="#fecaca" stroke-width="1.5"/>
+
+  <text x="430" y="448" font-size="12" font-family="monospace" fill="#1e293b">if (target === targetNodeId &amp;&amp; delivered):</text>
+  <text x="440" y="468" font-size="12" fill="#334155">- event.target.id stays frozen (dom-events.md)</text>
+  <text x="440" y="486" font-size="12" fill="#334155">- currentTarget.id reflects __SetID (0 FFI!)</text>
+  <text x="440" y="506" font-size="12" font-family="monospace" fill="#1e293b">refreshTargetDataset():</text>
+  <text x="440" y="526" font-size="12" fill="#15803d">- Fast path (0 alloc): same version, !hasObject,</text>
+  <text x="448" y="542" font-size="12" fill="#15803d">isEmptyRecord / isShallowEqual =&gt; keep dataset</text>
+  <text x="440" y="562" font-size="12" fill="#991b1b">- Isolation path: if mutated in-place, replaced,</text>
+  <text x="448" y="578" font-size="12" fill="#991b1b">hasObject, or version changed =&gt; re-clone</text>
+  <text x="448" y="596" font-size="12" fill="#991b1b">clean snapshot (no cross-step leak!)</text>
+
+  <!-- Arrow from bubble to aim -->
+  <line x1="390" y1="476" x2="414" y2="476" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <!-- Arrow from Handle Cache to aim -->
+  <path d="M 390 210 L 402 210 L 402 380 L 414 380" fill="none" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-red)"/>
+
+  <!-- Other read paths box -->
+  <rect x="44" y="546" width="346" height="72" rx="8" fill="#f0fdf4" stroke="#15803d" stroke-width="1.5"/>
+  <text x="60" y="568" font-size="13" font-weight="700" fill="#166534">Zero-FFI idOf(handle) Shared Everywhere</text>
+  <text x="60" y="588" font-size="12" font-family="monospace" fill="#1e293b">__GetID, __GetAttributeByName("id"),</text>
+  <text x="60" y="604" font-size="12" font-family="monospace" fill="#1e293b">nodeFields("id"), layoutDetailOf("id")</text>
+
+  <!-- Plain object invariant footer -->
+  <rect x="44" y="636" width="718" height="82" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="60" y="660" font-size="13" font-weight="700" fill="#334155">Unchanged Invariant: Plain Descriptor Objects for BTS Structured Clone</text>
+  <text x="60" y="680" font-size="12" fill="#475569">event.target &amp; event.currentTarget remain plain objects with own enumerable data properties {dataset, id, uid, elementRefptr}</text>
+  <text x="60" y="698" font-size="12" fill="#475569">(no prototype getters), preserving QuickJS JS_WriteObject structured clone via __BobcatPublishEvent -&gt; BTS Worker.</text>
+
+  <!-- FFI Boundary line -->
+  <line x1="806" y1="80" x2="806" y2="736" stroke="#94a3b8" stroke-width="2" stroke-dasharray="8 6"/>
+  <text x="806" y="72" text-anchor="middle" font-size="12" font-weight="700" fill="#64748b">QuickJS &lt;-&gt; Rust FFI</text>
+
+  <!-- Rust Host Box -->
+  <rect x="830" y="80" width="266" height="656" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
+  <text x="848" y="106" font-size="14" font-weight="700" fill="#1e293b">Rust Host (bobcat-core)</text>
+
+  <rect x="848" y="122" width="230" height="170" rx="8" fill="#f0fdf4" stroke="#15803d" stroke-width="2"/>
+  <text x="864" y="148" font-size="14" font-weight="700" fill="#166534">host.getAttribute(id, "id")</text>
+  <text x="864" y="174" font-size="12" font-weight="700" fill="#15803d">0 FFI calls in walkEvent</text>
+  <text x="864" y="192" font-size="12" fill="#334155">for all JS-created elements!</text>
+  <text x="864" y="218" font-size="12" fill="#475569">Lazy 1-time read ONLY for</text>
+  <text x="864" y="236" font-size="12" fill="#475569">pre-existing host-wrapped</text>
+  <text x="864" y="254" font-size="12" fill="#475569">nodes (holdPageRoot /</text>
+  <text x="864" y="272" font-size="12" fill="#475569">__BobcatUsePageRoot).</text>
+
+  <rect x="848" y="314" width="230" height="190" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+  <text x="864" y="340" font-size="13" font-weight="700" fill="#0f172a">terminus::Document</text>
+  <text x="864" y="362" font-size="12" fill="#334155">Unchanged:</text>
+  <text x="864" y="382" font-size="12" fill="#475569">- Computes event_steps(...)</text>
+  <text x="864" y="400" font-size="12" fill="#475569">- Releases document lock</text>
+  <text x="864" y="418" font-size="12" fill="#475569">- Calls __BobcatDispatchEvent</text>
+  <text x="864" y="436" font-size="12" fill="#475569">- Never mutates script node</text>
+  <text x="864" y="454" font-size="12" fill="#475569">  "id" or "data-*" behind JS</text>
+  <text x="864" y="472" font-size="12" fill="#475569">  (Rust id writes are shadow</text>
+  <text x="864" y="490" font-size="12" fill="#475569">  chrome only)</text>
+
+  <!-- FFI lazy arrow -->
+  <line x1="762" y1="196" x2="846" y2="196" stroke="#15803d" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#arrow-green)"/>
+  <text x="806" y="186" text-anchor="middle" font-size="10" font-weight="700" fill="#15803d">lazy (page root)</text>
+</svg>
