@@ -142,7 +142,12 @@ resize/input/lifecycle) or a library's Worker bootstrap control plane; it is
 not a DOM/render reconciliation protocol. URL requests are serialized, and a
 lost-wake-safe `EventSignal` Promise wakes script completion independently of
 Worker rAF, so a hidden page may pause drawing without stranding the `load`
-Promise. The UI facade, nested VM Worker startup and built-in QuickJS
+Promise. When `onFrameRate` is configured, `js/render-worker.ts` monitors
+Worker rAF via `createFrameRateMonitor` (`js/frame-rate.ts`), gated on
+`renderer.owesFrame()` plus a 600 ms post-activity grace window (`wake()` on
+init, loads, engine wakeups, input, resize, and media events) so steady-state
+idle views schedule zero `requestAnimationFrame` wakeups and resumed bursts
+start a fresh measurement window. The UI facade, nested VM Worker startup and built-in QuickJS
 configuration impose no wall-clock deadline: QuickJS drains its owned pending
 jobs and waits for the TLA boot module's evaluation Promise to settle at its
 host checkpoint, and there is no browser microtask-completion protocol. The
