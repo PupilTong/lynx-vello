@@ -486,6 +486,7 @@ impl<T> Document<T> {
             None => ByteSelection::collapsed(0, Affinity::Downstream),
         };
         self.editing.session = Some(Session::new(node, selection));
+        self.mark_editing_host_text_active(node);
         self.editing.selectionchange_pending = true;
         self.update_element_state(node, stylo_dom::ElementState::FOCUS, true);
         self.note_visual_mutation();
@@ -582,6 +583,7 @@ impl<T> Document<T> {
     fn unfocus(&mut self, element: NodeId, related_target: Option<NodeId>) {
         self.retain_selection();
         self.editing.session = None;
+        self.reconcile_hidden_editing_text(element);
         self.editing.selectionchange_pending = true;
         self.update_element_state(element, stylo_dom::ElementState::FOCUS, false);
         self.note_visual_mutation();
@@ -617,6 +619,7 @@ impl<T> Document<T> {
     fn drop_focus(&mut self, host: NodeId) {
         self.retain_selection();
         self.editing.session = None;
+        self.reconcile_hidden_editing_text(host);
         self.editing.selectionchange_pending = true;
         if self
             .get(host)
@@ -631,6 +634,64 @@ impl<T> Document<T> {
         self.get(node)
             .is_some_and(|node| node.layout_computed_style().is_some())
             && !self.in_display_none(node)
+    }
+
+    pub(crate) fn protected_editing_host_for_layout(&self) -> Option<NodeId> {
+        let host = self.focused()?;
+        (!self.in_display_none(host)).then_some(host)
+    }
+
+    fn editing_paragraph_slot(&self, host: NodeId) -> Option<NodeId> {
+        let node = self.get(host)?;
+        let view = crate::layout::StyleView::try_of(node)?;
+        if crate::layout::paragraph::establishes_paragraph(view.display_mode()) {
+            return self.slot(host);
+        }
+        let first_text = node.child_ids().iter().copied().find(|&child| {
+            self.get(child)
+                .is_some_and(crate::tree::node::Node::is_text_node)
+        })?;
+        let anonymous = self.arenas().anonymous().box_of(first_text)?;
+        (self.arenas().anonymous_container(anonymous) == Some(host)).then_some(anonymous)
+    }
+
+    fn mark_editing_host_text_active(&mut self, host: NodeId) {
+        if let Some(paragraph) = self.editing_paragraph_slot(host) {
+            self.layout_state_mut().mark_text_store_active(paragraph);
+        }
+    }
+
+    fn reconcile_hidden_editing_text(&mut self, host: NodeId) {
+        let Some(paragraph) = self.editing_paragraph_slot(host) else {
+            return;
+        };
+        let skips_self = self
+            .get(paragraph)
+            .and_then(|node| {
+                node.layout_computed_style().map(|style| {
+                    (
+                        crate::layout::skips_contents(node, style),
+                        *style.get_content_visibility()
+                            == stylo::values::specified::ContentVisibility::Auto,
+                    )
+                })
+            })
+            .unwrap_or((false, false));
+        let state = self.layout_state_mut();
+        let slot = state.slot_at(paragraph);
+        if slot.is_hidden() {
+            if slot.is_retained_hidden() {
+                state.park_skipped_text(paragraph);
+            } else {
+                state.clear_text_artifact(paragraph);
+            }
+        } else if skips_self.0 {
+            if skips_self.1 {
+                state.park_skipped_text(paragraph);
+            } else {
+                state.clear_text_artifact(paragraph);
+            }
+        }
     }
 
     fn in_display_none(&self, node: NodeId) -> bool {

@@ -24,6 +24,7 @@ impl SlotMarks {
     const BOX_CHANGED: u8 = 1 << 0;
     const SUBTREE_DIRTY: u8 = 1 << 1;
     const HIDDEN: u8 = 1 << 2;
+    const RETAINED_HIDDEN: u8 = 1 << 3;
 
     #[inline]
     const fn intersects(self, marks: u8) -> bool {
@@ -88,7 +89,8 @@ impl LayoutSlot {
             self.unrounded = layout;
             self.marks.insert(SlotMarks::BOX_CHANGED);
         }
-        self.marks.remove(SlotMarks::HIDDEN);
+        self.marks
+            .remove(SlotMarks::HIDDEN | SlotMarks::RETAINED_HIDDEN);
     }
 
     #[must_use]
@@ -112,8 +114,19 @@ impl LayoutSlot {
         self.marks.intersects(SlotMarks::HIDDEN)
     }
 
+    #[must_use]
+    pub fn is_retained_hidden(&self) -> bool {
+        self.marks.intersects(SlotMarks::RETAINED_HIDDEN)
+    }
+
     pub fn mark_hidden(&mut self) {
         self.marks.insert(SlotMarks::HIDDEN);
+        self.marks.remove(SlotMarks::RETAINED_HIDDEN);
+    }
+
+    pub fn mark_retained_hidden(&mut self) {
+        self.marks
+            .insert(SlotMarks::HIDDEN | SlotMarks::RETAINED_HIDDEN);
     }
 
     pub fn set_unrounded_content_size(&mut self, content_size: Size<f32>) {
@@ -250,6 +263,16 @@ pub trait LayoutTree {
 
     fn clear_layout_cache(&self, state: &mut Self::State, node: Self::NodeId) {
         self.layout_mut(state, node).clear_layout_cache();
+    }
+
+    fn clear_hidden_layout_cache(
+        &self,
+        state: &mut Self::State,
+        node: Self::NodeId,
+        retain_retained_artifacts: bool,
+    ) {
+        let _ = retain_retained_artifacts;
+        self.clear_layout_cache(state, node);
     }
 
     fn set_sticky_containing_block(

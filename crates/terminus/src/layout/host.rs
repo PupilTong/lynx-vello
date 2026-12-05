@@ -214,6 +214,11 @@ impl<T> LayoutTree for TreeArenas<T> {
                 return LayoutOutput::HIDDEN;
             }
             if view.skips_contents() {
+                if input.goal.commits() {
+                    let retain = *view.values().get_content_visibility()
+                        == seldon::style::ContentVisibility::Auto;
+                    self.hide_text_store(state, node, retain);
+                }
                 hide_skipped_contents(self, state, node, input);
                 return compute_cached_layout(
                     self,
@@ -304,6 +309,16 @@ impl<T> LayoutTree for TreeArenas<T> {
 
     fn clear_layout_cache(&self, state: &mut Self::State, node: NodeSlot) {
         state.clear_layout_cache(node);
+    }
+
+    fn clear_hidden_layout_cache(
+        &self,
+        state: &mut Self::State,
+        node: NodeSlot,
+        retain_retained_artifacts: bool,
+    ) {
+        state.clear_box_cache(node);
+        self.hide_text_store(state, node, retain_retained_artifacts);
     }
 
     fn anchor_rect(
@@ -419,6 +434,24 @@ impl<T> Iterator for BoxChildren<'_, T> {
 }
 
 impl<T> TreeArenas<T> {
+    fn is_protected_editing_text(&self, slot: NodeSlot, protected: Option<NodeId>) -> bool {
+        let Some(host) = protected else {
+            return false;
+        };
+        slot == host || self.anonymous_container(slot) == Some(host)
+    }
+
+    fn hide_text_store(&self, state: &mut DocumentLayoutState, node: NodeSlot, retain: bool) {
+        if self.is_protected_editing_text(node, state.protected_editing_host()) {
+            return;
+        }
+        if retain {
+            state.park_skipped_text(node);
+        } else {
+            state.clear_text_artifact(node);
+        }
+    }
+
     fn anchor_query(
         &self,
         state: &DocumentLayoutState,
@@ -517,9 +550,11 @@ pub(super) fn run_layout<T: Sync>(
     let interleave = document.arenas().uses_container_units();
     let mut deferred = Vec::new();
     let mut escalated: SmallVec<[NodeId; 2]> = SmallVec::new();
+    let protected_editing_host = document.protected_editing_host_for_layout();
     {
         let (tree, state) = document.layout_parts();
         let root = tree.live_slot(root_id);
+        state.set_protected_editing_host(protected_editing_host);
         state.begin_container_interleave(interleave);
         for &(_, pending) in &parked {
             let Some(slot) = tree.slot(pending.node_id) else {
@@ -593,6 +628,7 @@ pub(super) fn run_layout<T: Sync>(
         if !tree.top_layer().is_empty() {
             place_backdrops(tree, state, viewport, scale, rescale);
         }
+        state.set_protected_editing_host(None);
     }
 }
 
