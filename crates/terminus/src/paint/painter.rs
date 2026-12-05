@@ -84,6 +84,8 @@ pub(crate) struct FramePainter {
     spare_filter_groups: Vec<crate::paint::compose::FilterGroup>,
     spare_composed: crate::visual::ComposedSlots,
     composed_marks: crate::visual::ComposedMarks,
+    #[cfg(test)]
+    last_relevance_builds: u32,
 }
 
 impl std::fmt::Debug for FramePainter {
@@ -238,6 +240,16 @@ impl FramePainter {
 
     pub(crate) const fn frame(&self) -> Option<&Arc<CommittedFrame>> {
         self.frame.as_ref()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_last_relevance_builds(&mut self, builds: u32) {
+        self.last_relevance_builds = builds;
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn last_relevance_builds(&self) -> u32 {
+        self.last_relevance_builds
     }
 }
 

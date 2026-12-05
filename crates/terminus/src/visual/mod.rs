@@ -761,11 +761,13 @@ impl<T: Sync> Document<T> {
             frame = self.build_frame();
             self.clear_visual_dirty();
             builds += 1;
-            if builds == relevance::RELEVANCE_PASSES {
-                owed = self.relevance_pending(&mut scratch, &frame);
+            if builds >= self.relevance_pass_cap(&frame) {
+                owed = self.has_unsettled_relevance(&mut scratch, &frame);
                 break;
             }
         }
+        #[cfg(test)]
+        self.painter.get_mut().set_last_relevance_builds(builds);
         self.settle_relevance();
         self.arenas_mut().set_relevance_owed(owed);
         self.painter.get_mut().restore_relevance_scratch(scratch);
@@ -947,6 +949,16 @@ impl<T> Document<T> {
             self.note_visual_mutation();
         }
         settled
+    }
+
+    #[cfg(test)]
+    pub(crate) fn last_relevance_builds(&self) -> u32 {
+        self.painter.borrow().last_relevance_builds()
+    }
+
+    #[must_use]
+    pub fn relevance_pending(&self) -> bool {
+        self.arenas().relevance_owed()
     }
 
     pub fn resume_relevance(&mut self) {

@@ -1568,3 +1568,102 @@ fn a_top_layer_auto_box_is_relevant_wherever_it_is() {
     assert!(doc.dom.render());
     assert!(doc.dom.text_block_size(label).is_none(), "skips again");
 }
+
+#[test]
+fn an_active_fling_caps_relevance_at_two_passes_and_resumes_next_tick() {
+    let mut page = Page::new(".row { contain-intrinsic-size: 200px 100px; }");
+    page.doc
+        .dom
+        .set_scroll_reach(page.scroller, Vector2D::new(0.0, 40.0));
+
+    assert!(page.doc.dom.render());
+    assert_eq!(
+        page.laid_out_rows(),
+        vec![0, 1, 2],
+        "fling commit stops after pass 2 with wave 1 revealed and wave 2 deferred",
+    );
+    assert!(
+        page.doc.dom.relevance_pending(),
+        "deferred cascading rows keep relevance_pending true",
+    );
+    assert!(
+        page.doc.dom.committed_frame().unwrap().needs_main_ticks(),
+        "frame requests a main tick for resume_relevance",
+    );
+
+    let mut commits = 1;
+    while page.doc.dom.relevance_pending() {
+        page.doc.dom.resume_relevance();
+        assert!(page.doc.dom.render(), "resumed frame commits");
+        commits += 1;
+        assert!(commits < 10, "the determination settles");
+    }
+    assert!(!page.doc.dom.relevance_pending());
+    assert!(
+        !page.doc.dom.committed_frame().unwrap().needs_main_ticks(),
+        "settled frame stops asking for relevance ticks",
+    );
+    assert_eq!(
+        page.laid_out_rows(),
+        admitted_rows_reaching(0.0, VIEWPORT_HEIGHT, 40.0),
+        "all rows admitted by the fling reach converge over subsequent ticks",
+    );
+}
+
+#[test]
+fn an_active_fling_defers_nested_auto_descendants_until_resume_relevance() {
+    let mut page = Page::new(
+        ".inner { display: flex; width: 200px; content-visibility: auto;
+                  contain-intrinsic-size: 200px 20px; }",
+    );
+    let inner = page.doc.el(page.rows[0], "view.inner");
+    let inner_label = page.doc.el(inner, "text.label");
+    let run = page.doc.dom.create_text_node("y", ());
+    page.doc.dom.append_child(inner_label, run);
+
+    page.doc
+        .dom
+        .set_scroll_reach(page.scroller, Vector2D::new(0.0, 40.0));
+    assert!(page.doc.dom.render());
+    assert!(
+        page.doc.dom.text_block_size(page.labels[0]).is_some(),
+        "pass 2 already commits the outer row revealed in pass 1",
+    );
+    assert!(
+        page.doc.dom.text_block_size(inner_label).is_none(),
+        "nested auto box discovered in pass 2 is deferred past the fling cap",
+    );
+    assert!(page.doc.dom.relevance_pending());
+    assert!(page.doc.dom.committed_frame().unwrap().needs_main_ticks());
+
+    page.doc.dom.resume_relevance();
+    assert!(page.doc.dom.render());
+    assert!(
+        page.doc.dom.text_block_size(inner_label).is_some(),
+        "resume_relevance reveals the nested auto box on the next frame tick",
+    );
+    assert!(!page.doc.dom.relevance_pending());
+    assert!(!page.doc.dom.committed_frame().unwrap().needs_main_ticks());
+}
+
+#[test]
+fn without_active_fling_three_level_nested_auto_boxes_converge_in_one_commit() {
+    let mut page = Page::new(
+        ".mid, .inner { display: flex; width: 200px; content-visibility: auto;
+                        contain-intrinsic-size: 200px 20px; }",
+    );
+    let mid = page.doc.el(page.rows[0], "view.mid");
+    let inner = page.doc.el(mid, "view.inner");
+    let inner_label = page.doc.el(inner, "text.label");
+    let run = page.doc.dom.create_text_node("z", ());
+    page.doc.dom.append_child(inner_label, run);
+
+    assert_eq!(page.doc.dom.scroll_reach(page.scroller), Vector2D::zero());
+    assert!(page.doc.dom.render());
+    assert!(
+        page.doc.dom.text_block_size(inner_label).is_some(),
+        "without active fling, RELEVANCE_PASSES = 4 converges 3 nested levels in one commit",
+    );
+    assert!(!page.doc.dom.relevance_pending());
+    assert!(!page.doc.dom.committed_frame().unwrap().needs_main_ticks());
+}

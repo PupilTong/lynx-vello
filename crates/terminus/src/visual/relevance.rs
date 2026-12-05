@@ -86,15 +86,24 @@
 //! newly skipped is asked again ([`Freshness`]), so each box's bit moves at
 //! most once per commit and the loop ends.
 //!
-//! [`RELEVANCE_PASSES`] caps the builds one commit spends. A frame published
-//! at the cap still carries a skipped box the region admits whenever a list
-//! of placeholders reveals a few boxes per pass — an estimate one scrollport
-//! tall, the `<list>` default, reveals about three. Such a frame says so
-//! ([`Document::relevance_pending`]): it asks for main-thread ticks, and the
-//! host's next frame tick calls [`Document::resume_relevance`], whose render
-//! continues where this one stopped. HTML's rendering update does the same:
-//! a determination other than the initial one "take[s] effect at the next
-//! rendering opportunity".
+//! [`RELEVANCE_PASSES`] (`4`) caps the builds one static, initial, or
+//! programmatic-jump commit spends so those commits converge in one commit.
+//! When an active continuous scroll / fling is in progress — any rendered
+//! scroll slot has a non-zero painter-posted
+//! [`reach`](crate::visual::ScrollSlot::reach) without an overriding
+//! programmatic [`ScrollRequest`](crate::scroll::ScrollRequest) —
+//! [`FLING_RELEVANCE_PASSES`] (`2`) caps the synchronous passes instead: Pass 1
+//! reveals the first wave of newly admitted `auto` boxes in the stretched
+//! relevance window and Pass 2 rebuilds the frame with their real sizes,
+//! avoiding 3–4 synchronous `layout() + build_frame()` passes inside a single
+//! 8.3ms/16.6ms scroll frame. A frame published at either cap that still
+//! carries a skipped `auto` box admitted by the relevance region (such as a
+//! second cascading wave pulled in by oversized placeholders or nested `auto`
+//! descendants) says so ([`Document::relevance_pending`]): it asks for
+//! main-thread ticks, and the host's next frame tick calls
+//! [`Document::resume_relevance`], whose render continues where this one
+//! stopped. HTML's rendering update does the same: a determination other than
+//! the initial one "take[s] effect at the next rendering opportunity".
 //!
 //! # What the commit leaves for the event
 //!
@@ -122,12 +131,15 @@
 //! it. A node freed in between stays queued and resolves to nothing at
 //! dispatch — a [`NodeId`] is retired on free and never reissued.
 
+use euclid::default::Vector2D;
+
 use crate::layout::relevance::{Freshness, Relevance};
 use crate::paint::walker::CullPlan;
 use crate::tree::document::{Document, NodeId};
 use crate::visual::{AutoBox, PaintOrder};
 
 pub(crate) const RELEVANCE_PASSES: u32 = 4;
+pub(crate) const FLING_RELEVANCE_PASSES: u32 = 2;
 
 const CONTENT_VISIBILITY_AUTO_STATE_CHANGE: &str = "contentvisibilityautostatechange";
 
@@ -185,7 +197,20 @@ impl<T: Sync> Document<T> {
         true
     }
 
-    pub(crate) fn relevance_pending(
+    pub(crate) fn relevance_pass_cap(&self, frame: &PaintOrder) -> u32 {
+        if !self.layout_state().scroll_reaches.is_empty()
+            && frame
+                .slots()
+                .iter()
+                .any(|slot| slot.request.is_none() && slot.reach != Vector2D::zero())
+        {
+            FLING_RELEVANCE_PASSES
+        } else {
+            RELEVANCE_PASSES
+        }
+    }
+
+    pub(crate) fn has_unsettled_relevance(
         &mut self,
         scratch: &mut RelevanceScratch,
         frame: &PaintOrder,
@@ -241,5 +266,128 @@ impl<T> Document<T> {
                 timestamp,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use euclid::default::Vector2D;
+    use seldon::text::FontBlob;
+
+    use super::{FLING_RELEVANCE_PASSES, RELEVANCE_PASSES};
+    use crate::scroll::ScrollBehavior;
+    use crate::test_common::{Doc, device};
+    use crate::tree::document::NodeId;
+
+    const AHEM: &[u8] = include_bytes!("../../../seldon/tests/fixtures/Ahem.ttf");
+
+    struct FlingHarness {
+        doc: Doc,
+        scroller: NodeId,
+        labels: Vec<NodeId>,
+    }
+
+    impl FlingHarness {
+        fn new(rows: usize) -> Self {
+            let mut doc = Doc::with_device(device(200.0, 100.0));
+            doc.define_lynx_text("text");
+            doc.add_css(
+                "page { display: flex; width: 200px; height: 100vh;
+                         align-items: flex-start; font-family: Ahem; }
+                 .scroller { display: flex; flex-direction: column; overflow: hidden;
+                              width: 200px; height: 100vh; align-items: flex-start; }
+                 .row { display: flex; width: 200px; flex-shrink: 0;
+                        content-visibility: auto; contain-intrinsic-size: 200px 100px; }
+                 .label { font-size: 20px; }",
+            );
+            assert_eq!(doc.dom.register_fonts(FontBlob::from_static(AHEM)), 1);
+            let root = doc.root;
+            let scroller = doc.el(root, "view.scroller");
+            let mut labels = Vec::with_capacity(rows);
+            for _ in 0..rows {
+                let row = doc.el(scroller, "view.row");
+                let label = doc.el(row, "text.label");
+                let run = doc.dom.create_text_node("x", ());
+                doc.dom.append_child(label, run);
+                labels.push(label);
+            }
+            Self {
+                doc,
+                scroller,
+                labels,
+            }
+        }
+    }
+
+    #[test]
+    fn active_fling_caps_builds_at_fling_relevance_passes() {
+        let mut harness = FlingHarness::new(20);
+        harness
+            .doc
+            .dom
+            .set_scroll_reach(harness.scroller, Vector2D::new(0.0, 40.0));
+        assert!(harness.doc.dom.render());
+        assert_eq!(
+            harness.doc.dom.last_relevance_builds(),
+            FLING_RELEVANCE_PASSES
+        );
+        assert!(harness.doc.dom.relevance_pending());
+        assert!(
+            harness
+                .doc
+                .dom
+                .committed_frame()
+                .unwrap()
+                .needs_main_ticks()
+        );
+        assert!(harness.doc.dom.text_block_size(harness.labels[0]).is_some());
+        assert!(harness.doc.dom.text_block_size(harness.labels[3]).is_none());
+
+        while harness.doc.dom.relevance_pending() {
+            harness.doc.dom.resume_relevance();
+            assert!(harness.doc.dom.render());
+            assert!(
+                harness.doc.dom.last_relevance_builds() <= FLING_RELEVANCE_PASSES,
+                "each resumed fling commit also stays within FLING_RELEVANCE_PASSES"
+            );
+        }
+        assert!(!harness.doc.dom.relevance_pending());
+        assert!(
+            !harness
+                .doc
+                .dom
+                .committed_frame()
+                .unwrap()
+                .needs_main_ticks()
+        );
+        assert!(harness.doc.dom.text_block_size(harness.labels[3]).is_some());
+    }
+
+    #[test]
+    fn without_fling_or_with_scroll_request_builds_use_full_relevance_passes() {
+        let mut static_doc = FlingHarness::new(20);
+        assert!(static_doc.doc.dom.render());
+        assert_eq!(static_doc.doc.dom.last_relevance_builds(), RELEVANCE_PASSES);
+
+        let mut jump_doc = FlingHarness::new(20);
+        jump_doc.doc.dom.layout();
+        jump_doc
+            .doc
+            .dom
+            .set_scroll_reach(jump_doc.scroller, Vector2D::new(0.0, 40.0));
+        let _ = jump_doc.doc.dom.scroll_to_with(
+            jump_doc.scroller,
+            Vector2D::new(0.0, 40.0),
+            ScrollBehavior::Smooth,
+        );
+        assert!(
+            jump_doc
+                .doc
+                .dom
+                .pending_scroll_request(jump_doc.scroller)
+                .is_some()
+        );
+        assert!(jump_doc.doc.dom.render());
+        assert_eq!(jump_doc.doc.dom.last_relevance_builds(), RELEVANCE_PASSES);
     }
 }

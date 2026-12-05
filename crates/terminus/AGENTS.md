@@ -551,8 +551,13 @@ Rulings and limits to know before touching it:
   layout-side per-element state in a slot-keyed side table on `TreeArenas` —
   never a Stylo `ElementState`, never a restyle trigger. `seldon` sees it only
   as `CoreStyle::skips_contents`. A relevance flip reveals inside the same
-  commit (`crates/terminus/src/visual/relevance.rs`, at most four build passes
-  under one commit id), so no frame is published with a reveal pending.
+  commit (`crates/terminus/src/visual/relevance.rs`, up to `RELEVANCE_PASSES = 4`
+  builds under one commit id on static/initial/programmatic-jump commits, or
+  `FLING_RELEVANCE_PASSES = 2` builds when any rendered scroll slot carries a
+  non-zero `reach` without a pending `ScrollRequest`), setting
+  `Document::relevance_pending` and `CommittedFrame::needs_main_ticks` when
+  cascading reveals remain so `Document::resume_relevance` continues on the next
+  frame tick.
 - Animations and transitions inside **skipped contents** are frozen
   (css-contain-2 §4): the driver carries their start times by each tick's
   interval rather than stepping them, the skipping element's own animations are
