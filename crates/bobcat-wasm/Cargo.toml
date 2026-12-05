@@ -27,8 +27,9 @@ explorer-module = []
 bobcat-core = { workspace = true }
 bobcat-resources = { workspace = true }
 bobcat-source = { workspace = true }
-# `src/platform`: the browser's `vant::Platform` — `fetch`, the Render
-# Worker's image decoders, and the code cache's store in the Cache API.
+# `src/platform`: the browser's `vant::Platform` — `fetch` (whole and
+# streamed), `WebSocket`, the Render Worker's image decoders, and the code
+# cache's store in the Cache API.
 bytes = { workspace = true }
 http = { workspace = true }
 js-sys = { workspace = true }
@@ -40,26 +41,35 @@ vant = { workspace = true }
 wasm-bindgen = { workspace = true }
 wasm-bindgen-futures = { workspace = true }
 web-sys = { workspace = true, features = [
+    "AbortController",
+    "AbortSignal",
+    "BinaryType",
     "Blob",
     "BlobPropertyBag",
     "Cache",
     "CacheStorage",
+    "CloseEvent",
     "ColorSpaceConversion",
     "Headers",
     "ImageBitmap",
     "ImageBitmapOptions",
     "ImageOrientation",
+    "MessageEvent",
     "OffscreenCanvas",
     "PremultiplyAlpha",
     "ReadableStream",
+    "ReadableStreamDefaultReader",
+    "ReadableStreamReadResult",
     "Request",
     "RequestCache",
+    "RequestCredentials",
     "RequestInit",
     "ResizeQuality",
     "Response",
     "ResponseInit",
     "StorageManager",
     "VideoFrame",
+    "WebSocket",
     "WorkerGlobalScope",
 ] }
 # The wall clock `bobcat-core`'s `ExtraTiming` marks are typed in on this

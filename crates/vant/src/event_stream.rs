@@ -6,7 +6,8 @@
 //! and does no IO.
 //!
 //! [`request`] builds the GET of a connection: `Accept: text/event-stream`,
-//! cache mode no-store, and `Last-Event-ID` with the last event ID string
+//! cache mode no-store, credentials mode "include" when `withCredentials`
+//! was given (otherwise the adapter's default), and `Last-Event-ID` with the last event ID string
 //! when it is not empty (left out when the string is not a valid header
 //! value). [`judge`] is the response step: status 200 with a `Content-Type`
 //! whose essence is `text/event-stream` opens the connection, and any other
@@ -236,6 +237,7 @@ pub fn request(
     timeout: Duration,
     max_redirects: u32,
     user_agent: String,
+    with_credentials: bool,
 ) -> Request {
     let mut headers = http::HeaderMap::new();
     headers.insert(ACCEPT, HeaderValue::from_static(MIME_TYPE));
@@ -252,6 +254,7 @@ pub fn request(
         max_body: usize::MAX,
         max_redirects,
         user_agent,
+        include_credentials: with_credentials,
     }
 }
 
@@ -476,12 +479,28 @@ mod tests {
     #[test]
     fn the_request_asks_for_an_event_stream_without_the_cache() {
         let url = Url::parse("https://a.test/events").unwrap();
-        let first = request(url.clone(), "", Duration::from_secs(5), 3, "ua".to_owned());
+        let first = request(
+            url.clone(),
+            "",
+            Duration::from_secs(5),
+            3,
+            "ua".to_owned(),
+            false,
+        );
         assert_eq!(first.headers.get(ACCEPT).unwrap(), MIME_TYPE);
         assert!(first.headers.get("last-event-id").is_none());
         assert_eq!(first.policy, CachePolicy::NoStore);
         assert_eq!(first.max_redirects, 3);
-        let again = request(url, "\u{e9}7", Duration::from_secs(5), 3, "ua".to_owned());
+        assert!(!first.include_credentials);
+        let again = request(
+            url,
+            "\u{e9}7",
+            Duration::from_secs(5),
+            3,
+            "ua".to_owned(),
+            true,
+        );
+        assert!(again.include_credentials);
         assert_eq!(
             again.headers.get("last-event-id").unwrap().as_bytes(),
             "\u{e9}7".as_bytes()

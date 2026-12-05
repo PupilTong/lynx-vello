@@ -74,6 +74,7 @@ pub struct Request {
     pub max_body: usize,
     pub max_redirects: u32,
     pub user_agent: String,
+    pub include_credentials: bool,
 }
 
 #[derive(Clone, Debug)]
