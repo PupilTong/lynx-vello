@@ -655,6 +655,9 @@ impl<T: Sync> Document<T> {
         if hinted.is_empty() && !flipped {
             return false;
         }
+        if flipped {
+            self.note_visual_mutation();
+        }
         let relayout = self.recascade_timeline_dependents(&hinted);
         relayout | self.sync_animation_state()
     }
@@ -714,9 +717,6 @@ impl<T: Sync> Document<T> {
         }
         let root = self.hint_animated_elements(hinted);
         let tick = self.recascade_animated_elements(root);
-        if tick.restyled > 0 {
-            self.note_visual_mutation();
-        }
         tick.relayout
     }
 

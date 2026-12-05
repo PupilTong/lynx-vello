@@ -94,16 +94,29 @@ impl std::fmt::Debug for FramePainter {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct CommitMeta {
+    pub(crate) commit_id: u64,
+    pub(crate) animations_active: bool,
+    pub(crate) needs_main_ticks: bool,
+    pub(crate) viewport: Size2D<f32>,
+    pub(crate) device_pixel_ratio: f32,
+}
+
 impl FramePainter {
     pub(crate) fn paint<T>(
         &mut self,
         document: &Document<T>,
-        frame: PaintOrder,
-        animations_active: bool,
-        needs_main_ticks: bool,
-        viewport: Size2D<f32>,
-        device_pixel_ratio: f32,
+        frame: Arc<PaintOrder>,
+        meta: CommitMeta,
     ) {
+        let CommitMeta {
+            commit_id,
+            animations_active,
+            needs_main_ticks,
+            viewport,
+            device_pixel_ratio,
+        } = meta;
         let mut assembly = crate::paint::compose::ComposeAssembly::with_storage(
             std::mem::take(&mut self.spare_fragments),
             std::mem::take(&mut self.spare_program),
@@ -148,6 +161,7 @@ impl FramePainter {
         let earliest_expiry = frame.earliest_expiry();
         let committed = Arc::new(CommittedFrame {
             order: frame,
+            commit_id,
             presentation: crate::visual::frame::Presentation {
                 fragments,
                 program,
@@ -178,7 +192,9 @@ impl FramePainter {
     }
 
     fn reclaim(&mut self, inner: CommittedFrame) {
-        self.spare = inner.order.into_buffers();
+        if let Ok(order) = Arc::try_unwrap(inner.order) {
+            self.spare = order.into_buffers();
+        }
         let crate::visual::frame::Presentation {
             mut fragments,
             mut program,
@@ -244,6 +260,7 @@ impl FramePainter {
 #[cfg(test)]
 mod tests {
     use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::sync::Arc;
 
     use crate::style::engine::StylesheetOrigin;
     use crate::tree::document::Document;
@@ -267,11 +284,14 @@ mod tests {
         let result = catch_unwind(AssertUnwindSafe(|| {
             painter.paint(
                 &document,
-                stale,
-                false,
-                false,
-                document.viewport_size(),
-                1.0,
+                Arc::new(stale),
+                super::CommitMeta {
+                    commit_id: document.commit_id(),
+                    animations_active: false,
+                    needs_main_ticks: false,
+                    viewport: document.viewport_size(),
+                    device_pixel_ratio: 1.0,
+                },
             );
         }));
 

@@ -38,6 +38,20 @@ pub(crate) enum RelayoutKind {
     InPlace { previous: LayoutOutput },
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum VisualDirty {
+    #[default]
+    None,
+    /// Only paint content changed (or a style flush is pending and has not
+    /// yet been classified by `harvest_style_damage`). The retained
+    /// `PaintOrder` can be reused unless layout, structure, SVG, or any
+    /// `PaintOrder`-cached property changed and escalated to `Full`.
+    Paint,
+    /// Layout, DOM structure, scroll/relevance/SVG state, or a
+    /// `PaintOrder`-cached property changed; `build_frame` must rebuild.
+    Full,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PendingRelayout {
     pub node_id: NodeId,
@@ -68,6 +82,7 @@ pub struct Document<T> {
     pub(crate) canvases: crate::html::canvas::Canvases,
     animations: crate::style::animation::AnimationDriver,
     commit_id: u64,
+    paint_order_commit_id: u64,
     pub(crate) commit_timer: crate::visual::timing::CommitTimer,
     pub(crate) content_detection: crate::visual::timing::ContentDetection,
     pub(crate) container_roots: crate::visual::container_timing::ContainerRoots,
@@ -75,7 +90,7 @@ pub struct Document<T> {
     pub(crate) animated_images: crate::svg::image::AnimatedImages,
     #[cfg(feature = "devtools")]
     pub(crate) node_highlight: Option<crate::paint::highlight::NodeHighlight>,
-    visual_dirty: bool,
+    visual_dirty: VisualDirty,
     layout_dirty: bool,
     layout_root_dirty: bool,
     last_layout_inputs: Option<(Size<f32>, f32)>,
@@ -128,6 +143,7 @@ impl<T> Document<T> {
             canvases: crate::html::canvas::Canvases::default(),
             animations: crate::style::animation::AnimationDriver::default(),
             commit_id: 0,
+            paint_order_commit_id: 0,
             commit_timer: crate::visual::timing::CommitTimer::default(),
             content_detection: crate::visual::timing::ContentDetection::Off,
             container_roots: crate::visual::container_timing::ContainerRoots::default(),
@@ -135,7 +151,7 @@ impl<T> Document<T> {
             animated_images: crate::svg::image::AnimatedImages::default(),
             #[cfg(feature = "devtools")]
             node_highlight: None,
-            visual_dirty: true,
+            visual_dirty: VisualDirty::Full,
             layout_dirty: false,
             layout_root_dirty: false,
             last_layout_inputs: None,
@@ -295,21 +311,41 @@ impl<T> Document<T> {
 
     pub(crate) fn next_commit_id(&mut self) -> u64 {
         self.commit_id += 1;
-        self.visual_dirty = false;
+        self.visual_dirty = VisualDirty::None;
         self.commit_id
     }
 
     #[must_use]
+    pub(crate) const fn paint_order_commit_id(&self) -> u64 {
+        self.paint_order_commit_id
+    }
+
+    pub(crate) const fn note_paint_order_built(&mut self) {
+        self.paint_order_commit_id = self.commit_id;
+    }
+
+    #[must_use]
     pub(crate) fn visual_dirty(&self) -> bool {
+        self.visual_dirty != VisualDirty::None
+    }
+
+    #[must_use]
+    pub(crate) const fn visual_dirty_level(&self) -> VisualDirty {
         self.visual_dirty
     }
 
+    pub(crate) fn note_paint_mutation(&mut self) {
+        if self.visual_dirty < VisualDirty::Paint {
+            self.visual_dirty = VisualDirty::Paint;
+        }
+    }
+
     pub(crate) fn note_visual_mutation(&mut self) {
-        self.visual_dirty = true;
+        self.visual_dirty = VisualDirty::Full;
     }
 
     pub(crate) const fn clear_visual_dirty(&mut self) {
-        self.visual_dirty = false;
+        self.visual_dirty = VisualDirty::None;
     }
 
     pub(crate) fn layout_data_mut(&mut self) -> impl Iterator<Item = &mut NodeLayoutState> {
@@ -875,6 +911,7 @@ impl<T> Document<T> {
                     let harvested = StyleDamage::from_style_change(
                         damage.unwrap_or_default(),
                         refresh.paragraph_limits_changed,
+                        refresh.paint_only,
                     );
                     let svg = node.in_svg_namespace();
                     let dirty = node.styling.dirty_descendants.get_mut();
@@ -910,6 +947,9 @@ impl<T> Document<T> {
                 refresh,
                 harvested.is_some_and(StyleDamage::needs_relayout),
             );
+            if refresh.changed && !refresh.paint_only {
+                self.note_visual_mutation();
+            }
             let Some(damage) = harvested else {
                 if svg && refresh.first {
                     self.note_svg_first_style(current);
@@ -922,6 +962,10 @@ impl<T> Document<T> {
             }
             if damage.needs_relayout() && !boxless {
                 self.invalidate_layout(current);
+            } else if !svg && refresh.paint_only {
+                self.note_paint_mutation();
+            } else {
+                self.note_visual_mutation();
             }
             sink(current, damage);
         }

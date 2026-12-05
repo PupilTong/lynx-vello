@@ -421,7 +421,7 @@ impl<T> Document<T> {
         }
         self.editing.session = Some(Session::selectable(root));
         self.editing.selectionchange_pending = true;
-        self.note_visual_mutation();
+        self.note_paint_mutation();
         true
     }
 
@@ -441,7 +441,7 @@ impl<T> Document<T> {
     fn end_session(&mut self) {
         self.editing.session = None;
         self.editing.selectionchange_pending = true;
-        self.note_visual_mutation();
+        self.note_paint_mutation();
     }
 
     pub(crate) fn session_text(&self, session: &Session) -> String {
@@ -488,7 +488,7 @@ impl<T> Document<T> {
         self.editing.session = Some(Session::new(node, selection));
         self.editing.selectionchange_pending = true;
         self.update_element_state(node, stylo_dom::ElementState::FOCUS, true);
-        self.note_visual_mutation();
+        self.note_paint_mutation();
         self.editing.events.extend([
             FocusEvent {
                 kind: FocusEventKind::Focus,
@@ -584,7 +584,7 @@ impl<T> Document<T> {
         self.editing.session = None;
         self.editing.selectionchange_pending = true;
         self.update_element_state(element, stylo_dom::ElementState::FOCUS, false);
-        self.note_visual_mutation();
+        self.note_paint_mutation();
         self.editing.events.extend([
             FocusEvent {
                 kind: FocusEventKind::Blur,
@@ -624,7 +624,7 @@ impl<T> Document<T> {
         {
             self.update_element_state(host, stylo_dom::ElementState::FOCUS, false);
         }
-        self.note_visual_mutation();
+        self.note_paint_mutation();
     }
 
     fn is_rendered(&self, node: NodeId) -> bool {

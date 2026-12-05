@@ -297,18 +297,21 @@ impl<T: Sync> Document<T> {
             let Some(style) = self.cascade_backdrop(entry) else {
                 continue;
             };
-            let relayout = {
+            let (relayout, paint_only) = {
                 let backdrop = self.arenas().live(entry.backdrop);
                 match backdrop.layout_computed_style() {
-                    None => true,
+                    None => (true, false),
                     Some(old) => {
                         let difference =
                             ServoRestyleDamage::compute_style_difference::<&Node<T>>(old, &style);
-                        let Some(damage) = StyleDamage::from_style_change(difference.damage, false)
+                        let paint_only =
+                            crate::style::damage::is_paint_only_change(old, &style, false, false);
+                        let Some(damage) =
+                            StyleDamage::from_style_change(difference.damage, false, paint_only)
                         else {
                             continue;
                         };
-                        damage.needs_relayout()
+                        (damage.needs_relayout(), paint_only)
                     }
                 }
             };
@@ -322,7 +325,11 @@ impl<T: Sync> Document<T> {
                 self.layout_state_mut().clear_box_cache(entry.backdrop);
                 self.mark_layout_dirty(false);
             }
-            self.note_visual_mutation();
+            if !relayout && paint_only {
+                self.note_paint_mutation();
+            } else {
+                self.note_visual_mutation();
+            }
         }
         outcome
     }
