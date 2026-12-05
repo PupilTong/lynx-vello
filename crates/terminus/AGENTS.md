@@ -373,7 +373,12 @@ Subsystems:
   table, while still naming no node, style, layout or paint-order type. A
   `backdrop-filter` bake at the document's root renders over the canvas
   colour its caller composites over, which `FilterTextures::prepare` and
-  `Headless::prepare_filters` therefore take. `render::canvas` is a canvas
+  `Headless::prepare_filters` therefore take; `FilterTextures` caches `@group(0)`
+  `(texture, sampler)` bind groups per plane (`Plane`), packs each group's pass
+  parameters into one `@group(1)` dynamic-offset uniform buffer (`DynamicUniforms`)
+  with a single `queue.write_buffer` per group, and reclaims idle banks,
+  unused scratch planes (`target`, `levels`, `pong`) and the uniform buffer
+  after 60 unused frames (`tick_idle` on filter-free frames). `render::canvas` is a canvas
   bitmap as a GPU texture (`Surface`, `SurfaceImage`, for `html::canvas`'s 2D
   context):
   display lists replayed onto it (with load, with a clear, or into its
@@ -471,7 +476,9 @@ height)`, binds the premultiplied texture under a texture id
 (`Raster::bind_texture`) and replays the op as a draw of that texture;
 resident textures are bounded by `MAX_VECTOR_TEXTURE_BYTES` (64 MiB native,
 32 MiB wasm32) with the frame's draws pinned and the rest evicted
-least-recently-used. `Headless` bakes the same way, so goldens exercise it. Masks, filters, patterns, markers and
+least-recently-used; edge-padding copies (`repeat_edge`) pool `1 × H` and
+`W × 1` `EdgeScratch` strip textures that grow in powers of two and shrink or
+reclaim after 60 idle frames (`tick_idle` on vector-free frames). `Headless` bakes the same way, so goldens exercise it. Masks, filters, patterns, markers and
 nested `image` elements draw nothing.
 
 **Replaced boxes and the URL image service.** A replaced box presents one

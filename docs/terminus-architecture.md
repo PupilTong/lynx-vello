@@ -1192,7 +1192,13 @@ marginless crop — renders an entry that `reads_canvas` over the canvas colour
 `prepare` is given and every other over transparent black, and skips the
 whole gaussian at σ = 0, which only a colour-only `backdrop-filter` reaches. It still knows nothing about nodes, computed styles, layout or paint
 order — the frame hands it device-pixel geometry and an opaque op range — and
-nothing else in `render` names a frame at all. `Headless::new` reports `NoAdapter`; every GPU-backed test
+nothing else in `render` names a frame at all. `FilterTextures` caches each
+internal plane's `@group(0)` `(texture, sampler)` bind groups (`clamp` and
+`mirror`), packs every pass's `Params` in one dynamic-offset `@group(1)` buffer
+upload per baked group, and reclaims idle banks, unused scratch planes and the
+uniform buffer after 60 unused frames (`tick_idle`); `VectorTextures` similarly
+pools its `1 × H` / `W × 1` edge-padding scratch strips with 60-frame idle
+reclamation. `Headless::new` reports `NoAdapter`; every GPU-backed test
 treats that as a hard failure, including in CI.
 
 ## Top layer and `::backdrop`
