@@ -32,7 +32,7 @@ pub(super) fn install_worker_members(
     let mut name = Some(name);
     let scope_installed = Rc::new(Cell::new(false));
     let installed = Rc::clone(&scope_installed);
-    engine.register_host_module_function(
+    engine.register_leaf_host_module_function(
         WORKER_HOST_MODULE_SPECIFIER,
         "workerName",
         0,
@@ -42,7 +42,7 @@ pub(super) fn install_worker_members(
         },
     )?;
 
-    engine.register_host_module_function(
+    engine.register_leaf_host_module_function(
         WORKER_HOST_MODULE_SPECIFIER,
         "postWorkerMessage",
         1,
@@ -60,7 +60,7 @@ pub(super) fn install_worker_members(
 
     let closing = Rc::new(Cell::new(false));
     let closer = Rc::clone(&closing);
-    engine.register_host_module_function(
+    engine.register_leaf_host_module_function(
         WORKER_HOST_MODULE_SPECIFIER,
         "closeWorker",
         0,

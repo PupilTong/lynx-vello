@@ -154,7 +154,9 @@ reads and writes, and the objects a context uses:
 
 A member converts nothing. Its arguments are numbers, strings, booleans,
 and for pixels a fixed-length `ArrayBuffer` with the offset and length of
-the bytes to read; lists of numbers cross as trailing arguments. A value of
+the bytes to read (borrowed zero-copy via
+`ScriptEngine::register_leaf_host_module_function`, since no canvas member
+re-enters QuickJS); lists of numbers cross as trailing arguments. A value of
 the wrong type, or an id naming nothing of the kind the member takes,
 throws the bridge's `InternalError`, its message starting with the member's
 full name (`members.rs`'s `named`). A call that fails as the standard says

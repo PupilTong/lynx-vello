@@ -17,6 +17,8 @@ pub(crate) const HOST_ARG_BYTES_OWNED: i32 = 9;
 pub(crate) const HOST_ARG_TRANSFERRED: i32 = 10;
 pub(crate) const HOST_ARG_REVIVE: i32 = 11;
 
+pub(crate) const HOST_LEAF: c_int = -3;
+
 pub(crate) const REJECTION_NONE: i32 = 0;
 pub(crate) const REJECTION_TAKEN: i32 = 1;
 
@@ -48,6 +50,8 @@ pub(crate) type HostDispatch = unsafe extern "C" fn(
 ) -> c_int;
 
 pub(crate) type HostRelease = unsafe extern "C" fn(opaque: *mut c_void, handler: *mut c_void);
+
+pub(crate) type HostFinishResult = unsafe extern "C" fn(opaque: *mut c_void);
 
 pub(crate) type ModuleNormalize = unsafe extern "C" fn(
     opaque: *mut c_void,
@@ -360,6 +364,7 @@ unsafe extern "C" {
         runtime: *mut QjsRuntime,
         dispatch: Option<HostDispatch>,
         release: Option<HostRelease>,
+        finish_result: Option<HostFinishResult>,
         opaque: *mut c_void,
     );
     pub(crate) fn qjs_new_host_function(
