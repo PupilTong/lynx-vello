@@ -7,6 +7,7 @@ pub(crate) mod arena;
 pub(crate) mod custom;
 pub(crate) mod document;
 pub(crate) mod footprint;
+pub(crate) mod id_index;
 pub(crate) mod node;
 pub(crate) mod popover;
 pub(crate) mod shadow;

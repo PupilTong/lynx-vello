@@ -96,6 +96,7 @@ impl NodeFlags {
     const CONTAINER_TIMING_IGNORE: u16 = 1 << 9;
     const SELF_OR_ANCESTOR_HAS_CONTAINER_TIMING: u16 = 1 << 10;
     const SVG_NAMESPACE: u16 = 1 << 13;
+    const SUBTREE_MAY_HAVE_ID: u16 = 1 << 14;
     const CUSTOM_STATE: u16 = 0b11 << Self::CUSTOM_STATE_SHIFT;
     const CUSTOM_STATE_SHIFT: u16 = 11;
 
@@ -326,11 +327,6 @@ impl<T> Node<T> {
     }
 
     #[inline]
-    pub(crate) const fn owner(&self) -> ArenaPtr<T> {
-        self.owner
-    }
-
-    #[inline]
     pub(crate) fn styling_data(&self) -> &StylingData {
         &self.styling
     }
@@ -342,6 +338,15 @@ impl<T> Node<T> {
 
     pub(crate) fn mark_custom_subtree_may_contain(&mut self) -> bool {
         self.flags.set(NodeFlags::CUSTOM_SUBTREE_MAY_CONTAIN, true)
+    }
+
+    #[must_use]
+    pub(crate) fn subtree_may_have_id(&self) -> bool {
+        self.flags.get(NodeFlags::SUBTREE_MAY_HAVE_ID)
+    }
+
+    pub(crate) fn mark_subtree_may_have_id(&mut self) -> bool {
+        self.flags.set(NodeFlags::SUBTREE_MAY_HAVE_ID, true)
     }
 
     #[must_use]

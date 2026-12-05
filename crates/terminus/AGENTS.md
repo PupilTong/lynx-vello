@@ -535,11 +535,17 @@ Rulings and limits to know before touching it:
   exclusive lend and free, the node backpointer deref, `ensure_data`), each
   with a `SAFETY` comment kept honest by
   `#![warn(clippy::undocumented_unsafe_blocks)]`.
-- A `NodeId` value is never reissued: a freed slab key comes back with the
-  next 21-bit generation, a key with no generation left is retired with a
-  placeholder node (`retire_key`), and a stale id resolves to nothing, so the
-  retained frame needs no epoch gate. The document element is permanent and
-  pre-created.
+- A `NodeId` value is never reissued: freed slots in `TreeArenas`'s `Vec<Option<Node<T>>>`
+  rotate through a FIFO `VecDeque<u32>` free-key queue (`free_keys`) and come back
+  with the next 21-bit generation (spreading generation churn evenly across the
+  free pool); a key with no generation left stays `None` and is omitted from
+  `free_keys`, and a stale id resolves to nothing, so the retained frame needs
+  no epoch gate. The document element is permanent and pre-created.
+- `TreeArenas` maintains a tree-scoped `IdIndex` (`tree/id_index.rs`, keyed by
+  document root / `ShadowRoot` and `Atom`, keeping duplicate-ID buckets sorted
+  in pre-order via `Node::index_in` and gated on `NodeFlags::SUBTREE_MAY_HAVE_ID`)
+  for O(1) `Document::get_element_by_id` and `#id` / `[id="..."]` selector
+  queries in `style/query.rs` (detached query roots fall back to `stylo::dom_apis`).
 - `overflow: auto` stays out (user decision, 2026-07-29) and a `visible` axis
   pairs into `hidden`; only `scroll` is user-scrollable, `hidden` is a scroll
   container only script moves, and `clip` is no container at all. A scroll

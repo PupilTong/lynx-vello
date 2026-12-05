@@ -8,12 +8,10 @@
 //! `src/style/query.rs` records as deliberately absent, and a lone number would
 //! not say whether the absence is what made it slow:
 //!
-//! - `query_selector_id_{first,last}` — **no id map.** Both resolve a unique `#id` through
-//!   `QueryFirst`. The first is the first row in tree order and the second is the last, so one
-//!   exits on the first element it visits and the other walks every row. With
-//!   [`TDocument::elements_with_id`](stylo::dom::TDocument::elements_with_id) implemented both
-//!   would be a hash lookup, so the gap between the two — and how it grows with the row argument —
-//!   is exactly what that index would buy.
+//! - `query_selector_id_{first,last}` — **id map.** Both resolve a unique `#id` through
+//!   `TreeArenas::id_index` in `src/style/query.rs`. Previously, `QueryFirst` walked the tree in
+//!   pre-order, so the first row exited immediately while the last row walked every row. With the
+//!   tree-scoped `IdIndex` both are O(1) hash lookups regardless of row count.
 //! - `query_selector_all_class_{present,absent}` — **no subtree bloom filter.** Both are a bare
 //!   `.class`, the shape `query_selector_single_query` filters through
 //!   [`bloom_may_have_hash`](stylo::dom::TElement::bloom_may_have_hash). One class is on a quarter

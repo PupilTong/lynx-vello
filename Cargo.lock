@@ -5091,7 +5091,6 @@ dependencies = [
  "selectors",
  "siphasher",
  "skrifa",
- "slab",
  "smallvec",
  "stylo",
  "stylo_atoms",

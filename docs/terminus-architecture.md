@@ -11,12 +11,18 @@ touching the crate.
 
 It owns a fixed-address `TreeArenas<T>`, held through a raw pointer
 (`ArenaBox`) that every node carries a copy of and every borrow of the arena
-set is derived from, containing one `Slab<Node<T>>`
-(slot zero is the real DOM Document node and carries its node-visible style
-context; later slots are element/text nodes). The embedder's `T` payload rides
+set is derived from, containing a `Vec<Option<Node<T>>>` slot table
+(slot zero is reserved as `None`; slot one is the real DOM Document node and
+carries its node-visible style context; slot two is the permanent document
+element; later slots are element/text/shadow-root nodes). Because `Node<T>`
+carries a `NonNull` (`ArenaPtr`) and a `NonZeroU64` (`NodeId`), Rust's niche
+optimization makes `Option<Node<T>>` the same size as `Node<T>`. Freed slot
+indices enter a FIFO `VecDeque<u32>` (`free_keys`) rather than a LIFO freelist,
+so allocation churn rotates evenly across all freed slots instead of exhausting
+one slot's generation counter. The embedder's `T` payload rides
 in its node (`None` for the nodes nobody hands out), and so do the flags that
 mark a `::backdrop` box's node and an anonymous box's, so there is no second
-slab to keep in lockstep. A separate inline `DocumentLayoutState` owns the
+table to keep in lockstep. A separate inline `DocumentLayoutState` owns the
 layout state of the nodes that lay out: a four-byte-per-key index into a dense
 entry vector, filed on a node's first layout write, so a node that is never
 laid out allocates no entry and a text node — which `LayoutTree::children`
@@ -24,26 +30,37 @@ leaves out, so the engine never writes a box for it — never does. `Document::l
 index to the arena's slot bound in one resize, and a covered key with no entry
 reads as "never laid out" (an empty layout cache).
 
-Identity and storage share one slab (`tree/arena.rs`): a `NodeId` is one
-53-bit value, the node's slab key in the low 32 bits and a 21-bit generation
+Identity and storage share one slot table (`tree/arena.rs`): a `NodeId` is one
+53-bit value, the node's slot key in the low 32 bits and a 21-bit generation
 above them, so it fits a JavaScript safe integer and `NodeId::from_bits`
-rejects anything wider. A freed key is reused with the next generation, and a
-lookup compares the stored node's whole id, so a stale id resolves to nothing
-rather than to a stranger. A key whose generations are used up is retired:
-`retire_key` files a placeholder node in it, as key zero is reserved, so the
-slab never hands it out again, and `ids()` and `id_at_arena_key()` skip both
-placeholders. An id value is therefore never reissued and names one node for
+rejects anything wider. A freed key is queued in FIFO order and reused with the
+next generation, and a lookup compares the stored node's whole id, so a stale
+id resolves to nothing rather than to a stranger. A key whose generations are
+used up (`1 << 21`) is retired simply by leaving its slot `None` without
+re-queuing it onto `free_keys` (no dummy placeholder node is needed), and
+`ids()` and `id_at_arena_key()` skip both `None` slots and reserved slot zero.
+An id value is therefore never reissued and names one node for
 the document's life — hence no epoch gate on the retained frame, and the same
 number handed to script as Lynx's element `unique_id`. Each key keeps a
-four-byte generation for the document's life. The raw slabs are private to
-`tree/arena.rs`, so nothing else can index one with a `NodeId`. Stylo's
+four-byte generation for the document's life. The raw slot table is private to
+`tree/arena.rs`, so nothing else can index it with a `NodeId`. Stylo's
 per-element style data (the upstream `ElementDataWrapper`, no outer cell) and
 its traversal/invalidation flags live inline on `Node` (bench-defended
 2026-08-03: no traversal regression, a measurably faster no-op-commit fast
-path). The slab selects each raw-`usize` ID (reserving a payload-less
-placeholder at slot zero), while the layout state resets a freed key's
-entry so the next occupant starts clean (ONE TREE policy: nodes are created and
-mutated only through `Document` methods). Two more slot-keyed side tables live
+path). `TreeArenas` selects each raw-`usize` slot key (reserving `None` at slot
+zero), while the layout state resets a freed key's entry so the next occupant
+starts clean (ONE TREE policy: nodes are created and mutated only through
+`Document` methods). A tree-scoped `IdIndex` (`tree/id_index.rs`) also lives
+on `TreeArenas`, mapping `(scope_root, Atom)` to pre-order `SmallVec<[NodeId; 1]>`
+buckets for connected elements in the document tree and each `ShadowRoot`
+(maintained across connect, disconnect, move, `free_node`, and
+`set_id_attribute` / `remove_attribute`, pruned on tree walks by
+`NodeFlags::SUBTREE_MAY_HAVE_ID`), giving O(1) `Document::get_element_by_id` and
+`#id` / `[id="..."]` selector queries in `style/query.rs` without changing
+`Node` stride (`TDocument::elements_with_id` / `TShadowRoot::elements_with_id`
+stay `Err(())` because their `&'a [&'a Node<T>]` signature would require
+self-referential slices into the growable `Vec` arena). Two more slot-keyed
+side tables live
 on `TreeArenas` itself rather than beside it — `content-visibility: auto`
 relevance (`layout/relevance.rs`) and each element's last committed content box
 (`layout/committed_box.rs`), which carries both the css-sizing-4 last
