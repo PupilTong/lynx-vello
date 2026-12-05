@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 440" width="980" height="440">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+  </defs>
+
+  <!-- Opaque light background for both light and dark GitHub themes -->
+  <rect x="0" y="0" width="980" height="440" fill="#f8fafc"/>
+
+  <!-- Title -->
+  <text x="28" y="34" font-family="sans-serif" font-size="18" font-weight="700" fill="#0f172a">Before: Unconditional monitorFrameRate() defeats Render Worker idle sleep</text>
+  <text x="28" y="55" font-family="sans-serif" font-size="12" fill="#475569">Red outlines mark the unconditional rAF loop that stays armed at 60/120 Hz even when !renderer.owesFrame().</text>
+
+  <!-- UI Thread box (unchanged) -->
+  <rect x="28" y="80" width="230" height="330" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="44" y="106" font-family="sans-serif" font-size="14" font-weight="700" fill="#0f172a">UI Thread (facade.ts)</text>
+  <text x="44" y="124" font-family="sans-serif" font-size="11" fill="#64748b">Unchanged: no rAF monitor loop</text>
+
+  <rect x="44" y="148" width="198" height="72" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="56" y="170" font-family="sans-serif" font-size="12" font-weight="600" fill="#0f172a">BobcatCanvas.create()</text>
+  <text x="56" y="189" font-family="monospace" font-size="11" fill="#334155">measureFrameRate:</text>
+  <text x="56" y="205" font-family="monospace" font-size="11" fill="#334155">  onFrameRate !== undefined</text>
+
+  <rect x="44" y="286" width="198" height="72" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="56" y="308" font-family="sans-serif" font-size="12" font-weight="600" fill="#0f172a">RenderWorkerClient</text>
+  <text x="56" y="327" font-family="sans-serif" font-size="11" fill="#334155">Receives bobcat-frame-rate</text>
+  <text x="56" y="343" font-family="sans-serif" font-size="11" fill="#334155">Calls options.onFrameRate(fps)</text>
+
+  <!-- Render Worker container -->
+  <rect x="294" y="80" width="658" height="330" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="312" y="106" font-family="sans-serif" font-size="14" font-weight="700" fill="#0f172a">Render Worker (render-worker.ts &amp; frame-rate.ts)</text>
+
+  <!-- Engine wakeup section (unchanged) -->
+  <rect x="312" y="124" width="622" height="92" rx="8" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="328" y="146" font-family="sans-serif" font-size="12" font-weight="700" fill="#0f172a">Engine Loop: nextEngineWakeup() (unchanged)</text>
+  <rect x="328" y="158" width="182" height="44" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="340" y="177" font-family="monospace" font-size="11" fill="#0f172a">renderer.owesFrame()?</text>
+  <text x="340" y="193" font-family="sans-serif" font-size="11" fill="#475569">Static card returns false</text>
+
+  <rect x="550" y="158" width="180" height="44" rx="6" fill="#ecfdf5" stroke="#16a34a" stroke-width="1.5"/>
+  <text x="562" y="177" font-family="monospace" font-size="11" font-weight="600" fill="#166534">waitForEngineEvent()</text>
+  <text x="562" y="193" font-family="sans-serif" font-size="11" fill="#166534">Sleeps with 0 rAF/s</text>
+
+  <rect x="758" y="158" width="160" height="44" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="770" y="177" font-family="monospace" font-size="11" fill="#0f172a">nextDisplayFrame()</text>
+  <text x="770" y="193" font-family="sans-serif" font-size="11" fill="#475569">rAF only if owesFrame</text>
+
+  <line x1="510" y1="180" x2="546" y2="180" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="515" y="173" font-family="sans-serif" font-size="10" fill="#475569">false</text>
+
+  <!-- Unconditional monitorFrameRate section (highlighted red) -->
+  <rect x="312" y="232" width="622" height="162" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="328" y="254" font-family="sans-serif" font-size="12" font-weight="700" fill="#991b1b">Unconditional Frame-Rate Loop (frame-rate.ts)</text>
+
+  <rect x="328" y="268" width="164" height="58" rx="6" fill="#ffffff" stroke="#d73a49" stroke-width="2"/>
+  <text x="340" y="289" font-family="sans-serif" font-size="12" font-weight="600" fill="#0f172a">initialize()</text>
+  <text x="340" y="306" font-family="monospace" font-size="11" fill="#334155">monitorFrameRate()</text>
+  <text x="340" y="320" font-family="sans-serif" font-size="10" fill="#64748b">Arms rAF immediately</text>
+
+  <rect x="528" y="268" width="186" height="58" rx="6" fill="#ffffff" stroke="#d73a49" stroke-width="3"/>
+  <text x="540" y="289" font-family="monospace" font-size="12" font-weight="700" fill="#991b1b">sample(timestamp)</text>
+  <text x="540" y="306" font-family="sans-serif" font-size="11" fill="#334155">Every &gt;= 500 ms: report(fps)</text>
+  <text x="540" y="321" font-family="monospace" font-size="11" font-weight="700" fill="#d73a49">Always calls request(sample)</text>
+
+  <rect x="748" y="268" width="170" height="58" rx="6" fill="#fee2e2" stroke="#d73a49" stroke-width="3"/>
+  <text x="760" y="289" font-family="sans-serif" font-size="12" font-weight="700" fill="#991b1b">Idle Static Card</text>
+  <text x="760" y="306" font-family="sans-serif" font-size="11" fill="#7f1d1d">60-120 Hz rAF wakeups</text>
+  <text x="760" y="321" font-family="sans-serif" font-size="11" font-weight="700" fill="#991b1b">never pause until dispose</text>
+
+  <!-- Self-loop arrow on sample() -->
+  <path d="M 672 326 C 672 364, 570 364, 570 330" fill="none" stroke="#d73a49" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+  <text x="530" y="378" font-family="sans-serif" font-size="11" font-weight="700" fill="#d73a49">Unconditional self.requestAnimationFrame(sample) forever</text>
+
+  <!-- Cross-thread arrows -->
+  <path d="M 242 184 L 274 184 L 274 297 L 324 297" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="252" y="176" font-family="sans-serif" font-size="10" fill="#475569">bobcat-init</text>
+
+  <line x1="492" y1="297" x2="524" y2="297" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-red)"/>
+  <line x1="714" y1="297" x2="744" y2="297" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-red)"/>
+
+  <!-- Report arrow back to UI thread -->
+  <path d="M 528 312 L 246 312" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="250" y="330" font-family="monospace" font-size="10" fill="#475569">bobcat-frame-rate</text>
+</svg>

@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 510" width="980" height="510">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#16a34a"/>
+    </marker>
+  </defs>
+
+  <!-- Opaque light background -->
+  <rect x="0" y="0" width="980" height="510" fill="#f8fafc"/>
+
+  <!-- Title -->
+  <text x="28" y="34" font-family="sans-serif" font-size="18" font-weight="700" fill="#0f172a">After: Activity-gated createFrameRateMonitor() suspends rAF when idle</text>
+  <text x="28" y="55" font-family="sans-serif" font-size="12" fill="#475569">Red outlines mark the wake triggers, the 600 ms grace + isActive() gate, and window reset on resume.</text>
+
+  <!-- UI Thread (unchanged) -->
+  <rect x="28" y="80" width="220" height="402" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="44" y="106" font-family="sans-serif" font-size="14" font-weight="700" fill="#0f172a">UI Thread (facade.ts)</text>
+  <text x="44" y="124" font-family="sans-serif" font-size="11" fill="#64748b">Unchanged: no UI rAF loop</text>
+
+  <rect x="44" y="150" width="188" height="72" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="56" y="172" font-family="sans-serif" font-size="12" font-weight="600" fill="#0f172a">BobcatCanvas.create()</text>
+  <text x="56" y="191" font-family="monospace" font-size="11" fill="#334155">measureFrameRate:</text>
+  <text x="56" y="207" font-family="monospace" font-size="11" fill="#334155">  onFrameRate !== undefined</text>
+
+  <rect x="44" y="256" width="188" height="72" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="56" y="278" font-family="sans-serif" font-size="12" font-weight="600" fill="#0f172a">Outgoing Messages</text>
+  <text x="56" y="297" font-family="sans-serif" font-size="11" fill="#334155">load*, resize, setDeviceSize</text>
+  <text x="56" y="313" font-family="sans-serif" font-size="11" fill="#334155">pointer, wheel, key, edit, media</text>
+
+  <rect x="44" y="366" width="188" height="72" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="56" y="388" font-family="sans-serif" font-size="12" font-weight="600" fill="#0f172a">RenderWorkerClient</text>
+  <text x="56" y="407" font-family="sans-serif" font-size="11" fill="#334155">Receives bobcat-frame-rate</text>
+  <text x="56" y="423" font-family="sans-serif" font-size="11" fill="#334155">while active; calls onFrameRate</text>
+
+  <!-- Render Worker container -->
+  <rect x="284" y="80" width="668" height="402" rx="10" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="302" y="106" font-family="sans-serif" font-size="14" font-weight="700" fill="#0f172a">Render Worker (render-worker.ts &amp; frame-rate.ts)</text>
+
+  <!-- Engine wakeup section (unchanged sleep + wakeFrameRate hook) -->
+  <rect x="302" y="122" width="632" height="92" rx="8" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="318" y="144" font-family="sans-serif" font-size="12" font-weight="700" fill="#0f172a">Engine Loop: nextEngineWakeup() (sleep path unchanged)</text>
+
+  <rect x="318" y="156" width="188" height="44" rx="6" fill="#ecfdf5" stroke="#16a34a" stroke-width="1.5"/>
+  <text x="330" y="175" font-family="monospace" font-size="11" font-weight="600" fill="#166534">waitForEngineEvent()</text>
+  <text x="330" y="191" font-family="sans-serif" font-size="11" fill="#166534">Sleeps with 0 rAF/s</text>
+
+  <rect x="530" y="156" width="184" height="44" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="542" y="175" font-family="monospace" font-size="11" fill="#0f172a">renderer.vsync() / pump()</text>
+  <text x="542" y="191" font-family="sans-serif" font-size="11" fill="#475569">Updates owesFrame() state</text>
+
+  <rect x="738" y="156" width="180" height="44" rx="6" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="750" y="175" font-family="monospace" font-size="11" font-weight="700" fill="#991b1b">!vsync || owesFrame()</text>
+  <text x="750" y="191" font-family="sans-serif" font-size="11" fill="#991b1b">Calls wakeFrameRate()</text>
+
+  <line x1="506" y1="178" x2="526" y2="178" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="714" y1="178" x2="734" y2="178" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-red)"/>
+
+  <!-- Activity Wake Triggers box (highlighted red) -->
+  <rect x="302" y="230" width="214" height="236" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="316" y="254" font-family="sans-serif" font-size="12" font-weight="700" fill="#991b1b">Activity Wake Triggers</text>
+  <text x="316" y="274" font-family="sans-serif" font-size="11" fill="#334155">- initialize() boot window</text>
+  <text x="316" y="293" font-family="sans-serif" font-size="11" fill="#334155">- waitForScriptCompletion()</text>
+  <text x="316" y="312" font-family="sans-serif" font-size="11" fill="#334155">- servePage() wakeup</text>
+  <text x="316" y="331" font-family="sans-serif" font-size="11" fill="#334155">- resize / setDeviceSize</text>
+  <text x="316" y="350" font-family="sans-serif" font-size="11" fill="#334155">- pointer / wheel / key / edit</text>
+  <text x="316" y="369" font-family="sans-serif" font-size="11" fill="#334155">- media-frame / media-event</text>
+
+  <rect x="316" y="390" width="186" height="60" rx="6" fill="#ffffff" stroke="#d73a49" stroke-width="2"/>
+  <text x="328" y="411" font-family="monospace" font-size="11" font-weight="700" fill="#991b1b">wakeFrameRate()</text>
+  <text x="328" y="427" font-family="sans-serif" font-size="10" fill="#334155">If !armed: resetWindow()</text>
+  <text x="328" y="441" font-family="sans-serif" font-size="10" fill="#334155">(start=undefined) + arm rAF</text>
+
+  <!-- Gated Monitor State Machine (highlighted red) -->
+  <rect x="536" y="230" width="398" height="236" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="552" y="254" font-family="sans-serif" font-size="12" font-weight="700" fill="#991b1b">createFrameRateMonitor() (frame-rate.ts)</text>
+
+  <rect x="552" y="270" width="366" height="58" rx="6" fill="#ffffff" stroke="#d73a49" stroke-width="2"/>
+  <text x="564" y="290" font-family="monospace" font-size="11" font-weight="700" fill="#0f172a">sample(ts)</text>
+  <text x="564" y="306" font-family="sans-serif" font-size="11" fill="#334155">Refresh activeUntil = ts + 600ms if wake pending</text>
+  <text x="564" y="321" font-family="sans-serif" font-size="11" fill="#334155">Emit bobcat-frame-rate when elapsed &gt;= 500ms</text>
+
+  <rect x="552" y="344" width="194" height="56" rx="6" fill="#ffffff" stroke="#d73a49" stroke-width="3"/>
+  <text x="562" y="364" font-family="monospace" font-size="10.5" font-weight="700" fill="#991b1b">isActive() || !reported</text>
+  <text x="562" y="379" font-family="monospace" font-size="10.5" font-weight="700" fill="#991b1b">|| ts &lt; activeUntil ?</text>
+  <text x="562" y="394" font-family="sans-serif" font-size="10" fill="#475569">isActive = running &amp;&amp; owesFrame()</text>
+
+  <!-- Active branch -->
+  <rect x="768" y="344" width="150" height="44" rx="6" fill="#ffffff" stroke="#475569" stroke-width="1.5"/>
+  <text x="780" y="363" font-family="sans-serif" font-size="11" font-weight="600" fill="#0f172a">Stay Armed</text>
+  <text x="780" y="379" font-family="monospace" font-size="10" fill="#334155">request(sample)</text>
+
+  <!-- Idle branch -->
+  <rect x="552" y="416" width="366" height="38" rx="6" fill="#ecfdf5" stroke="#16a34a" stroke-width="2"/>
+  <text x="564" y="439" font-family="sans-serif" font-size="12" font-weight="700" fill="#166534">Idle Suspend: armed = false, resetWindow() -&gt; 0 rAF/s</text>
+
+  <!-- Internal monitor arrows -->
+  <line x1="649" y1="328" x2="649" y2="340" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="746" y1="366" x2="764" y2="366" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="747" y="359" font-family="sans-serif" font-size="10" fill="#475569">yes</text>
+  <path d="M 843 344 L 843 332" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="649" y1="400" x2="649" y2="412" stroke="#16a34a" stroke-width="2" marker-end="url(#arrow-green)"/>
+  <text x="656" y="410" font-family="sans-serif" font-size="10" font-weight="700" fill="#166534">no (idle)</text>
+
+  <!-- Arrows into monitor -->
+  <line x1="502" y1="420" x2="548" y2="299" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-red)"/>
+  <path d="M 828 200 L 828 216 L 409 216 L 409 226" fill="none" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-red)"/>
+
+  <!-- Cross-thread arrows -->
+  <path d="M 232 186 L 266 186 L 266 250 L 298 250" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="232" y1="292" x2="298" y2="292" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 552 310 L 260 310 L 260 402 L 236 402" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="242" y="420" font-family="monospace" font-size="10" fill="#475569">bobcat-frame-rate</text>
+</svg>
