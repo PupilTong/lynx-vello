@@ -237,7 +237,12 @@ Subsystems:
   `inline_source_range`, which the geometry APIs (`text_range_boxes`,
   `text_index_at_point`) answer from for either kind; `paragraph_kind` and
   `paragraph_line_count` say which kind a node established and how many
-  lines its last commit laid out. The `<text>` `layout` event's `terminus` half
+  lines its last commit laid out; `text_block::refresh` and `inline_flow::refresh`
+  fast-path pure container resizes and multi-pass probes when the store's
+  `dirty` flag is clear, `TextContext::generation` matches, and (for
+  `InlineFlowStore`) no inline box has percentage edges (`basis_sensitive_insets`),
+  marked dirty by `mark_paragraph_dirty` on DOM, style (`refresh.changed`),
+  editing, and anonymous-box updates. The `<text>` `layout` event's `terminus` half
   (`docs/layout-observer-design.md` §3.3): `Document::set_text_layout_reporting`
   puts a Lynx text element in `DocumentLayoutState::text_layout_reporters`
   (a node-keyed set, empty and unallocated on a page without one; a

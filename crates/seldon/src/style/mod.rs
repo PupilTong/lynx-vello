@@ -218,6 +218,11 @@ style_protocol! {
 }
 
 #[inline]
+pub fn style_edges_depend_on_inline_basis(style: &impl CoreStyle) -> bool {
+    edges_depend_on_inline_basis(&style.margin(), &style.padding())
+}
+
+#[inline]
 pub fn box_model_reads_percentage_basis(style: &impl CoreStyle) -> bool {
     let size = style.size();
     let min_size = style.min_size();

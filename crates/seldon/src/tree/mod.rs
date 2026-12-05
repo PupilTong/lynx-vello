@@ -220,6 +220,15 @@ pub trait LayoutTree {
         !self.hoisted_children(state, node).is_empty()
     }
 
+    /// Monotonic token for `node`'s hoisted children list, when tracked by the
+    /// host. Returning `Some(rev)` lets `HoistedPass` skip re-collecting and
+    /// sorting `hoisted_children` across iterations and interleaved passes while
+    /// `rev` is unchanged.
+    fn hoisted_revision(&self, state: &Self::State, node: Self::NodeId) -> Option<u64> {
+        let _ = (state, node);
+        None
+    }
+
     fn hoisted_parent_offset(
         &self,
         state: &Self::State,

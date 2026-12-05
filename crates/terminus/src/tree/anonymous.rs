@@ -687,6 +687,9 @@ impl<T: Sync> Document<T> {
                 node.replace_pseudo_style(style.clone());
                 placed.restyled = true;
             }
+            if damage.is_some() || moved || regrouped {
+                self.layout_state_mut().mark_text_dirty(anonymous_box);
+            }
             if moved || regrouped || damage == Some(true) {
                 placed.relayout = true;
                 self.layout_state_mut().clear_box_cache(anonymous_box);

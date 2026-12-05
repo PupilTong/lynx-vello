@@ -154,6 +154,7 @@ pub struct TextContext {
     system_fonts: bool,
     fallback_on_miss: bool,
     answered_scripts: Vec<Script>,
+    generation: u64,
     #[cfg(test)]
     shape_count: usize,
 }
@@ -173,6 +174,7 @@ impl TextContext {
             system_fonts: true,
             fallback_on_miss: false,
             answered_scripts: Vec::new(),
+            generation: 1,
             #[cfg(test)]
             shape_count: 0,
         }
@@ -227,22 +229,34 @@ impl TextContext {
             system_fonts: false,
             fallback_on_miss: false,
             answered_scripts: Vec::new(),
+            generation: 1,
             #[cfg(test)]
             shape_count: 0,
         }
     }
 
+    #[must_use]
+    pub const fn generation(&self) -> u64 {
+        self.generation
+    }
+
     pub fn register_fonts(&mut self, data: FontBlob) -> usize {
-        self.font
+        let count: usize = self
+            .font
             .collection
             .register_fonts(data.into_inner(), None)
             .into_iter()
             .map(|(_, fonts)| fonts.len())
-            .sum()
+            .sum();
+        if count != 0 {
+            self.generation = self.generation.wrapping_add(1);
+        }
+        count
     }
 
     pub fn register_font_face(&mut self, family: &str, data: FontBlob) -> usize {
-        self.font
+        let count: usize = self
+            .font
             .collection
             .register_fonts(
                 data.into_inner(),
@@ -253,7 +267,11 @@ impl TextContext {
             )
             .into_iter()
             .map(|(_, fonts)| fonts.len())
-            .sum()
+            .sum();
+        if count != 0 {
+            self.generation = self.generation.wrapping_add(1);
+        }
+        count
     }
 
     pub fn set_default_font_family(&mut self, family: &str) -> bool {
@@ -269,6 +287,7 @@ impl TextContext {
                 .collection
                 .set_generic_families(generic, std::iter::once(family));
         }
+        self.generation = self.generation.wrapping_add(1);
         true
     }
 
@@ -284,7 +303,11 @@ impl TextContext {
             self.append_locale_fallbacks(&families, &locale);
         }
         self.fallback_families.extend(families);
-        registered.iter().map(|(_, fonts)| fonts.len()).sum()
+        let count: usize = registered.iter().map(|(_, fonts)| fonts.len()).sum();
+        if count != 0 {
+            self.generation = self.generation.wrapping_add(1);
+        }
+        count
     }
 
     fn append_locale_fallbacks(&mut self, families: &[FamilyId], locale: &Language) {
@@ -319,6 +342,7 @@ impl TextContext {
                     .set_fallbacks(script, core::iter::empty());
             }
         }
+        self.generation = self.generation.wrapping_add(1);
         true
     }
 

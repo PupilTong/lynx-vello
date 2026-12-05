@@ -937,6 +937,9 @@ impl<T> Document<T> {
                 refresh,
                 harvested.is_some_and(StyleDamage::needs_relayout),
             );
+            if refresh.changed {
+                self.mark_paragraph_dirty(current);
+            }
             let Some(damage) = harvested else {
                 if svg && refresh.first {
                     self.note_svg_first_style(current);
