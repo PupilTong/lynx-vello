@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 680" width="1120" height="680">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+  </defs>
+
+  <rect width="1120" height="680" fill="#f8fafc"/>
+
+  <text x="32" y="40" font-family="sans-serif" font-size="22" font-weight="700" fill="#0f172a">After F-24: Shared Arc&lt;str&gt;, Direct Native CSS Lowering, and Zero-Copy CGImageSource Reuse</text>
+  <text x="32" y="64" font-family="sans-serif" font-size="13" fill="#475569">Red outlines mark the deduplication boundaries, scratch-buffer lifetimes, and no-copy/cache invariants</text>
+
+  <!-- Lane 1 -->
+  <rect x="24" y="84" width="1072" height="176" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="44" y="110" font-family="sans-serif" font-size="15" font-weight="700" fill="#1e293b">1. bobcat-source: Interned Dual-Registered Scripts (container.rs)</text>
+
+  <rect x="44" y="130" width="240" height="106" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+  <text x="60" y="156" font-family="sans-serif" font-size="13" font-weight="700" fill="#0f172a">Container Inputs</text>
+  <text x="60" y="178" font-family="monospace" font-size="12" fill="#334155">custom_sections[n]</text>
+  <text x="60" y="196" font-family="monospace" font-size="12" fill="#334155">manifest["/n"]</text>
+  <text x="60" y="218" font-family="sans-serif" font-size="11" fill="#64748b">single manifest loop aliases</text>
+
+  <line x1="284" y1="183" x2="352" y2="183" stroke="#d73a49" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+
+  <rect x="358" y="128" width="346" height="110" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="374" y="152" font-family="monospace" font-size="12" font-weight="700" fill="#991b1b">Scripts::interned (HashSet&lt;Arc&lt;str&gt;&gt;)</text>
+  <text x="374" y="174" font-family="sans-serif" font-size="12" fill="#7f1d1d">First URL allocates 1 Arc&lt;str&gt;</text>
+  <text x="374" y="194" font-family="sans-serif" font-size="12" fill="#7f1d1d">Alias URL hits interned / insert_text</text>
+  <text x="374" y="214" font-family="monospace" font-size="12" font-weight="700" fill="#0f766e">Arc::ptr_eq(P/n, P/n.js) == true</text>
+
+  <line x1="704" y1="164" x2="764" y2="164" stroke="#d73a49" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+  <line x1="704" y1="202" x2="764" y2="202" stroke="#d73a49" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+
+  <rect x="770" y="128" width="302" height="110" rx="8" fill="#f0fdf4" stroke="#16a34a" stroke-width="2"/>
+  <text x="786" y="154" font-family="sans-serif" font-size="13" font-weight="700" fill="#166534">vant::registry::Registry</text>
+  <text x="786" y="176" font-family="monospace" font-size="12" fill="#14532d">Bytes::from_owner(Arc::clone)</text>
+  <text x="786" y="196" font-family="monospace" font-size="12" fill="#14532d">P/n.js &amp; P/n share 1 buffer</text>
+  <text x="786" y="218" font-family="sans-serif" font-size="11" fill="#15803d">bytes_a.as_ptr() == bytes_b.as_ptr()</text>
+
+  <!-- Lane 2 -->
+  <rect x="24" y="276" width="1072" height="182" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="44" y="302" font-family="sans-serif" font-size="15" font-weight="700" fill="#1e293b">2. bobcat-source: Zero-Token Native CSS &amp; Reusable Scratch (native/decode.rs, style.rs, tokenize.rs)</text>
+
+  <rect x="44" y="324" width="186" height="110" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+  <text x="60" y="350" font-family="sans-serif" font-size="13" font-weight="700" fill="#0f172a">decode_container</text>
+  <text x="60" y="370" font-family="monospace" font-size="11" fill="#334155">content.take(len)</text>
+  <text x="60" y="390" font-family="sans-serif" font-size="11" fill="#64748b">borrows fragment &amp;[u8]</text>
+  <text x="60" y="408" font-family="sans-serif" font-size="11" fill="#64748b">reader.str() borrows &amp;str</text>
+
+  <line x1="230" y1="379" x2="262" y2="379" stroke="#d73a49" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+
+  <rect x="268" y="324" width="276" height="110" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="284" y="348" font-family="monospace" font-size="12" font-weight="700" fill="#991b1b">decode_css_value_into</text>
+  <text x="284" y="368" font-family="sans-serif" font-size="12" fill="#7f1d1d">No {{--}}: ExpandedValue::Input</text>
+  <text x="284" y="386" font-family="sans-serif" font-size="12" fill="#7f1d1d">With {{--}}: 1 reusable scratch</text>
+  <text x="284" y="404" font-family="sans-serif" font-size="11" fill="#b91c1c">String across decls &amp; 64-depth vars</text>
+  <text x="284" y="420" font-family="sans-serif" font-size="11" fill="#b91c1c">(1 MiB expansion budget preserved)</text>
+
+  <line x1="544" y1="379" x2="576" y2="379" stroke="#d73a49" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+
+  <rect x="582" y="324" width="252" height="110" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="598" y="348" font-family="monospace" font-size="12" font-weight="700" fill="#991b1b">split_important(&amp;str)</text>
+  <text x="598" y="368" font-family="sans-serif" font-size="12" fill="#7f1d1d">Stack-only cssparser scan:</text>
+  <text x="598" y="386" font-family="sans-serif" font-size="12" fill="#7f1d1d">0 Vec&lt;ValueToken&gt;, 0 token Strings</text>
+  <text x="598" y="406" font-family="sans-serif" font-size="11" fill="#64748b">(convert path uses reusable</text>
+  <text x="598" y="422" font-family="sans-serif" font-size="11" fill="#64748b">Vec&lt;TokenSpan&gt; byte slices)</text>
+
+  <line x1="834" y1="379" x2="866" y2="379" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <rect x="872" y="324" width="200" height="110" rx="8" fill="#f0fdf4" stroke="#16a34a" stroke-width="2"/>
+  <text x="888" y="350" font-family="monospace" font-size="12" font-weight="700" fill="#166534">lower_style</text>
+  <text x="888" y="370" font-family="sans-serif" font-size="12" fill="#14532d">NativeDeclaration -&gt;</text>
+  <text x="888" y="388" font-family="sans-serif" font-size="12" fill="#14532d">PreparsedStyleSheet</text>
+  <text x="888" y="408" font-family="sans-serif" font-size="11" fill="#15803d">to_preparsed_fragment()</text>
+  <text x="888" y="424" font-family="sans-serif" font-size="11" fill="#15803d">avoids Rule cloning</text>
+
+  <!-- Lane 3 -->
+  <rect x="24" y="474" width="1072" height="184" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="44" y="500" font-family="sans-serif" font-size="15" font-weight="700" fill="#1e293b">3. bobcat-resources: Zero-Copy &amp; Single-Open CGImageSource (vant, images.rs, imageio.rs)</text>
+
+  <rect x="44" y="520" width="290" height="118" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="60" y="544" font-family="monospace" font-size="12" font-weight="700" fill="#991b1b">decode_and_frames_blocking</text>
+  <text x="60" y="564" font-family="sans-serif" font-size="12" fill="#7f1d1d">CFDataCreateWithBytesNoCopy</text>
+  <text x="60" y="582" font-family="monospace" font-size="11" fill="#7f1d1d">(kCFAllocatorNull, 0 byte copies)</text>
+  <text x="60" y="602" font-family="sans-serif" font-size="11" fill="#b91c1c">1 CGImageSource for frame 0</text>
+  <text x="60" y="618" font-family="sans-serif" font-size="11" fill="#b91c1c">+ frames_from(); drop if still</text>
+
+  <line x1="334" y1="579" x2="386" y2="579" stroke="#d73a49" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+
+  <rect x="392" y="520" width="330" height="118" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="408" y="544" font-family="monospace" font-size="12" font-weight="700" fill="#991b1b">Opened LRU (&lt;=16, &lt;=16 MiB)</text>
+  <text x="408" y="564" font-family="sans-serif" font-size="12" fill="#7f1d1d">Seeded only when is_animated()</text>
+  <text x="408" y="584" font-family="sans-serif" font-size="11" fill="#7f1d1d">ImageSource drop order:</text>
+  <text x="408" y="600" font-family="monospace" font-size="11" fill="#b91c1c">1.source -&gt; 2._data -&gt; 3._backing</text>
+  <text x="408" y="620" font-family="sans-serif" font-size="11" fill="#7f1d1d">Per-entry Mutex&lt;ImageSource&gt;</text>
+
+  <line x1="722" y1="579" x2="774" y2="579" stroke="#d73a49" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+
+  <rect x="780" y="520" width="292" height="118" rx="8" fill="#f0fdf4" stroke="#16a34a" stroke-width="2"/>
+  <text x="796" y="546" font-family="monospace" font-size="12" font-weight="700" fill="#166534">decode_frame(1..N) hits Opened</text>
+  <text x="796" y="568" font-family="sans-serif" font-size="12" fill="#14532d">0 extra CFDataCreate copies</text>
+  <text x="796" y="588" font-family="sans-serif" font-size="12" fill="#14532d">0 source reopens; ImageIO keeps</text>
+  <text x="796" y="606" font-family="sans-serif" font-size="12" fill="#14532d">incremental frame compositing</text>
+  <text x="796" y="624" font-family="sans-serif" font-size="11" fill="#15803d">forget_frames() evicts on stop</text>
+</svg>

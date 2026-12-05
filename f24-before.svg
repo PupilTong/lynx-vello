@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 680" width="1120" height="680">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+  </defs>
+
+  <rect width="1120" height="680" fill="#f8fafc"/>
+
+  <text x="32" y="40" font-family="sans-serif" font-size="22" font-weight="700" fill="#0f172a">Before F-24: Duplicate Script Allocations, Token Round-Trips, and Repeated CFData Copies</text>
+  <text x="32" y="64" font-family="sans-serif" font-size="13" fill="#475569">Three independent allocation &amp; copy hotspots across bobcat-source and bobcat-resources (macOS ImageIO)</text>
+
+  <!-- Lane 1 -->
+  <rect x="24" y="84" width="1072" height="176" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="44" y="110" font-family="sans-serif" font-size="15" font-weight="700" fill="#1e293b">1. bobcat-source: Dual-Registered Section Scripts (container.rs)</text>
+
+  <rect x="44" y="130" width="240" height="106" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+  <text x="60" y="156" font-family="sans-serif" font-size="13" font-weight="700" fill="#0f172a">Container Inputs</text>
+  <text x="60" y="178" font-family="monospace" font-size="12" fill="#334155">custom_sections[n]</text>
+  <text x="60" y="196" font-family="monospace" font-size="12" fill="#334155">manifest["/n"]</text>
+  <text x="60" y="218" font-family="sans-serif" font-size="11" fill="#64748b">(or lazy web bare manifest)</text>
+
+  <line x1="284" y1="162" x2="352" y2="152" stroke="#d73a49" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+  <line x1="284" y1="202" x2="352" y2="212" stroke="#d73a49" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+
+  <rect x="358" y="124" width="330" height="50" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="374" y="146" font-family="monospace" font-size="12" font-weight="700" fill="#991b1b">Scripts::insert(P/n.js)</text>
+  <text x="374" y="164" font-family="sans-serif" font-size="12" fill="#7f1d1d">body_source() -&gt; Arc::from(...) #1</text>
+
+  <rect x="358" y="186" width="330" height="50" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="374" y="208" font-family="monospace" font-size="12" font-weight="700" fill="#991b1b">Scripts::insert(P/n)</text>
+  <text x="374" y="226" font-family="sans-serif" font-size="12" fill="#7f1d1d">body_source() -&gt; Arc::from(...) #2 (duplicate)</text>
+
+  <line x1="688" y1="149" x2="764" y2="168" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="688" y1="211" x2="764" y2="196" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <rect x="770" y="136" width="302" height="92" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="786" y="162" font-family="sans-serif" font-size="13" font-weight="700" fill="#991b1b">vant::registry::Registry</text>
+  <text x="786" y="184" font-family="monospace" font-size="12" fill="#7f1d1d">P/n.js -&gt; Bytes #1 (Arc #1)</text>
+  <text x="786" y="202" font-family="monospace" font-size="12" fill="#7f1d1d">P/n    -&gt; Bytes #2 (Arc #2)</text>
+  <text x="786" y="220" font-family="sans-serif" font-size="11" fill="#b91c1c">2x heap script text stored</text>
+
+  <!-- Lane 2 -->
+  <rect x="24" y="276" width="1072" height="182" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="44" y="302" font-family="sans-serif" font-size="15" font-weight="700" fill="#1e293b">2. bobcat-source: Native .lynx.bundle CSS Decode (native/decode.rs, style.rs, tokenize.rs)</text>
+
+  <rect x="44" y="324" width="180" height="110" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+  <text x="60" y="352" font-family="sans-serif" font-size="13" font-weight="700" fill="#0f172a">.lynx.bundle CSS</text>
+  <text x="60" y="374" font-family="monospace" font-size="11" fill="#334155">CUSTOM_CSS fragment</text>
+  <text x="60" y="394" font-family="sans-serif" font-size="11" fill="#64748b">copied via LepusValue</text>
+  <text x="60" y="410" font-family="sans-serif" font-size="11" fill="#64748b">ByteArray(Vec&lt;u8&gt;)</text>
+
+  <line x1="224" y1="379" x2="262" y2="379" stroke="#d73a49" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+
+  <rect x="268" y="324" width="246" height="110" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="284" y="350" font-family="monospace" font-size="12" font-weight="700" fill="#991b1b">restore_placeholders</text>
+  <text x="284" y="370" font-family="sans-serif" font-size="12" fill="#7f1d1d">Allocates String on every decl</text>
+  <text x="284" y="388" font-family="sans-serif" font-size="12" fill="#7f1d1d">(even with no {{--}} vars)</text>
+  <text x="284" y="408" font-family="sans-serif" font-size="11" fill="#b91c1c">+ new String per recursive level</text>
+
+  <line x1="514" y1="379" x2="552" y2="379" stroke="#d73a49" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+
+  <rect x="558" y="324" width="256" height="110" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="574" y="350" font-family="monospace" font-size="12" font-weight="700" fill="#991b1b">value_tokens(&amp;value)</text>
+  <text x="574" y="370" font-family="sans-serif" font-size="12" fill="#7f1d1d">Vec&lt;ValueToken&gt; with owned</text>
+  <text x="574" y="388" font-family="sans-serif" font-size="12" fill="#7f1d1d">heap String per CSS token</text>
+  <text x="574" y="408" font-family="sans-serif" font-size="11" fill="#b91c1c">~15k tiny allocs for 2k decls</text>
+  <text x="574" y="424" font-family="sans-serif" font-size="11" fill="#b91c1c">+ named_css clones all Rules</text>
+
+  <line x1="814" y1="379" x2="852" y2="379" stroke="#64748b" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <rect x="858" y="324" width="214" height="110" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+  <text x="874" y="350" font-family="monospace" font-size="12" font-weight="700" fill="#0f172a">lower_style</text>
+  <text x="874" y="372" font-family="sans-serif" font-size="12" fill="#334155">value_and_importance()</text>
+  <text x="874" y="390" font-family="sans-serif" font-size="12" fill="#334155">concatenates tokens back</text>
+  <text x="874" y="408" font-family="sans-serif" font-size="12" fill="#334155">into String &amp; drops Vec</text>
+
+  <!-- Lane 3 -->
+  <rect x="24" y="474" width="1072" height="184" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="44" y="500" font-family="sans-serif" font-size="15" font-weight="700" fill="#1e293b">3. bobcat-resources: macOS ImageIO Decode &amp; Animation (images.rs, decode/imageio.rs)</text>
+
+  <rect x="44" y="520" width="290" height="118" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="60" y="546" font-family="monospace" font-size="12" font-weight="700" fill="#991b1b">images::load -&gt; decode_job</text>
+  <text x="60" y="568" font-family="sans-serif" font-size="12" fill="#7f1d1d">ImageSource::open(&amp;bytes)</text>
+  <text x="60" y="588" font-family="monospace" font-size="12" fill="#b91c1c">CFDataCreate() Copy #1</text>
+  <text x="60" y="608" font-family="sans-serif" font-size="11" fill="#7f1d1d">CGImageSourceCreateWithData #1</text>
+  <text x="60" y="624" font-family="sans-serif" font-size="11" fill="#64748b">dropped immediately after frame 0</text>
+
+  <line x1="334" y1="579" x2="378" y2="579" stroke="#d73a49" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+
+  <rect x="384" y="520" width="310" height="118" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="400" y="546" font-family="monospace" font-size="12" font-weight="700" fill="#991b1b">images::load -&gt; frames_job</text>
+  <text x="400" y="568" font-family="sans-serif" font-size="12" fill="#7f1d1d">ImageSource::open(&amp;bytes) AGAIN</text>
+  <text x="400" y="588" font-family="monospace" font-size="12" fill="#b91c1c">CFDataCreate() Copy #2</text>
+  <text x="400" y="608" font-family="sans-serif" font-size="11" fill="#7f1d1d">CGImageSourceCreateWithData #2</text>
+  <text x="400" y="624" font-family="sans-serif" font-size="11" fill="#64748b">re-parses headers, then dropped</text>
+
+  <line x1="694" y1="579" x2="738" y2="579" stroke="#d73a49" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+
+  <rect x="744" y="520" width="328" height="118" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="760" y="546" font-family="monospace" font-size="12" font-weight="700" fill="#991b1b">decode_frame(1..N) -&gt; Opened</text>
+  <text x="760" y="568" font-family="sans-serif" font-size="12" fill="#7f1d1d">Cache miss on first animated tick</text>
+  <text x="760" y="588" font-family="monospace" font-size="12" fill="#b91c1c">CFDataCreate() Copy #3</text>
+  <text x="760" y="608" font-family="sans-serif" font-size="11" fill="#7f1d1d">CGImageSourceCreateWithData #3</text>
+  <text x="760" y="624" font-family="sans-serif" font-size="11" fill="#b91c1c">No encoded byte budget on Opened</text>
+</svg>
