@@ -99,6 +99,7 @@ pub enum JobKind {
     Connection,
     Performance,
     Memory,
+    GarbageCollect,
     Release,
     #[cfg(feature = "devtools")]
     Devtools,
@@ -127,6 +128,7 @@ impl JobKind {
             Self::Connection => "connection",
             Self::Performance => "performance",
             Self::Memory => "memory",
+            Self::GarbageCollect => "garbageCollect",
             Self::Release => "release",
             #[cfg(feature = "devtools")]
             Self::Devtools => "devtools",

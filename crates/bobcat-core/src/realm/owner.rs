@@ -132,7 +132,7 @@ pub(crate) trait RealmOwner: Sized + 'static {
         None
     }
 
-    fn after_settles(_owner: &Rc<Self>, _realm: &mut Self::Realm) {}
+    fn after_settles(_owner: &Rc<Self>, _realm: &mut Self::Realm, _js: &ScriptRuntime) {}
 
     fn next_deadline(realm: &mut Self::Realm) -> Option<ClockInstant> {
         Self::core(realm).timers.next_deadline()
@@ -298,7 +298,7 @@ fn epilogue<O: RealmOwner>(owner: &Rc<O>, realm: &mut O::Realm, js: &mut ScriptR
     if lifetime.ended() {
         return;
     }
-    O::after_settles(owner, realm);
+    O::after_settles(owner, realm, js);
     children.release_unneeded();
     let deadline = match (O::next_deadline(realm), children.next_deadline()) {
         (Some(own), Some(child)) => Some(own.min(child)),

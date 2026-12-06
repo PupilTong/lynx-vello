@@ -694,7 +694,9 @@ enum Checkpoint<'a> {
 
 impl std::error::Error for MainThreadError {}
 
-const REMOVALS_PER_COLLECTION: u32 = 32;
+pub(crate) const HIGH_WATERMARK_REMOVALS: u32 = 2048;
+
+pub(crate) const SOFT_WATERMARK_REMOVALS: u32 = 512;
 
 pub(crate) struct DocumentIngredients {
     pub(crate) viewport: Viewport,
@@ -791,6 +793,7 @@ struct DocumentSlot {
     layout_change: LayoutChangeObserver,
     text_selection_reports: SelectionReports,
     removals: u32,
+    removals_epoch: u64,
     route_accounts: u8,
     observed: FxHashSet<&'static str>,
     scrolling: SmallVec<[terminus::link::NodeId; 4]>,
@@ -841,6 +844,7 @@ impl DocumentSlot {
         sheets: Vec<StartupSource>,
         metrics: watch::Receiver<Option<Viewport>>,
         outbox: ViewOutbox,
+        gc_epoch: u64,
     ) -> Rc<RefCell<Self>> {
         Rc::new(RefCell::new(Self {
             ingredients: Some(ingredients),
@@ -859,6 +863,7 @@ impl DocumentSlot {
             layout_change: LayoutChangeObserver::default(),
             text_selection_reports: SelectionReports::default(),
             removals: 0,
+            removals_epoch: gc_epoch,
             route_accounts: 0,
             observed: FxHashSet::default(),
             scrolling: SmallVec::new(),
@@ -1474,8 +1479,16 @@ impl DocumentSlot {
         self.removals = self.removals.saturating_add(1);
     }
 
-    fn take_collection_due(&mut self) -> bool {
-        if self.removals < REMOVALS_PER_COLLECTION {
+    fn sync_gc_epoch(&mut self, epoch: u64) {
+        if self.removals_epoch != epoch {
+            self.removals = 0;
+            self.removals_epoch = epoch;
+        }
+    }
+
+    fn take_high_watermark_collection_due(&mut self, epoch: u64) -> bool {
+        self.sync_gc_epoch(epoch);
+        if self.removals < HIGH_WATERMARK_REMOVALS {
             return false;
         }
         self.removals = 0;
@@ -1535,7 +1548,14 @@ impl MainThreadRuntime {
     > {
         let config = ingredients.config;
         let sheets = std::mem::take(&mut startup.sheets);
-        let slot = DocumentSlot::new(ingredients, startup.device, sheets, metrics, outbox.clone());
+        let slot = DocumentSlot::new(
+            ingredients,
+            startup.device,
+            sheets,
+            metrics,
+            outbox.clone(),
+            js_runtime.gc_epoch(),
+        );
         let host = outbox.host_outbox(outbox.token().clone());
         let (view_workers, incoming) = workers.view(outbox.clone());
         let workers = view_workers.owner(None);
@@ -1819,7 +1839,8 @@ impl MainThreadRuntime {
         milliseconds: f64,
     ) -> Result<(), MainThreadError> {
         self.slot.borrow_mut().timeline_milliseconds = milliseconds;
-        self.core
+        let called = self
+            .core
             .engine
             .call_module_export(
                 js,
@@ -1827,7 +1848,9 @@ impl MainThreadRuntime {
                 &[HostArgument::Number(milliseconds)],
             )
             .map(|_| ())
-            .map_err(|error| MainThreadError::from_engine("delivering animation callbacks", error))
+            .map_err(|error| MainThreadError::from_engine("delivering animation callbacks", error));
+        let finished = self.finish_batch(js, called.is_ok());
+        called.and(finished)
     }
 
     pub(crate) fn deliver_module_callback(
@@ -2820,12 +2843,38 @@ await Promise.resolve().then(() => __FlushElementTree());
             .map_err(|error| MainThreadError::from_engine("disposing the MTS realm", error))
     }
 
-    fn collect_garbage(&mut self, js_runtime: &mut ScriptRuntime) -> Result<(), MainThreadError> {
-        self.slot.borrow_mut().removals = 0;
-        self.core
+    pub(crate) fn sync_gc_epoch(&mut self, js_runtime: &ScriptRuntime) {
+        self.slot.borrow_mut().sync_gc_epoch(js_runtime.gc_epoch());
+    }
+
+    pub(crate) fn pending_removals(&self) -> u32 {
+        self.slot.borrow().removals
+    }
+
+    pub(crate) fn has_active_frame_work(&self) -> bool {
+        let slot = self.slot.borrow();
+        let Some(document) = slot.document.as_ref() else {
+            return false;
+        };
+        document.has_active_animations()
+            || document
+                .committed_frame()
+                .is_some_and(|frame| frame.needs_main_ticks())
+    }
+
+    pub(crate) fn collect_garbage(
+        &mut self,
+        js_runtime: &mut ScriptRuntime,
+    ) -> Result<(), MainThreadError> {
+        let result = self
+            .core
             .engine
             .collect_garbage(js_runtime)
-            .map_err(|error| MainThreadError::from_engine("collecting garbage", error))
+            .map_err(|error| MainThreadError::from_engine("collecting garbage", error));
+        let mut slot = self.slot.borrow_mut();
+        slot.removals = 0;
+        slot.removals_epoch = js_runtime.gc_epoch();
+        result
     }
 
     fn finish_batch(
@@ -2833,7 +2882,11 @@ await Promise.resolve().then(() => __FlushElementTree());
         js_runtime: &mut ScriptRuntime,
         succeeded: bool,
     ) -> Result<(), MainThreadError> {
-        let due = succeeded && self.slot.borrow_mut().take_collection_due();
+        let due = {
+            let mut slot = self.slot.borrow_mut();
+            let epoch = js_runtime.gc_epoch();
+            succeeded && slot.take_high_watermark_collection_due(epoch)
+        };
         if due {
             self.collect_garbage(js_runtime)
         } else {

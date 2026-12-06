@@ -83,6 +83,7 @@ struct GroupContext {
     requester: Arc<dyn EventRequester>,
     workers: WorkerFactory,
     thread: JsThreadHandle,
+    gc: Rc<page::DeferredGc>,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -154,6 +155,7 @@ fn run_group(style_threads: StyleThreads, link: GroupLink) {
         requester,
         workers: WorkerFactory::new(workers, workers_trapped),
         thread: thread.handle(),
+        gc: Rc::new(page::DeferredGc::new()),
     });
     thread.run(group_task(context, attach));
     drop(thread);
@@ -211,6 +213,9 @@ async fn group_task(context: Rc<GroupContext>, mut attach: mpsc::UnboundedReceiv
             },
             Some(finished) = views.join_next_with_id(), if !views.is_empty() => {
                 finish_view(&context, finished, &mut outboxes);
+            }
+            (page, expected_epoch) = context.gc.wait_due() => {
+                context.gc.run_due(page, expected_epoch).await;
             }
         }
     }

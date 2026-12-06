@@ -7599,7 +7599,7 @@ fn a_listener_capturing_its_own_element_does_not_keep_it_alive() {
 }
 
 #[test]
-fn enough_removals_end_a_batch_with_a_collection() {
+fn ordinary_removals_do_not_stall_synchronously_until_high_watermark() {
     let (mut js_runtime, mut runtime, elements) = runtime();
     runtime
         .run_main_thread_script(
@@ -7621,20 +7621,41 @@ fn enough_removals_end_a_batch_with_a_collection() {
         )
         .expect("main-thread script");
 
-    let below = REMOVALS_PER_COLLECTION - 1;
+    let epoch_before = js_runtime.gc_epoch();
     runtime
         .evaluate_module(
             &mut js_runtime,
-            &format!("globalThis.churn({below});"),
+            "globalThis.churn(200);",
+            "app:///normal-batch.js",
+            "churning",
+        )
+        .expect("churn");
+    assert_eq!(
+        runtime.slot.borrow().removals,
+        200,
+        "200 removals stay pending for deferred collection instead of stalling synchronously"
+    );
+    assert_eq!(
+        js_runtime.gc_epoch(),
+        epoch_before,
+        "no synchronous JS_RunGC ran for a 200-element batch"
+    );
+
+    let remaining_below = HIGH_WATERMARK_REMOVALS - 200 - 1;
+    runtime
+        .evaluate_module(
+            &mut js_runtime,
+            &format!("globalThis.churn({remaining_below});"),
             "app:///below.js",
             "churning",
         )
         .expect("churn");
     assert_eq!(
         runtime.slot.borrow().removals,
-        below,
-        "below the count, no paced collection has run"
+        HIGH_WATERMARK_REMOVALS - 1,
+        "one below the high watermark, no synchronous safety collection has run"
     );
+    assert_eq!(js_runtime.gc_epoch(), epoch_before);
 
     runtime
         .evaluate_module(
@@ -7647,13 +7668,14 @@ fn enough_removals_end_a_batch_with_a_collection() {
     assert_eq!(
         runtime.slot.borrow().removals,
         0,
-        "crossing the count ran the collection and reset it"
+        "crossing the high watermark ran the safety collection and reset the count"
     );
+    assert_eq!(js_runtime.gc_epoch(), epoch_before + 1);
     let tree = elements.tree();
-    for id in 3..3 + u64::from(REMOVALS_PER_COLLECTION) {
+    for id in 3..3 + u64::from(HIGH_WATERMARK_REMOVALS) {
         assert!(
             tree.get(node_id(id)).is_none(),
-            "cell {id}: the batch that crossed the count collected and freed it"
+            "cell {id}: crossing the high watermark collected and freed it"
         );
     }
 }
