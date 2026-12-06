@@ -37,10 +37,6 @@ use stylo::values::specified::font::{FONT_MEDIUM_PX, QueryFontMetricsFlags};
 use stylo_traits::{CSSPixel, DevicePixel};
 use terminus::link::{Document, Node, NodeId, StylesheetOrigin};
 
-fn main() {
-    divan::main();
-}
-
 #[derive(Debug)]
 struct BenchFontMetricsProvider;
 

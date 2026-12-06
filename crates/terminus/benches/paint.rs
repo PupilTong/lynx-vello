@@ -94,10 +94,6 @@ use stylo_traits::{CSSPixel, DevicePixel};
 use terminus::link::peniko::{Blob, ImageAlphaType, ImageData, ImageFormat};
 use terminus::link::{Document, NodeId, PictureKey, StylesheetOrigin, Vector2D};
 
-fn main() {
-    divan::main();
-}
-
 const AHEM: &[u8] = include_bytes!("../../seldon/tests/fixtures/Ahem.ttf");
 
 const CARDS: usize = 120;

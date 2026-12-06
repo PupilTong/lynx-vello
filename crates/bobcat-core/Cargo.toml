@@ -7,6 +7,7 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 publish = false
+autobenches = false
 
 [lib]
 # Only `benches/` holds benchmarks: keep `cargo build --benches` from compiling
@@ -68,11 +69,7 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "ti
 quickjs-rust-bridge = { workspace = true, features = ["build-script"] }
 
 [[bench]]
-name = "script_boundary"
-harness = false
-
-[[bench]]
-name = "scroll_events"
+name = "bobcat_core_benches"
 harness = false
 
 [lints]

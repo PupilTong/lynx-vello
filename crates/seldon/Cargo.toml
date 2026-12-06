@@ -8,6 +8,7 @@ repository.workspace = true
 rust-version.workspace = true
 keywords = ["layout", "flexbox", "grid", "css", "ui"]
 categories = ["gui"]
+autobenches = false
 
 [lib]
 # Only `benches/` holds benchmarks: keep `cargo build --benches` from compiling
@@ -36,40 +37,8 @@ euclid = { workspace = true }
 terminus = { workspace = true, features = ["layout-test-utils"] }
 
 [[bench]]
-name = "flexbox"
+name = "seldon_benches"
 harness = false
 
 [lints]
 workspace = true
-
-[[bench]]
-name = "grid"
-harness = false
-
-[[bench]]
-name = "grid_lanes"
-harness = false
-
-[[bench]]
-name = "relative"
-harness = false
-
-[[bench]]
-name = "linear"
-harness = false
-
-[[bench]]
-name = "containment"
-harness = false
-
-[[bench]]
-name = "text_block"
-harness = false
-
-[[bench]]
-name = "seldon_flex"
-harness = false
-
-[[bench]]
-name = "deep_nesting"
-harness = false

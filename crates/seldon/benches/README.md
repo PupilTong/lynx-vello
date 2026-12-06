@@ -1,6 +1,8 @@
 # Layout benchmarks
 
-Each layout algorithm has one Cargo benchmark target and one scenario module:
+All layout suites are linked into one `seldon_benches` Cargo benchmark target
+(`benches/seldon_benches.rs`) so fat-LTO benchmark builds link `seldon` once.
+Each layout algorithm has one benchmark module and one scenario module:
 
 - `flexbox.rs` → `scenarios/flexbox.rs`
 - `grid.rs` → `scenarios/grid.rs`
@@ -79,14 +81,14 @@ cache-hit benchmark.
 
 ## Standalone Hughie Flex cases
 
-`seldon_flex.rs` is a separate Cargo benchmark target containing five focused
-Hughie workloads: `wide_active_grow`, `wide_wrap_gap`, `wide_grow_freeze`,
-`wide_shrink_freeze`, and `balanced_deep`. It is intentionally not folded into
-the broader `flexbox` target, so the five-case signal can be selected and
-tracked independently:
+`seldon_flex.rs` is a separate module inside `seldon_benches` containing five
+focused Hughie workloads: `wide_active_grow`, `wide_wrap_gap`,
+`wide_grow_freeze`, `wide_shrink_freeze`, and `balanced_deep`. It is
+intentionally not folded into the broader `flexbox` module, so the five-case
+signal can be selected and tracked independently:
 
 ```sh
-cargo bench -p seldon --bench seldon_flex
+cargo bench -p seldon --bench seldon_benches -- seldon_flex
 ```
 
 Each case contains exactly 4,095 nodes including the root and uses only the
