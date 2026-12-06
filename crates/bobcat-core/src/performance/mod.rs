@@ -778,9 +778,11 @@ const fn lynx_task_type(kind: JobKind, thread: JsThreadName) -> Option<&'static 
         | JobKind::ModuleCallback
         | JobKind::Connection
         | JobKind::Performance => "js_func_task",
-        JobKind::Command | JobKind::Future | JobKind::FontFace | JobKind::Memory => {
-            "native_func_task"
-        }
+        JobKind::Command
+        | JobKind::Future
+        | JobKind::FontFace
+        | JobKind::Memory
+        | JobKind::GarbageCollect => "native_func_task",
         #[cfg(feature = "devtools")]
         JobKind::Devtools => "native_func_task",
         JobKind::WorkerEvent => "update_data_by_js_task",

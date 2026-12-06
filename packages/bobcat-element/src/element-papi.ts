@@ -522,7 +522,8 @@ import { frameConnectionChanged, frameDataChanged, frameSourceChanged } from "bo
 //   releases it and there is no member that could: the document goes when the
 //   realm does, and the host frees it after the realm, not from a cleanup
 //   job. That is the opposite of the element path above, where cards genuinely
-//   unroot handles and a collection every 32 removals frees what they named.
+//   unroot handles and deferred idle / high-watermark collection frees what they
+//   named.
 //   The `Document` is the handle of the document node, whose id
 //   `createDocument` answers: it is indexed in [`handlesByNodeId`] as the
 //   page handle is, and, like it, never registered for collection. It is an
