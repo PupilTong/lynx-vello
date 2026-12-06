@@ -301,8 +301,9 @@ own BTS, and a freed element is sent no record. **The switch is per card,
 over the realm's own element list** (user rulings 2026-10-16, native's per
 card switch, and 2026-10-20: which elements are a card's is its realm's
 knowledge, so Rust keeps no scope): `switchExposure(on, sendEvent, ids)`
-takes the comma-joined node ids of the elements the calling realm
-registered (`childElementIds`'s list encoding, `""` for none), and
+takes an `ArrayBuffer` of packed native-endian `f64` node ids of the elements
+the calling realm registered (`childElementIds`'s binary encoding, empty buffer
+for none), and
 `Exposure` keeps one stopped mark per registration. `bobcat:element` keeps
 the realm's registered set (the elements it filed the record listener on,
 in filing order, an id leaving with its listener or its collected handle)

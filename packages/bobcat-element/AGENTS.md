@@ -37,7 +37,7 @@ and the `__BobcatBeginFrame` a vsync calls in any realm that asked for one),
 `src/system-info.ts` as `bobcat:system-info` (`createSystemInfo`, where the
 three runtime constants of `SystemInfo` are written), `src/record.ts` as
 `bobcat:record` (`splitRecord`, the one reader of the `<utf16Length>:<text>`
-records the host answers with: the Element PAPI's attribute and style
+records the host answers with: the Element PAPI's attribute and computed-style
 answers, and the native module table the BTS is posted in `initialize`),
 `src/native-modules.ts` as `bobcat:native-modules` (the native module
 transport every realm kind links: `callNativeModule` over
