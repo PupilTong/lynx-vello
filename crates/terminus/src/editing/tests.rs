@@ -2156,7 +2156,6 @@ fn caret_crosses_more_than_eight_nested_and_sibling_inline_edge_clusters() {
 
     let text_a = doc.create_text_node("a", ());
     doc.append_child(root, text_a);
-    // 16 consecutive empty padded/bordered spans create 16 adjacent edge clusters.
     for _ in 0..16 {
         let span = doc.create_element("span", ());
         doc.set_attribute(span, "class", "inline-edge");
@@ -2167,8 +2166,6 @@ fn caret_crosses_more_than_eight_nested_and_sibling_inline_edge_clusters() {
     doc.layout();
 
     assert!(doc.begin_selection(root));
-    // Place caret at unit 1 (after the 16 edge clusters, right before `b`) and step left:
-    // must cross all 16 edge clusters + `a` in a single arrow press.
     select(&mut doc, 1..1);
     assert!(
         doc.apply_editing(Command::Move {
@@ -2180,8 +2177,6 @@ fn caret_crosses_more_than_eight_nested_and_sibling_inline_edge_clusters() {
     );
     assert_eq!(anchor_focus(&doc), (0, 0));
 
-    // Place caret right after `a` (before the 16 edge clusters) via hit-test and step right:
-    // must cross all 16 edge clusters + `b` in a single arrow press.
     select_from(&mut doc, 9.0, false);
     assert_eq!(anchor_focus(&doc), (1, 1));
     assert!(
@@ -2194,7 +2189,6 @@ fn caret_crosses_more_than_eight_nested_and_sibling_inline_edge_clusters() {
     );
     assert_eq!(anchor_focus(&doc), (2, 2));
 
-    // Also test 16 deeply nested bordered/padded spans (with empty siblings at each level).
     let nested_root = doc.create_element("div", ());
     doc.set_attribute(nested_root, "class", "flow");
     doc.set_inline_style(nested_root, "width: 600px; user-select: text;");

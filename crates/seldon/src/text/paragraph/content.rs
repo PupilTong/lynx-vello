@@ -86,6 +86,7 @@ pub(in crate::text) enum WhiteSpaceProcessing {
 }
 
 #[derive(Debug)]
+#[cfg_attr(test, derive(Clone, PartialEq, Eq))]
 pub(in crate::text) struct NormalizedBlock {
     pub(in crate::text) text: String,
     pub(in crate::text) ranges: Vec<StyledRange>,
@@ -208,6 +209,7 @@ pub(in crate::text) struct BoxAt {
 }
 
 #[derive(Debug, Default)]
+#[cfg_attr(test, derive(Clone, PartialEq, Eq))]
 pub(in crate::text) struct SourceMap {
     segments: Vec<Segment>,
     source_len: u32,
@@ -217,6 +219,7 @@ pub(in crate::text) struct SourceMap {
 }
 
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 struct Segment {
     norm: Range2,
     units: Range2,
@@ -224,6 +227,7 @@ struct Segment {
 }
 
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 struct Range2 {
     start: u32,
     end: u32,
@@ -1993,5 +1997,422 @@ mod tests {
         assert_eq!(block.text, "xy\n");
         assert_eq!(block.boxes[0].byte, 2);
         assert_lookups_match_the_scan(&block);
+    }
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn next_u64(&mut self) -> u64 {
+            let mut x = self.0;
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            self.0 = x;
+            x
+        }
+
+        fn next_usize(&mut self, upper: usize) -> usize {
+            usize::try_from(self.next_u64() % u64::try_from(upper).unwrap()).unwrap()
+        }
+    }
+
+    impl NormalizedBlock {
+        fn splice_reference(&mut self, insertions: Vec<Insertion>) -> Vec<InsertedSegment> {
+            if insertions.is_empty() {
+                return Vec::new();
+            }
+            debug_assert!(
+                insertions.windows(2).all(|pair| {
+                    (pair[0].at, pair[0].atoms_before) <= (pair[1].at, pair[1].atoms_before)
+                }),
+                "insertions come in text order",
+            );
+            let shifts = Shifts {
+                insertions: &insertions,
+            };
+            let box_bytes: Vec<u32> = self
+                .boxes
+                .iter()
+                .enumerate()
+                .map(|(slot, entry)| {
+                    let slot = u32::try_from(slot).expect("box count fits u32");
+                    entry.byte + shifts.before_box(entry.byte, slot)
+                })
+                .collect();
+            for (entry, &byte) in self.boxes.iter_mut().zip(&box_bytes) {
+                entry.byte = byte;
+            }
+
+            let mut ranges = Vec::with_capacity(self.ranges.len() + insertions.len());
+            for range in &self.ranges {
+                let mut from = range.bytes.start;
+                for point in shifts.cuts(range.bytes.start, range.bytes.end) {
+                    let moved = shifts.before(from, true);
+                    ranges.push(StyledRange {
+                        bytes: from + moved..point + moved,
+                        item: range.item,
+                    });
+                    from = point;
+                }
+            }
+            self.ranges = ranges;
+            for tab in &mut self.tabs {
+                *tab += shifts.before(*tab, true);
+            }
+            let segments = self.spliced_segments_reference(&shifts, &box_bytes);
+            debug_assert!(
+                segments.iter().all(|segment| {
+                    matches!(segment.kind, SegmentKind::Collapsed | SegmentKind::Box)
+                        || segment.norm.start < segment.norm.end
+                }),
+                "verbatim, masked and inserted segments are never empty",
+            );
+            self.map.segments = segments;
+
+            let mut text = String::with_capacity(
+                self.text.len()
+                    + insertions
+                        .iter()
+                        .map(|insertion| insertion.text.len())
+                        .sum::<usize>(),
+            );
+            let mut copied = 0;
+            let mut moved = 0;
+            let mut inserted = Vec::with_capacity(insertions.len());
+            for insertion in insertions {
+                text.push_str(&self.text[copied..insertion.at as usize]);
+                text.push_str(&insertion.text);
+                copied = insertion.at as usize;
+                let length = u32::try_from(insertion.text.len()).expect("fits u32");
+                let start = insertion.at + moved;
+                moved += length;
+                inserted.push(InsertedSegment {
+                    bytes: start..start + length,
+                    style: insertion.style,
+                    extra_spacing: insertion.extra_spacing,
+                    item: insertion.item,
+                });
+            }
+            text.push_str(&self.text[copied..]);
+            self.text = text;
+            inserted
+        }
+
+        fn spliced_segments_reference(
+            &mut self,
+            shifts: &Shifts<'_>,
+            box_bytes: &[u32],
+        ) -> Vec<Segment> {
+            let old = core::mem::take(&mut self.map.segments);
+            let mut sorted: Vec<(u32, u8, Segment)> =
+                Vec::with_capacity(old.len() + shifts.insertions.len());
+            let at = |byte: u32| Range2 {
+                start: byte,
+                end: byte,
+            };
+            let mut box_slots = box_bytes.iter();
+            for segment in old {
+                if segment.kind == SegmentKind::Box {
+                    let byte = *box_slots.next().expect("one box segment per atom");
+                    sorted.push((
+                        byte,
+                        0,
+                        Segment {
+                            norm: at(byte),
+                            ..segment
+                        },
+                    ));
+                } else if segment.norm.start == segment.norm.end {
+                    let byte = segment.norm.start + shifts.before(segment.norm.start, false);
+                    sorted.push((
+                        byte,
+                        0,
+                        Segment {
+                            norm: at(byte),
+                            ..segment
+                        },
+                    ));
+                } else if matches!(segment.kind, SegmentKind::Verbatim | SegmentKind::Masked) {
+                    let mut from = segment.norm.start;
+                    let mut unit = segment.units.start;
+                    for point in shifts.cuts(segment.norm.start, segment.norm.end) {
+                        let units = segment.units_before(&self.text, point)
+                            - segment.units_before(&self.text, from);
+                        let moved = shifts.before(from, true);
+                        sorted.push((
+                            from + moved,
+                            2,
+                            Segment {
+                                norm: Range2 {
+                                    start: from + moved,
+                                    end: point + moved,
+                                },
+                                units: Range2 {
+                                    start: unit,
+                                    end: unit + units,
+                                },
+                                kind: segment.kind,
+                            },
+                        ));
+                        unit += units;
+                        from = point;
+                    }
+                } else {
+                    let moved = shifts.before(segment.norm.start, true);
+                    sorted.push((
+                        segment.norm.start + moved,
+                        2,
+                        Segment {
+                            norm: Range2 {
+                                start: segment.norm.start + moved,
+                                end: segment.norm.end + moved,
+                            },
+                            ..segment
+                        },
+                    ));
+                }
+            }
+            let mut moved = 0;
+            for insertion in shifts.insertions {
+                let length = u32::try_from(insertion.text.len()).expect("fits u32");
+                let start = insertion.at + moved;
+                sorted.push((
+                    start,
+                    1,
+                    Segment {
+                        norm: Range2 {
+                            start,
+                            end: start + length,
+                        },
+                        units: at(0),
+                        kind: SegmentKind::Inserted,
+                    },
+                ));
+                moved += length;
+            }
+            sorted.sort_by_key(|&(start, rank, _)| (start, rank));
+            let mut unit = 0;
+            sorted
+                .into_iter()
+                .map(|(_, _, mut segment)| {
+                    if segment.kind == SegmentKind::Inserted {
+                        segment.units = at(unit);
+                    } else {
+                        unit = segment.units.end;
+                    }
+                    segment
+                })
+                .collect()
+        }
+    }
+
+    struct Shifts<'a> {
+        insertions: &'a [Insertion],
+    }
+
+    impl Shifts<'_> {
+        fn before(&self, byte: u32, inclusive: bool) -> u32 {
+            self.insertions
+                .iter()
+                .take_while(|insertion| {
+                    if inclusive {
+                        insertion.at <= byte
+                    } else {
+                        insertion.at < byte
+                    }
+                })
+                .map(|insertion| u32::try_from(insertion.text.len()).expect("fits u32"))
+                .sum()
+        }
+
+        fn before_box(&self, byte: u32, slot: u32) -> u32 {
+            self.insertions
+                .iter()
+                .take_while(|insertion| insertion.at <= byte)
+                .filter(|insertion| insertion.at < byte || insertion.atoms_before <= slot)
+                .map(|insertion| u32::try_from(insertion.text.len()).expect("fits u32"))
+                .sum()
+        }
+
+        fn cuts(&self, start: u32, end: u32) -> impl Iterator<Item = u32> + '_ {
+            let mut last = start;
+            self.insertions
+                .iter()
+                .map(|insertion| insertion.at)
+                .filter(move |&point| start < point && point < end)
+                .chain(core::iter::once(end))
+                .filter(move |&point| {
+                    let fresh = last < point;
+                    last = point;
+                    fresh
+                })
+        }
+    }
+
+    fn random_inline_items<'a>(
+        rng: &mut Rng,
+        style: &'a RunStyle,
+        case: usize,
+    ) -> Vec<InlineItem<'a>> {
+        const TEXT_SNIPPETS: &[&str] = &[
+            "", "a", "bc", " ", "  ", " \t\r\n ", "a b", " a ", "\n", "\t", "你\n好", "活动", "😀",
+            "a😀é", "\u{00A0}", "\u{200B}", "word ",
+        ];
+        const COLLAPSES: &[WhiteSpaceCollapse] = &[
+            WhiteSpaceCollapse::Collapse,
+            WhiteSpaceCollapse::PreserveBreaks,
+            WhiteSpaceCollapse::Preserve,
+        ];
+        const SECURITIES: &[TextSecurity] = &[
+            TextSecurity::None,
+            TextSecurity::None,
+            TextSecurity::None,
+            TextSecurity::Disc,
+            TextSecurity::Circle,
+            TextSecurity::Square,
+        ];
+
+        let item_count = rng.next_usize(18);
+        let mut items = Vec::with_capacity(item_count);
+        let mut atom_id = 0_u64;
+        for _ in 0..item_count {
+            match rng.next_usize(10) {
+                0..=5 => {
+                    let text = TEXT_SNIPPETS[rng.next_usize(TEXT_SNIPPETS.len())];
+                    let white_space = COLLAPSES[rng.next_usize(COLLAPSES.len())];
+                    let text_security = SECURITIES[rng.next_usize(SECURITIES.len())];
+                    items.push(InlineItem::Run(TextRunItem {
+                        text,
+                        style,
+                        white_space,
+                        text_security,
+                    }));
+                }
+                6..=7 => {
+                    atom_id += 1;
+                    items.push(atom(atom_id));
+                }
+                _ => items.push(InlineItem::Marker),
+            }
+        }
+        if case.is_multiple_of(10) {
+            items.push(InlineItem::Marker);
+            items.push(InlineItem::Marker);
+            items.push(atom(atom_id + 1));
+            items.push(InlineItem::Marker);
+        }
+        items
+    }
+
+    fn random_insertions(
+        rng: &mut Rng,
+        block: &NormalizedBlock,
+        places: &MarkerPlaces,
+        style: &Arc<RunStyle>,
+        case: usize,
+    ) -> Vec<Insertion> {
+        const EDGE_SNIPPETS: &[&str] = &[
+            "\u{200B}",
+            "\u{200B}x",
+            "a\u{20E0}",
+            "\u{20DD}b",
+            "\u{20DE}",
+            "0\u{20E0}123456789abcdef",
+        ];
+
+        if case.is_multiple_of(25) {
+            return Vec::new();
+        }
+        let mut boundaries: Vec<u32> = block
+            .text
+            .char_indices()
+            .map(|(byte, _)| u32::try_from(byte).unwrap())
+            .chain(core::iter::once(u32::try_from(block.text.len()).unwrap()))
+            .collect();
+        for entry in &block.boxes {
+            boundaries.push(entry.byte);
+        }
+        for marker in &places.markers {
+            boundaries.push(marker.byte);
+        }
+        boundaries.sort_unstable();
+        boundaries.dedup();
+
+        let insertion_count = 1 + rng.next_usize(16);
+        let mut candidates: Vec<(u32, u32)> = Vec::with_capacity(insertion_count);
+        for marker in &places.markers {
+            if rng.next_usize(2) == 0 {
+                candidates.push((marker.byte, marker.atoms_before));
+            }
+        }
+        while candidates.len() < insertion_count {
+            let at = boundaries[rng.next_usize(boundaries.len())];
+            let min_atoms =
+                u32::try_from(block.boxes.partition_point(|entry| entry.byte < at)).unwrap();
+            let max_atoms =
+                u32::try_from(block.boxes.partition_point(|entry| entry.byte <= at)).unwrap();
+            let atoms_before = if min_atoms == max_atoms {
+                min_atoms
+            } else {
+                min_atoms
+                    + u32::try_from(rng.next_usize((max_atoms - min_atoms + 1) as usize)).unwrap()
+            };
+            let repeat = 1 + rng.next_usize(3);
+            for _ in 0..repeat {
+                if candidates.len() >= insertion_count {
+                    break;
+                }
+                candidates.push((at, atoms_before));
+            }
+        }
+        candidates.truncate(insertion_count);
+        candidates.sort_unstable();
+
+        candidates
+            .into_iter()
+            .enumerate()
+            .map(|(idx, (at, atoms_before))| {
+                let text = EDGE_SNIPPETS[rng.next_usize(EDGE_SNIPPETS.len())];
+                Insertion {
+                    at,
+                    atoms_before,
+                    text: text.into(),
+                    style: Arc::clone(style),
+                    extra_spacing: if idx % 3 == 0 { 0.0 } else { 4.5 },
+                    item: u32::try_from(idx).unwrap(),
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn splice_matches_reference_across_random_inline_combinations() {
+        const PROCESSINGS: &[WhiteSpaceProcessing] = &[
+            WhiteSpaceProcessing::Css,
+            WhiteSpaceProcessing::Verbatim {
+                first_line_only: false,
+            },
+            WhiteSpaceProcessing::Verbatim {
+                first_line_only: true,
+            },
+        ];
+
+        let style = Arc::new(RunStyle::default());
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+
+        for case in 0..1200 {
+            let items = random_inline_items(&mut rng, &style, case);
+            let processing = PROCESSINGS[rng.next_usize(PROCESSINGS.len())];
+            let (mut actual, places) = super::normalize(&items, processing);
+            let mut reference = actual.clone();
+            let insertions = random_insertions(&mut rng, &actual, &places, &style, case);
+
+            let actual_inserted = actual.splice(insertions.clone());
+            let ref_inserted = reference.splice_reference(insertions);
+
+            assert_eq!(actual_inserted, ref_inserted, "case {case}");
+            assert_eq!(actual, reference, "case {case}");
+            assert_lookups_match_the_scan(&actual);
+        }
     }
 }
