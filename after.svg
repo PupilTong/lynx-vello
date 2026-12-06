@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="535" viewBox="0 0 920 535">
+  <rect width="920" height="535" fill="#ffffff"/>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+  </defs>
+
+  <text x="28" y="34" font-family="sans-serif" font-size="18" font-weight="700" fill="#0f172a">After: Gated Capture Walk, Underflow-Safe Counts, Cached id &amp; Versioned Dataset</text>
+  <text x="28" y="54" font-family="sans-serif" font-size="12" fill="#475569">packages/bobcat-element/src/element-papi.ts &amp; AGENTS.md — zero FFI on JS-created ids, O(1) {} when datasetVersion === 0</text>
+
+  <!-- Entry node -->
+  <rect x="28" y="74" width="864" height="52" rx="8" fill="#f8fafc" stroke="#64748b" stroke-width="1.5"/>
+  <text x="46" y="96" font-family="monospace" font-size="13" font-weight="700" fill="#0f172a">walkEvent(event, name, values, steps, first, bubbles)</text>
+  <text x="46" y="114" font-family="sans-serif" font-size="12" fill="#475569">Reuses already-resolved step handle (targetInfoForHandle); gates capture &amp; global passes before scanning path</text>
+
+  <line x1="230" y1="126" x2="230" y2="156" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-red)"/>
+  <line x1="680" y1="126" x2="680" y2="156" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-red)"/>
+
+  <!-- Left column: Capture count gating + underflow-safe adjustment (FOCUS) -->
+  <rect x="28" y="160" width="420" height="232" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="46" y="184" font-family="sans-serif" font-size="14" font-weight="700" fill="#b91c1c">1. Capture-Count &amp; Global-Node Gating</text>
+
+  <rect x="46" y="196" width="384" height="62" rx="6" fill="#ffffff" stroke="#fca5a5" stroke-width="1.5"/>
+  <text x="60" y="215" font-family="monospace" font-size="11.5" font-weight="700" fill="#0f172a">if (captureRegistrationCount &gt; 0 &amp;&amp;</text>
+  <text x="60" y="232" font-family="monospace" font-size="11.5" font-weight="700" fill="#0f172a">    (captureCountByName.get(name) ?? 0) &gt; 0)</text>
+  <text x="60" y="249" font-family="sans-serif" font-size="11.5" fill="#475569">Skips runPass(CAPTURE) when no capture handler exists for name; globalNodes.has(name) gates global pass</text>
+
+  <rect x="46" y="268" width="384" height="110" rx="6" fill="#ffffff" stroke="#fca5a5" stroke-width="1.5"/>
+  <text x="60" y="288" font-family="monospace" font-size="12" font-weight="700" fill="#0f172a">adjustCaptureCount(nodeId, name, delta)</text>
+  <text x="60" y="308" font-family="sans-serif" font-size="11.5" fill="#b91c1c" font-weight="700">Checks flat captureCountByNodeKey BEFORE global counts:</text>
+  <text x="60" y="326" font-family="sans-serif" font-size="11.5" fill="#475569">- Returns early if delta &lt; 0 finds no entry; zero inner Maps</text>
+  <text x="60" y="344" font-family="sans-serif" font-size="11.5" fill="#475569">- captureNamesByNodeId stores string | string[] for O(1) cleanup</text>
+  <text x="60" y="362" font-family="sans-serif" font-size="11.5" fill="#475569">- Driven by addListener, removeListener (once), fileEvent, __SetEvents, FinalizationRegistry</text>
+
+  <!-- Right column: id cache + datasetVersion (FOCUS) -->
+  <rect x="472" y="160" width="420" height="232" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="490" y="184" font-family="sans-serif" font-size="14" font-weight="700" fill="#b91c1c">2. Cached id &amp; Version-Gated datasetOf</text>
+
+  <rect x="490" y="196" width="384" height="86" rx="6" fill="#ffffff" stroke="#fca5a5" stroke-width="1.5"/>
+  <text x="504" y="216" font-family="monospace" font-size="12" font-weight="700" fill="#0f172a">idOf(handle) via handle[idSymbol]</text>
+  <text x="504" y="235" font-family="sans-serif" font-size="11.5" fill="#475569">- createHandle initializes [idSymbol]: null (0 FFI calls)</text>
+  <text x="504" y="252" font-family="sans-serif" font-size="11.5" fill="#475569">- holdPageRoot leaves undefined -&gt; lazy 1x getAttribute("id")</text>
+  <text x="504" y="269" font-family="sans-serif" font-size="11.5" fill="#475569">- __SetID / __SetAttribute("id", ...) keep cache in sync</text>
+
+  <rect x="490" y="292" width="384" height="86" rx="6" fill="#ffffff" stroke="#fca5a5" stroke-width="1.5"/>
+  <text x="504" y="312" font-family="monospace" font-size="12" font-weight="700" fill="#0f172a">datasetOf(nodeId, handle) + datasetVersionSymbol</text>
+  <text x="504" y="331" font-family="sans-serif" font-size="11.5" fill="#475569">- Incremented by __SetDataset, __AddDataset, __SetAttribute("data-*")</text>
+  <text x="504" y="348" font-family="sans-serif" font-size="11.5" fill="#475569">- datasetVersion === 0 -&gt; immediate {} return (fresh object per step)</text>
+  <text x="504" y="365" font-family="sans-serif" font-size="11.5" fill="#475569">- datasetVersion &gt; 0 -&gt; simple Object.fromEntries + ...__GetDataset()</text>
+
+  <!-- Bottom invariant & unchanged boundary -->
+  <rect x="28" y="414" width="864" height="96" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="2.5"/>
+  <text x="46" y="438" font-family="sans-serif" font-size="13" font-weight="700" fill="#b45309">Documented Invariants (packages/bobcat-element/AGENTS.md) &amp; Unchanged Host Boundary</text>
+  <text x="46" y="458" font-family="sans-serif" font-size="12" fill="#475569">Script is sole writer of element id (__SetID, __SetAttribute) and data-* (__SetDataset, __AddDataset, __SetAttribute).</text>
+  <text x="46" y="478" font-family="sans-serif" font-size="12" fill="#475569">target.id remains frozen after first aim() per dispatch; currentTarget.id updates per step from idOf(handle) (see dom-events.md).</text>
+  <text x="46" y="497" font-family="sans-serif" font-size="12" fill="#64748b">Unchanged: terminus path construction, __BobcatDispatchEvent ABI, and Element PAPI export surface.</text>
+</svg>
