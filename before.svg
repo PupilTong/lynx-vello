@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="470" viewBox="0 0 920 470">
+  <rect width="920" height="470" fill="#ffffff"/>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+  </defs>
+
+  <text x="28" y="34" font-family="sans-serif" font-size="18" font-weight="700" fill="#0f172a">Before: Unconditional Capture Walk &amp; Per-Step Host FFI / Dataset Rebuild</text>
+  <text x="28" y="54" font-family="sans-serif" font-size="12" fill="#475569">packages/bobcat-element/src/element-papi.ts — every walkEvent step hits host getAttribute("id") and rebuilds empty datasets</text>
+
+  <!-- Entry node -->
+  <rect x="28" y="76" width="864" height="54" rx="8" fill="#f8fafc" stroke="#64748b" stroke-width="1.5"/>
+  <text x="46" y="99" font-family="monospace" font-size="13" font-weight="700" fill="#0f172a">walkEvent(event, name, values, steps, first, bubbles)</text>
+  <text x="46" y="118" font-family="sans-serif" font-size="12" fill="#475569">Dispatches capture pass, bubble pass, and global-bind pass over the event path</text>
+
+  <!-- Arrows down from walkEvent -->
+  <line x1="230" y1="130" x2="230" y2="162" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-red)"/>
+  <line x1="680" y1="130" x2="680" y2="162" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-red)"/>
+
+  <!-- Left column: Unconditional passes (FOCUS) -->
+  <rect x="28" y="166" width="420" height="172" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="46" y="191" font-family="sans-serif" font-size="14" font-weight="700" fill="#b91c1c">1. Unconditional Capture &amp; Global Pass Walks</text>
+
+  <rect x="46" y="204" width="384" height="56" rx="6" fill="#ffffff" stroke="#fca5a5" stroke-width="1.5"/>
+  <text x="60" y="224" font-family="monospace" font-size="12" font-weight="700" fill="#0f172a">runPass(CAPTURE) — always runs</text>
+  <text x="60" y="244" font-family="sans-serif" font-size="11.5" fill="#475569">Scans every step [steps-1 .. first] even with 0 capture handlers;</text>
+
+  <rect x="46" y="270" width="384" height="52" rx="6" fill="#ffffff" stroke="#fca5a5" stroke-width="1.5"/>
+  <text x="60" y="290" font-family="monospace" font-size="12" font-weight="700" fill="#0f172a">if (bubbles) runGlobalPass()</text>
+  <text x="60" y="309" font-family="sans-serif" font-size="11.5" fill="#475569">Enters runGlobalPass() even when globalNodes has no entry for name</text>
+
+  <!-- Right column: Per-step target / dataset cost (FOCUS) -->
+  <rect x="472" y="166" width="420" height="172" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="490" y="191" font-family="sans-serif" font-size="14" font-weight="700" fill="#b91c1c">2. Per-Step Host FFI &amp; Empty Dataset Allocation</text>
+
+  <rect x="490" y="204" width="384" height="56" rx="6" fill="#ffffff" stroke="#fca5a5" stroke-width="1.5"/>
+  <text x="504" y="224" font-family="monospace" font-size="12" font-weight="700" fill="#0f172a">aim() -&gt; targetInfo(node) -&gt; getAttribute(id, "id")</text>
+  <text x="504" y="244" font-family="sans-serif" font-size="11.5" fill="#475569">Crosses JS-to-Rust host boundary on every step (and __GetID / fields)</text>
+
+  <rect x="490" y="270" width="384" height="52" rx="6" fill="#ffffff" stroke="#fca5a5" stroke-width="1.5"/>
+  <text x="504" y="290" font-family="monospace" font-size="12" font-weight="700" fill="#0f172a">datasetOf(nodeId) — always allocates &amp; spreads</text>
+  <text x="504" y="309" font-family="sans-serif" font-size="11.5" fill="#475569">Runs Object.fromEntries + __GetDataset even with 0 dataset/data-* writes</text>
+
+  <!-- Bottom unchanged boundary -->
+  <rect x="28" y="362" width="864" height="80" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="46" y="387" font-family="sans-serif" font-size="13" font-weight="700" fill="#334155">Unchanged Host &amp; Lifecycle Boundary</text>
+  <text x="46" y="407" font-family="sans-serif" font-size="12" fill="#475569">bobcat-core / terminus computes event paths and calls __BobcatDispatchEvent once per realm; Rust never mutates element id.</text>
+  <text x="46" y="426" font-family="sans-serif" font-size="12" fill="#475569">FinalizationRegistry cleans up handlesByNodeId, exposureRegistered, globalNodes, and calls dropElement(nodeId).</text>
+</svg>
