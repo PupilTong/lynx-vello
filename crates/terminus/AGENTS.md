@@ -373,7 +373,14 @@ Subsystems:
   table, while still naming no node, style, layout or paint-order type. A
   `backdrop-filter` bake at the document's root renders over the canvas
   colour its caller composites over, which `FilterTextures::prepare` and
-  `Headless::prepare_filters` therefore take. `render::canvas` is a canvas
+  `Headless::prepare_filters` therefore take; `FilterTextures` caches `@group(0)`
+  `(texture, sampler)` bind groups per plane (`Plane`), packs each group's pass
+  parameters into one `@group(1)` dynamic-offset uniform buffer (`DynamicUniforms`)
+  with a single `queue.write_buffer` at offset 0 before submitting that group's
+  command encoder, immediately releases all banks and the uniform buffer on
+  zero-group frames and surplus banks when the group count shrinks, and drops
+  intermediate scratch planes (`target`, `levels`, `pong`, keeping `output`)
+  for any active bank that did not re-bake on the current frame. `render::canvas` is a canvas
   bitmap as a GPU texture (`Surface`, `SurfaceImage`, for `html::canvas`'s 2D
   context):
   display lists replayed onto it (with load, with a clear, or into its

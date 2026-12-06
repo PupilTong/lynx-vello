@@ -1202,19 +1202,15 @@ fn compose_and_render(
     } else {
         vectors.clear();
     }
-    if frame.filter_groups().is_empty() {
-        filtered.clear();
-    } else {
-        output.prepare_filters(
-            frame,
-            images,
-            vectors,
-            &|slot| intents.offset_for(slot.node),
-            intents.generation,
-            animation_now,
-            filtered,
-        )?;
-    }
+    output.prepare_filters(
+        frame,
+        images,
+        vectors,
+        &|slot| intents.offset_for(slot.node),
+        intents.generation,
+        animation_now,
+        filtered,
+    )?;
     let scene = if intents.offsets.is_empty()
         && animation_now.is_none()
         && let Some(scene) = frame.scene()
