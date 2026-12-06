@@ -26,6 +26,7 @@ painter-test-utils = []
 bytes = { workspace = true }
 flume = { workspace = true }
 rustc-hash = { workspace = true }
+slab = { workspace = true }
 smallvec = { workspace = true }
 pollster = { workspace = true }
 rayon = { workspace = true }

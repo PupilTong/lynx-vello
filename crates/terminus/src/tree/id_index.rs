@@ -13,6 +13,7 @@
 use std::cmp::Ordering;
 
 use rustc_hash::FxHashMap;
+use slab::Slab;
 use smallvec::SmallVec;
 use stylo_atoms::Atom;
 
@@ -44,6 +45,7 @@ impl IdIndex {
             .map_or(&[], SmallVec::as_slice)
     }
 
+    #[cfg(test)]
     #[inline]
     pub(crate) fn first(&self, scope: NodeId, id: &Atom) -> Option<NodeId> {
         self.candidates(scope, id).first().copied()
@@ -51,7 +53,7 @@ impl IdIndex {
 
     pub(crate) fn insert<T>(
         &mut self,
-        nodes: &[Option<Node<T>>],
+        nodes: &Slab<Node<T>>,
         scope: NodeId,
         id: Atom,
         node: NodeId,
@@ -119,12 +121,11 @@ fn remove_from_map(map: &mut ScopeIdMap, id: &Atom, node: NodeId) {
     }
 }
 
-fn depth_to_scope<T>(nodes: &[Option<Node<T>>], scope: NodeId, mut current: NodeId) -> usize {
+fn depth_to_scope<T>(nodes: &Slab<Node<T>>, scope: NodeId, mut current: NodeId) -> usize {
     let mut depth = 0;
     while current != scope {
         let node = nodes
             .get(current.arena_key())
-            .and_then(Option::as_ref)
             .expect("indexed node must be live");
         current = node
             .parent_id()
@@ -134,10 +135,10 @@ fn depth_to_scope<T>(nodes: &[Option<Node<T>>], scope: NodeId, mut current: Node
     depth
 }
 
-fn ancestor_at_depth<T>(nodes: &[Option<Node<T>>], mut current: NodeId, steps: usize) -> NodeId {
+fn ancestor_at_depth<T>(nodes: &Slab<Node<T>>, mut current: NodeId, steps: usize) -> NodeId {
     for _ in 0..steps {
-        current = nodes[current.arena_key()]
-            .as_ref()
+        current = nodes
+            .get(current.arena_key())
             .expect("indexed node must be live")
             .parent_id()
             .expect("ancestor walk stays inside scope");
@@ -145,9 +146,8 @@ fn ancestor_at_depth<T>(nodes: &[Option<Node<T>>], mut current: NodeId, steps: u
     current
 }
 
-/// Compares the light-tree pre-order position of two nodes in `scope`.
 pub(crate) fn cmp_tree_order<T>(
-    nodes: &[Option<Node<T>>],
+    nodes: &Slab<Node<T>>,
     scope: NodeId,
     a: NodeId,
     b: NodeId,
@@ -171,12 +171,12 @@ pub(crate) fn cmp_tree_order<T>(
         return depth_a.cmp(&depth_b);
     }
     loop {
-        let node_a = nodes[cur_a.arena_key()].as_ref().expect("live node");
-        let node_b = nodes[cur_b.arena_key()].as_ref().expect("live node");
+        let node_a = nodes.get(cur_a.arena_key()).expect("live node");
+        let node_b = nodes.get(cur_b.arena_key()).expect("live node");
         let parent_a = node_a.parent_id().expect("live parent");
         let parent_b = node_b.parent_id().expect("live parent");
         if parent_a == parent_b {
-            let parent = nodes[parent_a.arena_key()].as_ref().expect("live parent");
+            let parent = nodes.get(parent_a.arena_key()).expect("live parent");
             return node_a.index_in(parent).cmp(&node_b.index_in(parent));
         }
         cur_a = parent_a;

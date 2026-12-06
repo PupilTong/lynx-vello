@@ -287,7 +287,7 @@ fn duplicate_ids_return_first_in_tree_order_across_mutations() {
     let second = doc.el(branch_b, "view#dup.second");
     let third = doc.el(doc.root, "view#dup.third");
 
-    assert_eq!(doc.dom.get_element_by_id("dup"), Some(first_dup));
+    assert_eq!(first(&doc, document(&doc), "#dup"), Some(first_dup));
     assert_eq!(first(&doc, doc.root, "#dup"), Some(first_dup));
     assert_eq!(all(&doc, doc.root, "#dup"), vec![first_dup, second, third]);
     assert_eq!(
@@ -295,33 +295,30 @@ fn duplicate_ids_return_first_in_tree_order_across_mutations() {
         vec![first_dup, second, third]
     );
 
-    // Insert a new `#dup` before `branch_a`: becomes the new first match.
     let zero = doc.dom.create_element("view", ());
     doc.dom.set_id_attribute(zero, Some("dup"));
     doc.dom.insert_before(doc.root, zero, Some(branch_a));
-    assert_eq!(doc.dom.get_element_by_id("dup"), Some(zero));
+    assert_eq!(first(&doc, document(&doc), "#dup"), Some(zero));
     assert_eq!(first(&doc, doc.root, "#dup"), Some(zero));
     assert_eq!(
         all(&doc, doc.root, "#dup"),
         vec![zero, first_dup, second, third]
     );
 
-    // Remove the first duplicate: `first_dup` wins again.
     doc.dom.drop_element(zero);
-    assert_eq!(doc.dom.get_element_by_id("dup"), Some(first_dup));
+    assert_eq!(first(&doc, document(&doc), "#dup"), Some(first_dup));
     assert_eq!(first(&doc, doc.root, "#dup"), Some(first_dup));
 
-    // Mutate middle and first IDs dynamically.
     doc.dom.set_id_attribute(first_dup, Some("moved"));
-    assert_eq!(doc.dom.get_element_by_id("dup"), Some(second));
-    assert_eq!(doc.dom.get_element_by_id("moved"), Some(first_dup));
+    assert_eq!(first(&doc, document(&doc), "#dup"), Some(second));
+    assert_eq!(first(&doc, document(&doc), "#moved"), Some(first_dup));
 
     doc.dom.remove_attribute(second, "id");
-    assert_eq!(doc.dom.get_element_by_id("dup"), Some(third));
+    assert_eq!(first(&doc, document(&doc), "#dup"), Some(third));
     assert_eq!(all(&doc, doc.root, "#dup"), vec![third]);
 
     doc.dom.drop_subtree(third);
-    assert_eq!(doc.dom.get_element_by_id("dup"), None);
+    assert_eq!(first(&doc, document(&doc), "#dup"), None);
     assert_eq!(first(&doc, doc.root, "#dup"), None);
 }
 
@@ -336,21 +333,19 @@ fn shadow_dom_isolates_id_index() {
     let shadow2 = doc.dom.attach_shadow(inner_host, ShadowRootMode::Open);
     let s2_el = doc.el(shadow2, "view#shared.s2");
 
-    assert_eq!(doc.dom.get_element_by_id("shared"), Some(light));
+    assert_eq!(first(&doc, document(&doc), "#shared"), Some(light));
     assert_eq!(all(&doc, document(&doc), "#shared"), vec![light]);
     assert_eq!(all(&doc, host, "#shared"), vec![light]);
     assert_eq!(all(&doc, shadow1, "#shared"), vec![s1_el]);
     assert_eq!(all(&doc, shadow2, "#shared"), vec![s2_el]);
 
-    // Shadow-only ID is invisible to the light document.
     let shadow_only = doc.el(shadow1, "view#shadow-only");
-    assert_eq!(doc.dom.get_element_by_id("shadow-only"), None);
+    assert_eq!(first(&doc, document(&doc), "#shadow-only"), None);
     assert_eq!(first(&doc, doc.root, "#shadow-only"), None);
     assert_eq!(first(&doc, shadow1, "#shadow-only"), Some(shadow_only));
 
-    // Dropping the host purges its shadow tree IDs cleanly.
     doc.dom.drop_subtree(host);
-    assert_eq!(doc.dom.get_element_by_id("shared"), None);
+    assert_eq!(first(&doc, document(&doc), "#shared"), None);
     assert_eq!(first(&doc, doc.root, "#shared"), None);
 }
 
@@ -365,24 +360,20 @@ fn element_subtree_and_compound_and_ancestor_id_queries() {
     let title = doc.el(card, "text.title");
     let extra = doc.el(doc.root, "view#extra");
 
-    // `panel_b.querySelector("#dup")` never matches `panel_b` itself or `dup_a` in `panel_a`.
     assert_eq!(first(&doc, panel_b, "#dup"), Some(dup_b));
     assert_eq!(all(&doc, panel_b, "#dup"), vec![dup_b]);
     assert_eq!(first(&doc, doc.root, ".panel #dup.hot"), Some(dup_b));
     assert_eq!(first(&doc, doc.root, ":scope > .panel#dup"), Some(panel_b));
     assert_eq!(first(&doc, panel_b, ":scope > #dup.hot"), Some(dup_b));
 
-    // Ancestor compound ID fast path.
     assert_eq!(first(&doc, doc.root, "#card .title"), Some(title));
     assert_eq!(all(&doc, panel_b, "#card > .title"), vec![title]);
     assert_eq!(first(&doc, panel_a, "#card .title"), None);
     assert_eq!(first(&doc, doc.root, "#missing .title"), None);
 
-    // Selector list with multiple `#id`s preserves tree order.
     assert_eq!(all(&doc, doc.root, "#extra, #dup.hot"), vec![dup_b, extra]);
     assert_eq!(first(&doc, doc.root, "#extra, #dup.cold"), Some(dup_a));
 
-    // Case-insensitive attribute selector `[id=... i]` still works via fallback.
     assert_eq!(
         all(&doc, doc.root, "[id='DUP' i]"),
         vec![dup_a, panel_b, dup_b]
@@ -400,13 +391,13 @@ fn detached_subtree_id_query_falls_back_and_attaching_populates_index() {
     doc.dom.append_child(detached, first_d);
     doc.dom.append_child(detached, second_d);
 
-    assert_eq!(doc.dom.get_element_by_id("d"), None);
+    assert_eq!(first(&doc, document(&doc), "#d"), None);
     assert_eq!(first(&doc, doc.root, "#d"), None);
     assert_eq!(first(&doc, detached, "#d"), Some(first_d));
     assert_eq!(all(&doc, detached, "#d"), vec![first_d, second_d]);
 
     doc.dom.append_child(doc.root, detached);
-    assert_eq!(doc.dom.get_element_by_id("d"), Some(first_d));
+    assert_eq!(first(&doc, document(&doc), "#d"), Some(first_d));
     assert_eq!(all(&doc, doc.root, "#d"), vec![first_d, second_d]);
 }
 
@@ -430,8 +421,8 @@ fn dynamic_id_attribute_mutation_triggers_style_invalidation() {
     );
 
     doc.dom.set_id_attribute(el, Some("hot"));
-    assert_eq!(doc.dom.get_element_by_id("hot"), Some(el));
-    assert_eq!(doc.dom.get_element_by_id("cold"), None);
+    assert_eq!(first(&doc, document(&doc), "#hot"), Some(el));
+    assert_eq!(first(&doc, document(&doc), "#cold"), None);
     doc.flush();
     assert_eq!(
         doc.dom
@@ -445,7 +436,7 @@ fn dynamic_id_attribute_mutation_triggers_style_invalidation() {
     );
 
     doc.dom.remove_attribute(el, "id");
-    assert_eq!(doc.dom.get_element_by_id("hot"), None);
+    assert_eq!(first(&doc, document(&doc), "#hot"), None);
     doc.flush();
     assert_eq!(
         doc.dom
