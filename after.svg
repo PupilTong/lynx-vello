@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560">
+  <rect width="960" height="560" fill="#ffffff"/>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#444d56"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+  </defs>
+
+  <text x="28" y="34" font-family="sans-serif" font-size="18" font-weight="bold" fill="#24292e">After: off-thread AvMedia staging and bounded LIFO Curl handle pool</text>
+  <rect x="700" y="14" width="232" height="28" rx="6" fill="#fff5f5" stroke="#d73a49" stroke-width="2"/>
+  <text x="816" y="33" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="bold" fill="#d73a49">Red outline = review focus / invariant</text>
+
+  <!-- Top panel: AvMedia::open -->
+  <rect x="28" y="54" width="904" height="224" rx="10" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+  <text x="46" y="80" font-family="sans-serif" font-size="14" font-weight="bold" fill="#24292e">1. AvMedia::open (zero caller-thread disk IO; worker creates &amp; writes under RAII)</text>
+
+  <rect x="48" y="100" width="238" height="86" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="167" y="124" text-anchor="middle" font-family="monospace" font-size="12" font-weight="bold" fill="#b31d28">TemporaryFile::new(path)</text>
+  <text x="167" y="144" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#24292e">In-memory PathBuf only (created=false)</text>
+  <text x="167" y="162" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#57606a">No disk syscall on caller thread</text>
+  <text x="167" y="177" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#57606a">thread::Builder::spawn("bobcat-video")</text>
+
+  <line x1="286" y1="143" x2="332" y2="143" stroke="#d73a49" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+
+  <rect x="334" y="96" width="286" height="94" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="477" y="120" text-anchor="middle" font-family="monospace" font-size="12" font-weight="bold" fill="#b31d28">guard.write_new(&amp;bytes) on worker</text>
+  <text x="477" y="140" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#24292e">OpenOptions::create_new(true) + write_all</text>
+  <text x="477" y="158" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#57606a">Sets created=true only if open succeeds</text>
+  <text x="477" y="175" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#b31d28">Err -&gt; MediaEvent::Failed(Source) + return</text>
+
+  <line x1="620" y1="143" x2="664" y2="143" stroke="#444d56" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <rect x="666" y="100" width="246" height="86" rx="8" fill="#ffffff" stroke="#57606a" stroke-width="1.5"/>
+  <text x="789" y="124" text-anchor="middle" font-family="monospace" font-size="12" font-weight="bold" fill="#24292e">AVAssetReader + TemporaryFile::drop</text>
+  <text x="789" y="144" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#57606a">Worker drops bytes before playback</text>
+  <text x="789" y="162" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#57606a">On write fail, open fail, or thread exit:</text>
+  <text x="789" y="177" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#57606a">Drop unlinks path iff created == true</text>
+
+  <text x="48" y="220" font-family="sans-serif" font-size="12" fill="#24292e">Invariant: caller thread never blocks on file creation/write; pre-existing files are never unlinked on AlreadyExists;</text>
+  <text x="48" y="238" font-family="sans-serif" font-size="12" fill="#57606a">files created before a write_all failure are unlinked immediately when run_worker returns and drops guard.</text>
+
+  <!-- Bottom panel: Curl transport -->
+  <rect x="28" y="294" width="904" height="248" rx="10" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+  <text x="46" y="320" font-family="sans-serif" font-size="14" font-weight="bold" fill="#24292e">2. NativeFetch libcurl transport: pooled Curl::get vs unpooled Curl::stream</text>
+
+  <rect x="48" y="340" width="218" height="82" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="157" y="364" text-anchor="middle" font-family="monospace" font-size="12" font-weight="bold" fill="#b31d28">HandlePool (LIFO, max 8)</text>
+  <text x="157" y="384" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#24292e">checkout() pops top idle handle</text>
+  <text x="157" y="402" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#57606a">Burst &gt; 8 falls back to easy_init()</text>
+  <text x="157" y="416" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#57606a">Dropped before _library (dlclose)</text>
+
+  <line x1="266" y1="381" x2="310" y2="381" stroke="#444d56" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <rect x="312" y="340" width="248" height="82" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="436" y="364" text-anchor="middle" font-family="monospace" font-size="12" font-weight="bold" fill="#b31d28">Curl::configure + easy_perform</text>
+  <text x="436" y="384" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#24292e">CURLOPT_MAXCONNECTS = 2 (const 71)</text>
+  <text x="436" y="402" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#57606a">Caps total idle sockets at 8 x 2 = 16</text>
+  <text x="436" y="416" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#57606a">Keeps keep-alive TCP, TLS, DNS</text>
+
+  <line x1="560" y1="381" x2="604" y2="381" stroke="#d73a49" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+
+  <rect x="606" y="340" width="306" height="82" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="759" y="364" text-anchor="middle" font-family="monospace" font-size="12" font-weight="bold" fill="#b31d28">HandleGuard::recycle vs Drop</text>
+  <text x="759" y="384" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#24292e">Ok: easy_reset + slist_free_all + checkin</text>
+  <text x="759" y="402" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#57606a">Pool len == 8 or transfer Err:</text>
+  <text x="759" y="416" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#57606a">Drop calls curl_easy_cleanup (not pooled)</text>
+
+  <!-- Unpooled Curl::stream boundary -->
+  <rect x="48" y="446" width="864" height="72" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="2.5"/>
+  <text x="68" y="472" font-family="monospace" font-size="13" font-weight="bold" fill="#b31d28">Curl::stream (EventSource, unpooled isolation invariant)</text>
+  <text x="68" y="492" font-family="sans-serif" font-size="12" fill="#24292e">Always allocates a dedicated easy handle via curl_easy_init() and drops HandleGuard without calling recycle().</text>
+  <text x="68" y="508" font-family="sans-serif" font-size="11" fill="#57606a">Completed or aborted streams always call curl_easy_cleanup and never return handles to HandlePool.</text>
+</svg>

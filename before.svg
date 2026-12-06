@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 520" width="960" height="520">
+  <rect width="960" height="520" fill="#ffffff"/>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#444d56"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+  </defs>
+
+  <text x="28" y="34" font-family="sans-serif" font-size="18" font-weight="bold" fill="#24292e">Before: synchronous AvMedia staging and unpooled Curl::get</text>
+  <rect x="700" y="14" width="232" height="28" rx="6" fill="#fff5f5" stroke="#d73a49" stroke-width="2"/>
+  <text x="816" y="33" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="bold" fill="#d73a49">Red outline = review focus / changed</text>
+
+  <!-- Top panel: AvMedia::open -->
+  <rect x="28" y="54" width="904" height="206" rx="10" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+  <text x="46" y="80" font-family="sans-serif" font-size="14" font-weight="bold" fill="#24292e">1. AvMedia::open (MediaSource::Bytes on caller thread)</text>
+
+  <rect x="48" y="102" width="186" height="74" rx="8" fill="#ffffff" stroke="#57606a" stroke-width="1.5"/>
+  <text x="141" y="128" text-anchor="middle" font-family="monospace" font-size="13" font-weight="bold" fill="#24292e">AvMedia::open</text>
+  <text x="141" y="148" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#57606a">Caller / embedder thread</text>
+  <text x="141" y="164" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#57606a">MediaSource::Bytes</text>
+
+  <line x1="234" y1="139" x2="276" y2="139" stroke="#d73a49" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+
+  <rect x="278" y="96" width="240" height="86" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="398" y="122" text-anchor="middle" font-family="monospace" font-size="13" font-weight="bold" fill="#b31d28">std::fs::write(&amp;path, &amp;bytes)</text>
+  <text x="398" y="142" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#24292e">Blocks caller thread on disk IO</text>
+  <text x="398" y="160" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#57606a">No TemporaryFile guard yet if</text>
+  <text x="398" y="174" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#57606a">thread::spawn fails</text>
+
+  <line x1="518" y1="139" x2="562" y2="139" stroke="#444d56" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <rect x="564" y="102" width="170" height="74" rx="8" fill="#ffffff" stroke="#57606a" stroke-width="1.5"/>
+  <text x="649" y="128" text-anchor="middle" font-family="monospace" font-size="13" font-weight="bold" fill="#24292e">thread::spawn</text>
+  <text x="649" y="148" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#57606a">bobcat-video worker</text>
+  <text x="649" y="164" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#57606a">Takes path + TemporaryFile</text>
+
+  <line x1="734" y1="139" x2="772" y2="139" stroke="#444d56" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <rect x="774" y="102" width="138" height="74" rx="8" fill="#ffffff" stroke="#57606a" stroke-width="1.5"/>
+  <text x="843" y="128" text-anchor="middle" font-family="monospace" font-size="12" font-weight="bold" fill="#24292e">AVAssetReader</text>
+  <text x="843" y="148" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#57606a">Reads staged file</text>
+  <text x="843" y="164" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#57606a">Unlinks on thread exit</text>
+
+  <text x="48" y="232" font-family="sans-serif" font-size="12" fill="#57606a">Spawn failure before worker closure starts leaks the already-written temporary file on disk.</text>
+
+  <!-- Bottom panel: Curl transport -->
+  <rect x="28" y="278" width="904" height="220" rx="10" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+  <text x="46" y="304" font-family="sans-serif" font-size="14" font-weight="bold" fill="#24292e">2. NativeFetch libcurl transport (crates/bobcat-resources/src/transport/curl.rs)</text>
+
+  <rect x="48" y="324" width="170" height="68" rx="8" fill="#ffffff" stroke="#57606a" stroke-width="1.5"/>
+  <text x="133" y="352" text-anchor="middle" font-family="monospace" font-size="13" font-weight="bold" fill="#24292e">Curl::get</text>
+  <text x="133" y="372" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#57606a">Blocking pool request</text>
+
+  <line x1="218" y1="358" x2="264" y2="358" stroke="#d73a49" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+
+  <rect x="266" y="318" width="236" height="80" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="384" y="344" text-anchor="middle" font-family="monospace" font-size="12" font-weight="bold" fill="#b31d28">curl_easy_init() every call</text>
+  <text x="384" y="364" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#24292e">Fresh connection cache &amp; DNS</text>
+  <text x="384" y="382" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#57606a">New TCP + TLS handshake per GET</text>
+
+  <line x1="502" y1="358" x2="544" y2="358" stroke="#444d56" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <rect x="546" y="324" width="170" height="68" rx="8" fill="#ffffff" stroke="#57606a" stroke-width="1.5"/>
+  <text x="631" y="352" text-anchor="middle" font-family="monospace" font-size="12" font-weight="bold" fill="#24292e">curl_easy_perform</text>
+  <text x="631" y="372" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#57606a">One-shot HTTP(S) transfer</text>
+
+  <line x1="716" y1="358" x2="754" y2="358" stroke="#d73a49" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+
+  <rect x="756" y="324" width="156" height="68" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="2.5"/>
+  <text x="834" y="352" text-anchor="middle" font-family="monospace" font-size="12" font-weight="bold" fill="#b31d28">curl_easy_cleanup</text>
+  <text x="834" y="372" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#57606a">Discards live sockets</text>
+
+  <!-- Unchanged Curl::stream path -->
+  <rect x="48" y="416" width="864" height="62" rx="8" fill="#ffffff" stroke="#8c959f" stroke-dasharray="6 4" stroke-width="1.5"/>
+  <text x="68" y="442" font-family="monospace" font-size="13" font-weight="bold" fill="#24292e">Curl::stream (EventSource, unchanged boundary)</text>
+  <text x="68" y="462" font-family="sans-serif" font-size="12" fill="#57606a">Dedicated bobcat-event-stream thread -&gt; own unpooled curl_easy_init -&gt; curl_easy_perform -&gt; curl_easy_cleanup on end or abort</text>
+</svg>
