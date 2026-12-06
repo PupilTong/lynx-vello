@@ -157,5 +157,5 @@ touched, never cargo fmt --all (it reaches vendor/stylo), then run CI's
 ./.github/scripts/fmt-check.sh; pnpm install --frozen-lockfile and
 pnpm --filter reactlynx-test-fixtures build, then
 cargo clippy --all-targets -- -D warnings and the subsystem's tests. The PR
-body needs before/after Mermaid diagrams.
+body needs before/after diagrams as SVG or PNG images, not Mermaid.
 ```

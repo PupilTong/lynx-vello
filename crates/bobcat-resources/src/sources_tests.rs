@@ -1052,12 +1052,14 @@ mod code_cache {
             type AsyncStore = MemAsyncStore;
             type Decoder = NativeDecoder;
             type Media = vant::media::NoMedia;
+            type Sockets = vant::NoSockets;
 
             fn into_parts(self) -> Parts<NativeFetch, NoStore, MemAsyncStore, NativeDecoder> {
                 Parts {
                     fetch: NativeFetch,
                     decoder: NativeDecoder,
                     media: vant::media::NoMedia,
+                    sockets: vant::NoSockets,
                     bytes: None,
                     artifacts: Some(Tier {
                         store: ArtifactStore::Async(self.0),

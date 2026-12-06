@@ -883,3 +883,55 @@ declare module "bobcat-internal:native-modules" {
     callbacks: string,
   ): void;
 }
+
+/**
+ * The network connections of a worker realm, which `bobcat:websocket` and
+ * `bobcat:event-source` are written over. Every worker realm declares it,
+ * the BTS's included; the MTS realm and `ShadowRealm` children do not.
+ * `crates/bobcat-core/src/network.rs` implements it and
+ * `crates/bobcat-core/docs/network.md` describes the route.
+ *
+ * A failure the standard names a `DOMException` is answered as that name
+ * (`"SyntaxError"`, `"InvalidAccessError"`), never thrown; an argument of
+ * the wrong type, or an id naming no connection where one is required,
+ * throws the bridge's `InternalError`. Each connection's events come back
+ * through `__BobcatSocketEvent` or `__BobcatEventSourceEvent`, in a job of
+ * the worker.
+ */
+declare module "bobcat-internal:network" {
+  /**
+   * Opens a WebSocket connection to `url`, parsed against the view's base
+   * URL, offering `protocols` in order. Answers the connection's id, or
+   * `"SyntaxError"` for a URL that does not parse, a scheme other than
+   * `ws`, `wss`, `http` or `https`, a fragment, or a protocol that is not a
+   * token or is given twice.
+   */
+  export function openSocket(url: string, ...protocols: string[]): number | string;
+  /**
+   * Opens an event stream from `url`, parsed against the view's base URL.
+   * Answers the connection's id, or `"SyntaxError"` for a URL that does not
+   * parse.
+   */
+  export function openEventStream(url: string, withCredentials: boolean): number | string;
+  /** The serialized absolute URL a connection was opened with (`ws:`/`wss:` for a socket). */
+  export function connectionUrl(id: number): string;
+  /**
+   * Sends `data` (text, or the bytes of a fixed-length `ArrayBuffer`) on
+   * socket `id` and answers its length in bytes, UTF-8 for text. A socket
+   * that is closing or closed sends nothing and still answers the length.
+   */
+  export function sendSocket(id: number, data: string | ArrayBuffer): number;
+  /**
+   * Checks `code` (an unsigned short, or `undefined`) and `reason`, then
+   * starts the closing handshake of socket `id` unless it is closing or
+   * closed. Answers `undefined`, `"InvalidAccessError"` for a code other
+   * than 1000 or 3000 to 4999, or `"SyntaxError"` for a reason longer than
+   * 123 UTF-8 bytes.
+   */
+  export function closeSocket(id: number, code: number | undefined, reason: string): string | undefined;
+  /**
+   * Ends connection `id` for this realm: the fetcher drops it, and no event
+   * of it is delivered afterwards. An id already released is ignored.
+   */
+  export function releaseConnection(id: number): undefined;
+}

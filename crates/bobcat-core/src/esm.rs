@@ -47,6 +47,12 @@ pub(crate) const HOST_MODULE_SPECIFIER: &str = "bobcat-internal:host";
 
 pub(crate) const NATIVE_MODULES_HOST_SPECIFIER: &str = "bobcat-internal:native-modules";
 
+pub(crate) const NETWORK_HOST_SPECIFIER: &str = "bobcat-internal:network";
+
+pub(crate) const WEBSOCKET_MODULE_SPECIFIER: &str = "bobcat:websocket";
+
+pub(crate) const EVENT_SOURCE_MODULE_SPECIFIER: &str = "bobcat:event-source";
+
 pub(crate) const TIMER_MODULE_SPECIFIER: &str = "bobcat:timers";
 
 pub(crate) const FUTURE_MODULE_SPECIFIER: &str = "bobcat:future";
@@ -99,10 +105,12 @@ pub(crate) enum Export {
     SendGlobalEvent,
     DispatchEvent,
     LoadMetrics,
+    SocketEvent,
+    EventSourceEvent,
 }
 
 impl Export {
-    pub(crate) const COUNT: usize = Self::LoadMetrics as usize + 1;
+    pub(crate) const COUNT: usize = Self::EventSourceEvent as usize + 1;
 
     pub(crate) const fn specifier(self) -> &'static str {
         match self {
@@ -120,6 +128,8 @@ impl Export {
             | Self::SendGlobalEvent => RUNTIME_MODULE_SPECIFIER,
             Self::DispatchEvent => ELEMENT_MODULE_SPECIFIER,
             Self::LoadMetrics => FRAME_BOOT_MODULE_SPECIFIER,
+            Self::SocketEvent => WEBSOCKET_MODULE_SPECIFIER,
+            Self::EventSourceEvent => EVENT_SOURCE_MODULE_SPECIFIER,
         }
     }
 
@@ -139,6 +149,8 @@ impl Export {
             Self::SendGlobalEvent => "__BobcatSendGlobalEvent",
             Self::DispatchEvent => "__BobcatDispatchEvent",
             Self::LoadMetrics => "__BobcatLoadMetrics",
+            Self::SocketEvent => "__BobcatSocketEvent",
+            Self::EventSourceEvent => "__BobcatEventSourceEvent",
         }
     }
 }
@@ -327,6 +339,8 @@ pub(crate) const BUILTIN_MODULES: &[BuiltinModule] = &[
     builtin_module!(PERFORMANCE_MODULE_SPECIFIER, "performance"),
     builtin_module!(NATIVE_MODULES_MODULE_SPECIFIER, "native-modules"),
     builtin_module!(CONTEXT_MODULE_SPECIFIER, "cross-thread-context"),
+    builtin_module!(WEBSOCKET_MODULE_SPECIFIER, "websocket"),
+    builtin_module!(EVENT_SOURCE_MODULE_SPECIFIER, "event-source"),
     builtin_module!(WORKER_CLASS_MODULE_SPECIFIER, "worker"),
     builtin_module!(WORKER_MODULE_SPECIFIER, "worker-runtime"),
     builtin_module!(BTS_RUNTIME_MODULE_SPECIFIER, "background-thread-runtime"),

@@ -55,4 +55,8 @@ impl ResourceFetcher for DelayedBackground {
         }
         self.resources.service_images();
     }
+
+    fn connection(&self, request: bobcat_core::network::ConnectionRequest) {
+        self.resources.connection(request);
+    }
 }

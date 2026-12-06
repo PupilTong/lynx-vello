@@ -18,8 +18,9 @@ topic; its `AGENTS.md` is the index, and a task reads the topics it touches.
 
 ## Pull-request descriptions
 
-Every pull-request body must include one or more GitHub-rendered Mermaid
-diagrams. Taken together, the diagrams must:
+Every pull-request body must include one or more diagrams drawn as SVG or PNG
+images and embedded with Markdown image syntax. Do not use Mermaid code blocks.
+Taken together, the images must:
 
 - show the relevant architecture, ownership, control flow, or data flow before
   the change;
@@ -33,9 +34,20 @@ are no exemptions for small, documentation-only, test-only, dependency, or
 other non-architectural changes: in those cases, diagram the affected authoring,
 build, test, release, or runtime path and explicitly label the architectural
 parts that remain unchanged. Tailor every diagram to the actual PR and remove
-all template placeholders. GitHub rendering checks are optional and may be
-done after publication; unavailable preview must not block creating or updating
-a PR or require user approval to proceed. Use
+all template placeholders.
+
+Draw each image yourself (hand-written SVG, or SVG/PNG produced by a script or
+tool). Give it an opaque background so it reads on GitHub's light and dark
+themes, and in an SVG use a generic font family (`sans-serif`, `monospace`)
+rather than a font that must be installed. Do not commit the images to the
+PR's branch. GitHub has no image upload API: commit the images as an orphan
+commit (`git hash-object -w`, `git mktree`, `git commit-tree`), push it to a
+branch named `claude/pr-images-<topic>`, and link each image as
+`https://raw.githubusercontent.com/<owner>/<repo>/<commit-sha>/<file>`. Do not
+request that URL before the push (GitHub caches the 404 for some minutes), and
+do not delete the branch while the PR body links it. Checking how the images
+render on GitHub is optional and may be done after publication; it must not
+block creating or updating a PR or require user approval to proceed. Use
 `.github/pull_request_template.md` as the minimum required structure.
 
 ## Mission
@@ -182,7 +194,7 @@ code in the owning crate and says so in its report.
 | `crates/bobcat-source` | Owner of Lynx source parsing: ZIP, restricted XML, `.web.bundle`, `.lynx.bundle`. | [AGENTS.md](crates/bobcat-source/AGENTS.md) |
 | `crates/bobcat-core` | The native runtime core: group, view, painter, QuickJS realms, page policy. | [AGENTS.md](crates/bobcat-core/AGENTS.md) |
 | `crates/quickjs-rust-bridge` | Owner-thread-bound safe Rust wrapper around the pinned `vendor/quickjs` submodule. | [AGENTS.md](crates/quickjs-rust-bridge/AGENTS.md) |
-| `crates/vant` | Resource policy below `terminus`: cache tiers, RFC 9111 freshness, MIME pipeline, image sizing, the registry of embedder-held contents, the embedder capability traits (`Fetch`, `Store`, `ImageDecoder`, `Platform`). | [AGENTS.md](crates/vant/AGENTS.md) |
+| `crates/vant` | Resource policy below `terminus`: cache tiers, RFC 9111 freshness, MIME pipeline, image sizing, the registry of embedder-held contents, the embedder capability traits (`Fetch`, `Store`, `ImageDecoder`, `Sockets`, `Platform`). | [AGENTS.md](crates/vant/AGENTS.md) |
 | `crates/bobcat-resources` | Reference resource system over `vant`: the load orchestration plus the native adapters (`NativePlatform`). The browser's adapters are `bobcat-wasm`'s. | [AGENTS.md](crates/bobcat-resources/AGENTS.md) |
 | `crates/bobcat-cli` | The `bobcat` product (`cli`) and the `bobcat-server` screenshot service (`server`), both embedders. | [AGENTS.md](crates/bobcat-cli/AGENTS.md) |
 | `crates/bobcat-wasm` | The pure-Rust `wasm-bindgen` browser embedder and npm facade. | [AGENTS.md](crates/bobcat-wasm/AGENTS.md) |

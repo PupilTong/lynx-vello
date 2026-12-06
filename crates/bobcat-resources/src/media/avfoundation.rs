@@ -40,12 +40,14 @@
 //! a failure), which is handed over wanted or not, so a picture drawn again
 //! after its video stopped shows where it stopped.
 //!
-//! Bytes ([`MediaSource::Bytes`]) are reserved in a temporary file named for
-//! their type, written on the `bobcat-video` worker thread so the caller
-//! never blocks on disk IO, and removed by an RAII guard when the thread ends
-//! or if spawning fails. The player reads `file` URLs itself and nothing else
-//! ([`AvMedia::reads`]): an `http` video is fetched by the resource system
-//! first, since an asset reader is not meant for a network source.
+//! Bytes ([`MediaSource::Bytes`]) are assigned a temporary file path named for
+//! their type on open without touching disk, then created (`create_new`) and
+//! written on the `bobcat-video` worker thread so the caller never blocks on
+//! disk IO; staging failures arrive asynchronously as [`MediaEvent::Failed`],
+//! and an RAII guard removes any created file when the worker thread exits.
+//! The player reads `file` URLs itself and nothing else ([`AvMedia::reads`]):
+//! an `http` video is fetched by the resource system first, since an asset
+//! reader is not meant for a network source.
 //!
 //! Dropping the [`AvPlayer`] tells the thread to stop; it lets go of every
 //! object as it leaves, without the dropping thread waiting for it.
@@ -222,23 +224,20 @@ impl<F: 'static> Media<F> for AvMedia {
                 bytes,
                 media_type,
             } => {
-                let (file, guard) =
-                    create_temporary_file(media_type.as_deref(), &url).map_err(|error| {
-                        MediaError::new(
-                            MediaErrorKind::Source,
-                            format!("`{url}` could not be handed to AVFoundation: {error}"),
-                        )
-                    })?;
-                WorkerSource::Staged {
-                    url,
-                    bytes,
-                    file,
-                    guard,
-                }
+                let guard = TemporaryFile::new(temporary_file(media_type.as_deref(), &url));
+                WorkerSource::Staged { url, bytes, guard }
             }
         };
         let (commands, receiver) = mpsc::channel();
-        spawn_worker(worker_source, settings, receiver, sink)?;
+        std::thread::Builder::new()
+            .name("bobcat-video".to_owned())
+            .spawn(move || run_worker(worker_source, settings, &receiver, &sink))
+            .map_err(|error| {
+                MediaError::new(
+                    MediaErrorKind::Playback,
+                    format!("the video thread could not start: {error}"),
+                )
+            })?;
         Ok(AvPlayer { commands })
     }
 }
@@ -287,80 +286,43 @@ enum WorkerSource {
     Staged {
         url: url::Url,
         bytes: bytes::Bytes,
-        file: std::fs::File,
         guard: TemporaryFile,
     },
 }
 
-fn spawn_worker<F, S: MediaSink<F>>(
-    source: WorkerSource,
-    settings: MediaSettings,
-    receiver: mpsc::Receiver<Command>,
-    sink: S,
-) -> Result<(), MediaError> {
-    spawn_worker_with(source, settings, receiver, sink, |task| {
-        std::thread::Builder::new()
-            .name("bobcat-video".to_owned())
-            .spawn(task)
-            .map(|_| ())
-    })
+struct TemporaryFile {
+    path: std::path::PathBuf,
+    created: bool,
 }
-
-fn spawn_worker_with<F, S: MediaSink<F>, Spawner>(
-    source: WorkerSource,
-    settings: MediaSettings,
-    receiver: mpsc::Receiver<Command>,
-    sink: S,
-    spawn: Spawner,
-) -> Result<(), MediaError>
-where
-    Spawner: FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<()>,
-{
-    let task: Box<dyn FnOnce() + Send> = Box::new(move || {
-        run_worker(source, settings, &receiver, &sink);
-    });
-    spawn(task).map_err(|error| {
-        MediaError::new(
-            MediaErrorKind::Playback,
-            format!("the video thread could not start: {error}"),
-        )
-    })
-}
-
-struct TemporaryFile(std::path::PathBuf);
 
 impl TemporaryFile {
+    fn new(path: std::path::PathBuf) -> Self {
+        Self {
+            path,
+            created: false,
+        }
+    }
+
     fn path(&self) -> &std::path::Path {
-        &self.0
+        &self.path
+    }
+
+    fn write_new(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&self.path)?;
+        self.created = true;
+        file.write_all(bytes)
     }
 }
 
 impl Drop for TemporaryFile {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
-fn create_temporary_file(
-    media_type: Option<&str>,
-    url: &url::Url,
-) -> std::io::Result<(std::fs::File, TemporaryFile)> {
-    const MAX_ATTEMPTS: usize = 16;
-    for attempt in 0..MAX_ATTEMPTS {
-        let path = temporary_file(media_type, url);
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(file) => return Ok((file, TemporaryFile(path))),
-            Err(error)
-                if error.kind() == std::io::ErrorKind::AlreadyExists
-                    && attempt + 1 < MAX_ATTEMPTS => {}
-            Err(error) => return Err(error),
+        if self.created {
+            let _ = std::fs::remove_file(&self.path);
         }
     }
-    unreachable!("loop returns on final attempt");
 }
 
 fn temporary_file(media_type: Option<&str>, url: &url::Url) -> std::path::PathBuf {
@@ -772,17 +734,15 @@ fn run_worker<F, S: MediaSink<F>>(
         WorkerSource::Staged {
             url,
             bytes,
-            mut file,
-            guard,
+            mut guard,
         } => {
-            if let Err(error) = file.write_all(&bytes) {
+            if let Err(error) = guard.write_new(&bytes) {
                 sink.event(MediaEvent::Failed(MediaError::new(
                     MediaErrorKind::Source,
                     format!("`{url}` could not be handed to AVFoundation: {error}"),
                 )));
                 return;
             }
-            drop(file);
             drop(bytes);
             let path = guard.path().to_owned();
             (path, Some(guard))

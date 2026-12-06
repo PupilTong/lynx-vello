@@ -35,8 +35,18 @@ memmap2 = { workspace = true }
 tokio-util = { workspace = true }
 # The animated sources' timers run on the executor's own timer. Native only:
 # tokio's clock reads `std::time::Instant`, which panics on wasm32, where
-# the Render Worker's `setTimeout` is the timer instead.
-tokio = { workspace = true, features = ["time"] }
+# the Render Worker's `setTimeout` is the timer instead. `net`: the WebSocket
+# client (`src/transport/socket.rs`) connects with tokio's TCP stream on the
+# executor's runtime, which is built with its IO driver.
+tokio = { workspace = true, features = ["time", "net"] }
+# The WebSocket client's handshake and framing over that stream.
+tokio-tungstenite = { workspace = true }
+# `wss:`: TLS with the `aws-lc-rs` provider and the OS trust store.
+rustls = { workspace = true }
+rustls-platform-verifier = { workspace = true }
+tokio-rustls = { workspace = true }
+# `SinkExt` and `StreamExt` over the WebSocket client's message stream.
+futures-util = { workspace = true }
 
 # The video player sends AVFoundation's messages; CoreFoundation, CoreMedia
 # and CoreVideo are reached through FFI declarations, as `ImageIO` is.

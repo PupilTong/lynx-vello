@@ -341,6 +341,14 @@ impl<T> Document<T> {
         registered
     }
 
+    pub fn register_fallback_fonts(&mut self, data: FontBlob) -> usize {
+        let registered = self.text_context_mut().register_fallback_fonts(data);
+        if registered != 0 {
+            self.invalidate_layout_all();
+        }
+        registered
+    }
+
     pub fn take_font_face_requests(&mut self) -> Vec<crate::style::engine::FontFaceRequest> {
         self.style_engine_mut().take_font_face_requests()
     }
