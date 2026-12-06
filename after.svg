@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#4b5563"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+  </defs>
+  <rect width="960" height="400" fill="#ffffff"/>
+
+  <!-- Title -->
+  <text x="24" y="34" font-family="sans-serif" font-size="18" font-weight="700" fill="#111827">After: 5 Consolidated Benchmark Binaries (1 per Crate)</text>
+  <text x="24" y="54" font-family="sans-serif" font-size="12" fill="#6b7280">Red border = review-critical changes | Dashed gray = unchanged profile / sharding / feature-parity boundary</text>
+
+  <!-- Left: Profile (Unchanged) -->
+  <rect x="24" y="80" width="210" height="175" rx="8" fill="#f9fafb" stroke="#6b7280" stroke-width="1.5" stroke-dasharray="6,4"/>
+  <text x="40" y="106" font-family="sans-serif" font-size="13" font-weight="700" fill="#374151">[profile.bench] (unchanged)</text>
+  <text x="40" y="128" font-family="monospace" font-size="11.5" fill="#1f2937">inherits = "release"</text>
+  <text x="40" y="150" font-family="monospace" font-size="11.5" fill="#1f2937">lto = "fat"</text>
+  <text x="40" y="170" font-family="monospace" font-size="11.5" fill="#1f2937">codegen-units = 1</text>
+  <text x="40" y="190" font-family="monospace" font-size="11.5" fill="#1f2937">-Clinker-plugin-lto</text>
+  <text x="40" y="216" font-family="sans-serif" font-size="11" fill="#4b5563">Identical optimization &amp; codegen;</text>
+  <text x="40" y="232" font-family="sans-serif" font-size="11" fill="#4b5563">check-bench-feature-parity unchanged</text>
+
+  <!-- Middle: 5 Bench Targets (Review Focus) -->
+  <rect x="280" y="72" width="360" height="298" rx="10" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="298" y="98" font-family="sans-serif" font-size="14" font-weight="700" fill="#b91c1c">5 [[bench]] Executables (autobenches = false)</text>
+  <text x="298" y="116" font-family="sans-serif" font-size="11" fill="#7f1d1d">Each suite is a Rust mod registered with one divan::main()</text>
+
+  <rect x="298" y="128" width="324" height="42" rx="6" fill="#ffffff" stroke="#d73a49" stroke-width="1.5"/>
+  <text x="310" y="146" font-family="monospace" font-size="12" font-weight="700" fill="#111827">seldon_benches (1 binary, 9 mods)</text>
+  <text x="310" y="162" font-family="monospace" font-size="10.5" fill="#4b5563">shared support + test_support compiled once</text>
+
+  <rect x="298" y="178" width="324" height="42" rx="6" fill="#ffffff" stroke="#d73a49" stroke-width="1.5"/>
+  <text x="310" y="196" font-family="monospace" font-size="12" font-weight="700" fill="#111827">terminus_benches (1 binary, 9 mods)</text>
+  <text x="310" y="212" font-family="monospace" font-size="10.5" fill="#4b5563">animation, container_units, css, paint, +5</text>
+
+  <rect x="298" y="228" width="324" height="38" rx="6" fill="#ffffff" stroke="#d73a49" stroke-width="1.5"/>
+  <text x="310" y="245" font-family="monospace" font-size="12" font-weight="700" fill="#111827">bobcat_core_benches (1 binary, 2 mods)</text>
+  <text x="310" y="259" font-family="monospace" font-size="10.5" fill="#4b5563">script_boundary, scroll_events</text>
+
+  <rect x="298" y="274" width="324" height="38" rx="6" fill="#ffffff" stroke="#d73a49" stroke-width="1.5"/>
+  <text x="310" y="291" font-family="monospace" font-size="12" font-weight="700" fill="#111827">quickjs_benches (1 binary, 2 mods)</text>
+  <text x="310" y="305" font-family="monospace" font-size="10.5" fill="#4b5563">host_calls, js_execution</text>
+
+  <rect x="298" y="320" width="324" height="36" rx="6" fill="#f9fafb" stroke="#6b7280" stroke-width="1.2" stroke-dasharray="4,3"/>
+  <text x="310" y="342" font-family="monospace" font-size="12" fill="#374151">bobcat-source (1 binary: decode, unchanged)</text>
+
+  <!-- Right: CI Impact & Tradeoff -->
+  <rect x="688" y="80" width="248" height="122" rx="8" fill="#f0fdf4" stroke="#16a34a" stroke-width="2"/>
+  <text x="704" y="105" font-family="sans-serif" font-size="13" font-weight="700" fill="#166534">CI Benchmark Builds</text>
+  <text x="704" y="127" font-family="sans-serif" font-size="11.5" fill="#1f2937">walltime: 5 fat-LTO links (vs 23)</text>
+  <text x="704" y="147" font-family="sans-serif" font-size="11.5" fill="#1f2937">memory shards (ci-shards.py):</text>
+  <text x="704" y="165" font-family="monospace" font-size="10.5" fill="#374151">shard 0: bobcat_core, seldon</text>
+  <text x="704" y="180" font-family="monospace" font-size="10.5" fill="#374151">shard 1: decode, terminus</text>
+  <text x="704" y="195" font-family="monospace" font-size="10.5" fill="#374151">shard 2: quickjs</text>
+
+  <rect x="688" y="220" width="248" height="136" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="2.5"/>
+  <text x="704" y="246" font-family="sans-serif" font-size="13" font-weight="700" fill="#b91c1c">Review Focus: Naming &amp; CLI</text>
+  <text x="704" y="268" font-family="sans-serif" font-size="11" fill="#1f2937">1. CodSpeed URIs gain binary::mod</text>
+  <text x="704" y="284" font-family="monospace" font-size="10" fill="#7f1d1d">seldon_benches::flexbox::*</text>
+  <text x="704" y="302" font-family="sans-serif" font-size="11" fill="#1f2937">(starts new CodSpeed history)</text>
+  <text x="704" y="324" font-family="sans-serif" font-size="11" fill="#1f2937">2. Suite filter uses divan arg:</text>
+  <text x="704" y="340" font-family="monospace" font-size="10" fill="#374151">cargo bench -p seldon -- flexbox</text>
+
+  <!-- Arrows -->
+  <line x1="234" y1="170" x2="276" y2="170" stroke="#4b5563" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="640" y1="145" x2="684" y2="145" stroke="#4b5563" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="640" y1="285" x2="684" y2="285" stroke="#d73a49" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+</svg>
