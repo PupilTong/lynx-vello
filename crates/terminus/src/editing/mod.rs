@@ -582,6 +582,7 @@ impl<T> Document<T> {
     fn unfocus(&mut self, element: NodeId, related_target: Option<NodeId>) {
         self.retain_selection();
         self.editing.session = None;
+        self.reconcile_hidden_editing_text(element);
         self.editing.selectionchange_pending = true;
         self.update_element_state(element, stylo_dom::ElementState::FOCUS, false);
         self.note_visual_mutation();
@@ -617,6 +618,7 @@ impl<T> Document<T> {
     fn drop_focus(&mut self, host: NodeId) {
         self.retain_selection();
         self.editing.session = None;
+        self.reconcile_hidden_editing_text(host);
         self.editing.selectionchange_pending = true;
         if self
             .get(host)
@@ -631,6 +633,42 @@ impl<T> Document<T> {
         self.get(node)
             .is_some_and(|node| node.layout_computed_style().is_some())
             && !self.in_display_none(node)
+    }
+
+    pub(crate) fn protected_editing_host_for_layout(&self) -> Option<NodeId> {
+        let host = self.focused()?;
+        (!self.in_display_none(host)).then_some(host)
+    }
+
+    fn editing_paragraph_slot(&self, host: NodeId) -> Option<NodeId> {
+        let node = self.get(host)?;
+        let view = crate::layout::StyleView::try_of(node)?;
+        if crate::layout::paragraph::establishes_paragraph(view.display_mode()) {
+            return self.slot(host);
+        }
+        let first_text = node.child_ids().iter().copied().find(|&child| {
+            self.get(child)
+                .is_some_and(crate::tree::node::Node::is_text_node)
+        })?;
+        let anonymous = self.arenas().anonymous().box_of(first_text)?;
+        (self.arenas().anonymous_container(anonymous) == Some(host)).then_some(anonymous)
+    }
+
+    fn reconcile_hidden_editing_text(&mut self, host: NodeId) {
+        let Some(paragraph) = self.editing_paragraph_slot(host) else {
+            return;
+        };
+        let skips_self = self
+            .get(paragraph)
+            .and_then(|node| {
+                node.layout_computed_style()
+                    .map(|style| crate::layout::skips_contents(node, style))
+            })
+            .unwrap_or(false);
+        let state = self.layout_state_mut();
+        if skips_self || state.slot_at(paragraph).is_hidden() {
+            state.clear_text_artifact(paragraph);
+        }
     }
 
     fn in_display_none(&self, node: NodeId) -> bool {
