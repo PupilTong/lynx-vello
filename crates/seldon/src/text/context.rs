@@ -1,6 +1,7 @@
 //! Reusable Parley font and layout contexts.
 
 use core::fmt;
+use core::hash::{Hash, Hasher};
 use core::ops::Range;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -16,8 +17,15 @@ use parley::fontique::{
     GenericFamily, Language, QueryFamily, QueryFont, QueryStatus, Script, ScriptExt, SourceCache,
 };
 use parley::{FontContext, FontFamily, FontFamilyName, Layout, LayoutContext};
+use rustc_hash::{FxHashMap, FxHasher};
+use smallvec::SmallVec;
+use stylo::Atom;
+use stylo::values::computed::FontStyle;
+use stylo::values::computed::font::{GenericFontFamily, SingleFontFamily};
+use stylo::values::generics::font::VariationValue;
 
 use super::FontBlob;
+use super::paragraph::RunStyle;
 use crate::style::TextBrush;
 
 fn system_font_template() -> &'static FontContext {
@@ -143,17 +151,211 @@ fn parse_script(code: &str) -> Option<Script> {
     script.sample().is_some().then_some(script)
 }
 
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum CachedFamily {
+    Named(Atom),
+    Generic(GenericFontFamily),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum FamilyRef<'a> {
+    Named(&'a str),
+    Generic(GenericFontFamily),
+}
+
+#[derive(Clone, Copy)]
+enum FamilyList<'a> {
+    Cached(&'a [CachedFamily]),
+    Stylo(&'a [SingleFontFamily]),
+}
+
+impl<'a> FamilyList<'a> {
+    const fn len(self) -> usize {
+        match self {
+            Self::Cached(list) => list.len(),
+            Self::Stylo(list) => list.len(),
+        }
+    }
+
+    fn get(self, index: usize) -> FamilyRef<'a> {
+        match self {
+            Self::Cached(list) => match &list[index] {
+                CachedFamily::Named(atom) => FamilyRef::Named(atom.as_ref()),
+                CachedFamily::Generic(generic) => FamilyRef::Generic(*generic),
+            },
+            Self::Stylo(list) => match &list[index] {
+                SingleFontFamily::FamilyName(name) => FamilyRef::Named(name.name.as_ref()),
+                SingleFontFamily::Generic(generic) => FamilyRef::Generic(*generic),
+            },
+        }
+    }
+
+    fn into_owned(self) -> SmallVec<[CachedFamily; 4]> {
+        match self {
+            Self::Cached(list) => list.iter().cloned().collect(),
+            Self::Stylo(list) => list
+                .iter()
+                .map(|single| match single {
+                    SingleFontFamily::FamilyName(name) => CachedFamily::Named(name.name.clone()),
+                    SingleFontFamily::Generic(generic) => CachedFamily::Generic(*generic),
+                })
+                .collect(),
+        }
+    }
+}
+
+impl PartialEq for FamilyList<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.len() == other.len() && (0..self.len()).all(|i| self.get(i) == other.get(i))
+    }
+}
+
+impl Eq for FamilyList<'_> {}
+
+impl Hash for FamilyList<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.len().hash(state);
+        for i in 0..self.len() {
+            self.get(i).hash(state);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum VariationList<'a> {
+    Cached(&'a [(u32, u32)]),
+    Stylo(&'a [VariationValue<f32>]),
+}
+
+impl VariationList<'_> {
+    const fn len(self) -> usize {
+        match self {
+            Self::Cached(list) => list.len(),
+            Self::Stylo(list) => list.len(),
+        }
+    }
+
+    fn get(self, index: usize) -> (u32, u32) {
+        match self {
+            Self::Cached(list) => list[index],
+            Self::Stylo(list) => {
+                let setting = &list[index];
+                (setting.tag.0, setting.value.to_bits())
+            }
+        }
+    }
+
+    fn into_owned(self) -> SmallVec<[(u32, u32); 2]> {
+        (0..self.len()).map(|i| self.get(i)).collect()
+    }
+}
+
+impl PartialEq for VariationList<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.len() == other.len() && (0..self.len()).all(|i| self.get(i) == other.get(i))
+    }
+}
+
+impl Eq for VariationList<'_> {}
+
+impl Hash for VariationList<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.len().hash(state);
+        for i in 0..self.len() {
+            self.get(i).hash(state);
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum CachedFontStyle {
+    Normal,
+    Italic,
+    Oblique(u32),
+}
+
+impl From<FontStyle> for CachedFontStyle {
+    fn from(style: FontStyle) -> Self {
+        if style == FontStyle::NORMAL {
+            Self::Normal
+        } else if style == FontStyle::ITALIC {
+            Self::Italic
+        } else {
+            Self::Oblique(style.oblique_degrees().to_bits())
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct ContentAreaStyleFields<F, V> {
+    families: F,
+    font_size_bits: u32,
+    font_weight_bits: u32,
+    font_style: CachedFontStyle,
+    font_variations: V,
+}
+
+type ContentAreaStyleKey =
+    ContentAreaStyleFields<SmallVec<[CachedFamily; 4]>, SmallVec<[(u32, u32); 2]>>;
+type ContentAreaStyleRef<'a> = ContentAreaStyleFields<FamilyList<'a>, VariationList<'a>>;
+
+impl<'a> ContentAreaStyleRef<'a> {
+    fn from_style(style: &'a RunStyle) -> Self {
+        Self {
+            families: FamilyList::Stylo(&style.font_family.families.list),
+            font_size_bits: style.font_size.to_bits(),
+            font_weight_bits: style.font_weight.value().to_bits(),
+            font_style: CachedFontStyle::from(style.font_style),
+            font_variations: VariationList::Stylo(&style.font_variations.0),
+        }
+    }
+
+    fn into_owned(self) -> ContentAreaStyleKey {
+        ContentAreaStyleFields {
+            families: self.families.into_owned(),
+            font_size_bits: self.font_size_bits,
+            font_weight_bits: self.font_weight_bits,
+            font_style: self.font_style,
+            font_variations: self.font_variations.into_owned(),
+        }
+    }
+}
+
+impl ContentAreaStyleKey {
+    fn as_ref(&self) -> ContentAreaStyleRef<'_> {
+        ContentAreaStyleFields {
+            families: FamilyList::Cached(&self.families),
+            font_size_bits: self.font_size_bits,
+            font_weight_bits: self.font_weight_bits,
+            font_style: self.font_style,
+            font_variations: VariationList::Cached(&self.font_variations),
+        }
+    }
+}
+
+fn hash_style_ref(key: &ContentAreaStyleRef<'_>) -> u64 {
+    let mut hasher = FxHasher::default();
+    key.hash(&mut hasher);
+    hasher.finish()
+}
+
 const SCRATCH_KEEP_BYTES: usize = 16 * 1024;
+const MAX_STYLE_METRIC_ENTRIES: usize = 256;
+
+type ContentAreaStyleBuckets = FxHashMap<u64, SmallVec<[(ContentAreaStyleKey, (f32, f32)); 1]>>;
 
 pub struct TextContext {
     font: FontContext,
     layout: LayoutContext<TextBrush>,
     scratch: Layout<TextBrush>,
+    object_text: String,
     locale: Option<Language>,
     fallback_families: Vec<FamilyId>,
     system_fonts: bool,
     fallback_on_miss: bool,
     answered_scripts: Vec<Script>,
+    content_area_styles: ContentAreaStyleBuckets,
+    content_area_style_entries: usize,
     #[cfg(test)]
     shape_count: usize,
 }
@@ -168,11 +370,14 @@ impl TextContext {
             font: system_font_template().clone(),
             layout: LayoutContext::new(),
             scratch: Layout::default(),
+            object_text: String::new(),
             locale: None,
             fallback_families: Vec::new(),
             system_fonts: true,
             fallback_on_miss: false,
             answered_scripts: Vec::new(),
+            content_area_styles: FxHashMap::default(),
+            content_area_style_entries: 0,
             #[cfg(test)]
             shape_count: 0,
         }
@@ -222,17 +427,26 @@ impl TextContext {
             },
             layout: LayoutContext::new(),
             scratch: Layout::default(),
+            object_text: String::new(),
             locale: None,
             fallback_families: Vec::new(),
             system_fonts: false,
             fallback_on_miss: false,
             answered_scripts: Vec::new(),
+            content_area_styles: FxHashMap::default(),
+            content_area_style_entries: 0,
             #[cfg(test)]
             shape_count: 0,
         }
     }
 
+    fn clear_content_area_cache(&mut self) {
+        self.content_area_styles.clear();
+        self.content_area_style_entries = 0;
+    }
+
     pub fn register_fonts(&mut self, data: FontBlob) -> usize {
+        self.clear_content_area_cache();
         self.font
             .collection
             .register_fonts(data.into_inner(), None)
@@ -242,6 +456,7 @@ impl TextContext {
     }
 
     pub fn register_font_face(&mut self, family: &str, data: FontBlob) -> usize {
+        self.clear_content_area_cache();
         self.font
             .collection
             .register_fonts(
@@ -260,6 +475,7 @@ impl TextContext {
         let Some(family) = self.font.collection.family_id(family) else {
             return false;
         };
+        self.clear_content_area_cache();
         for generic in [
             GenericFamily::SystemUi,
             GenericFamily::SansSerif,
@@ -273,6 +489,7 @@ impl TextContext {
     }
 
     pub fn register_fallback_fonts(&mut self, data: FontBlob) -> usize {
+        self.clear_content_area_cache();
         let registered = self.font.collection.register_fonts(data.into_inner(), None);
         let families: Vec<FamilyId> = registered.iter().map(|(family, _)| *family).collect();
         for &(script, _) in Script::all_samples() {
@@ -302,6 +519,7 @@ impl TextContext {
         let Ok(locale) = Language::parse(tag) else {
             return false;
         };
+        self.clear_content_area_cache();
         self.locale = Some(locale);
         let fallback_families = std::mem::take(&mut self.fallback_families);
         self.append_locale_fallbacks(&fallback_families, &locale);
@@ -406,6 +624,43 @@ impl TextContext {
         collection.family_names().next().map(str::to_owned)
     }
 
+    pub(in crate::text) const fn needs_coverage(&self) -> bool {
+        self.fallback_on_miss
+    }
+
+    pub(in crate::text) fn cached_content_area(&self, style: &RunStyle) -> Result<(f32, f32), u64> {
+        let key_ref = ContentAreaStyleRef::from_style(style);
+        let hash = hash_style_ref(&key_ref);
+        if let Some(bucket) = self.content_area_styles.get(&hash)
+            && let Some(&(_, area)) = bucket.iter().find(|(key, _)| key.as_ref() == key_ref)
+        {
+            return Ok(area);
+        }
+        Err(hash)
+    }
+
+    pub(in crate::text) fn store_content_area(
+        &mut self,
+        hash: u64,
+        style: &RunStyle,
+        area: (f32, f32),
+    ) {
+        if self.content_area_style_entries >= MAX_STYLE_METRIC_ENTRIES {
+            self.clear_content_area_cache();
+        }
+        let key = ContentAreaStyleRef::from_style(style).into_owned();
+        let bucket = self.content_area_styles.entry(hash).or_default();
+        if let Some(existing) = bucket
+            .iter_mut()
+            .find(|(cached, _)| cached.as_ref() == key.as_ref())
+        {
+            existing.1 = area;
+        } else {
+            bucket.push((key, area));
+            self.content_area_style_entries += 1;
+        }
+    }
+
     pub(super) fn shaping_parts(
         &mut self,
     ) -> (
@@ -416,9 +671,26 @@ impl TextContext {
         (&mut self.font, &mut self.layout, &mut self.scratch)
     }
 
+    pub(super) fn shaping_parts_with_text(
+        &mut self,
+    ) -> (
+        &mut FontContext,
+        &mut LayoutContext<TextBrush>,
+        &mut Layout<TextBrush>,
+        &mut String,
+    ) {
+        (
+            &mut self.font,
+            &mut self.layout,
+            &mut self.scratch,
+            &mut self.object_text,
+        )
+    }
+
     pub(super) fn trim_scratch(&mut self, text_len: usize) {
         if text_len > SCRATCH_KEEP_BYTES {
             self.scratch = Layout::default();
+            self.object_text = String::new();
         }
     }
 
@@ -861,5 +1133,34 @@ mod tests {
         assert_eq!(context.register_fonts(FontBlob::from_static(AHEM)), 1);
         assert!(context.font.collection.family_id("Ahem").is_some());
         assert_eq!(sibling.font.collection.family_id("Ahem"), sibling_before);
+    }
+
+    #[test]
+    fn content_area_cache_respects_max_style_metric_entries_and_invalidates_on_font_change() {
+        let mut context = TextContext::without_system_fonts();
+        for step in 0..(MAX_STYLE_METRIC_ENTRIES + 44) {
+            let font_size = 10.0 + f32::from(u16::try_from(step).unwrap());
+            let style = RunStyle {
+                font_size,
+                ..RunStyle::default()
+            };
+            let hash = context.cached_content_area(&style).unwrap_err();
+            context.store_content_area(hash, &style, (font_size, 0.0));
+            assert!(context.content_area_style_entries <= MAX_STYLE_METRIC_ENTRIES);
+            assert!(context.content_area_styles.len() <= MAX_STYLE_METRIC_ENTRIES);
+        }
+        assert_eq!(context.content_area_style_entries, 44);
+        let recent = RunStyle {
+            font_size: 10.0 + f32::from(u16::try_from(MAX_STYLE_METRIC_ENTRIES + 43).unwrap()),
+            ..RunStyle::default()
+        };
+        assert_eq!(
+            context.cached_content_area(&recent),
+            Ok((recent.font_size, 0.0))
+        );
+        context.register_fonts(FontBlob::from_static(AHEM));
+        assert_eq!(context.content_area_style_entries, 0);
+        assert!(context.content_area_styles.is_empty());
+        assert!(context.cached_content_area(&recent).is_err());
     }
 }

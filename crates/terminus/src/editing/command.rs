@@ -687,8 +687,9 @@ fn move_selection(
     let mut selection = step(&current);
     if granularity == Granularity::Character {
         let unit = |selection: &Selection| paragraph.map.byte_to_unit(selection.focus().index());
+        let max_steps = layout.text_len().saturating_add(1);
         let mut from = current;
-        for _ in 0..MAX_EDGE_STEPS {
+        for _ in 0..max_steps {
             if unit(&selection) != unit(&from) || selection.focus().index() == from.focus().index()
             {
                 break;
@@ -705,8 +706,6 @@ fn move_selection(
         composition,
     ))
 }
-
-const MAX_EDGE_STEPS: usize = 8;
 
 fn move_in_value(
     context: &Context,

@@ -67,7 +67,10 @@ mod tab;
 use core::ops::Range;
 
 pub use content::{InlineBoxSpec, InlineItem, TextRunItem};
-use content::{InsertedSegment, MarkerPlaces, NormalizedBlock, WhiteSpaceProcessing, normalize};
+use content::{
+    InsertedSegment, MarkerPlaces, NormalizedBlock, WhiteSpaceProcessing, estimate_text_capacity,
+    normalize_iter,
+};
 pub use memo::{BlockConstraint, BlockMetrics};
 pub use offsets::OffsetMap;
 use parley::{
@@ -163,20 +166,32 @@ impl<A: Additions> Flow<A> {
         items: &[InlineItem<'_>],
         processing: WhiteSpaceProcessing,
     ) -> (Self, MarkerPlaces) {
-        let (block, places) = normalize(items, processing);
+        let capacity = estimate_text_capacity(items.iter().copied());
+        Self::build_with(items.iter().copied(), items.len(), processing, capacity)
+    }
+
+    pub(in crate::text) fn build_with<'src, I>(
+        items: I,
+        item_count: usize,
+        processing: WhiteSpaceProcessing,
+        text_capacity: usize,
+    ) -> (Self, MarkerPlaces)
+    where
+        I: Iterator<Item = InlineItem<'src>> + Clone,
+    {
+        let (block, places) = normalize_iter(items.clone(), item_count, processing, text_capacity);
         let tabs = block.tabs.len();
+        let mut owned = Vec::with_capacity(item_count);
+        owned.extend(items.map(|item| match item {
+            InlineItem::Run(run) => OwnedItem::Run {
+                style: run.style.clone(),
+                hanging: white_space_hanging(processing, run.white_space),
+            },
+            InlineItem::Box(spec) => OwnedItem::Box(spec),
+            InlineItem::Marker => OwnedItem::Marker,
+        }));
         let flow = Self {
-            items: items
-                .iter()
-                .map(|item| match item {
-                    InlineItem::Run(run) => OwnedItem::Run {
-                        style: run.style.clone(),
-                        hanging: white_space_hanging(processing, run.white_space),
-                    },
-                    InlineItem::Box(spec) => OwnedItem::Box(*spec),
-                    InlineItem::Marker => OwnedItem::Marker,
-                })
-                .collect(),
+            items: owned,
             block,
             tab_spacing: vec![0.0; tabs],
             tab_min: vec![0.0; tabs],

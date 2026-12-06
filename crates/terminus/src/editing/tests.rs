@@ -2140,3 +2140,110 @@ fn the_used_user_select_decides_and_a_freed_root_ends_its_session() {
     assert_eq!(doc.selection_host(), None, "freed");
     assert!(took_selectionchange(&mut doc));
 }
+
+#[test]
+fn caret_crosses_more_than_eight_nested_and_sibling_inline_edge_clusters() {
+    let mut doc = selectable_document();
+    doc.add_stylesheet(
+        ".inline-edge { display: inline; padding: 0 2px; border-left: 1px solid #000; \
+         border-right: 1px solid #000; }",
+        StylesheetOrigin::UserAgent,
+    );
+    let root = doc.create_element("div", ());
+    doc.set_attribute(root, "class", "flow");
+    doc.set_inline_style(root, "width: 600px; user-select: text;");
+    doc.append_child(doc.document_element().id(), root);
+
+    let text_a = doc.create_text_node("a", ());
+    doc.append_child(root, text_a);
+    for _ in 0..16 {
+        let span = doc.create_element("span", ());
+        doc.set_attribute(span, "class", "inline-edge");
+        doc.append_child(root, span);
+    }
+    let text_b = doc.create_text_node("b", ());
+    doc.append_child(root, text_b);
+    doc.layout();
+
+    assert!(doc.begin_selection(root));
+    select(&mut doc, 1..1);
+    assert!(
+        doc.apply_editing(Command::Move {
+            granularity: Granularity::Character,
+            direction: Direction::Backward,
+            extend: false,
+        })
+        .applied
+    );
+    assert_eq!(anchor_focus(&doc), (0, 0));
+
+    select_from(&mut doc, 9.0, false);
+    assert_eq!(anchor_focus(&doc), (1, 1));
+    assert!(
+        doc.apply_editing(Command::Move {
+            granularity: Granularity::Character,
+            direction: Direction::Forward,
+            extend: false,
+        })
+        .applied
+    );
+    assert_eq!(anchor_focus(&doc), (2, 2));
+
+    let nested_root = doc.create_element("div", ());
+    doc.set_attribute(nested_root, "class", "flow");
+    doc.set_inline_style(nested_root, "width: 600px; user-select: text;");
+    doc.append_child(doc.document_element().id(), nested_root);
+    let text_x = doc.create_text_node("x", ());
+    doc.append_child(nested_root, text_x);
+    let mut parent = nested_root;
+    for _ in 0..16 {
+        let empty = doc.create_element("span", ());
+        doc.set_attribute(empty, "class", "inline-edge");
+        doc.append_child(parent, empty);
+        let span = doc.create_element("span", ());
+        doc.set_attribute(span, "class", "inline-edge");
+        doc.append_child(parent, span);
+        parent = span;
+    }
+    let text_y = doc.create_text_node("y", ());
+    doc.append_child(parent, text_y);
+    let text_z = doc.create_text_node("z", ());
+    doc.append_child(nested_root, text_z);
+    doc.layout();
+
+    assert!(doc.begin_selection(nested_root));
+    select(&mut doc, 1..1);
+    assert!(
+        doc.apply_editing(Command::Move {
+            granularity: Granularity::Character,
+            direction: Direction::Backward,
+            extend: false,
+        })
+        .applied
+    );
+    assert_eq!(anchor_focus(&doc), (0, 0));
+
+    select(&mut doc, 0..0);
+    for expected in [1, 2, 3] {
+        assert!(
+            doc.apply_editing(Command::Move {
+                granularity: Granularity::Character,
+                direction: Direction::Forward,
+                extend: false,
+            })
+            .applied
+        );
+        assert_eq!(anchor_focus(&doc), (expected, expected));
+    }
+    for expected in [2, 1, 0] {
+        assert!(
+            doc.apply_editing(Command::Move {
+                granularity: Granularity::Character,
+                direction: Direction::Backward,
+                extend: false,
+            })
+            .applied
+        );
+        assert_eq!(anchor_focus(&doc), (expected, expected));
+    }
+}
