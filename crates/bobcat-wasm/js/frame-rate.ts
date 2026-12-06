@@ -1,35 +1,73 @@
-/** Samples the owning thread's rAF without driving the renderer's pump. */
-export function monitorFrameRate(
-  request: (callback: (timestamp: number) => void) => number,
-  cancel: (id: number) => void,
+const SAMPLE_WINDOW_MS = 500
+const HIDDEN_GAP_MS = 2000
+
+export interface FrameRateTracker {
+  /** Records one served `vsync` frame at the `nextDisplayFrame()` timestamp. */
+  recordFrame(timestamp: number): void
+  /**
+   * Marks the renderer idle (`!renderer.owesFrame()`), resetting the active
+   * measurement window and emitting `0` once on the active-to-idle transition.
+   */
+  markIdle(): void
+  /** Stops reporting permanently. */
+  stop(): void
+}
+
+/**
+ * Computes frame rate directly from served `nextDisplayFrame()` timestamps over
+ * 500 ms windows, resetting on idle or hidden-tab gaps and emitting `0` once
+ * when transitioning to idle.
+ */
+export function createFrameRateTracker(
   report: (fps: number) => void,
-): () => void {
+): FrameRateTracker {
   let start: number | undefined
   let previous: number | undefined
   let frames = 0
+  let active = false
   let stopped = false
-  let id: number
-  const sample = (timestamp: number): void => {
-    if (stopped) return
-    // A hidden tab can suspend rAF. Start a fresh window when it returns.
-    if (start === undefined || (previous !== undefined && timestamp - previous > 2000)) {
-      start = timestamp
-      frames = 0
-    } else {
-      frames += 1
-      const elapsed = timestamp - start
-      if (elapsed >= 500) {
-        report(frames * 1000 / elapsed)
+
+  const resetWindow = (): void => {
+    start = undefined
+    previous = undefined
+    frames = 0
+  }
+
+  return {
+    recordFrame(timestamp: number): void {
+      if (stopped) return
+      active = true
+      // A hidden tab can suspend rAF while owesFrame() stays true; start fresh.
+      if (
+        start === undefined ||
+        (previous !== undefined && timestamp - previous > HIDDEN_GAP_MS)
+      ) {
         start = timestamp
         frames = 0
+        previous = timestamp
+        return
       }
-    }
-    previous = timestamp
-    if (!stopped) id = request(sample)
-  }
-  id = request(sample)
-  return () => {
-    stopped = true
-    cancel(id)
+      previous = timestamp
+      frames += 1
+      const elapsed = timestamp - start
+      if (elapsed >= SAMPLE_WINDOW_MS) {
+        const fps = (frames * 1000) / elapsed
+        start = timestamp
+        frames = 0
+        report(fps)
+      }
+    },
+    markIdle(): void {
+      if (stopped || !active) return
+      active = false
+      resetWindow()
+      report(0)
+    },
+    stop(): void {
+      if (stopped) return
+      stopped = true
+      active = false
+      resetWindow()
+    },
   }
 }
