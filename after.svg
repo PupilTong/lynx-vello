@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="530" viewBox="0 0 980 530">
+  <rect width="100%" height="100%" fill="#ffffff"/>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#444d56"/>
+    </marker>
+    <marker id="arrow-focus" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+  </defs>
+
+  <text x="28" y="34" font-family="sans-serif" font-size="18" font-weight="bold" fill="#24292e">After: Vec&lt;Attribute&gt; with Selective Token Interning &amp; O(1) Word-Eq Matching</text>
+  <text x="28" y="54" font-family="sans-serif" font-size="12" fill="#586069">Plain Vec&lt;Attribute&gt; keeps Node layout stable; short non-whitespace non-style tokens intern into Atom for O(1) exact matching</text>
+
+  <!-- Vec<Attribute> Storage Box -->
+  <rect x="28" y="76" width="320" height="252" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="44" y="102" font-family="sans-serif" font-size="14" font-weight="bold" fill="#b31d28">Node&lt;T&gt;::attrs: Vec&lt;Attribute&gt; (24 B)</text>
+  <text x="44" y="122" font-family="monospace" font-size="11" fill="#24292e">Attribute { local_name, value: AttrText }</text>
+
+  <rect x="44" y="136" width="288" height="46" rx="5" fill="#ffffff" stroke="#6a737d" stroke-width="1.2"/>
+  <text x="54" y="155" font-family="sans-serif" font-size="11" font-weight="bold" fill="#24292e">Plain Vec&lt;Attribute&gt; (24 B inline)</text>
+  <text x="54" y="172" font-family="sans-serif" font-size="10" fill="#586069">Avoids Box&lt;SmallVec&gt; 136 B spill spike</text>
+
+  <rect x="44" y="190" width="288" height="62" rx="5" fill="#ffffff" stroke="#d73a49" stroke-width="1.8"/>
+  <text x="54" y="209" font-family="monospace" font-size="11" font-weight="bold" fill="#b31d28">AttrText::Interned(Atom)</text>
+  <text x="54" y="226" font-family="monospace" font-size="10" fill="#24292e">len &lt;= 64 B &amp;&amp; no ASCII whitespace</text>
+  <text x="54" y="242" font-family="sans-serif" font-size="10" fill="#586069">e.g. l-css-id="42", type="button", role="tab"</text>
+
+  <rect x="44" y="260" width="288" height="58" rx="5" fill="#ffffff" stroke="#d73a49" stroke-width="1.8"/>
+  <text x="54" y="279" font-family="monospace" font-size="11" font-weight="bold" fill="#b31d28">AttrText::Owned(Box&lt;str&gt;)</text>
+  <text x="54" y="295" font-family="monospace" font-size="10" fill="#24292e">style | whitespace prose | len &gt; 64 B</text>
+  <text x="54" y="310" font-family="sans-serif" font-size="10" fill="#586069">Prevents DYNAMIC_ATOM_SET shard growth</text>
+
+  <!-- Shared Statics Box -->
+  <rect x="28" y="346" width="320" height="72" rx="8" fill="#f0fff4" stroke="#22863a" stroke-width="2"/>
+  <text x="44" y="370" font-family="sans-serif" font-size="13" font-weight="bold" fill="#22863a">Shared CLASS &amp; STYLE Statics</text>
+  <text x="44" y="389" font-family="monospace" font-size="11" fill="#24292e">tree::node::{CLASS, STYLE}</text>
+  <text x="44" y="406" font-family="sans-serif" font-size="11" fill="#586069">Reused by style::invalidation &amp; style::traits</text>
+
+  <!-- Element::attr_matches Box -->
+  <rect x="394" y="76" width="276" height="252" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="410" y="102" font-family="sans-serif" font-size="14" font-weight="bold" fill="#b31d28">Element::attr_matches</text>
+  <text x="410" y="122" font-family="monospace" font-size="11" fill="#24292e">self.find_attr(local_name)</text>
+
+  <rect x="410" y="136" width="244" height="36" rx="5" fill="#ffffff" stroke="#6a737d" stroke-width="1.2"/>
+  <text x="420" y="158" font-family="monospace" font-size="11" fill="#24292e">Exists -&gt; true (O(1) short-circuit)</text>
+
+  <rect x="410" y="180" width="244" height="72" rx="5" fill="#ffffff" stroke="#d73a49" stroke-width="1.8"/>
+  <text x="420" y="199" font-family="sans-serif" font-size="11" font-weight="bold" fill="#b31d28">Equal + CaseSensitive:</text>
+  <text x="420" y="218" font-family="monospace" font-size="11" fill="#24292e">Interned(a) =&gt; *a == value.0</text>
+  <text x="420" y="236" font-family="monospace" font-size="11" fill="#24292e">Owned(s)    =&gt; s.as_ref() == &amp;*value.0</text>
+
+  <rect x="410" y="260" width="244" height="54" rx="5" fill="#ffffff" stroke="#6a737d" stroke-width="1.2"/>
+  <text x="420" y="279" font-family="sans-serif" font-size="11" fill="#24292e">Fallback paths:</text>
+  <text x="420" y="297" font-family="monospace" font-size="10" fill="#586069">empty CLASS|STYLE -&gt; attribute_text</text>
+
+  <!-- TElement::each_attr_name Box -->
+  <rect x="394" y="346" width="276" height="72" rx="8" fill="#f6f8fa" stroke="#6a737d" stroke-width="1.5"/>
+  <text x="410" y="370" font-family="sans-serif" font-size="13" font-weight="bold" fill="#24292e">TElement::each_attr_name</text>
+  <text x="410" y="389" font-family="monospace" font-size="11" fill="#24292e">for attr in &amp;self.attrs -&gt; &amp;LocalName</text>
+  <text x="410" y="406" font-family="sans-serif" font-size="11" fill="#586069">Direct slice iteration, no re-interning</text>
+
+  <!-- build_snapshot Box -->
+  <rect x="716" y="76" width="236" height="342" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="732" y="102" font-family="sans-serif" font-size="14" font-weight="bold" fill="#b31d28">build_snapshot</text>
+  <text x="732" y="122" font-family="monospace" font-size="11" fill="#24292e">for attr in &amp;node.attrs</text>
+
+  <rect x="732" y="138" width="204" height="62" rx="5" fill="#ffffff" stroke="#d73a49" stroke-width="1.8"/>
+  <text x="742" y="156" font-family="sans-serif" font-size="11" font-weight="bold" fill="#b31d28">*PART guard (until #623)</text>
+  <text x="742" y="172" font-family="monospace" font-size="10" fill="#24292e">from_serialized_tokenlist()</text>
+  <text x="742" y="188" font-family="sans-serif" font-size="10" fill="#586069">Safe for Snapshot::is_part()</text>
+
+  <rect x="732" y="210" width="204" height="62" rx="5" fill="#ffffff" stroke="#d73a49" stroke-width="1.8"/>
+  <text x="742" y="228" font-family="sans-serif" font-size="11" font-weight="bold" fill="#b31d28">class="" (empty classes)</text>
+  <text x="742" y="244" font-family="monospace" font-size="10" fill="#24292e">TokenList(OnceLock, vec![])</text>
+  <text x="742" y="260" font-family="sans-serif" font-size="10" fill="#586069">Invalidates [class] selectors</text>
+
+  <rect x="732" y="282" width="204" height="58" rx="5" fill="#ffffff" stroke="#d73a49" stroke-width="1.8"/>
+  <text x="742" y="300" font-family="sans-serif" font-size="11" font-weight="bold" fill="#b31d28">AttrText -&gt; AttrValue</text>
+  <text x="742" y="316" font-family="monospace" font-size="10" fill="#24292e">Interned =&gt; AttrValue::Atom</text>
+  <text x="742" y="332" font-family="monospace" font-size="10" fill="#24292e">Owned    =&gt; AttrValue::String</text>
+
+  <rect x="732" y="350" width="204" height="52" rx="5" fill="#ffffff" stroke="#6a737d" stroke-width="1.2"/>
+  <text x="742" y="368" font-family="sans-serif" font-size="11" fill="#24292e">empty *STYLE (style_text)</text>
+  <text x="742" y="386" font-family="monospace" font-size="10" fill="#586069">attribute_text() -&gt; String</text>
+
+  <!-- Arrows -->
+  <line x1="348" y1="215" x2="390" y2="215" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-focus)"/>
+  <line x1="348" y1="286" x2="712" y2="286" stroke="#d73a49" stroke-width="1.8" stroke-dasharray="5,4" marker-end="url(#arrow-focus)"/>
+  <line x1="348" y1="382" x2="390" y2="382" stroke="#22863a" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <!-- Footer -->
+  <rect x="28" y="438" width="924" height="68" rx="6" fill="#f6f8fa" stroke="#d1d5da" stroke-width="1.5"/>
+  <text x="44" y="462" font-family="sans-serif" font-size="12" font-weight="bold" fill="#24292e">Invariants (zero DYNAMIC_ATOM_SET growth for style/prose, unchanged Node&lt;()&gt; stride)</text>
+  <text x="44" y="481" font-family="monospace" font-size="11" fill="#24292e">size_of::&lt;AttrText&gt;() = 16 B | size_of::&lt;Attribute&gt;() = 24 B | size_of::&lt;Vec&lt;Attribute&gt;&gt;() = 24 B | Node&lt;()&gt; = 224 B rel / 232 B dbg</text>
+  <text x="44" y="497" font-family="monospace" font-size="11" fill="#586069">Tokens &lt;= 64 B without whitespace intern (inline Atom for &lt;= 7 B); style, prose, and &gt; 64 B stay Owned(Box&lt;str&gt;)</text>
+</svg>
