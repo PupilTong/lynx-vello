@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="470" viewBox="0 0 960 470">
+  <rect width="100%" height="100%" fill="#ffffff"/>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#444d56"/>
+    </marker>
+    <marker id="arrow-focus" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+  </defs>
+
+  <text x="28" y="34" font-family="sans-serif" font-size="18" font-weight="bold" fill="#24292e">Before: Uninterned Vec&lt;(LocalName, String)&gt; Attribute Path</text>
+  <text x="28" y="54" font-family="sans-serif" font-size="12" fill="#586069">Every 1-attr element allocates a Vec buffer + String; matching and snapshots perform string comparisons and String clones</text>
+
+  <!-- Node<T> Storage Box -->
+  <rect x="28" y="76" width="290" height="176" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="44" y="102" font-family="sans-serif" font-size="14" font-weight="bold" fill="#b31d28">Node&lt;T&gt;::attrs (24 B on Node)</text>
+  <text x="44" y="122" font-family="monospace" font-size="12" fill="#24292e">Vec&lt;(LocalName, String)&gt;</text>
+  <rect x="44" y="136" width="258" height="44" rx="5" fill="#ffffff" stroke="#d73a49" stroke-width="1.5"/>
+  <text x="54" y="154" font-family="sans-serif" font-size="12" fill="#24292e">Heap Vec buffer even for 1 attr</text>
+  <text x="54" y="170" font-family="monospace" font-size="11" fill="#586069">(e.g. &lt;view l-css-id="42"&gt;)</text>
+  <rect x="44" y="190" width="258" height="46" rx="5" fill="#ffffff" stroke="#d73a49" stroke-width="1.5"/>
+  <text x="54" y="208" font-family="sans-serif" font-size="12" fill="#24292e">Per-attribute heap String</text>
+  <text x="54" y="224" font-family="monospace" font-size="11" fill="#586069">set_attribute -&gt; value.to_owned()</text>
+
+  <!-- Duplicate Statics Box -->
+  <rect x="28" y="274" width="290" height="84" rx="8" fill="#f6f8fa" stroke="#6a737d" stroke-width="1.5"/>
+  <text x="44" y="298" font-family="sans-serif" font-size="13" font-weight="bold" fill="#24292e">Attribute Name Statics</text>
+  <text x="44" y="318" font-family="monospace" font-size="11" fill="#24292e">invalidation.rs: CLASS, STYLE</text>
+  <text x="44" y="336" font-family="monospace" font-size="11" fill="#586069">node.rs: matches!(name, "style"|"class")</text>
+
+  <!-- attr_matches Box -->
+  <rect x="370" y="76" width="275" height="176" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="386" y="102" font-family="sans-serif" font-size="14" font-weight="bold" fill="#b31d28">Element::attr_matches</text>
+  <text x="386" y="122" font-family="monospace" font-size="12" fill="#24292e">node.attr_local_name(local_name)</text>
+  <rect x="386" y="136" width="243" height="44" rx="5" fill="#ffffff" stroke="#d73a49" stroke-width="1.5"/>
+  <text x="396" y="154" font-family="sans-serif" font-size="12" fill="#24292e">Always runs attribute_text()</text>
+  <text x="396" y="170" font-family="monospace" font-size="11" fill="#586069">returns Cow&lt;str&gt;, checks empty</text>
+  <rect x="386" y="190" width="243" height="46" rx="5" fill="#ffffff" stroke="#d73a49" stroke-width="1.5"/>
+  <text x="396" y="208" font-family="sans-serif" font-size="12" fill="#24292e">Byte-by-byte str compare</text>
+  <text x="396" y="224" font-family="monospace" font-size="11" fill="#586069">operation.eval_str(&amp;value)</text>
+
+  <!-- TElement::each_attr_name -->
+  <rect x="370" y="274" width="275" height="84" rx="8" fill="#f6f8fa" stroke="#6a737d" stroke-width="1.5"/>
+  <text x="386" y="298" font-family="sans-serif" font-size="13" font-weight="bold" fill="#24292e">TElement::each_attr_name</text>
+  <text x="386" y="318" font-family="monospace" font-size="11" fill="#24292e">for (name, _) in &amp;self.attrs</text>
+  <text x="386" y="336" font-family="sans-serif" font-size="11" fill="#586069">Scans heap Vec buffer</text>
+
+  <!-- build_snapshot Box -->
+  <rect x="696" y="76" width="236" height="282" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="712" y="102" font-family="sans-serif" font-size="14" font-weight="bold" fill="#b31d28">build_snapshot</text>
+  <text x="712" y="122" font-family="monospace" font-size="11" fill="#24292e">Snapshot.attrs: Vec&lt;..&gt;</text>
+
+  <rect x="712" y="138" width="204" height="52" rx="5" fill="#ffffff" stroke="#d73a49" stroke-width="1.5"/>
+  <text x="722" y="156" font-family="sans-serif" font-size="12" fill="#24292e">Clones String per attr</text>
+  <text x="722" y="174" font-family="monospace" font-size="11" fill="#586069">AttrValue::String(val)</text>
+
+  <rect x="712" y="202" width="204" height="62" rx="5" fill="#ffffff" stroke="#d73a49" stroke-width="1.5"/>
+  <text x="722" y="220" font-family="sans-serif" font-size="12" font-weight="bold" fill="#b31d28">part attribute bug</text>
+  <text x="722" y="236" font-family="sans-serif" font-size="11" fill="#24292e">Emits AttrValue::String;</text>
+  <text x="722" y="252" font-family="monospace" font-size="11" fill="#586069">is_part() -&gt; as_tokens() panics</text>
+
+  <rect x="712" y="276" width="204" height="66" rx="5" fill="#ffffff" stroke="#d73a49" stroke-width="1.5"/>
+  <text x="722" y="294" font-family="sans-serif" font-size="12" font-weight="bold" fill="#b31d28">class="" skipped</text>
+  <text x="722" y="310" font-family="sans-serif" font-size="11" fill="#24292e">No snapshot entry when</text>
+  <text x="722" y="326" font-family="monospace" font-size="11" fill="#586069">node.classes.is_empty()</text>
+
+  <!-- Arrows -->
+  <line x1="318" y1="164" x2="366" y2="164" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-focus)"/>
+  <line x1="318" y1="220" x2="692" y2="220" stroke="#444d56" stroke-width="1.5" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+  <line x1="318" y1="316" x2="366" y2="316" stroke="#444d56" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Footer -->
+  <rect x="28" y="382" width="904" height="62" rx="6" fill="#f6f8fa" stroke="#d1d5da" stroke-width="1.5"/>
+  <text x="44" y="406" font-family="sans-serif" font-size="12" font-weight="bold" fill="#24292e">Baseline invariants &amp; bottlenecks</text>
+  <text x="44" y="426" font-family="monospace" font-size="11" fill="#24292e">size_of::&lt;Node&lt;()&gt;&gt;() = 224 B (release) / 232 B (debug) | Every attribute write allocates String; hot [l-css-id="N"] does Cow + str eq</text>
+</svg>
