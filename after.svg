@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 760" width="1120" height="760">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#4b5563"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#cf222e"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1a7f37"/>
+    </marker>
+    <style>
+      .title { font-family: sans-serif; font-size: 20px; font-weight: 700; fill: #111827; }
+      .subtitle { font-family: sans-serif; font-size: 13px; fill: #4b5563; }
+      .section-title { font-family: sans-serif; font-size: 15px; font-weight: 700; fill: #1f2937; }
+      .node-title { font-family: sans-serif; font-size: 13px; font-weight: 700; fill: #111827; }
+      .node-sub { font-family: sans-serif; font-size: 11.5px; fill: #374151; }
+      .code { font-family: monospace; font-size: 11px; fill: #1f2937; }
+      .edge-label { font-family: sans-serif; font-size: 11px; font-weight: 600; fill: #4b5563; }
+      .edge-label-red { font-family: sans-serif; font-size: 11px; font-weight: 700; fill: #cf222e; }
+      .edge-label-green { font-family: sans-serif; font-size: 11px; font-weight: 700; fill: #1a7f37; }
+    </style>
+  </defs>
+
+  <rect width="1120" height="760" fill="#ffffff"/>
+  <text x="32" y="40" class="title">After: Revision-Cached HoistedPass and Dirty-Gated Paragraph Skip</text>
+  <text x="32" y="62" class="subtitle">HoistedPass reuses its sorted SmallVec while hoisted_revision holds; clean paragraphs skip collection on resize.</text>
+
+  <!-- Section A: HoistedPass -->
+  <rect x="24" y="84" width="1072" height="310" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="42" y="110" class="section-title">1. HoistedPass::lay_out_listed with hoisted_revision Cache (crates/seldon/src/compute/mod.rs)</text>
+
+  <rect x="44" y="132" width="236" height="92" rx="8" fill="#f0fdf4" stroke="#1a7f37" stroke-width="2.5"/>
+  <text x="58" y="156" class="node-title">Revision Check</text>
+  <text x="58" y="176" class="code">tree.hoisted_revision(state, node)</text>
+  <text x="58" y="194" class="node-sub">Matches cached_revision?</text>
+  <text x="58" y="210" class="node-sub">Yes: reuse self.cached SmallVec</text>
+
+  <line x1="280" y1="178" x2="332" y2="178" stroke="#1a7f37" stroke-width="2" marker-end="url(#arrow-green)"/>
+  <text x="286" y="168" class="edge-label-green">hit</text>
+
+  <rect x="336" y="132" width="256" height="92" rx="8" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="350" y="156" class="node-title">Scan &amp; Skip done Items</text>
+  <text x="350" y="176" class="code">while idx &lt; len</text>
+  <text x="350" y="194" class="node-sub">Filter via in (from..to), skip done,</text>
+  <text x="350" y="210" class="node-sub">call lay_out_hoisted(); done += 1</text>
+
+  <line x1="592" y1="178" x2="644" y2="178" stroke="#cf222e" stroke-width="2" marker-end="url(#arrow-red)"/>
+
+  <rect x="648" y="128" width="268" height="104" rx="8" fill="#fff5f5" stroke="#cf222e" stroke-width="3"/>
+  <text x="662" y="152" class="node-title">Post-Item &amp; Post-Loop Guard</text>
+  <text x="662" y="172" class="code">if cached_revision != actual</text>
+  <text x="662" y="188" class="node-sub">1) break inside while if mutated</text>
+  <text x="662" y="204" class="node-sub">2) continue after while even if</text>
+  <text x="662" y="220" class="node-sub">   idx == len (last entry spawned)</text>
+
+  <line x1="916" y1="178" x2="964" y2="178" stroke="#4b5563" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <rect x="968" y="136" width="110" height="84" rx="8" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+  <text x="980" y="162" class="node-title">Done</text>
+  <text x="980" y="182" class="node-sub">None fallback:</text>
+  <text x="980" y="198" class="node-sub">1 re-check</text>
+  <text x="980" y="212" class="node-sub">per batch</text>
+
+  <!-- Revision miss/bump loop -->
+  <path d="M 782 232 L 782 288 L 162 288 L 162 228" fill="none" stroke="#cf222e" stroke-width="2" stroke-dasharray="6,4" marker-end="url(#arrow-red)"/>
+  <text x="275" y="280" class="edge-label-red">Revision changed (nested register_hoisted / free): re-collect &amp; resume at skip = done</text>
+
+  <rect x="44" y="310" width="1034" height="66" rx="8" fill="#ffffff" stroke="#0969da" stroke-width="2"/>
+  <text x="60" y="334" class="node-title">Host Revision Counter (crates/terminus/src/tree/arena.rs)</text>
+  <text x="60" y="354" class="code">DocumentLayoutState::hoisted_revision</text>
+  <text x="345" y="354" class="node-sub">Bumped on register_hoisted() insert/move/remove and hoisted_to.remove() in free()</text>
+
+  <!-- Section B: Paragraph Refresh -->
+  <rect x="24" y="414" width="1072" height="322" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="42" y="440" class="section-title">2. Dirty-Gated Paragraph Fast Path (crates/terminus/src/layout/text_block.rs &amp; inline_flow.rs)</text>
+
+  <rect x="44" y="468" width="224" height="106" rx="8" fill="#ffffff" stroke="#0969da" stroke-width="2.5"/>
+  <text x="58" y="492" class="node-title">Invalidation Producers</text>
+  <text x="58" y="512" class="code">mark_paragraph_dirty()</text>
+  <text x="58" y="530" class="node-sub">- DOM &amp; text edits (invalidate_layout)</text>
+  <text x="58" y="546" class="node-sub">- Style refresh.changed (incl. color)</text>
+  <text x="58" y="562" class="node-sub">- Anonymous box &amp; font generation</text>
+
+  <line x1="268" y1="521" x2="320" y2="521" stroke="#4b5563" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <rect x="324" y="464" width="290" height="114" rx="8" fill="#fff5f5" stroke="#cf222e" stroke-width="3"/>
+  <text x="338" y="488" class="node-title">Fast-Path Gate in refresh()</text>
+  <text x="338" y="508" class="code">!store.dirty</text>
+  <text x="338" y="524" class="code">&amp;&amp; store.font_generation == gen</text>
+  <text x="338" y="540" class="code">&amp;&amp; (!basis_sensitive_insets</text>
+  <text x="338" y="556" class="code">    || verified_basis == basis_bits)</text>
+  <text x="338" y="572" class="node-sub">Checked before any tree walk</text>
+
+  <line x1="614" y1="504" x2="682" y2="486" stroke="#1a7f37" stroke-width="2" marker-end="url(#arrow-green)"/>
+  <text x="618" y="486" class="edge-label-green">clean</text>
+
+  <rect x="686" y="454" width="390" height="82" rx="8" fill="#f0fdf4" stroke="#1a7f37" stroke-width="2.5"/>
+  <text x="702" y="478" class="node-title">Skip Walk &amp; Return Cached atoms / out_of_flow</text>
+  <text x="702" y="498" class="node-sub">Release: O(1) clone of cached NodeSlot lists, proceed to line break.</text>
+  <text x="702" y="516" class="code">#[cfg(debug_assertions)]: walk &amp; debug_assert_eq!(fingerprint, atoms)</text>
+
+  <line x1="614" y1="544" x2="682" y2="588" stroke="#4b5563" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <text x="618" y="582" class="edge-label">dirty / % insets</text>
+
+  <rect x="686" y="552" width="390" height="92" rx="8" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+  <text x="702" y="576" class="node-title">Full Refresh &amp; Fingerprint Check</text>
+  <text x="702" y="596" class="node-sub">Re-collect runs/insets, hash stamp, rebuild or set_style(),</text>
+  <text x="702" y="612" class="node-sub">update basis_sensitive_insets (via style_edges_depend_on_inline_basis),</text>
+  <text x="702" y="628" class="code">store.dirty = false; store.font_generation = gen;</text>
+
+  <rect x="44" y="662" width="1032" height="54" rx="8" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="60" y="685" class="node-title">Unchanged Boundary</text>
+  <text x="60" y="703" class="node-sub">Relative layout scratch buffers (compute/relative.rs) and seldon's text shaping/break memo stay unchanged.</text>
+</svg>
