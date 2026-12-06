@@ -49,7 +49,6 @@
 //! the shadow root itself queries that tree instead.
 
 use std::fmt;
-use std::sync::LazyLock;
 
 use selectors::attr::{AttrSelectorOperator, ParsedCaseSensitivity};
 use selectors::matching::{
@@ -58,19 +57,17 @@ use selectors::matching::{
 };
 use selectors::parser::Component;
 use selectors::{Element, SelectorList};
-use stylo::LocalName;
 use stylo::context::QuirksMode;
 use stylo::dom::{TDocument, TNode, TShadowRoot};
 use stylo::dom_apis::{self, MayUseInvalidation, QueryAll, QueryFirst};
 use stylo::selector_parser::{SelectorImpl, SelectorParser};
 use stylo_atoms::Atom;
 
+use crate::style::invalidation::ID;
 use crate::tree::arena::DOCUMENT_NODE_ID;
 use crate::tree::document::{Document, NodeId};
 use crate::tree::id_index::cmp_tree_order;
 use crate::tree::node::Node;
-
-static ID_ATTR: LazyLock<LocalName> = LazyLock::new(|| LocalName::from("id"));
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InvalidSelector {
@@ -302,7 +299,7 @@ impl<T: Sync> Document<T> {
         if collected.is_empty() {
             return Some(collected);
         }
-        let nodes = self.arenas().nodes_slice();
+        let nodes = self.arenas().nodes();
         collected.sort_unstable_by(|&a, &b| cmp_tree_order(nodes, scope, a, b));
         collected.dedup();
         Some(self.match_id_candidates(root_node, scope, &collected, list, first_only))
@@ -404,7 +401,7 @@ fn exact_id_component(component: &Component<SelectorImpl>) -> Option<&Atom> {
             local_name,
             value,
             case_sensitivity,
-        } if *local_name == *ID_ATTR
+        } if *local_name == *ID
             && matches!(
                 case_sensitivity,
                 ParsedCaseSensitivity::ExplicitCaseSensitive | ParsedCaseSensitivity::CaseSensitive

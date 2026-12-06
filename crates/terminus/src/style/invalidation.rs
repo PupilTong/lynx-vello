@@ -52,7 +52,7 @@ const STRUCTURE_SENSITIVE: ElementSelectorFlags = ElementSelectorFlags::HAS_SLOW
     .union(ElementSelectorFlags::MAY_HAVE_TREE_COUNTING_FUNCTION);
 
 static CLASS: LazyLock<LocalName> = LazyLock::new(|| LocalName::from("class"));
-static ID: LazyLock<LocalName> = LazyLock::new(|| LocalName::from("id"));
+pub(super) static ID: LazyLock<LocalName> = LazyLock::new(|| LocalName::from("id"));
 static STYLE: LazyLock<LocalName> = LazyLock::new(|| LocalName::from("style"));
 static LANG: LazyLock<LocalName> = LazyLock::new(|| LocalName::from("lang"));
 static PART: LazyLock<LocalName> = LazyLock::new(|| LocalName::from("part"));

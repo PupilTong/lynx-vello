@@ -159,9 +159,6 @@ impl<'a, T: Sync> TDocument for &'a Node<T> {
         debug_assert!(Node::is_document(self));
         self.document_lock()
     }
-    // `elements_with_id` keeps `Err(())` because Stylo requires `&'a [&'a Node<T>]`,
-    // which cannot borrow into a growable `Vec` arena without `unsafe`; `style::query`
-    // answers `#id` queries directly from `TreeArenas::id_index`.
 }
 
 impl<'a, T: Sync> TShadowRoot for &'a Node<T> {

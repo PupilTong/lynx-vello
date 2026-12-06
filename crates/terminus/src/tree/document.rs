@@ -408,8 +408,9 @@ impl<T> Document<T> {
         self.tree.get(id)
     }
 
+    #[cfg(test)]
     #[must_use]
-    pub fn get_element_by_id(&self, id: &str) -> Option<NodeId> {
+    pub(crate) fn get_element_by_id(&self, id: &str) -> Option<NodeId> {
         if id.is_empty() {
             return None;
         }
@@ -501,7 +502,7 @@ impl<T> Document<T> {
         let child_slot = self.live_slot(child);
         self.tree.insert_child(parent_slot, index, child_slot);
         let appended = index + 1 == self.live(parent).children.len();
-        self.note_id_subtree_inserted(parent, child);
+        self.note_id_subtree_change(parent, child, IdSubtreeOp::Insert);
         let contains_custom_elements = self.note_custom_subtree_inserted(child);
 
         self.note_moved_subtree(child);
@@ -617,7 +618,7 @@ impl<T> Document<T> {
         self.invalidate_layout(child);
 
         let removed_index = self.tree.remove_child(parent, child);
-        self.note_id_subtree_removed(parent, child);
+        self.note_id_subtree_change(parent, child, IdSubtreeOp::Remove);
         self.note_slot_assignment_removed(parent, child);
         if self.live(parent).in_svg_namespace() {
             self.note_svg_change(parent);
@@ -790,36 +791,15 @@ impl<T> Document<T> {
         }
     }
 
-    fn note_id_subtree_inserted(&mut self, parent: NodeId, child: NodeId) {
+    fn note_id_subtree_change(&mut self, parent: NodeId, child: NodeId, op: IdSubtreeOp) {
+        if matches!(op, IdSubtreeOp::Remove) && self.tree.id_index().is_empty() {
+            return;
+        }
         if !self.live(child).subtree_may_have_id() {
             return;
         }
-        self.mark_ancestors_may_have_id(parent);
-        let Some(scope) = self.tree.tree_scope_root(parent) else {
-            return;
-        };
-        let mut stack = vec![child];
-        while let Some(current) = stack.pop() {
-            let Some(node) = self.tree.get(current) else {
-                continue;
-            };
-            if !node.subtree_may_have_id() {
-                continue;
-            }
-            let id_atom = node.id_attribute.clone();
-            let children = node.child_slots();
-            if !children.is_empty() {
-                stack.extend(children.iter().rev().copied());
-            }
-            if let Some(atom) = id_atom {
-                self.tree.insert_id(scope, atom, current);
-            }
-        }
-    }
-
-    fn note_id_subtree_removed(&mut self, parent: NodeId, child: NodeId) {
-        if self.tree.id_index().is_empty() || !self.live(child).subtree_may_have_id() {
-            return;
+        if matches!(op, IdSubtreeOp::Insert) {
+            self.mark_ancestors_may_have_id(parent);
         }
         let Some(scope) = self.tree.tree_scope_root(parent) else {
             return;
@@ -838,7 +818,10 @@ impl<T> Document<T> {
                 stack.extend(children.iter().rev().copied());
             }
             if let Some(atom) = id_atom {
-                self.tree.remove_id(scope, &atom, current);
+                match op {
+                    IdSubtreeOp::Insert => self.tree.insert_id(scope, atom, current),
+                    IdSubtreeOp::Remove => self.tree.remove_id(scope, &atom, current),
+                }
             }
         }
     }
@@ -1056,6 +1039,12 @@ impl Drop for FlushPhaseToken {
     fn drop(&mut self) {
         self.flag.store(false, Ordering::Release);
     }
+}
+
+#[derive(Clone, Copy)]
+enum IdSubtreeOp {
+    Insert,
+    Remove,
 }
 
 #[cfg(test)]
@@ -1606,7 +1595,6 @@ pub(crate) mod tests {
         let page = doc.document_element().id();
         doc.assert_id_index_consistent();
 
-        // Set IDs on document element and empty string ID behavior.
         doc.set_id_attribute(page, Some(""));
         doc.assert_id_index_consistent();
         assert_eq!(doc.get_element_by_id(""), None);
@@ -1614,7 +1602,6 @@ pub(crate) mod tests {
         doc.assert_id_index_consistent();
         assert_eq!(doc.get_element_by_id("root"), Some(page));
 
-        // Detached subtree built with IDs, then attached.
         let branch = doc.create_element("view", ());
         let child_a = doc.create_element("view", ());
         let child_b = doc.create_element("view", ());
@@ -1631,19 +1618,16 @@ pub(crate) mod tests {
         assert_eq!(doc.get_element_by_id("dup"), Some(branch));
         assert_eq!(doc.get_element_by_id("a"), Some(child_a));
 
-        // Insert a new duplicate before `branch`.
         let earlier = doc.create_element("view", ());
         doc.set_id_attribute(earlier, Some("dup"));
         doc.insert_before(page, earlier, Some(branch));
         doc.assert_id_index_consistent();
         assert_eq!(doc.get_element_by_id("dup"), Some(earlier));
 
-        // Swap `earlier` and `branch`.
         doc.swap_element(earlier, branch);
         doc.assert_id_index_consistent();
         assert_eq!(doc.get_element_by_id("dup"), Some(branch));
 
-        // Shadow root isolation + nested shadow root + move into shadow.
         let shadow = doc.attach_shadow(child_a, crate::tree::shadow::ShadowRootMode::Open);
         let s_inner = doc.create_element("view", ());
         doc.set_id_attribute(s_inner, Some("dup"));
@@ -1657,29 +1641,22 @@ pub(crate) mod tests {
         doc.append_child(nested_shadow, nested_el);
         doc.assert_id_index_consistent();
 
-        // Move `earlier` from document tree into `shadow`.
         doc.insert_before(shadow, earlier, Some(s_inner));
         doc.assert_id_index_consistent();
 
-        // Remove `id` attribute.
         doc.remove_attribute(branch, "id");
         doc.assert_id_index_consistent();
         assert_eq!(doc.get_element_by_id("dup"), Some(child_b));
 
-        // `drop_element(branch)` detaches `child_a` (with `shadow`) and `child_b`, removing
-        // `child_b` from doc index.
         doc.drop_element(branch);
         doc.assert_id_index_consistent();
         assert_eq!(doc.get_element_by_id("dup"), None);
         assert_eq!(doc.get_element_by_id("a"), None);
 
-        // Re-attach `child_a` (which brings `shadow` and `nested_shadow` back, though shadow scopes
-        // stayed isolated).
         doc.append_child(page, child_a);
         doc.assert_id_index_consistent();
         assert_eq!(doc.get_element_by_id("a"), Some(child_a));
 
-        // `drop_subtree(child_a)` frees `child_a` and both shadow roots cleanly.
         doc.drop_subtree(child_a);
         doc.assert_id_index_consistent();
         assert_eq!(doc.get_element_by_id("a"), None);
