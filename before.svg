@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-focus" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+    <style>
+      .title { font: 700 17px sans-serif; fill: #0f172a; }
+      .lane { font: 700 13px sans-serif; fill: #334155; }
+      .box { fill: #f8fafc; stroke: #64748b; stroke-width: 1.5; rx: 8; }
+      .focus { fill: #fff5f5; stroke: #d73a49; stroke-width: 3; rx: 8; }
+      .lbl { font: 600 13px sans-serif; fill: #0f172a; }
+      .sub { font: 400 11.5px monospace; fill: #334155; }
+      .note { font: 600 11.5px sans-serif; fill: #b91c1c; }
+      .edge { stroke: #475569; stroke-width: 1.75; fill: none; marker-end: url(#arrow); }
+      .edge-focus { stroke: #d73a49; stroke-width: 2.25; fill: none; marker-end: url(#arrow-focus); }
+    </style>
+  </defs>
+
+  <rect width="960" height="540" fill="#ffffff"/>
+  <text x="28" y="34" class="title">Before: Duplicate Script Allocations and Unshared / Copied CGImageSource</text>
+
+  <rect x="20" y="52" width="920" height="205" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1" rx="10"/>
+  <text x="34" y="74" class="lane">1. bobcat-source::ContainerSources — dual-registered aliases allocate twice</text>
+
+  <rect x="36" y="110" width="190" height="84" class="box"/>
+  <text x="50" y="136" class="lbl">Container Section</text>
+  <text x="50" y="156" class="sub">custom_sections["n"]</text>
+  <text x="50" y="174" class="sub">manifest["/n"]</text>
+
+  <rect x="280" y="92" width="235" height="56" class="box"/>
+  <text x="294" y="116" class="lbl">scripts.insert(P/n)</text>
+  <text x="294" y="135" class="sub">Arc::from(source) #1</text>
+
+  <rect x="280" y="168" width="235" height="64" class="focus"/>
+  <text x="294" y="191" class="lbl">scripts.insert(P/n.js)</text>
+  <text x="294" y="209" class="sub">Arc::from(source) #2</text>
+  <text x="294" y="224" class="note">Re-wraps &amp; re-allocates</text>
+
+  <rect x="575" y="106" width="345" height="94" class="focus"/>
+  <text x="592" y="132" class="lbl">Registry::Bytes (2 copies)</text>
+  <text x="592" y="154" class="sub">P/n    -&gt; Arc&lt;str&gt; buffer A</text>
+  <text x="592" y="172" class="sub">P/n.js -&gt; Arc&lt;str&gt; buffer B</text>
+  <text x="592" y="190" class="note">2x heap memory for identical wrapped text</text>
+
+  <path d="M 226 138 L 278 120" class="edge"/>
+  <path d="M 226 168 L 278 198" class="edge-focus"/>
+  <path d="M 515 120 L 573 142" class="edge"/>
+  <path d="M 515 200 L 573 166" class="edge-focus"/>
+
+  <rect x="20" y="274" width="920" height="246" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1" rx="10"/>
+  <text x="34" y="298" class="lane">2. bobcat-resources::decode::imageio — separate CFDataCreate copies &amp; opens</text>
+
+  <rect x="36" y="360" width="175" height="86" class="box"/>
+  <text x="50" y="388" class="lbl">images::load</text>
+  <text x="50" y="408" class="sub">encoded: Bytes</text>
+  <text x="50" y="426" class="sub">format: ImageFormat</text>
+
+  <rect x="268" y="320" width="248" height="68" class="focus"/>
+  <text x="282" y="344" class="lbl">1. decode_job (frame 0)</text>
+  <text x="282" y="363" class="sub">CFDataCreate (copy #1)</text>
+  <text x="282" y="379" class="note">Opens &amp; drops CGImageSource #1</text>
+
+  <rect x="268" y="408" width="248" height="68" class="focus"/>
+  <text x="282" y="432" class="lbl">2. frames_job (metadata)</text>
+  <text x="282" y="451" class="sub">CFDataCreate (copy #2)</text>
+  <text x="282" y="467" class="note">Re-parses CGImageSource #2</text>
+
+  <rect x="575" y="342" width="345" height="118" class="focus"/>
+  <text x="592" y="368" class="lbl">3. Opened cache (decode_frame)</text>
+  <text x="592" y="389" class="sub">CFDataCreate (copy #3)</text>
+  <text x="592" y="407" class="sub">Opens CGImageSource #3 on frame 1</text>
+  <text x="592" y="427" class="note">Count-bounded only (16 entries, no byte cap)</text>
+  <text x="592" y="444" class="note">3 full buffer copies + 3 container parses</text>
+
+  <path d="M 211 384 L 266 356" class="edge-focus"/>
+  <path d="M 211 422 L 266 440" class="edge-focus"/>
+  <path d="M 516 440 L 573 412" class="edge-focus"/>
+</svg>

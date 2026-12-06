@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="585" viewBox="0 0 960 585">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-focus" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+    <style>
+      .title { font: 700 17px sans-serif; fill: #0f172a; }
+      .lane { font: 700 13px sans-serif; fill: #334155; }
+      .box { fill: #f8fafc; stroke: #64748b; stroke-width: 1.5; rx: 8; }
+      .focus { fill: #fff5f5; stroke: #d73a49; stroke-width: 3; rx: 8; }
+      .lbl { font: 600 13px sans-serif; fill: #0f172a; }
+      .sub { font: 400 11.5px monospace; fill: #334155; }
+      .note { font: 600 11.5px sans-serif; fill: #b91c1c; }
+      .edge { stroke: #475569; stroke-width: 1.75; fill: none; marker-end: url(#arrow); }
+      .edge-focus { stroke: #d73a49; stroke-width: 2.25; fill: none; marker-end: url(#arrow-focus); }
+    </style>
+  </defs>
+
+  <rect width="960" height="585" fill="#ffffff"/>
+  <text x="28" y="34" class="title">After: Shared Script Arc&lt;str&gt; Aliases &amp; CFAllocator Zero-Copy CGImageSource</text>
+
+  <rect x="20" y="52" width="920" height="215" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1" rx="10"/>
+  <text x="34" y="74" class="lane">1. bobcat-source::ContainerSources — Scripts::interned shares one Arc&lt;str&gt;</text>
+
+  <rect x="36" y="114" width="185" height="86" class="box"/>
+  <text x="50" y="140" class="lbl">Container Section</text>
+  <text x="50" y="160" class="sub">custom_sections["n"]</text>
+  <text x="50" y="178" class="sub">manifest["/n"]</text>
+
+  <rect x="268" y="100" width="250" height="114" class="focus"/>
+  <text x="282" y="125" class="lbl">Scripts::interned</text>
+  <text x="282" y="145" class="sub">interned: HashSet&lt;Arc&lt;str&gt;&gt;</text>
+  <text x="282" y="164" class="sub">insert() -&gt; Arc::clone</text>
+  <text x="282" y="182" class="sub">insert_text() for bare alias</text>
+  <text x="282" y="201" class="note">One Arc&lt;str&gt; per wrapped text</text>
+
+  <rect x="568" y="92" width="152" height="52" class="box"/>
+  <text x="582" y="114" class="lbl">P/n</text>
+  <text x="582" y="132" class="sub">Arc::clone(text)</text>
+
+  <rect x="568" y="168" width="152" height="52" class="box"/>
+  <text x="582" y="190" class="lbl">P/n.js</text>
+  <text x="582" y="208" class="sub">Arc::clone(text)</text>
+
+  <rect x="760" y="110" width="164" height="92" class="focus"/>
+  <text x="774" y="136" class="lbl">Shared Backing</text>
+  <text x="774" y="156" class="sub">1 Arc&lt;str&gt; buffer</text>
+  <text x="774" y="174" class="sub">Registry::Bytes</text>
+  <text x="774" y="192" class="note">Zero duplicate RAM</text>
+
+  <path d="M 221 157 L 266 157" class="edge-focus"/>
+  <path d="M 518 136 L 566 118" class="edge"/>
+  <path d="M 518 178 L 566 194" class="edge"/>
+  <path d="M 720 118 L 758 142" class="edge-focus"/>
+  <path d="M 720 194 L 758 170" class="edge-focus"/>
+
+  <rect x="20" y="284" width="920" height="282" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1" rx="10"/>
+  <text x="34" y="308" class="lane">2. vant + bobcat-resources — decode_and_frames_blocking &amp; CFAllocator lifetime ownership</text>
+
+  <rect x="36" y="378" width="165" height="92" class="box"/>
+  <text x="50" y="404" class="lbl">images::load</text>
+  <text x="50" y="424" class="sub">decode_and_frames</text>
+  <text x="50" y="442" class="sub">(bytes: &amp;Bytes)</text>
+  <text x="50" y="459" class="sub">single blocking job</text>
+
+  <rect x="246" y="324" width="276" height="72" class="box"/>
+  <text x="260" y="347" class="lbl">Still (!format.may_animate())</text>
+  <text x="260" y="366" class="sub">open_owned -&gt; decode frame 0</text>
+  <text x="260" y="383" class="sub">skips OPENED (decode(&amp;[u8]) skips too)</text>
+
+  <rect x="246" y="418" width="276" height="122" class="focus"/>
+  <text x="260" y="442" class="lbl">Animated (format.may_animate())</text>
+  <text x="260" y="461" class="sub">1. open_owned -&gt; frame 0 + frames</text>
+  <text x="260" y="479" class="sub">2. if animated, seed OPENED</text>
+  <text x="260" y="497" class="sub">3. frames / decode_frame reuse it</text>
+  <text x="260" y="517" class="note">Cap: 16 entries &amp; 16 MiB (LRU)</text>
+  <text x="260" y="532" class="note">Still PNGs never enter OPENED</text>
+
+  <rect x="572" y="346" width="352" height="176" class="focus"/>
+  <text x="588" y="372" class="lbl">Zero-Copy CFData Ownership</text>
+  <text x="588" y="394" class="sub">CFDataCreateWithBytesNoCopy(</text>
+  <text x="588" y="411" class="sub">  ptr, len, custom_cf_allocator)</text>
+  <text x="588" y="434" class="sub">CFAllocatorContext.info = Box&lt;Bytes&gt;</text>
+  <text x="588" y="452" class="sub">deallocate() drops Box&lt;Bytes&gt;</text>
+  <text x="588" y="476" class="note">Buffer stays live while ANY CF/ImageIO</text>
+  <text x="588" y="493" class="note">retain exists; drops at CF retain count 0</text>
+  <text x="588" y="510" class="sub">Borrowed decode(&amp;[u8]) uses CFDataCreate</text>
+
+  <path d="M 201 398 L 244 364" class="edge"/>
+  <path d="M 201 444 L 244 468" class="edge-focus"/>
+  <path d="M 522 360 L 570 392" class="edge"/>
+  <path d="M 522 478 L 570 448" class="edge-focus"/>
+</svg>
