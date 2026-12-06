@@ -42,37 +42,56 @@ impl FetchSharedOutcome {
 }
 
 type FetchResult = Result<FetchSharedOutcome, LynxViewError>;
-type PendingFetch = watch::Receiver<Option<FetchResult>>;
+struct FetchWaiter {
+    destination: Destination,
+    timed: bool,
+    initiator: bool,
+}
+
+struct PendingFetch {
+    token: Arc<()>,
+    waiters: Vec<FetchWaiter>,
+}
 
 #[derive(Default)]
 pub(crate) struct InFlightFetches(Mutex<FxHashMap<Url, PendingFetch>>);
 
 impl InFlightFetches {
-    fn cancel_if_unused(&self, url: &Url, sender: &watch::Sender<Option<FetchResult>>) -> bool {
+    fn is_cancelled(&self, url: &Url, token: &Arc<()>) -> bool {
         let mut entries = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let same = entries
-            .get(url)
-            .is_some_and(|rx| rx.same_channel(&sender.subscribe()));
-        if same && sender.receiver_count() <= 1 {
+        let Some(pending) = entries.get_mut(url) else {
+            return true;
+        };
+        if !Arc::ptr_eq(&pending.token, token) {
+            return true;
+        }
+        pending
+            .waiters
+            .retain(|waiter| !waiter.destination.is_cancelled());
+        if pending.waiters.is_empty() {
             entries.remove(url);
             return true;
         }
         false
     }
 
-    fn remove_if_same(&self, url: &Url, sender: &watch::Sender<Option<FetchResult>>) {
+    fn take_if_same(&self, url: &Url, token: &Arc<()>) -> Vec<FetchWaiter> {
         let mut entries = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if entries
             .get(url)
-            .is_some_and(|rx| rx.same_channel(&sender.subscribe()))
+            .is_some_and(|pending| Arc::ptr_eq(&pending.token, token))
         {
-            entries.remove(url);
+            entries
+                .remove(url)
+                .map_or_else(Vec::new, |pending| pending.waiters)
+        } else {
+            Vec::new()
         }
     }
 
@@ -82,6 +101,15 @@ impl InFlightFetches {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .is_empty()
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    fn waiter_count(&self, url: &Url) -> usize {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(url)
+            .map_or(0, |pending| pending.waiters.len())
     }
 }
 
@@ -128,7 +156,7 @@ impl Destination {
 
 enum LoadSink {
     Source(Destination),
-    Fetch(watch::Sender<Option<FetchResult>>),
+    Fetch(Arc<()>),
 }
 
 enum Prepared {
@@ -140,7 +168,7 @@ impl LoadSink {
     fn is_cancelled<P: Platform>(&self, shared: &SharedHandle<P>, url: &Url) -> bool {
         match self {
             Self::Source(destination) => destination.is_cancelled(),
-            Self::Fetch(sender) => shared.in_flight_fetches.cancel_if_unused(url, sender),
+            Self::Fetch(token) => shared.in_flight_fetches.is_cancelled(url, token),
         }
     }
 
@@ -149,9 +177,19 @@ impl LoadSink {
             (Self::Source(destination), Prepared::Source(result)) => {
                 destination.complete(preloaded(shared, result).await);
             }
-            (Self::Fetch(sender), Prepared::Fetch(result)) => {
-                shared.in_flight_fetches.remove_if_same(url, &sender);
-                let _ = sender.send(Some(result));
+            (Self::Fetch(token), Prepared::Fetch(result)) => {
+                let waiters = shared.in_flight_fetches.take_if_same(url, &token);
+                for waiter in waiters {
+                    let outcome = result
+                        .as_ref()
+                        .map(|outcome| {
+                            LoadedSource::Fetched(
+                                outcome.for_caller(waiter.timed, waiter.initiator),
+                            )
+                        })
+                        .map_err(Clone::clone);
+                    waiter.destination.complete(outcome);
+                }
             }
             _ => unreachable!("load sink kind always matches prepared result kind"),
         }
@@ -160,9 +198,11 @@ impl LoadSink {
     fn fail<P: Platform>(self, shared: &SharedHandle<P>, url: &Url, error: LynxViewError) {
         match self {
             Self::Source(destination) => destination.complete(Err(error)),
-            Self::Fetch(sender) => {
-                shared.in_flight_fetches.remove_if_same(url, &sender);
-                let _ = sender.send(Some(Err(error)));
+            Self::Fetch(token) => {
+                let waiters = shared.in_flight_fetches.take_if_same(url, &token);
+                for waiter in waiters {
+                    waiter.destination.complete(Err(error.clone()));
+                }
             }
         }
     }
@@ -211,59 +251,51 @@ async fn answer_cached_style(mut response: CachedStyle, completion: SourceComple
     }
 }
 
-enum FetchLoad {
-    AlreadyFetched(FetchOutcome),
-    Pending {
-        receiver: PendingFetch,
-        initiator: bool,
-    },
-}
-
-fn coalesced_fetch<P: Platform>(resources: &Resources<P>, url: Url, timed: bool) -> FetchLoad {
+fn request_fetch<P: Platform>(
+    resources: &Resources<P>,
+    url: Url,
+    timed: bool,
+    destination: Destination,
+) {
+    if destination.is_cancelled() {
+        return;
+    }
     let mut entries = resources
         .shared
         .in_flight_fetches
         .0
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(receiver) = entries.get(&url)
-        && receiver.has_changed().is_ok()
-    {
-        return FetchLoad::Pending {
-            receiver: receiver.clone(),
+    if let Some(pending) = entries.get_mut(&url) {
+        pending
+            .waiters
+            .retain(|waiter| !waiter.destination.is_cancelled());
+        pending.waiters.push(FetchWaiter {
+            destination,
+            timed,
             initiator: false,
-        };
+        });
+        return;
     }
     if let Some(outcome) = resources.shared.fetches.outcome(&url, timed) {
-        return FetchLoad::AlreadyFetched(outcome);
+        drop(entries);
+        destination.complete(Ok(LoadedSource::Fetched(outcome)));
+        return;
     }
-    let (sender, receiver) = watch::channel(None);
-    entries.insert(url.clone(), receiver.clone());
+    let token = Arc::new(());
+    entries.insert(
+        url.clone(),
+        PendingFetch {
+            token: Arc::clone(&token),
+            waiters: vec![FetchWaiter {
+                destination,
+                timed,
+                initiator: true,
+            }],
+        },
+    );
     drop(entries);
-    start(resources, url, SourceKind::Fetch, LoadSink::Fetch(sender));
-    FetchLoad::Pending {
-        receiver,
-        initiator: true,
-    }
-}
-
-async fn answer_in_flight_fetch(
-    mut receiver: PendingFetch,
-    completion: SourceCompletion,
-    timed: bool,
-    initiator: bool,
-) {
-    let result = receiver.wait_for(Option::is_some).await.map(|value| {
-        value
-            .as_ref()
-            .expect("wait_for required a completed result")
-            .as_ref()
-            .map(|outcome| LoadedSource::Fetched(outcome.for_caller(timed, initiator)))
-            .map_err(Clone::clone)
-    });
-    if let Ok(result) = result {
-        completion.complete(result);
-    }
+    start(resources, url, SourceKind::Fetch, LoadSink::Fetch(token));
 }
 
 pub(crate) fn request<P: Platform>(
@@ -304,21 +336,9 @@ pub(crate) fn request<P: Platform>(
             #[cfg(target_arch = "wasm32")]
             wasm_bindgen_futures::spawn_local(answer);
         }
-        SourceKind::Fetch => match coalesced_fetch(resources, url, timed) {
-            FetchLoad::AlreadyFetched(outcome) => {
-                completion.complete(Ok(LoadedSource::Fetched(outcome)));
-            }
-            FetchLoad::Pending {
-                receiver,
-                initiator,
-            } => {
-                let answer = answer_in_flight_fetch(receiver, completion, timed, initiator);
-                #[cfg(not(target_arch = "wasm32"))]
-                resources.executor.spawn(answer);
-                #[cfg(target_arch = "wasm32")]
-                wasm_bindgen_futures::spawn_local(answer);
-            }
-        },
+        SourceKind::Fetch => {
+            request_fetch(resources, url, timed, Destination::Request(completion));
+        }
         SourceKind::Script | SourceKind::Font => {
             start(
                 resources,

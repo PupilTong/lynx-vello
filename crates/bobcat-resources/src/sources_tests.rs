@@ -49,10 +49,7 @@ fn load(resources: &Resources, url: &str, kind: SourceKind) -> CachedStyle {
     let url = Url::parse(url).expect("a URL");
     let (sender, response) = watch::channel(None);
     if kind == SourceKind::Fetch {
-        let fetch = start_test_fetch(resources, url, false);
-        resources.executor.spawn(async move {
-            let _ = sender.send(Some(fetch.finish().await));
-        });
+        request_fetch(resources, url, false, Destination::Cache(sender));
     } else {
         start(
             resources,
@@ -64,58 +61,22 @@ fn load(resources: &Resources, url: &str, kind: SourceKind) -> CachedStyle {
     response
 }
 
-enum TestFetch {
-    Ready(SourceResult),
-    Pending {
-        receiver: PendingFetch,
-        timed: bool,
-        initiator: bool,
-    },
-}
+struct TestFetch(CachedStyle);
 
 impl TestFetch {
     fn is_pending(&self) -> bool {
-        matches!(self, Self::Pending { receiver, .. } if receiver.borrow().is_none())
+        self.0.borrow().is_none()
     }
 
     async fn finish(self) -> SourceResult {
-        match self {
-            Self::Ready(result) => result,
-            Self::Pending {
-                mut receiver,
-                timed,
-                initiator,
-            } => {
-                let value = tokio::time::timeout(
-                    Duration::from_secs(10),
-                    receiver.wait_for(Option::is_some),
-                )
-                .await
-                .expect("fetch load finishes")
-                .expect("loader answers");
-                value
-                    .as_ref()
-                    .expect("wait_for required a completed result")
-                    .as_ref()
-                    .map(|outcome| LoadedSource::Fetched(outcome.for_caller(timed, initiator)))
-                    .map_err(Clone::clone)
-            }
-        }
+        result(self.0).await
     }
 }
 
 fn start_test_fetch(resources: &Resources, url: Url, timed: bool) -> TestFetch {
-    match coalesced_fetch(resources, url, timed) {
-        FetchLoad::AlreadyFetched(outcome) => TestFetch::Ready(Ok(LoadedSource::Fetched(outcome))),
-        FetchLoad::Pending {
-            receiver,
-            initiator,
-        } => TestFetch::Pending {
-            receiver,
-            timed,
-            initiator,
-        },
-    }
+    let (sender, receiver) = watch::channel(None);
+    request_fetch(resources, url, timed, Destination::Cache(sender));
+    TestFetch(receiver)
 }
 
 fn load_specifier_fetch(resources: &Resources, specifier: &str, timed: bool) -> TestFetch {
@@ -1540,12 +1501,66 @@ async fn failed_coalesced_fetch_notifies_all_waiters_and_clears_in_flight_entry_
     assert!(probe("app:///page/retry.bundle"));
 }
 
-#[tokio::test]
-async fn cancelling_all_fetch_waiters_aborts_before_install_and_clears_entry() {
-    let installer = Arc::new(ScriptInstaller {
-        installed: Mutex::new(Vec::new()),
-    });
-    let resources = installing(Arc::clone(&installer));
+fn drain_view_events(
+    view: &mut bobcat_core::LynxView<crate::ViewResources>,
+    logged: &mut Vec<String>,
+) {
+    for event in view.pump() {
+        match event {
+            bobcat_core::EngineEvent::ConsoleMessage { message, .. } => logged.push(message),
+            bobcat_core::EngineEvent::StartupFailed(error) => panic!("startup failed: {error}"),
+            bobcat_core::EngineEvent::ScriptRunError(error)
+            | bobcat_core::EngineEvent::ListenerFailed(error)
+            | bobcat_core::EngineEvent::TimerFailed(error)
+            | bobcat_core::EngineEvent::Panicked(error)
+            | bobcat_core::EngineEvent::WorkerThrew { error, .. }
+            | bobcat_core::EngineEvent::WorkerEnded { error, .. } => {
+                panic!(
+                    "unexpected runtime error: {} (logged={logged:?})",
+                    error.message
+                );
+            }
+            _ => {}
+        }
+    }
+}
+
+async fn pump_until(
+    view: &mut bobcat_core::LynxView<crate::ViewResources>,
+    logged: &mut Vec<String>,
+    what: &str,
+    mut ready: impl FnMut(&[String]) -> bool,
+) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            drain_view_events(view, logged);
+            if ready(logged) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .expect(what);
+}
+
+fn cancel_view(
+    group: &bobcat_core::LynxGroup,
+    resources: &Resources,
+) -> bobcat_core::LynxView<crate::ViewResources> {
+    let sources = bobcat_core::ViewSources::new(
+        "app:///page/",
+        "app:///page/main.js",
+        bobcat_core::ScreenMetrics::for_viewport(32.0, 24.0, 1.0),
+        bobcat_core::DeviceSize::new(32.0, 24.0),
+        "en-US",
+    );
+    group
+        .create_lynx_view(32.0, 24.0, 1.0, resources.builder(), Vec::new(), sources)
+        .expect("view starts")
+}
+
+fn register_cancel_test_assets(resources: &Resources) {
     resources
         .register(
             "app:///page/cancel.bundle",
@@ -1553,40 +1568,119 @@ async fn cancelling_all_fetch_waiters_aborts_before_install_and_clears_entry() {
             None,
         )
         .unwrap();
+    resources
+        .register(
+            "app:///page/main.js",
+            bobcat_source::mts_entry_source(
+                r"
+                await new Promise(function (resolve) {
+                    lynx.fetchBundle('/page/cancel.bundle', {}).then(function (info) {
+                        if (info.code !== 0) {
+                            throw new Error('fetch failed: ' + info.error_msg);
+                        }
+                        console.log('cancel-fetch-ok:' + info.code);
+                        resolve();
+                    });
+                });
+                ",
+            ),
+            Some("text/javascript"),
+        )
+        .unwrap();
+}
 
+#[tokio::test]
+async fn cancelling_all_fetch_waiters_aborts_before_install_and_clears_entry() {
+    let installer = Arc::new(ScriptInstaller {
+        installed: Mutex::new(Vec::new()),
+    });
+    let resources = installing(Arc::clone(&installer));
+    register_cancel_test_assets(&resources);
+    let (reports, _inbox) = bobcat_core::ImageInbox::new();
+    let probe = bobcat_core::resource::ResourceFetcher::fetch_probe(&resources.for_view(reports))
+        .expect("the reference fetcher always offers a probe");
+    let cancel_url = Url::parse("app:///page/cancel.bundle").unwrap();
+
+    let reads = Arc::new(AtomicUsize::new(0));
     let (started, pending) = mpsc::channel();
     let (release, gate) = mpsc::channel();
     let gate = Mutex::new(gate);
-    resources.shared.set_fetch_hook(Arc::new(move |_| {
-        let _ = started.send(());
-        let _ = gate.lock().unwrap().recv_timeout(Duration::from_secs(10));
+    resources.shared.set_fetch_hook(Arc::new({
+        let cancel_url = cancel_url.clone();
+        let reads = Arc::clone(&reads);
+        move |url| {
+            if *url == cancel_url {
+                reads.fetch_add(1, Ordering::SeqCst);
+                let _ = started.send(());
+                let _ = gate.lock().unwrap().recv_timeout(Duration::from_secs(10));
+            }
+        }
     }));
 
-    let dropped_waiter = load_specifier_fetch(&resources, "/page/cancel.bundle", false);
-    pending.recv_timeout(Duration::from_secs(10)).unwrap();
-    drop(dropped_waiter);
+    let group = bobcat_core::LynxGroup::new(
+        Arc::new(bobcat_core::NoWakeup),
+        bobcat_core::StyleThreads::Sequential,
+    )
+    .await
+    .expect("group starts");
+
+    let mut view = cancel_view(&group, &resources);
+    let mut logged = Vec::new();
+    pump_until(
+        &mut view,
+        &mut logged,
+        "phase 1 view starts cancel.bundle fetch",
+        |_| pending.try_recv().is_ok(),
+    )
+    .await;
+    drop(view);
     release.send(()).unwrap();
 
     tokio::time::timeout(Duration::from_secs(10), async {
         while !resources.shared.in_flight_fetches.is_empty() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
+            tokio::time::sleep(Duration::from_millis(2)).await;
         }
     })
     .await
-    .expect("in-flight fetch cleans up after cancellation");
+    .expect("in-flight fetch cleans up after view cancellation");
     assert!(installer.installed.lock().unwrap().is_empty());
+    assert!(!probe("app:///page/cancel.bundle"));
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
 
+    let mut view_a = cancel_view(&group, &resources);
+    let mut logged_a = Vec::new();
+    pump_until(
+        &mut view_a,
+        &mut logged_a,
+        "view_a starts cancel.bundle fetch",
+        |_| pending.try_recv().is_ok(),
+    )
+    .await;
+
+    let mut view_b = cancel_view(&group, &resources);
+    let mut logged_b = Vec::new();
+    pump_until(
+        &mut view_b,
+        &mut logged_b,
+        "view_b joins in-flight cancel.bundle fetch",
+        |_| resources.shared.in_flight_fetches.waiter_count(&cancel_url) == 2,
+    )
+    .await;
+
+    drop(view_a);
     release.send(()).unwrap();
-    let first = load_specifier_fetch(&resources, "/page/cancel.bundle", false);
-    pending.recv_timeout(Duration::from_secs(10)).unwrap();
-    let second = load_specifier_fetch(&resources, "/page/cancel.bundle", false);
-    drop(first);
-    release.send(()).unwrap();
-    assert!(matches!(
-        second.finish().await,
-        Ok(LoadedSource::Fetched(_))
-    ));
+
+    pump_until(
+        &mut view_b,
+        &mut logged_b,
+        "surviving view_b completes coalesced fetch",
+        |logged| logged.iter().any(|line| line == "cancel-fetch-ok:0"),
+    )
+    .await;
+    assert!(resources.shared.in_flight_fetches.is_empty());
     assert_eq!(installer.installed.lock().unwrap().len(), 1);
+    assert!(probe("app:///page/cancel.bundle"));
+    assert_eq!(reads.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]

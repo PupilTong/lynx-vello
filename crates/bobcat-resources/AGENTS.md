@@ -139,16 +139,19 @@ and a map of URLs are `Send + Sync` on every target. A new scope gets a fresh
 one, like the fresh registry beside it; a failed fetch and a failed install are
 never in it. Concurrent in-flight `SourceRequest::Fetch` requests for the same
 resolved URL within a scope are coalesced in `Shared::in_flight_fetches`
-(`sources::InFlightFetches`, a `Mutex<FxHashMap<Url, PendingFetch>>` over
-`tokio::sync::watch::Receiver<Option<Result<FetchSharedOutcome, LynxViewError>>>`):
-they share one transport fetch and one `install_container` run, update
-`FetchIndex` before broadcasting completion, give `Some(received)` and
-`Some(installed)` only to the `timed: true` initiating request (joined and
-late `AlreadyFetched` `timed: true` callers receive `size_bytes` with
-`received: None, installed: None`), and remove the in-flight entry on
-settlement, failure, or full cancellation (`receiver_count() <= 1`) so
-transient errors can be retried and late requests arriving after completion
-answer directly from `FetchIndex`.
+(`sources::InFlightFetches`, a `Mutex<FxHashMap<Url, PendingFetch>>` tracking
+waiters directly through each caller's `Destination` —
+`Destination::Request(SourceCompletion)` on the runtime path — with an `Arc<()>`
+generation token and no intermediate `watch` task): they share one transport
+fetch and one `install_container` run, prune cancelled destinations
+(`SourceCompletion::is_cancelled`) before transport and before
+`install_container`, update `FetchIndex` before taking and completing waiters
+outside the `InFlightFetches` mutex, give `Some(received)` and `Some(installed)`
+only to the `timed: true` initiating request (joined and late `AlreadyFetched`
+`timed: true` callers receive `size_bytes` with `received: None, installed:
+None`), and remove the in-flight entry on settlement, failure, or full
+cancellation so transient errors can be retried and late requests arriving after
+completion answer directly from `FetchIndex`.
 
 **A MIME-keyed preprocessing pipeline**: every payload is sniffed under the
 context it is loaded as (`mime::SniffContext`, after WHATWG mimesniff's
