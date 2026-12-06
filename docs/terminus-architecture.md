@@ -289,6 +289,22 @@ document. That keeps the `SharedRwLock`, the base URL, and stylo's own rule
 types inside the crate while letting the layer above skip the sheet, at-rule,
 and declaration-block parsers.
 
+Element attributes (`Node::attrs`) use a 24-byte `NodeAttrs` enum (matching
+`Vec` so `Node` stride is unchanged): `Empty`, `SingleInterned(LocalName, Atom)`
+for zero-allocation single-attribute elements whose value is at most
+`MAX_INTERNED_ATTR_BYTES` (64 bytes), and `List(Box<SmallVec<[Attribute; 4]>>)`
+otherwise. Attribute values (`AttrText`) are interned into `Atom` when `<= 64`
+bytes (`<= 7`-byte values packed inline in `Atom`) and kept as owned `Box<str>`
+above 64 bytes so long text/data-URI/style payloads never pollute the
+process-wide `string_cache` atom table. `TElement::each_attr_name` yields
+`&LocalName` directly with no re-interning, `Element::attr_matches` matches
+exact case-sensitive `[attr="val"]` selectors by `Atom` word equality for
+interned values (falling back to `&str` comparison for owned values and
+`attribute_text` for lazily serialized `class`/`style` entries), and
+invalidation snapshots (`build_snapshot`) emit `AttrValue::Atom` handles for
+interned values, `AttrValue::String` for owned values, `TokenList` for
+`part`, and empty `TokenList` for `class=""`.
+
 A document's style traversal runs on the workers `Document::set_style_pool`
 gives it and on no others: one `StylePool` per document, moved in rather than
 shared, which lets two documents restyle at the same time with nothing
