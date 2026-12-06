@@ -27,14 +27,14 @@ use crate::esm::HOST_MODULE_SPECIFIER;
 use crate::main::quickjs::ScriptEngine;
 use crate::script::ScriptError;
 
-macro_rules! members {
-    ($engine:ident, $table:ident; $(
+macro_rules! register_member {
+    ($engine:ident, $table:ident, $register:ident;
         fn $name:ident($($arg:ident: $parser:ident),*) |$this:ident| $body:block
-    )*) => {$({
+    ) => {{
         const NAME: &str = concat!("bobcat-internal:host.", stringify!($name));
         let table = Rc::clone($table);
         let arity = 0u8 $(+ { let _ = stringify!($arg); 1u8 })*;
-        $engine.register_leaf_host_module_function(
+        $engine.$register(
             HOST_MODULE_SPECIFIER,
             stringify!($name),
             arity,
@@ -50,7 +50,27 @@ macro_rules! members {
                 $body
             }),
         )?;
-    })*};
+    }};
+}
+
+macro_rules! members {
+    ($engine:ident, $table:ident; $(
+        fn $name:ident($($arg:ident: $parser:ident),*) |$this:ident| $body:block
+    )*) => {$(
+        register_member!($engine, $table, register_host_module_function;
+            fn $name($($arg: $parser),*) |$this| $body
+        );
+    )*};
+}
+
+macro_rules! leaf_members {
+    ($engine:ident, $table:ident; $(
+        fn $name:ident($($arg:ident: $parser:ident),*) |$this:ident| $body:block
+    )*) => {$(
+        register_member!($engine, $table, register_leaf_host_module_function;
+            fn $name($($arg: $parser),*) |$this| $body
+        );
+    )*};
 }
 
 fn named(
@@ -95,7 +115,7 @@ fn install_transfer(
     const NAME: &str = "bobcat-internal:host.canvasTransferControl";
     let table = Rc::clone(table);
     let document = Weak::clone(document);
-    engine.register_leaf_host_module_function(
+    engine.register_host_module_function(
         HOST_MODULE_SPECIFIER,
         "canvasTransferControl",
         1,
@@ -493,6 +513,22 @@ fn install_context_members(
                 Err(error) => error_value(error),
             })
         }
+        fn canvasTransferToBitmap(target: id) |this| {
+            let image = this.draw_canvas(target, OffscreenCanvas::take_image)?;
+            Ok(id_value(this.insert(Entry::Bitmap(image))))
+        }
+        fn canvasBitmapFrom(source: id, crop: rest) |this| {
+            let image = this.image(source)?;
+            Ok(created(this, cropped(&image, &crop).map(Entry::Bitmap)))
+        }
+        fn canvasBitmapWidth(source: id) |this| {
+            Ok(HostValue::Number(f64::from(this.bitmap(source)?.width())))
+        }
+        fn canvasBitmapHeight(source: id) |this| {
+            Ok(HostValue::Number(f64::from(this.bitmap(source)?.height())))
+        }
+    }
+    leaf_members! { engine, table;
         fn canvasPutImageData(target: id, buffer: bytes, offset: size, length: size,
             width: size, height: size, dx: long, dy: long, dirty: rest) |this| {
             let pixels = view(buffer, offset, length)?;
@@ -504,14 +540,6 @@ fn install_context_members(
             this.draw(target, |context| context.put_image_data(pixels, width, height, dx, dy, dirty))
                 .map(outcome)
         }
-        fn canvasTransferToBitmap(target: id) |this| {
-            let image = this.draw_canvas(target, OffscreenCanvas::take_image)?;
-            Ok(id_value(this.insert(Entry::Bitmap(image))))
-        }
-        fn canvasBitmapFrom(source: id, crop: rest) |this| {
-            let image = this.image(source)?;
-            Ok(created(this, cropped(&image, &crop).map(Entry::Bitmap)))
-        }
         fn canvasBitmapFromPixels(buffer: bytes, offset: size, length: size, width: size,
             height: size, crop: rest) |this| {
             let pixels = view(buffer, offset, length)?;
@@ -520,12 +548,6 @@ fn install_context_members(
                 Err(error) => return Ok(error_value(error)),
             };
             Ok(created(this, cropped(&image, &crop).map(Entry::Bitmap)))
-        }
-        fn canvasBitmapWidth(source: id) |this| {
-            Ok(HostValue::Number(f64::from(this.bitmap(source)?.width())))
-        }
-        fn canvasBitmapHeight(source: id) |this| {
-            Ok(HostValue::Number(f64::from(this.bitmap(source)?.height())))
         }
     }
     Ok(())
