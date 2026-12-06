@@ -922,7 +922,7 @@ rendered at instead of collapsing to its estimate.
 (`crates/terminus/src/paint/painter.rs`), including its reusable walk scratch, its
 retained `DisplayList`, and the `Arc<CommittedFrame>` it retains. Visual
 invalidation uses a four-state `VisualDirty` lattice (`Clean`, `PendingStyle`,
-`Paint`, `Full`): structural DOM, layout, scroll, relevance, SVG, and
+`Paint`, `Full`): structural DOM, layout, scroll, focus/blur, relevance, SVG, and
 `PaintOrder`-cached style mutations mark `Full` (rebuilding `Arc<PaintOrder>`);
 pure paint updates (`color`, `background-*`, `outline-*`, image
 arrivals, editing caret/selection changes, devtools highlights) mark `Paint`
