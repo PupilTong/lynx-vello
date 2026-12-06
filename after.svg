@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="390" viewBox="0 0 880 390">
+  <rect width="880" height="390" fill="#ffffff"/>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-focus" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+  </defs>
+
+  <text x="24" y="34" font-family="sans-serif" font-size="18" font-weight="700" fill="#0f172a">After: Pinned Stylo UA Cache and Bounded Paint Buffer Reuse</text>
+  <text x="24" y="56" font-family="sans-serif" font-size="12" fill="#475569">Process-wide SVG UA cache pin gives O(1) UA hits on fresh Documents; IsolatedSvgHost reuses Scratch and FrameBuffers</text>
+
+  <!-- Entry -->
+  <rect x="24" y="100" width="190" height="106" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="119" y="128" text-anchor="middle" font-family="monospace" font-size="12" font-weight="700" fill="#0f172a">apply_image_event</text>
+  <text x="119" y="148" text-anchor="middle" font-family="monospace" font-size="11" fill="#334155">advance_animated_images</text>
+  <text x="119" y="172" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#64748b">lazily creates Document::</text>
+  <text x="119" y="188" text-anchor="middle" font-family="monospace" font-size="11" fill="#334155">svg_image_host</text>
+
+  <!-- IsolatedSvg::build -->
+  <rect x="260" y="84" width="270" height="132" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="395" y="110" text-anchor="middle" font-family="monospace" font-size="13" font-weight="700" fill="#991b1b">IsolatedSvg::build</text>
+  <text x="395" y="132" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#1e293b">1. Fresh Document::new + sync clock</text>
+  <text x="395" y="152" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#991b1b">2. Single flush add_svg_image_stylesheets</text>
+  <text x="395" y="172" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#991b1b">   ([SVG_SHEET, IMAGE_SHEET])</text>
+  <text x="395" y="192" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#0f766e">3. O(1) UA cache hit, zero manual reset</text>
+
+  <!-- SVG_UA_CACHE_PIN + UA_CASCADE_DATA_CACHE -->
+  <rect x="260" y="256" width="270" height="104" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="395" y="280" text-anchor="middle" font-family="monospace" font-size="12" font-weight="700" fill="#991b1b">SVG_UA_CACHE_PIN (OnceLock)</text>
+  <text x="395" y="300" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#1e293b">Holds one flushed Stylist permanently</text>
+  <text x="395" y="320" text-anchor="middle" font-family="monospace" font-size="11" fill="#334155">stylo UA_CASCADE_DATA_CACHE</text>
+  <text x="395" y="340" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#0f766e">!value.is_unique() -&gt; never evicted</text>
+
+  <!-- IsolatedSvgHost + image_with -->
+  <rect x="576" y="84" width="280" height="132" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="716" y="110" text-anchor="middle" font-family="monospace" font-size="13" font-weight="700" fill="#991b1b">IsolatedSvgHost + image_with</text>
+  <text x="716" y="132" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#1e293b">Reuses Scratch &amp; FrameBuffers</text>
+  <text x="716" y="152" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#1e293b">PaintOrder::from_buffers / into_buffers</text>
+  <text x="716" y="172" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#991b1b">trim(): resets *self = Default if</text>
+  <text x="716" y="192" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#991b1b">total heap capacity &gt; 64 KiB</text>
+
+  <!-- Output -->
+  <rect x="616" y="256" width="240" height="104" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="736" y="284" text-anchor="middle" font-family="monospace" font-size="12" font-weight="700" fill="#0f172a">VectorImage</text>
+  <text x="736" y="306" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#334155">Static IsolatedSvg drops cleanly;</text>
+  <text x="736" y="324" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#334155">animated kept in animated_images</text>
+  <text x="736" y="342" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#64748b">Re-records reuse host buffers</text>
+
+  <!-- Arrows -->
+  <line x1="214" y1="150" x2="254" y2="150" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-focus)"/>
+  <line x1="530" y1="150" x2="570" y2="150" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-focus)"/>
+  <line x1="395" y1="216" x2="395" y2="250" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-focus)"/>
+  <line x1="716" y1="216" x2="716" y2="250" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+</svg>
