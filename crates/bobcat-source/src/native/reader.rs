@@ -99,19 +99,16 @@ impl<'a> Reader<'a> {
         Ok(f64::from_le_bytes(bytes))
     }
 
-    pub(crate) fn str(&mut self, context: &'static str) -> Result<&'a str, ConvertError> {
+    pub(crate) fn string(&mut self, context: &'static str) -> Result<String, ConvertError> {
         let length = usize::try_from(self.u32()?)
             .map_err(|_| ConvertError::invalid(self.position(), "string length overflow"))?;
         let offset = self.position();
         let bytes = self.take(length)?;
-        std::str::from_utf8(bytes).map_err(|source| ConvertError::InvalidUtf8 {
+        let value = std::str::from_utf8(bytes).map_err(|source| ConvertError::InvalidUtf8 {
             context,
             offset,
             source,
-        })
-    }
-
-    pub(crate) fn string(&mut self, context: &'static str) -> Result<String, ConvertError> {
-        Ok(self.str(context)?.to_owned())
+        })?;
+        Ok(value.to_owned())
     }
 }

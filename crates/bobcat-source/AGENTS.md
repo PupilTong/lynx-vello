@@ -103,9 +103,7 @@ texts — or a sheet URL a script also reaches — is
 source section `n` as both `custom_sections[n]` and manifest `/n`, so its
 body is at `P/n.js` and at `P/n`: two modules, evaluated twice if a card asks
 by both, sharing the same `Arc<str>` and registered `Bytes` backing buffer.
-When `ContainerSources` decodes a `.lynx.bundle` (`native::decode_container`),
-CSS fragments lower directly from `NativeStyleInfo`/`NativeDeclaration` to
-`PreparsedStyleSheet` without allocating `Vec<ValueToken>` intermediates. Re-registering `U` with new bytes replaces what the new container
+Re-registering `U` with new bytes replaces what the new container
 names and leaves any URL only the old one had. A page's non-root Lepus chunk
 named `main-thread` or `*__main-thread` takes the section shape, an ES module,
 so `__LoadLepusChunk` on it evaluates it and reports a `TypeError`, or a

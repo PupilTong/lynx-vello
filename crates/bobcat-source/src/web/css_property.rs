@@ -273,28 +273,16 @@ impl CssProperty {
     #[must_use]
     pub fn from_name(name: impl Into<String>) -> Self {
         let name = name.into();
-        let id = Self::lookup_id(&name);
+        let id = STYLE_PROPERTY_MAP
+            .iter()
+            .position(|candidate| *candidate == name.as_str())
+            .and_then(|index| u32::try_from(index).ok())
+            .and_then(CssPropertyId::from_u32)
+            .unwrap_or(CssPropertyId::Unknown);
         Self {
             unknown_name: (id == CssPropertyId::Unknown).then_some(name),
             id,
         }
-    }
-
-    pub(crate) fn from_name_str(name: &str) -> Self {
-        let id = Self::lookup_id(name);
-        Self {
-            unknown_name: (id == CssPropertyId::Unknown).then(|| name.to_owned()),
-            id,
-        }
-    }
-
-    pub(crate) fn lookup_id(name: &str) -> CssPropertyId {
-        STYLE_PROPERTY_MAP
-            .iter()
-            .position(|candidate| *candidate == name)
-            .and_then(|index| u32::try_from(index).ok())
-            .and_then(CssPropertyId::from_u32)
-            .unwrap_or(CssPropertyId::Unknown)
     }
 
     #[must_use]
@@ -333,7 +321,7 @@ pub struct ParsedDeclaration {
 impl ParsedDeclaration {
     #[must_use]
     pub fn value_text(&self) -> String {
-        let mut text = String::new();
+        let mut text = String::with_capacity(self.value_text_len());
         self.write_value_text(&mut text);
         text
     }
@@ -349,16 +337,69 @@ impl ParsedDeclaration {
 }
 
 pub(crate) trait DeclarationRead {
+    type Token: TokenRead;
     fn property_id(&self) -> CssPropertyId;
     fn unknown_name(&self) -> Option<&str>;
-    fn write_value_text(&self, out: &mut String);
-    fn value_and_importance(&self) -> (String, bool);
+    fn tokens(&self) -> &[Self::Token];
+    fn is_important(&self) -> bool;
 
     fn name(&self) -> &str {
         match self.property_id() {
             CssPropertyId::Unknown => self.unknown_name().unwrap_or(""),
             id => id.name(),
         }
+    }
+
+    fn write_value_text(&self, out: &mut String) {
+        out.reserve(self.value_text_len());
+        for token in self.tokens() {
+            out.push_str(token.value());
+        }
+    }
+
+    fn value_and_importance(&self) -> (String, bool) {
+        let end = self.value_end_before_important();
+        let tokens = self.tokens();
+        let important = end < tokens.len();
+        let mut text = String::with_capacity(self.value_text_len());
+        for token in &tokens[..end] {
+            text.push_str(token.value());
+        }
+        (text, important || self.is_important())
+    }
+
+    fn value_text_len(&self) -> usize {
+        self.tokens().iter().map(|token| token.value().len()).sum()
+    }
+
+    fn value_end_before_important(&self) -> usize {
+        let tokens = self.tokens();
+        let significant = |index: usize| {
+            tokens[..index].iter().rposition(|token| {
+                !matches!(
+                    token.token_type(),
+                    token_types::WHITESPACE_TOKEN | token_types::COMMENT_TOKEN
+                )
+            })
+        };
+        let all = tokens.len();
+        let Some(keyword) = significant(all) else {
+            return all;
+        };
+        let token = &tokens[keyword];
+        if token.token_type() != token_types::IDENT_TOKEN
+            || !token.value().eq_ignore_ascii_case("important")
+        {
+            return all;
+        }
+        let Some(bang) = significant(keyword) else {
+            return all;
+        };
+        let token = &tokens[bang];
+        if token.token_type() != token_types::DELIM_TOKEN || token.value() != "!" {
+            return all;
+        }
+        significant(bang).map_or(0, |last| last + 1)
     }
 }
 
@@ -367,72 +408,24 @@ pub(crate) trait TokenRead {
     fn value(&self) -> &str;
 }
 
-fn write_token_value_text<T: TokenRead>(tokens: &[T], out: &mut String) {
-    out.reserve(token_value_text_len(tokens));
-    for token in tokens {
-        out.push_str(token.value());
-    }
-}
-
-fn token_value_and_importance<T: TokenRead>(tokens: &[T], wire_important: bool) -> (String, bool) {
-    let end = token_value_end_before_important(tokens);
-    let important = end < tokens.len();
-    let mut text = String::with_capacity(token_value_text_len(&tokens[..end]));
-    for token in &tokens[..end] {
-        text.push_str(token.value());
-    }
-    (text, important || wire_important)
-}
-
-fn token_value_text_len<T: TokenRead>(tokens: &[T]) -> usize {
-    tokens.iter().map(|token| token.value().len()).sum()
-}
-
-fn token_value_end_before_important<T: TokenRead>(tokens: &[T]) -> usize {
-    let significant = |index: usize| {
-        tokens[..index].iter().rposition(|token| {
-            !matches!(
-                token.token_type(),
-                token_types::WHITESPACE_TOKEN | token_types::COMMENT_TOKEN
-            )
-        })
-    };
-    let all = tokens.len();
-    let Some(keyword) = significant(all) else {
-        return all;
-    };
-    let token = &tokens[keyword];
-    if token.token_type() != token_types::IDENT_TOKEN
-        || !token.value().eq_ignore_ascii_case("important")
-    {
-        return all;
-    }
-    let Some(bang) = significant(keyword) else {
-        return all;
-    };
-    let token = &tokens[bang];
-    if token.token_type() != token_types::DELIM_TOKEN || token.value() != "!" {
-        return all;
-    }
-    significant(bang).map_or(0, |last| last + 1)
-}
-
 impl DeclarationRead for ParsedDeclaration {
+    type Token = ValueToken;
     fn property_id(&self) -> CssPropertyId {
         self.property.id
     }
     fn unknown_name(&self) -> Option<&str> {
         self.property.unknown_name.as_deref()
     }
-    fn write_value_text(&self, out: &mut String) {
-        write_token_value_text(&self.value_tokens, out);
+    fn tokens(&self) -> &[ValueToken] {
+        &self.value_tokens
     }
-    fn value_and_importance(&self) -> (String, bool) {
-        token_value_and_importance(&self.value_tokens, self.is_important)
+    fn is_important(&self) -> bool {
+        self.is_important
     }
 }
 
 impl DeclarationRead for ArchivedParsedDeclaration {
+    type Token = ArchivedValueToken;
     fn property_id(&self) -> CssPropertyId {
         let Ok(id) = RkyvDeserialize::deserialize(&self.property.id, &mut rkyv::Infallible);
         id
@@ -440,11 +433,11 @@ impl DeclarationRead for ArchivedParsedDeclaration {
     fn unknown_name(&self) -> Option<&str> {
         self.property.unknown_name.as_deref()
     }
-    fn write_value_text(&self, out: &mut String) {
-        write_token_value_text(&self.value_tokens, out);
+    fn tokens(&self) -> &[ArchivedValueToken] {
+        &self.value_tokens
     }
-    fn value_and_importance(&self) -> (String, bool) {
-        token_value_and_importance(&self.value_tokens, self.is_important)
+    fn is_important(&self) -> bool {
+        self.is_important
     }
 }
 

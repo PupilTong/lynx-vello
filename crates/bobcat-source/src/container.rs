@@ -127,32 +127,18 @@ impl ContainerSources {
             return Err(SourceError::NotAContainer(diagnostic_url(url)));
         }
         if looks_like_native_bundle(bytes) {
-            return Self::from_native(url, bytes, None);
+            return Self::from_template(url, &decode_native(url, bytes)?, BundleTarget::Lynx, None);
         }
         Self::from_web_bundle(url, bytes, modules)
     }
 
     pub fn from_native_bundle(url: &Url, bytes: &[u8], entry: &str) -> Result<Self, SourceError> {
-        Self::from_native(url, bytes, Some(entry))
-    }
-
-    fn from_native(url: &Url, bytes: &[u8], entry: Option<&str>) -> Result<Self, SourceError> {
-        let native = crate::native::decode_container(bytes).map_err(|source| {
-            SourceError::DecodeNativeBundle {
-                input: diagnostic_url(url),
-                source,
-            }
-        })?;
-        let parts = Parts {
-            lepus_code: borrowed(&native.lepus_code),
-            manifest: borrowed(&native.manifest),
-            custom_sections: native.custom_sections.as_ref(),
-            config: native.config,
-            style_info: native.style_info,
-            style_sheets: native.style_sheets,
-            module_bytecode: Vec::new(),
-        };
-        Self::from_parts(url, parts, BundleTarget::Lynx, entry)
+        Self::from_template(
+            url,
+            &decode_native(url, bytes)?,
+            BundleTarget::Lynx,
+            Some(entry),
+        )
     }
 
     fn from_web_bundle(
@@ -223,7 +209,6 @@ impl ContainerSources {
         Self::from_parts(url, parts, BundleTarget::Web, None)
     }
 
-    #[cfg(test)]
     pub(crate) fn from_template(
         url: &Url,
         template: &crate::web::WebTemplate,
@@ -579,6 +564,13 @@ fn conflict(container: &Url, url: &Url) -> SourceError {
         input: diagnostic_url(container),
         url: diagnostic_url(url),
     }
+}
+
+fn decode_native(url: &Url, bytes: &[u8]) -> Result<crate::web::WebTemplate, SourceError> {
+    crate::native::decode(bytes).map_err(|source| SourceError::DecodeNativeBundle {
+        input: diagnostic_url(url),
+        source,
+    })
 }
 
 fn bare(name: &str) -> &str {

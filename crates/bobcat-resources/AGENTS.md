@@ -311,10 +311,12 @@ completion wakes the host. A frame decode that fails stops the playhead and
 is noted. `ImageIO` answers every frame, from a source kept open per playing
 animation (`decode/imageio.rs`, `Opened`: at most sixteen entries and 16 MiB
 encoded bytes, keyed on the `Bytes` allocation, backed by zero-copy
-`CFDataCreateWithBytesNoCopy` with `kCFAllocatorNull`, seeded during
-`decode_and_frames` for animated containers so `decode`, `frames` and
-`decode_frame` share one `CGImageSource`, and closed by
-`ImageDecoder::forget_frames` when the store's playhead stops), because a GIF
+`CFDataCreateWithBytesNoCopy` with a custom `CFAllocator` whose `deallocate`
+callback drops a `Box<Bytes>` clone when CoreFoundation's retain count hits
+zero; `decode` skips `Opened` and copies `&[u8]` with `CFDataCreate`, while
+`decode_and_frames` decodes zero-copy from `Bytes` and seeds `Opened` only for
+animated containers so `frames` and `decode_frame` share one `CGImageSource`,
+and closed by `ImageDecoder::forget_frames` when the store's playhead stops), because a GIF
 frame decoded from a fresh source costs time in proportion to its index; the browser's `ImageDecoder` keeps one open per
 animation the same way (`bobcat-wasm`), and decodes every frame once when
 asked for the frames, since `WebCodecs` states a frame's duration only on the
