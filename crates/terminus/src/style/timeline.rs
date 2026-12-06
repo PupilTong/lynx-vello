@@ -405,17 +405,6 @@ impl ScrollTimelines {
             list.retain(|(id, _)| !ids.contains(id));
         }
     }
-
-    pub(crate) fn clear(&mut self) {
-        self.progress_driven.clear();
-        self.bindings.clear();
-        self.spare.clear();
-        self.dependents.clear();
-        self.definers.clear();
-        self.defined.clear();
-        self.scopers.clear();
-        self.painted.clear();
-    }
 }
 
 enum Timeline {

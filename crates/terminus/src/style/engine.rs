@@ -100,6 +100,27 @@ impl RuleGuards<'_> {
     }
 }
 
+pub(crate) fn pin_user_agent_stylesheets(sheets: &[&UserAgentStylesheet]) {
+    let (stylo_device, _) =
+        crate::style::device::Device::new(0.0, 0.0, 1.0, euclid::default::Size2D::new(0.0, 0.0))
+            .into_parts();
+    let mut stylist = Stylist::new(stylo_device, QuirksMode::NoQuirks);
+    let ua_guard = USER_AGENT_LOCK.read();
+    let author_lock = SharedRwLock::new();
+    let author_guard = author_lock.read();
+    let guards = StylesheetGuards {
+        ua_or_user: &ua_guard,
+        author: &author_guard,
+    };
+    for sheet in sheets {
+        stylist.append_stylesheet(DocumentStyleSheet(Arc::clone(&sheet.0)), guards.ua_or_user);
+    }
+    let _ = stylist.flush(&guards);
+    drop(author_guard);
+    drop(ua_guard);
+    std::mem::forget(stylist);
+}
+
 pub(crate) fn rule_guards(author: &SharedRwLock) -> RuleGuards<'_> {
     RuleGuards {
         user_agent: USER_AGENT_LOCK.read(),
@@ -512,22 +533,9 @@ impl StyleEngine {
         })
     }
 
+    #[must_use]
     pub(crate) const fn device_size(&self) -> euclid::Size2D<f32, stylo_traits::CSSPixel> {
         self.device_size
-    }
-
-    pub(crate) fn set_viewport_and_device_size(
-        &mut self,
-        width: f32,
-        height: f32,
-    ) -> StyleInvalidation {
-        let size = euclid::Size2D::new(width, height);
-        self.device_size = size;
-        let ratio = self.stylist.device().device_pixel_ratio();
-        self.update_device(|device| {
-            device.set_viewport_size(size);
-            device.set_device_size(size * ratio);
-        })
     }
 
     pub(crate) fn set_device_size(&mut self, width: f32, height: f32) -> StyleInvalidation {
@@ -572,22 +580,6 @@ impl StyleEngine {
         drop(guards);
         Self::note_flush(&mut self.changed_position_try_names, &invalidations);
         self.font_faces_dirty = true;
-    }
-
-    pub(crate) fn clear_author_stylesheets(&mut self) -> bool {
-        let had_author = self.stylist.sheet_count(Origin::Author) > 0;
-        if had_author {
-            let guards = rule_guards(&self.lock);
-            while let Some(sheet) = self.stylist.sheet_at(Origin::Author, 0).cloned() {
-                self.stylist
-                    .remove_stylesheet(sheet, guards.for_origin(Origin::Author));
-            }
-            let _ = self.stylist.flush(&guards.guards());
-        }
-        self.font_faces_dirty = false;
-        self.reported_font_faces.clear();
-        self.changed_position_try_names.clear();
-        had_author
     }
 
     fn mount_document_sheet(&mut self, sheet: DocumentStyleSheet, origin: Origin) {
@@ -878,10 +870,6 @@ impl<T> Document<T> {
 
     pub fn set_device_size(&mut self, width: f32, height: f32) {
         self.change_device(|engine| engine.set_device_size(width, height));
-    }
-
-    pub(crate) fn set_viewport_and_device_size(&mut self, width: f32, height: f32) {
-        self.change_device(|engine| engine.set_viewport_and_device_size(width, height));
     }
 
     pub fn add_stylesheet(&mut self, css: &str, origin: Origin) {

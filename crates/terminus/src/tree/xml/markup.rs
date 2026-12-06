@@ -70,9 +70,9 @@ impl XmlMarkup {
             let namespace = XmlNamespace::of(root.tag_name().namespace(), unqualified)
                 .ok_or(XmlError::ForeignRoot)?;
             let mut markup = Self {
-                nodes: Vec::with_capacity(8),
-                attributes: Vec::with_capacity(16),
-                strings: String::with_capacity((bytes.len() / 2).clamp(64, 4096)),
+                nodes: Vec::new(),
+                attributes: Vec::new(),
+                strings: String::new(),
             };
             markup.element(root, namespace, 1, unqualified);
             Ok(markup)
