@@ -31,10 +31,6 @@ use crate::file_body::{self, Body};
 pub struct FsStore {
     dir: PathBuf,
     next_temp: AtomicU64,
-    #[cfg(test)]
-    scans: std::sync::atomic::AtomicUsize,
-    #[cfg(test)]
-    estimates: std::sync::atomic::AtomicUsize,
 }
 
 impl FsStore {
@@ -45,10 +41,6 @@ impl FsStore {
         Ok(Self {
             dir,
             next_temp: AtomicU64::new(0),
-            #[cfg(test)]
-            scans: std::sync::atomic::AtomicUsize::new(0),
-            #[cfg(test)]
-            estimates: std::sync::atomic::AtomicUsize::new(0),
         })
     }
 
@@ -109,8 +101,6 @@ impl FsStore {
 
 impl Store for FsStore {
     fn scan(&self) -> Result<Vec<Meta>, StoreError> {
-        #[cfg(test)]
-        self.scans.fetch_add(1, Ordering::Relaxed);
         let mut bodies: FxHashMap<String, u64> = FxHashMap::default();
         let mut records: Vec<PathBuf> = Vec::new();
         for item in fs::read_dir(&self.dir)? {
@@ -216,8 +206,6 @@ impl Store for FsStore {
     }
 
     fn estimate(&self) -> Estimate {
-        #[cfg(test)]
-        self.estimates.fetch_add(1, Ordering::Relaxed);
         let used = fs::read_dir(&self.dir)
             .into_iter()
             .flatten()
@@ -553,6 +541,70 @@ mod tests {
         }
     }
 
+    struct CountingStore<S> {
+        inner: S,
+        scans: std::sync::atomic::AtomicUsize,
+        estimates: std::sync::atomic::AtomicUsize,
+    }
+
+    impl<S> CountingStore<S> {
+        fn new(inner: S) -> Self {
+            Self {
+                inner,
+                scans: std::sync::atomic::AtomicUsize::new(0),
+                estimates: std::sync::atomic::AtomicUsize::new(0),
+            }
+        }
+    }
+
+    impl<S: Store> Store for CountingStore<S> {
+        fn scan(&self) -> Result<Vec<Meta>, StoreError> {
+            self.scans.fetch_add(1, Ordering::Relaxed);
+            self.inner.scan()
+        }
+
+        fn get(&self, key: &str) -> Result<Option<(Meta, Bytes)>, StoreError> {
+            self.inner.get(key)
+        }
+
+        fn get_meta(&self, key: &str) -> Result<Option<Meta>, StoreError> {
+            self.inner.get_meta(key)
+        }
+
+        fn put(&self, meta: &Meta, body: &[u8]) -> Result<(), StoreError> {
+            self.inner.put(meta, body)
+        }
+
+        fn put_meta(&self, meta: &Meta) -> Result<(), StoreError> {
+            self.inner.put_meta(meta)
+        }
+
+        fn delete(&self, key: &str) -> Result<(), StoreError> {
+            self.inner.delete(key)
+        }
+
+        fn touch(&self, key: &str, now: SystemTime) -> Result<(), StoreError> {
+            self.inner.touch(key, now)
+        }
+
+        fn map_body(&self, key: &str) -> Option<Bytes> {
+            self.inner.map_body(key)
+        }
+
+        fn estimate(&self) -> Estimate {
+            self.estimates.fetch_add(1, Ordering::Relaxed);
+            self.inner.estimate()
+        }
+
+        fn quota(&self) -> Option<u64> {
+            self.inner.quota()
+        }
+
+        fn volatility(&self) -> Volatility {
+            self.inner.volatility()
+        }
+    }
+
     #[test]
     fn byte_cache_open_performs_a_single_directory_scan() {
         let dir = TempDir::new();
@@ -566,7 +618,10 @@ mod tests {
         ));
         drop(initial);
 
-        let reopened = ByteCache::open(FsStore::open(&dir.0).expect("reopen"), 1024);
+        let reopened = ByteCache::open(
+            CountingStore::new(FsStore::open(&dir.0).expect("reopen")),
+            1024,
+        );
         assert_eq!(reopened.len(), 1);
         assert_eq!(reopened.store_ref().scans.load(Ordering::Relaxed), 1);
         assert_eq!(reopened.store_ref().estimates.load(Ordering::Relaxed), 0);
@@ -602,7 +657,7 @@ mod tests {
 
         let reopened = ArtifactCache::open(
             Arc::new(Artifacts::new(1024)),
-            FsStore::open(&dir.0).expect("reopen"),
+            CountingStore::new(FsStore::open(&dir.0).expect("reopen")),
             engine,
             ArtifactConfig::default(),
             now,

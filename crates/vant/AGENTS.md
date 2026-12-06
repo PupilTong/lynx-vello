@@ -118,8 +118,10 @@ type and depends only on `bytes`, `http`, `url`, `serde_json`, `thiserror`,
   treated as a hint, budget `min(configured, Store::quota)` so `open` needs no
   separate usage scan, LRU by `last_used`, `touch` rate-limited to once per
   24 h per entry, an entry larger than the budget refused, and every `Store` IO
-  call run with the index mutex released under per-key shared/exclusive guards
-  and entry generations), and `http` (`StoredResponse`, freshness, revalidation
+  call run with the index mutex released using non-blocking `writing`/`deleting`
+  sets and entry generations (optimistic reads under one lock, non-blocking
+  concurrent `store`, and bounded one-pass `clear`)), and `http`
+  (`StoredResponse`, freshness, revalidation
   headers, the JSON record a `Store` keeps beside a body).
 - **The derived-artifact tier** (`artifact`, the code cache's storage; the
   crate never names QuickJS): `Artifacts`, the process-wide memory tier

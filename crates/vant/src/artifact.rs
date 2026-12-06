@@ -749,6 +749,7 @@ fn build_write(
     now: SystemTime,
 ) -> (Meta, Vec<u8>) {
     let entry = encode(engine, key, artifact);
+    debug_assert_eq!(entry.len(), HEADER_LEN + artifact.len());
     let meta = Meta {
         key: store_key(engine, key),
         len: entry.len() as u64,
@@ -1691,7 +1692,6 @@ mod tests {
             let flusher = scope.spawn(|| cache.flush(at(1)));
             gate.wait_entered();
 
-            // Preload of k2 must complete immediately without waiting for flush of k1.
             assert_eq!(cache.preload(k2.source, at(2)), 1);
             assert_eq!(
                 cache.memory().get(ENGINE, k2).as_deref(),
@@ -1704,7 +1704,6 @@ mod tests {
         assert_eq!(cache.len(), 2);
         assert_eq!(cache.used_bytes(), entry_len(5) * 2);
 
-        // Two preloads on distinct keys execute Store::get simultaneously.
         cache.memory().clear();
         let barrier = Arc::new(Barrier::new(2));
         store.barrier(Op::Get, store_key(ENGINE, k1), Arc::clone(&barrier), 2);
@@ -1721,7 +1720,6 @@ mod tests {
     fn concurrent_preload_clear_and_flush_races_preserve_index_invariants() {
         use crate::test_store::{BlockingStore, Op};
 
-        // 1. Failed preload after clear + re-flush must not delete the newly flushed entry.
         let store = BlockingStore::default();
         let cache = ArtifactCache::open(
             Arc::new(Artifacts::new(1 << 20)),
@@ -1752,8 +1750,6 @@ mod tests {
         assert_eq!(cache.used_bytes(), entry_len(4));
         assert!(store.inner.holds(&store_key(ENGINE, k1)));
 
-        // 2. Clear running concurrently with an in-flight flush of a different key leaves index
-        //    consistent.
         let k2 = key_of("fresh", "module");
         cache.memory().insert(ENGINE, k2, bytes(b"fresh"));
         let put_gate = store.gate(Op::Put, store_key(ENGINE, k2));

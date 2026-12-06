@@ -17,16 +17,16 @@
 //! write per hit.
 //!
 //! The index is held under one mutex, while every [`Store`] IO call runs with
-//! it released. Per-key shared/exclusive activity guards and entry generation
-//! counters coordinate concurrent calls on the same key while operations on
+//! it released. Non-blocking `writing`/`deleting` sets and entry generation
+//! counters reconcile overlapping calls on the same key while operations on
 //! distinct keys proceed in parallel.
 
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
 use http::HeaderMap;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::CachePolicy;
 use crate::http::{Plan, StoredResponse, plan};
@@ -68,7 +68,6 @@ pub struct ByteCache<S: Store> {
     store: S,
     budget: u64,
     index: Mutex<Index>,
-    condvar: Condvar,
 }
 
 #[derive(Default)]
@@ -76,13 +75,8 @@ struct Index {
     slots: FxHashMap<String, Slot>,
     used: u64,
     next_generation: u64,
-    in_flight: FxHashMap<String, KeyState>,
-}
-
-#[derive(Clone, Copy, Default)]
-struct KeyState {
-    readers: usize,
-    mutating: bool,
+    writing: FxHashSet<String>,
+    deleting: FxHashSet<String>,
 }
 
 struct Slot {
@@ -98,44 +92,73 @@ impl Index {
         generation
     }
 
-    fn is_mutating(&self, key: &str) -> bool {
-        self.in_flight.get(key).is_some_and(|state| state.mutating)
+    fn reserve_write(&mut self, key: &str) -> bool {
+        if self.writing.contains(key) || self.deleting.contains(key) {
+            return false;
+        }
+        self.writing.insert(key.to_owned());
+        true
     }
 
-    fn is_in_flight(&self, key: &str) -> bool {
-        self.in_flight
+    fn read_failed(&mut self, key: &str, generation: u64) -> bool {
+        if self.writing.contains(key) || self.deleting.contains(key) {
+            return false;
+        }
+        let current = self
+            .slots
             .get(key)
-            .is_some_and(|state| state.mutating || state.readers > 0)
+            .is_some_and(|slot| slot.generation == generation);
+        if !current {
+            return false;
+        }
+        if let Some(slot) = self.slots.remove(key) {
+            self.used -= slot.entry.meta.len;
+        }
+        self.deleting.insert(key.to_owned());
+        true
     }
 
-    fn readers(&self, key: &str) -> usize {
-        self.in_flight.get(key).map_or(0, |state| state.readers)
-    }
-
-    fn start_read(&mut self, key: &str) {
-        self.in_flight.entry(key.to_owned()).or_default().readers += 1;
-    }
-
-    fn finish_read(&mut self, key: &str) {
-        if let Some(state) = self.in_flight.get_mut(key) {
-            state.readers -= 1;
-            if state.readers == 0 && !state.mutating {
-                self.in_flight.remove(key);
-            }
+    fn touch_failed(&mut self, key: &str, generation: u64, now: SystemTime, previous: SystemTime) {
+        if let Some(slot) = self.slots.get_mut(key)
+            && slot.generation == generation
+            && slot.persisted == now
+        {
+            slot.persisted = previous;
         }
     }
 
-    fn start_mutating(&mut self, key: &str) {
-        self.in_flight.entry(key.to_owned()).or_default().mutating = true;
-    }
-
-    fn finish_mutating(&mut self, key: &str) {
-        if let Some(state) = self.in_flight.get_mut(key) {
-            state.mutating = false;
-            if state.readers == 0 {
-                self.in_flight.remove(key);
+    fn plan_trim(&mut self, budget: u64) -> Vec<String> {
+        let mut victims = Vec::new();
+        while self.used > budget {
+            let Some(victim) = self
+                .slots
+                .values()
+                .filter(|slot| !self.writing.contains(&slot.entry.meta.key))
+                .min_by_key(|slot| slot.entry.meta.last_used)
+                .map(|slot| slot.entry.meta.key.clone())
+            else {
+                break;
+            };
+            if let Some(slot) = self.slots.remove(&victim) {
+                self.used -= slot.entry.meta.len;
+                self.deleting.insert(victim.clone());
+                victims.push(victim);
             }
         }
+        victims
+    }
+
+    fn plan_clear(&mut self) -> Vec<String> {
+        let slots = std::mem::take(&mut self.slots);
+        self.used = 0;
+        let mut doomed = Vec::with_capacity(slots.len());
+        for (key, _) in slots {
+            if !self.writing.contains(&key) {
+                self.deleting.insert(key.clone());
+                doomed.push(key);
+            }
+        }
+        doomed
     }
 }
 
@@ -143,130 +166,121 @@ fn lock(index: &Mutex<Index>) -> MutexGuard<'_, Index> {
     index.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn wait<'a>(condvar: &Condvar, guard: MutexGuard<'a, Index>) -> MutexGuard<'a, Index> {
-    condvar.wait(guard).unwrap_or_else(PoisonError::into_inner)
-}
-
-struct ReadGuard<'a> {
+struct InFlight<'a> {
     index: &'a Mutex<Index>,
-    condvar: &'a Condvar,
     key: String,
-    active: bool,
+    delete: bool,
+    settled: bool,
 }
 
-impl<'a> ReadGuard<'a> {
-    fn acquire(
-        index: &'a Mutex<Index>,
-        condvar: &'a Condvar,
-        locked: &mut Index,
-        key: &str,
-    ) -> Self {
-        locked.start_read(key);
+impl<'a> InFlight<'a> {
+    fn put(index: &'a Mutex<Index>, key: String) -> Self {
         Self {
             index,
-            condvar,
-            key: key.to_owned(),
-            active: true,
+            key,
+            delete: false,
+            settled: false,
         }
     }
 
-    fn upgrade_to_delete(mut self, generation: u64) -> Option<ExclusiveGuard<'a>> {
-        self.active = false;
+    fn delete(index: &'a Mutex<Index>, key: String) -> Self {
+        Self {
+            index,
+            key,
+            delete: true,
+            settled: false,
+        }
+    }
+
+    fn finish_put(
+        mut self,
+        meta: Meta,
+        media_type: Option<String>,
+        response: StoredResponse,
+        now: SystemTime,
+        budget: u64,
+    ) -> bool {
+        self.settled = true;
         let mut index = lock(self.index);
-        index.finish_read(&self.key);
+        index.writing.remove(&self.key);
+        let generation = index.next_generation();
+        let len = meta.len;
+        let slot = Slot {
+            entry: Entry {
+                meta,
+                media_type,
+                response,
+            },
+            persisted: now,
+            generation,
+        };
+        if let Some(previous) = index.slots.insert(self.key.clone(), slot) {
+            index.used -= previous.entry.meta.len;
+        }
+        index.used += len;
+        index.used > budget
+    }
+
+    fn finish_refresh(
+        mut self,
+        meta: Meta,
+        response: StoredResponse,
+        media_type: Option<String>,
+        generation: u64,
+        persisted: Option<SystemTime>,
+    ) -> Entry {
+        self.settled = true;
+        let mut index = lock(self.index);
+        index.writing.remove(&self.key);
+        let next_generation = index.next_generation();
+        if let Some(slot) = index.slots.get_mut(&self.key)
+            && slot.generation == generation
+        {
+            slot.entry.meta = meta;
+            slot.entry.response = response;
+            slot.generation = next_generation;
+            if let Some(persisted) = persisted {
+                slot.persisted = persisted;
+            }
+            return slot.entry.clone();
+        }
+        Entry {
+            meta,
+            media_type,
+            response,
+        }
+    }
+
+    fn upgrade_to_delete(mut self, generation: u64) -> Option<Self> {
+        self.settled = true;
+        let mut index = lock(self.index);
+        index.writing.remove(&self.key);
         let matches = index
             .slots
             .get(&self.key)
             .is_some_and(|slot| slot.generation == generation);
-        if !matches {
-            self.condvar.notify_all();
+        if !matches || index.deleting.contains(&self.key) {
             return None;
         }
         if let Some(slot) = index.slots.remove(&self.key) {
             index.used -= slot.entry.meta.len;
         }
-        index.start_mutating(&self.key);
-        let exclusive = ExclusiveGuard {
-            index: self.index,
-            condvar: self.condvar,
-            key: std::mem::take(&mut self.key),
-            active: true,
-        };
-        while index.readers(&exclusive.key) > 0 {
-            index = wait(self.condvar, index);
-        }
-        Some(exclusive)
+        index.deleting.insert(self.key.clone());
+        Some(Self::delete(self.index, std::mem::take(&mut self.key)))
     }
 }
 
-impl Drop for ReadGuard<'_> {
+impl Drop for InFlight<'_> {
     fn drop(&mut self) {
-        if !self.active {
+        if self.settled {
             return;
         }
         let mut index = lock(self.index);
-        index.finish_read(&self.key);
-        self.condvar.notify_all();
-    }
-}
-
-struct ExclusiveGuard<'a> {
-    index: &'a Mutex<Index>,
-    condvar: &'a Condvar,
-    key: String,
-    active: bool,
-}
-
-impl<'a> ExclusiveGuard<'a> {
-    fn acquire(
-        index: &'a Mutex<Index>,
-        condvar: &'a Condvar,
-        locked: &mut Index,
-        key: &str,
-    ) -> Self {
-        locked.start_mutating(key);
-        Self {
-            index,
-            condvar,
-            key: key.to_owned(),
-            active: true,
+        if self.delete {
+            index.deleting.remove(&self.key);
+        } else {
+            index.writing.remove(&self.key);
         }
-    }
-
-    fn finish_under_lock(mut self, index: &mut Index) {
-        self.active = false;
-        index.finish_mutating(&self.key);
-        self.condvar.notify_all();
-    }
-}
-
-impl Drop for ExclusiveGuard<'_> {
-    fn drop(&mut self) {
-        if !self.active {
-            return;
-        }
-        let mut index = lock(self.index);
-        index.finish_mutating(&self.key);
-        self.condvar.notify_all();
-    }
-}
-
-struct BatchExclusiveGuard<'a> {
-    index: &'a Mutex<Index>,
-    condvar: &'a Condvar,
-    keys: Vec<String>,
-}
-
-impl Drop for BatchExclusiveGuard<'_> {
-    fn drop(&mut self) {
-        if self.keys.is_empty() {
-            return;
-        }
-        let mut index = lock(self.index);
-        for key in &self.keys {
-            index.finish_mutating(key);
-        }
-        self.condvar.notify_all();
     }
 }
 
@@ -329,7 +343,6 @@ impl<S: Store> ByteCache<S> {
             store,
             budget,
             index: Mutex::new(index),
-            condvar: Condvar::new(),
         }
     }
 
@@ -365,19 +378,19 @@ impl<S: Store> ByteCache<S> {
 
     #[must_use]
     pub fn lookup(&self, key: &str, policy: CachePolicy, now: SystemTime, read: Read) -> Lookup {
-        let (len, generation, guard) = {
+        let (entry, generation, touch_prev) = {
             let mut index = self.index();
-            while index.is_mutating(key) {
-                index = wait(&self.condvar, index);
-            }
             let stored = index.slots.get(key).map(|slot| &slot.entry.response);
             match plan(policy, stored, now) {
                 Plan::UseStored => {
-                    let slot = index.slots.get(key).expect("UseStored implies a slot");
-                    let len = slot.entry.meta.len;
-                    let generation = slot.generation;
-                    let guard = ReadGuard::acquire(&self.index, &self.condvar, &mut index, key);
-                    (len, generation, guard)
+                    let slot = index.slots.get_mut(key).expect("UseStored implies a slot");
+                    slot.entry.meta.last_used = now;
+                    let touch_prev = if touch_due(slot.persisted, now) {
+                        Some(std::mem::replace(&mut slot.persisted, now))
+                    } else {
+                        None
+                    };
+                    (slot.entry.clone(), slot.generation, touch_prev)
                 }
                 Plan::Revalidate => {
                     return Lookup::Fetch {
@@ -390,43 +403,19 @@ impl<S: Store> ByteCache<S> {
             }
         };
 
-        let Some(bytes) = self.read_body(key, len, read) else {
-            if let Some(_delete_guard) = guard.upgrade_to_delete(generation) {
-                let _ = self.store.delete(key);
+        let Some(bytes) = self.read_body(key, entry.meta.len, read) else {
+            if self.index().read_failed(key, generation) {
+                self.delete_reserved(key);
             }
             return Self::lookup_without_entry(policy, now);
-        };
-
-        let (entry, touch_prev) = {
-            let mut index = self.index();
-            let Some(slot) = index.slots.get_mut(key) else {
-                return Self::lookup_without_entry(policy, now);
-            };
-            if slot.generation != generation {
-                return Self::lookup_without_entry(policy, now);
-            }
-            slot.entry.meta.last_used = now;
-            let touch_prev = if touch_due(slot.persisted, now) {
-                Some(std::mem::replace(&mut slot.persisted, now))
-            } else {
-                None
-            };
-            (slot.entry.clone(), touch_prev)
         };
 
         if let Some(previous) = touch_prev
             && self.store.touch(key, now).is_err()
         {
-            let mut index = self.index();
-            if let Some(slot) = index.slots.get_mut(key)
-                && slot.generation == generation
-                && slot.persisted == now
-            {
-                slot.persisted = previous;
-            }
+            self.index().touch_failed(key, generation, now, previous);
         }
 
-        drop(guard);
         Lookup::UseStored(entry, bytes)
     }
 
@@ -446,41 +435,26 @@ impl<S: Store> ByteCache<S> {
         if !stored.is_storable() || len > self.budget {
             return false;
         }
+        if !self.index().reserve_write(key) {
+            return false;
+        }
+        let in_flight = InFlight::put(&self.index, key.to_owned());
         let meta = Meta {
             key: key.to_owned(),
             len,
             last_used: now,
             record: stored.to_record(media_type),
         };
-        let guard = {
-            let mut index = self.index();
-            while index.is_in_flight(key) {
-                index = wait(&self.condvar, index);
-            }
-            ExclusiveGuard::acquire(&self.index, &self.condvar, &mut index, key)
-        };
         if self.store.put(&meta, &response.body).is_err() {
             return false;
         }
-        let needs_trim = {
-            let mut index = self.index();
-            let generation = index.next_generation();
-            let slot = Slot {
-                entry: Entry {
-                    meta,
-                    media_type: media_type.map(str::to_owned),
-                    response: stored,
-                },
-                persisted: now,
-                generation,
-            };
-            if let Some(previous) = index.slots.insert(key.to_owned(), slot) {
-                index.used -= previous.entry.meta.len;
-            }
-            index.used += len;
-            guard.finish_under_lock(&mut index);
-            index.used > self.budget
-        };
+        let needs_trim = in_flight.finish_put(
+            meta,
+            media_type.map(str::to_owned),
+            stored,
+            now,
+            self.budget,
+        );
         if needs_trim {
             self.trim();
         }
@@ -495,121 +469,83 @@ impl<S: Store> ByteCache<S> {
         now: SystemTime,
         read: Read,
     ) -> Option<(Entry, Bytes)> {
-        let (guard, meta, response, persisted) = {
+        let (in_flight, meta, response, media_type, persisted, generation) = {
             let mut index = self.index();
-            while index.is_in_flight(key) {
-                index = wait(&self.condvar, index);
+            if index.writing.contains(key) || index.deleting.contains(key) {
+                return None;
             }
             let slot = index.slots.get(key)?;
             let response = slot.entry.response.refreshed_by(not_modified, now);
             let mut meta = slot.entry.meta.clone();
             meta.record = response.to_record(slot.entry.media_type.as_deref());
             meta.last_used = now;
+            let media_type = slot.entry.media_type.clone();
             let persisted = slot.persisted;
-            let guard = ExclusiveGuard::acquire(&self.index, &self.condvar, &mut index, key);
-            (guard, meta, response, persisted)
+            let generation = slot.generation;
+            index.writing.insert(key.to_owned());
+            let in_flight = InFlight::put(&self.index, key.to_owned());
+            (in_flight, meta, response, media_type, persisted, generation)
         };
 
         let put_ok = self.store.put_meta(&meta).is_ok();
         let Some(bytes) = self.read_body(key, meta.len, read) else {
-            let _ = self.store.delete(key);
-            let mut index = self.index();
-            if let Some(slot) = index.slots.remove(key) {
-                index.used -= slot.entry.meta.len;
+            if let Some(_delete_guard) = in_flight.upgrade_to_delete(generation) {
+                let _ = self.store.delete(key);
             }
-            guard.finish_under_lock(&mut index);
             return None;
         };
         let touched = !put_ok && touch_due(persisted, now) && self.store.touch(key, now).is_ok();
-
-        let mut index = self.index();
-        let entry = {
-            let slot = index
-                .slots
-                .get_mut(key)
-                .expect("exclusive guard kept slot present");
-            slot.entry.meta = meta;
-            slot.entry.response = response;
-            if put_ok || touched {
-                slot.persisted = now;
-            }
-            slot.entry.clone()
-        };
-        guard.finish_under_lock(&mut index);
+        let persisted = (put_ok || touched).then_some(now);
+        let entry = in_flight.finish_refresh(meta, response, media_type, generation, persisted);
         Some((entry, bytes))
     }
 
     #[must_use]
     pub fn map_body(&self, key: &str) -> Option<Bytes> {
-        let (len, generation, guard) = {
-            let mut index = self.index();
-            while index.is_mutating(key) {
-                index = wait(&self.condvar, index);
-            }
+        let (len, generation) = {
+            let index = self.index();
             let slot = index.slots.get(key)?;
-            let len = slot.entry.meta.len;
-            let generation = slot.generation;
-            let guard = ReadGuard::acquire(&self.index, &self.condvar, &mut index, key);
-            (len, generation, guard)
+            (slot.entry.meta.len, slot.generation)
         };
         let bytes = self.store.map_body(key)?;
         if self.verified_mapping(key, len, &bytes) {
             Some(bytes)
         } else {
-            if let Some(_delete_guard) = guard.upgrade_to_delete(generation) {
-                let _ = self.store.delete(key);
+            if self.index().read_failed(key, generation) {
+                self.delete_reserved(key);
             }
             None
         }
     }
 
     pub fn remove(&self, key: &str) {
-        let _guard = {
+        let delete = {
             let mut index = self.index();
-            while index.is_in_flight(key) {
-                index = wait(&self.condvar, index);
-            }
             if let Some(slot) = index.slots.remove(key) {
                 index.used -= slot.entry.meta.len;
             }
-            ExclusiveGuard::acquire(&self.index, &self.condvar, &mut index, key)
+            if index.writing.contains(key) || index.deleting.contains(key) {
+                false
+            } else {
+                index.deleting.insert(key.to_owned());
+                true
+            }
         };
-        let _ = self.store.delete(key);
+        if delete {
+            self.delete_reserved(key);
+        }
     }
 
     pub fn clear(&self) {
-        loop {
-            let guard = {
-                let mut index = self.index();
-                if index.slots.is_empty() {
-                    break;
-                }
-                let keys: Vec<String> = index
-                    .slots
-                    .keys()
-                    .filter(|key| !index.is_in_flight(key))
-                    .cloned()
-                    .collect();
-                if keys.is_empty() {
-                    drop(wait(&self.condvar, index));
-                    continue;
-                }
-                for key in &keys {
-                    if let Some(slot) = index.slots.remove(key) {
-                        index.used -= slot.entry.meta.len;
-                    }
-                    index.start_mutating(key);
-                }
-                BatchExclusiveGuard {
-                    index: &self.index,
-                    condvar: &self.condvar,
-                    keys,
-                }
-            };
-            for key in &guard.keys {
-                let _ = self.store.delete(key);
-            }
+        let doomed = self.index().plan_clear();
+        for key in doomed {
+            self.delete_reserved(&key);
         }
+    }
+
+    fn delete_reserved(&self, key: &str) {
+        let _guard = InFlight::delete(&self.index, key.to_owned());
+        let _ = self.store.delete(key);
     }
 
     fn index(&self) -> MutexGuard<'_, Index> {
@@ -661,32 +597,9 @@ impl<S: Store> ByteCache<S> {
     }
 
     fn trim(&self) {
-        loop {
-            let (victim, _guard) = {
-                let mut index = self.index();
-                if index.used <= self.budget {
-                    return;
-                }
-                let Some(victim) = index
-                    .slots
-                    .values()
-                    .min_by_key(|slot| slot.entry.meta.last_used)
-                    .map(|slot| slot.entry.meta.key.clone())
-                else {
-                    return;
-                };
-                if index.is_in_flight(&victim) {
-                    drop(wait(&self.condvar, index));
-                    continue;
-                }
-                if let Some(slot) = index.slots.remove(&victim) {
-                    index.used -= slot.entry.meta.len;
-                }
-                let guard =
-                    ExclusiveGuard::acquire(&self.index, &self.condvar, &mut index, &victim);
-                (victim, guard)
-            };
-            let _ = self.store.delete(&victim);
+        let victims = self.index().plan_trim(self.budget);
+        for victim in victims {
+            self.delete_reserved(&victim);
         }
     }
 }
@@ -1114,8 +1027,6 @@ mod tests {
             });
             gate.wait_entered();
 
-            // While k1's Store::get is blocked, lookup/store/remove on other keys complete
-            // immediately.
             let (_, bytes) = hit(cache.lookup("k2", CachePolicy::Default, at(1), Read::Owned));
             assert_eq!(&bytes[..], b"two");
             assert!(cache.store("k3", None, &response(FRESH, b"three"), at(1)));
@@ -1130,7 +1041,6 @@ mod tests {
                 done_clone.wait();
             });
             put_gate.wait_entered();
-            // Even with k1's get AND k4's put both in flight, k3 lookup proceeds immediately.
             let (_, bytes) = hit(cache.lookup("k3", CachePolicy::Default, at(2), Read::Owned));
             assert_eq!(&bytes[..], b"three");
 
@@ -1166,95 +1076,121 @@ mod tests {
     }
 
     #[test]
-    fn same_key_lookup_store_remove_and_clear_preserve_invariants() {
+    fn concurrent_store_on_writing_key_returns_false_without_blocking() {
         use crate::test_store::{BlockingStore, Op};
 
-        // 1. Lookup in flight while store replaces the same key.
         let store = BlockingStore::default();
         let cache = ByteCache::open(store.clone(), 1024);
-        assert!(cache.store("k1", None, &response(FRESH, b"v1"), at(0)));
-        let gate = store.gate(Op::Get, "k1");
-        std::thread::scope(|scope| {
-            let reader =
-                scope.spawn(|| hit(cache.lookup("k1", CachePolicy::Default, at(1), Read::Owned)));
-            gate.wait_entered();
-            let writer = scope.spawn(|| cache.store("k1", None, &response(FRESH, b"v222"), at(2)));
-            gate.release();
-            assert_eq!(&reader.join().unwrap().1[..], b"v1");
-            assert!(writer.join().unwrap());
-        });
-        assert_eq!(cache.len(), 1);
-        assert_eq!(cache.used_bytes(), 4);
-        assert_eq!(
-            &hit(cache.lookup("k1", CachePolicy::Default, at(3), Read::Owned)).1[..],
-            b"v222"
-        );
-
-        // 2. Store in flight while lookup reads the same key -> lookup sees the new value.
         let put_gate = store.gate(Op::Put, "k1");
+
         std::thread::scope(|scope| {
-            let writer =
-                scope.spawn(|| cache.store("k1", None, &response(FRESH, b"v33333"), at(4)));
+            let writer = scope.spawn(|| cache.store("k1", None, &response(FRESH, b"v1"), at(0)));
             put_gate.wait_entered();
-            let reader =
-                scope.spawn(|| hit(cache.lookup("k1", CachePolicy::Default, at(5), Read::Owned)));
+
+            assert!(!cache.store("k1", None, &response(FRESH, b"v222"), at(1)));
+
             put_gate.release();
             assert!(writer.join().unwrap());
-            assert_eq!(&reader.join().unwrap().1[..], b"v33333");
         });
-        assert_eq!(cache.used_bytes(), 6);
 
-        // 3. Lookup in flight while clear runs -> everything drains cleanly and accounting is 0.
-        assert!(cache.store("k2", None, &response(FRESH, b"two"), at(4)));
-        let clear_gate = store.gate(Op::Get, "k1");
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.used_bytes(), 2);
+        assert_eq!(
+            &hit(cache.lookup("k1", CachePolicy::Default, at(2), Read::Owned)).1[..],
+            b"v1"
+        );
+        assert!(cache.store("k1", None, &response(FRESH, b"v222"), at(3)));
+        assert_eq!(cache.used_bytes(), 4);
+    }
+
+    #[test]
+    fn failed_lookup_does_not_evict_a_newer_generation() {
+        use crate::test_store::{BlockingStore, Op};
+
+        let store = BlockingStore::default();
+        let cache = ByteCache::open(store.clone(), 1024);
+        assert!(cache.store("k1", None, &response(FRESH, b"aaaa"), at(0)));
+        store.inner.delete("k1").unwrap();
+
+        let get_gate = store.gate_after(Op::Get, "k1");
         std::thread::scope(|scope| {
             let reader =
-                scope.spawn(|| hit(cache.lookup("k1", CachePolicy::Default, at(6), Read::Owned)));
-            clear_gate.wait_entered();
-            let clearer = scope.spawn(|| cache.clear());
-            clear_gate.release();
-            assert_eq!(&reader.join().unwrap().1[..], b"v33333");
-            clearer.join().unwrap();
+                scope.spawn(|| cache.lookup("k1", CachePolicy::Default, at(1), Read::Owned));
+            get_gate.wait_entered();
+
+            cache.clear();
+            assert!(cache.store("k1", None, &response(FRESH, b"bbbb"), at(2)));
+
+            get_gate.release();
+            assert!(is_plain_fetch(&reader.join().unwrap()));
         });
-        assert!(cache.is_empty());
-        assert_eq!(cache.used_bytes(), 0);
-        assert!(store.inner.entries().is_empty());
+
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.used_bytes(), 4);
+        assert!(store.inner.holds("k1"));
+        assert_eq!(
+            &hit(cache.lookup("k1", CachePolicy::Default, at(3), Read::Owned)).1[..],
+            b"bbbb"
+        );
+    }
+
+    #[test]
+    fn clear_finishes_in_one_bounded_pass_with_concurrent_store() {
+        use crate::test_store::{BlockingStore, Op};
+
+        let store = BlockingStore::default();
+        let cache = ByteCache::open(store.clone(), 1024);
+        assert!(cache.store("k1", None, &response(FRESH, b"one"), at(0)));
+        assert!(cache.store("k2", None, &response(FRESH, b"two"), at(0)));
+
+        let put_gate = store.gate(Op::Put, "k3");
+        std::thread::scope(|scope| {
+            let writer = scope.spawn(|| cache.store("k3", None, &response(FRESH, b"three"), at(1)));
+            put_gate.wait_entered();
+
+            cache.clear();
+            assert!(!store.inner.holds("k1"));
+            assert!(!store.inner.holds("k2"));
+
+            put_gate.release();
+            assert!(writer.join().unwrap());
+        });
+
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.used_bytes(), 5);
+        assert!(store.inner.holds("k3"));
     }
 
     #[test]
     fn failed_lookup_and_trim_races_preserve_used_bytes() {
         use crate::test_store::{BlockingStore, Op};
 
-        // Failed lookup concurrent with remove.
         let store = BlockingStore::default();
         let cache = ByteCache::open(store.clone(), 8);
         assert!(cache.store("k1", None, &response(FRESH, b"aaaa"), at(1)));
         store.inner.delete("k1").unwrap();
-        let gate = store.gate(Op::Get, "k1");
+        let gate = store.gate_after(Op::Get, "k1");
         std::thread::scope(|scope| {
             let reader =
                 scope.spawn(|| cache.lookup("k1", CachePolicy::Default, at(2), Read::Owned));
             gate.wait_entered();
-            let remover = scope.spawn(|| cache.remove("k1"));
+            cache.remove("k1");
             gate.release();
             assert!(is_plain_fetch(&reader.join().unwrap()));
-            remover.join().unwrap();
         });
         assert!(cache.is_empty());
         assert_eq!(cache.used_bytes(), 0);
 
-        // Trim eviction concurrent with lookup on the victim.
         assert!(cache.store("k1", None, &response(FRESH, b"aaaa"), at(1)));
         assert!(cache.store("k2", None, &response(FRESH, b"bbbb"), at(2)));
-        let trim_gate = store.gate(Op::Get, "k1");
+        let trim_gate = store.gate_after(Op::Get, "k1");
         std::thread::scope(|scope| {
             let reader =
                 scope.spawn(|| hit(cache.lookup("k1", CachePolicy::Default, at(3), Read::Owned)));
             trim_gate.wait_entered();
-            let writer = scope.spawn(|| cache.store("k3", None, &response(FRESH, b"cccc"), at(4)));
+            assert!(cache.store("k3", None, &response(FRESH, b"cccc"), at(4)));
             trim_gate.release();
             assert_eq!(&reader.join().unwrap().1[..], b"aaaa");
-            assert!(writer.join().unwrap());
         });
         assert_eq!(cache.len(), 2);
         assert_eq!(cache.used_bytes(), 8);
