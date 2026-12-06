@@ -103,7 +103,6 @@
 //!   the flags after it in the box (`start_cluster`).
 
 use core::ops::Range;
-use std::sync::Arc;
 
 use icu_properties::CodePointMapData;
 use icu_properties::props::{
@@ -114,11 +113,11 @@ use parley::{CHROMIUM_LINE_BREAK_OVERRIDE, LineBreakContext};
 
 use super::InlineFlowItem;
 use super::boxes::{self, BoxSpec, InlineBoxes};
+use crate::text::paragraph::Additions;
 use crate::text::paragraph::content::{
-    BoxAt, InsertedSegment, Insertion, InsertionText, MarkerAt, MarkerPlaces, NormalizedBlock,
+    InsertedSegment, Insertion, MarkerAt, MarkerPlaces, NormalizedBlock,
 };
 use crate::text::paragraph::shape::BreakOverride;
-use crate::text::paragraph::{Additions, RunStyle};
 
 pub(super) const START_MARK: char = '\u{20E0}';
 
@@ -271,13 +270,12 @@ struct Placer<'a> {
     span_bytes: Vec<Range<u32>>,
     edges: Vec<EdgeRun>,
     insertions: Vec<Insertion>,
-    edge_styles: Vec<(u32, Arc<RunStyle>)>,
     slot_edges: Vec<(Option<u32>, Option<u32>)>,
     atoms_passed: u32,
 }
 
 struct Group<'g> {
-    events: &'g [(u32, Event)],
+    events: &'g [Event],
     at: u32,
     cursor: u32,
     building: Option<Building>,
@@ -288,7 +286,7 @@ impl Group<'_> {
     fn start_after(&self, position: usize) -> StartCluster {
         if self.events[position + 1..]
             .iter()
-            .any(|&(_, event)| matches!(event, Event::Atom(_)))
+            .any(|event| matches!(event, Event::Atom(_)))
         {
             StartCluster::Fallback
         } else {
@@ -298,20 +296,6 @@ impl Group<'_> {
 }
 
 impl Placer<'_> {
-    fn edge_style_for(&mut self, span: u32) -> Arc<RunStyle> {
-        let target = &self.specs[span as usize];
-        if let Some((_, cached)) = self
-            .edge_styles
-            .iter()
-            .find(|&&(other, _)| other == span || self.specs[other as usize].style == target.style)
-        {
-            return Arc::clone(cached);
-        }
-        let shared = Arc::new(target.edge_style());
-        self.edge_styles.push((span, Arc::clone(&shared)));
-        shared
-    }
-
     fn has_edge(&self, span: u32, side: EdgeSide) -> bool {
         let (start, end) = self.present[span as usize];
         match side {
@@ -341,22 +325,22 @@ impl Placer<'_> {
         let found = if forward {
             group.events[position + 1..]
                 .iter()
-                .find(|&&(_, other)| self.bears(other))
+                .find(|&&other| self.bears(other))
         } else {
             group.events[..position]
                 .iter()
                 .rev()
-                .find(|&&(_, other)| self.bears(other))
+                .find(|&&other| self.bears(other))
         };
         match found {
-            Some(&(_, Event::Atom(slot))) => Some(slot),
+            Some(&Event::Atom(slot)) => Some(slot),
             _ => None,
         }
     }
 
     fn walk(&mut self, group: &mut Group<'_>) {
         for position in 0..group.events.len() {
-            match group.events[position].1 {
+            match group.events[position] {
                 Event::Atom(_) => {
                     self.flush(group, StartCluster::Fallback);
                     self.atoms_passed += 1;
@@ -433,7 +417,11 @@ impl Placer<'_> {
         let Some(done) = group.building.take() else {
             return;
         };
-        let text = edge_cluster_text(done.side, start);
+        let mut text = String::new();
+        match done.side {
+            EdgeSide::End => text.push(END_MARK),
+            EdgeSide::Start => start.push_to(&mut text),
+        }
         let length = u32::try_from(text.len()).expect("a cluster is a few bytes");
         let bytes = group.cursor..group.cursor + length;
         for &(span, side) in &done.members {
@@ -454,12 +442,11 @@ impl Placer<'_> {
             members: done.members,
             style_span,
         };
-        let style = self.edge_style_for(style_span);
         self.insertions.push(Insertion {
             at: group.at,
             atoms_before: self.atoms_passed,
             text,
-            style,
+            style: self.specs[style_span as usize].edge_style(),
             extra_spacing: boxes::edge_advance(self.specs, &edge),
             item: self.records[style_span as usize].item,
         });
@@ -468,7 +455,7 @@ impl Placer<'_> {
     }
 }
 
-fn landing(boundaries: &Boundaries, text: &str, atoms: &[BoxAt], index: usize) -> u32 {
+fn landing(boundaries: &Boundaries, text: &str, atoms: &[u32], index: usize) -> u32 {
     let markers = &boundaries.markers;
     let marker = markers[index];
     let after_space = u32::from(
@@ -486,7 +473,7 @@ fn landing(boundaries: &Boundaries, text: &str, atoms: &[BoxAt], index: usize) -
     }
     let last_atom = (marker.slots_before as usize)
         .checked_sub(1)
-        .map(|slot| atoms[slot].byte);
+        .map(|slot| atoms[slot]);
     match before_forced_break(text, marker.byte) {
         Some(byte)
             if landing(boundaries, text, atoms, open) <= byte
@@ -559,7 +546,6 @@ pub(super) fn place(
         span_bytes: vec![0..0; records.len()],
         edges: Vec::new(),
         insertions: Vec::new(),
-        edge_styles: Vec::new(),
         slot_edges: vec![(None, None); block.boxes.len()],
         atoms_passed: 0,
     };
@@ -571,8 +557,9 @@ pub(super) fn place(
             .iter()
             .position(|event| event.0 != at)
             .map_or(events.len(), |offset| start + offset);
+        let group: Vec<Event> = events[start..end].iter().map(|event| event.1).collect();
         let mut walked = Group {
-            events: &events[start..end],
+            events: &group,
             at,
             cursor: at + shift,
             building: None,
@@ -636,6 +623,7 @@ pub(super) fn place(
 }
 
 fn events_in_order(boundaries: &Boundaries, block: &NormalizedBlock) -> Vec<(u32, Event)> {
+    let atoms: Vec<u32> = block.boxes.iter().map(|entry| entry.byte).collect();
     let mut events: Vec<(u32, u32, u8, u32, Event)> = boundaries
         .markers
         .iter()
@@ -643,7 +631,7 @@ fn events_in_order(boundaries: &Boundaries, block: &NormalizedBlock) -> Vec<(u32
         .map(|(index, marker)| {
             let event = u32::try_from(index).expect("marker count fits u32");
             (
-                landing(boundaries, &block.text, &block.boxes, index),
+                landing(boundaries, &block.text, &atoms, index),
                 marker.slots_before,
                 0,
                 event,
@@ -662,40 +650,30 @@ fn events_in_order(boundaries: &Boundaries, block: &NormalizedBlock) -> Vec<(u32
         .collect()
 }
 
-fn edge_cluster_text(side: EdgeSide, start: StartCluster) -> InsertionText {
-    let mut buf = [0_u8; 16];
-    let mut len = 0_usize;
-    let mut push = |ch: char| {
-        len += ch.encode_utf8(&mut buf[len..]).len();
-    };
-    match side {
-        EdgeSide::End => push(END_MARK),
-        EdgeSide::Start => match start {
-            StartCluster::Copy(character) => {
-                push(character);
-                push(START_MARK);
-            }
-            StartCluster::RegionalPair(indicator) => {
-                push(indicator);
-                push(indicator);
-                push(START_MARK);
-            }
-            StartCluster::Mark => push(START_MARK),
-            StartCluster::Fallback => push(FALLBACK_START),
-        },
-    }
-    InsertionText::Inline {
-        buf,
-        len: u8::try_from(len).expect("edge cluster fits in 16 bytes"),
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StartCluster {
     Copy(char),
     RegionalPair(char),
     Mark,
     Fallback,
+}
+
+impl StartCluster {
+    fn push_to(self, text: &mut String) {
+        match self {
+            Self::Copy(character) => {
+                text.push(character);
+                text.push(START_MARK);
+            }
+            Self::RegionalPair(indicator) => {
+                text.push(indicator);
+                text.push(indicator);
+                text.push(START_MARK);
+            }
+            Self::Mark => text.push(START_MARK),
+            Self::Fallback => text.push(FALLBACK_START),
+        }
+    }
 }
 
 fn general_category(character: char) -> GeneralCategory {

@@ -169,55 +169,6 @@ pub(in crate::text) fn probe_width<S: Copy>(
     .unwrap_or(0.0)
 }
 
-fn cover_spans<S>(context: &mut TextContext, text: &str, spans: &[ShapeSpan<'_, S>]) {
-    if !context.needs_coverage() {
-        return;
-    }
-    let cover_styles: Vec<_> = spans
-        .iter()
-        .filter(|span| span.style.font_size != 0.0)
-        .map(|span| {
-            (
-                span.bytes.clone(),
-                super::style::translate_font_family_list(&span.style.font_family),
-                Attributes {
-                    width: parley::FontWidth::NORMAL,
-                    weight: parley::FontWeight::new(span.style.font_weight.value()),
-                    style: crate::text::ResolvedFontStyle::from(span.style.font_style).into(),
-                },
-            )
-        })
-        .collect();
-    context.cover(
-        text,
-        cover_styles
-            .iter()
-            .map(|(bytes, family, attrs)| (bytes.clone(), family, *attrs)),
-    );
-}
-
-fn assemble_object_text<'a>(
-    text: &'a str,
-    boxes: &[InlineBox],
-    scratch: &'a mut String,
-) -> &'a str {
-    if boxes.is_empty() {
-        return text;
-    }
-    scratch.clear();
-    scratch.reserve(text.len() + OBJECT_LEN as usize * boxes.len());
-    let mut copied = 0;
-    for inline_box in boxes {
-        let byte = inline_box.index;
-        debug_assert!(byte >= copied && text.is_char_boundary(byte));
-        scratch.push_str(&text[copied..byte]);
-        scratch.push(OBJECT);
-        copied = byte;
-    }
-    scratch.push_str(&text[copied..]);
-    scratch.as_str()
-}
-
 fn build_into_scratch<S: Copy>(
     context: &mut TextContext,
     text: &str,
@@ -234,13 +185,35 @@ fn build_into_scratch<S: Copy>(
     #[cfg(test)]
     context.record_shape();
     let locale = context.locale();
-    cover_spans(context, text, spans);
+    let styles: Vec<_> = spans
+        .iter()
+        .map(|span| super::style::parley_style(span.style, span.breaking))
+        .collect();
+    context.cover(
+        text,
+        spans
+            .iter()
+            .zip(&styles)
+            .filter(|(_, style)| style.font_size != 0.0)
+            .map(|(span, style)| {
+                (
+                    span.bytes.clone(),
+                    &style.font_family,
+                    Attributes {
+                        width: style.font_width,
+                        weight: style.font_weight,
+                        style: style.font_style,
+                    },
+                )
+            }),
+    );
     let object_family = (root.strut.is_none() && spans.is_empty() && !boxes.is_empty())
         .then(|| context.last_resort_family())
         .flatten();
-    let (font_context, layout_context, scratch, object_text) = context.shaping_parts_with_text();
-    let shaped_text = assemble_object_text(text, &boxes, object_text);
-    let mut builder = layout_context.style_run_builder(font_context, shaped_text, 1.0, false);
+    let object_text = ObjectText::new(text, &boxes);
+    let (font_context, layout_context, scratch) = context.shaping_parts();
+    let mut builder =
+        layout_context.style_run_builder(font_context, object_text.text(), 1.0, false);
     let chromium = spans
         .iter()
         .all(|span| span.breaking.word_break != WordBreak::BreakAll);
@@ -264,9 +237,8 @@ fn build_into_scratch<S: Copy>(
     } else if spans.is_empty() {
         builder.push_style(empty_root_style());
     }
-    let first_span_style = u16::try_from(sources.len()).expect("style count fits u16");
-    for span in spans {
-        let mut style = super::style::parley_style(span.style, span.breaking);
+    let mut runs = Vec::with_capacity(if boxes.is_empty() { 0 } else { spans.len() });
+    for (span, mut style) in spans.iter().zip(styles) {
         style.locale = locale;
         style.letter_spacing += span.extra_spacing;
         style.white_space_collapse = span.hanging;
@@ -275,6 +247,8 @@ fn build_into_scratch<S: Copy>(
         sources.push(span.source);
         if boxes.is_empty() {
             builder.push_style_run(index, span.bytes.clone());
+        } else {
+            object_text.span_runs(span.bytes.clone(), index, span.breaking, &mut runs);
         }
     }
     if !boxes.is_empty() {
@@ -286,21 +260,14 @@ fn build_into_scratch<S: Copy>(
             locale,
             family: object_family,
         };
-        push_merged_runs(
-            &mut builder,
-            spans,
-            first_span_style,
-            &boxes,
-            &object_root,
-            sources,
-        );
+        push_object_runs(&mut builder, &object_text, runs, &object_root, sources);
     }
     for (slot, mut inline_box) in boxes.into_iter().enumerate() {
         debug_assert!(text.is_char_boundary(inline_box.index));
-        inline_box.index += OBJECT_LEN as usize * slot;
+        inline_box.index = object_text.object_byte(slot);
         builder.push_inline_box(inline_box);
     }
-    builder.build_into(scratch, shaped_text);
+    builder.build_into(scratch, object_text.text());
     true
 }
 
@@ -342,21 +309,20 @@ impl<S: Copy> ObjectRoot<'_, S> {
     }
 }
 
-fn push_merged_runs<S: Copy>(
+fn push_object_runs<S: Copy>(
     builder: &mut StyleRunBuilder<'_, TextBrush>,
-    spans: &[ShapeSpan<'_, S>],
-    first_span_style: u16,
-    boxes: &[InlineBox],
+    object_text: &ObjectText<'_>,
+    runs: Vec<StyleRun>,
     root: &ObjectRoot<'_, S>,
     sources: &mut Vec<S>,
 ) {
     let mut object_styles: Vec<(BreakStyle, u16)> = Vec::new();
-    let mut box_slot = 0_usize;
-    let mut prev_breaking = BreakStyle::default();
-    let mut push_object = |builder: &mut StyleRunBuilder<'_, TextBrush>,
-                           slot: usize,
-                           breaking: BreakStyle| {
-        let at = boxes[slot].index + OBJECT_LEN as usize * slot;
+    let mut objects = Vec::with_capacity(object_text.boxes.len());
+    for slot in 0..object_text.boxes.len() {
+        let at = object_text.object_byte(slot);
+        let breaking = runs[..runs.partition_point(|run| run.bytes.end <= at)]
+            .last()
+            .map_or_else(BreakStyle::default, |run| run.breaking);
         let index =
             if let Some(&(_, index)) = object_styles.iter().find(|(seen, _)| *seen == breaking) {
                 index
@@ -369,35 +335,23 @@ fn push_merged_runs<S: Copy>(
                 object_styles.push((breaking, index));
                 index
             };
-        builder.push_style_run(index, at..at + OBJECT_LEN as usize);
-    };
-
-    for (offset, span) in spans.iter().enumerate() {
-        let style_index = first_span_style + u16::try_from(offset).expect("style count fits u16");
-        while box_slot < boxes.len() && boxes[box_slot].index <= span.bytes.start {
-            push_object(builder, box_slot, prev_breaking);
-            box_slot += 1;
-        }
-        let mut start = span.bytes.start + OBJECT_LEN as usize * box_slot;
-        while box_slot < boxes.len() && boxes[box_slot].index < span.bytes.end {
-            let at = boxes[box_slot].index + OBJECT_LEN as usize * box_slot;
-            if start < at {
-                builder.push_style_run(style_index, start..at);
-                prev_breaking = span.breaking;
-            }
-            push_object(builder, box_slot, prev_breaking);
-            start = at + OBJECT_LEN as usize;
-            box_slot += 1;
-        }
-        let end = span.bytes.end + OBJECT_LEN as usize * box_slot;
-        if start < end {
-            builder.push_style_run(style_index, start..end);
-            prev_breaking = span.breaking;
-        }
+        objects.push(StyleRun {
+            bytes: at..at + OBJECT_LEN as usize,
+            index,
+            breaking,
+        });
     }
-    while box_slot < boxes.len() {
-        push_object(builder, box_slot, prev_breaking);
-        box_slot += 1;
+    let mut spans = runs.into_iter().peekable();
+    let mut objects = objects.into_iter().peekable();
+    loop {
+        let run = match (spans.peek(), objects.peek()) {
+            (Some(span), Some(object)) if span.bytes.start < object.bytes.start => spans.next(),
+            (_, Some(_)) => objects.next(),
+            (Some(_), None) => spans.next(),
+            (None, None) => break,
+        };
+        let run = run.expect("peeked");
+        builder.push_style_run(run.index, run.bytes);
     }
 }
 
@@ -422,6 +376,84 @@ fn empty_root_style() -> ParleyTextStyle<'static, 'static, TextBrush> {
         font_size: 0.0,
         line_height: ParleyLineHeight::Absolute(0.0),
         ..ParleyTextStyle::default()
+    }
+}
+
+struct StyleRun {
+    bytes: Range<usize>,
+    index: u16,
+    breaking: BreakStyle,
+}
+
+struct ObjectText<'a> {
+    text: Cow<'a, str>,
+    boxes: Vec<usize>,
+}
+
+impl<'a> ObjectText<'a> {
+    fn new(text: &'a str, inline_boxes: &[InlineBox]) -> Self {
+        if inline_boxes.is_empty() {
+            return Self {
+                text: Cow::Borrowed(text),
+                boxes: Vec::new(),
+            };
+        }
+        let at: Vec<usize> = inline_boxes
+            .iter()
+            .map(|inline_box| inline_box.index)
+            .collect();
+        debug_assert!(at.is_sorted(), "boxes come in text order");
+        let mut with_objects = String::with_capacity(text.len() + OBJECT_LEN as usize * at.len());
+        let mut copied = 0;
+        for &byte in &at {
+            with_objects.push_str(&text[copied..byte]);
+            with_objects.push(OBJECT);
+            copied = byte;
+        }
+        with_objects.push_str(&text[copied..]);
+        Self {
+            text: Cow::Owned(with_objects),
+            boxes: at,
+        }
+    }
+
+    fn text(&self) -> &str {
+        &self.text
+    }
+
+    fn object_byte(&self, slot: usize) -> usize {
+        self.boxes[slot] + OBJECT_LEN as usize * slot
+    }
+
+    fn span_runs(
+        &self,
+        bytes: Range<usize>,
+        index: u16,
+        breaking: BreakStyle,
+        runs: &mut Vec<StyleRun>,
+    ) {
+        let first = self.boxes.partition_point(|&at| at <= bytes.start);
+        let last = self.boxes.partition_point(|&at| at < bytes.end);
+        let mut start = bytes.start + OBJECT_LEN as usize * first;
+        for slot in first..last {
+            let at = self.object_byte(slot);
+            if start < at {
+                runs.push(StyleRun {
+                    bytes: start..at,
+                    index,
+                    breaking,
+                });
+            }
+            start = at + OBJECT_LEN as usize;
+        }
+        let end = bytes.end + OBJECT_LEN as usize * last;
+        if start < end {
+            runs.push(StyleRun {
+                bytes: start..end,
+                index,
+                breaking,
+            });
+        }
     }
 }
 

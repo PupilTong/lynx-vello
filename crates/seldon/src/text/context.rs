@@ -348,7 +348,6 @@ pub struct TextContext {
     font: FontContext,
     layout: LayoutContext<TextBrush>,
     scratch: Layout<TextBrush>,
-    object_text: String,
     locale: Option<Language>,
     fallback_families: Vec<FamilyId>,
     system_fonts: bool,
@@ -370,7 +369,6 @@ impl TextContext {
             font: system_font_template().clone(),
             layout: LayoutContext::new(),
             scratch: Layout::default(),
-            object_text: String::new(),
             locale: None,
             fallback_families: Vec::new(),
             system_fonts: true,
@@ -427,7 +425,6 @@ impl TextContext {
             },
             layout: LayoutContext::new(),
             scratch: Layout::default(),
-            object_text: String::new(),
             locale: None,
             fallback_families: Vec::new(),
             system_fonts: false,
@@ -624,10 +621,6 @@ impl TextContext {
         collection.family_names().next().map(str::to_owned)
     }
 
-    pub(in crate::text) const fn needs_coverage(&self) -> bool {
-        self.fallback_on_miss
-    }
-
     pub(in crate::text) fn cached_content_area(&self, style: &RunStyle) -> Result<(f32, f32), u64> {
         let key_ref = ContentAreaStyleRef::from_style(style);
         let hash = hash_style_ref(&key_ref);
@@ -671,26 +664,9 @@ impl TextContext {
         (&mut self.font, &mut self.layout, &mut self.scratch)
     }
 
-    pub(super) fn shaping_parts_with_text(
-        &mut self,
-    ) -> (
-        &mut FontContext,
-        &mut LayoutContext<TextBrush>,
-        &mut Layout<TextBrush>,
-        &mut String,
-    ) {
-        (
-            &mut self.font,
-            &mut self.layout,
-            &mut self.scratch,
-            &mut self.object_text,
-        )
-    }
-
     pub(super) fn trim_scratch(&mut self, text_len: usize) {
         if text_len > SCRATCH_KEEP_BYTES {
             self.scratch = Layout::default();
-            self.object_text = String::new();
         }
     }
 
@@ -1138,6 +1114,10 @@ mod tests {
     #[test]
     fn content_area_cache_respects_max_style_metric_entries_and_invalidates_on_font_change() {
         let mut context = TextContext::without_system_fonts();
+        let evicted = RunStyle {
+            font_size: 10.0,
+            ..RunStyle::default()
+        };
         for step in 0..(MAX_STYLE_METRIC_ENTRIES + 44) {
             let font_size = 10.0 + f32::from(u16::try_from(step).unwrap());
             let style = RunStyle {
@@ -1148,8 +1128,16 @@ mod tests {
             context.store_content_area(hash, &style, (font_size, 0.0));
             assert!(context.content_area_style_entries <= MAX_STYLE_METRIC_ENTRIES);
             assert!(context.content_area_styles.len() <= MAX_STYLE_METRIC_ENTRIES);
+            if step == MAX_STYLE_METRIC_ENTRIES - 1 {
+                assert_eq!(context.content_area_style_entries, MAX_STYLE_METRIC_ENTRIES);
+                assert_eq!(context.cached_content_area(&evicted), Ok((10.0, 0.0)));
+            } else if step == MAX_STYLE_METRIC_ENTRIES {
+                assert_eq!(context.content_area_style_entries, 1);
+                assert!(context.cached_content_area(&evicted).is_err());
+            }
         }
         assert_eq!(context.content_area_style_entries, 44);
+        assert!(context.cached_content_area(&evicted).is_err());
         let recent = RunStyle {
             font_size: 10.0 + f32::from(u16::try_from(MAX_STYLE_METRIC_ENTRIES + 43).unwrap()),
             ..RunStyle::default()

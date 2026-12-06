@@ -764,34 +764,7 @@ impl InlineFlow {
 fn lay_in(items: &[InlineFlowItem<'_>]) -> (Flow<EdgeAdditions>, InlineBoxes) {
     let mut specs = Vec::new();
     let mut open = 0_usize;
-    let mut text_capacity = 0_usize;
-    for item in items {
-        match item {
-            InlineFlowItem::Run(run) => {
-                text_capacity += if run.text_security == TextSecurity::None {
-                    run.text.len()
-                } else {
-                    run.text.chars().count() * 3
-                };
-            }
-            InlineFlowItem::Atom(_) => {}
-            InlineFlowItem::Open(spec) => {
-                if spec.edges.start_margin != 0.0 || spec.edges.start_inset != 0.0 {
-                    text_capacity += 11;
-                }
-                if spec.edges.end_margin != 0.0 || spec.edges.end_inset != 0.0 {
-                    text_capacity += 3;
-                }
-                specs.push(BoxSpec::new(spec.style, spec.direction, spec.edges));
-                open += 1;
-            }
-            InlineFlowItem::Close => {
-                open = open.saturating_sub(1);
-            }
-        }
-    }
-    let item_count = items.len() + open;
-    let core_iter = items
+    let mut core: Vec<InlineItem<'_>> = items
         .iter()
         .enumerate()
         .map(|(index, item)| match item {
@@ -807,15 +780,19 @@ fn lay_in(items: &[InlineFlowItem<'_>]) -> (Flow<EdgeAdditions>, InlineBoxes) {
                 baseline: None,
                 vertical_align: atom.vertical_align,
             }),
-            InlineFlowItem::Open(_) | InlineFlowItem::Close => InlineItem::Marker,
+            InlineFlowItem::Open(spec) => {
+                specs.push(BoxSpec::new(spec.style, spec.direction, spec.edges));
+                open += 1;
+                InlineItem::Marker
+            }
+            InlineFlowItem::Close => {
+                open = open.saturating_sub(1);
+                InlineItem::Marker
+            }
         })
-        .chain(core::iter::repeat_n(InlineItem::Marker, open));
-    let (mut flow, places) = Flow::build_with(
-        core_iter,
-        item_count,
-        WhiteSpaceProcessing::Css,
-        text_capacity,
-    );
+        .collect();
+    core.extend(core::iter::repeat_n(InlineItem::Marker, open));
+    let (mut flow, places) = Flow::build(&core, WhiteSpaceProcessing::Css);
     let (boxes, additions) = edge::place(&mut flow.block, places, items, specs);
     flow.additions = additions;
     (flow, boxes)
@@ -1076,89 +1053,49 @@ mod tests {
     }
 
     #[test]
-    fn single_pass_edge_and_atom_assembly_preserves_offsets_and_fragments() {
-        let mut context = ahem_context();
-        let style = ahem_style(10.0, LineHeight::Normal, 0.0);
-        let run = |text| {
-            InlineFlowItem::Run(InlineRun {
-                text,
-                style: &style,
-                white_space: WhiteSpaceCollapse::Collapse,
-                text_security: TextSecurity::None,
-                breaking: BreakStyle::default(),
-            })
-        };
-        let open = |start, end| {
-            InlineFlowItem::Open(InlineBoxOpen {
-                style: &style,
-                breaking: BreakStyle::default(),
-                direction: Direction::Ltr,
-                edges: InlineEdges {
-                    start_inset: start,
-                    end_inset: end,
-                    ..InlineEdges::default()
-                },
-            })
-        };
-        let atom = InlineFlowItem::Atom(InlineAtom {
-            vertical_align: VerticalAlign::Baseline,
-        });
+    fn content_areas_cache_hits_match_uncached_probe_across_varied_styles() {
+        use stylo::values::computed::{FontStyle, FontWeight};
+        use stylo::values::generics::font::{FontSettings, FontTag, VariationValue};
 
-        let mut items = vec![run("a")];
-        items.push(open(2.0, 3.0));
-        items.push(InlineFlowItem::Close);
-        for _ in 0..12 {
-            items.push(open(1.0, 1.0));
-        }
-        items.push(run("😀中"));
-        items.push(atom);
-        let atom_item = u32::try_from(items.len() - 1).unwrap();
-        items.push(run("z"));
-        for _ in 0..12 {
-            items.push(InlineFlowItem::Close);
-        }
-        items.push(atom);
-        let trailing_atom_item = u32::try_from(items.len() - 1).unwrap();
-
-        let mut flow = InlineFlow::new(
-            &mut context,
-            InlineFlowStyle {
-                strut: style.clone(),
-                ..InlineFlowStyle::default()
+        let specs = [
+            ahem_style(10.0, LineHeight::Normal, 0.0),
+            RunStyle {
+                font_weight: FontWeight::from_float(700.0),
+                ..ahem_style(14.0, LineHeight::Px(20.0), 1.5)
             },
-            &items,
-        );
-        flow.set_atom_size(atom_item, Size::new(10.0, 10.0), None);
-        flow.set_atom_size(trailing_atom_item, Size::new(12.0, 10.0), None);
-        flow.commit(&mut context, BlockConstraint::new(None, 0.0));
+            RunStyle {
+                font_style: FontStyle::ITALIC,
+                ..ahem_style(18.0, LineHeight::Number(1.4), 0.0)
+            },
+            RunStyle {
+                font_style: FontStyle::oblique(20.0),
+                font_variations: FontSettings(
+                    vec![VariationValue {
+                        tag: FontTag(u32::from_be_bytes(*b"wght")),
+                        value: 550.0,
+                    }]
+                    .into(),
+                ),
+                ..ahem_style(12.0, LineHeight::Normal, 0.0)
+            },
+            RunStyle {
+                font_family: font_family(&["NonExistent", "Ahem"]),
+                ..ahem_style(16.0, LineHeight::Normal, 0.0)
+            },
+        ]
+        .map(|style| BoxSpec::new(&style, Direction::Ltr, InlineEdges::default()));
 
-        let map = flow.offset_map();
-        assert_eq!(map.source_len(), 7);
-        assert_eq!(flow.atoms().len(), 2);
-        assert_eq!(flow.fragments().len(), 13);
+        let mut cached_context = ahem_context();
+        let cold = boxes::content_areas(&mut cached_context, &specs);
+        assert_eq!(cached_context.shape_count(), specs.len());
+        let warm = boxes::content_areas(&mut cached_context, &specs);
+        assert_eq!(cached_context.shape_count(), specs.len());
+        assert_eq!(warm, cold);
 
-        let a_byte = map.unit_to_byte(0).unwrap();
-        let emoji_byte = map.unit_to_byte(1).unwrap();
-        let cjk_byte = map.unit_to_byte(3).unwrap();
-        let atom_byte = map.unit_to_byte(4).unwrap();
-        let z_byte = map.unit_to_byte(5).unwrap();
-        let trailing_atom_byte = map.unit_to_byte(6).unwrap();
-
-        assert_eq!(a_byte, 0);
-        assert!(emoji_byte > 1, "empty + 12 nested edges precede emoji");
-        assert_eq!(cjk_byte, emoji_byte + '😀'.len_utf8());
-        assert_eq!(atom_byte, cjk_byte + '中'.len_utf8());
-        assert_eq!(z_byte, atom_byte + 3);
-        assert!(
-            trailing_atom_byte > z_byte + 1,
-            "12 end edges precede trailing atom"
-        );
-
-        assert_eq!(map.byte_to_unit(emoji_byte), 1);
-        assert_eq!(map.byte_to_unit(cjk_byte), 3);
-        assert_eq!(map.byte_to_unit(atom_byte), 4);
-        assert_eq!(map.byte_to_unit(z_byte), 5);
-        assert_eq!(map.byte_to_unit(trailing_atom_byte), 6);
-        assert_eq!(map.unit_to_byte_or_end(7), Some(map.cut_byte()));
+        for (spec, &cached_area) in specs.iter().zip(&warm) {
+            let mut uncached_context = ahem_context();
+            let fresh = boxes::content_areas(&mut uncached_context, core::slice::from_ref(spec));
+            assert_eq!(fresh, vec![cached_area]);
+        }
     }
 }

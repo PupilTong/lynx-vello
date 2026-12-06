@@ -102,7 +102,10 @@ edge as its advance, no source unit, and a line-break override that keeps them
 glued to the content beside them, because parley's own atomic boxes would be
 a soft wrap opportunity on both sides — and adds an edge next to an atom to
 the atom's advance; `inline/boxes.rs` is the box table (`InlineEdges`, each
-box's place and content area). It also has css-text-3 §4.1 white space in
+box's place and content area; `TextContext` caches probed `(ascent, descent)`
+metrics in a bounded 256-entry map keyed by `ContentAreaStyleFields` —
+family list, size, weight, style, variations — cleared on capacity or
+font/fallback/locale mutations). It also has css-text-3 §4.1 white space in
 full (`break-spaces` included, collapsing across inline box boundaries),
 per-run `text-wrap-mode`/`word-break`/`overflow-wrap`, the `text-indent`
 keywords counted in the intrinsic widths, the container's `direction` as the
