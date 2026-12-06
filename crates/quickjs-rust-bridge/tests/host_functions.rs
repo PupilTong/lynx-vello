@@ -1267,8 +1267,6 @@ fn leaf_array_buffer_supports_empty_large_multiple_and_module_exports() {
 
 #[test]
 fn leaf_array_buffer_borrows_without_copying_under_tight_memory_limit() {
-    // 1.5 MiB budget: holds one 1 MiB ArrayBuffer, fails if the trampoline
-    // tries to allocate a second 1 MiB copy on the QuickJS heap.
     let runtime = Runtime::with_options(RuntimeOptions {
         memory_limit: Some(1536 * 1024),
         ..RuntimeOptions::default()
@@ -1358,15 +1356,15 @@ fn leaf_rejects_detached_buffers_and_adversarial_second_arguments() {
                         leafCheck(...args);
                         out.push('no-throw');
                     } catch (e) {
-                        out.push(e instanceof Error ? e.name : String(e));
+                        out.push(e instanceof Error ? `${e.name}:${e.message}` : String(e));
                     }
                 }
                 out.push('detached=' + live.detached);
                 out.push('traps=' + traps.length);
-                return out.join(':');
+                return out.join('|');
             })()"
         ),
-        "TypeError:TypeError:TypeError:TypeError:TypeError:TypeError:TypeError:TypeError:TypeError:InternalError:detached=false:traps=0"
+        "TypeError:ArrayBuffer is detached|TypeError:ArrayBuffer is detached|TypeError:ArrayBuffer is detached|TypeError:ArrayBuffer is detached|TypeError:unsupported object class|TypeError:ArrayBuffer is detached|TypeError:unsupported object class|TypeError:unsupported object class|TypeError:only value properties are supported|InternalError:unsupported tag (-6)|detached=false|traps=0"
     );
     assert_eq!(calls.get(), 0, "no rejected leaf call may reach Rust");
 }

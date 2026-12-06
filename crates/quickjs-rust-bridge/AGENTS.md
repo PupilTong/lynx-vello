@@ -277,7 +277,9 @@ nested call runs again (`bobcat-core`'s `dispatchEvent` is the one user);
 `qjs_host_leaf_trampoline`) register non-reentrant leaf callbacks whose fixed
 `ArrayBuffer` arguments borrow QuickJS storage directly without copying
 (guarded by `HostTable::in_leaf_host_call`, which panics on any QuickJS
-re-entry during the call). A
+re-entry during the call). Every new public function on `Context`, `Value`, or
+`Runtime` capable of running JS script (or entering QuickJS) must go through
+`Context::begin()` or call `assert_not_in_leaf_call()`. A
 `Context` is an `Rc` handle whose state is all interior, so the methods a
 call into a realm uses (`evaluate`, `call`, `property`, `set_property`,
 `big_int_decimal`, `module_namespace`, `member`, `call_member`, the
@@ -286,8 +288,9 @@ runtime, its own included, while a call further up the stack holds that
 realm. A panicking callback becomes a JS exception and leaves the slot usable.
 Returned `String`, `Structured`, and `Transferred` bytes (and failure messages)
 park in `HostTable::return_bytes` until the C trampoline copies them into
-QuickJS, after which `host_finish_result` clears and caps retained idle
-capacity to `MAX_RETAINED_RETURN_BYTES` (64 KiB).
+QuickJS; `HostTable::trim_return_bytes` clears `return_bytes` and drops any
+buffer whose capacity exceeds `MAX_RETAINED_RETURN_BYTES` (64 KiB) at the start
+of `host_dispatch` and in `Runtime::run_gc`.
 
 **`ArrayBuffer` bytes cross as `HostArgument::Bytes(&[u8])` /
 `HostValue::Bytes(Box<[u8]>)`.** The rule (`qjs_host_is_fixed_array_buffer`

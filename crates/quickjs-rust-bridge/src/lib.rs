@@ -598,15 +598,6 @@ mod implementation {
         }));
     }
 
-    unsafe extern "C" fn host_finish_result(opaque: *mut c_void) {
-        // SAFETY: `opaque` is `&*RuntimeInner::hosts`, valid while any
-        // trampoline frame on this runtime is active.
-        let table = unsafe { &*opaque.cast::<HostTable>() };
-        let _ = catch_unwind(AssertUnwindSafe(|| {
-            table.finish_result();
-        }));
-    }
-
     unsafe extern "C" fn host_dispatch(
         opaque: *mut c_void,
         #[cfg_attr(not(feature = "devtools"), expect(unused_variables))]
@@ -620,6 +611,7 @@ mod implementation {
         // `HostSlot` owned by the JS function's `QjsHostOwner`.
         let table = unsafe { &*opaque.cast::<HostTable>() };
         let slot = unsafe { &*handler.cast::<HostSlot>() };
+        table.trim_return_bytes();
 
         let called = catch_unwind(AssertUnwindSafe(|| match slot {
             HostSlot::Exclusive(handler) => {
@@ -632,11 +624,6 @@ mod implementation {
                 handler(&values)
             }
             HostSlot::Leaf(handler) => {
-                // SAFETY: `table.enter_leaf()` raises `in_leaf_host_call` for
-                // the entire duration of argument reading and `handler(&values)`,
-                // panicking if the closure tries to enter QuickJS through any
-                // stashed `Context` or `Runtime` handle, so the backing stores
-                // borrowed by `HostArgument::Bytes` stay immutable and live.
                 let _leaf_guard = table.enter_leaf();
                 let values = read_host_arguments(argument_count, arguments)?;
                 let Ok(mut handler) = handler.try_borrow_mut() else {
@@ -653,7 +640,7 @@ mod implementation {
             HostSlot::Values(slot) => slot.dispatch(context, argument_count, arguments),
         }));
 
-        let status = match called {
+        match called {
             Ok(Ok(value)) => {
                 // SAFETY: `result` is the caller's out-parameter for this call.
                 table.write_result(value, unsafe { &mut *result });
@@ -669,11 +656,6 @@ mod implementation {
                 table.write_failure("the host function panicked", unsafe { &mut *result });
                 1
             }
-        };
-        if table.needs_result_shrink() {
-            status | 2
-        } else {
-            status
         }
     }
 
@@ -1147,21 +1129,14 @@ mod implementation {
             out.text_len = parked.len() - 1;
         }
 
-        fn needs_result_shrink(&self) -> bool {
-            self.return_bytes.borrow().capacity() > MAX_RETAINED_RETURN_BYTES
-        }
-
-        fn finish_result(&self) {
-            let mut parked = self.return_bytes.borrow_mut();
-            parked.clear();
-            if parked.capacity() > MAX_RETAINED_RETURN_BYTES {
-                parked.shrink_to(MAX_RETAINED_RETURN_BYTES);
+        fn trim_return_bytes(&self) {
+            if let Ok(mut parked) = self.return_bytes.try_borrow_mut() {
+                if parked.capacity() > MAX_RETAINED_RETURN_BYTES {
+                    *parked = Vec::new();
+                } else {
+                    parked.clear();
+                }
             }
-        }
-
-        #[cfg(test)]
-        fn return_bytes_capacity(&self) -> usize {
-            self.return_bytes.borrow().capacity()
         }
 
         fn note_released(&self, slot: *mut HostSlot) {
@@ -1282,7 +1257,6 @@ mod implementation {
                     raw.as_ptr(),
                     Some(host_dispatch),
                     Some(host_release),
-                    Some(host_finish_result),
                     (&raw const *hosts).cast_mut().cast(),
                 );
                 Ok(Self {
@@ -1447,6 +1421,7 @@ mod implementation {
             self.inner.hosts.assert_not_in_leaf_call();
             unsafe { ffi::qjs_runtime_run_gc(self.inner.raw.as_ptr()) };
             self.inner.reclaim();
+            self.inner.hosts.trim_return_bytes();
         }
 
         #[must_use]
@@ -1998,11 +1973,6 @@ mod implementation {
         fn begin(&self) -> ExecutionGuard {
             self.inner.runtime.hosts.assert_not_in_leaf_call();
             self.inner.runtime.interrupt.begin()
-        }
-
-        #[cfg(test)]
-        pub(crate) fn return_bytes_capacity(&self) -> usize {
-            self.inner.runtime.hosts.return_bytes_capacity()
         }
 
         pub fn enable_module_loading(&mut self, normalize: ModuleNormalizer) {
@@ -8879,8 +8849,8 @@ mod implementation {
     mod leaf_and_return_bytes_tests {
         use super::*;
 
-        fn run_module_and_assert_capped(realm: &Context, source: &str, label: &str) {
-            let value = realm
+        fn eval_module(realm: &Context, source: &str) {
+            realm
                 .evaluate(
                     EvalSource::new(source),
                     EvalOptions {
@@ -8889,18 +8859,16 @@ mod implementation {
                     },
                 )
                 .unwrap();
-            drop(value);
-            assert!(
-                realm.return_bytes_capacity() <= MAX_RETAINED_RETURN_BYTES,
-                "idle return_bytes capacity {} exceeded cap {} after {label}",
-                realm.return_bytes_capacity(),
-                MAX_RETAINED_RETURN_BYTES
-            );
+        }
+
+        fn return_bytes_capacity(realm: &Context) -> usize {
+            realm.inner.runtime.hosts.return_bytes.borrow().capacity()
         }
 
         #[test]
         fn return_bytes_capacity_shrinks_after_large_returns_and_failures() {
-            let realm = Runtime::new().unwrap().create_context().unwrap();
+            let mut runtime = Runtime::new().unwrap();
+            let realm = runtime.create_context().unwrap();
             let large_len = MAX_RETAINED_RETURN_BYTES * 4;
 
             realm
@@ -8919,33 +8887,60 @@ mod implementation {
                 })
                 .unwrap();
             realm
+                .register_host_module_function("test:leaf", "noop", 0, |_| Ok(HostValue::Undefined))
+                .unwrap();
+            realm
                 .register_host_module_function("test:leaf", "smallString", 0, |_| {
                     Ok(HostValue::String("ok".to_owned()))
                 })
                 .unwrap();
 
-            run_module_and_assert_capped(
+            eval_module(
                 &realm,
                 "import { bigString } from 'test:leaf'; globalThis.strLen = bigString().length;",
-                "bigString",
             );
-            run_module_and_assert_capped(
+            assert!(return_bytes_capacity(&realm) >= large_len);
+            eval_module(&realm, "import { noop } from 'test:leaf'; noop();");
+            assert!(
+                return_bytes_capacity(&realm) <= MAX_RETAINED_RETURN_BYTES,
+                "return_bytes capacity {} exceeded cap {} after subsequent host_dispatch",
+                return_bytes_capacity(&realm),
+                MAX_RETAINED_RETURN_BYTES
+            );
+
+            eval_module(
                 &realm,
                 "import { bigStructured } from 'test:leaf';
                  globalThis.structLen = bigStructured({ bytes: new Uint8Array(262144) }).bytes.length;",
-                "bigStructured",
             );
-            run_module_and_assert_capped(
+            assert!(return_bytes_capacity(&realm) > MAX_RETAINED_RETURN_BYTES);
+            runtime.run_gc();
+            assert!(
+                return_bytes_capacity(&realm) <= MAX_RETAINED_RETURN_BYTES,
+                "return_bytes capacity {} exceeded cap {} after run_gc on bigStructured",
+                return_bytes_capacity(&realm),
+                MAX_RETAINED_RETURN_BYTES
+            );
+
+            eval_module(
                 &realm,
                 "import { bigFail } from 'test:leaf';
                  globalThis.errLen = (() => { try { bigFail(); return 0; } catch (e) { return e.message.length; } })();",
-                "bigFail",
             );
-            run_module_and_assert_capped(
+            assert!(return_bytes_capacity(&realm) >= large_len);
+            runtime.run_gc();
+            assert!(
+                return_bytes_capacity(&realm) <= MAX_RETAINED_RETURN_BYTES,
+                "return_bytes capacity {} exceeded cap {} after run_gc on bigFail",
+                return_bytes_capacity(&realm),
+                MAX_RETAINED_RETURN_BYTES
+            );
+
+            eval_module(
                 &realm,
                 "import { smallString } from 'test:leaf'; globalThis.small = smallString();",
-                "smallString",
             );
+            assert!(return_bytes_capacity(&realm) <= MAX_RETAINED_RETURN_BYTES);
 
             let check = realm
                 .evaluate(
@@ -8964,7 +8959,8 @@ mod implementation {
 
         #[test]
         fn return_bytes_capacity_shrinks_after_large_transfer_return() {
-            let realm = Runtime::new().unwrap().create_context().unwrap();
+            let mut runtime = Runtime::new().unwrap();
+            let realm = runtime.create_context().unwrap();
             realm
                 .register_host_module_transfer_members("test:xfer", "mark", "revive")
                 .unwrap();
@@ -8978,22 +8974,17 @@ mod implementation {
                 )
                 .unwrap();
 
-            realm
-                .evaluate(
-                    EvalSource::new(
-                        "import { echo } from 'test:xfer';
-                         globalThis.echoed = echo({ payload: new Uint8Array(262144) }, []);",
-                    ),
-                    EvalOptions {
-                        source_type: SourceType::Module,
-                        ..EvalOptions::default()
-                    },
-                )
-                .unwrap();
+            eval_module(
+                &realm,
+                "import { echo } from 'test:xfer';
+                 globalThis.echoed = echo({ payload: new Uint8Array(262144) }, []);",
+            );
+            assert!(return_bytes_capacity(&realm) > MAX_RETAINED_RETURN_BYTES);
+            runtime.run_gc();
             assert!(
-                realm.return_bytes_capacity() <= MAX_RETAINED_RETURN_BYTES,
-                "idle return_bytes capacity {} exceeded cap {}",
-                realm.return_bytes_capacity(),
+                return_bytes_capacity(&realm) <= MAX_RETAINED_RETURN_BYTES,
+                "return_bytes capacity {} exceeded cap {} after run_gc",
+                return_bytes_capacity(&realm),
                 MAX_RETAINED_RETURN_BYTES
             );
         }

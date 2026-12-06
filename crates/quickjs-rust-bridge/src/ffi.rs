@@ -51,8 +51,6 @@ pub(crate) type HostDispatch = unsafe extern "C" fn(
 
 pub(crate) type HostRelease = unsafe extern "C" fn(opaque: *mut c_void, handler: *mut c_void);
 
-pub(crate) type HostFinishResult = unsafe extern "C" fn(opaque: *mut c_void);
-
 pub(crate) type ModuleNormalize = unsafe extern "C" fn(
     opaque: *mut c_void,
     base: *const c_char,
@@ -364,7 +362,6 @@ unsafe extern "C" {
         runtime: *mut QjsRuntime,
         dispatch: Option<HostDispatch>,
         release: Option<HostRelease>,
-        finish_result: Option<HostFinishResult>,
         opaque: *mut c_void,
     );
     pub(crate) fn qjs_new_host_function(

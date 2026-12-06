@@ -224,9 +224,6 @@ typedef int QjsHostDispatch(void *opaque, QjsContext *context, void *handler,
 typedef void QjsHostRelease(void *opaque, void *handler);
 
 
-typedef void QjsHostFinishResult(void *opaque);
-
-
 typedef struct QjsRuntime {
     JSRuntime *raw;
     QjsUnhandledRejection *rejection_head;
@@ -238,7 +235,6 @@ typedef struct QjsRuntime {
     void *interrupt_opaque;
     QjsHostDispatch *host_dispatch;
     QjsHostRelease *host_release;
-    QjsHostFinishResult *host_finish_result;
     void *host_opaque;
     JSClassID host_owner_class_id;
     /* A `ShadowRealm` instance, and the object a wrapped function or a
@@ -3298,12 +3294,9 @@ static JSValue qjs_host_failure(JSContext *raw_context,
 
 void qjs_runtime_set_host_dispatch(QjsRuntime *runtime,
                                    QjsHostDispatch *dispatch,
-                                   QjsHostRelease *release,
-                                   QjsHostFinishResult *finish_result,
-                                   void *opaque) {
+                                   QjsHostRelease *release, void *opaque) {
     runtime->host_dispatch = dispatch;
     runtime->host_release = release;
-    runtime->host_finish_result = finish_result;
     runtime->host_opaque = opaque;
 }
 
@@ -3672,16 +3665,12 @@ int qjs_call_member(QjsContext *context, const QjsValue *target, uint32_t atom,
 }
 
 
-static JSValue qjs_host_finish_call(QjsRuntime *runtime,
-                                    JSContext *raw_context, int status,
-                                    const QjsHostResult *result) {
-    JSValue returned = (status & 1) != 0 ? qjs_host_failure(raw_context, result)
-                                         : qjs_host_build(raw_context, result);
-
-    if ((status & 2) != 0 && runtime->host_finish_result != NULL) {
-        runtime->host_finish_result(runtime->host_opaque);
+static JSValue qjs_host_return(JSContext *raw_context, int status,
+                               const QjsHostResult *result) {
+    if (status != 0) {
+        return qjs_host_failure(raw_context, result);
     }
-    return returned;
+    return qjs_host_build(raw_context, result);
 }
 
 static JSValue qjs_host_trampoline_impl(JSContext *raw_context, int argc,
@@ -3783,7 +3772,7 @@ static JSValue qjs_host_trampoline_impl(JSContext *raw_context, int argc,
         free(arguments);
     }
 
-    return qjs_host_finish_call(runtime, raw_context, status, &result);
+    return qjs_host_return(raw_context, status, &result);
 }
 
 static JSValue qjs_host_trampoline(JSContext *raw_context,
@@ -3980,7 +3969,7 @@ static JSValue qjs_host_transfer_trampoline(JSContext *raw_context,
     if (arguments != inline_arguments) {
         free(arguments);
     }
-    return qjs_host_finish_call(runtime, raw_context, status, &result);
+    return qjs_host_return(raw_context, status, &result);
 }
 
 
@@ -4591,7 +4580,7 @@ static JSValue qjs_host_value_trampoline(JSContext *raw_context,
     if (arguments != inline_arguments) {
         free(arguments);
     }
-    return qjs_host_finish_call(runtime, raw_context, status, &result);
+    return qjs_host_return(raw_context, status, &result);
 }
 
 #endif
