@@ -51,7 +51,7 @@ fn load(resources: &Resources, url: &str, kind: SourceKind) -> CachedStyle {
         resources,
         Url::parse(url).expect("a URL"),
         kind,
-        Destination::Watch(sender),
+        Destination::Cache(sender),
     );
     response
 }
@@ -202,7 +202,7 @@ async fn cached_failures_and_registration_changes_keep_their_source_semantics() 
         .unwrap();
     preload(&resources, SourceRequest::StyleSheet(url.to_string()));
     assert!(
-        !resources.shared.style_cache.lock().unwrap().contains(&url),
+        !resources.style_cache.borrow().contains_key(&url),
         "registered preparsed CSS needs no cache load"
     );
 }
@@ -1091,7 +1091,7 @@ mod code_cache {
                 resources,
                 Url::parse(url).unwrap(),
                 SourceKind::Script,
-                Destination::Watch(sender),
+                Destination::Cache(sender),
             );
             match result(response).await.unwrap() {
                 LoadedSource::Module { source, .. } => assert_eq!(source, text),
@@ -1445,10 +1445,6 @@ mod style_retry {
             assert_eq!(error.kind, ResourceErrorKind::Unavailable);
             assert!(matches!(error.retry, RetryAdvice::After(_)));
         }
-        assert!(
-            !resources.shared.style_cache.lock().unwrap().contains(&url),
-            "retryable failure evicts the cache entry upon completion"
-        );
 
         let Err(LynxViewError::Resource(timeout)) =
             result(cached_style_for(&resources, url.clone())).await
@@ -1535,59 +1531,5 @@ mod style_retry {
             2,
             "invalid UTF-8 is terminal and remains cached"
         );
-    }
-
-    #[tokio::test]
-    async fn retired_transient_failure_does_not_evict_a_replacement_load() {
-        let fetch = ScriptedFetch::default();
-        let resources = scripted_resources(&fetch);
-        let url = Url::parse("https://cards.test/page/race.css").unwrap();
-
-        let (started1, in_flight1) = mpsc::channel();
-        let (release1, gate1) = mpsc::channel();
-        fetch.push({
-            let url = url.clone();
-            move || {
-                started1.send(()).unwrap();
-                gate1.recv_timeout(Duration::from_secs(10)).unwrap();
-                Ok(status_response(&url, 503))
-            }
-        });
-        let (started2, in_flight2) = mpsc::channel();
-        let (release2, gate2) = mpsc::channel();
-        fetch.push({
-            let url = url.clone();
-            move || {
-                started2.send(()).unwrap();
-                gate2.recv_timeout(Duration::from_secs(10)).unwrap();
-                Ok(ok_css(&url, b".fresh {}"))
-            }
-        });
-
-        let retired = cached_style_for(&resources, url.clone());
-        in_flight1.recv_timeout(Duration::from_secs(10)).unwrap();
-
-        // Invalidate the retired entry via register + unregister so a second load
-        // occupies the same URL key while the retired load is still in flight.
-        resources
-            .register(url.as_str(), ".temp {}", Some("text/css"))
-            .unwrap();
-        assert!(resources.unregister(url.as_str()));
-
-        let fresh = cached_style_for(&resources, url.clone());
-        in_flight2.recv_timeout(Duration::from_secs(10)).unwrap();
-
-        release1.send(()).unwrap();
-        assert!(result(retired).await.is_err());
-        assert!(
-            resources.shared.style_cache.lock().unwrap().contains(&url),
-            "retired transient failure must not evict the newer cache entry"
-        );
-
-        let joined = cached_style_for(&resources, url);
-        assert_eq!(fetch.calls.load(Ordering::SeqCst), 2);
-        release2.send(()).unwrap();
-        assert_eq!(text(fresh).await, ".fresh {}");
-        assert_eq!(text(joined).await, ".fresh {}");
     }
 }

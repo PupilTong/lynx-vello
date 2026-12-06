@@ -130,45 +130,18 @@ pub(crate) async fn sleep(duration: std::time::Duration) {
 }
 
 #[cfg(target_arch = "wasm32")]
-struct TimeoutGuard {
-    id: Option<js_sys::wasm_bindgen::JsValue>,
-}
-
-#[cfg(target_arch = "wasm32")]
-impl Drop for TimeoutGuard {
-    fn drop(&mut self) {
-        use js_sys::wasm_bindgen::{JsCast, JsValue};
-
-        if let Some(id) = self.id.take() {
-            let global = js_sys::global();
-            let clear_timeout = js_sys::Reflect::get(&global, &JsValue::from_str("clearTimeout"))
-                .ok()
-                .and_then(|value| value.dyn_into::<js_sys::Function>().ok());
-            if let Some(clear_timeout) = clear_timeout {
-                let _ = clear_timeout.call1(&global, &id);
-            }
-        }
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
 pub async fn sleep(duration: std::time::Duration) {
     use js_sys::wasm_bindgen::{JsCast, JsValue};
 
     let millis = i32::try_from(duration.as_millis().saturating_add(1)).unwrap_or(i32::MAX);
-    let mut timer_id = None;
     let promise = js_sys::Promise::new(&mut |resolve, _reject| {
         let global = js_sys::global();
         let set_timeout = js_sys::Reflect::get(&global, &JsValue::from_str("setTimeout"))
             .ok()
             .and_then(|value| value.dyn_into::<js_sys::Function>().ok());
         if let Some(set_timeout) = set_timeout {
-            timer_id = set_timeout
-                .call2(&global, &resolve, &JsValue::from(millis))
-                .ok();
+            let _ = set_timeout.call2(&global, &resolve, &JsValue::from(millis));
         }
     });
-    let mut guard = TimeoutGuard { id: timer_id };
     let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
-    guard.id = None;
 }
