@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400">
+  <rect width="960" height="400" fill="#ffffff"/>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-focus" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+  </defs>
+
+  <text x="28" y="34" font-family="sans-serif" font-size="18" font-weight="bold" fill="#0f172a">Before: Single Boolean visual_dirty Rebuilds PaintOrder on Every Visual Mutation</text>
+
+  <rect x="28" y="64" width="230" height="72" rx="8" fill="#f8fafc" stroke="#64748b" stroke-width="1.5"/>
+  <text x="44" y="88" font-family="sans-serif" font-size="13" font-weight="bold" fill="#0f172a">Pure Paint Mutations</text>
+  <text x="44" y="108" font-family="monospace" font-size="11" fill="#334155">color, background-*, outline-*</text>
+  <text x="44" y="124" font-family="sans-serif" font-size="11" fill="#475569">images, caret/selection, highlight</text>
+
+  <rect x="28" y="164" width="230" height="72" rx="8" fill="#f8fafc" stroke="#64748b" stroke-width="1.5"/>
+  <text x="44" y="188" font-family="sans-serif" font-size="13" font-weight="bold" fill="#0f172a">Style / Animation Harvest</text>
+  <text x="44" y="208" font-family="monospace" font-size="11" fill="#334155">StyleDamage::from_style_change</text>
+  <text x="44" y="224" font-family="sans-serif" font-size="11" fill="#475569">REPAINT vs stacking/layout ignored</text>
+
+  <rect x="28" y="264" width="230" height="72" rx="8" fill="#f8fafc" stroke="#64748b" stroke-width="1.5"/>
+  <text x="44" y="288" font-family="sans-serif" font-size="13" font-weight="bold" fill="#0f172a">Structural / Layout / Scroll</text>
+  <text x="44" y="308" font-family="sans-serif" font-size="11" fill="#475569">DOM, layout, non-composable scroll,</text>
+  <text x="44" y="324" font-family="sans-serif" font-size="11" fill="#475569">content-visibility, SVG, anchors</text>
+
+  <line x1="258" y1="100" x2="328" y2="184" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-focus)"/>
+  <line x1="258" y1="200" x2="328" y2="200" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-focus)"/>
+  <line x1="258" y1="300" x2="328" y2="216" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <rect x="332" y="156" width="210" height="88" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="348" y="184" font-family="monospace" font-size="13" font-weight="bold" fill="#991b1b">visual_dirty: bool</text>
+  <text x="348" y="206" font-family="monospace" font-size="11" fill="#7f1d1d">note_visual_mutation()</text>
+  <text x="348" y="226" font-family="sans-serif" font-size="11" fill="#7f1d1d">All changes collapse to true</text>
+
+  <line x1="542" y1="200" x2="594" y2="200" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-focus)"/>
+
+  <rect x="598" y="144" width="334" height="112" rx="8" fill="#fff5f5" stroke="#d73a49" stroke-width="3"/>
+  <text x="614" y="170" font-family="sans-serif" font-size="13" font-weight="bold" fill="#991b1b">Document::render() Always Rebuilds</text>
+  <text x="614" y="192" font-family="monospace" font-size="11" fill="#7f1d1d">build_frame_with_relevance()</text>
+  <text x="614" y="212" font-family="sans-serif" font-size="11" fill="#475569">1. Full stacking-context &amp; clip tree walk</text>
+  <text x="614" y="228" font-family="sans-serif" font-size="11" fill="#475569">2. Allocates/replaces PaintOrder every frame</text>
+  <text x="614" y="244" font-family="sans-serif" font-size="11" fill="#475569">3. Calls FramePainter::paint(...) -&gt; CommittedFrame</text>
+
+  <rect x="332" y="290" width="600" height="66" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="348" y="314" font-family="sans-serif" font-size="12" font-weight="bold" fill="#334155">Unchanged Boundary</text>
+  <text x="348" y="334" font-family="sans-serif" font-size="11" fill="#475569">Composable scrolls within encode_window still bypass render() via Painter::compose, and</text>
+  <text x="348" y="348" font-family="sans-serif" font-size="11" fill="#475569">FramePainter::paint remains the single display-list producer.</text>
+</svg>
