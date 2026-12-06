@@ -167,8 +167,10 @@ writes, strays and broken halves swept at open) with RFC 9111 freshness,
 gets no byte tier in front of it; its HTTP cache plays that role, and
 nothing it holds can be read back synchronously, so the image pipeline keeps
 the encoded bytes of what it cannot restore. Stylesheet responses, including
-pending loads and failures, are shared by resolved URL within a resource
-scope. Preload hints populate that same cache; registration changes
+pending loads and terminal (`RetryAdvice::Never`) failures, are shared by
+resolved URL within a resource scope; retryable (`!RetryAdvice::Never`)
+failures satisfy any joined waiters on that attempt and are replaced on the next
+lookup. Preload hints populate that same cache; registration changes
 invalidate the affected URLs.
 
 **The code cache's Store side.** The engine reads and fills the process-wide
