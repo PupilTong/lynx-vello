@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 510" width="960" height="510" role="img" aria-labelledby="after-title after-desc">
+  <title id="after-title">After: Direct nextDisplayFrame() Timestamp Tracker with Deferred 600 ms Idle Timer</title>
+  <desc id="after-desc">Shows nextEngineWakeup awaiting nextDisplayFrame only while renderer.owesFrame() is true, passing timestamps directly into createFrameRateTracker, and calling markIdle before waitForEngineEvent to arm a single 600 ms idle timeout that is cancelled by resumed frames.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#57606a"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#cf222e"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0969da"/>
+    </marker>
+  </defs>
+
+  <rect width="960" height="510" fill="#ffffff"/>
+
+  <!-- Header -->
+  <text x="32" y="38" font-family="sans-serif" font-size="20" font-weight="700" fill="#1f2328">After: Direct Timestamp Frame-Rate Tracking Gated by owesFrame()</text>
+  <text x="32" y="60" font-family="sans-serif" font-size="13" fill="#57606a">Single Worker rAF path; sparse updates stay accurate across &lt;600 ms gaps; 0 emitted once after 600 ms idle</text>
+
+  <!-- Gate box -->
+  <rect x="32" y="96" width="248" height="114" rx="8" fill="#ddf4ff" stroke="#0969da" stroke-width="2"/>
+  <text x="48" y="122" font-family="monospace" font-size="13" font-weight="700" fill="#0969da">nextEngineWakeup()</text>
+  <text x="48" y="148" font-family="monospace" font-size="12" fill="#1f2328">if (renderer.owesFrame())</text>
+  <text x="48" y="172" font-family="sans-serif" font-size="12" fill="#1f2328">True: draw at display rate</text>
+  <text x="48" y="192" font-family="sans-serif" font-size="12" fill="#57606a">False: view is idle; park loop</text>
+
+  <!-- Active branch -->
+  <line x1="280" y1="134" x2="322" y2="134" stroke="#57606a" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="287" y="126" font-family="sans-serif" font-size="11" font-weight="700" fill="#1a7f37">true</text>
+
+  <rect x="326" y="84" width="256" height="104" rx="8" fill="#ffffff" stroke="#cf222e" stroke-width="2.5"/>
+  <text x="342" y="108" font-family="monospace" font-size="13" font-weight="700" fill="#cf222e">nextDisplayFrame()</text>
+  <text x="342" y="130" font-family="sans-serif" font-size="12" fill="#1f2328">Single Worker rAF call:</text>
+  <text x="342" y="149" font-family="monospace" font-size="11.5" fill="#1f2328">self.requestAnimationFrame(resolve)</text>
+  <text x="342" y="171" font-family="sans-serif" font-size="11.5" fill="#57606a">Resolves DOMHighResTimeStamp (ms)</text>
+
+  <line x1="582" y1="134" x2="624" y2="134" stroke="#cf222e" stroke-width="2" marker-end="url(#arrow-red)"/>
+
+  <rect x="628" y="84" width="300" height="118" rx="8" fill="#ffffff" stroke="#cf222e" stroke-width="2.5"/>
+  <text x="644" y="108" font-family="monospace" font-size="13" font-weight="700" fill="#cf222e">waitForScriptCompletion / servePage</text>
+  <text x="644" y="132" font-family="monospace" font-size="11.5" fill="#1f2328">if (vsyncTimestamp !== undefined) {</text>
+  <text x="656" y="150" font-family="monospace" font-size="11.5" fill="#1f2328">renderer.vsync()</text>
+  <text x="656" y="168" font-family="monospace" font-size="11.5" font-weight="700" fill="#cf222e">frameRateTracker?.recordFrame(ts)</text>
+  <text x="644" y="186" font-family="monospace" font-size="11.5" fill="#1f2328">}</text>
+
+  <!-- Idle branch -->
+  <path d="M 280 182 L 302 182 L 302 274 L 322 274" fill="none" stroke="#57606a" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="278" y="256" font-family="sans-serif" font-size="11" font-weight="700" fill="#cf222e">false</text>
+
+  <rect x="326" y="222" width="256" height="104" rx="8" fill="#ffffff" stroke="#cf222e" stroke-width="2.5"/>
+  <text x="342" y="246" font-family="monospace" font-size="13" font-weight="700" fill="#cf222e">markIdle() + Engine Wait</text>
+  <text x="342" y="268" font-family="monospace" font-size="11.5" fill="#cf222e">frameRateTracker?.markIdle()</text>
+  <text x="342" y="288" font-family="monospace" font-size="11.5" fill="#1f2328">await renderer.waitForEngineEvent()</text>
+  <text x="342" y="310" font-family="sans-serif" font-size="11.5" fill="#57606a">Zero rAF callbacks scheduled while idle</text>
+
+  <!-- FrameRateTracker box -->
+  <rect x="628" y="222" width="300" height="258" rx="8" fill="#f6f8fa" stroke="#cf222e" stroke-width="2.5"/>
+  <text x="644" y="246" font-family="monospace" font-size="13" font-weight="700" fill="#cf222e">createFrameRateTracker(report)</text>
+  <text x="644" y="266" font-family="sans-serif" font-size="11.5" fill="#57606a">crates/bobcat-wasm/js/frame-rate.ts</text>
+
+  <text x="644" y="292" font-family="monospace" font-size="11.5" font-weight="700" fill="#1f2328">recordFrame(ts):</text>
+  <text x="644" y="310" font-family="sans-serif" font-size="11.5" fill="#1f2328">- Cancels idleTimer; sets active = true</text>
+  <text x="644" y="328" font-family="sans-serif" font-size="11.5" fill="#1f2328">- Keeps window across &lt;600 ms idle gaps</text>
+  <text x="644" y="346" font-family="sans-serif" font-size="11.5" fill="#1f2328">- Resets on first frame or gap &gt; 2000 ms</text>
+  <text x="644" y="364" font-family="sans-serif" font-size="11.5" fill="#1f2328">- Emits (frames*1000)/elapsed at &gt;= 500 ms</text>
+
+  <text x="644" y="390" font-family="monospace" font-size="11.5" font-weight="700" fill="#1f2328">markIdle():</text>
+  <text x="644" y="408" font-family="sans-serif" font-size="11.5" fill="#1f2328">- Arms one 600 ms setTimeout (no rAF)</text>
+  <text x="644" y="426" font-family="sans-serif" font-size="11.5" fill="#1f2328">- Fires: active = false, resetWindow(),</text>
+  <text x="652" y="442" font-family="sans-serif" font-size="11.5" fill="#1f2328">and emits report(0) once</text>
+
+  <text x="644" y="466" font-family="monospace" font-size="11.5" font-weight="700" fill="#1f2328">stop():</text>
+  <text x="692" y="466" font-family="sans-serif" font-size="11.5" fill="#1f2328">clears timer &amp; stops permanently</text>
+
+  <!-- Connections to FrameRateTracker -->
+  <line x1="778" y1="202" x2="778" y2="218" stroke="#cf222e" stroke-width="2" marker-end="url(#arrow-red)"/>
+  <line x1="582" y1="274" x2="624" y2="274" stroke="#cf222e" stroke-width="2" marker-end="url(#arrow-red)"/>
+
+  <!-- Output to Facade -->
+  <rect x="32" y="264" width="248" height="216" rx="8" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+  <text x="48" y="290" font-family="sans-serif" font-size="13" font-weight="700" fill="#1f2328">BobcatCanvas Facade (onFrameRate)</text>
+  <text x="48" y="314" font-family="monospace" font-size="11.5" fill="#0969da">bobcat-frame-rate: { fps }</text>
+  <text x="48" y="340" font-family="sans-serif" font-size="12" fill="#1f2328">- Continuous: live FPS every 500 ms</text>
+  <text x="48" y="362" font-family="sans-serif" font-size="12" fill="#1f2328">- Sparse (e.g. 100 ms): accurate</text>
+  <text x="56" y="380" font-family="sans-serif" font-size="12" fill="#1f2328">wall-clock FPS, no spurious 0s</text>
+  <text x="48" y="404" font-family="sans-serif" font-size="12" fill="#1f2328">- 600 ms with no frames: 0 once</text>
+  <text x="48" y="428" font-family="sans-serif" font-size="12" fill="#1f2328">- Resumed burst: fresh 500 ms window</text>
+  <text x="48" y="452" font-family="sans-serif" font-size="12" fill="#57606a">- No Worker rAF: null emitted once</text>
+
+  <path d="M 628 422 L 284 422" fill="none" stroke="#0969da" stroke-width="2" marker-end="url(#arrow-blue)"/>
+  <text x="396" y="414" font-family="monospace" font-size="11.5" fill="#0969da">report(fps | 0)</text>
+</svg>
