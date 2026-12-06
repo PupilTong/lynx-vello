@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 380" width="920" height="380" font-family="sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#57606a"/>
+    </marker>
+    <marker id="arrow-focus" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="920" height="380" fill="#ffffff"/>
+  <rect x="1" y="1" width="918" height="378" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5" rx="8"/>
+
+  <text x="28" y="34" font-size="16" font-weight="700" fill="#24292f">Before: Every #id / [id="..."] query walks the subtree in pre-order</text>
+  <text x="28" y="54" font-size="12" fill="#57606a">TreeArenas keeps Slab&lt;Node&lt;T&gt;&gt; without an ID index; dom_apis falls back to O(N) traversal</text>
+
+  <!-- Caller / Query entry -->
+  <rect x="28" y="88" width="210" height="84" rx="6" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.5"/>
+  <text x="42" y="114" font-size="13" font-weight="700" fill="#24292f">style/query.rs</text>
+  <text x="42" y="135" font-size="11.5" font-family="monospace" fill="#24292f">query_selector</text>
+  <text x="42" y="153" font-size="11.5" font-family="monospace" fill="#24292f">query_selector_all</text>
+
+  <!-- Arrow to dom_apis -->
+  <line x1="238" y1="130" x2="292" y2="130" stroke="#57606a" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="246" y="120" font-size="10.5" fill="#57606a">always</text>
+
+  <!-- stylo::dom_apis -->
+  <rect x="296" y="80" width="265" height="100" rx="6" fill="#fff8c5" stroke="#d73a49" stroke-width="3"/>
+  <text x="310" y="106" font-size="13" font-weight="700" fill="#24292f">stylo::dom_apis::query_selector</text>
+  <text x="310" y="127" font-size="11.5" font-family="monospace" fill="#24292f">MayUseInvalidation::No</text>
+  <text x="310" y="147" font-size="11" fill="#57606a">1. Calls query_selector_fast</text>
+  <text x="310" y="164" font-size="11" fill="#9a6700">2. Asks TDocument/TShadowRoot::elements_with_id</text>
+
+  <!-- Arrow to traits -->
+  <line x1="561" y1="130" x2="616" y2="130" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-focus)"/>
+  <text x="568" y="120" font-size="10.5" fill="#d73a49" font-weight="600">Err(())</text>
+
+  <!-- style/traits.rs -->
+  <rect x="620" y="80" width="272" height="100" rx="6" fill="#ffebe9" stroke="#d73a49" stroke-width="3"/>
+  <text x="634" y="106" font-size="13" font-weight="700" fill="#24292f">TDocument / TShadowRoot</text>
+  <text x="634" y="126" font-size="11.5" font-family="monospace" fill="#cf222e">elements_with_id() -&gt; Err(())</text>
+  <text x="634" y="146" font-size="11" fill="#57606a">Signature requires &amp;'a [&amp;'a Node&lt;T&gt;]</text>
+  <text x="634" y="163" font-size="11" fill="#57606a">No index -> falls back to O(N) tree walk</text>
+
+  <!-- Fallback linear walk box -->
+  <rect x="296" y="218" width="596" height="58" rx="6" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.5"/>
+  <text x="312" y="242" font-size="12.5" font-weight="700" fill="#24292f">Pre-order light-tree walk (O(N) descendants checked per #id query)</text>
+  <text x="312" y="261" font-size="11" fill="#57606a">Over 4,096 rows: first-row #id ~0.17 us (early exit) vs last-row #id ~61 us (~350x slower)</text>
+  <line x1="428" y1="180" x2="428" y2="214" stroke="#d73a49" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#arrow-focus)"/>
+
+  <!-- TreeArenas unchanged floor -->
+  <rect x="28" y="218" width="210" height="126" rx="6" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.5"/>
+  <text x="42" y="244" font-size="13" font-weight="700" fill="#24292f">TreeArenas&lt;T&gt;</text>
+  <text x="42" y="265" font-size="11.5" font-family="monospace" fill="#24292f">nodes: Slab&lt;Node&lt;T&gt;&gt;</text>
+  <text x="42" y="284" font-size="11" fill="#57606a">LIFO slab reuse + 21-bit gen</text>
+  <text x="42" y="302" font-size="11" fill="#57606a">No ID index side table</text>
+  <text x="42" y="320" font-size="11" fill="#57606a">Node::id_attribute unused</text>
+  <text x="42" y="335" font-size="11" fill="#57606a">for O(1) lookup</text>
+
+  <!-- Legend -->
+  <rect x="296" y="298" width="596" height="46" rx="6" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
+  <rect x="312" y="313" width="16" height="16" rx="3" fill="#ffebe9" stroke="#d73a49" stroke-width="2.5"/>
+  <text x="336" y="325" font-size="11.5" fill="#24292f">Review focus: missing ID lookup path forces linear tree scan on #id queries</text>
+</svg>

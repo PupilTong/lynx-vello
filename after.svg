@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 480" width="920" height="480" font-family="sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#57606a"/>
+    </marker>
+    <marker id="arrow-focus" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="920" height="480" fill="#ffffff"/>
+  <rect x="1" y="1" width="918" height="478" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5" rx="8"/>
+
+  <text x="28" y="34" font-size="16" font-weight="700" fill="#24292f">After: Tree-scoped IdIndex on Slab-backed TreeArenas&lt;T&gt; with O(1) #id fast path</text>
+  <text x="28" y="54" font-size="12" fill="#57606a">Slab&lt;Node&lt;T&gt;&gt; stays unchanged; IdIndex indexes connected document and ShadowRoot scopes in pre-order</text>
+
+  <!-- Query entry -->
+  <rect x="28" y="82" width="196" height="90" rx="6" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.5"/>
+  <text x="42" y="106" font-size="13" font-weight="700" fill="#24292f">style/query.rs</text>
+  <text x="42" y="126" font-size="11.5" font-family="monospace" fill="#24292f">query_selector</text>
+  <text x="42" y="144" font-size="11.5" font-family="monospace" fill="#24292f">query_selector_all</text>
+  <text x="42" y="162" font-size="10.5" fill="#57606a">reuses invalidation::ID</text>
+
+  <line x1="224" y1="127" x2="268" y2="127" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-focus)"/>
+
+  <!-- query_selector_with_id_index (focus) -->
+  <rect x="272" y="76" width="322" height="106" rx="6" fill="#ffebe9" stroke="#d73a49" stroke-width="3"/>
+  <text x="286" y="100" font-size="12.5" font-weight="700" fill="#24292f">query_selector_with_id_index</text>
+  <text x="286" y="119" font-size="11" fill="#cf222e" font-weight="600">Mirrors stylo::dom_apis::query_selector_fast</text>
+  <text x="286" y="138" font-size="11" fill="#24292f">- Connected root + #id / [id="..."] -&gt; IdIndex</text>
+  <text x="286" y="155" font-size="11" fill="#24292f">- Compound/ancestor #id -&gt; candidate or subtree walk</text>
+  <text x="286" y="172" font-size="11" fill="#24292f">- Selector list (#a, #b) -&gt; cmp_tree_order + dedup</text>
+
+  <!-- Fast path arrow to IdIndex -->
+  <line x1="594" y1="120" x2="640" y2="120" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-focus)"/>
+  <text x="598" y="110" font-size="10.5" fill="#d73a49" font-weight="600">O(1)</text>
+
+  <!-- Fallback arrow to dom_apis -->
+  <line x1="433" y1="182" x2="433" y2="218" stroke="#57606a" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arrow)"/>
+  <text x="442" y="205" font-size="10.5" fill="#57606a">None (detached / non-ID)</text>
+
+  <!-- Fallback dom_apis -->
+  <rect x="272" y="222" width="322" height="62" rx="6" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.5"/>
+  <text x="286" y="245" font-size="12.5" font-weight="700" fill="#24292f">stylo::dom_apis::query_selector</text>
+  <text x="286" y="264" font-size="11" fill="#57606a">Unchanged fallback (elements_with_id stays Err(()))</text>
+
+  <!-- TreeArenas + IdIndex (focus) -->
+  <rect x="644" y="76" width="248" height="208" rx="6" fill="#dafbe1" stroke="#1a7f37" stroke-width="2.5"/>
+  <text x="658" y="100" font-size="13" font-weight="700" fill="#24292f">TreeArenas&lt;T&gt;</text>
+  <text x="658" y="120" font-size="11.5" font-family="monospace" fill="#24292f">nodes: Slab&lt;Node&lt;T&gt;&gt;</text>
+  <text x="658" y="137" font-size="10.5" fill="#57606a">(unchanged LIFO Slab + retire_key)</text>
+  <line x1="658" y1="149" x2="878" y2="149" stroke="#aceebb" stroke-width="1.5"/>
+  <text x="658" y="169" font-size="12" font-weight="700" fill="#116329">id_index: IdIndex (tree/id_index.rs)</text>
+  <text x="658" y="189" font-size="11" font-family="monospace" fill="#24292f">document: FxHashMap&lt;Atom, ..&gt;</text>
+  <text x="658" y="207" font-size="11" font-family="monospace" fill="#24292f">shadows: FxHashMap&lt;NodeId, ..&gt;</text>
+  <text x="658" y="227" font-size="10.5" fill="#24292f">SmallVec&lt;[NodeId; 1]&gt; buckets</text>
+  <text x="658" y="244" font-size="10.5" fill="#24292f">Sorted in pre-order via</text>
+  <text x="658" y="261" font-size="10.5" font-family="monospace" fill="#24292f">cmp_tree_order(&amp;Slab&lt;Node&lt;T&gt;&gt;)</text>
+
+  <!-- Mutation synchronization (focus) -->
+  <rect x="28" y="308" width="864" height="92" rx="6" fill="#fff8c5" stroke="#d73a49" stroke-width="3"/>
+  <text x="42" y="332" font-size="12.5" font-weight="700" fill="#24292f">Index Invariant Maintenance (tree/document.rs, style/invalidation.rs, tree/node.rs)</text>
+  <text x="42" y="352" font-size="11" fill="#24292f">1. set_id_attribute: updates old/new Atom in tree_scope_root(id) and sets SUBTREE_MAY_HAVE_ID up to scope root</text>
+  <text x="42" y="370" font-size="11" fill="#24292f">2. insert_before / unlink_from_parent -&gt; note_id_subtree_change(parent, child, Insert | Remove) gated by SUBTREE_MAY_HAVE_ID</text>
+  <text x="42" y="388" font-size="11" fill="#24292f">3. free_node(shadow_root) -&gt; id_index_mut().remove_scope(id) purges ShadowRoot scope on drop</text>
+  <line x1="768" y1="308" x2="768" y2="288" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-focus)"/>
+
+  <!-- Legend -->
+  <rect x="28" y="416" width="864" height="46" rx="6" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
+  <rect x="44" y="431" width="16" height="16" rx="3" fill="#ffebe9" stroke="#d73a49" stroke-width="2.5"/>
+  <text x="68" y="443" font-size="11.5" fill="#24292f">Review focus: selector fast-path parity with stylo &amp; tree/shadow-scope index sync invariants</text>
+  <rect x="590" y="431" width="16" height="16" rx="3" fill="#dafbe1" stroke="#1a7f37" stroke-width="2"/>
+  <text x="614" y="443" font-size="11.5" fill="#24292f">Slab&lt;Node&lt;T&gt;&gt; preserved; IdIndex added</text>
+</svg>
