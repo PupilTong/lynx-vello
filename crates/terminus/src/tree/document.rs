@@ -38,17 +38,12 @@ pub(crate) enum RelayoutKind {
     InPlace { previous: LayoutOutput },
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum VisualDirty {
     #[default]
-    None,
-    /// Only paint content changed (or a style flush is pending and has not
-    /// yet been classified by `harvest_style_damage`). The retained
-    /// `PaintOrder` can be reused unless layout, structure, SVG, or any
-    /// `PaintOrder`-cached property changed and escalated to `Full`.
+    Clean,
+    PendingStyle,
     Paint,
-    /// Layout, DOM structure, scroll/relevance/SVG state, or a
-    /// `PaintOrder`-cached property changed; `build_frame` must rebuild.
     Full,
 }
 
@@ -311,7 +306,7 @@ impl<T> Document<T> {
 
     pub(crate) fn next_commit_id(&mut self) -> u64 {
         self.commit_id += 1;
-        self.visual_dirty = VisualDirty::None;
+        self.visual_dirty = VisualDirty::Clean;
         self.commit_id
     }
 
@@ -326,7 +321,7 @@ impl<T> Document<T> {
 
     #[must_use]
     pub(crate) fn visual_dirty(&self) -> bool {
-        self.visual_dirty != VisualDirty::None
+        self.visual_dirty != VisualDirty::Clean
     }
 
     #[must_use]
@@ -334,8 +329,14 @@ impl<T> Document<T> {
         self.visual_dirty
     }
 
+    pub(crate) fn note_pending_style_mutation(&mut self) {
+        if matches!(self.visual_dirty, VisualDirty::Clean | VisualDirty::Paint) {
+            self.visual_dirty = VisualDirty::PendingStyle;
+        }
+    }
+
     pub(crate) fn note_paint_mutation(&mut self) {
-        if self.visual_dirty < VisualDirty::Paint {
+        if self.visual_dirty == VisualDirty::Clean {
             self.visual_dirty = VisualDirty::Paint;
         }
     }
@@ -344,8 +345,22 @@ impl<T> Document<T> {
         self.visual_dirty = VisualDirty::Full;
     }
 
+    pub(crate) fn record_harvested_visual_dirty(&mut self, paint_only: bool) {
+        if !paint_only {
+            self.visual_dirty = VisualDirty::Full;
+        } else if self.visual_dirty != VisualDirty::Full {
+            self.visual_dirty = VisualDirty::Paint;
+        }
+    }
+
+    pub(crate) fn resolve_pending_style_dirty(&mut self) {
+        if self.visual_dirty == VisualDirty::PendingStyle {
+            self.visual_dirty = VisualDirty::Paint;
+        }
+    }
+
     pub(crate) const fn clear_visual_dirty(&mut self) {
-        self.visual_dirty = VisualDirty::None;
+        self.visual_dirty = VisualDirty::Clean;
     }
 
     pub(crate) fn layout_data_mut(&mut self) -> impl Iterator<Item = &mut NodeLayoutState> {
@@ -948,7 +963,7 @@ impl<T> Document<T> {
                 harvested.is_some_and(StyleDamage::needs_relayout),
             );
             if refresh.changed && !refresh.paint_only {
-                self.note_visual_mutation();
+                self.record_harvested_visual_dirty(false);
             }
             let Some(damage) = harvested else {
                 if svg && refresh.first {
@@ -962,10 +977,10 @@ impl<T> Document<T> {
             }
             if damage.needs_relayout() && !boxless {
                 self.invalidate_layout(current);
-            } else if !svg && refresh.paint_only {
-                self.note_paint_mutation();
             } else {
-                self.note_visual_mutation();
+                self.record_harvested_visual_dirty(
+                    !svg && refresh.paint_only && damage.is_paint_only(),
+                );
             }
             sink(current, damage);
         }

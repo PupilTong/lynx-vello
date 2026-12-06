@@ -622,14 +622,8 @@ impl<T: Sync> Document<T> {
         if relayout {
             self.invalidate_layout(container);
         }
-        if relayout {
-            self.note_visual_mutation();
-        } else if placed.restyled {
-            if placed.paint_only {
-                self.note_paint_mutation();
-            } else {
-                self.note_visual_mutation();
-            }
+        if relayout || placed.restyled {
+            self.record_harvested_visual_dirty(!relayout && placed.paint_only);
         }
         relayout
     }
@@ -687,15 +681,15 @@ impl<T: Sync> Document<T> {
                 Some(old) => {
                     let paint_only =
                         crate::style::damage::is_paint_only_change(old, &style, false, false);
-                    (
-                        StyleDamage::from_style_change(
-                            ServoRestyleDamage::compute_style_difference::<&Node<T>>(old, &style)
-                                .damage,
-                            false,
-                            paint_only,
-                        )
-                        .map(StyleDamage::needs_relayout),
+                    let damage = StyleDamage::from_style_change(
+                        ServoRestyleDamage::compute_style_difference::<&Node<T>>(old, &style)
+                            .damage,
+                        false,
                         paint_only,
+                    );
+                    (
+                        damage.map(StyleDamage::needs_relayout),
+                        damage.is_some_and(StyleDamage::is_paint_only),
                     )
                 }
             };

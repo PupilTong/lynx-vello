@@ -131,6 +131,7 @@ impl<T: Sync> Document<T> {
                 self.restyle_backdrops();
             }
             self.rebuild_anonymous_boxes();
+            self.resolve_pending_style_dirty();
             return;
         }
         let root = root.id();
@@ -174,6 +175,7 @@ impl<T: Sync> Document<T> {
         );
         self.restyle_backdrops();
         self.rebuild_anonymous_boxes();
+        self.resolve_pending_style_dirty();
         self.sync_animation_state();
         self.style_engine().stylist().rule_tree().maybe_gc();
     }

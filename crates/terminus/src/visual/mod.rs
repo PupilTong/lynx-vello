@@ -96,14 +96,16 @@
 //!   which is what bounds the pass loop. Browsers have the same one-update lag.
 //! - No incremental subtree-patching of `PaintOrder`: any structural, layout, scroll-window,
 //!   relevance, SVG, or `PaintOrder`-cached style change (`VisualDirty::Full`) rebuilds
-//!   `PaintOrder`. Pure paint mutations (`VisualDirty::Paint`: `color`, `background-*`,
-//!   `border-*-color`, `outline-*`, `box-shadow`, `text-decoration-*`, image resolution, editing
-//!   carets/selections, node highlights) reuse the retained `Arc<PaintOrder>` directly and
-//!   re-record only the display list fragments via `FramePainter::paint`, while style-flush
-//!   classification (`style::damage::is_paint_only_change`) upgrades `Paint` to `Full` whenever
-//!   layout or any `PaintOrder`-cached property (`z-index`, `opacity`, `transform`, `filter`,
-//!   `backdrop-filter`, `clip-path`, `mask-*`, `mix-blend-mode`, `isolation`, `visibility`,
-//!   `pointer-events`, `overflow`, `border-radius`, …) changed.
+//!   `PaintOrder`. Style-invalidating setters mark `VisualDirty::PendingStyle`, which harvests
+//!   resolve to `Paint` or `Full` without downgrading Stylo's `RELAYOUT`, `RECALCULATE_OVERFLOW`,
+//!   or `REBUILD_STACKING_CONTEXT` damage. Pure paint mutations (`VisualDirty::Paint`: `color`,
+//!   `background-*`, `outline-*`, image resolution, editing carets/selections, node highlights)
+//!   reuse the retained `Arc<PaintOrder>` directly and re-record only the display list fragments
+//!   via `FramePainter::paint`, while style-flush classification
+//!   (`style::damage::is_paint_only_change`) upgrades `REPAINT` to `REBUILD_STACKING_CONTEXT`
+//!   (`Full`) whenever any `PaintOrder`-cached property (`z-index`, `opacity`, `transform`,
+//!   `filter`, `backdrop-filter`, `clip-path`, `mask-*`, `mix-blend-mode`, `isolation`,
+//!   `visibility`, `pointer-events`, `overflow`, `border-radius`, …) changed.
 
 pub(crate) mod anchored;
 mod build;
@@ -788,6 +790,10 @@ impl<T: Sync> Document<T> {
             self.layout();
         }
         self.record_last_successful_options();
+        debug_assert!(
+            self.visual_dirty_level() != VisualDirty::PendingStyle,
+            "render reached frame selection with an unharvested style mutation"
+        );
         let viewport = self.viewport_size();
         let device_pixel_ratio = self.device_pixel_ratio();
         let order_commit_id = self.paint_order_commit_id();
@@ -803,10 +809,6 @@ impl<T: Sync> Document<T> {
                             && prev.device_pixel_ratio().to_bits() == device_pixel_ratio.to_bits()
                     })
                     .map(|prev| Arc::clone(&prev.order))?;
-                // A composable scroll leaves `visual_dirty` clean while moving
-                // `scroll_offsets` ahead of the retained `PaintOrder`. The next
-                // commit must rebuild so `scroll_slots()` (and scroll-dependent
-                // relevance/sticky/anchored state) publishes the current offsets.
                 let scroll_matches = candidate.slots().iter().all(|slot| {
                     let current = self.scroll_offset(slot.node);
                     slot.offset.x.to_bits() == current.x.to_bits()
