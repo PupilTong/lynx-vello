@@ -962,17 +962,49 @@ mod code_cache {
         #[derive(Clone)]
         struct MemAsyncStore {
             entries: Arc<Mutex<HashMap<String, (Meta, Bytes)>>>,
+            list_open: watch::Sender<bool>,
             puts_open: watch::Sender<bool>,
             puts: Arc<AtomicUsize>,
         }
 
         impl MemAsyncStore {
-            fn new() -> Self {
+            fn with_list_open(list_open: bool) -> Self {
                 Self {
                     entries: Arc::default(),
+                    list_open: watch::Sender::new(list_open),
                     puts_open: watch::Sender::new(true),
                     puts: Arc::default(),
                 }
+            }
+
+            fn new() -> Self {
+                Self::with_list_open(true)
+            }
+
+            fn new_gated() -> Self {
+                Self::with_list_open(false)
+            }
+
+            fn plant(&self, key: ArtifactKey, artifact: &[u8]) {
+                let engine = bobcat_core::script_engine_id();
+                let entry = vant::artifact::encode(engine, key, artifact);
+                let key_name = name(key);
+                self.entries.lock().unwrap().insert(
+                    key_name.clone(),
+                    (
+                        Meta {
+                            key: key_name,
+                            len: entry.len() as u64,
+                            last_used: SystemTime::now(),
+                            record: serde_json::json!({
+                                "engine": format!("{:016x}", engine.0),
+                                "source": format!("{:032x}", key.source.0),
+                                "variant": format!("{:016x}", key.variant.0),
+                            }),
+                        },
+                        Bytes::from(entry),
+                    ),
+                );
             }
 
             fn holds(&self, name: &str) -> bool {
@@ -982,14 +1014,19 @@ mod code_cache {
 
         impl AsyncStore for MemAsyncStore {
             fn scan(&self) -> impl Future<Output = Result<Vec<Meta>, StoreError>> + Send {
-                let metas = self
-                    .entries
-                    .lock()
-                    .unwrap()
-                    .values()
-                    .map(|(meta, _)| meta.clone())
-                    .collect();
-                std::future::ready(Ok(metas))
+                let store = self.clone();
+                let mut open = self.list_open.subscribe();
+                async move {
+                    let _ = open.wait_for(|open| *open).await;
+                    let metas = store
+                        .entries
+                        .lock()
+                        .unwrap()
+                        .values()
+                        .map(|(meta, _)| meta.clone())
+                        .collect();
+                    Ok(metas)
+                }
             }
 
             fn get(
@@ -1165,18 +1202,27 @@ mod code_cache {
                     )
                     .unwrap();
                 let handle = resources.executor.handle();
-                let Some(FastAnswer::Preload { url, answer, plan }) =
-                    fast_answer(&resources, &url, SourceKind::Script)
-                else {
-                    panic!("unopened async store should schedule preload");
-                };
-                let delivered = preload_registered(&resources.shared, &handle, &url, answer, plan)
-                    .await
-                    .unwrap();
-                let LoadedSource::Module { source, .. } = delivered else {
-                    panic!("expected Module");
-                };
-                assert!(Arc::ptr_eq(&source, &text));
+                match fast_answer(&resources, &url, SourceKind::Script) {
+                    Some(FastAnswer::Immediate(answer)) => {
+                        let LoadedSource::Module { source, .. } = answer.unwrap() else {
+                            panic!("expected Module");
+                        };
+                        assert!(Arc::ptr_eq(&source, &text));
+                    }
+                    Some(FastAnswer::Preload { url, answer, plan }) => {
+                        let delivered =
+                            preload_registered(&resources.shared, &handle, &url, answer, plan)
+                                .await
+                                .unwrap();
+                        let LoadedSource::Module { source, .. } = delivered else {
+                            panic!("expected Module");
+                        };
+                        assert!(Arc::ptr_eq(&source, &text));
+                    }
+                    None => {
+                        panic!("registered text should answer immediately or schedule preload");
+                    }
+                }
 
                 global.insert(engine, key, Bytes::from_static(b"compiled-async"));
                 flush_code_cache(&resources);
@@ -1212,6 +1258,49 @@ mod code_cache {
             assert_eq!(
                 global.get(engine, key).as_deref(),
                 Some(&b"compiled-async"[..])
+            );
+            global.remove(engine, key);
+        }
+
+        #[tokio::test]
+        async fn registered_text_schedules_preload_while_async_store_open_is_in_flight() {
+            let _flushes = FLUSHES.lock().await;
+            let store = MemAsyncStore::new_gated();
+            let text: Arc<str> = Arc::from(script_text("async-store-gated-open"));
+            let key = key_of(&text, "async-gated");
+            let engine = bobcat_core::script_engine_id();
+            let global = Artifacts::global();
+            global.remove(engine, key);
+            store.plant(key, b"compiled-gated");
+
+            let resources = async_resources(&store);
+            resources
+                .shared
+                .set_fetch_hook(Arc::new(|url| panic!("unexpected fetch_job for {url}")));
+            let url = resources
+                .register_text(
+                    "app:///page/gated.js",
+                    Arc::clone(&text),
+                    Some("text/javascript"),
+                )
+                .unwrap();
+            let handle = resources.executor.handle();
+            let Some(FastAnswer::Preload { url, answer, plan }) =
+                fast_answer(&resources, &url, SourceKind::Script)
+            else {
+                panic!("gated async store open must schedule preload");
+            };
+            store.list_open.send_replace(true);
+            let delivered = preload_registered(&resources.shared, &handle, &url, answer, plan)
+                .await
+                .unwrap();
+            let LoadedSource::Module { source, .. } = delivered else {
+                panic!("expected Module");
+            };
+            assert!(Arc::ptr_eq(&source, &text));
+            assert_eq!(
+                global.get(engine, key).as_deref(),
+                Some(&b"compiled-gated"[..])
             );
             global.remove(engine, key);
         }
