@@ -400,10 +400,19 @@ fn unicode_escapes_decode_and_preserve_case() {
 #[test]
 fn interned_attribute_matching_handles_inline_dynamic_empty_and_svg_names() {
     let mut doc = Doc::new();
+    let single_el = doc.el(doc.root, "view");
+    doc.dom.set_attribute(single_el, "l-css-id", "42");
+    assert!(doc.matches(single_el, "[l-css-id=\"42\"]"));
+    assert!(!doc.matches(single_el, "[l-css-id=\"43\"]"));
+
     let html_el = doc.el(doc.root, "view.alpha.beta");
+    let boundary = "b".repeat(64);
+    let huge = "x".repeat(80);
     doc.dom.set_attribute(html_el, "l-css-id", "42");
     doc.dom
         .set_attribute(html_el, "data-long", "dynamic-atom-value-12345");
+    doc.dom.set_attribute(html_el, "data-boundary", &boundary);
+    doc.dom.set_attribute(html_el, "data-huge", &huge);
     doc.dom.set_attribute(html_el, "data-empty", "");
     doc.dom.set_inline_style_property(html_el, "width", "12px");
 
@@ -412,6 +421,10 @@ fn interned_attribute_matching_handles_inline_dynamic_empty_and_svg_names() {
     doc.dom.set_attribute(svg, "viewBox", "0 0 10 20");
     doc.dom.set_attribute(svg, "xlink:href", "#grad");
 
+    let boundary_eq = format!("[data-boundary=\"{boundary}\"]");
+    let huge_eq = format!("[data-huge=\"{huge}\"]");
+    let huge_short = format!("[data-huge=\"{}\"]", "x".repeat(79));
+    let huge_ci = format!("[data-huge=\"{}\" i]", "X".repeat(80));
     let html_rows: &[(&str, bool)] = &[
         ("[l-css-id]", true),
         ("[l-css-id=\"42\"]", true),
@@ -420,6 +433,12 @@ fn interned_attribute_matching_handles_inline_dynamic_empty_and_svg_names() {
         ("[data-long=\"dynamic-atom-value-12345\"]", true),
         ("[data-long=\"DYNAMIC-ATOM-VALUE-12345\" i]", true),
         ("[data-long=\"DYNAMIC-ATOM-VALUE-12345\" s]", false),
+        (&boundary_eq, true),
+        ("[data-huge]", true),
+        (&huge_eq, true),
+        (&huge_short, false),
+        (&huge_ci, true),
+        ("[data-huge*=\"xxxx\"]", true),
         ("[data-empty]", true),
         ("[data-empty=\"\"]", true),
         ("[data-empty=\"x\"]", false),
