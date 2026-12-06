@@ -125,7 +125,12 @@ behind `bobcat-element`'s back — so each handle caches `id` locally (`null` on
 handles created in the realm, lazily populated from the host once on
 pre-existing host-wrapped handles such as a frame's page root), and `__GetID`,
 `__GetAttributeByName(el, "id")`, selector-query `id` fields, and event target
-descriptors read that cache without crossing to the host. BTS
+descriptors read that cache without crossing to the host. Script (`__SetDataset`,
+`__AddDataset`, and `__SetAttribute` for `data-*` attributes) is likewise the
+sole writer of `data-*` attributes on elements — no Rust or UA component writes
+`data-*` attributes behind `bobcat-element`'s back — so `datasetVersion === 0`
+fast-paths `datasetOf` to `{}` without scanning attributes or calling
+`__GetDataset`. BTS
 `lynx.createSelectorQuery()` builds `NodesRef` tasks carrying selection tokens
 over the existing Worker messages; MTS resolves those through the document's
 selector engine, including the query root, and returns fields/path data, while
