@@ -1421,3 +1421,68 @@ fn leaf_reentrancy_guard_blocks_quickjs_reentry_and_keeps_realm_healthy() {
         "true:false:4"
     );
 }
+
+#[test]
+fn leaf_guard_blocks_value_and_runtime_entries_but_allows_drop() {
+    let runtime = Runtime::new().unwrap();
+    let mut realm = runtime.create_context().unwrap();
+    let reentry = Reentry::default();
+    let captured_value = realm.number(42.0).unwrap();
+    let drop_value = RefCell::new(Some(realm.number(99.0).unwrap()));
+    let drop_member = RefCell::new(Some(realm.member("prop").unwrap()));
+    let again = Rc::clone(&reentry);
+    let shared_runtime = Rc::new(runtime);
+    let captured_runtime = Rc::clone(&shared_runtime);
+
+    define_leaf(&mut realm, "probeGuard", 1, move |arguments| {
+        let HostArgument::Bytes(bytes) = arguments[0] else {
+            return Err(HostFunctionError::new("expected bytes"));
+        };
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _ = captured_value.kind();
+            }))
+            .is_err(),
+            "Value::kind must panic inside a leaf host call"
+        );
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _ = captured_value.as_number();
+            }))
+            .is_err(),
+            "Value::as_number must panic inside a leaf host call"
+        );
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _ = captured_runtime.has_pending_jobs();
+            }))
+            .is_err(),
+            "Runtime::has_pending_jobs must panic inside a leaf host call"
+        );
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _ = again
+                    .get()
+                    .unwrap()
+                    .upgrade()
+                    .unwrap()
+                    .is_referenced_across_realms();
+            }))
+            .is_err(),
+            "Context::is_referenced_across_realms must panic inside a leaf host call"
+        );
+        drop(drop_value.borrow_mut().take());
+        drop(drop_member.borrow_mut().take());
+        #[allow(clippy::cast_precision_loss, reason = "small test length")]
+        Ok(HostValue::Number(bytes.len() as f64))
+    });
+
+    let realm = share(realm, &reentry);
+    assert_eq!(
+        shared_text(
+            &realm,
+            "String(probeGuard(new Uint8Array([7, 8, 9]).buffer))"
+        ),
+        "3"
+    );
+}

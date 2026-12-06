@@ -277,9 +277,14 @@ nested call runs again (`bobcat-core`'s `dispatchEvent` is the one user);
 `qjs_host_leaf_trampoline`) register non-reentrant leaf callbacks whose fixed
 `ArrayBuffer` arguments borrow QuickJS storage directly without copying
 (guarded by `HostTable::in_leaf_host_call`, which panics on any QuickJS
-re-entry during the call). Every new public function on `Context`, `Value`, or
-`Runtime` capable of running JS script (or entering QuickJS) must go through
-`Context::begin()` or call `assert_not_in_leaf_call()`. A
+re-entry during the call). The guard is enforced at compile time via
+`mod raw_guard` in `src/lib.rs`, which encapsulates the raw
+`QjsRuntime`/`QjsContext` pointers (`GuardedRuntime`, `GuardedContext`) so they
+remain private even to the rest of `src/lib.rs`: every QuickJS entry obtains its
+pointer through `.rt()` or `.ctx()` (which always invoke
+`assert_not_in_leaf_call()`), while `.raw_for_drop()` and
+`.raw_in_host_dispatch()` exist strictly for `Drop` teardown and `host_dispatch`
+identity matching. A
 `Context` is an `Rc` handle whose state is all interior, so the methods a
 call into a realm uses (`evaluate`, `call`, `property`, `set_property`,
 `big_int_decimal`, `module_namespace`, `member`, `call_member`, the

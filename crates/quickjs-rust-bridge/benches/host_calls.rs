@@ -185,3 +185,98 @@ fn member_event_arguments(bencher: divan::Bencher) {
         },
     );
 }
+
+const ARRAY_BUFFER_CALLS: usize = 2_000;
+
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the signature is dictated by the host-function boundary"
+)]
+fn array_buffer_handler(arguments: &[HostArgument<'_>]) -> Result<HostValue, HostFunctionError> {
+    let HostArgument::Bytes(bytes) = arguments[0] else {
+        return Err(HostFunctionError::new("expected ArrayBuffer"));
+    };
+    let len = divan::black_box(bytes).len();
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "benchmark buffer lengths fit in f64"
+    )]
+    Ok(HostValue::Number(len as f64))
+}
+
+fn array_buffer_driver(
+    install: impl FnOnce(&mut Context),
+    byte_length: usize,
+) -> (Context, Value, Value) {
+    let mut realm = Runtime::new()
+        .expect("runtime")
+        .create_context()
+        .expect("realm");
+    install(&mut realm);
+    let run = realm
+        .evaluate(
+            EvalSource::new(&format!(
+                "const buf = new ArrayBuffer({byte_length});
+                 globalThis.run = function run() {{
+                   let sink = 0;
+                   for (let i = 0; i < {ARRAY_BUFFER_CALLS}; i += 1) {{
+                     sink += take(buf);
+                   }}
+                   return sink;
+                 }};
+                 globalThis.run",
+            )),
+            EvalOptions::default(),
+        )
+        .expect("compile the driver");
+    let undefined = realm.undefined().expect("undefined");
+    (realm, run, undefined)
+}
+
+fn install_leaf(realm: &mut Context) {
+    let function = realm
+        .function_leaf("take", 1, array_buffer_handler)
+        .expect("install");
+    let global = realm.global_object().expect("global");
+    realm
+        .set_property(&global, "take", &function)
+        .expect("bind");
+}
+
+#[divan::bench]
+fn array_buffer_64k_copy(bencher: divan::Bencher) {
+    let (realm, run, undefined) = array_buffer_driver(
+        |realm| {
+            realm
+                .define_global_function("take", 1, array_buffer_handler)
+                .expect("install");
+        },
+        64 * 1024,
+    );
+    bencher.bench_local(|| realm.call(&run, Some(&undefined), &[]).expect("run"));
+}
+
+#[divan::bench]
+fn array_buffer_64k_leaf(bencher: divan::Bencher) {
+    let (realm, run, undefined) = array_buffer_driver(install_leaf, 64 * 1024);
+    bencher.bench_local(|| realm.call(&run, Some(&undefined), &[]).expect("run"));
+}
+
+#[divan::bench]
+fn array_buffer_256k_copy(bencher: divan::Bencher) {
+    let (realm, run, undefined) = array_buffer_driver(
+        |realm| {
+            realm
+                .define_global_function("take", 1, array_buffer_handler)
+                .expect("install");
+        },
+        256 * 1024,
+    );
+    bencher.bench_local(|| realm.call(&run, Some(&undefined), &[]).expect("run"));
+}
+
+#[divan::bench]
+fn array_buffer_256k_leaf(bencher: divan::Bencher) {
+    let (realm, run, undefined) = array_buffer_driver(install_leaf, 256 * 1024);
+    bencher.bench_local(|| realm.call(&run, Some(&undefined), &[]).expect("run"));
+}
