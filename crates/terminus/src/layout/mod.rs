@@ -710,15 +710,6 @@ impl<T> Document<T> {
         )
     }
 
-    #[must_use]
-    #[cfg(test)]
-    pub(crate) fn text_store_refreshes(&self, id: crate::tree::document::NodeId) -> Option<u32> {
-        let slot = self.slot(id)?;
-        self.layout_state()
-            .text_store(slot)
-            .map(paragraph::TextStore::refreshes)
-    }
-
     pub(crate) fn mark_paragraph_dirty(&mut self, id: crate::tree::document::NodeId) {
         let (tree, state) = self.layout_parts();
         if let Some(anonymous) = tree.anonymous().box_of(id)

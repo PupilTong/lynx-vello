@@ -54,8 +54,6 @@ pub(crate) struct TextBlockStore {
     font_generation: u64,
     pub(crate) dirty: bool,
     pub(crate) rebuilds: u32,
-    #[cfg(test)]
-    pub(crate) refreshes: u32,
 }
 
 impl TextBlockStore {
@@ -238,6 +236,21 @@ fn block_style<T>(tree: &TreeArenas<T>, element: NodeSlot) -> BlockStyle {
     }
 }
 
+struct BlockSnapshot<'tree> {
+    flat: Flattened<'tree>,
+    stamp: u64,
+    atoms: Vec<(NodeSlot, u64)>,
+}
+
+fn collect_block_snapshot<T>(tree: &TreeArenas<T>, element: NodeSlot) -> BlockSnapshot<'_> {
+    let flat = collect_block(tree, element);
+    let stamp = fingerprint(&flat);
+    let offset = flat.content.len();
+    let mut atoms = atoms_of(&flat.content, 0);
+    atoms.extend(atoms_of(&flat.truncation, offset));
+    BlockSnapshot { flat, stamp, atoms }
+}
+
 pub(crate) fn refresh<T>(
     tree: &TreeArenas<T>,
     state: &mut DocumentLayoutState,
@@ -248,16 +261,18 @@ pub(crate) fn refresh<T>(
         && !store.dirty
         && store.font_generation == font_generation
     {
+        #[cfg(debug_assertions)]
+        {
+            let expected = collect_block_snapshot(tree, element);
+            debug_assert_eq!(store.fingerprint, expected.stamp);
+            debug_assert_eq!(store.atoms, expected.atoms);
+        }
         return store.atoms.clone();
     }
 
-    let flat = collect_block(tree, element);
-    let stamp = fingerprint(&flat);
+    let BlockSnapshot { flat, stamp, atoms } = collect_block_snapshot(tree, element);
     let style = block_style(tree, element);
     let offset = flat.content.len();
-
-    let mut atoms = atoms_of(&flat.content, 0);
-    atoms.extend(atoms_of(&flat.truncation, offset));
 
     let needs_build = state.text_block(element).is_none_or(|store| {
         store.fingerprint != stamp
@@ -289,8 +304,6 @@ pub(crate) fn refresh<T>(
         let (context, slot) = state.text_store_parts(element);
         let font_generation = context.generation();
         let rebuilds = slot.as_deref().map_or(0, |store| store.rebuilds() + 1);
-        #[cfg(test)]
-        let refreshes = slot.as_deref().map_or(1, |store| store.refreshes() + 1);
         let truncation = (!flat.markers.is_empty()).then_some(&truncation_items[..]);
         let block = TextBlock::new(context, style, &items, truncation);
         *slot = Some(Box::new(TextStore::Block(TextBlockStore {
@@ -302,8 +315,6 @@ pub(crate) fn refresh<T>(
             font_generation,
             dirty: false,
             rebuilds,
-            #[cfg(test)]
-            refreshes,
         })));
     } else if let Some((context, store)) = context_and_store(state, element) {
         let font_generation = context.generation();
@@ -312,10 +323,6 @@ pub(crate) fn refresh<T>(
             store.atoms.clone_from(&atoms);
             store.font_generation = font_generation;
             store.dirty = false;
-            #[cfg(test)]
-            {
-                store.refreshes += 1;
-            }
         }
     }
     atoms
@@ -1298,26 +1305,47 @@ mod layout_report_tests {
         doc.append_child(span, run);
 
         doc.layout();
-        assert_eq!(doc.text_store_refreshes(text), Some(1));
+        assert_eq!(doc.text_block_rebuilds(text), Some(0));
         assert_eq!(doc.paragraph_line_count(text), Some(1));
+        assert!(
+            !doc.layout_state()
+                .text_block(doc.slot(text).unwrap())
+                .unwrap()
+                .dirty
+        );
 
         doc.set_inline_style(wrap, "width: 60px;");
+        doc.flush_styles_with_damage_sink(&mut |_, _| {});
+        assert!(
+            !doc.layout_state()
+                .text_block(doc.slot(text).unwrap())
+                .unwrap()
+                .dirty
+        );
         doc.layout();
         assert_eq!(doc.paragraph_line_count(text), Some(3));
-        assert_eq!(
-            doc.text_store_refreshes(text),
-            Some(1),
-            "pure parent width resize skips text_block::refresh"
+        assert_eq!(doc.text_block_rebuilds(text), Some(0));
+        assert!(
+            !doc.layout_state()
+                .text_block(doc.slot(text).unwrap())
+                .unwrap()
+                .dirty
         );
 
         doc.set_inline_style(wrap, "width: 100px;");
         doc.layout();
         assert_eq!(doc.paragraph_line_count(text), Some(2));
-        assert_eq!(doc.text_store_refreshes(text), Some(1));
+        assert_eq!(doc.text_block_rebuilds(text), Some(0));
     }
 
     #[test]
     fn text_block_refresh_detects_style_text_dom_and_font_mutations() {
+        fn store(doc: &Document<()>, text: NodeId) -> &super::TextBlockStore {
+            doc.layout_state()
+                .text_block(doc.slot(text).unwrap())
+                .unwrap()
+        }
+
         let mut doc = Document::new(crate::tree::document::tests::device(), "page", ());
         crate::test_common::define_lynx_text(&mut doc, "text");
         doc.register_fonts(FontBlob::from_static(include_bytes!(
@@ -1333,7 +1361,7 @@ mod layout_report_tests {
              .wrap { display: flex; flex-direction: column; align-items: stretch; width: 60px; }
              text { font-family: Ahem; font-size: 10px; text-overflow: ellipsis; }
              span { display: contents; }
-             trunc { display: contents; --lynx-inline-truncation: 1; }",
+             .trunc { --lynx-inline-truncation: 1; }",
             StylesheetOrigin::Author,
         );
         let wrap = doc.create_element("view", ());
@@ -1347,52 +1375,49 @@ mod layout_report_tests {
         doc.append_child(span, run);
 
         doc.layout();
-        assert_eq!(doc.text_store_refreshes(text), Some(1));
+        assert_eq!(doc.text_block_rebuilds(text), Some(0));
         assert_eq!(doc.paragraph_line_count(text), Some(3));
 
-        // Repaint-only `color` change on nested span marks the paragraph dirty.
         doc.set_inline_style(span, "color: rgb(255, 0, 0);");
         doc.set_inline_style(wrap, "width: 65px;");
+        doc.flush_styles_with_damage_sink(&mut |_, _| {});
+        assert!(store(&doc, text).dirty);
         doc.layout();
-        assert_eq!(doc.text_store_refreshes(text), Some(2));
+        assert!(!store(&doc, text).dirty);
 
-        // `--lynx-text-maxline` clamps lines.
         doc.set_inline_style_property(text, "--lynx-text-maxline", "1");
         doc.layout();
-        assert_eq!(doc.text_store_refreshes(text), Some(3));
+        assert_eq!(doc.text_block_rebuilds(text), Some(0));
         assert_eq!(doc.paragraph_line_count(text), Some(1));
 
-        // `--lynx-inline-truncation` marker insertion/flip triggers refresh.
         let trunc = doc.create_element("text", ());
         doc.set_classes(trunc, "trunc");
         let trunc_text = doc.create_text_node("...", ());
         doc.append_child(trunc, trunc_text);
         doc.append_child(text, trunc);
         doc.layout();
-        assert_eq!(doc.text_store_refreshes(text), Some(4));
+        assert_eq!(doc.text_block_rebuilds(text), Some(1));
+        assert_eq!(store(&doc, text).truncation_source_ids.len(), 1);
 
-        // `font-size` change on nested span updates layout.
         doc.set_inline_style(span, "font-size: 20px;");
         doc.layout();
-        assert_eq!(doc.text_store_refreshes(text), Some(5));
+        assert_eq!(doc.text_block_rebuilds(text), Some(2));
 
-        // Text edit triggers refresh & rebuild.
         doc.set_text_node_data(run, "xxxx yyyy");
         doc.layout();
-        assert_eq!(doc.text_store_refreshes(text), Some(6));
+        assert_eq!(doc.text_block_rebuilds(text), Some(3));
 
-        // DOM removal triggers refresh.
         doc.remove_element(trunc);
         doc.layout();
-        assert_eq!(doc.text_store_refreshes(text), Some(7));
+        assert_eq!(doc.text_block_rebuilds(text), Some(4));
+        assert_eq!(store(&doc, text).truncation_source_ids.as_slice(), &[]);
 
-        // Locale mutation via `text_context_mut` invalidates via TextContext::generation().
         assert!(doc.text_context_mut().set_locale("ja"));
+        let expected_gen = doc.layout_state().text_context_generation();
         doc.set_inline_style(wrap, "width: 70px;");
         doc.layout();
-        assert_eq!(doc.text_store_refreshes(text), Some(8));
+        assert_eq!(store(&doc, text).font_generation, expected_gen);
 
-        // `@font-face` load clears and rebuilds cleanly.
         assert_eq!(
             doc.register_font_face(
                 "CustomAhem",
@@ -1400,7 +1425,9 @@ mod layout_report_tests {
             ),
             1
         );
+        let expected_gen = doc.layout_state().text_context_generation();
         doc.layout();
-        assert_eq!(doc.text_store_refreshes(text), Some(1));
+        assert_eq!(doc.text_block_rebuilds(text), Some(0));
+        assert_eq!(store(&doc, text).font_generation, expected_gen);
     }
 }

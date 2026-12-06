@@ -94,14 +94,6 @@ impl TextStore {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) const fn refreshes(&self) -> u32 {
-        match self {
-            Self::Block(store) => store.refreshes,
-            Self::Flow(store) => store.refreshes,
-        }
-    }
-
     pub(crate) const fn mark_dirty(&mut self) {
         match self {
             Self::Block(store) => store.dirty = true,
