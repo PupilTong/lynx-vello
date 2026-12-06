@@ -435,13 +435,20 @@ the only entry to the parse from outside `terminus`.
 `Document::apply_image_events` never parses: `Document::apply_image_event`
 (`svg/image.rs`) hands `ImageRegistry::apply` a closure that builds an
 `IsolatedSvg` (`IsolatedSvg::build`: a `Document<()>` of its own sized to the
-natural size, with `SVG_UA_CACHE_PIN` keeping a flushed `Stylist` for the SVG
-UA sheet and image sheet alive process-wide so `add_svg_image_stylesheets` hits
-stylo's `UA_CASCADE_DATA_CACHE` in O(1) on a single flush, the `svg` built with
-`append_svg_markup`, styles flushed) and, through `IsolatedSvg::image_with`
-using `Document::svg_image_host`'s `IsolatedSvgHost` (reusing paint `Scratch`
-and `FrameBuffers` across builds, resetting either to `Default` if total heap
-capacity exceeds 64 KiB), records it with `RootGroup::Recorded`, shapes its text
+natural size, with `SVG_UA_CACHE_PIN` keeping one flushed `Stylist` — 0×0
+`Device`, `StylistStylesheetSet` referencing `SVG_SHEET` and `IMAGE_SHEET`,
+`DocumentCascadeData` holding the shared `Arc<UserAgentCascadeData>` and empty
+`user`/`author` maps, empty `RuleTree`, and empty author-cache/custom-property
+tables, forgotten via `std::mem::forget` — alive process-wide so
+`add_svg_image_stylesheets` hits stylo's `UA_CASCADE_DATA_CACHE` in O(1) on a
+single flush, retaining 10,380 bytes / ~10.1 KiB on 64-bit across
+`SVG_UA_CACHE_PIN`, `SVG_SHEET`, `IMAGE_SHEET`, and the `UA_CASCADE_DATA_CACHE`
+entry per `tests/svg_ua_pin_residency.rs` with 0 bytes further growth across
+subsequent builds; the `svg` built with `append_svg_markup`, styles flushed) and,
+through `IsolatedSvg::image_with` using `Document::svg_image_host`'s
+`IsolatedSvgHost` (reusing paint `Scratch` and `FrameBuffers` across builds,
+resetting either to `Default` if total heap capacity exceeds 64 KiB), records it
+with `RootGroup::Recorded`, shapes its text
 with the host document's own `TextContext`, so glyphs come from the page's fonts
 and `@font-face` registrations, files the recording in the isolated document's own
 `svg_roots`, plans it with the inline root's planning function

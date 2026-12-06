@@ -557,14 +557,20 @@ a `VectorDocument`: the parsed `XmlMarkup` and the natural size from the root's
 attributes. `Document::apply_image_events` passes each report to
 `Document::apply_image_event`, which hands `ImageRegistry::apply` a closure
 that builds an `IsolatedSvg` (`IsolatedSvg::build`: a `Document<()>` sized to
-the natural size, with `SVG_UA_CACHE_PIN` keeping a flushed `Stylist` for the
-SVG UA sheet and `:root { font-family: sans-serif }` pinned process-wide so
+the natural size, with `SVG_UA_CACHE_PIN` keeping one flushed `Stylist` — a 0×0
+`Device`, `StylistStylesheetSet` referencing `SVG_SHEET` and `IMAGE_SHEET`,
+`DocumentCascadeData` holding the shared `Arc<UserAgentCascadeData>` and empty
+`user`/`author` maps, empty `RuleTree`, and empty author-cache/custom-property
+tables, forgotten via `std::mem::forget` — pinned process-wide so
 `add_svg_image_stylesheets` hits stylo's `UA_CASCADE_DATA_CACHE` in O(1) on a
-single flush, the markup built under its document element, styles flushed), and
-asks it for its image (`IsolatedSvg::image_with`) using
-`Document::svg_image_host`'s `IsolatedSvgHost` (which reuses paint `Scratch`
-and `FrameBuffers` across builds, resetting either to `Default` if total heap
-capacity exceeds 64 KiB): the root is
+single flush, retaining 10,380 bytes / ~10.1 KiB on 64-bit across
+`SVG_UA_CACHE_PIN`, `SVG_SHEET`, `IMAGE_SHEET`, and the `UA_CASCADE_DATA_CACHE`
+entry per `tests/svg_ua_pin_residency.rs` with 0 bytes growth across subsequent
+builds; the markup built under its document element, styles flushed), and asks
+it for its image (`IsolatedSvg::image_with`) using `Document::svg_image_host`'s
+`IsolatedSvgHost` (which reuses paint `Scratch` and `FrameBuffers` across
+builds, resetting either to `Default` if total heap capacity exceeds 64 KiB):
+the root is
 recorded with `RootGroup::Recorded`, its text shaped with the host
 document's `TextContext`, and the recording filed in the isolated
 document's own `svg_roots` (`keep_svg_recording`). `Document::plan_svg_image`

@@ -13,6 +13,7 @@ mod lifecycle;
 mod paint;
 mod query_selector;
 mod shadow;
+mod svg;
 
 fn main() {
     divan::main();
