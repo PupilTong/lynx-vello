@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 340" width="920" height="340">
+  <rect width="920" height="340" fill="#ffffff"/>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#57606a"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1a7f37"/>
+    </marker>
+  </defs>
+
+  <text x="24" y="34" font-family="sans-serif" font-size="18" font-weight="700" fill="#1f2328">After: Bounded 256-Entry Style-Metric Cache on TextContext with Unified Key</text>
+
+  <rect x="20" y="54" width="880" height="266" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.2"/>
+  <text x="36" y="78" font-family="sans-serif" font-size="13" font-weight="700" fill="#24292f">Per-Context Style-Metric Cache (crates/seldon/src/text/{context.rs, inline/boxes.rs})</text>
+
+  <rect x="36" y="102" width="196" height="82" rx="6" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+  <text x="134" y="124" text-anchor="middle" font-family="monospace" font-size="12" font-weight="600" fill="#1f2328">boxes::content_areas</text>
+  <text x="134" y="143" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#57606a">1. consecutive RunStyle fast path</text>
+  <text x="134" y="159" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#57606a">2. build borrowed lookup key</text>
+  <text x="134" y="174" text-anchor="middle" font-family="monospace" font-size="10.5" fill="#57606a">ContentAreaStyleRef</text>
+
+  <line x1="232" y1="143" x2="264" y2="143" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-red)"/>
+
+  <rect x="266" y="94" width="330" height="98" rx="6" fill="#fff5f5" stroke="#d73a49" stroke-width="2.5"/>
+  <text x="431" y="116" text-anchor="middle" font-family="monospace" font-size="12" font-weight="700" fill="#cf222e">TextContext::cached_content_area</text>
+  <text x="431" y="135" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#1f2328">Unified ContentAreaStyleFields&lt;F, V&gt;</text>
+  <text x="431" y="150" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#1f2328">(families, size, weight, style, variations)</text>
+  <text x="431" y="166" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#1f2328">FxHashMap capped at MAX_STYLE_METRIC_ENTRIES (256)</text>
+  <text x="431" y="182" text-anchor="middle" font-family="sans-serif" font-size="10.5" fill="#57606a">zero allocations on lookup; Parley stays sole font selector</text>
+
+  <line x1="596" y1="120" x2="636" y2="120" stroke="#1a7f37" stroke-width="1.5" marker-end="url(#arrow-green)"/>
+  <text x="616" y="113" text-anchor="middle" font-family="sans-serif" font-size="10" font-weight="600" fill="#1a7f37">Hit</text>
+  <rect x="638" y="96" width="246" height="46" rx="5" fill="#dafbe1" stroke="#1a7f37" stroke-width="1.2"/>
+  <text x="761" y="116" text-anchor="middle" font-family="sans-serif" font-size="11.5" font-weight="600" fill="#116329">Return (ascent, descent)</text>
+  <text x="761" y="132" text-anchor="middle" font-family="sans-serif" font-size="10.5" fill="#116329">skip shape::with_probe("0")</text>
+
+  <line x1="596" y1="168" x2="636" y2="168" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="616" y="161" text-anchor="middle" font-family="sans-serif" font-size="10" font-weight="600" fill="#57606a">Miss</text>
+  <rect x="638" y="150" width="246" height="54" rx="5" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+  <text x="761" y="170" text-anchor="middle" font-family="monospace" font-size="11" fill="#1f2328">shape::with_probe("0")</text>
+  <text x="761" y="186" text-anchor="middle" font-family="sans-serif" font-size="10.5" fill="#57606a">-&gt; store_content_area(hash, style, area)</text>
+  <text x="761" y="199" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#57606a">clears map before insert when entries &gt;= 256</text>
+
+  <rect x="36" y="224" width="848" height="76" rx="6" fill="#fff5f5" stroke="#d73a49" stroke-width="2"/>
+  <text x="460" y="246" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="700" fill="#cf222e">Invalidation &amp; Invariant Boundaries</text>
+  <text x="460" y="266" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#1f2328">clear_content_area_cache() runs on overflow (&gt;= 256 entries) and on register_fonts / register_font_face /</text>
+  <text x="460" y="282" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#1f2328">set_default_font_family / register_fallback_fonts / set_locale; ContentAreaStyleKey and ContentAreaStyleRef share Hash/Eq.</text>
+</svg>
