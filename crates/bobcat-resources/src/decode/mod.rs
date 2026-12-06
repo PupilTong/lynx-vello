@@ -49,6 +49,16 @@ impl vant::ImageDecoder for NativeDecoder {
         decode(bytes, header, max)
     }
 
+    fn decode_and_frames_blocking(
+        &self,
+        bytes: &bytes::Bytes,
+        format: ImageFormat,
+        header: Option<ImageHeader>,
+        max: (u32, u32),
+    ) -> Result<(Bitmap, Option<ImageFrames>), DecodeError> {
+        decode_and_frames(bytes, format, header, max)
+    }
+
     fn available(&self) -> Result<(), DecodeError> {
         available()
     }
@@ -98,6 +108,29 @@ pub fn decode(
         Err(DecodeError::Unavailable(
             "no platform decoder is wired for this operating system".to_owned(),
         ))
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn decode_and_frames(
+    bytes: &bytes::Bytes,
+    format: ImageFormat,
+    header: Option<ImageHeader>,
+    max: (u32, u32),
+) -> Result<(Bitmap, Option<ImageFrames>), DecodeError> {
+    #[cfg(target_os = "macos")]
+    {
+        imageio::decode_and_frames(bytes, format, header, max)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let bitmap = decode(bytes, header, max)?;
+        let frames = if format.may_animate() {
+            frames(bytes).ok().filter(ImageFrames::is_animated)
+        } else {
+            None
+        };
+        Ok((bitmap, frames))
     }
 }
 

@@ -540,6 +540,30 @@ impl<P: Platform> Shared<P> {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    fn decode_and_frames_job(
+        &self,
+        bytes: &Bytes,
+        format: mime::ImageFormat,
+        header: Option<image_header::ImageHeader>,
+        max: (u32, u32),
+    ) -> Result<(decode::Bitmap, Option<vant::image::animation::ImageFrames>), decode::DecodeError>
+    {
+        #[cfg(test)]
+        {
+            let hook = self
+                .decode_hook
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            if let Some(hook) = hook {
+                let bitmap = hook(bytes, format, header, max)?;
+                return Ok((bitmap, self.frames_job(bytes, format, header)));
+            }
+        }
+        vant::ImageDecoder::decode_and_frames_blocking(&*self.decoder, bytes, format, header, max)
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     fn frames_job(
         &self,
         bytes: &[u8],
