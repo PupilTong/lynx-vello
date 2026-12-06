@@ -145,11 +145,13 @@ Worker rAF, so a hidden page may pause drawing without stranding the `load`
 Promise. When `onFrameRate` is configured and Worker rAF is available,
 `js/render-worker.ts` drives `createFrameRateTracker` (`js/frame-rate.ts`)
 directly from the `DOMHighResTimeStamp` values resolved by `nextDisplayFrame()`
-on served `vsync` frames (counted over 500 ms windows while
-`renderer.owesFrame()` is true, resetting the window and emitting `0` once when
-transitioning to idle, so idle views schedule zero `requestAnimationFrame`
-wakeups and resumed bursts start a fresh window); if Worker rAF is unavailable,
-it reports `null` once. The UI facade, nested VM Worker startup and built-in QuickJS
+on served `vsync` frames: frames are counted over 500 ms windows across short
+idle gaps so sparse updates (e.g. 100 ms timers) report wall-clock frames/sec,
+and `markIdle()` arms a single 600 ms timer that resets the window and emits
+`0` once after 600 ms with no rendered frames (scheduling zero background
+`requestAnimationFrame` wakeups while idle, with resumed bursts after idle or
+`> 2000 ms` hidden-tab gaps starting a fresh window); if Worker rAF is
+unavailable, it reports `null` once. The UI facade, nested VM Worker startup and built-in QuickJS
 configuration impose no wall-clock deadline: QuickJS drains its owned pending
 jobs and waits for the TLA boot module's evaluation Promise to settle at its
 host checkpoint, and there is no browser microtask-completion protocol. The
