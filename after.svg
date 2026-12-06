@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600" width="960" height="600" font-family="sans-serif">
+  <rect width="100%" height="100%" fill="#ffffff"/>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#cf222e"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1a7f37"/>
+    </marker>
+  </defs>
+
+  <text x="28" y="34" font-size="18" font-weight="700" fill="#0f172a">After: Narrow Leaf Zero-Copy Borrow, mod raw_guard Choke Point &amp; Bounded return_bytes</text>
+  <text x="28" y="54" font-size="12" fill="#475569">Two canvas upload members use leaf zero-copy; mod raw_guard enforces re-entrancy checks at compile time; return_bytes capped at 64 KiB</text>
+
+  <!-- Left column: bobcat-core split registration -->
+  <rect x="28" y="80" width="235" height="158" rx="8" fill="#f0fdf4" stroke="#1a7f37" stroke-width="2.5"/>
+  <text x="42" y="104" font-size="12.5" font-weight="700" fill="#14532d">Narrow Leaf Members (2 only)</text>
+  <text x="42" y="124" font-size="11.5" font-family="monospace" fill="#166534">canvasPutImageData</text>
+  <text x="42" y="142" font-size="11.5" font-family="monospace" fill="#166534">canvasBitmapFromPixels</text>
+  <rect x="42" y="156" width="207" height="68" rx="5" fill="#dcfce7" stroke="#1a7f37" stroke-width="1"/>
+  <text x="50" y="175" font-size="10.5" font-weight="700" fill="#14532d">register_leaf_host_module_function</text>
+  <text x="50" y="192" font-size="10.5" fill="#166534">Fixed ArrayBuffer inputs borrow</text>
+  <text x="50" y="207" font-size="10.5" fill="#166534">QuickJS storage zero-copy (QJS_HOST_LEAF)</text>
+
+  <rect x="28" y="256" width="235" height="132" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="42" y="280" font-size="12.5" font-weight="700" fill="#0f172a">Standard Members (unchanged path)</text>
+  <text x="42" y="300" font-size="11" fill="#334155">All other 63 canvas members,</text>
+  <text x="42" y="316" font-size="11" fill="#334155">canvasTransferControl, and 6 worker</text>
+  <text x="42" y="332" font-size="11" fill="#334155">members stay on standard</text>
+  <text x="42" y="348" font-size="11" font-family="monospace" fill="#0f172a">register_host_module_function</text>
+  <text x="42" y="365" font-size="10.5" fill="#64748b">Safe if future edits enter QuickJS</text>
+
+  <!-- Middle: Two-pass C Leaf Trampoline -->
+  <rect x="295" y="80" width="318" height="246" rx="8" fill="#fff5f5" stroke="#cf222e" stroke-width="3"/>
+  <text x="311" y="104" font-size="12.5" font-weight="700" fill="#991b1b">shim.c: qjs_host_leaf_trampoline (Two-Pass)</text>
+
+  <rect x="311" y="118" width="286" height="72" rx="5" fill="#ffebe9" stroke="#cf222e" stroke-width="1.2"/>
+  <text x="321" y="137" font-size="11.5" font-weight="700" fill="#991b1b">Pass 1: qjs_host_describe_arg(..., borrow=1)</text>
+  <text x="321" y="155" font-size="10.5" fill="#7f1d1d">Validates args left-to-right (first-refusal TypeError);</text>
+  <text x="321" y="170" font-size="10.5" fill="#7f1d1d">runs JS_WriteObject before taking any data pointer</text>
+
+  <rect x="311" y="198" width="286" height="68" rx="5" fill="#f0fdf4" stroke="#1a7f37" stroke-width="1.5"/>
+  <text x="321" y="217" font-size="11.5" font-weight="700" fill="#14532d">Pass 2: JS_GetArrayBuffer (zero-copy)</text>
+  <text x="321" y="234" font-size="10.5" fill="#166534">Resolves JSArrayBuffer-&gt;data after all JS-touching</text>
+  <text x="321" y="249" font-size="10.5" fill="#166534">Pass 1 work; no js_malloc/memcpy; freed in C: none</text>
+
+  <text x="311" y="286" font-size="11" fill="#334155">Calls runtime-&gt;host_dispatch(...) (2-arg C ABI unchanged)</text>
+  <text x="311" y="303" font-size="11" fill="#334155">qjs_host_return() builds JSValue / throws failure</text>
+
+  <!-- Standard trampoline summary -->
+  <rect x="295" y="342" width="318" height="46" rx="6" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="311" y="362" font-size="11.5" font-weight="600" fill="#0f172a">qjs_host_trampoline (borrow=0)</text>
+  <text x="311" y="378" font-size="10.5" fill="#475569">Standard copy path for non-leaf &amp; reentrant calls</text>
+
+  <!-- Right: Rust HostDispatch & mod raw_guard -->
+  <rect x="645" y="80" width="287" height="308" rx="8" fill="#fff5f5" stroke="#cf222e" stroke-width="3"/>
+  <text x="661" y="104" font-size="12.5" font-weight="700" fill="#991b1b">quickjs-rust-bridge: Leaf Guard</text>
+
+  <rect x="661" y="118" width="255" height="58" rx="5" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="671" y="137" font-size="11" font-weight="700" fill="#1e3a8a">1. host_dispatch: trim_return_bytes()</text>
+  <text x="671" y="153" font-size="10.5" fill="#1e40af">Clears idle Vec; drops if cap &gt; 64 KiB</text>
+  <text x="671" y="167" font-size="10.5" fill="#1e40af">(zero extra C FFI callback or status bit)</text>
+
+  <rect x="661" y="186" width="255" height="122" rx="5" fill="#ffebe9" stroke="#cf222e" stroke-width="1.5"/>
+  <text x="671" y="205" font-size="11" font-weight="700" fill="#991b1b">2. HostSlot::Leaf + mod raw_guard</text>
+  <text x="671" y="222" font-size="10.5" fill="#7f1d1d">LeafCallGuard bumps in_leaf_host_call;</text>
+  <text x="671" y="237" font-size="10.5" fill="#7f1d1d">raw ptrs private inside mod raw_guard:</text>
+  <text x="671" y="253" font-size="10.5" font-family="monospace" fill="#991b1b">.rt() / .ctx() -&gt; assert_not_in_leaf_call()</text>
+  <text x="671" y="269" font-size="10.5" font-family="monospace" fill="#7f1d1d">.raw_for_drop() -&gt; Drop only</text>
+  <text x="671" y="285" font-size="10.5" font-family="monospace" fill="#7f1d1d">.raw_in_host_dispatch() -&gt; devtools match</text>
+  <text x="671" y="300" font-size="10.5" font-weight="700" fill="#991b1b">Compile-time choke point across all FFI</text>
+
+  <rect x="661" y="316" width="255" height="58" rx="5" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1"/>
+  <text x="671" y="335" font-size="11" font-weight="600" fill="#0f172a">3. write_result / write_failure</text>
+  <text x="671" y="352" font-size="10.5" fill="#334155">Parks String / Structured / Transferred</text>
+  <text x="671" y="366" font-size="10.5" fill="#334155">in HostTable::return_bytes: Vec&lt;u8&gt;</text>
+
+  <!-- Bottom: Runtime::run_gc & return_bytes bound -->
+  <rect x="295" y="414" width="637" height="158" rx="8" fill="#f0fdf4" stroke="#1a7f37" stroke-width="2.5"/>
+  <text x="313" y="438" font-size="12.5" font-weight="700" fill="#14532d">Bounded Idle Capacity (MAX_RETAINED_RETURN_BYTES = 64 KiB)</text>
+  <text x="313" y="461" font-size="11.5" fill="#1e293b">return_bytes (&lt;= 64 KiB kept clear for reuse; &gt; 64 KiB replaced with Vec::new()) is trimmed in two Rust-only places:</text>
+  <text x="329" y="483" font-size="11.5" fill="#14532d" font-weight="600">1. Start of host_dispatch: frees any oversized return_bytes from the prior call before the next host dispatch</text>
+  <text x="329" y="504" font-size="11.5" fill="#14532d" font-weight="600">2. Runtime::run_gc: frees oversized return_bytes after qjs_runtime_run_gc + reclaim() even if no host calls follow</text>
+  <text x="313" y="528" font-size="11" fill="#475569">No 3rd C callback pointer on QjsRuntime; no status bit; no post-return FFI hop.</text>
+  <text x="313" y="548" font-size="11" fill="#475569">Paired benches in benches/host_calls.rs compare 64 KiB &amp; 256 KiB copy vs leaf ArrayBuffer calls.</text>
+
+  <!-- Legend -->
+  <rect x="28" y="414" width="235" height="158" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="42" y="438" font-size="12" font-weight="700" fill="#0f172a">Review Focus (After)</text>
+  <rect x="42" y="452" width="16" height="12" rx="2" fill="#fff5f5" stroke="#cf222e" stroke-width="2"/>
+  <text x="66" y="462" font-size="10.5" fill="#334155">Safety invariant: two-pass borrow</text>
+  <text x="66" y="476" font-size="10.5" fill="#334155">+ mod raw_guard leaf choke point</text>
+  <rect x="42" y="492" width="16" height="12" rx="2" fill="#f0fdf4" stroke="#1a7f37" stroke-width="2"/>
+  <text x="66" y="502" font-size="10.5" fill="#334155">Narrowed leaf callers &amp; 64 KiB</text>
+  <text x="66" y="516" font-size="10.5" fill="#334155">return_bytes trim on dispatch/GC</text>
+  <rect x="42" y="532" width="16" height="12" rx="2" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="66" y="542" font-size="10.5" fill="#334155">Unchanged standard host call path</text>
+
+  <!-- Arrows -->
+  <line x1="263" y1="160" x2="292" y2="160" stroke="#1a7f37" stroke-width="2" marker-end="url(#arrow-green)"/>
+  <line x1="263" y1="365" x2="292" y2="365" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="613" y1="230" x2="642" y2="230" stroke="#cf222e" stroke-width="2" marker-end="url(#arrow-red)"/>
+  <line x1="645" y1="316" x2="616" y2="316" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="788" y1="388" x2="788" y2="411" stroke="#1a7f37" stroke-width="2" marker-end="url(#arrow-green)"/>
+</svg>
