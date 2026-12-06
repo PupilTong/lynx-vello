@@ -129,14 +129,29 @@ section is loaded, resolved against the view's `ViewSources::base_url`, which
 this must therefore equal; a worker script against `__Card__` — a container
 page's container URL, otherwise the entry's response URL; an import against
 its importer's), and the
-set of URLs a plain `SourceRequest::Fetch` has **completed successfully** for,
-written after the container installer ran. It is behind an `Arc` of its own
-rather than inside the shared state, because `ViewResources::fetch_probe()`
-hands a reader of it to `bobcat-main` and `bobcat-workers` while everything
-else here stays on the embedder's thread — on wasm32 the shared handle is an
-`Rc`, and two mutexes and a set of URLs are `Send + Sync` on every target. A
-new scope gets a fresh one, like the fresh registry beside it; a failed fetch
-and a failed install are never in it.
+map of URLs a plain `SourceRequest::Fetch` has **completed successfully** for
+alongside each recorded payload size (`Option<u64>`), written after the
+container installer ran. It is behind an `Arc` of its own rather than inside
+the shared state, because `ViewResources::fetch_probe()` hands a reader of it
+to `bobcat-main` and `bobcat-workers` while everything else here stays on the
+embedder's thread — on wasm32 the shared handle is an `Rc`, and two mutexes
+and a map of URLs are `Send + Sync` on every target. A new scope gets a fresh
+one, like the fresh registry beside it; a failed fetch and a failed install are
+never in it. Concurrent in-flight `SourceRequest::Fetch` requests for the same
+resolved URL within a scope are coalesced in `Shared::in_flight_fetches`
+(`sources::InFlightFetches`, a `Mutex<FxHashMap<Url, PendingFetch>>` tracking
+waiters directly through each caller's `Destination` —
+`Destination::Request(SourceCompletion)` on the runtime path — with an `Arc<()>`
+generation token and no intermediate `watch` task): they share one transport
+fetch and one `install_container` run, prune cancelled destinations
+(`SourceCompletion::is_cancelled`) before transport and before
+`install_container`, update `FetchIndex` before taking and completing waiters
+outside the `InFlightFetches` mutex, give `Some(received)` and `Some(installed)`
+only to the `timed: true` initiating request (joined and late `AlreadyFetched`
+`timed: true` callers receive `size_bytes` with `received: None, installed:
+None`), and remove the in-flight entry on settlement, failure, or full
+cancellation so transient errors can be retried and late requests arriving after
+completion answer directly from `FetchIndex`.
 
 **A MIME-keyed preprocessing pipeline**: every payload is sniffed under the
 context it is loaded as (`mime::SniffContext`, after WHATWG mimesniff's
@@ -166,10 +181,11 @@ writes, strays and broken halves swept at open) with RFC 9111 freshness,
 `CachePolicy`. A `Fetch` whose `owns_http_cache` is true — the browser's —
 gets no byte tier in front of it; its HTTP cache plays that role, and
 nothing it holds can be read back synchronously, so the image pipeline keeps
-the encoded bytes of what it cannot restore. Stylesheet responses, including
-pending loads and failures, are shared by resolved URL within a resource
-scope. Preload hints populate that same cache; registration changes
-invalidate the affected URLs.
+the encoded bytes of what it cannot restore. Stylesheet responses, including pending loads and failures, are shared by
+resolved URL within a resource scope; preload hints populate that same cache,
+and registration changes invalidate the affected URLs. In-flight plain fetches
+(`SourceRequest::Fetch`) are likewise coalesced per resolved URL within a scope
+until they settle.
 
 **The code cache's Store side.** The engine reads and fills the process-wide
 `vant::artifact::Artifacts` (`crates/bobcat-core/docs/realm-boot.md`, "The code cache"); this
