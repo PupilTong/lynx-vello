@@ -869,15 +869,18 @@ transform resolution (transform + transform-origin + parent perspective, always
 flattened — the fork has no authorable `preserve-3d`), and reverse-paint-order
 hit testing (`Document::elements_from_point{,s}` and input targeting, pure
 reads of the frame the last render retained, honoring `visibility`,
-`pointer-events`, border-radius, and inverse-matrix point mapping). It walks
+`pointer-events`, border-radius, overflow/`contain: paint` `ClipNode`s,
+CSS `clip-path` `ClipPathNode` chains per W3C CSS Masking 1 §6.1, and
+inverse-matrix point mapping). It walks
 the same flattened box-tree the layout host feeds the engine, so
 `display: contents` dissolves identically in paint and hit order. Group-effect
 stacking contexts (`opacity`, `filter`, `clip-path`, `mask`, plus the
 storage-only blend/isolation triggers) additionally surface as `RenderLayer`
 entries — preorder, parent-linked, each with the establishing element, its
 world transform/size, and the contiguous item range the group encloses — which
-is what the document-owned Painter composites; group effects still do not
-affect hit testing (recorded limit). Lynx-specific hit-test policy (hit-slop,
+is what the document-owned Painter composites; `clip-path` clips hit testing
+along its layer chain (`ClipPathNode`), while `opacity`, `filter`,
+`backdrop-filter`, and `mask` still do not affect hit testing (recorded limit). Lynx-specific hit-test policy (hit-slop,
 `user-interaction-enabled`, event-through) belongs to the future runtime-policy
 layer, never here.
 

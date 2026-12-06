@@ -374,8 +374,9 @@ mod tests {
     use crate::scroll::{CaptureAxes, ScrollAxes};
     use crate::tree::document::DOCUMENT_ELEMENT_NODE_ID;
     use crate::visual::{
-        AnimationSample, AnimationSamples, ClipNode, CornerRadii, ItemTransform, PaintItem,
-        PaintItemKind, PaintOrder, ScrollSlot, SlotSamples, SnapSlot, StickySample, StickySamples,
+        AnimationSample, AnimationSamples, ClipNode, CornerRadii, ItemTransform, OptIndex,
+        PaintItem, PaintItemKind, PaintOrder, ScrollSlot, SlotSamples, SnapSlot, StickySample,
+        StickySamples,
     };
 
     const TREE: [Space; 3] = [
@@ -575,7 +576,8 @@ mod tests {
             node: DOCUMENT_ELEMENT_NODE_ID,
             kind: PaintItemKind::ElementBox,
             transform: ItemTransform::Translate(Vector2D::new(0.0, y)),
-            clip,
+            clip: OptIndex::from_option(clip),
+            clip_path: OptIndex::NONE,
             size: Size2D::new(10.0, 10.0),
             radii: CornerRadii::ZERO,
             hit_testable: true,

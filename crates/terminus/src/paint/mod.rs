@@ -69,21 +69,10 @@ impl BoxFragment {
         radii: CornerRadii,
         layout: &Layout,
     ) -> Self {
-        let border_box = Rect::new(0.0, 0.0, size.width as f64, size.height as f64);
+        let (border_box, padding_box, content_box) =
+            crate::paint::shape::reference_rects(size, layout);
         let border = layout.border;
         let padding = layout.padding;
-        let padding_box = Rect::new(
-            border.left as f64,
-            border.top as f64,
-            (size.width - border.right).max(border.left) as f64,
-            (size.height - border.bottom).max(border.top) as f64,
-        );
-        let content_box = Rect::new(
-            padding_box.x0 + padding.left as f64,
-            padding_box.y0 + padding.top as f64,
-            (padding_box.x1 - padding.right as f64).max(padding_box.x0 + padding.left as f64),
-            (padding_box.y1 - padding.bottom as f64).max(padding_box.y0 + padding.top as f64),
-        );
         Self {
             transform,
             border_box,
