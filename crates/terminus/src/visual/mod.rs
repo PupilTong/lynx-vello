@@ -128,7 +128,7 @@ mod tests;
 pub(crate) mod timing;
 pub(crate) mod transform;
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use euclid::default::{Point2D, Rect, Size2D, Transform3D, Vector2D};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -168,8 +168,7 @@ pub(crate) struct PaintOrder {
     auto_boxes: Vec<AutoBox>,
     snap_points: Vec<SnapPoint>,
     matrices: Vec<Transform3D<f32>>,
-    hit_chunks: Vec<HitChunk>,
-    chunks_built: bool,
+    hit_chunks: OnceLock<Vec<HitChunk>>,
     initial_targets: Vec<InitialTarget>,
     auto_scroll_requests: Vec<(NodeId, AutoScrollRequest)>,
     inert_floor: Option<usize>,
@@ -269,7 +268,6 @@ pub(crate) struct FrameBuffers {
     auto_boxes: Vec<AutoBox>,
     snap_points: Vec<SnapPoint>,
     matrices: Vec<Transform3D<f32>>,
-    hit_chunks: Vec<HitChunk>,
 }
 
 impl FrameBuffers {
@@ -288,8 +286,8 @@ impl FrameBuffers {
     }
 
     #[cfg(test)]
-    pub(crate) fn hit_capacities(&self) -> [usize; 2] {
-        [self.clip_paths.capacity(), self.hit_chunks.capacity()]
+    pub(crate) fn hit_capacities(&self) -> usize {
+        self.clip_paths.capacity()
     }
 
     pub(crate) fn assert_empty(&self) {
@@ -309,8 +307,7 @@ impl FrameBuffers {
                 && self.anchored_order.is_empty()
                 && self.auto_boxes.is_empty()
                 && self.snap_points.is_empty()
-                && self.matrices.is_empty()
-                && self.hit_chunks.is_empty(),
+                && self.matrices.is_empty(),
             "a recycled frame is emptied before it is handed back to the builder",
         );
     }
@@ -334,7 +331,6 @@ impl PaintOrder {
         self.auto_boxes.clear();
         self.snap_points.clear();
         self.matrices.clear();
-        self.hit_chunks.clear();
         FrameBuffers {
             items: self.items,
             clips: self.clips,
@@ -352,7 +348,6 @@ impl PaintOrder {
             auto_boxes: self.auto_boxes,
             snap_points: self.snap_points,
             matrices: self.matrices,
-            hit_chunks: self.hit_chunks,
         }
     }
 
@@ -374,8 +369,7 @@ impl PaintOrder {
             auto_boxes: Vec::new(),
             snap_points: Vec::new(),
             matrices: Vec::new(),
-            hit_chunks: Vec::new(),
-            chunks_built: false,
+            hit_chunks: OnceLock::new(),
             initial_targets: Vec::new(),
             auto_scroll_requests: Vec::new(),
             inert_floor: None,
@@ -423,10 +417,9 @@ impl PaintOrder {
         &self.clips
     }
 
-    #[cfg(test)]
     #[must_use]
     pub(crate) fn hit_chunks(&self) -> &[HitChunk] {
-        &self.hit_chunks
+        self.hit_chunks.get_or_init(|| self.build_hit_chunks())
     }
 
     #[must_use]
@@ -990,16 +983,12 @@ impl<T> Document<T> {
     }
 
     #[cfg(test)]
-    pub(crate) fn hit_storage_capacities(&self) -> [usize; 4] {
+    pub(crate) fn hit_storage_capacities(&self) -> [usize; 2] {
         let painter = self.painter.borrow();
-        let order = painter.frame().map_or([0, 0], |frame| {
-            [
-                frame.order.clip_paths.capacity(),
-                frame.order.hit_chunks.capacity(),
-            ]
-        });
-        let spare = painter.hit_storage_capacities();
-        [order[0], order[1], spare[0], spare[1]]
+        let order = painter
+            .frame()
+            .map_or(0, |frame| frame.order.clip_paths.capacity());
+        [order, painter.hit_storage_capacities()]
     }
 
     pub(crate) fn images(&self) -> &crate::render::image::ImageRegistry {

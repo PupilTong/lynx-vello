@@ -3587,13 +3587,11 @@ fn clip_path_circle_and_ellipse_clip_hit_testing() {
     let circle = h.el(root, "view.circle");
     let ellipse = h.el(root, "view.ellipse");
 
-    // Circle: center hits, corner outside radius 40 falls through to root.
     assert_eq!(h.hit(50.0, 50.0), Some(circle));
     assert_eq!(h.hit(89.0, 50.0), Some(circle));
     assert_eq!(h.hit(15.0, 15.0), Some(root));
     assert_eq!(h.hit(95.0, 50.0), Some(root));
 
-    // Ellipse: horizontal extent 45px hits, vertical extent 20px misses at dy=30.
     assert_eq!(h.hit(250.0, 50.0), Some(ellipse));
     assert_eq!(h.hit(294.0, 50.0), Some(ellipse));
     assert_eq!(h.hit(250.0, 20.0), Some(root));
@@ -3613,20 +3611,15 @@ fn clip_path_inset_round_and_empty_inset_clip_hit_testing() {
     let inset = h.el(root, "view.inset");
     let _empty = h.el(root, "view.empty");
 
-    // Inside [10, 90] x [10, 90] away from corners hits `inset`.
     assert_eq!(h.hit(50.0, 50.0), Some(inset));
     assert_eq!(h.hit(50.0, 12.0), Some(inset));
-    // Outside inset margin [0, 10) misses to root.
     assert_eq!(h.hit(5.0, 50.0), Some(root));
-    // Inside [10, 90]^2 bounding box but outside the 20px corner arc at (10+2, 10+2).
     assert_eq!(h.hit(12.0, 12.0), Some(root));
-    // Empty inset(60%) rejects even the exact center.
     assert_eq!(h.hit(250.0, 50.0), Some(root));
 }
 
 #[test]
 fn clip_path_path_nonzero_vs_evenodd_handles_interior_holes() {
-    // Nested squares: outer (0..100), inner (25..75) both clockwise -> winding 2 in center.
     let d = "M 0 0 L 100 0 L 100 100 L 0 100 Z M 25 25 L 75 25 L 75 75 L 25 75 Z";
     let mut h = Harness::new(&format!(
         "{PAGE}
@@ -3639,10 +3632,8 @@ fn clip_path_path_nonzero_vs_evenodd_handles_interior_holes() {
     let nz = h.el(root, "view.nz");
     let eo = h.el(root, "view.eo");
 
-    // Outer ring (10, 50) hits both.
     assert_eq!(h.hit(10.0, 50.0), Some(nz));
     assert_eq!(h.hit(210.0, 50.0), Some(eo));
-    // Inner hole (50, 50) hits under nonzero, falls through to root under evenodd!
     assert_eq!(h.hit(50.0, 50.0), Some(nz));
     assert_eq!(h.hit(250.0, 50.0), Some(root));
 }
@@ -3663,11 +3654,9 @@ fn clip_path_clips_descendants_including_fixed_while_top_layer_escapes() {
     let root = h.root();
     let clipper = h.el(root, "view.clipper");
     let fixed_child = h.el(clipper, "view.fixed");
-    // Fixed descendant inside clip-path stacking context is still clipped at (10, 10).
     assert_eq!(h.hit(50.0, 50.0), Some(fixed_child));
     assert_eq!(h.hit(10.0, 10.0), Some(root));
 
-    // pointer-events: none on the clip-path owner still clips pointer-events: auto child.
     let mut h2 = Harness::new(&format!(
         "{PAGE}
          .ghost {{ position: absolute; left: 0; top: 0; width: 100px; height: 100px;
@@ -3681,7 +3670,6 @@ fn clip_path_clips_descendants_including_fixed_while_top_layer_escapes() {
     assert_eq!(h2.hit(50.0, 50.0), Some(auto_child));
     assert_eq!(h2.hit(10.0, 10.0), Some(root2));
 
-    // Top-layer dialog escapes its clip-path ancestor.
     let dialog = h.el(clipper, "dialog.modal.dialog");
     h.doc.dom.add_to_top_layer(dialog, true);
     assert_eq!(h.hit(10.0, 10.0), Some(dialog));
@@ -3710,31 +3698,40 @@ fn nested_transformed_and_scrolled_clip_path_ancestors_clip_accurately() {
     let _spacer = h.el(tall, "view.scrolled_clip");
     let child = h.el(tall, "view.scrolled_clip");
 
-    // In `rotated` (centered at (100, 100), rotated +45deg), `inset(0 0 0 50px)` keeps local x >=
-    // 50. Under +45deg rotation around (100, 100):
-    // local (80, 50) -> offset (+30, 0) -> rotated (+21.2, +21.2) -> screen (121.2, 121.2): hits
-    // rotated!
     assert_eq!(h.hit(121.0, 121.0), Some(rotated));
-    // local (20, 50) -> offset (-30, 0) -> rotated (-21.2, -21.2) -> screen (78.8, 78.8): clipped
-    // by rotated, hits outer!
     assert_eq!(h.hit(79.0, 79.0), Some(outer));
-    // Outside outer's circle (10, 10) -> falls through to root.
     assert_eq!(h.hit(10.0, 10.0), Some(root));
 
-    // Scroll `scroller` by y=120 so `child` moves into the viewport at y=[0, 120).
     h.doc.dom.layout();
     h.doc
         .dom
         .scroll_to(scroller, euclid::default::Vector2D::new(0.0, 120.0));
     h.doc.dom.render();
-    // Center of scroller (360, 60) hits `child` (inside both scroller's and child's circles).
     assert_eq!(h.hit(360.0, 60.0), Some(child));
-    // (398, 60) is inside scroller's circle (radius 50 around 360 -> 38px),
-    // but outside child's circle (radius 30 around 360) -> hits `tall` (clipped out of child, still
-    // inside scroller's circle)!
     assert_eq!(h.hit(398.0, 60.0), Some(tall));
-    // (312, 12) is inside scroller's 120x120 box, outside scroller's 50px circle -> hits `root`!
     assert_eq!(h.hit(312.0, 12.0), Some(root));
+}
+
+#[test]
+fn fresh_frame_leaves_hit_chunks_unbuilt_until_first_hit_query() {
+    let mut h = Harness::new(&format!(
+        "{PAGE}
+         .box {{ width: 80px; height: 80px; }}"
+    ));
+    let root = h.root();
+    let child = h.el(root, "view.box");
+
+    let built = h.doc.dom.build_paint_order();
+    assert!(built.hit_chunks.get().is_none());
+
+    let frame = h.doc.dom.commit();
+    assert!(frame.order.hit_chunks.get().is_none());
+
+    assert_eq!(
+        h.doc.dom.elements_from_point(Point2D::new(40.0, 40.0)),
+        vec![child, root]
+    );
+    assert!(frame.order.hit_chunks.get().is_some());
 }
 
 #[test]
@@ -3773,6 +3770,7 @@ fn spatial_chunks_match_naive_scan_across_220_items_and_mixed_spaces() {
     h.doc.dom.render();
 
     let frame = h.doc.dom.committed_frame().expect("frame committed");
+    assert!(frame.order.hit_chunks.get().is_none());
     assert!(
         frame.order.hit_chunks().len() >= 7,
         "230+ items must span at least 7 spatial chunks, got {}",
@@ -3790,11 +3788,11 @@ fn spatial_chunks_match_naive_scan_across_220_items_and_mixed_spaces() {
         .order
         .space_samples(&animations, &stickies, &anchored, ratio, &offsets);
 
-    // Brute-force unchunked reference scan over hit_testable_items.
     let naive_elements = |pt: Point2D<f32>| -> Vec<NodeId> {
+        let mut ctx = super::hit::HitContext::new(&samples);
         let mut out = Vec::new();
         for item in frame.order.hit_testable_items().iter().rev() {
-            if let Some(node) = frame.order.item_hit(item, pt, &samples)
+            if let Some(node) = frame.order.item_hit(item, pt, &mut ctx)
                 && h.doc.dom.contains_node(node)
             {
                 let target = h.doc.dom.hit_target(node);
@@ -3851,10 +3849,21 @@ fn hit_chunk_and_clip_path_buffers_settle_without_reallocation() {
             .set_inline_style(cells[0], &format!("background-color: {color}"));
         h.doc.dom.render();
     }
+    assert!(
+        h.doc
+            .dom
+            .committed_frame()
+            .expect("frame committed")
+            .order
+            .hit_chunks
+            .get()
+            .is_none(),
+        "un-queried renders must not allocate hit_chunks"
+    );
     let settled = h.doc.dom.hit_storage_capacities();
     assert!(
         settled.iter().all(|&cap| cap > 0),
-        "all hit buffers (frame + spare clip_paths/hit_chunks) must be exercised: {settled:?}"
+        "all clip_paths buffers (frame + spare) must be exercised: {settled:?}"
     );
     for round in 0..4 {
         let color = if round % 2 == 0 { "green" } else { "yellow" };
@@ -3866,6 +3875,6 @@ fn hit_chunk_and_clip_path_buffers_settle_without_reallocation() {
     assert_eq!(
         settled,
         h.doc.dom.hit_storage_capacities(),
-        "hit_chunks and clip_paths capacities must settle with zero reallocation"
+        "clip_paths capacities must settle with zero reallocation"
     );
 }

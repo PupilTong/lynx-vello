@@ -871,7 +871,8 @@ hit testing (`Document::elements_from_point{,s}`, `CommittedFrame::hit`, and inp
 reads of the frame the last render retained, honoring `visibility`,
 `pointer-events`, border-radius, overflow/`contain: paint` `ClipNode`s, CSS `clip-path`
 `ClipPathNode` chains per W3C CSS Masking 1 §6.1, and inverse-matrix point mapping over
-contiguous 32-item same-`SpaceId` spatial AABB `HitChunk`s with lazy per-query space/matrix
+contiguous 32-item same-`SpaceId` spatial AABB `HitChunk`s built lazily in `OnceLock` on
+first hit query with lazy per-query space/matrix
 inverse caching and an identity/`Translate` fast path). It walks
 the same flattened box-tree the layout host feeds the engine, so
 `display: contents` dissolves identically in paint and hit order. Group-effect

@@ -210,7 +210,7 @@ impl FramePainter {
     }
 
     #[cfg(test)]
-    pub(crate) fn hit_storage_capacities(&self) -> [usize; 2] {
+    pub(crate) fn hit_storage_capacities(&self) -> usize {
         self.spare.hit_capacities()
     }
 

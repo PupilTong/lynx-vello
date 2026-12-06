@@ -156,15 +156,13 @@ pub(crate) fn build<T: Sync>(
         auto_boxes: builder.auto_boxes,
         snap_points: builder.snap_points,
         matrices: builder.matrices,
-        hit_chunks: buffers.hit_chunks,
-        chunks_built: false,
+        hit_chunks: std::sync::OnceLock::new(),
         initial_targets: builder.initial_targets,
         auto_scroll_requests,
         inert_floor,
         commit_id,
     };
     order.bind_anchored(document);
-    order.build_hit_chunks();
     (order, builder.scratch)
 }
 

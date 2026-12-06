@@ -601,11 +601,12 @@ mod tests {
         }]);
         let stickies = StickySamples::default();
         let samples = order.space_samples(&animations, &stickies, &NO_ANCHORED, 1.0, &|_| None);
+        let mut ctx = crate::visual::hit::HitContext::new(&samples);
         let [inside, clipped, unclipped] = [0, 1, 2].map(|index| &order.items[index]);
 
         let point = on_screen(&samples, 5.0, 55.0);
         assert_eq!(
-            order.item_hit(inside, point, &samples),
+            order.item_hit(inside, point, &mut ctx),
             Some(DOCUMENT_ELEMENT_NODE_ID)
         );
         let translations_outside = Affine::translate((0.0, -50.0)) * quarter_turn();
@@ -613,15 +614,15 @@ mod tests {
         #[allow(clippy::cast_possible_truncation, reason = "CSS px fit f32")]
         let wrong = Point2D::new(wrong.x as f32, wrong.y as f32);
         assert_eq!(
-            order.item_hit(inside, wrong, &samples),
+            order.item_hit(inside, wrong, &mut ctx),
             None,
             "the translations-outside order is not where the item is",
         );
 
         let point = on_screen(&samples, 5.0, 5.0);
-        assert_eq!(order.item_hit(clipped, point, &samples), None);
+        assert_eq!(order.item_hit(clipped, point, &mut ctx), None);
         assert_eq!(
-            order.item_hit(unclipped, point, &samples),
+            order.item_hit(unclipped, point, &mut ctx),
             Some(DOCUMENT_ELEMENT_NODE_ID),
             "only the clip rejects it",
         );
@@ -631,8 +632,9 @@ mod tests {
             alpha: None,
         }]);
         let samples = order.space_samples(&collapsed, &stickies, &NO_ANCHORED, 1.0, &|_| None);
+        let mut collapsed_ctx = crate::visual::hit::HitContext::new(&samples);
         assert_eq!(
-            order.item_hit(unclipped, Point2D::new(0.0, 0.0), &samples),
+            order.item_hit(unclipped, Point2D::new(0.0, 0.0), &mut collapsed_ctx),
             None,
             "a degenerate space hits nothing",
         );

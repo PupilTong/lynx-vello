@@ -17,7 +17,7 @@ use stylo::values::generics::basic_shape::{
 use stylo::values::generics::position::PositionOrAuto;
 use stylo::values::specified::svg_path::{PathCommand, SVGPathData, SVGPathPosition};
 
-use crate::kurbo::{BezPath, Ellipse, Point, Rect, RoundedRect, RoundedRectRadii, Shape, Vec2};
+use crate::kurbo::{BezPath, Ellipse, Point, Rect, RoundedRect, RoundedRectRadii, Shape};
 use crate::layout::{Edges, Layout};
 use crate::peniko::Fill;
 use crate::visual::CornerRadii;
@@ -79,82 +79,18 @@ impl BoxShape {
 
     pub(crate) fn contains(&self, point: Point, fill: Fill) -> bool {
         match self {
-            Self::Rect(rect) => {
-                rect.x1 > rect.x0
-                    && rect.y1 > rect.y0
-                    && point.x >= rect.x0
-                    && point.x <= rect.x1
-                    && point.y >= rect.y0
-                    && point.y <= rect.y1
-            }
+            Self::Rect(rect) => rect.x1 > rect.x0 && rect.y1 > rect.y0 && rect.winding(point) != 0,
             Self::Rounded(rounded) => {
                 let rect = rounded.rect();
-                if rect.x1 <= rect.x0
-                    || rect.y1 <= rect.y0
-                    || point.x < rect.x0
-                    || point.x > rect.x1
-                    || point.y < rect.y0
-                    || point.y > rect.y1
-                {
-                    return false;
-                }
-                let r = rounded.radii();
-                let in_corner = |cx: f64, cy: f64, radius: f64| {
-                    let dx = point.x - cx;
-                    let dy = point.y - cy;
-                    dx * dx + dy * dy <= radius * radius
-                };
-                if r.top_left > 0.0
-                    && point.x < rect.x0 + r.top_left
-                    && point.y < rect.y0 + r.top_left
-                {
-                    return in_corner(rect.x0 + r.top_left, rect.y0 + r.top_left, r.top_left);
-                }
-                if r.top_right > 0.0
-                    && point.x > rect.x1 - r.top_right
-                    && point.y < rect.y0 + r.top_right
-                {
-                    return in_corner(rect.x1 - r.top_right, rect.y0 + r.top_right, r.top_right);
-                }
-                if r.bottom_right > 0.0
-                    && point.x > rect.x1 - r.bottom_right
-                    && point.y > rect.y1 - r.bottom_right
-                {
-                    return in_corner(
-                        rect.x1 - r.bottom_right,
-                        rect.y1 - r.bottom_right,
-                        r.bottom_right,
-                    );
-                }
-                if r.bottom_left > 0.0
-                    && point.x < rect.x0 + r.bottom_left
-                    && point.y > rect.y1 - r.bottom_left
-                {
-                    return in_corner(
-                        rect.x0 + r.bottom_left,
-                        rect.y1 - r.bottom_left,
-                        r.bottom_left,
-                    );
-                }
-                true
+                rect.x1 > rect.x0 && rect.y1 > rect.y0 && rounded.winding(point) != 0
             }
             Self::Ellipse(ellipse) => {
                 let radii = ellipse.radii();
-                if !(radii.x > 0.0 && radii.y > 0.0 && radii.x.is_finite() && radii.y.is_finite()) {
-                    return false;
-                }
-                let mut offset = point - ellipse.center();
-                let rotation = ellipse.rotation();
-                if rotation != 0.0 {
-                    let (sin, cos) = (-rotation).sin_cos();
-                    offset = Vec2::new(
-                        offset.x * cos - offset.y * sin,
-                        offset.x * sin + offset.y * cos,
-                    );
-                }
-                let nx = offset.x / radii.x;
-                let ny = offset.y / radii.y;
-                nx * nx + ny * ny <= 1.0
+                radii.x > 0.0
+                    && radii.y > 0.0
+                    && radii.x.is_finite()
+                    && radii.y.is_finite()
+                    && ellipse.winding(point) != 0
             }
             Self::Path(path) => {
                 let winding = path.winding(point);
@@ -783,8 +719,6 @@ mod tests {
                 LengthPercentage::new_length(Length::new(y)),
             )
         };
-        // Self-intersecting 5-point star centered around (50, 50):
-        // the central pentagon has winding 2 (hit under NonZero, hole under EvenOdd).
         let coords = vec![
             pt(50.0, 5.0),
             pt(20.0, 95.0),

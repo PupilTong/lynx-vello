@@ -185,8 +185,6 @@ fn item_space_bounds(item: &PaintItem, matrices: &[Transform3D<f32>]) -> ItemSpa
             let mut max_x = f32::NEG_INFINITY;
             let mut max_y = f32::NEG_INFINITY;
             for (cx, cy) in corners {
-                // If homogeneous w <= 0 at any corner, the projected quad crosses
-                // the camera plane and is not bounded by the 4 projected corners.
                 let hw = cx * m.m14 + cy * m.m24 + m.m44;
                 if !hw.is_finite() || hw <= 1e-5 {
                     return ItemSpaceBounds::Unbounded;
@@ -240,11 +238,9 @@ impl PaintOrder {
         );
     }
 
-    pub(crate) fn build_hit_chunks(&mut self) {
-        self.hit_chunks.clear();
-        self.chunks_built = true;
-        let floor = self.inert_floor.unwrap_or(0);
-        let items = &self.items[floor..];
+    pub(super) fn build_hit_chunks(&self) -> Vec<HitChunk> {
+        let mut hit_chunks = Vec::new();
+        let items = self.hit_testable_items();
         let mut active: Option<(HitChunk, usize)> = None;
 
         for (idx, item) in items.iter().enumerate() {
@@ -280,7 +276,7 @@ impl PaintOrder {
                 }
             } else {
                 if let Some((chunk, _)) = active.take() {
-                    self.hit_chunks.push(finalize_chunk(chunk));
+                    hit_chunks.push(finalize_chunk(chunk));
                 }
                 let (min_x, min_y, max_x, max_y, unbounded) = match bounds {
                     ItemSpaceBounds::Empty => unreachable!(),
@@ -308,8 +304,9 @@ impl PaintOrder {
             }
         }
         if let Some((chunk, _)) = active.take() {
-            self.hit_chunks.push(finalize_chunk(chunk));
+            hit_chunks.push(finalize_chunk(chunk));
         }
+        hit_chunks
     }
 
     #[must_use]
@@ -422,25 +419,7 @@ impl PaintOrder {
             .map(|(slot, seam)| (*slot, HitContext::new(seam)))
             .collect();
         let items = self.hit_testable_items();
-        if !self.chunks_built {
-            return items.iter().rev().find_map(|item| {
-                let node = self
-                    .item_hit_in_ctx(item, point, &mut base_ctx)
-                    .or_else(|| {
-                        seam_ctxs
-                            .iter_mut()
-                            .filter(|(slot, _)| {
-                                super::space::rides(&self.spaces, item.space, *slot)
-                            })
-                            .find_map(|(_, seam)| self.item_hit_in_ctx(item, point, seam))
-                    })?;
-                Some(HitTarget {
-                    node,
-                    scroll: item.slot,
-                })
-            });
-        }
-        for chunk in self.hit_chunks.iter().rev() {
+        for chunk in self.hit_chunks().iter().rev() {
             let base_point = base_ctx
                 .unmap_space(chunk.space, point)
                 .filter(|&p| chunk.unbounded || chunk.contains(p));
@@ -464,7 +443,7 @@ impl PaintOrder {
                 if node.is_none() {
                     for &seam_idx in &matching_seams {
                         let (_, seam_ctx) = &mut seam_ctxs[seam_idx];
-                        if let Some(hit) = self.item_hit_in_ctx(item, point, seam_ctx) {
+                        if let Some(hit) = self.item_hit(item, point, seam_ctx) {
                             node = Some(hit);
                             break;
                         }
@@ -488,17 +467,7 @@ impl PaintOrder {
         mut visit: impl FnMut(&PaintItem, NodeId) -> ControlFlow<()>,
     ) {
         let items = self.hit_testable_items();
-        if !self.chunks_built {
-            for item in items.iter().rev() {
-                if let Some(node) = self.item_hit_in_ctx(item, point, ctx)
-                    && visit(item, node).is_break()
-                {
-                    return;
-                }
-            }
-            return;
-        }
-        for chunk in self.hit_chunks.iter().rev() {
+        for chunk in self.hit_chunks().iter().rev() {
             let Some(space_point) = ctx.unmap_space(chunk.space, point) else {
                 continue;
             };
@@ -515,18 +484,7 @@ impl PaintOrder {
         }
     }
 
-    #[cfg(test)]
     pub(super) fn item_hit(
-        &self,
-        item: &PaintItem,
-        point: Point2D<f32>,
-        samples: &SpaceSamples<'_>,
-    ) -> Option<NodeId> {
-        let mut ctx = HitContext::new(samples);
-        self.item_hit_in_ctx(item, point, &mut ctx)
-    }
-
-    fn item_hit_in_ctx(
         &self,
         item: &PaintItem,
         point: Point2D<f32>,
@@ -642,7 +600,7 @@ mod tests {
     use euclid::default::{Point2D, Size2D, Transform3D, Vector2D};
 
     use super::*;
-    use crate::kurbo::{BezPath, Rect, Shape as _};
+    use crate::kurbo::{BezPath, Shape as _};
     use crate::paint::shape::BoxShape;
     use crate::peniko::Fill;
     use crate::scroll::{CaptureAxes, ScrollAxes};
@@ -670,52 +628,33 @@ mod tests {
     #[test]
     fn spatial_chunks_split_at_32_items_space_changes_and_large_dead_gaps() {
         let mut order = PaintOrder::empty();
-        // 70 hit-testable items in space None -> 3 chunks (32, 32, 6)
         for i in 0_u16..70 {
             order
                 .items
                 .push(make_item(f32::from(i) * 25.0, 0.0, None, true));
         }
-        // Large gap of 10 non-hit-testable items -> closes chunk and skips them
         for _ in 0..10 {
             order.items.push(make_item(0.0, 0.0, None, false));
         }
-        // 2 items in space None (after gap) + 2 items in space Some(0)
         order.items.push(make_item(0.0, 50.0, None, true));
         order.items.push(make_item(25.0, 50.0, None, true));
         order.items.push(make_item(0.0, 100.0, Some(0), true));
         order.items.push(make_item(25.0, 100.0, Some(0), true));
-        order.build_hit_chunks();
+        let chunks = order.hit_chunks();
 
-        assert_eq!(order.hit_chunks.len(), 5);
-        assert_eq!(
-            (order.hit_chunks[0].start, order.hit_chunks[0].end),
-            (0, 32)
-        );
-        assert_eq!(
-            (order.hit_chunks[1].start, order.hit_chunks[1].end),
-            (32, 64)
-        );
-        assert_eq!(
-            (order.hit_chunks[2].start, order.hit_chunks[2].end),
-            (64, 70)
-        );
-        assert_eq!(
-            (order.hit_chunks[3].start, order.hit_chunks[3].end),
-            (80, 82)
-        );
-        assert_eq!(
-            (order.hit_chunks[4].start, order.hit_chunks[4].end),
-            (82, 84)
-        );
-        assert_eq!(order.hit_chunks[3].space, None);
-        assert_eq!(order.hit_chunks[4].space, Some(0));
+        assert_eq!(chunks.len(), 5);
+        assert_eq!((chunks[0].start, chunks[0].end), (0, 32));
+        assert_eq!((chunks[1].start, chunks[1].end), (32, 64));
+        assert_eq!((chunks[2].start, chunks[2].end), (64, 70));
+        assert_eq!((chunks[3].start, chunks[3].end), (80, 82));
+        assert_eq!((chunks[4].start, chunks[4].end), (82, 84));
+        assert_eq!(chunks[3].space, None);
+        assert_eq!(chunks[4].space, Some(0));
     }
 
     #[test]
     fn projective_w_crossing_zero_marks_chunk_unbounded_without_false_cull() {
         let mut order = PaintOrder::empty();
-        // Perspective matrix where corner (100, 0) has w <= 0 while (0, 0) has w = 1.
         let m = Transform3D::new(
             1.0, 0.0, 0.0, -0.02, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
         );
@@ -732,9 +671,7 @@ mod tests {
             slot: None,
             space: None,
         });
-        order.build_hit_chunks();
-        assert_eq!(order.hit_chunks.len(), 1);
-        assert!(order.hit_chunks[0].unbounded);
+        assert!(order.hit_chunks.get().is_none());
 
         let animations = AnimationSamples::default();
         let stickies = StickySamples::default();
@@ -742,6 +679,34 @@ mod tests {
         let samples = order.space_samples(&animations, &stickies, &anchored, 1.0, &|_| None);
         let hit = order.first_raw_hit_at(Point2D::new(10.0, 10.0), &samples);
         assert!(hit.is_some());
+        let chunks = order
+            .hit_chunks
+            .get()
+            .expect("first query populates chunks");
+        assert_eq!(chunks.len(), 1);
+        assert!(chunks[0].unbounded);
+    }
+
+    #[test]
+    fn fresh_paint_order_leaves_hit_chunks_unbuilt_until_first_hit_query() {
+        let mut order = PaintOrder::empty();
+        order.items.push(make_item(10.0, 10.0, None, true));
+        assert!(order.hit_chunks.get().is_none());
+
+        let animations = AnimationSamples::default();
+        let stickies = StickySamples::default();
+        let anchored = smallvec::SmallVec::new_const();
+        let samples = order.space_samples(&animations, &stickies, &anchored, 1.0, &|_| None);
+        assert!(
+            order
+                .first_raw_hit_at(Point2D::new(15.0, 15.0), &samples)
+                .is_some()
+        );
+        let chunks = order
+            .hit_chunks
+            .get()
+            .expect("first hit query must populate hit_chunks");
+        assert_eq!(chunks.len(), 1);
     }
 
     #[test]
@@ -797,26 +762,21 @@ mod tests {
             slot: Some(0),
             space: Some(0),
         });
-        order.build_hit_chunks();
 
         let animations = AnimationSamples::default();
         let stickies = StickySamples::default();
         let anchored = smallvec::SmallVec::new_const();
         let samples = order.space_samples(&animations, &stickies, &anchored, 1.0, &|_| None);
 
-        // With scroll y=20, local (50, 50) maps to screen (50, 30) -> inside evenodd hole -> miss!
         assert!(
             order
                 .first_raw_hit_at(Point2D::new(50.0, 30.0), &samples)
                 .is_none()
         );
-        // Local (50, 18) maps to screen (50, -2) -> inside top star tip -> hit!
         assert!(
             order
                 .first_raw_hit_at(Point2D::new(50.0, -2.0), &samples)
                 .is_some()
         );
-        // Verify Rect helper coverage too.
-        let _ = Rect::ZERO;
     }
 }
