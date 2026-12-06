@@ -52,7 +52,7 @@ const STRUCTURE_SENSITIVE: ElementSelectorFlags = ElementSelectorFlags::HAS_SLOW
     .union(ElementSelectorFlags::MAY_HAVE_TREE_COUNTING_FUNCTION);
 
 static CLASS: LazyLock<LocalName> = LazyLock::new(|| LocalName::from("class"));
-static ID: LazyLock<LocalName> = LazyLock::new(|| LocalName::from("id"));
+pub(super) static ID: LazyLock<LocalName> = LazyLock::new(|| LocalName::from("id"));
 static STYLE: LazyLock<LocalName> = LazyLock::new(|| LocalName::from("style"));
 static LANG: LazyLock<LocalName> = LazyLock::new(|| LocalName::from("lang"));
 static PART: LazyLock<LocalName> = LazyLock::new(|| LocalName::from("part"));
@@ -327,8 +327,23 @@ impl<T> Document<T> {
             self.enqueue_attribute_changed(id, &ID, value);
         }
         self.note_id_attribute_change(id);
+        let old_id = self.live(id).id_attribute.clone();
+        let new_id = value.map(Atom::from);
+        if old_id != new_id {
+            if let Some(scope) = self.arenas().tree_scope_root(id) {
+                if let Some(ref old) = old_id {
+                    self.arenas_mut().remove_id(scope, old, id);
+                }
+                if let Some(ref new) = new_id {
+                    self.arenas_mut().insert_id(scope, new.clone(), id);
+                }
+            }
+            if new_id.is_some() {
+                self.mark_ancestors_may_have_id(id);
+            }
+        }
         let node = self.live_node_mut(id);
-        node.id_attribute = value.map(Atom::from);
+        node.id_attribute = new_id;
         match value {
             Some(value) => node.set_attr_local_name(ID.clone(), value.to_owned()),
             None => node.remove_attr_local_name(&ID),

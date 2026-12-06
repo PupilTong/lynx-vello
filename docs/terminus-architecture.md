@@ -43,7 +43,17 @@ its traversal/invalidation flags live inline on `Node` (bench-defended
 path). The slab selects each raw-`usize` ID (reserving a payload-less
 placeholder at slot zero), while the layout state resets a freed key's
 entry so the next occupant starts clean (ONE TREE policy: nodes are created and
-mutated only through `Document` methods). Two more slot-keyed side tables live
+mutated only through `Document` methods). A tree-scoped `IdIndex`
+(`tree/id_index.rs`) also lives on `TreeArenas`, mapping `(scope_root, Atom)`
+to pre-order `SmallVec<[NodeId; 1]>` buckets for connected elements in the
+document tree and each `ShadowRoot` (maintained across connect, disconnect,
+move, `free_node`, and `set_id_attribute` / `remove_attribute`, pruned on tree
+walks by `NodeFlags::SUBTREE_MAY_HAVE_ID`), giving O(1) `#id` and exact
+`[id="..."]` selector queries in `style/query.rs` without changing `Node`
+stride (`TDocument::elements_with_id` / `TShadowRoot::elements_with_id` stay
+`Err(())` because their `&'a [&'a Node<T>]` signature would require
+self-referential slices into the `Slab` arena). Two more slot-keyed side
+tables live
 on `TreeArenas` itself rather than beside it — `content-visibility: auto`
 relevance (`layout/relevance.rs`) and each element's last committed content box
 (`layout/committed_box.rs`), which carries both the css-sizing-4 last

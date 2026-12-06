@@ -21,6 +21,7 @@ use seldon::text::TextContext;
 use seldon::tree::{LayoutInput, LayoutSlot};
 use slab::Slab;
 use smallvec::SmallVec;
+use stylo_atoms::Atom;
 
 use crate::layout::anchors::{AnchorBuckets, AnchorRegistry, AnchoredBox, PendingReads};
 use crate::layout::committed_box::{CommittedBox, CommittedBoxTable};
@@ -29,6 +30,7 @@ use crate::layout::relevance::{Freshness, Relevance, RelevanceTable};
 use crate::layout::text_block::TextBlockStore;
 use crate::scroll::{AutoScrollRequest, ScrollRequest};
 use crate::tree::anonymous::AnonymousBoxes;
+use crate::tree::id_index::IdIndex;
 use crate::tree::node::Node;
 use crate::tree::top_layer::TopLayer;
 
@@ -96,6 +98,7 @@ const INITIAL_NODE_CAPACITY: usize = 8;
 pub(crate) struct TreeArenas<T> {
     nodes: Slab<Node<T>>,
     generations: Vec<u32>,
+    id_index: IdIndex,
     relevance: RelevanceTable,
     committed_boxes: CommittedBoxTable,
     anchors: AnchorRegistry,
@@ -210,12 +213,47 @@ impl<T> TreeArenas<T> {
         Self {
             nodes: Slab::with_capacity(INITIAL_NODE_CAPACITY),
             generations: Vec::with_capacity(INITIAL_NODE_CAPACITY),
+            id_index: IdIndex::default(),
             relevance: RelevanceTable::default(),
             committed_boxes: CommittedBoxTable::default(),
             anchors: AnchorRegistry::default(),
             top_layer: TopLayer::default(),
             anonymous: AnonymousBoxes::default(),
             live_elements: 0,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn id_index(&self) -> &IdIndex {
+        &self.id_index
+    }
+
+    #[inline]
+    pub(crate) fn id_index_mut(&mut self) -> &mut IdIndex {
+        &mut self.id_index
+    }
+
+    #[inline]
+    pub(crate) fn insert_id(&mut self, scope: NodeId, id: Atom, node: NodeId) {
+        let Self {
+            nodes, id_index, ..
+        } = self;
+        id_index.insert(nodes, scope, id, node);
+    }
+
+    #[inline]
+    pub(crate) fn remove_id(&mut self, scope: NodeId, id: &Atom, node: NodeId) {
+        self.id_index.remove(scope, id, node);
+    }
+
+    pub(crate) fn tree_scope_root(&self, id: NodeId) -> Option<NodeId> {
+        let mut current = self.get(id)?;
+        loop {
+            if current.id() == DOCUMENT_NODE_ID || current.is_shadow_root() {
+                return Some(current.id());
+            }
+            let parent = current.parent_id()?;
+            current = self.get(parent)?;
         }
     }
 

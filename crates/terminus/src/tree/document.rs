@@ -408,6 +408,16 @@ impl<T> Document<T> {
         self.tree.get(id)
     }
 
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn get_element_by_id(&self, id: &str) -> Option<NodeId> {
+        if id.is_empty() {
+            return None;
+        }
+        let atom = stylo_atoms::Atom::from(id);
+        self.tree.id_index().first(DOCUMENT_NODE_ID, &atom)
+    }
+
     #[must_use]
     pub(crate) fn contains_node(&self, id: NodeId) -> bool {
         self.tree.contains(id)
@@ -492,6 +502,7 @@ impl<T> Document<T> {
         let child_slot = self.live_slot(child);
         self.tree.insert_child(parent_slot, index, child_slot);
         let appended = index + 1 == self.live(parent).children.len();
+        self.note_id_subtree_change(parent, child, IdSubtreeOp::Insert);
         let contains_custom_elements = self.note_custom_subtree_inserted(child);
 
         self.note_moved_subtree(child);
@@ -607,6 +618,7 @@ impl<T> Document<T> {
         self.invalidate_layout(child);
 
         let removed_index = self.tree.remove_child(parent, child);
+        self.note_id_subtree_change(parent, child, IdSubtreeOp::Remove);
         self.note_slot_assignment_removed(parent, child);
         if self.live(parent).in_svg_namespace() {
             self.note_svg_change(parent);
@@ -752,6 +764,7 @@ impl<T> Document<T> {
         if let Some(shadow) = node.shadow_data() {
             self.shadow_roots -= 1;
             self.forget_shadow_state_dependencies(shadow.state_dependencies);
+            self.tree.id_index_mut().remove_scope(id);
         }
         if node.is_container_timing_root() {
             self.forget_container_timing_root(id);
@@ -762,6 +775,92 @@ impl<T> Document<T> {
         self.assert_not_pinned(id);
         self.note_custom_element_freed(id, node.custom_definition);
         node
+    }
+
+    pub(crate) fn mark_ancestors_may_have_id(&mut self, start: NodeId) {
+        let mut cursor = Some(start);
+        while let Some(current) = cursor {
+            let node = self.live_node_mut(current);
+            if node.mark_subtree_may_have_id() {
+                break;
+            }
+            if node.is_shadow_root() || node.is_document() {
+                break;
+            }
+            cursor = node.parent_id();
+        }
+    }
+
+    fn note_id_subtree_change(&mut self, parent: NodeId, child: NodeId, op: IdSubtreeOp) {
+        if matches!(op, IdSubtreeOp::Remove) && self.tree.id_index().is_empty() {
+            return;
+        }
+        if !self.live(child).subtree_may_have_id() {
+            return;
+        }
+        if matches!(op, IdSubtreeOp::Insert) {
+            self.mark_ancestors_may_have_id(parent);
+        }
+        let Some(scope) = self.tree.tree_scope_root(parent) else {
+            return;
+        };
+        let mut stack = vec![child];
+        while let Some(current) = stack.pop() {
+            let Some(node) = self.tree.get(current) else {
+                continue;
+            };
+            if !node.subtree_may_have_id() {
+                continue;
+            }
+            let id_atom = node.id_attribute.clone();
+            let children = node.child_slots();
+            if !children.is_empty() {
+                stack.extend(children.iter().rev().copied());
+            }
+            if let Some(atom) = id_atom {
+                match op {
+                    IdSubtreeOp::Insert => self.tree.insert_id(scope, atom, current),
+                    IdSubtreeOp::Remove => self.tree.remove_id(scope, &atom, current),
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn assert_id_index_consistent(&self) {
+        use rustc_hash::FxHashMap;
+        use smallvec::SmallVec;
+        use stylo_atoms::Atom;
+
+        let mut expected_doc: FxHashMap<Atom, SmallVec<[NodeId; 1]>> = FxHashMap::default();
+        let mut expected_shadows: FxHashMap<NodeId, FxHashMap<Atom, SmallVec<[NodeId; 1]>>> =
+            FxHashMap::default();
+
+        let collect_scope = |root: NodeId, target: &mut FxHashMap<Atom, SmallVec<[NodeId; 1]>>| {
+            let mut stack = vec![root];
+            while let Some(current) = stack.pop() {
+                let node = self.live(current);
+                if let Some(atom) = &node.id_attribute {
+                    target.entry(atom.clone()).or_default().push(current);
+                }
+                stack.extend(node.child_ids().iter().rev().copied());
+            }
+        };
+
+        collect_scope(DOCUMENT_NODE_ID, &mut expected_doc);
+        for id in self.tree.ids() {
+            if self.live(id).is_shadow_root() {
+                let mut map = FxHashMap::default();
+                collect_scope(id, &mut map);
+                if !map.is_empty() {
+                    expected_shadows.insert(id, map);
+                }
+            }
+        }
+
+        let (actual_doc, actual_shadows) = self.tree.id_index().debug_parts();
+        assert_eq!(actual_doc, &expected_doc, "document IdIndex drifted");
+        assert_eq!(actual_shadows, &expected_shadows, "shadow IdIndex drifted");
     }
 
     fn prune_relayout_roots(&mut self) {
@@ -940,6 +1039,12 @@ impl Drop for FlushPhaseToken {
     fn drop(&mut self) {
         self.flag.store(false, Ordering::Release);
     }
+}
+
+#[derive(Clone, Copy)]
+enum IdSubtreeOp {
+    Insert,
+    Remove,
 }
 
 #[cfg(test)]
@@ -1482,5 +1587,78 @@ pub(crate) mod tests {
             0,
             "reused storage must not carry snapshot lifecycle flags into its new node"
         );
+    }
+
+    #[test]
+    fn id_index_tracks_connect_disconnect_move_shadow_and_drops() {
+        let mut doc = Document::new(device(), "page", ());
+        let page = doc.document_element().id();
+        doc.assert_id_index_consistent();
+
+        doc.set_id_attribute(page, Some(""));
+        doc.assert_id_index_consistent();
+        assert_eq!(doc.get_element_by_id(""), None);
+        doc.set_id_attribute(page, Some("root"));
+        doc.assert_id_index_consistent();
+        assert_eq!(doc.get_element_by_id("root"), Some(page));
+
+        let branch = doc.create_element("view", ());
+        let child_a = doc.create_element("view", ());
+        let child_b = doc.create_element("view", ());
+        doc.set_attribute(branch, "id", "dup");
+        doc.set_attribute(child_a, "id", "a");
+        doc.set_attribute(child_b, "id", "dup");
+        doc.append_child(branch, child_a);
+        doc.append_child(branch, child_b);
+        doc.assert_id_index_consistent();
+        assert_eq!(doc.get_element_by_id("dup"), None);
+
+        doc.append_child(page, branch);
+        doc.assert_id_index_consistent();
+        assert_eq!(doc.get_element_by_id("dup"), Some(branch));
+        assert_eq!(doc.get_element_by_id("a"), Some(child_a));
+
+        let earlier = doc.create_element("view", ());
+        doc.set_id_attribute(earlier, Some("dup"));
+        doc.insert_before(page, earlier, Some(branch));
+        doc.assert_id_index_consistent();
+        assert_eq!(doc.get_element_by_id("dup"), Some(earlier));
+
+        doc.swap_element(earlier, branch);
+        doc.assert_id_index_consistent();
+        assert_eq!(doc.get_element_by_id("dup"), Some(branch));
+
+        let shadow = doc.attach_shadow(child_a, crate::tree::shadow::ShadowRootMode::Open);
+        let s_inner = doc.create_element("view", ());
+        doc.set_id_attribute(s_inner, Some("dup"));
+        doc.append_child(shadow, s_inner);
+        doc.assert_id_index_consistent();
+        assert_eq!(doc.get_element_by_id("dup"), Some(branch));
+
+        let nested_shadow = doc.attach_shadow(s_inner, crate::tree::shadow::ShadowRootMode::Open);
+        let nested_el = doc.create_element("view", ());
+        doc.set_id_attribute(nested_el, Some("dup"));
+        doc.append_child(nested_shadow, nested_el);
+        doc.assert_id_index_consistent();
+
+        doc.insert_before(shadow, earlier, Some(s_inner));
+        doc.assert_id_index_consistent();
+
+        doc.remove_attribute(branch, "id");
+        doc.assert_id_index_consistent();
+        assert_eq!(doc.get_element_by_id("dup"), Some(child_b));
+
+        doc.drop_element(branch);
+        doc.assert_id_index_consistent();
+        assert_eq!(doc.get_element_by_id("dup"), None);
+        assert_eq!(doc.get_element_by_id("a"), None);
+
+        doc.append_child(page, child_a);
+        doc.assert_id_index_consistent();
+        assert_eq!(doc.get_element_by_id("a"), Some(child_a));
+
+        doc.drop_subtree(child_a);
+        doc.assert_id_index_consistent();
+        assert_eq!(doc.get_element_by_id("a"), None);
     }
 }

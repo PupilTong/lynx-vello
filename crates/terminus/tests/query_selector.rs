@@ -277,3 +277,175 @@ fn host_selectors_resolve_against_the_shadow_host() {
     assert!(doc.matches(deep, ":host .deep"));
     assert!(!doc.matches(deep, ":host(.absent) .deep"));
 }
+
+#[test]
+fn duplicate_ids_return_first_in_tree_order_across_mutations() {
+    let mut doc = Doc::new();
+    let branch_a = doc.el(doc.root, "view");
+    let first_dup = doc.el(branch_a, "view#dup.first");
+    let branch_b = doc.el(doc.root, "view");
+    let second = doc.el(branch_b, "view#dup.second");
+    let third = doc.el(doc.root, "view#dup.third");
+
+    assert_eq!(first(&doc, document(&doc), "#dup"), Some(first_dup));
+    assert_eq!(first(&doc, doc.root, "#dup"), Some(first_dup));
+    assert_eq!(all(&doc, doc.root, "#dup"), vec![first_dup, second, third]);
+    assert_eq!(
+        all(&doc, doc.root, "[id='dup']"),
+        vec![first_dup, second, third]
+    );
+
+    let zero = doc.dom.create_element("view", ());
+    doc.dom.set_id_attribute(zero, Some("dup"));
+    doc.dom.insert_before(doc.root, zero, Some(branch_a));
+    assert_eq!(first(&doc, document(&doc), "#dup"), Some(zero));
+    assert_eq!(first(&doc, doc.root, "#dup"), Some(zero));
+    assert_eq!(
+        all(&doc, doc.root, "#dup"),
+        vec![zero, first_dup, second, third]
+    );
+
+    doc.dom.drop_element(zero);
+    assert_eq!(first(&doc, document(&doc), "#dup"), Some(first_dup));
+    assert_eq!(first(&doc, doc.root, "#dup"), Some(first_dup));
+
+    doc.dom.set_id_attribute(first_dup, Some("moved"));
+    assert_eq!(first(&doc, document(&doc), "#dup"), Some(second));
+    assert_eq!(first(&doc, document(&doc), "#moved"), Some(first_dup));
+
+    doc.dom.remove_attribute(second, "id");
+    assert_eq!(first(&doc, document(&doc), "#dup"), Some(third));
+    assert_eq!(all(&doc, doc.root, "#dup"), vec![third]);
+
+    doc.dom.drop_subtree(third);
+    assert_eq!(first(&doc, document(&doc), "#dup"), None);
+    assert_eq!(first(&doc, doc.root, "#dup"), None);
+}
+
+#[test]
+fn shadow_dom_isolates_id_index() {
+    let mut doc = Doc::new();
+    let host = doc.el(doc.root, "host");
+    let light = doc.el(host, "view#shared.light");
+    let shadow1 = doc.dom.attach_shadow(host, ShadowRootMode::Open);
+    let s1_el = doc.el(shadow1, "view#shared.s1");
+    let inner_host = doc.el(shadow1, "host");
+    let shadow2 = doc.dom.attach_shadow(inner_host, ShadowRootMode::Open);
+    let s2_el = doc.el(shadow2, "view#shared.s2");
+
+    assert_eq!(first(&doc, document(&doc), "#shared"), Some(light));
+    assert_eq!(all(&doc, document(&doc), "#shared"), vec![light]);
+    assert_eq!(all(&doc, host, "#shared"), vec![light]);
+    assert_eq!(all(&doc, shadow1, "#shared"), vec![s1_el]);
+    assert_eq!(all(&doc, shadow2, "#shared"), vec![s2_el]);
+
+    let shadow_only = doc.el(shadow1, "view#shadow-only");
+    assert_eq!(first(&doc, document(&doc), "#shadow-only"), None);
+    assert_eq!(first(&doc, doc.root, "#shadow-only"), None);
+    assert_eq!(first(&doc, shadow1, "#shadow-only"), Some(shadow_only));
+
+    doc.dom.drop_subtree(host);
+    assert_eq!(first(&doc, document(&doc), "#shared"), None);
+    assert_eq!(first(&doc, doc.root, "#shared"), None);
+}
+
+#[test]
+fn element_subtree_and_compound_and_ancestor_id_queries() {
+    let mut doc = Doc::new();
+    let panel_a = doc.el(doc.root, "view.panel");
+    let dup_a = doc.el(panel_a, "view#dup.cold");
+    let panel_b = doc.el(doc.root, "view.panel#dup");
+    let dup_b = doc.el(panel_b, "view#dup.hot");
+    let card = doc.el(panel_b, "view#card");
+    let title = doc.el(card, "text.title");
+    let extra = doc.el(doc.root, "view#extra");
+
+    assert_eq!(first(&doc, panel_b, "#dup"), Some(dup_b));
+    assert_eq!(all(&doc, panel_b, "#dup"), vec![dup_b]);
+    assert_eq!(first(&doc, doc.root, ".panel #dup.hot"), Some(dup_b));
+    assert_eq!(first(&doc, doc.root, ":scope > .panel#dup"), Some(panel_b));
+    assert_eq!(first(&doc, panel_b, ":scope > #dup.hot"), Some(dup_b));
+
+    assert_eq!(first(&doc, doc.root, "#card .title"), Some(title));
+    assert_eq!(all(&doc, panel_b, "#card > .title"), vec![title]);
+    assert_eq!(first(&doc, panel_a, "#card .title"), None);
+    assert_eq!(first(&doc, doc.root, "#missing .title"), None);
+
+    assert_eq!(all(&doc, doc.root, "#extra, #dup.hot"), vec![dup_b, extra]);
+    assert_eq!(first(&doc, doc.root, "#extra, #dup.cold"), Some(dup_a));
+
+    assert_eq!(
+        all(&doc, doc.root, "[id='DUP' i]"),
+        vec![dup_a, panel_b, dup_b]
+    );
+}
+
+#[test]
+fn detached_subtree_id_query_falls_back_and_attaching_populates_index() {
+    let mut doc = Doc::new();
+    let detached = doc.dom.create_element("view", ());
+    let first_d = doc.dom.create_element("view", ());
+    let second_d = doc.dom.create_element("view", ());
+    doc.dom.set_id_attribute(first_d, Some("d"));
+    doc.dom.set_id_attribute(second_d, Some("d"));
+    doc.dom.append_child(detached, first_d);
+    doc.dom.append_child(detached, second_d);
+
+    assert_eq!(first(&doc, document(&doc), "#d"), None);
+    assert_eq!(first(&doc, doc.root, "#d"), None);
+    assert_eq!(first(&doc, detached, "#d"), Some(first_d));
+    assert_eq!(all(&doc, detached, "#d"), vec![first_d, second_d]);
+
+    doc.dom.append_child(doc.root, detached);
+    assert_eq!(first(&doc, document(&doc), "#d"), Some(first_d));
+    assert_eq!(all(&doc, doc.root, "#d"), vec![first_d, second_d]);
+}
+
+#[test]
+fn dynamic_id_attribute_mutation_triggers_style_invalidation() {
+    let mut doc = Doc::with_css(
+        "view { color: rgb(0, 0, 255); }
+         #hot { color: rgb(255, 0, 0); }",
+    );
+    let el = doc.el(doc.root, "view#cold");
+    doc.flush();
+    assert_eq!(
+        doc.dom
+            .get(el)
+            .unwrap()
+            .computed_style()
+            .unwrap()
+            .get_color()
+            .solid_color(),
+        common::rgb(0, 0, 255)
+    );
+
+    doc.dom.set_id_attribute(el, Some("hot"));
+    assert_eq!(first(&doc, document(&doc), "#hot"), Some(el));
+    assert_eq!(first(&doc, document(&doc), "#cold"), None);
+    doc.flush();
+    assert_eq!(
+        doc.dom
+            .get(el)
+            .unwrap()
+            .computed_style()
+            .unwrap()
+            .get_color()
+            .solid_color(),
+        common::rgb(255, 0, 0)
+    );
+
+    doc.dom.remove_attribute(el, "id");
+    assert_eq!(first(&doc, document(&doc), "#hot"), None);
+    doc.flush();
+    assert_eq!(
+        doc.dom
+            .get(el)
+            .unwrap()
+            .computed_style()
+            .unwrap()
+            .get_color()
+            .solid_color(),
+        common::rgb(0, 0, 255)
+    );
+}

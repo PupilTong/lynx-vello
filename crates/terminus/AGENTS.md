@@ -540,6 +540,14 @@ Rulings and limits to know before touching it:
   placeholder node (`retire_key`), and a stale id resolves to nothing, so the
   retained frame needs no epoch gate. The document element is permanent and
   pre-created.
+- `TreeArenas` maintains a tree-scoped `IdIndex` (`tree/id_index.rs`, keyed by
+  document root / `ShadowRoot` and `Atom`, keeping duplicate-ID buckets sorted
+  in pre-order via `Node::index_in` and gated on `NodeFlags::SUBTREE_MAY_HAVE_ID`)
+  for O(1) `#id` and exact `[id="..."]` selector queries in `style/query.rs`
+  (detached query roots fall back to `stylo::dom_apis`). `style/query.rs`'s
+  selector-walking fast path (`query_selector_with_id_index`) mirrors
+  `vendor/stylo/style/dom_apis.rs::query_selector_fast` and must be checked on
+  stylo fork rebases.
 - `overflow: auto` stays out (user decision, 2026-07-29) and a `visible` axis
   pairs into `hidden`; only `scroll` is user-scrollable, `hidden` is a scroll
   container only script moves, and `clip` is no container at all. A scroll
