@@ -1033,7 +1033,7 @@ globalThis.renderPage = function () {{
   }}
 }};
 globalThis.updatePage = function (data) {{
-  switchExposure(data.on, data.sendEvent, rows.join(','));
+  switchExposure(data.on, data.sendEvent, new Float64Array(rows).buffer);
 }};
 "
     )

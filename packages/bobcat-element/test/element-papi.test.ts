@@ -24,7 +24,9 @@ rstest.mockRequire("bobcat-internal:host", () => {
     createDocument: native.createDocument,
     createPage: native.createPage,
     createElement: native.createElement,
+    createRawText: native.createRawText,
     setAttribute: native.setAttribute,
+    setCssIds: native.setCssIds,
     setInlineStyles: native.setInlineStyles,
     setInlineStyleProperty: native.setInlineStyleProperty,
     supportsStyleProperty: native.supportsStyleProperty,
@@ -44,6 +46,7 @@ rstest.mockRequire("bobcat-internal:host", () => {
     insertBefore: native.insertBefore,
     removeElement: native.removeElement,
     replaceElement: native.replaceElement,
+    replaceElements: native.replaceElements,
     swapElement: native.swapElement,
     dropElement: native.dropElement,
     flushElementTree: native.flushElementTree,
@@ -149,7 +152,7 @@ type MockBobcat = BobcatNative & {
     selector: string,
     firstOnly: 0 | 1,
     includeRoot: 0 | 1,
-  ) => string;
+  ) => ArrayBuffer;
   /**
    * The UI-method and computed-style answers, scripted the same way: both
    * members read geometry and style out of a document this file does not
@@ -293,6 +296,16 @@ function createMockBobcat(issuedIds?: number[]): MockBobcat {
       calls.push(["createElement", tag]);
       return node;
     },
+    createRawText: (text: string) => {
+      if (typeof text !== "string") {
+        throw new TypeError("createRawText expects a string for argument 0");
+      }
+      const node = issueNodeId();
+      tags.set(node, "raw-text");
+      attributes.set(node, new Map([["text", text]]));
+      calls.push(["createRawText", text]);
+      return node;
+    },
     setAttribute: (node: unknown, name: string, value: string) => {
       const id = nodeId("setAttribute", node);
       if (typeof value !== "string") {
@@ -305,6 +318,33 @@ function createMockBobcat(issuedIds?: number[]): MockBobcat {
       }
       element.set(name, value);
       calls.push(["setAttribute", id, name, value]);
+    },
+    setCssIds: (idsBuffer: ArrayBuffer, cssId: number) => {
+      if (!(idsBuffer instanceof ArrayBuffer) || idsBuffer.byteLength % 8 !== 0) {
+        throw new TypeError("setCssIds expects an 8-byte aligned ArrayBuffer");
+      }
+      if (!Number.isInteger(cssId) || cssId < -2147483648 || cssId > 2147483647) {
+        throw new TypeError("setCssIds expects a 32-bit integer cssId");
+      }
+      const words = new Float64Array(idsBuffer);
+      const ids: number[] = [];
+      for (const word of words) {
+        ids.push(nodeId("setCssIds", word));
+      }
+      const value = String(cssId);
+      for (const id of ids) {
+        let element = attributes.get(id);
+        if (element === undefined) {
+          element = new Map();
+          attributes.set(id, element);
+        }
+        if (cssId !== 0) {
+          element.set("l-css-id", value);
+        } else {
+          element.delete("l-css-id");
+        }
+      }
+      calls.push(["setCssIds", ids, cssId]);
     },
     setInlineStyleProperty: (node: unknown, name: string, value: string) => {
       calls.push(["setInlineStyleProperty", nodeId("setInlineStyleProperty", node), name, value]);
@@ -333,42 +373,19 @@ function createMockBobcat(issuedIds?: number[]): MockBobcat {
         includeRoot as 0 | 1,
       );
     },
-    /**
-     * Decodes the record payload the way the native side does, so the
-     * expectations below read as declarations rather than as wire text — and
-     * so a length that disagreed with its field would surface here.
-     */
-    setInlineStyles: (node: unknown, record: string) => {
+    setInlineStyles: (node: unknown, ...pairs: unknown[]) => {
       const id = nodeId("setInlineStyles", node);
-      if (typeof record !== "string") {
-        throw new TypeError("setInlineStyles expects a string record");
+      if (pairs.length % 2 !== 0) {
+        throw new TypeError("setInlineStyles expects property name/value pairs");
       }
       const declarations: [string, string][] = [];
-      let fields: string[] = [];
-      let rest = record;
-      while (rest.length > 0) {
-        const separator = rest.indexOf(":");
-        if (separator < 0) {
-          throw new TypeError("setInlineStyles received a malformed record");
+      for (let i = 0; i < pairs.length; i += 2) {
+        const name = pairs[i];
+        const value = pairs[i + 1];
+        if (typeof name !== "string" || typeof value !== "string") {
+          throw new TypeError("setInlineStyles expects string name/value pairs");
         }
-        const units = Number(rest.slice(0, separator));
-        if (!Number.isInteger(units) || units < 0) {
-          throw new TypeError("setInlineStyles received a malformed length");
-        }
-        const body = rest.slice(separator + 1);
-        if (body.length < units) {
-          throw new TypeError("setInlineStyles received a truncated field");
-        }
-        fields.push(body.slice(0, units));
-        rest = body.slice(units);
-        const [name, value] = fields;
-        if (name !== undefined && value !== undefined) {
-          declarations.push([name, value]);
-          fields = [];
-        }
-      }
-      if (fields.length !== 0) {
-        throw new TypeError("setInlineStyles received an odd field count");
+        declarations.push([name, value]);
       }
       calls.push(["setInlineStyles", id, declarations]);
     },
@@ -437,7 +454,7 @@ function createMockBobcat(issuedIds?: number[]): MockBobcat {
       // No filtering: this mock has no node kind but the element, which is
       // exactly why the text node a `raw-text` reflects cannot be pinned
       // here — crates/bobcat-core/tests/main_thread.rs covers that.
-      return (childOrder.get(id) ?? []).join(",");
+      return new Float64Array(childOrder.get(id) ?? []).buffer;
     },
     parentNode: (node: unknown) => {
       const id = nodeId("parentNode", node);
@@ -499,6 +516,68 @@ function createMockBobcat(issuedIds?: number[]): MockBobcat {
         siblingsOf(parent).splice(at, 0, newId);
       }
       calls.push(["replaceElement", newId, oldId]);
+    },
+    replaceElements: (parent: unknown, newBuf: ArrayBuffer, oldBuf: ArrayBuffer) => {
+      const newIds = Array.from(new Float64Array(newBuf));
+      const oldIds = Array.from(new Float64Array(oldBuf));
+      const isAncestor = (candidate: number, node: number): boolean => {
+        let cursor: number | undefined = node;
+        while (cursor !== undefined) {
+          if (cursor === candidate) return true;
+          cursor = parents.get(cursor);
+        }
+        return false;
+      };
+      if (oldIds.length === 0) {
+        const parentId = nodeId("replaceElements", parent);
+        for (const childId of newIds) {
+          if (isAncestor(childId, parentId)) {
+            throw new Error("replaceElements cannot create an element-tree cycle");
+          }
+        }
+        calls.push(["replaceElements", parentId, newIds, oldIds]);
+        const list = siblingsOf(parentId);
+        for (const childId of newIds) {
+          unlink(childId);
+          parents.set(childId, parentId);
+          list.push(childId);
+        }
+        return parentId;
+      }
+      if (new Set(oldIds).size !== oldIds.length) {
+        throw new Error("replaceElements received duplicate old element id");
+      }
+      const first = oldIds[0]!;
+      const actualParent = parents.get(first) ?? null;
+      if (actualParent !== null) {
+        for (const childId of newIds) {
+          if (childId === first) {
+            throw new Error("replaceElements requires the reference and child to differ");
+          }
+          if (isAncestor(childId, actualParent)) {
+            throw new Error("replaceElements cannot create an element-tree cycle");
+          }
+        }
+      }
+      calls.push(["replaceElements", 0, newIds, oldIds]);
+      for (let i = 1; i < oldIds.length; i += 1) {
+        const oldId = oldIds[i]!;
+        unlink(oldId);
+        parents.delete(oldId);
+      }
+      if (actualParent === null) {
+        return null;
+      }
+      const list = siblingsOf(actualParent);
+      for (const childId of newIds) {
+        unlink(childId);
+        parents.set(childId, actualParent);
+        const at = list.indexOf(first);
+        list.splice(at === -1 ? list.length : at, 0, childId);
+      }
+      unlink(first);
+      parents.delete(first);
+      return actualParent;
     },
     swapElement: (childA: unknown, childB: unknown) => {
       const a = nodeId("swapElement", childA);
@@ -568,9 +647,10 @@ function createMockBobcat(issuedIds?: number[]): MockBobcat {
     },
     // A stop with `sendEvent` answers one record per listed id, as if every
     // listed element were exposed under an `exposure-id`.
-    switchExposure: (on: 0 | 1, sendEvent: 0 | 1, ids: string) => {
+    switchExposure: (on: 0 | 1, sendEvent: 0 | 1, idsBuf: ArrayBuffer) => {
+      const ids = Array.from(new Float64Array(idsBuf));
       calls.push(["switchExposure", on, sendEvent, ids]);
-      return on === 0 && sendEvent === 1 && ids !== "" ? ids.split(",").length : 0;
+      return on === 0 && sendEvent === 1 ? ids.length : 0;
     },
     // The Element PAPI reaches none of these; they are here because the
     // mock stands in for the whole native module, not part of it.
@@ -768,10 +848,10 @@ describe("installation", () => {
     // The entry name is not written: no lazy bundle's StyleInfo is mounted.
     expect(__SetCSSId([first, second], 7, "entry")).toBeUndefined();
     expect(mock.calls).toEqual([
-      ["setAttribute", 3, "l-css-id", "7"],
-      ["setAttribute", 4, "l-css-id", "7"],
+      ["setCssIds", [3, 4], 7],
     ]);
     expect(__GetAttributeByName(first, "l-css-id")).toBe("7");
+    expect(__GetAttributeByName(second, "l-css-id")).toBe("7");
     for (const cleared of [0, null, undefined]) {
       mock.calls.length = 0;
       expect(__SetCSSId([first], cleared, undefined)).toBeUndefined();
@@ -779,7 +859,13 @@ describe("installation", () => {
         ["removeAttribute", 3, "l-css-id"],
       ]);
     }
+    mock.calls.length = 0;
+    expect(__SetCSSId([first, second], 0)).toBeUndefined();
+    expect(mock.calls).toEqual([
+      ["setCssIds", [3, 4], 0],
+    ]);
     expect(__GetAttributeByName(first, "l-css-id")).toBe(null);
+    expect(__GetAttributeByName(second, "l-css-id")).toBe(null);
   });
 
   it("does not publish the native host on globalThis", () => {
@@ -859,11 +945,12 @@ describe("constructors", () => {
     }
   });
 
-  it("store raw text through setAttribute", () => {
-    __CreateRawText("Hello, Lynx");
-    expect(mock.named("setAttribute")).toEqual([
-      ["setAttribute", 3, "text", "Hello, Lynx"],
+  it("store raw text through createRawText", () => {
+    const raw = __CreateRawText("Hello, Lynx");
+    expect(mock.named("createRawText")).toEqual([
+      ["createRawText", "Hello, Lynx"],
     ]);
+    expect(__GetAttributeByName(raw, "text")).toBe("Hello, Lynx");
   });
 });
 
@@ -907,11 +994,10 @@ describe("__ReplaceElements", () => {
     __ReplaceElements(page, [first, second]);
     __ReplaceElements(page, first, null);
     __ReplaceElements(page, first, []);
-    expect(mock.named("insertBefore")).toEqual([
-      ["insertBefore", 2, 3, null],
-      ["insertBefore", 2, 4, null],
-      ["insertBefore", 2, 3, null],
-      ["insertBefore", 2, 3, null],
+    expect(mock.named("replaceElements")).toEqual([
+      ["replaceElements", 2, [3, 4], []],
+      ["replaceElements", 2, [3], []],
+      ["replaceElements", 2, [3], []],
     ]);
   });
 
@@ -927,12 +1013,9 @@ describe("__ReplaceElements", () => {
 
     __ReplaceElements(page, [newA, newB], [oldA, oldB]);
     expect(mock.calls).toEqual([
-      ["removeElement", 4],
-      ["parentNode", 3],
-      ["insertBefore", 2, 5, 3],
-      ["insertBefore", 2, 6, 3],
-      ["removeElement", 3],
+      ["replaceElements", 0, [5, 6], [3, 4]],
     ]);
+    expect(__GetChildren(page)).toEqual([newA, newB]);
   });
 
   it("does nothing when the first old child is detached, like replaceWith", () => {
@@ -943,7 +1026,8 @@ describe("__ReplaceElements", () => {
     mock.calls.length = 0;
 
     __ReplaceElements(page, replacement, detached);
-    expect(mock.calls).toEqual([["parentNode", 3]]);
+    expect(mock.calls).toEqual([["replaceElements", 0, [4], [3]]]);
+    expect(__GetChildren(page)).toEqual([]);
   });
 
   it("follows the old child to whichever parent last took it", () => {
@@ -960,10 +1044,9 @@ describe("__ReplaceElements", () => {
 
     __ReplaceElements(page, replacement, moved);
     expect(mock.calls).toEqual([
-      ["parentNode", 4],
-      ["insertBefore", 3, 5, 4],
-      ["removeElement", 4],
+      ["replaceElements", 0, [5], [4]],
     ]);
+    expect(__GetChildren(wrapper)).toEqual([replacement]);
   });
 
   it("treats a child whose parent let go of it as detached", () => {
@@ -975,7 +1058,60 @@ describe("__ReplaceElements", () => {
     mock.calls.length = 0;
 
     __ReplaceElements(page, replacement, removed);
-    expect(mock.calls).toEqual([["parentNode", 3]]);
+    expect(mock.calls).toEqual([["replaceElements", 0, [4], [3]]]);
+    expect(__GetChildren(page)).toEqual([]);
+  });
+
+  it("ignores non-handle parent when oldChildren is non-empty", () => {
+    const page = __CreatePage("card", 0);
+    const oldA = __CreateView(0);
+    const oldB = __CreateView(0);
+    __AppendElement(page, oldA);
+    __AppendElement(page, oldB);
+    mock.calls.length = 0;
+
+    for (const parentArg of [null, undefined, {}, "not-a-handle"]) {
+      const target = __CreateView(0);
+      const next = __CreateView(0);
+      __ReplaceElements(page, [target], [oldA, oldB]);
+      expect(__GetChildren(page)).toEqual([target]);
+      __ReplaceElements(parentArg, [next], [target]);
+      expect(__GetChildren(page)).toEqual([next]);
+      expect(() => __ReplaceElements(page, [oldA, oldB], [next])).not.toThrow();
+    }
+  });
+
+  it("leaves DOM and JS ownership intact if the 3rd new child fails validation", () => {
+    const page = __CreatePage("card", 0);
+    const outer = __CreateView(0);
+    const parent = __CreateView(0);
+    const oldA = __CreateView(0);
+    const oldB = __CreateView(0);
+    const newA = __CreateView(0);
+    const newB = __CreateView(0);
+    const otherParent = __CreateView(0);
+    __AppendElement(page, outer);
+    __AppendElement(outer, parent);
+    __AppendElement(parent, oldA);
+    __AppendElement(parent, oldB);
+    __AppendElement(page, otherParent);
+    __AppendElement(otherParent, newA);
+    mock.calls.length = 0;
+
+    // 3rd new child is an ancestor of `parent` (`outer`).
+    expect(() => __ReplaceElements(parent, [newA, newB, outer], [oldA, oldB])).toThrow(
+      "cycle",
+    );
+    expect(__GetChildren(parent)).toEqual([oldA, oldB]);
+    expect(__GetChildren(otherParent)).toEqual([newA]);
+
+    // 3rd new child is a foreign handle.
+    expect(() => __ReplaceElements(parent, [newA, newB, {}], [oldA, oldB])).toThrow(
+      "expects a number",
+    );
+    expect(__GetChildren(parent)).toEqual([oldA, oldB]);
+    expect(__GetChildren(otherParent)).toEqual([newA]);
+    expect(mock.named("replaceElements")).toEqual([]);
   });
 });
 
@@ -1048,9 +1184,7 @@ describe("__SwapElement", () => {
 
     __ReplaceElements(page, replacement, a);
     expect(mock.calls).toEqual([
-      ["parentNode", 4],
-      ["insertBefore", 3, 6, 4],
-      ["removeElement", 4],
+      ["replaceElements", 0, [6], [4]],
     ]);
     mock.calls.length = 0;
 
@@ -4546,7 +4680,7 @@ describe("exposure", () => {
     __AddEvent(outer, "bindEvent", "uiappear", "3:0:appear");
     // Neither an element with no exposure want nor the page is registered.
     __AddEvent(page, "bindEvent", "tap", "3:0:tap");
-    const ids = `${__GetElementUniqueID(inner)},${__GetElementUniqueID(outer)}`;
+    const ids = [__GetElementUniqueID(inner), __GetElementUniqueID(outer)];
     mock.calls.length = 0;
 
     // The host's answer, the records the stop queued, is the switch's.
@@ -4565,7 +4699,7 @@ describe("exposure", () => {
     mock.calls.length = 0;
     elementModule.__BobcatSwitchExposure(false, true);
     expect(mock.named("switchExposure")).toEqual([
-      ["switchExposure", 0, 1, String(__GetElementUniqueID(outer))],
+      ["switchExposure", 0, 1, [__GetElementUniqueID(outer)]],
     ]);
   });
 
@@ -4582,13 +4716,13 @@ describe("exposure", () => {
     expect(mock.calls.filter(([name]) =>
       name === "listenerOpened" || name === "switchExposure")).toEqual([
       ["listenerOpened", id, "bobcat:exposure", 1],
-      ["switchExposure", 0, 0, String(id)],
+      ["switchExposure", 0, 0, [id]],
     ]);
 
     // The resume lists it with the rest; one registered after it runs.
     elementModule.__BobcatSwitchExposure(true, false);
     expect(mock.named("switchExposure").at(-1)).toEqual(
-      ["switchExposure", 1, 0, `${__GetElementUniqueID(outer)},${id}`],
+      ["switchExposure", 1, 0, [__GetElementUniqueID(outer), id]],
     );
     mock.calls.length = 0;
     __AddEvent(__CreateView(0), "bindEvent", "uidisappear", "3:0:gone");
@@ -4801,8 +4935,8 @@ describe("__QuerySelector and __QuerySelectorAll", () => {
     const { page, outer, inner } = tree();
     mock.answerQuery = (_root, _selector, firstOnly) =>
       firstOnly
-        ? String(__GetElementUniqueID(outer))
-        : `${__GetElementUniqueID(outer)},${__GetElementUniqueID(inner)}`;
+        ? new Float64Array([__GetElementUniqueID(outer)]).buffer
+        : new Float64Array([__GetElementUniqueID(outer), __GetElementUniqueID(inner)]).buffer;
 
     expect(__QuerySelector(page, ".row", {})).toBe(outer);
     expect(__QuerySelectorAll(page, ".row", {})).toEqual([outer, inner]);
@@ -4817,7 +4951,7 @@ describe("__QuerySelector and __QuerySelectorAll", () => {
 
   it("stringifies the selector and ignores the params object", () => {
     const { page } = tree();
-    mock.answerQuery = () => "";
+    mock.answerQuery = () => new ArrayBuffer(0);
 
     expect(__QuerySelector(page, 7, { onlyCurrentComponent: true }))
       .toBeUndefined();
@@ -4844,7 +4978,7 @@ describe("__QuerySelector and __QuerySelectorAll", () => {
 
   it("refuses a match no live handle names", () => {
     const { page } = tree();
-    mock.answerQuery = () => "4242";
+    mock.answerQuery = () => new Float64Array([4242]).buffer;
 
     expect(() => __QuerySelectorAll(page, ".row", {})).toThrow(
       "a queried live node has no handle",
