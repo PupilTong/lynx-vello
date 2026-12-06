@@ -39,8 +39,13 @@ own `Registrar` for the sections of a container it recognized in a plain
 and `StyleInfo` sheet, a browser-fetched script's bytes, a test's PNG), `data:`
 URLs, `file:` URLs natively, and `http(s)` through the platform's own client:
 libcurl loaded at runtime with `libloading` on macOS and Linux (no build-time
-link, no bundled HTTP stack; a host without it gets a precise
-`Unavailable`), and the Render Worker's `fetch` in the browser.
+link, no bundled HTTP stack; a host without it gets a precise `Unavailable`;
+`transport/curl.rs` pools up to 8 `curl_easy_reset` easy handles in LIFO order
+for sequential reuse — concurrent bursts beyond 8 allocate fresh handles and
+clean up excess handles on completion — and sets `CURLOPT_MAXCONNECTS = 2` so
+at most 16 idle sockets are retained across the pool while preserving live
+keep-alive connections, TLS sessions, and DNS entries across requests), and
+the Render Worker's `fetch` in the browser.
 
 **Connections** (`src/connections.rs`, `ResourceFetcher::connection`): each
 `ViewResources` owns a table from `bobcat_core::network::ConnectionId` to
@@ -88,7 +93,9 @@ the server to close the connection and then drops it (Chromium's
 against `tokio_tungstenite::accept_hdr_async` servers on `127.0.0.1`.
 `NativeFetch::open_stream` runs one libcurl transfer per stream on a
 `bobcat-event-stream` thread of its own (not the blocking pool, whose
-bounded threads a long-lived stream would hold): the head is handed over at
+bounded threads a long-lived stream would hold), using its own unpooled easy
+handle (`curl_easy_cleanup` on completion or abort, never returned to the
+`get` pool): the head is handed over at
 the end of the final response's header block, each body chunk through a
 bounded channel (`blocking_send`), with no total timeout and no body limit;
 the progress callback ends the transfer within about a second of the
@@ -364,7 +371,11 @@ view, close the player. The macOS player (`media/avfoundation.rs`) is
 `AVAssetReader` (BGRA video output, linear PCM audio output) on a
 `bobcat-video` thread per video, timed by an `AVSampleBufferRenderSynchronizer`
 that an `AVSampleBufferAudioRenderer` drives when the video has audio; it
-reads `file:` URLs and writes bytes to a temporary file. `AVPlayer` is not
+reads `file:` URLs itself and stages `MediaSource::Bytes` by assigning a
+temporary path under an RAII guard on open (no caller-thread disk IO) and
+creating (`create_new`) and writing the bytes on `bobcat-video`, reporting any
+staging write failure asynchronously as `MediaEvent::Failed` and unlinking any
+created file when the worker exits. `AVPlayer` is not
 used because it advances only while the process's main run loop runs. It is
 reached through `objc2`'s `msg_send!`, macOS only, already in the tree
 through wgpu's Metal backend; `debug_assertions` builds check every

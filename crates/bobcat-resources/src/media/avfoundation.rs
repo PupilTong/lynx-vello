@@ -40,12 +40,14 @@
 //! a failure), which is handed over wanted or not, so a picture drawn again
 //! after its video stopped shows where it stopped.
 //!
-//! Bytes ([`MediaSource::Bytes`]) are written to a file in the temporary
-//! directory named for their type, which `AVFoundation` reads by its
-//! extension, and the file is removed when the thread ends. The player reads
-//! `file` URLs itself and nothing else ([`AvMedia::reads`]): an `http` video
-//! is fetched by the resource system first, since an asset reader is not
-//! meant for a network source.
+//! Bytes ([`MediaSource::Bytes`]) are assigned a temporary file path named for
+//! their type on open without touching disk, then created (`create_new`) and
+//! written on the `bobcat-video` worker thread so the caller never blocks on
+//! disk IO; staging failures arrive asynchronously as [`MediaEvent::Failed`],
+//! and an RAII guard removes any created file when the worker thread exits.
+//! The player reads `file` URLs itself and nothing else ([`AvMedia::reads`]):
+//! an `http` video is fetched by the resource system first, since an asset
+//! reader is not meant for a network source.
 //!
 //! Dropping the [`AvPlayer`] tells the thread to stop; it lets go of every
 //! object as it leaves, without the dropping thread waiting for it.
@@ -61,6 +63,7 @@
 )]
 
 use std::ffi::{CStr, c_char, c_void};
+use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -206,7 +209,7 @@ impl<F: 'static> Media<F> for AvMedia {
         settings: MediaSettings,
         sink: S,
     ) -> Result<AvPlayer, MediaError> {
-        let (path, file) = match source {
+        let worker_source = match source {
             MediaSource::Url(url) => {
                 let path = url.to_file_path().map_err(|()| {
                     MediaError::new(
@@ -214,30 +217,21 @@ impl<F: 'static> Media<F> for AvMedia {
                         format!("`{url}` is not a file AVFoundation can read"),
                     )
                 })?;
-                (path, None)
+                WorkerSource::File(path)
             }
             MediaSource::Bytes {
                 url,
                 bytes,
                 media_type,
             } => {
-                let path = temporary_file(media_type.as_deref(), &url);
-                std::fs::write(&path, &bytes).map_err(|error| {
-                    MediaError::new(
-                        MediaErrorKind::Source,
-                        format!("`{url}` could not be handed to AVFoundation: {error}"),
-                    )
-                })?;
-                (path.clone(), Some(path))
+                let guard = TemporaryFile::new(temporary_file(media_type.as_deref(), &url));
+                WorkerSource::Staged { url, bytes, guard }
             }
         };
         let (commands, receiver) = mpsc::channel();
         std::thread::Builder::new()
             .name("bobcat-video".to_owned())
-            .spawn(move || {
-                let _file = file.map(TemporaryFile);
-                run(&path, settings, &receiver, &sink);
-            })
+            .spawn(move || run_worker(worker_source, settings, &receiver, &sink))
             .map_err(|error| {
                 MediaError::new(
                     MediaErrorKind::Playback,
@@ -287,11 +281,47 @@ impl Drop for AvPlayer {
     }
 }
 
-struct TemporaryFile(std::path::PathBuf);
+enum WorkerSource {
+    File(std::path::PathBuf),
+    Staged {
+        url: url::Url,
+        bytes: bytes::Bytes,
+        guard: TemporaryFile,
+    },
+}
+
+struct TemporaryFile {
+    path: std::path::PathBuf,
+    created: bool,
+}
+
+impl TemporaryFile {
+    fn new(path: std::path::PathBuf) -> Self {
+        Self {
+            path,
+            created: false,
+        }
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
+    fn write_new(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&self.path)?;
+        self.created = true;
+        file.write_all(bytes)
+    }
+}
 
 impl Drop for TemporaryFile {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        if self.created {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -691,6 +721,34 @@ fn hand_over<F, S: MediaSink<F>>(sink: &S, buffer: &SampleBuffer) -> Option<(u32
     let descriptor = ImageDescriptor::of(&pixels);
     sink.frame(PictureFrame::Pixels(pixels), descriptor);
     Some(size)
+}
+
+fn run_worker<F, S: MediaSink<F>>(
+    source: WorkerSource,
+    settings: MediaSettings,
+    commands: &mpsc::Receiver<Command>,
+    sink: &S,
+) {
+    let (path, _guard) = match source {
+        WorkerSource::File(path) => (path, None),
+        WorkerSource::Staged {
+            url,
+            bytes,
+            mut guard,
+        } => {
+            if let Err(error) = guard.write_new(&bytes) {
+                sink.event(MediaEvent::Failed(MediaError::new(
+                    MediaErrorKind::Source,
+                    format!("`{url}` could not be handed to AVFoundation: {error}"),
+                )));
+                return;
+            }
+            drop(bytes);
+            let path = guard.path().to_owned();
+            (path, Some(guard))
+        }
+    };
+    run(&path, settings, commands, sink);
 }
 
 fn run<F, S: MediaSink<F>>(
