@@ -427,6 +427,32 @@ impl ScriptEngine {
             .map_err(|error| map_quickjs_error(error, ScriptErrorPhase::RegisterHostModuleFunction))
     }
 
+    pub(crate) fn register_leaf_host_module_function<F>(
+        &self,
+        module_specifier: &str,
+        export_name: &str,
+        arity: u8,
+        mut callback: F,
+    ) -> Result<(), ScriptError>
+    where
+        F: FnMut(&[quickjs::HostArgument<'_>]) -> Result<quickjs::HostValue, String> + 'static,
+    {
+        let host_panic = Rc::clone(&self.host_panic);
+        self.realm
+            .register_host_module_function_leaf(
+                module_specifier,
+                export_name,
+                u32::from(arity),
+                move |arguments| {
+                    keep_host_panic(&host_panic, "the host function panicked", || {
+                        callback(arguments)
+                    })
+                    .map_err(quickjs::HostFunctionError::new)
+                },
+            )
+            .map_err(|error| map_quickjs_error(error, ScriptErrorPhase::RegisterHostModuleFunction))
+    }
+
     pub(crate) fn register_host_module_shared_object(
         &mut self,
         module_specifier: &str,

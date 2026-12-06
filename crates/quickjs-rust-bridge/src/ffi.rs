@@ -17,6 +17,8 @@ pub(crate) const HOST_ARG_BYTES_OWNED: i32 = 9;
 pub(crate) const HOST_ARG_TRANSFERRED: i32 = 10;
 pub(crate) const HOST_ARG_REVIVE: i32 = 11;
 
+pub(crate) const HOST_LEAF: c_int = -3;
+
 pub(crate) const REJECTION_NONE: i32 = 0;
 pub(crate) const REJECTION_TAKEN: i32 = 1;
 

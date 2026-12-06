@@ -272,13 +272,25 @@ converted, element identity crosses as plain numbers, and handle objects
 never leave JavaScript. Their `FnMut` closure is borrowed through a `RefCell`, so reentry
 is refused rather than aliasing it; `function_reentrant` and
 `register_host_module_function_reentrant` take an `Fn` closure instead, which a
-nested call runs again (`bobcat-core`'s `dispatchEvent` is the one user). A
+nested call runs again (`bobcat-core`'s `dispatchEvent` is the one user);
+`function_leaf` and `register_host_module_function_leaf` (`QJS_HOST_LEAF`,
+`qjs_host_leaf_trampoline`) register non-reentrant leaf callbacks whose fixed
+`ArrayBuffer` arguments borrow QuickJS storage directly without copying
+(guarded by `HostTable::in_leaf_host_call`, which panics on any QuickJS
+re-entry during the call). Every new public function on `Context`, `Value`, or
+`Runtime` capable of running JS script (or entering QuickJS) must go through
+`Context::begin()` or call `assert_not_in_leaf_call()`. A
 `Context` is an `Rc` handle whose state is all interior, so the methods a
 call into a realm uses (`evaluate`, `call`, `property`, `set_property`,
 `big_int_decimal`, `module_namespace`, `member`, `call_member`, the
 module-loading members and the host-function registrations) take `&self`: a host function may call into any realm of the
 runtime, its own included, while a call further up the stack holds that
 realm. A panicking callback becomes a JS exception and leaves the slot usable.
+Returned `String`, `Structured`, and `Transferred` bytes (and failure messages)
+park in `HostTable::return_bytes` until the C trampoline copies them into
+QuickJS; `HostTable::trim_return_bytes` clears `return_bytes` and drops any
+buffer whose capacity exceeds `MAX_RETAINED_RETURN_BYTES` (64 KiB) at the start
+of `host_dispatch` and in `Runtime::run_gc`.
 
 **`ArrayBuffer` bytes cross as `HostArgument::Bytes(&[u8])` /
 `HostValue::Bytes(Box<[u8]>)`.** The rule (`qjs_host_is_fixed_array_buffer`
@@ -292,15 +304,19 @@ intrinsic `resizable` getter are read in `qjs_context_new` before any code of
 the realm runs, so no getter the realm's code installed runs during
 describing.
 
-- **Inbound is one copy.** The trampoline copies the buffer into a
-  `js_malloc`'d block it frees after the dispatch; the slice borrows that
-  block, never the buffer's storage. Any host function, not only a reentrant
-  one, can call into its realm (`evaluate`, `call_member`, a getter through
-  `member`) while it holds the slice, and that code can write the buffer
-  through a view, detach it (`transfer`) or free its storage (`transfer` to
-  another length, which frees through the buffer's free function, or
-  `resize`, which `js_realloc`s). A borrow of the storage would not survive
-  any of these. `to_value` copies again into an owned box.
+- **Inbound is one copy for general/reentrant host functions, zero copies for
+  leaf host functions.** Regular and reentrant host functions copy each fixed
+  `ArrayBuffer` into a `js_malloc`'d block freed after dispatch, because any
+  non-leaf host function can call into its realm while holding the slice and
+  mutate, `transfer`, or `resize` the buffer. Leaf host functions
+  (`function_leaf` / `register_host_module_function_leaf`) run through
+  `qjs_host_leaf_trampoline` in two passes: Pass 1 checks all arguments
+  left-to-right (preserving first-refusal `TypeError` ordering for detached
+  buffers and non-cloneable values without retaining buffer pointers), and Pass 2
+  resolves `JS_GetArrayBuffer` right before `host_dispatch` with no further
+  QuickJS calls before Rust runs and `HostTable::in_leaf_host_call` guarding
+  against re-entry, so Rust borrows QuickJS's buffer storage directly.
+  `to_value` copies into an owned box.
 - **A detached buffer** is the `TypeError` `JS_GetArrayBuffer` throws, at the
   call, and the host function is not called: the same refusal
   `JS_WriteObject` makes of one. An empty buffer is `Bytes(&[])`.

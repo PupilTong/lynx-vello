@@ -104,6 +104,8 @@ mod implementation {
 
     const MAX_TRANSFER_MESSAGE_INDEX: u32 = 253;
 
+    const MAX_RETAINED_RETURN_BYTES: usize = 64 * 1024;
+
     #[cfg(target_pointer_width = "64")]
     const _: () =
         assert!(mem::size_of::<HostArgument<'static>>() == 24 && mem::size_of::<HostValue>() == 32);
@@ -572,6 +574,13 @@ mod implementation {
             ffi::HOST_ARG_BYTES => Ok(HostArgument::Bytes(if argument.text_len == 0 {
                 &[]
             } else {
+                // SAFETY: for regular/reentrant/transfer host functions, `text`
+                // points into a `js_malloc` copy owned by the C trampoline for
+                // the dispatch; for leaf host functions (`HostSlot::Leaf`),
+                // `text` borrows QuickJS's `JSArrayBuffer->data` directly,
+                // resolved in Pass 2 after all JS-touching argument checks and
+                // guarded by `HostTable::in_leaf_host_call` against any
+                // re-entry that could detach or reallocate the buffer.
                 unsafe { std::slice::from_raw_parts(argument.text, argument.text_len) }
             })),
             _ => Err(HostFunctionError::new(
@@ -582,6 +591,7 @@ mod implementation {
     }
 
     unsafe extern "C" fn host_release(opaque: *mut c_void, handler: *mut c_void) {
+        // SAFETY: `opaque` is `&*RuntimeInner::hosts`, valid for the runtime's life.
         let table = unsafe { &*opaque.cast::<HostTable>() };
         let _ = catch_unwind(AssertUnwindSafe(|| {
             table.note_released(handler.cast::<HostSlot>());
@@ -597,11 +607,24 @@ mod implementation {
         arguments: *const ffi::QjsHostArg,
         result: *mut ffi::QjsHostResult,
     ) -> i32 {
+        // SAFETY: `opaque` is `&*RuntimeInner::hosts` and `handler` is the live
+        // `HostSlot` owned by the JS function's `QjsHostOwner`.
         let table = unsafe { &*opaque.cast::<HostTable>() };
         let slot = unsafe { &*handler.cast::<HostSlot>() };
+        table.trim_return_bytes();
 
         let called = catch_unwind(AssertUnwindSafe(|| match slot {
             HostSlot::Exclusive(handler) => {
+                let values = read_host_arguments(argument_count, arguments)?;
+                let Ok(mut handler) = handler.try_borrow_mut() else {
+                    return Err(HostFunctionError::new(
+                        "this host function cannot be called while it is already running",
+                    ));
+                };
+                handler(&values)
+            }
+            HostSlot::Leaf(handler) => {
+                let _leaf_guard = table.enter_leaf();
                 let values = read_host_arguments(argument_count, arguments)?;
                 let Ok(mut handler) = handler.try_borrow_mut() else {
                     return Err(HostFunctionError::new(
@@ -619,14 +642,17 @@ mod implementation {
 
         match called {
             Ok(Ok(value)) => {
+                // SAFETY: `result` is the caller's out-parameter for this call.
                 table.write_result(value, unsafe { &mut *result });
                 0
             }
             Ok(Err(error)) => {
+                // SAFETY: `result` is the caller's out-parameter for this call.
                 table.write_failure(&error.message, unsafe { &mut *result });
                 1
             }
             Err(_) => {
+                // SAFETY: `result` is the caller's out-parameter for this call.
                 table.write_failure("the host function panicked", unsafe { &mut *result });
                 1
             }
@@ -1004,22 +1030,47 @@ mod implementation {
 
     enum HostSlot {
         Exclusive(RefCell<HostHandler>),
+        Leaf(RefCell<HostHandler>),
         Reentrant(ReentrantHostHandler),
         #[cfg(feature = "devtools")]
         Values(devtools::ValueSlot),
     }
 
+    struct LeafCallGuard<'a>(&'a Cell<u32>);
+
+    impl Drop for LeafCallGuard<'_> {
+        fn drop(&mut self) {
+            self.0.set(self.0.get() - 1);
+        }
+    }
+
     struct HostTable {
         pending_release: RefCell<Vec<*mut HostSlot>>,
-        return_bytes: RefCell<Option<Vec<u8>>>,
+        return_bytes: RefCell<Vec<u8>>,
+        in_leaf_host_call: Cell<u32>,
     }
 
     impl HostTable {
         fn new() -> Self {
             Self {
                 pending_release: RefCell::new(Vec::new()),
-                return_bytes: RefCell::new(None),
+                return_bytes: RefCell::new(Vec::new()),
+                in_leaf_host_call: Cell::new(0),
             }
+        }
+
+        fn enter_leaf(&self) -> LeafCallGuard<'_> {
+            let depth = self.in_leaf_host_call.get();
+            self.in_leaf_host_call.set(depth + 1);
+            LeafCallGuard(&self.in_leaf_host_call)
+        }
+
+        fn assert_not_in_leaf_call(&self) {
+            assert_eq!(
+                self.in_leaf_host_call.get(),
+                0,
+                "cannot re-enter QuickJS while executing a leaf host function"
+            );
         }
 
         fn write_result(&self, value: HostValue, out: &mut ffi::QjsHostResult) {
@@ -1039,25 +1090,25 @@ mod implementation {
                 }
                 HostValue::String(text) => {
                     let mut parked = self.return_bytes.borrow_mut();
-                    let bytes = parked.insert(text.into_bytes());
+                    *parked = text.into_bytes();
                     out.kind = ffi::HOST_ARG_STRING;
-                    out.text = bytes.as_ptr();
-                    out.text_len = bytes.len();
+                    out.text = parked.as_ptr();
+                    out.text_len = parked.len();
                 }
                 HostValue::Structured(clone) => {
                     let mut parked = self.return_bytes.borrow_mut();
-                    let bytes = parked.insert(clone.bytes);
+                    *parked = clone.bytes;
                     out.kind = ffi::HOST_ARG_STRUCTURED;
-                    out.text = bytes.as_ptr();
-                    out.text_len = bytes.len();
+                    out.text = parked.as_ptr();
+                    out.text_len = parked.len();
                 }
                 HostValue::Transferred(clone) => {
                     let mut parked = self.return_bytes.borrow_mut();
-                    let bytes = parked.insert(clone.bytes.into_vec());
+                    *parked = clone.bytes.into_vec();
                     out.kind = ffi::HOST_ARG_TRANSFERRED;
                     out.number = f64::from(clone.slots);
-                    out.text = bytes.as_ptr();
-                    out.text_len = bytes.len();
+                    out.text = parked.as_ptr();
+                    out.text_len = parked.len();
                 }
                 HostValue::Bytes(bytes) => {
                     out.kind = ffi::HOST_ARG_BYTES_OWNED;
@@ -1068,14 +1119,24 @@ mod implementation {
         }
 
         fn write_failure(&self, message: &str, out: &mut ffi::QjsHostResult) {
-            let mut text: Vec<u8> = message.bytes().filter(|&byte| byte != 0).collect();
-            text.push(0);
             let mut parked = self.return_bytes.borrow_mut();
-            let bytes = parked.insert(text);
+            parked.clear();
+            parked.extend(message.bytes().filter(|&byte| byte != 0));
+            parked.push(0);
             out.kind = ffi::HOST_ARG_STRING;
             out.number = 0.0;
-            out.text = bytes.as_ptr();
-            out.text_len = bytes.len() - 1;
+            out.text = parked.as_ptr();
+            out.text_len = parked.len() - 1;
+        }
+
+        fn trim_return_bytes(&self) {
+            if let Ok(mut parked) = self.return_bytes.try_borrow_mut() {
+                if parked.capacity() > MAX_RETAINED_RETURN_BYTES {
+                    *parked = Vec::new();
+                } else {
+                    parked.clear();
+                }
+            }
         }
 
         fn note_released(&self, slot: *mut HostSlot) {
@@ -1111,6 +1172,7 @@ mod implementation {
 
     impl RuntimeInner {
         fn reclaim(&self) {
+            self.hosts.assert_not_in_leaf_call();
             self.hosts.reclaim();
         }
     }
@@ -1347,6 +1409,7 @@ mod implementation {
 
         #[must_use]
         pub fn memory_usage(&self) -> ffi::MemoryUsage {
+            self.inner.hosts.assert_not_in_leaf_call();
             let mut usage = ffi::MemoryUsage::default();
             unsafe {
                 ffi::qjs_runtime_compute_memory_usage(self.inner.raw.as_ptr(), &raw mut usage);
@@ -1355,12 +1418,15 @@ mod implementation {
         }
 
         pub fn run_gc(&mut self) {
+            self.inner.hosts.assert_not_in_leaf_call();
             unsafe { ffi::qjs_runtime_run_gc(self.inner.raw.as_ptr()) };
             self.inner.reclaim();
+            self.inner.hosts.trim_return_bytes();
         }
 
         #[must_use]
         pub fn has_pending_jobs(&self) -> bool {
+            self.inner.hosts.assert_not_in_leaf_call();
             unsafe { ffi::qjs_has_pending_job(self.inner.raw.as_ptr()) != 0 }
         }
 
@@ -1394,6 +1460,7 @@ mod implementation {
         }
 
         pub fn discard_unhandled_rejections(&mut self, realm: &Context) -> usize {
+            self.inner.hosts.assert_not_in_leaf_call();
             let mut discarded = 0usize;
             while self.take_unhandled_rejection(realm).is_some() {
                 discarded = discarded.saturating_add(1);
@@ -1904,10 +1971,12 @@ mod implementation {
         }
 
         fn begin(&self) -> ExecutionGuard {
+            self.inner.runtime.hosts.assert_not_in_leaf_call();
             self.inner.runtime.interrupt.begin()
         }
 
         pub fn enable_module_loading(&mut self, normalize: ModuleNormalizer) {
+            self.inner.runtime.hosts.assert_not_in_leaf_call();
             *self.inner.module_normalizer.borrow_mut() = Some(normalize);
             // SAFETY: the stable allocation outlives its C context; the shim
             // clears the context opaque before releasing any surviving jobs.
@@ -1957,6 +2026,7 @@ mod implementation {
 
         #[must_use]
         pub fn take_module_request(&self) -> Option<String> {
+            self.inner.runtime.hosts.assert_not_in_leaf_call();
             // SAFETY: C returns a borrowed, terminated name owned by this
             // context. Copy it before any further operation on the context.
             unsafe {
@@ -1970,6 +2040,7 @@ mod implementation {
             name: &str,
             result: Result<(&str, &str), &str>,
         ) -> Result<(), Error> {
+            self.inner.runtime.hosts.assert_not_in_leaf_call();
             let c_string = |text: &str| {
                 CString::new(text).map_err(|_| {
                     Error::bridge(
@@ -2017,6 +2088,7 @@ mod implementation {
             text: &str,
             code: ModuleCode<'_>,
         ) -> Result<(), Error> {
+            self.inner.runtime.hosts.assert_not_in_leaf_call();
             let c_string = |text: &str| {
                 CString::new(text).map_err(|_| {
                     Error::bridge(
@@ -2066,6 +2138,7 @@ mod implementation {
 
         #[must_use]
         pub fn take_compiled(&self) -> Option<Compiled> {
+            self.inner.runtime.hosts.assert_not_in_leaf_call();
             // SAFETY: the shim hands over one entry it no longer links to;
             // it is read here and freed below, in this same call.
             let entry =
@@ -2203,6 +2276,22 @@ mod implementation {
             self.reclaim();
             let names = host_module_names(module_name, export_name)?;
             let function = self.function_reentrant(export_name, arity, handler);
+            self.add_host_module_function(&names, function)
+        }
+
+        pub fn register_host_module_function_leaf<F>(
+            &self,
+            module_name: &str,
+            export_name: &str,
+            arity: u32,
+            handler: F,
+        ) -> Result<(), Error>
+        where
+            F: FnMut(&[HostArgument<'_>]) -> Result<HostValue, HostFunctionError> + 'static,
+        {
+            self.reclaim();
+            let names = host_module_names(module_name, export_name)?;
+            let function = self.function_leaf(export_name, arity, handler);
             self.add_host_module_function(&names, function)
         }
 
@@ -2437,6 +2526,18 @@ mod implementation {
             self.host_function(name, arity, None, HostSlot::Reentrant(Box::new(handler)))
         }
 
+        pub fn function_leaf<F>(&self, name: &str, arity: u32, handler: F) -> Result<Value, Error>
+        where
+            F: FnMut(&[HostArgument<'_>]) -> Result<HostValue, HostFunctionError> + 'static,
+        {
+            self.host_function(
+                name,
+                arity,
+                None,
+                HostSlot::Leaf(RefCell::new(Box::new(handler))),
+            )
+        }
+
         fn host_function(
             &self,
             name: &str,
@@ -2447,15 +2548,12 @@ mod implementation {
             self.reclaim();
             let name = property_name(name)?;
             let arity = i32::try_from(arity).map_err(int_conversion_error)?;
-            let transfer_at = match transfer_at {
-                Some(index) => i32::try_from(index).map_err(int_conversion_error)?,
-                None => -1,
-            };
-            #[cfg(feature = "devtools")]
-            let transfer_at = if matches!(slot, HostSlot::Values(_)) {
-                ffi::HOST_VALUES
-            } else {
-                transfer_at
+            let transfer_at = match (&slot, transfer_at) {
+                #[cfg(feature = "devtools")]
+                (HostSlot::Values(_), _) => ffi::HOST_VALUES,
+                (HostSlot::Leaf(_), _) => ffi::HOST_LEAF,
+                (_, Some(index)) => i32::try_from(index).map_err(int_conversion_error)?,
+                (_, None) => -1,
             };
             let slot = Box::into_raw(Box::new(slot));
             let raw = unsafe {
@@ -2815,6 +2913,7 @@ mod implementation {
             phase: ErrorPhase,
             constructor: impl FnOnce(*mut ffi::QjsContext) -> *mut ffi::QjsValue,
         ) -> Result<Value, Error> {
+            self.inner.runtime.hosts.assert_not_in_leaf_call();
             let raw = constructor(self.raw().as_ptr());
             self.value_or_exception(raw, phase)
         }
@@ -3003,6 +3102,7 @@ mod implementation {
         }
 
         pub fn to_utf16(&self) -> Result<Vec<u16>, Error> {
+            self.inner.owner.runtime.hosts.assert_not_in_leaf_call();
             if self.kind() != ValueKind::String {
                 return Err(Error::bridge(
                     ErrorKind::TypeMismatch,
@@ -3014,6 +3114,7 @@ mod implementation {
         }
 
         pub fn to_big_int_decimal(&self) -> Result<String, Error> {
+            self.inner.owner.runtime.hosts.assert_not_in_leaf_call();
             if self.kind() != ValueKind::BigInt {
                 return Err(Error::bridge(
                     ErrorKind::TypeMismatch,
@@ -8740,6 +8841,151 @@ mod implementation {
                 .unwrap_err()
                 .kind,
                 ErrorKind::InvalidInput
+            );
+        }
+    }
+
+    #[cfg(test)]
+    mod leaf_and_return_bytes_tests {
+        use super::*;
+
+        fn eval_module(realm: &Context, source: &str) {
+            realm
+                .evaluate(
+                    EvalSource::new(source),
+                    EvalOptions {
+                        source_type: SourceType::Module,
+                        ..EvalOptions::default()
+                    },
+                )
+                .unwrap();
+        }
+
+        fn return_bytes_capacity(realm: &Context) -> usize {
+            realm.inner.runtime.hosts.return_bytes.borrow().capacity()
+        }
+
+        #[test]
+        fn return_bytes_capacity_shrinks_after_large_returns_and_failures() {
+            let mut runtime = Runtime::new().unwrap();
+            let realm = runtime.create_context().unwrap();
+            let large_len = MAX_RETAINED_RETURN_BYTES * 4;
+
+            realm
+                .register_host_module_function_leaf("test:leaf", "bigString", 0, move |_| {
+                    Ok(HostValue::String("a".repeat(large_len)))
+                })
+                .unwrap();
+            realm
+                .register_host_module_function("test:leaf", "bigStructured", 1, |arguments| {
+                    Ok(arguments[0].to_value())
+                })
+                .unwrap();
+            realm
+                .register_host_module_function_leaf("test:leaf", "bigFail", 0, move |_| {
+                    Err(HostFunctionError::new("e".repeat(large_len)))
+                })
+                .unwrap();
+            realm
+                .register_host_module_function("test:leaf", "noop", 0, |_| Ok(HostValue::Undefined))
+                .unwrap();
+            realm
+                .register_host_module_function("test:leaf", "smallString", 0, |_| {
+                    Ok(HostValue::String("ok".to_owned()))
+                })
+                .unwrap();
+
+            eval_module(
+                &realm,
+                "import { bigString } from 'test:leaf'; globalThis.strLen = bigString().length;",
+            );
+            assert!(return_bytes_capacity(&realm) >= large_len);
+            eval_module(&realm, "import { noop } from 'test:leaf'; noop();");
+            assert!(
+                return_bytes_capacity(&realm) <= MAX_RETAINED_RETURN_BYTES,
+                "return_bytes capacity {} exceeded cap {} after subsequent host_dispatch",
+                return_bytes_capacity(&realm),
+                MAX_RETAINED_RETURN_BYTES
+            );
+
+            eval_module(
+                &realm,
+                "import { bigStructured } from 'test:leaf';
+                 globalThis.structLen = bigStructured({ bytes: new Uint8Array(262144) }).bytes.length;",
+            );
+            assert!(return_bytes_capacity(&realm) > MAX_RETAINED_RETURN_BYTES);
+            runtime.run_gc();
+            assert!(
+                return_bytes_capacity(&realm) <= MAX_RETAINED_RETURN_BYTES,
+                "return_bytes capacity {} exceeded cap {} after run_gc on bigStructured",
+                return_bytes_capacity(&realm),
+                MAX_RETAINED_RETURN_BYTES
+            );
+
+            eval_module(
+                &realm,
+                "import { bigFail } from 'test:leaf';
+                 globalThis.errLen = (() => { try { bigFail(); return 0; } catch (e) { return e.message.length; } })();",
+            );
+            assert!(return_bytes_capacity(&realm) >= large_len);
+            runtime.run_gc();
+            assert!(
+                return_bytes_capacity(&realm) <= MAX_RETAINED_RETURN_BYTES,
+                "return_bytes capacity {} exceeded cap {} after run_gc on bigFail",
+                return_bytes_capacity(&realm),
+                MAX_RETAINED_RETURN_BYTES
+            );
+
+            eval_module(
+                &realm,
+                "import { smallString } from 'test:leaf'; globalThis.small = smallString();",
+            );
+            assert!(return_bytes_capacity(&realm) <= MAX_RETAINED_RETURN_BYTES);
+
+            let check = realm
+                .evaluate(
+                    EvalSource::new(
+                        "[globalThis.strLen, globalThis.structLen, globalThis.errLen > 0, globalThis.small].join(':')",
+                    ),
+                    EvalOptions::default(),
+                )
+                .unwrap();
+            let units = check.to_utf16().unwrap();
+            assert_eq!(
+                String::from_utf16(&units).unwrap(),
+                format!("{large_len}:262144:true:ok")
+            );
+        }
+
+        #[test]
+        fn return_bytes_capacity_shrinks_after_large_transfer_return() {
+            let mut runtime = Runtime::new().unwrap();
+            let realm = runtime.create_context().unwrap();
+            realm
+                .register_host_module_transfer_members("test:xfer", "mark", "revive")
+                .unwrap();
+            realm
+                .register_host_module_function_with_transfer(
+                    "test:xfer",
+                    "echo",
+                    2,
+                    0,
+                    |arguments| Ok(arguments[0].to_value()),
+                )
+                .unwrap();
+
+            eval_module(
+                &realm,
+                "import { echo } from 'test:xfer';
+                 globalThis.echoed = echo({ payload: new Uint8Array(262144) }, []);",
+            );
+            assert!(return_bytes_capacity(&realm) > MAX_RETAINED_RETURN_BYTES);
+            runtime.run_gc();
+            assert!(
+                return_bytes_capacity(&realm) <= MAX_RETAINED_RETURN_BYTES,
+                "return_bytes capacity {} exceeded cap {} after run_gc",
+                return_bytes_capacity(&realm),
+                MAX_RETAINED_RETURN_BYTES
             );
         }
     }
