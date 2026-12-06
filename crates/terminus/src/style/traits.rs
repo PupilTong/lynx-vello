@@ -38,7 +38,7 @@ use stylo::{CaseSensitivityExt, LocalName, Namespace};
 use stylo_atoms::Atom;
 use stylo_dom::ElementState;
 
-use crate::tree::node::{AttrValueRef, CLASS, ChildrenIter, Node, STYLE};
+use crate::tree::node::{AttrText, CLASS, ChildrenIter, Node, STYLE};
 
 fn element_namespace(
     svg: bool,
@@ -300,8 +300,8 @@ impl<'a, T: Sync> TElement for &'a Node<T> {
     where
         F: FnMut(&LocalName),
     {
-        for (local_name, _) in self.attrs.iter() {
-            callback(local_name);
+        for attr in &self.attrs {
+            callback(&attr.local_name);
         }
     }
 
@@ -594,7 +594,7 @@ impl<T: Sync> Element for &Node<T> {
         local_name: &LocalName,
         operation: &AttrSelectorOperation<&AtomString>,
     ) -> bool {
-        let Some(attr_value) = self.attrs.get(local_name) else {
+        let Some(attr_value) = self.find_attr(local_name) else {
             return false;
         };
         if matches!(operation, AttrSelectorOperation::Exists) {
@@ -611,8 +611,8 @@ impl<T: Sync> Element for &Node<T> {
                 case_sensitivity: CaseSensitivity::CaseSensitive,
                 value,
             } => match attr_value {
-                AttrValueRef::Interned(atom) => *atom == value.0,
-                AttrValueRef::Owned(text) => text == &*value.0,
+                AttrText::Interned(atom) => *atom == value.0,
+                AttrText::Owned(stored) => stored.as_ref() == &*value.0,
             },
             AttrSelectorOperation::WithValue { .. } => operation.eval_str(attr_value.as_str()),
         }

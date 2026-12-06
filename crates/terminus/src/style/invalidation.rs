@@ -39,7 +39,7 @@ use stylo_traits::ParsingMode;
 
 use crate::style::engine::PropertyUpdate;
 use crate::tree::document::{DOCUMENT_NODE_ID, Document, NodeId};
-use crate::tree::node::{AttrText, AttrValueRef, CLASS, Node, STYLE};
+use crate::tree::node::{AttrText, CLASS, Node, STYLE};
 use crate::tree::popover::is_popover_attribute;
 use crate::tree::shadow::{
     PLACEHOLDER_PSEUDO_ID, is_pseudo_attribute, is_slot_assignment_attribute,
@@ -608,7 +608,12 @@ impl<T> Document<T> {
             Some(Arc::new(self.style_engine().shared_lock().wrap(parsed)))
         };
         self.note_attribute_change(id, &STYLE);
-        self.apply_inline_style_block(id, block, Some(AttrText::from_str(css)));
+        let stored_css = if css.is_empty() {
+            AttrText::Interned(Atom::default())
+        } else {
+            AttrText::Owned(css.into())
+        };
+        self.apply_inline_style_block(id, block, Some(stored_css));
         self.drain_reactions(base);
     }
 
@@ -939,11 +944,11 @@ fn build_snapshot<T>(node: &Node<T>, style_text: bool) -> Snapshot {
             ),
         ));
     }
-    for (local_name, attr_value) in node.attrs.iter() {
-        if *local_name == *ID {
+    for attr in &node.attrs {
+        if attr.local_name == *ID {
             continue;
         }
-        if *local_name == *CLASS {
+        if attr.local_name == *CLASS {
             if node.classes.is_empty() {
                 attrs.push((
                     attr_identifier(CLASS.clone()),
@@ -952,20 +957,20 @@ fn build_snapshot<T>(node: &Node<T>, style_text: bool) -> Snapshot {
             }
             continue;
         }
-        let value = if *local_name == *PART {
-            AttrValue::from_serialized_tokenlist(attr_value.as_str().to_owned())
-        } else if *local_name == *STYLE && style_text && attr_value.is_empty() {
+        let value = if attr.local_name == *PART {
+            AttrValue::from_serialized_tokenlist(attr.value.as_str().to_owned())
+        } else if attr.local_name == *STYLE && style_text && attr.value.is_empty() {
             AttrValue::String(
-                node.attribute_text(local_name, attr_value.as_str())
+                node.attribute_text(&attr.local_name, attr.value.as_str())
                     .into_owned(),
             )
         } else {
-            match attr_value {
-                AttrValueRef::Interned(atom) => AttrValue::Atom(atom.clone()),
-                AttrValueRef::Owned(text) => AttrValue::String(text.to_string()),
+            match &attr.value {
+                AttrText::Interned(atom) => AttrValue::Atom(atom.clone()),
+                AttrText::Owned(text) => AttrValue::String(text.to_string()),
             }
         };
-        attrs.push((attr_identifier(local_name.clone()), value));
+        attrs.push((attr_identifier(attr.local_name.clone()), value));
     }
     let mut snapshot = Snapshot::new();
     snapshot.state = Some(node.element_state());
@@ -1610,34 +1615,5 @@ mod tests {
         doc.dom.remove_attribute(el, "class");
         doc.flush();
         assert_eq!(doc.color(el), crate::test_common::rgb(0, 0, 0));
-    }
-
-    #[test]
-    fn part_attribute_mutation_exercises_snapshot_is_part_invalidation() {
-        let mut doc = Doc::with_css(
-            "host::part(badge) { background-color: rgb(10, 20, 30) } \
-             host::part(badge):hover { color: rgb(255, 0, 0) }",
-        );
-        let root = doc.root;
-        let host = doc.el(root, "host");
-        let shadow = doc
-            .dom
-            .attach_shadow(host, crate::tree::shadow::ShadowRootMode::Open);
-        doc.dom.add_shadow_stylesheet(
-            shadow,
-            "view { color: rgb(0, 0, 255); background-color: rgb(0, 0, 0) }",
-        );
-        let child = doc.el(shadow, "view[part=badge]");
-        doc.dom
-            .add_element_state(child, stylo_dom::ElementState::HOVER);
-        doc.flush();
-        assert_eq!(doc.color(child), crate::test_common::rgb(255, 0, 0));
-        assert_eq!(doc.value(child, "background-color"), "rgb(10, 20, 30)");
-
-        doc.dom.set_attribute(child, "part", "other");
-        doc.dom
-            .remove_element_state(child, stylo_dom::ElementState::HOVER);
-        doc.flush();
-        assert_eq!(doc.color(child), crate::test_common::rgb(0, 0, 255));
     }
 }

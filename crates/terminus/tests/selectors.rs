@@ -412,6 +412,8 @@ fn interned_attribute_matching_handles_inline_dynamic_empty_and_svg_names() {
     doc.dom
         .set_attribute(html_el, "data-long", "dynamic-atom-value-12345");
     doc.dom.set_attribute(html_el, "data-boundary", &boundary);
+    doc.dom
+        .set_attribute(html_el, "data-prose", "a run of text");
     doc.dom.set_attribute(html_el, "data-huge", &huge);
     doc.dom.set_attribute(html_el, "data-empty", "");
     doc.dom.set_inline_style_property(html_el, "width", "12px");
@@ -434,6 +436,10 @@ fn interned_attribute_matching_handles_inline_dynamic_empty_and_svg_names() {
         ("[data-long=\"DYNAMIC-ATOM-VALUE-12345\" i]", true),
         ("[data-long=\"DYNAMIC-ATOM-VALUE-12345\" s]", false),
         (&boundary_eq, true),
+        ("[data-prose=\"a run of text\"]", true),
+        ("[data-prose=\"a run of text\" s]", true),
+        ("[data-prose=\"A RUN OF TEXT\" i]", true),
+        ("[data-prose=\"other\"]", false),
         ("[data-huge]", true),
         (&huge_eq, true),
         (&huge_short, false),

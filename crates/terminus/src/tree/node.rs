@@ -10,7 +10,7 @@ use std::sync::{Arc as StdArc, LazyLock};
 use seldon::compute::LeafMetrics;
 use seldon::compute::NaturalSize;
 use selectors::matching::ElementSelectorFlags;
-use smallvec::{SmallVec, smallvec};
+use smallvec::SmallVec;
 use stylo::LocalName;
 use stylo::data::{ElementData, ElementDataRef, ElementDataWrapper};
 use stylo::properties::{ComputedValues, PropertyDeclarationBlock};
@@ -43,36 +43,21 @@ pub(crate) enum AttrText {
 
 impl AttrText {
     pub(crate) fn from_str(s: &str) -> Self {
-        if s.len() <= MAX_INTERNED_ATTR_BYTES {
+        if s.len() <= MAX_INTERNED_ATTR_BYTES && !s.as_bytes().iter().any(u8::is_ascii_whitespace) {
             Self::Interned(Atom::from(s))
         } else {
             Self::Owned(Box::from(s))
         }
     }
 
-    pub(crate) fn as_ref(&self) -> AttrValueRef<'_> {
-        match self {
-            Self::Interned(atom) => AttrValueRef::Interned(atom),
-            Self::Owned(text) => AttrValueRef::Owned(text),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AttrValueRef<'a> {
-    Interned(&'a Atom),
-    Owned(&'a str),
-}
-
-impl<'a> AttrValueRef<'a> {
-    pub(crate) fn as_str(self) -> &'a str {
+    pub(crate) fn as_str(&self) -> &str {
         match self {
             Self::Interned(atom) => atom.as_ref(),
             Self::Owned(text) => text,
         }
     }
 
-    pub(crate) fn is_empty(self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.as_str().is_empty()
     }
 }
@@ -81,161 +66,6 @@ impl<'a> AttrValueRef<'a> {
 pub(crate) struct Attribute {
     pub(crate) local_name: LocalName,
     pub(crate) value: AttrText,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) enum NodeAttrs {
-    #[default]
-    Empty,
-    SingleInterned(LocalName, Atom),
-    List(Box<SmallVec<[Attribute; 4]>>),
-}
-
-impl NodeAttrs {
-    pub(crate) fn len(&self) -> usize {
-        match self {
-            Self::Empty => 0,
-            Self::SingleInterned(_, _) => 1,
-            Self::List(list) => list.len(),
-        }
-    }
-
-    #[inline]
-    pub(crate) fn get(&self, name: &LocalName) -> Option<AttrValueRef<'_>> {
-        match self {
-            Self::Empty => None,
-            Self::SingleInterned(local_name, atom) => {
-                (local_name == name).then_some(AttrValueRef::Interned(atom))
-            }
-            Self::List(list) => list
-                .iter()
-                .find(|attr| attr.local_name == *name)
-                .map(|attr| attr.value.as_ref()),
-        }
-    }
-
-    pub(crate) fn set(&mut self, name: LocalName, value: AttrText) {
-        match self {
-            Self::Empty => match value {
-                AttrText::Interned(atom) => *self = Self::SingleInterned(name, atom),
-                owned @ AttrText::Owned(_) => {
-                    *self = Self::List(Box::new(smallvec![Attribute {
-                        local_name: name,
-                        value: owned,
-                    }]));
-                }
-            },
-            Self::SingleInterned(cur_name, cur_atom) => {
-                if *cur_name == name {
-                    match value {
-                        AttrText::Interned(atom) => *cur_atom = atom,
-                        owned @ AttrText::Owned(_) => {
-                            *self = Self::List(Box::new(smallvec![Attribute {
-                                local_name: name,
-                                value: owned,
-                            }]));
-                        }
-                    }
-                } else {
-                    let Self::SingleInterned(prev_name, prev_atom) = std::mem::take(self) else {
-                        unreachable!();
-                    };
-                    *self = Self::List(Box::new(smallvec![
-                        Attribute {
-                            local_name: prev_name,
-                            value: AttrText::Interned(prev_atom),
-                        },
-                        Attribute {
-                            local_name: name,
-                            value,
-                        },
-                    ]));
-                }
-            }
-            Self::List(list) => {
-                if let Some(attr) = list.iter_mut().find(|attr| attr.local_name == name) {
-                    attr.value = value;
-                } else {
-                    list.push(Attribute {
-                        local_name: name,
-                        value,
-                    });
-                }
-            }
-        }
-    }
-
-    pub(crate) fn remove(&mut self, name: &LocalName) {
-        match self {
-            Self::Empty => {}
-            Self::SingleInterned(cur_name, _) => {
-                if cur_name == name {
-                    *self = Self::Empty;
-                }
-            }
-            Self::List(list) => {
-                if let Some(index) = list.iter().position(|attr| attr.local_name == *name) {
-                    list.remove(index);
-                    if list.is_empty() {
-                        *self = Self::Empty;
-                    } else if list.len() == 1 && matches!(list[0].value, AttrText::Interned(_)) {
-                        let attr = list.pop().expect("list length checked above");
-                        if let AttrText::Interned(atom) = attr.value {
-                            *self = Self::SingleInterned(attr.local_name, atom);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    #[inline]
-    pub(crate) fn iter(&self) -> NodeAttrsIter<'_> {
-        match self {
-            Self::Empty => NodeAttrsIter::Empty,
-            Self::SingleInterned(local_name, atom) => {
-                NodeAttrsIter::Single(Some((local_name, atom)))
-            }
-            Self::List(list) => NodeAttrsIter::List(list.iter()),
-        }
-    }
-}
-
-pub(crate) enum NodeAttrsIter<'a> {
-    Empty,
-    Single(Option<(&'a LocalName, &'a Atom)>),
-    List(std::slice::Iter<'a, Attribute>),
-}
-
-impl<'a> Iterator for NodeAttrsIter<'a> {
-    type Item = (&'a LocalName, AttrValueRef<'a>);
-
-    fn next(&mut self) -> Option<Self::Item> {
-        match self {
-            Self::Empty => None,
-            Self::Single(entry) => entry
-                .take()
-                .map(|(local_name, atom)| (local_name, AttrValueRef::Interned(atom))),
-            Self::List(iter) => iter
-                .next()
-                .map(|attr| (&attr.local_name, attr.value.as_ref())),
-        }
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        let len = self.len();
-        (len, Some(len))
-    }
-}
-
-impl ExactSizeIterator for NodeAttrsIter<'_> {
-    fn len(&self) -> usize {
-        match self {
-            Self::Empty => 0,
-            Self::Single(entry) => usize::from(entry.is_some()),
-            Self::List(iter) => iter.len(),
-        }
-    }
 }
 
 pub(crate) const ANIMATES_OPACITY: u8 = 1 << 0;
@@ -349,7 +179,7 @@ pub struct Node<T> {
     pub(crate) local_name: Option<LocalName>,
     pub(crate) classes: SmallVec<[Atom; 2]>,
     pub(crate) id_attribute: Option<Atom>,
-    pub(crate) attrs: NodeAttrs,
+    pub(crate) attrs: Vec<Attribute>,
     pub(crate) element_state: ElementState,
 
     pub(crate) custom_definition: Option<DefinitionId>,
@@ -476,7 +306,7 @@ impl<T> Node<T> {
             local_name,
             classes: SmallVec::new(),
             id_attribute: None,
-            attrs: NodeAttrs::Empty,
+            attrs: Vec::new(),
             element_state: ElementState::empty(),
             custom_definition: None,
             flags: NodeFlags::default(),
@@ -786,13 +616,20 @@ impl<T> Node<T> {
     pub fn attribute(&self, name: &str) -> Option<Cow<'_, str>> {
         self.attrs
             .iter()
-            .find(|(local_name, _)| AsRef::<str>::as_ref(&local_name.0) == name)
-            .map(|(local_name, value)| self.attribute_text(local_name, value.as_str()))
+            .find(|attr| AsRef::<str>::as_ref(&attr.local_name.0) == name)
+            .map(|attr| self.attribute_text(&attr.local_name, attr.value.as_str()))
+    }
+
+    #[inline]
+    pub(crate) fn find_attr(&self, name: &LocalName) -> Option<&AttrText> {
+        self.attrs
+            .iter()
+            .find(|attr| attr.local_name == *name)
+            .map(|attr| &attr.value)
     }
 
     pub(crate) fn attr_local_name(&self, name: &LocalName) -> Option<Cow<'_, str>> {
-        self.attrs
-            .get(name)
+        self.find_attr(name)
             .map(|value| self.attribute_text(name, value.as_str()))
     }
 
@@ -802,7 +639,7 @@ impl<T> Node<T> {
             "`{}` text can be derived; read it with `attr_local_name`",
             name.0
         );
-        self.attrs.get(name).map(AttrValueRef::as_str)
+        self.find_attr(name).map(AttrText::as_str)
     }
 
     pub(crate) fn attribute_text<'a>(&'a self, name: &LocalName, stored: &'a str) -> Cow<'a, str> {
@@ -836,26 +673,33 @@ impl<T> Node<T> {
     }
 
     pub(crate) fn set_attr_local_name(&mut self, name: LocalName, value: AttrText) {
-        self.attrs.set(name, value);
+        if let Some(attr) = self.attrs.iter_mut().find(|attr| attr.local_name == name) {
+            attr.value = value;
+        } else {
+            self.attrs.push(Attribute {
+                local_name: name,
+                value,
+            });
+        }
     }
 
     pub(crate) fn remove_attr_local_name(&mut self, name: &LocalName) {
-        self.attrs.remove(name);
+        if let Some(index) = self.attrs.iter().position(|attr| attr.local_name == *name) {
+            self.attrs.remove(index);
+        }
     }
 
     pub fn attributes(&self) -> impl ExactSizeIterator<Item = (&str, Cow<'_, str>)> {
-        self.attrs.iter().map(|(local_name, value)| {
+        self.attrs.iter().map(|attr| {
             (
-                local_name.0.as_ref(),
-                self.attribute_text(local_name, value.as_str()),
+                attr.local_name.0.as_ref(),
+                self.attribute_text(&attr.local_name, attr.value.as_str()),
             )
         })
     }
 
     pub fn attribute_names(&self) -> impl ExactSizeIterator<Item = &str> {
-        self.attrs
-            .iter()
-            .map(|(local_name, _)| local_name.0.as_ref())
+        self.attrs.iter().map(|attr| attr.local_name.0.as_ref())
     }
 
     #[must_use]
@@ -879,7 +723,7 @@ impl<T> Node<T> {
             ("local_name", size_of::<Option<LocalName>>(), true),
             ("classes", size_of::<SmallVec<[Atom; 2]>>(), true),
             ("id_attribute", size_of::<Option<Atom>>(), true),
-            ("attrs", size_of::<NodeAttrs>(), true),
+            ("attrs", size_of::<Vec<Attribute>>(), true),
             ("element_state", size_of::<ElementState>(), true),
             ("custom_definition", size_of::<Option<DefinitionId>>(), true),
             ("flags", size_of::<NodeFlags>(), false),
@@ -1481,7 +1325,7 @@ mod tests {
     fn attribute_storage_stays_inline_without_inflating_node_stride() {
         assert_eq!(std::mem::size_of::<AttrText>(), 16);
         assert_eq!(std::mem::size_of::<Attribute>(), 24);
-        assert_eq!(std::mem::size_of::<NodeAttrs>(), 24);
+        assert_eq!(std::mem::size_of::<Vec<Attribute>>(), 24);
         assert_eq!(
             std::mem::size_of::<Node<()>>(),
             if cfg!(debug_assertions) { 232 } else { 224 }
@@ -1489,12 +1333,15 @@ mod tests {
 
         let mut document = Document::<()>::new(crate::tree::document::tests::device(), "page", ());
         let el = document.create_element("view", ());
-        assert!(matches!(document.get(el).unwrap().attrs, NodeAttrs::Empty));
+        assert_eq!(document.get(el).unwrap().attrs, Vec::new());
 
         document.set_attribute(el, "data-scope", "42");
         assert!(matches!(
-            document.get(el).unwrap().attrs,
-            NodeAttrs::SingleInterned(_, _)
+            document
+                .get(el)
+                .unwrap()
+                .find_attr(&LocalName::from("data-scope")),
+            Some(AttrText::Interned(_))
         ));
         assert_eq!(
             document.get(el).unwrap().attribute("data-scope").as_deref(),
@@ -1504,47 +1351,37 @@ mod tests {
         let boundary = "a".repeat(MAX_INTERNED_ATTR_BYTES);
         document.set_attribute(el, "data-scope", &boundary);
         assert!(matches!(
-            document.get(el).unwrap().attrs,
-            NodeAttrs::SingleInterned(_, _)
-        ));
-
-        document.set_attribute(el, "data-second", "1234567890abcdef");
-        assert!(matches!(
-            document.get(el).unwrap().attrs,
-            NodeAttrs::List(ref list) if !list.spilled() && list.len() == 2
-        ));
-        assert_eq!(
             document
                 .get(el)
                 .unwrap()
-                .attribute("data-second")
-                .as_deref(),
-            Some("1234567890abcdef")
-        );
+                .find_attr(&LocalName::from("data-scope")),
+            Some(AttrText::Interned(_))
+        ));
+
+        document.set_attribute(el, "data-prose", "a run of text");
+        assert!(matches!(
+            document.get(el).unwrap().find_attr(&LocalName::from("data-prose")),
+            Some(AttrText::Owned(text)) if text.as_ref() == "a run of text"
+        ));
 
         let long_text = "x".repeat(MAX_INTERNED_ATTR_BYTES + 1);
         document.set_attribute(el, "data-long", &long_text);
         assert!(matches!(
-            document.get(el).unwrap().attrs.get(&LocalName::from("data-long")),
-            Some(AttrValueRef::Owned(text)) if text == long_text
+            document.get(el).unwrap().find_attr(&LocalName::from("data-long")),
+            Some(AttrText::Owned(text)) if text.as_ref() == long_text
         ));
 
+        document.set_attribute(el, "style", "color:red");
+        assert!(matches!(
+            document.get(el).unwrap().find_attr(&STYLE),
+            Some(AttrText::Owned(text)) if text.as_ref() == "color:red"
+        ));
+
+        document.remove_attribute(el, "style");
         document.remove_attribute(el, "data-long");
-        document.remove_attribute(el, "data-second");
-        assert!(matches!(
-            document.get(el).unwrap().attrs,
-            NodeAttrs::SingleInterned(_, _)
-        ));
-
-        document.set_attribute(el, "data-scope", &long_text);
-        assert!(matches!(
-            document.get(el).unwrap().attrs,
-            NodeAttrs::List(ref list)
-                if list.len() == 1 && matches!(list[0].value, AttrText::Owned(_))
-        ));
-
+        document.remove_attribute(el, "data-prose");
         document.remove_attribute(el, "data-scope");
-        assert!(matches!(document.get(el).unwrap().attrs, NodeAttrs::Empty));
+        assert_eq!(document.get(el).unwrap().attrs, Vec::new());
     }
 
     #[cfg(target_pointer_width = "64")]
