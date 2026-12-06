@@ -25,10 +25,6 @@ use std::sync::Arc;
 
 use bobcat_core::bench_support::ScriptHarness;
 
-fn main() {
-    divan::main();
-}
-
 const ROWS: usize = 200;
 
 fn snapshot_source(rows: usize) -> String {

@@ -78,10 +78,6 @@ use stylo::values::specified::font::{FONT_MEDIUM_PX, QueryFontMetricsFlags};
 use stylo_traits::{CSSPixel, DevicePixel};
 use terminus::link::{Document, NodeId, StylesheetOrigin};
 
-fn main() {
-    divan::main();
-}
-
 const GROUPS: usize = 30;
 const LEAVES_PER_GROUP: usize = 100;
 

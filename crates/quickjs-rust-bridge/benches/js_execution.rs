@@ -10,10 +10,6 @@ use divan::black_box;
 use divan::counter::ItemsCount;
 use quickjs_rust_bridge::{Context, EvalOptions, EvalSource, Runtime, Value};
 
-fn main() {
-    divan::main();
-}
-
 struct Driver {
     runtime: Runtime,
     realm: Context,

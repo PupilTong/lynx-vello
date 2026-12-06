@@ -42,10 +42,6 @@ use stylo::values::specified::font::{FONT_MEDIUM_PX, QueryFontMetricsFlags};
 use stylo_traits::{CSSPixel, DevicePixel};
 use terminus::link::{CommittedFrame, DisplayList, Document, FontBlob, StylesheetOrigin};
 
-fn main() {
-    divan::main();
-}
-
 const CARDS: usize = 120;
 
 const SHIMMER_ROWS: usize = 200;

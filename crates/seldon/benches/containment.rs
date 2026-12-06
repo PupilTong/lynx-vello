@@ -1,9 +1,6 @@
 //! Containment-bounded incremental relayout benchmarks over the shared
 //! cache-embedding [`TestTree`] host.
 
-#[path = "../tests/support/mod.rs"]
-mod support;
-
 use seldon::compute::{compute_boundary_relayout, compute_root_layout};
 use seldon::invalidate::invalidate_for_relayout;
 use seldon::prelude::*;
@@ -11,9 +8,7 @@ use stylo::computed_values::flex_direction;
 use stylo::values::computed::Contain;
 use support::{TestId, TestStyle, TestTree, basis_px, contain_intrinsic_px, nn, size_px};
 
-fn main() {
-    divan::main();
-}
+use crate::test_support as support;
 
 const SIBLINGS: usize = 8;
 const DEPTH: usize = 6;

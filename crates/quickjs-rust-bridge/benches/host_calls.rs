@@ -16,10 +16,6 @@ use quickjs_rust_bridge::{
     Context, EvalOptions, EvalSource, HostArgument, HostFunctionError, HostValue, Runtime, Value,
 };
 
-fn main() {
-    divan::main();
-}
-
 const CALLS: usize = 20_000;
 
 fn driver(install: impl FnOnce(&mut Context), call_expression: &str) -> (Context, Value, Value) {

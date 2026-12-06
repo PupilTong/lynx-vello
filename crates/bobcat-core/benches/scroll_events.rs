@@ -35,10 +35,6 @@
 
 use bobcat_core::bench_support::{ScriptHarness, ScrollPost};
 
-fn main() {
-    divan::main();
-}
-
 const CONTAINERS: usize = 20;
 
 const OFFSETS: [f32; 2] = [20.0, 40.0];

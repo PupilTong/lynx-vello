@@ -2,17 +2,11 @@
 
 #[path = "scenarios/flexbox.rs"]
 mod scenarios;
-#[path = "support/mod.rs"]
-mod support;
 
 use divan::counter::ItemsCount;
 use scenarios::{BenchCase, scenario_named};
 
 const NODES: usize = 1_000;
-
-fn main() {
-    divan::main();
-}
 
 fn scenario_batch_size(name: &str) -> usize {
     match name {

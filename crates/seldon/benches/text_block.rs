@@ -52,10 +52,6 @@ use stylo::values::computed::font::{
 
 const AHEM: &[u8] = include_bytes!("../tests/fixtures/Ahem.ttf");
 
-fn main() {
-    divan::main();
-}
-
 enum ItemSpec {
     Run {
         text: &'static str,

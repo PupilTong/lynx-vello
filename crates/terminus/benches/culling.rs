@@ -65,10 +65,6 @@ fn device() -> terminus::link::Device {
     )
 }
 
-fn main() {
-    divan::main();
-}
-
 const CSS: &str = "
 page { display: flex; position: relative; width: 800px; height: 600px; }
 .list { display: flex; flex-direction: column; overflow: scroll; width: 400px; height: 600px; }
