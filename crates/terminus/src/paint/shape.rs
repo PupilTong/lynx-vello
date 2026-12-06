@@ -17,8 +17,8 @@ use stylo::values::generics::basic_shape::{
 use stylo::values::generics::position::PositionOrAuto;
 use stylo::values::specified::svg_path::{PathCommand, SVGPathData, SVGPathPosition};
 
-use crate::kurbo::{BezPath, Point, Rect, RoundedRect, RoundedRectRadii, Shape};
-use crate::layout::Edges;
+use crate::kurbo::{BezPath, Ellipse, Point, Rect, RoundedRect, RoundedRectRadii, Shape};
+use crate::layout::{Edges, Layout};
 use crate::peniko::Fill;
 use crate::visual::CornerRadii;
 
@@ -28,6 +28,7 @@ const KAPPA: f64 = 0.552_284_749_830_793_4;
 pub(crate) enum BoxShape {
     Rect(Rect),
     Rounded(RoundedRect),
+    Ellipse(Ellipse),
     Path(BezPath),
 }
 
@@ -62,6 +63,7 @@ impl BoxShape {
         match self {
             Self::Rect(rect) => path.extend(rect.path_elements(0.1)),
             Self::Rounded(rounded) => path.extend(rounded.path_elements(0.1)),
+            Self::Ellipse(ellipse) => path.extend(ellipse.path_elements(0.1)),
             Self::Path(bez) => path.extend(bez.elements().iter().copied()),
         }
     }
@@ -70,7 +72,33 @@ impl BoxShape {
         match self {
             Self::Rect(rect) => *rect,
             Self::Rounded(rounded) => rounded.rect(),
+            Self::Ellipse(ellipse) => ellipse.bounding_box(),
             Self::Path(bez) => bez.bounding_box(),
+        }
+    }
+
+    pub(crate) fn contains(&self, point: Point, fill: Fill) -> bool {
+        match self {
+            Self::Rect(rect) => rect.x1 > rect.x0 && rect.y1 > rect.y0 && rect.winding(point) != 0,
+            Self::Rounded(rounded) => {
+                let rect = rounded.rect();
+                rect.x1 > rect.x0 && rect.y1 > rect.y0 && rounded.winding(point) != 0
+            }
+            Self::Ellipse(ellipse) => {
+                let radii = ellipse.radii();
+                radii.x > 0.0
+                    && radii.y > 0.0
+                    && radii.x.is_finite()
+                    && radii.y.is_finite()
+                    && ellipse.winding(point) != 0
+            }
+            Self::Path(path) => {
+                let winding = path.winding(point);
+                match fill {
+                    Fill::NonZero => winding != 0,
+                    Fill::EvenOdd => winding % 2 != 0,
+                }
+            }
         }
     }
 }
@@ -80,6 +108,7 @@ macro_rules! with_shape {
         match $shape {
             $crate::paint::shape::BoxShape::Rect($s) => $body,
             $crate::paint::shape::BoxShape::Rounded($s) => $body,
+            $crate::paint::shape::BoxShape::Ellipse($s) => $body,
             $crate::paint::shape::BoxShape::Path($s) => $body,
         }
     };
@@ -168,6 +197,45 @@ pub(crate) struct ReferenceBoxes<'a> {
     pub radii: &'a CornerRadii,
     pub border_widths: &'a Edges<f32>,
     pub padding_widths: &'a Edges<f32>,
+}
+
+pub(crate) fn reference_rects(size: Size2D<f32>, layout: &Layout) -> (Rect, Rect, Rect) {
+    let border = Rect::new(0.0, 0.0, size.width as f64, size.height as f64);
+    let b = layout.border;
+    let p = layout.padding;
+    let padding = Rect::new(
+        b.left as f64,
+        b.top as f64,
+        (size.width - b.right).max(b.left) as f64,
+        (size.height - b.bottom).max(b.top) as f64,
+    );
+    let content = Rect::new(
+        padding.x0 + p.left as f64,
+        padding.y0 + p.top as f64,
+        (padding.x1 - p.right as f64).max(padding.x0 + p.left as f64),
+        (padding.y1 - p.bottom as f64).max(padding.y0 + p.top as f64),
+    );
+    (border, padding, content)
+}
+
+pub(crate) fn clip_path_for_layout(
+    style: &ComputedValues,
+    size: Size2D<f32>,
+    radii: &CornerRadii,
+    layout: &Layout,
+) -> Option<(BoxShape, Fill)> {
+    let (border, padding, content) = reference_rects(size, layout);
+    clip_path_shape(
+        style,
+        &ReferenceBoxes {
+            border,
+            padding,
+            content,
+            radii,
+            border_widths: &layout.border,
+            padding_widths: &layout.padding,
+        },
+    )
 }
 
 pub(crate) fn clip_path_shape(
@@ -429,7 +497,7 @@ fn corner_distances(center: Point, reference: Rect) -> [f64; 4] {
 }
 
 fn ellipse_shape(center: Point, rx: f64, ry: f64) -> BoxShape {
-    BoxShape::Path(crate::kurbo::Ellipse::new(center, (rx.max(0.0), ry.max(0.0)), 0.0).to_path(0.1))
+    BoxShape::Ellipse(Ellipse::new(center, (rx.max(0.0), ry.max(0.0)), 0.0))
 }
 
 fn resolve(length: &LengthPercentage, basis: f64) -> f64 {
@@ -605,5 +673,121 @@ mod tests {
         );
         assert!((radii.top_left.width - 20.0).abs() < 1e-5);
         assert!((radii.top_left.height - 10.0 * (40.0 / 60.0)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn box_shape_contains_rect_rounded_ellipse_and_empty_bounds() {
+        let rect = BoxShape::Rect(Rect::new(10.0, 20.0, 50.0, 60.0));
+        assert!(rect.contains(Point::new(10.0, 20.0), Fill::NonZero));
+        assert!(rect.contains(Point::new(30.0, 40.0), Fill::NonZero));
+        assert!(!rect.contains(Point::new(9.9, 40.0), Fill::NonZero));
+        assert!(
+            !BoxShape::Rect(Rect::new(10.0, 10.0, 10.0, 50.0))
+                .contains(Point::new(10.0, 20.0), Fill::NonZero)
+        );
+
+        let rounded = BoxShape::new(
+            Rect::new(0.0, 0.0, 100.0, 100.0),
+            &CornerRadii {
+                top_left: Size2D::new(40.0, 40.0),
+                top_right: Size2D::new(40.0, 40.0),
+                bottom_right: Size2D::new(40.0, 40.0),
+                bottom_left: Size2D::new(40.0, 40.0),
+            },
+        );
+        assert!(rounded.contains(Point::new(50.0, 50.0), Fill::NonZero));
+        assert!(!rounded.contains(Point::new(5.0, 5.0), Fill::NonZero));
+
+        let ellipse = ellipse_shape(Point::new(50.0, 50.0), 40.0, 20.0);
+        assert!(ellipse.contains(Point::new(50.0, 50.0), Fill::NonZero));
+        assert!(ellipse.contains(Point::new(89.0, 50.0), Fill::NonZero));
+        assert!(!ellipse.contains(Point::new(50.0, 75.0), Fill::NonZero));
+        assert!(
+            !ellipse_shape(Point::new(50.0, 50.0), 0.0, 20.0)
+                .contains(Point::new(50.0, 50.0), Fill::NonZero)
+        );
+    }
+
+    #[test]
+    fn polygon_shape_respects_nonzero_vs_evenodd_interior_holes() {
+        use stylo::values::computed::LengthPercentage;
+        use stylo::values::generics::basic_shape::{FillRule, GenericPolygon, PolygonCoord};
+
+        let pt = |x: f32, y: f32| {
+            PolygonCoord(
+                LengthPercentage::new_length(Length::new(x)),
+                LengthPercentage::new_length(Length::new(y)),
+            )
+        };
+        let coords = vec![
+            pt(50.0, 5.0),
+            pt(20.0, 95.0),
+            pt(95.0, 35.0),
+            pt(5.0, 35.0),
+            pt(80.0, 95.0),
+        ];
+        let reference = Rect::new(0.0, 0.0, 100.0, 100.0);
+        let (nz_shape, nz_fill) = basic_shape(
+            &BasicShape::Polygon(GenericPolygon {
+                fill: FillRule::Nonzero,
+                coordinates: coords.clone().into(),
+            }),
+            reference,
+        );
+        let (eo_shape, eo_fill) = basic_shape(
+            &BasicShape::Polygon(GenericPolygon {
+                fill: FillRule::Evenodd,
+                coordinates: coords.into(),
+            }),
+            reference,
+        );
+        assert_eq!(nz_fill, Fill::NonZero);
+        assert_eq!(eo_fill, Fill::EvenOdd);
+
+        let center_hole = Point::new(50.0, 50.0);
+        assert!(nz_shape.contains(center_hole, nz_fill));
+        assert!(!eo_shape.contains(center_hole, eo_fill));
+
+        let star_tip = Point::new(50.0, 18.0);
+        assert!(nz_shape.contains(star_tip, nz_fill));
+        assert!(eo_shape.contains(star_tip, eo_fill));
+        assert!(!eo_shape.contains(Point::new(5.0, 5.0), eo_fill));
+    }
+
+    #[test]
+    fn geometry_boxes_resolve_padding_and_content_boxes() {
+        let mut layout = Layout::default();
+        layout.size = seldon::geometry::Size {
+            width: 100.0,
+            height: 80.0,
+        };
+        layout.border = Edges {
+            left: 5.0,
+            right: 5.0,
+            top: 10.0,
+            bottom: 10.0,
+        };
+        layout.padding = Edges {
+            left: 10.0,
+            right: 10.0,
+            top: 5.0,
+            bottom: 5.0,
+        };
+        let (border, padding, content) = reference_rects(Size2D::new(100.0, 80.0), &layout);
+        let boxes = ReferenceBoxes {
+            border,
+            padding,
+            content,
+            radii: &CornerRadii::ZERO,
+            border_widths: &layout.border,
+            padding_widths: &layout.padding,
+        };
+        let pad = geometry_box_shape(ShapeGeometryBox::ShapeBox(ShapeBox::PaddingBox), &boxes);
+        assert!(pad.contains(Point::new(6.0, 11.0), Fill::NonZero));
+        assert!(!pad.contains(Point::new(2.0, 11.0), Fill::NonZero));
+
+        let cnt = geometry_box_shape(ShapeGeometryBox::ShapeBox(ShapeBox::ContentBox), &boxes);
+        assert!(cnt.contains(Point::new(16.0, 16.0), Fill::NonZero));
+        assert!(!cnt.contains(Point::new(10.0, 16.0), Fill::NonZero));
     }
 }

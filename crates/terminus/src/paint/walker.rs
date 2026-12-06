@@ -2752,6 +2752,7 @@ mod tests {
             kind: PaintItemKind::ElementBox,
             transform: crate::visual::ItemTransform::Translate(euclid::vec2(x, y)),
             clip: None,
+            clip_path: None,
             size: Size2D::new(size, size),
             radii: CornerRadii::ZERO,
             hit_testable: true,

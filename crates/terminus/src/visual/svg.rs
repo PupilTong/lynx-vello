@@ -236,6 +236,7 @@ fn plan_recording<T: Sync>(
                     kind,
                     transform,
                     clip,
+                    clip_path: None,
                     size: size(extent),
                     radii: CornerRadii::ZERO,
                     hit_testable: false,
