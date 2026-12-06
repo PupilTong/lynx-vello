@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560">
+  <rect width="960" height="560" fill="#ffffff"/>
+  <rect x="12" y="12" width="936" height="536" rx="10" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+
+  <text x="32" y="46" font-family="sans-serif" font-size="20" font-weight="700" fill="#1f2328">Before: Per-pass blur bind groups/uniforms &amp; FilterTextures retention</text>
+  <text x="32" y="68" font-family="sans-serif" font-size="13" fill="#57606a">Unchanged: VectorTextures (edge-padding scratch), Headless API surface, Compose walk sampling bank.handle</text>
+
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#57606a"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#cf222e"/>
+    </marker>
+  </defs>
+
+  <!-- Top panel: Per-pass GPU path -->
+  <rect x="28" y="88" width="904" height="205" rx="8" fill="#ffffff" stroke="#d0d7de" stroke-width="1.2"/>
+  <text x="44" y="112" font-family="sans-serif" font-size="14" font-weight="700" fill="#1f2328">A. Per-pass blur chain (render/blur.rs + render/blur.wgsl)</text>
+
+  <rect x="44" y="130" width="185" height="140" rx="6" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.2"/>
+  <text x="58" y="154" font-family="sans-serif" font-size="13" font-weight="700" fill="#1f2328">Bank planes</text>
+  <text x="58" y="176" font-family="monospace" font-size="12" fill="#24292f">target: Plane (always)</text>
+  <text x="58" y="196" font-family="monospace" font-size="12" fill="#24292f">levels: Vec&lt;Plane&gt;</text>
+  <text x="58" y="216" font-family="monospace" font-size="12" fill="#24292f">pong:   Option&lt;Plane&gt;</text>
+  <text x="58" y="236" font-family="monospace" font-size="12" fill="#24292f">output: Plane (bound)</text>
+  <text x="58" y="256" font-family="sans-serif" font-size="11" fill="#57606a">No cached BindGroups</text>
+
+  <line x1="229" y1="200" x2="268" y2="200" stroke="#57606a" stroke-width="1.6" marker-end="url(#arrow)"/>
+
+  <rect x="272" y="130" width="420" height="140" rx="6" fill="#ffebe9" stroke="#cf222e" stroke-width="2.5"/>
+  <text x="288" y="154" font-family="sans-serif" font-size="13" font-weight="700" fill="#cf222e">Passes::run (for each pass in Copy / Resample / Gaussian)</text>
+  <text x="288" y="178" font-family="monospace" font-size="12" fill="#1f2328">1. queue.write_buffer(&amp;uniforms[next], 0, &amp;params)</text>
+  <text x="288" y="198" font-family="monospace" font-size="12" fill="#1f2328">2. device.create_bind_group(&amp;[tex, sampler, uniform])</text>
+  <text x="288" y="218" font-family="sans-serif" font-size="12" fill="#82071e">Every pass rebuilds @group(0) (texture + sampler + Params)</text>
+  <text x="288" y="238" font-family="sans-serif" font-size="12" fill="#82071e">and allocates/writes one separate Buffer per pass index</text>
+  <text x="288" y="258" font-family="monospace" font-size="11" fill="#57606a">blur.wgsl: @group(0) @binding(2) uniform params</text>
+
+  <line x1="692" y1="200" x2="732" y2="200" stroke="#cf222e" stroke-width="1.8" marker-end="url(#arrow-red)"/>
+
+  <rect x="736" y="155" width="176" height="90" rx="6" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.2"/>
+  <text x="752" y="182" font-family="sans-serif" font-size="13" font-weight="700" fill="#1f2328">Encoder submit</text>
+  <text x="752" y="204" font-family="monospace" font-size="12" fill="#24292f">gpu.submit([enc])</text>
+  <text x="752" y="226" font-family="sans-serif" font-size="11" fill="#57606a">Per baked group</text>
+
+  <!-- Bottom panel: Lifecycle & zero-group leak -->
+  <rect x="28" y="310" width="904" height="222" rx="8" fill="#ffffff" stroke="#d0d7de" stroke-width="1.2"/>
+  <text x="44" y="334" font-family="sans-serif" font-size="14" font-weight="700" fill="#1f2328">B. Painter &amp; FilterTextures lifecycle (painter/mod.rs + render/blur.rs)</text>
+
+  <rect x="44" y="352" width="210" height="160" rx="6" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.2"/>
+  <text x="58" y="376" font-family="monospace" font-size="12" font-weight="700" fill="#1f2328">compose_and_render</text>
+  <text x="58" y="400" font-family="monospace" font-size="11" fill="#24292f">frame.filter_groups()</text>
+  <text x="58" y="424" font-family="sans-serif" font-size="12" fill="#57606a">Branches on empty vs</text>
+  <text x="58" y="442" font-family="sans-serif" font-size="12" fill="#57606a">non-empty filter groups</text>
+  <text x="58" y="472" font-family="sans-serif" font-size="11" fill="#57606a">VectorTextures unchanged</text>
+
+  <!-- Empty branch (leak) -->
+  <line x1="254" y1="390" x2="306" y2="390" stroke="#cf222e" stroke-width="1.8" marker-end="url(#arrow-red)"/>
+  <text x="260" y="382" font-family="monospace" font-size="11" fill="#cf222e">== 0</text>
+  <rect x="310" y="352" width="290" height="72" rx="6" fill="#ffebe9" stroke="#cf222e" stroke-width="2.5"/>
+  <text x="324" y="376" font-family="sans-serif" font-size="12" font-weight="700" fill="#cf222e">Skips prepare_filters completely</text>
+  <text x="324" y="396" font-family="monospace" font-size="11" fill="#1f2328">filtered.clear(); // FilterTextures untouched</text>
+  <text x="324" y="414" font-family="sans-serif" font-size="11" fill="#82071e">Previously allocated Bank textures leak forever</text>
+
+  <!-- Non-empty branch -->
+  <line x1="254" y1="472" x2="306" y2="472" stroke="#57606a" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <text x="260" y="464" font-family="monospace" font-size="11" fill="#57606a">&gt; 0</text>
+  <rect x="310" y="440" width="290" height="72" rx="6" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.2"/>
+  <text x="324" y="464" font-family="monospace" font-size="12" font-weight="700" fill="#1f2328">FilterTextures::prepare</text>
+  <text x="324" y="484" font-family="sans-serif" font-size="11" fill="#24292f">Shrink: pops surplus banks immediately</text>
+  <text x="324" y="502" font-family="sans-serif" font-size="11" fill="#24292f">Cache hit: returns &amp;self.images</text>
+
+  <line x1="600" y1="476" x2="640" y2="476" stroke="#cf222e" stroke-width="1.8" marker-end="url(#arrow-red)"/>
+
+  <rect x="644" y="352" width="268" height="160" rx="6" fill="#ffebe9" stroke="#cf222e" stroke-width="2.5"/>
+  <text x="658" y="376" font-family="sans-serif" font-size="12" font-weight="700" fill="#cf222e">Idle banks retain scratch planes</text>
+  <text x="658" y="400" font-family="sans-serif" font-size="12" fill="#1f2328">When a bank does not re-bake:</text>
+  <text x="658" y="422" font-family="monospace" font-size="11" fill="#82071e">- target stays allocated</text>
+  <text x="658" y="440" font-family="monospace" font-size="11" fill="#82071e">- downsample levels[] stay allocated</text>
+  <text x="658" y="458" font-family="monospace" font-size="11" fill="#82071e">- pong stays allocated</text>
+  <text x="658" y="484" font-family="sans-serif" font-size="11" fill="#57606a">Only output is read by compose</text>
+</svg>

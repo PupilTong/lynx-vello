@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 580" width="960" height="580">
+  <rect width="960" height="580" fill="#ffffff"/>
+  <rect x="12" y="12" width="936" height="556" rx="10" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+
+  <text x="32" y="46" font-family="sans-serif" font-size="20" font-weight="700" fill="#1f2328">After: Cached bind groups, dynamic-offset uniforms &amp; counter-free FilterTextures lifecycle</text>
+  <text x="32" y="68" font-family="sans-serif" font-size="13" fill="#57606a">Unchanged: VectorTextures, Headless API surface, compose walk sampling bank.handle</text>
+
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#57606a"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#cf222e"/>
+    </marker>
+  </defs>
+
+  <!-- Top panel: Cached bind groups + DynamicUniforms -->
+  <rect x="28" y="88" width="904" height="218" rx="8" fill="#ffffff" stroke="#d0d7de" stroke-width="1.2"/>
+  <text x="44" y="112" font-family="sans-serif" font-size="14" font-weight="700" fill="#1f2328">A. Cached @group(0) source bind groups &amp; @group(1) dynamic-offset uniform buffer</text>
+
+  <rect x="44" y="130" width="216" height="156" rx="6" fill="#dafbe1" stroke="#1a7f37" stroke-width="1.6"/>
+  <text x="58" y="154" font-family="sans-serif" font-size="13" font-weight="700" fill="#116329">Plane (@group(0) cache)</text>
+  <text x="58" y="176" font-family="monospace" font-size="11" fill="#1f2328">bind_groups: [Option; 2]</text>
+  <text x="58" y="194" font-family="sans-serif" font-size="11" fill="#24292f">[0] clamp sampler</text>
+  <text x="58" y="212" font-family="sans-serif" font-size="11" fill="#24292f">[1] mirror sampler</text>
+  <text x="58" y="236" font-family="sans-serif" font-size="11" fill="#116329">Created lazily once per</text>
+  <text x="58" y="252" font-family="sans-serif" font-size="11" fill="#116329">(plane, sampler) pair</text>
+  <text x="58" y="272" font-family="monospace" font-size="11" fill="#57606a">target: Option&lt;Plane&gt;</text>
+
+  <line x1="260" y1="208" x2="294" y2="208" stroke="#57606a" stroke-width="1.6" marker-end="url(#arrow)"/>
+
+  <rect x="298" y="130" width="386" height="156" rx="6" fill="#ffebe9" stroke="#cf222e" stroke-width="2.5"/>
+  <text x="314" y="154" font-family="sans-serif" font-size="13" font-weight="700" fill="#cf222e">submit_chain (per baked blur group)</text>
+  <text x="314" y="176" font-family="monospace" font-size="11" fill="#1f2328">1. plan_chain -&gt; ensure_bind_group(source)</text>
+  <text x="314" y="196" font-family="monospace" font-size="11" fill="#1f2328">2. DynamicUniforms::upload: pack all passes</text>
+  <text x="314" y="214" font-family="monospace" font-size="11" fill="#82071e">   queue.write_buffer(buf, 0, &amp;staging)</text>
+  <text x="314" y="234" font-family="monospace" font-size="11" fill="#1f2328">3. pass.set_bind_group(0, cached_bg, &amp;[])</text>
+  <text x="314" y="252" font-family="monospace" font-size="11" fill="#1f2328">   pass.set_bind_group(1, uniform_bg, &amp;[i*stride])</text>
+  <text x="314" y="272" font-family="monospace" font-size="11" fill="#57606a">blur.wgsl: @group(1) @binding(0) dynamic uniform</text>
+
+  <line x1="684" y1="208" x2="722" y2="208" stroke="#cf222e" stroke-width="2" marker-end="url(#arrow-red)"/>
+
+  <rect x="726" y="142" width="190" height="132" rx="6" fill="#ffebe9" stroke="#cf222e" stroke-width="2.5"/>
+  <text x="740" y="168" font-family="sans-serif" font-size="13" font-weight="700" fill="#cf222e">Ordering invariant</text>
+  <text x="740" y="192" font-family="monospace" font-size="12" fill="#1f2328">gpu.submit([enc])</text>
+  <text x="740" y="216" font-family="sans-serif" font-size="11" fill="#82071e">Each group submits its</text>
+  <text x="740" y="232" font-family="sans-serif" font-size="11" fill="#82071e">own encoder BEFORE the</text>
+  <text x="740" y="248" font-family="sans-serif" font-size="11" fill="#82071e">next group writes offset 0</text>
+
+  <!-- Bottom panel: Counter-free immediate lifecycle -->
+  <rect x="28" y="322" width="904" height="230" rx="8" fill="#ffffff" stroke="#d0d7de" stroke-width="1.2"/>
+  <text x="44" y="346" font-family="sans-serif" font-size="14" font-weight="700" fill="#1f2328">B. Counter-free immediate FilterTextures lifecycle (no MAX_IDLE_FRAMES, no tick_idle)</text>
+
+  <rect x="44" y="366" width="216" height="168" rx="6" fill="#ffebe9" stroke="#cf222e" stroke-width="2.5"/>
+  <text x="58" y="390" font-family="monospace" font-size="12" font-weight="700" fill="#cf222e">compose_and_render</text>
+  <text x="58" y="414" font-family="sans-serif" font-size="12" fill="#1f2328">Always calls:</text>
+  <text x="58" y="434" font-family="monospace" font-size="11" fill="#82071e">output.prepare_filters(..)</text>
+  <text x="58" y="460" font-family="sans-serif" font-size="11" fill="#24292f">Even when filter_groups</text>
+  <text x="58" y="476" font-family="sans-serif" font-size="11" fill="#24292f">is empty, so zero-group</text>
+  <text x="58" y="492" font-family="sans-serif" font-size="11" fill="#24292f">frames never skip cleanup</text>
+  <text x="58" y="518" font-family="sans-serif" font-size="11" fill="#57606a">Painter::Output unchanged API</text>
+
+  <line x1="260" y1="450" x2="296" y2="450" stroke="#cf222e" stroke-width="1.8" marker-end="url(#arrow-red)"/>
+
+  <!-- 3 immediate rules -->
+  <rect x="300" y="364" width="616" height="50" rx="6" fill="#ffebe9" stroke="#cf222e" stroke-width="2.2"/>
+  <text x="316" y="385" font-family="sans-serif" font-size="12" font-weight="700" fill="#cf222e">Rule (a): groups == 0 -&gt; FilterTextures::clear(raster)</text>
+  <text x="316" y="403" font-family="sans-serif" font-size="11" fill="#1f2328">Immediately drains &amp; unbinds all banks, clears metadata, and releases DynamicUniforms GPU buffer</text>
+
+  <rect x="300" y="424" width="616" height="50" rx="6" fill="#dafbe1" stroke="#1a7f37" stroke-width="1.6"/>
+  <text x="316" y="445" font-family="sans-serif" font-size="12" font-weight="700" fill="#116329">Rule (b): groups.len() &lt; banks.len() or !admitted[i] or smaller sigma</text>
+  <text x="316" y="463" font-family="sans-serif" font-size="11" fill="#1f2328">Immediately pops surplus banks, drops non-admitted banks, and truncates levels / drops pong on smaller plan</text>
+
+  <rect x="300" y="484" width="616" height="52" rx="6" fill="#ffebe9" stroke="#cf222e" stroke-width="2.2"/>
+  <text x="316" y="505" font-family="sans-serif" font-size="12" font-weight="700" fill="#cf222e">Rule (c): active bank did not re-bake (!due[i]) -&gt; Bank::release_scratch()</text>
+  <text x="316" y="523" font-family="sans-serif" font-size="11" fill="#1f2328">Immediately drops target, levels[], and pong while keeping cached output Plane &amp; bound handle</text>
+</svg>
