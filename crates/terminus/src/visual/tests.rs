@@ -3783,14 +3783,14 @@ fn assert_paint_only_step(
     h.doc.set_inline(label, label_css);
     assert_eq!(
         h.doc.dom.visual_dirty_level(),
-        VisualDirty::Paint,
-        "{step_name}: pending style flush must mark Paint"
+        VisualDirty::PendingStyle,
+        "{step_name}: pending style flush must mark PendingStyle"
     );
     h.doc.dom.layout();
     assert_eq!(
         h.doc.dom.visual_dirty_level(),
         VisualDirty::Paint,
-        "{step_name}: post-flush must remain Paint (no Full rebuild)"
+        "{step_name}: post-flush must resolve to Paint (no Full rebuild)"
     );
 
     let committed = h.doc.dom.commit();
@@ -3853,46 +3853,40 @@ fn pure_paint_updates_reuse_paint_order_and_match_fresh_rebuild() {
             "",
         ),
         (
-            "border-color",
-            "background-color: rgb(220, 40, 40); border-color: rgb(0, 180, 255);",
-            None,
-            "",
-        ),
-        (
             "outline-color",
-            "background-color: rgb(220, 40, 40); border-color: rgb(0, 180, 255); outline-color: rgb(255, 140, 0);",
+            "background-color: rgb(220, 40, 40); outline-color: rgb(255, 140, 0);",
             None,
             "",
         ),
         (
-            "box-shadow",
-            "background-color: rgb(220, 40, 40); border-color: rgb(0, 180, 255); outline-color: rgb(255, 140, 0); box-shadow: 0px 4px 10px rgb(80, 20, 120);",
+            "outline-width",
+            "background-color: rgb(220, 40, 40); outline-color: rgb(255, 140, 0); outline-width: 4px;",
             None,
             "",
         ),
         (
             "background-image",
-            "background-color: rgb(220, 40, 40); border-color: rgb(0, 180, 255); outline-color: rgb(255, 140, 0); box-shadow: 0px 4px 10px rgb(80, 20, 120); background-image: linear-gradient(90deg, red, blue);",
+            "background-color: rgb(220, 40, 40); outline-color: rgb(255, 140, 0); outline-width: 4px; background-image: linear-gradient(90deg, red, blue);",
             None,
             "",
         ),
         (
             "color",
-            "background-color: rgb(220, 40, 40); border-color: rgb(0, 180, 255); outline-color: rgb(255, 140, 0); box-shadow: 0px 4px 10px rgb(80, 20, 120); background-image: linear-gradient(90deg, red, blue);",
+            "background-color: rgb(220, 40, 40); outline-color: rgb(255, 140, 0); outline-width: 4px; background-image: linear-gradient(90deg, red, blue);",
             None,
             "color: rgb(10, 200, 80);",
         ),
         (
-            "text-decoration-color",
-            "background-color: rgb(220, 40, 40); border-color: rgb(0, 180, 255); outline-color: rgb(255, 140, 0); box-shadow: 0px 4px 10px rgb(80, 20, 120); background-image: linear-gradient(90deg, red, blue);",
+            "background-position",
+            "background-color: rgb(220, 40, 40); outline-color: rgb(255, 140, 0); outline-width: 4px; background-image: linear-gradient(90deg, red, blue); background-position: 8px 4px;",
             None,
-            "color: rgb(10, 200, 80); text-decoration-color: rgb(255, 0, 200);",
+            "color: rgb(10, 200, 80);",
         ),
         (
             "class-flip-paint",
             "",
             Some("hot"),
-            "color: rgb(10, 200, 80); text-decoration-color: rgb(255, 0, 200);",
+            "color: rgb(10, 200, 80);",
         ),
     ];
 
@@ -3970,7 +3964,6 @@ fn non_paint_hit_test_changes_rebuild_committed_frame() {
         Some(b)
     );
 
-    // z-index change brings `a` on top of `b`.
     h.doc.set_inline(a, "z-index: 5;");
     h.doc.dom.layout();
     assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Full);
@@ -3984,7 +3977,6 @@ fn non_paint_hit_test_changes_rebuild_committed_frame() {
         Some(a)
     );
 
-    // pointer-events: none removes `a` from hit testing, uncovering `b`.
     prev = assert_full_rebuild_matches_fresh(
         &mut h,
         (a, b),
@@ -4002,7 +3994,6 @@ fn non_paint_hit_test_changes_rebuild_committed_frame() {
         Some(b)
     );
 
-    // visibility: hidden removes `b` from hit testing and painting, uncovering `root`.
     prev = assert_full_rebuild_matches_fresh(
         &mut h,
         (a, b),
@@ -4020,7 +4011,6 @@ fn non_paint_hit_test_changes_rebuild_committed_frame() {
         Some(root)
     );
 
-    // border-radius changes corner hit-test geometry on `b` ((42,42) falls outside rounded corner).
     prev = assert_full_rebuild_matches_fresh(
         &mut h,
         (a, b),
@@ -4038,7 +4028,6 @@ fn non_paint_hit_test_changes_rebuild_committed_frame() {
         Some(root)
     );
 
-    // transform moves `b` so (130, 70) hits `b`.
     let _curr = assert_full_rebuild_matches_fresh(
         &mut h,
         (a, b),
@@ -4078,19 +4067,29 @@ fn non_paint_effects_layout_and_dom_changes_rebuild_committed_frame() {
             "",
         ),
         (
-            "z-index: 5; opacity: 0.8; filter: blur(4px); backdrop-filter: blur(2px); clip-path: circle(20px); width: 120px;",
+            "z-index: 5; opacity: 0.8; filter: blur(4px); backdrop-filter: blur(2px); clip-path: circle(20px); border: 2px solid rgb(0, 0, 0);",
             "",
         ),
-        // Mixed batch: `b` changes pure paint (`background-color`) while `a` changes `z-index`.
         (
-            "z-index: 9; opacity: 0.8; filter: blur(4px); backdrop-filter: blur(2px); clip-path: circle(20px); width: 120px;",
+            "z-index: 5; opacity: 0.8; filter: blur(4px); backdrop-filter: blur(2px); clip-path: circle(20px); border: 2px solid rgb(0, 255, 0);",
+            "",
+        ),
+        (
+            "z-index: 5; opacity: 0.8; filter: blur(4px); backdrop-filter: blur(2px); clip-path: circle(20px); border: 2px solid rgb(0, 255, 0); box-shadow: 0px 4px 8px rgb(0, 0, 0);",
+            "",
+        ),
+        (
+            "z-index: 5; opacity: 0.8; filter: blur(4px); backdrop-filter: blur(2px); clip-path: circle(20px); border: 2px solid rgb(0, 255, 0); box-shadow: 0px 4px 8px rgb(0, 0, 0); width: 120px;",
+            "",
+        ),
+        (
+            "z-index: 9; opacity: 0.8; filter: blur(4px); backdrop-filter: blur(2px); clip-path: circle(20px); border: 2px solid rgb(0, 255, 0); box-shadow: 0px 4px 8px rgb(0, 0, 0); width: 120px;",
             "background-color: rgb(10, 220, 120);",
         ),
     ] {
         prev = assert_full_rebuild_matches_fresh(&mut h, (a, b), &prev, a_css, b_css, false);
     }
 
-    // DOM structural mutation triggers Full rebuild and updates hit testing.
     let c = h.el(root, "view.a");
     h.doc.set_inline(
         c,
@@ -4168,4 +4167,237 @@ fn background_color_animation_ticks_take_paint_only_fast_path() {
         );
         prev = rebuilt;
     }
+}
+
+#[test]
+fn pending_style_lattice_transitions_and_render_resolution() {
+    use crate::render::image::{ImageEvent, NoImages};
+    use crate::tree::document::VisualDirty;
+
+    let mut h = Harness::new(
+        "page { width: 200px; height: 200px; }
+         .card { width: 80px; height: 80px; background-color: rgb(0, 0, 0); opacity: 0.9; }",
+    );
+    let card = h.el(h.root(), "view.card");
+    let detached = h.doc.dom.create_element("view", ());
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Full);
+
+    let first = h.doc.dom.commit();
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Clean);
+
+    h.doc.dom.apply_image_events(&[ImageEvent::Failed {
+        source: std::sync::Arc::from("app:///missing.png"),
+    }]);
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Paint);
+
+    h.doc.set_inline(card, "background-color: rgb(10, 20, 30);");
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::PendingStyle);
+    h.doc.dom.apply_image_events(&[ImageEvent::Failed {
+        source: std::sync::Arc::from("app:///missing-2.png"),
+    }]);
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::PendingStyle);
+
+    let after_paint = h.doc.dom.commit();
+    assert!(std::sync::Arc::ptr_eq(&first.order, &after_paint.order));
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Clean);
+
+    h.doc.set_inline(detached, "color: rgb(255, 0, 0);");
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::PendingStyle);
+    assert!(h.doc.dom.render());
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Clean);
+
+    h.doc.dom.set_attribute(card, "data-unmatched", "1");
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::PendingStyle);
+    h.doc
+        .dom
+        .add_element_state(card, stylo_dom::ElementState::FOCUS);
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::PendingStyle);
+    assert!(h.doc.dom.render());
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Clean);
+
+    h.doc.dom.note_visual_mutation();
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Full);
+    h.doc.set_inline(card, "background-color: rgb(40, 50, 60);");
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Full);
+    let after_full = h.doc.dom.commit();
+    assert!(!std::sync::Arc::ptr_eq(
+        &after_paint.order,
+        &after_full.order
+    ));
+
+    h.doc.set_inline(card, "opacity: 0.5;");
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::PendingStyle);
+    h.doc.dom.layout();
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Full);
+    let after_opacity = h.doc.dom.commit();
+    assert!(!std::sync::Arc::ptr_eq(
+        &after_full.order,
+        &after_opacity.order
+    ));
+    assert!(!h.doc.dom.scene(&NoImages).is_empty());
+}
+
+#[test]
+fn non_scroll_content_visibility_relevance_flip_rebuilds_paint_order() {
+    use std::sync::Arc;
+
+    use crate::tree::document::VisualDirty;
+
+    let mut h = Harness::new(
+        "page { position: relative; width: 400px; height: 300px; }
+         .auto { position: absolute; left: 0; top: 2000px; width: 100px; height: 80px;
+                 content-visibility: auto; contain-intrinsic-size: 100px 80px; }
+         .child { width: 60px; height: 40px; background-color: rgb(255, 0, 0); }",
+    );
+    let auto_box = h.el(h.root(), "view.auto");
+    let child = h.el(auto_box, "view.child");
+    let initial = h.doc.dom.commit();
+    assert_eq!(
+        h.doc
+            .dom
+            .rounded_layout(child)
+            .map(|r| (r.size.width, r.size.height)),
+        Some((0.0, 0.0))
+    );
+
+    h.doc.dom.add_to_top_layer(auto_box, false);
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Full);
+    let revealed = h.doc.dom.commit();
+    assert!(!Arc::ptr_eq(&initial.order, &revealed.order));
+    assert_eq!(
+        h.doc
+            .dom
+            .rounded_layout(child)
+            .map(|r| (r.size.width, r.size.height)),
+        Some((60.0, 40.0))
+    );
+
+    h.doc.dom.remove_from_top_layer(auto_box);
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Full);
+    let hidden_again = h.doc.dom.commit();
+    assert!(!Arc::ptr_eq(&revealed.order, &hidden_again.order));
+
+    h.doc.set_inline(auto_box, "content-visibility: visible;");
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::PendingStyle);
+    h.doc.dom.layout();
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Full);
+    let visible = h.doc.dom.commit();
+    assert!(!Arc::ptr_eq(&hidden_again.order, &visible.order));
+    assert_eq!(
+        h.doc
+            .dom
+            .rounded_layout(child)
+            .map(|r| (r.size.width, r.size.height)),
+        Some((60.0, 40.0))
+    );
+}
+
+#[test]
+fn sticky_scroll_change_invalidates_paint_order_reuse() {
+    use std::sync::Arc;
+
+    use euclid::default::Vector2D;
+
+    use crate::render::image::NoImages;
+    use crate::tree::document::VisualDirty;
+
+    const CSS: &str = "
+        page { display: flex; width: 300px; height: 200px; }
+        .scroller { display: flex; flex-direction: column; overflow: scroll; width: 300px; height: 200px; }
+        .lead { width: 300px; height: 40px; flex-shrink: 0; }
+        .sticky { position: sticky; top: 0px; width: 120px; height: 40px; flex-shrink: 0;
+                  background-color: rgb(200, 30, 30); }
+        .tail { width: 300px; height: 900px; flex-shrink: 0; }
+    ";
+
+    let mut h = Harness::new(CSS);
+    let scroller = h.el(h.root(), "view.scroller");
+    h.el(scroller, "view.lead");
+    let sticky = h.el(scroller, "view.sticky");
+    h.el(scroller, "view.tail");
+    let initial = h.doc.dom.commit();
+
+    h.doc.dom.scroll_to(scroller, Vector2D::new(0.0, 60.0));
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Clean);
+    assert_eq!(h.hit(20.0, 10.0), Some(sticky));
+
+    h.doc
+        .set_inline(sticky, "background-color: rgb(20, 180, 60);");
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::PendingStyle);
+    h.doc.dom.layout();
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Paint);
+    let after_scroll_paint = h.doc.dom.commit();
+    assert!(!Arc::ptr_eq(&initial.order, &after_scroll_paint.order));
+
+    let mut fresh = Harness::new(CSS);
+    let fscroller = fresh.el(fresh.root(), "view.scroller");
+    fresh.el(fscroller, "view.lead");
+    let fsticky = fresh.el(fscroller, "view.sticky");
+    fresh.el(fscroller, "view.tail");
+    fresh
+        .doc
+        .set_inline(fsticky, "background-color: rgb(20, 180, 60);");
+    fresh.doc.dom.layout();
+    fresh.doc.dom.scroll_to(fscroller, Vector2D::new(0.0, 60.0));
+    fresh.doc.dom.render();
+    crate::paint::equivalence::assert_scenes_identical(
+        &h.doc.dom.scene(&NoImages),
+        &fresh.doc.dom.scene(&NoImages),
+    );
+
+    h.doc.dom.scroll_to(scroller, Vector2D::new(0.0, 600.0));
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Full);
+    let non_composable = h.doc.dom.commit();
+    assert!(!Arc::ptr_eq(
+        &after_scroll_paint.order,
+        &non_composable.order
+    ));
+}
+
+#[test]
+fn anchor_scroll_change_rebuilds_or_invalidates_paint_order() {
+    use std::sync::Arc;
+
+    use euclid::default::Vector2D;
+
+    use crate::tree::document::VisualDirty;
+
+    let mut h = Harness::new(
+        "page { display: flex; flex-direction: column; width: 800px; height: 600px; }
+         view { display: flex; flex-direction: column; flex-shrink: 0; }
+         .cb { position: relative; width: 400px; height: 400px; }
+         .scroller { overflow: scroll; width: 400px; height: 400px; }
+         .content { width: 400px; height: 1000px; }
+         .anchor { anchor-name: --a; width: 40px; height: 30px; margin-top: 250px; }
+         .anchored { position: absolute; position-anchor: --a; position-area: top;
+                     position-try-fallbacks: flip-block; width: 10px; height: 150px;
+                     background-color: rgb(20, 120, 220); }",
+    );
+    let cb = h.el(h.root(), "view.cb");
+    let scroller = h.el(cb, "view.scroller");
+    let content = h.el(scroller, "view.content");
+    h.el(content, "view.anchor");
+    let anchored = h.el(cb, "view.anchored");
+    let initial = h.doc.dom.commit();
+    assert_eq!(
+        h.doc.dom.anchor_outcome(anchored).expect("reported").chosen,
+        0
+    );
+
+    h.doc.dom.scroll_to(scroller, Vector2D::new(0.0, 40.0));
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Clean);
+    h.doc
+        .set_inline(anchored, "background-color: rgb(220, 120, 20);");
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::PendingStyle);
+    let after_scroll_paint = h.doc.dom.commit();
+    assert!(!Arc::ptr_eq(&initial.order, &after_scroll_paint.order));
+
+    h.doc.dom.scroll_to(scroller, Vector2D::new(0.0, 200.0));
+    let after_flip = h.doc.dom.commit();
+    assert!(!Arc::ptr_eq(&after_scroll_paint.order, &after_flip.order));
+    assert_eq!(
+        h.doc.dom.anchor_outcome(anchored).expect("reported").chosen,
+        1
+    );
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Clean);
 }

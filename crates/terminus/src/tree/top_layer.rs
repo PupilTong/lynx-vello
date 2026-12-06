@@ -262,7 +262,7 @@ impl<T: Sync> Document<T> {
                         else {
                             continue;
                         };
-                        (damage.needs_relayout(), paint_only)
+                        (damage.needs_relayout(), damage.is_paint_only())
                     }
                 }
             };
@@ -276,11 +276,7 @@ impl<T: Sync> Document<T> {
                 self.layout_state_mut().clear_box_cache(entry.backdrop);
                 self.mark_layout_dirty(false);
             }
-            if !relayout && paint_only {
-                self.note_paint_mutation();
-            } else {
-                self.note_visual_mutation();
-            }
+            self.record_harvested_visual_dirty(!relayout && paint_only);
         }
         outcome
     }

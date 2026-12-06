@@ -461,7 +461,7 @@ impl<T> Document<T> {
             self.ensure_snapshot(id);
             self.mark_ancestors_dirty_descendants(id);
         } else {
-            self.note_paint_mutation();
+            self.note_pending_style_mutation();
         }
         self.live_node_mut(id).element_state.set(flags, enabled);
     }
@@ -650,7 +650,7 @@ impl<T> Document<T> {
             .expect("stale NodeId passed to a Document mutation method");
         engine.apply_style_update(&mut node.presentational_hints, update);
 
-        self.note_paint_mutation();
+        self.note_pending_style_mutation();
         self.add_restyle_hint(id, RestyleHint::RESTYLE_SELF);
         self.mark_ancestors_dirty_descendants(id);
     }
@@ -683,7 +683,7 @@ impl<T> Document<T> {
         block: Option<Arc<Locked<PropertyDeclarationBlock>>>,
         css: Option<String>,
     ) {
-        self.note_paint_mutation();
+        self.note_pending_style_mutation();
         let node = self.live_node_mut(id);
         node.parsed_inline_style = block;
         match css {
@@ -735,7 +735,7 @@ impl<T> Document<T> {
         self.note_generated_attribute_change(id, name);
         self.live_element(id);
         if !is_gate_exempt(name) && !self.any_rule_depends_on_attribute(id, name) {
-            self.note_paint_mutation();
+            self.note_pending_style_mutation();
             return;
         }
         if let Some(snapshot) = self.ensure_snapshot(id) {
@@ -795,7 +795,7 @@ impl<T> Document<T> {
     }
 
     fn ensure_snapshot(&mut self, id: NodeId) -> Option<&mut Snapshot> {
-        self.note_paint_mutation();
+        self.note_pending_style_mutation();
         let node = self.live_element(id);
         if !node.has_style_data() {
             return None;

@@ -808,6 +808,10 @@ impl<T: Sync> Document<T> {
             self.layout();
         }
         self.record_last_successful_options();
+        debug_assert!(
+            self.visual_dirty_level() != VisualDirty::PendingStyle,
+            "render reached frame selection with an unharvested style mutation"
+        );
         let viewport = self.viewport_size();
         let device_pixel_ratio = self.device_pixel_ratio();
         let order_commit_id = self.paint_order_commit_id();
@@ -823,10 +827,6 @@ impl<T: Sync> Document<T> {
                             && prev.device_pixel_ratio().to_bits() == device_pixel_ratio.to_bits()
                     })
                     .map(|prev| Arc::clone(&prev.order))?;
-                // A composable scroll leaves `visual_dirty` clean while moving
-                // `scroll_offsets` ahead of the retained `PaintOrder`. The next
-                // commit must rebuild so `scroll_slots()` (and scroll-dependent
-                // relevance/sticky/anchored state) publishes the current offsets.
                 let scroll_matches = candidate.slots().iter().all(|slot| {
                     let current = self.scroll_offset(slot.node);
                     slot.offset.x.to_bits() == current.x.to_bits()

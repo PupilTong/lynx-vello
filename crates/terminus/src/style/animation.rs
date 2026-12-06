@@ -849,7 +849,7 @@ impl<T: Sync> Document<T> {
                 harvested.is_some_and(StyleDamage::needs_relayout),
             );
             if refresh.changed && !refresh.paint_only {
-                self.note_visual_mutation();
+                self.record_harvested_visual_dirty(false);
             }
             let Some(damage) = harvested else {
                 continue;
@@ -862,10 +862,10 @@ impl<T: Sync> Document<T> {
             if damage.needs_relayout() && !boxless {
                 tick.relayout = true;
                 self.invalidate_layout(current);
-            } else if !svg && refresh.paint_only {
-                self.note_paint_mutation();
             } else {
-                self.note_visual_mutation();
+                self.record_harvested_visual_dirty(
+                    !svg && refresh.paint_only && damage.is_paint_only(),
+                );
             }
         }
         for id in containing_blocks {

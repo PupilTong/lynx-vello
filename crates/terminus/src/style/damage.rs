@@ -14,10 +14,15 @@ impl StyleDamage {
     ) -> Option<Self> {
         if paragraph_limits_changed {
             damage.insert(ServoRestyleDamage::RELAYOUT);
-        } else if paint_only && !damage.is_empty() {
-            damage = ServoRestyleDamage::REPAINT;
+        } else if damage == ServoRestyleDamage::REPAINT && !paint_only {
+            damage.insert(ServoRestyleDamage::REBUILD_STACKING_CONTEXT);
         }
         (!damage.is_empty()).then_some(Self(damage))
+    }
+
+    #[must_use]
+    pub(crate) fn is_paint_only(self) -> bool {
+        self.0 == ServoRestyleDamage::REPAINT
     }
 
     #[must_use]
@@ -50,18 +55,6 @@ fn struct_eq<S: PartialEq>(a: &S, b: &S) -> bool {
     std::ptr::eq(a, b) || a == b
 }
 
-/// Returns `true` when changing from `old` to `new` cannot alter layout or any
-/// field cached in [`crate::visual::PaintOrder`] (stacking contexts, `z-index`,
-/// `RenderLayer`s, clips, transforms, `opacity`, `filter`, `backdrop-filter`,
-/// `clip-path`, `mask`, `mix-blend-mode`, `isolation`, `visibility`,
-/// `pointer-events`, `overflow`, `border-radius`, scroll/anchor/animation
-/// geometry).
-///
-/// Only properties whose sole effect lies in `paint::walker` (`background-*`,
-/// `outline-*`, `border-*-color`, `border-image-*`, `box-shadow`, `color`,
-/// `text-shadow`, `text-decoration-*`, `-webkit-text-stroke-*`, `caret-color`,
-/// `color-scheme`, `cursor`, `image-rendering`, and non-layout custom
-/// properties) are permitted to differ.
 pub(crate) fn is_paint_only_change(
     old: &ComputedValues,
     new: &ComputedValues,
@@ -78,6 +71,7 @@ pub(crate) fn is_paint_only_change(
         && struct_eq(old.get_column(), new.get_column())
         && struct_eq(old.get_counters(), new.get_counters())
         && struct_eq(old.get_font(), new.get_font())
+        && struct_eq(old.get_inherited_svg(), new.get_inherited_svg())
         && struct_eq(old.get_margin(), new.get_margin())
         && struct_eq(old.get_padding(), new.get_padding())
         && struct_eq(old.get_position(), new.get_position())
@@ -123,9 +117,12 @@ pub(crate) fn is_paint_only_change(
             || old_inherited_text.text_align != new_inherited_text.text_align
             || old_inherited_text.text_indent != new_inherited_text.text_indent
             || old_inherited_text.word_break != new_inherited_text.word_break
+            || old_inherited_text._webkit_text_stroke_width
+                != new_inherited_text._webkit_text_stroke_width
             || old_inherited_text.forced_color_adjust != new_inherited_text.forced_color_adjust
             || old_inherited_text._webkit_text_security != new_inherited_text._webkit_text_security
             || old_inherited_text.text_wrap_mode != new_inherited_text.text_wrap_mode
+            || old_inherited_text.text_wrap_style != new_inherited_text.text_wrap_style
             || old_inherited_text.white_space_collapse != new_inherited_text.white_space_collapse)
     {
         return false;
@@ -371,9 +368,9 @@ mod tests {
                 "background-color",
             ),
             (
-                "border: 4px solid rgb(0, 0, 0);",
-                "border: 4px solid rgb(255, 0, 0);",
-                "border-color",
+                "background-image: linear-gradient(red, blue);",
+                "background-image: linear-gradient(green, yellow);",
+                "background-image",
             ),
             (
                 "outline: 2px solid rgb(0, 0, 0);",
@@ -381,14 +378,14 @@ mod tests {
                 "outline-color",
             ),
             (
-                "text-decoration-line: underline; text-decoration-color: rgb(0, 0, 0);",
-                "text-decoration-line: underline; text-decoration-color: rgb(255, 0, 0);",
-                "text-decoration-color",
+                "outline: 2px solid rgb(0, 0, 0);",
+                "outline: 4px dashed rgb(0, 200, 0);",
+                "outline-width-style",
             ),
             (
-                "box-shadow: 0 2px 4px rgb(0, 0, 0);",
-                "box-shadow: 0 4px 8px rgb(255, 0, 0);",
-                "box-shadow",
+                "background-position: 0px 0px;",
+                "background-position: 10px 20px;",
+                "background-position",
             ),
         ] {
             let mut doc = Doc::new();
@@ -401,6 +398,7 @@ mod tests {
 
             let damage = damage_of(&summary, el)
                 .unwrap_or_else(|| panic!("{label}: expected repaint damage"));
+            assert!(damage.is_paint_only(), "{label}: must be paint-only");
             assert!(damage.needs_repaint(), "{label}: must need repaint");
             assert!(
                 !damage.needs_relayout(),
@@ -414,6 +412,121 @@ mod tests {
                 !damage.needs_overflow_recalculation(),
                 "{label}: must not recalculate overflow"
             );
+        }
+    }
+
+    #[test]
+    fn stylo_higher_damage_is_never_downgraded_to_repaint() {
+        use stylo::servo::restyle_damage::ServoRestyleDamage;
+
+        for (raw, label) in [
+            (ServoRestyleDamage::RELAYOUT, "RELAYOUT"),
+            (
+                ServoRestyleDamage::RECALCULATE_OVERFLOW,
+                "RECALCULATE_OVERFLOW",
+            ),
+            (
+                ServoRestyleDamage::REBUILD_STACKING_CONTEXT,
+                "REBUILD_STACKING_CONTEXT",
+            ),
+        ] {
+            let damage = StyleDamage::from_style_change(raw, false, true)
+                .unwrap_or_else(|| panic!("{label}: expected damage"));
+            assert!(
+                !damage.is_paint_only(),
+                "{label}: must not downgrade to paint-only"
+            );
+            assert_eq!(damage.0, raw, "{label}: must preserve Stylo damage bits");
+        }
+
+        for (initial, updated, expect_relayout, expect_overflow, label) in [
+            (
+                "border: 4px solid rgb(0, 0, 0);",
+                "border: 4px solid rgb(255, 0, 0);",
+                true,
+                true,
+                "border-color",
+            ),
+            (
+                "box-shadow: 0 2px 4px rgb(0, 0, 0);",
+                "box-shadow: 0 4px 8px rgb(255, 0, 0);",
+                true,
+                true,
+                "box-shadow",
+            ),
+            (
+                "text-decoration-line: underline; text-decoration-color: rgb(0, 0, 0);",
+                "text-decoration-line: underline; text-decoration-color: rgb(255, 0, 0);",
+                false,
+                true,
+                "text-decoration-color",
+            ),
+        ] {
+            let mut doc = Doc::new();
+            let el = doc.el(doc.root, "view");
+            doc.set_inline(el, initial);
+            flush(&mut doc);
+
+            doc.set_inline(el, updated);
+            let summary = flush(&mut doc);
+            let damage =
+                damage_of(&summary, el).unwrap_or_else(|| panic!("{label}: expected style damage"));
+            assert!(!damage.is_paint_only(), "{label}: must not downgrade");
+            assert_eq!(
+                damage.needs_relayout(),
+                expect_relayout,
+                "{label}: relayout"
+            );
+            assert_eq!(
+                damage.needs_overflow_recalculation(),
+                expect_overflow,
+                "{label}: overflow"
+            );
+        }
+    }
+
+    #[test]
+    fn non_paint_only_repaint_upgrades_to_stacking_context_rebuild() {
+        use stylo::servo::restyle_damage::ServoRestyleDamage;
+
+        let upgraded = StyleDamage::from_style_change(ServoRestyleDamage::REPAINT, false, false)
+            .expect("REPAINT + !paint_only must emit damage");
+        assert!(upgraded.needs_stacking_context_rebuild());
+        assert!(!upgraded.needs_relayout());
+        assert!(!upgraded.is_paint_only());
+
+        for (initial, updated, label) in [
+            ("opacity: 0.5;", "opacity: 0.8;", "opacity 0.5->0.8"),
+            (
+                "filter: blur(2px);",
+                "filter: blur(4px);",
+                "filter blur->blur",
+            ),
+            (
+                "backdrop-filter: none;",
+                "backdrop-filter: blur(2px);",
+                "backdrop-filter",
+            ),
+            (
+                "pointer-events: auto;",
+                "pointer-events: none;",
+                "pointer-events",
+            ),
+        ] {
+            let mut doc = Doc::new();
+            let el = doc.el(doc.root, "view");
+            doc.set_inline(el, initial);
+            flush(&mut doc);
+
+            doc.set_inline(el, updated);
+            let summary = flush(&mut doc);
+            let damage =
+                damage_of(&summary, el).unwrap_or_else(|| panic!("{label}: expected damage"));
+            assert!(
+                damage.needs_stacking_context_rebuild(),
+                "{label}: must rebuild stacking context"
+            );
+            assert!(!damage.is_paint_only(), "{label}: must not stay paint-only");
         }
     }
 
@@ -456,6 +569,8 @@ mod tests {
             ),
             ("overflow: visible;", "overflow: hidden;", "overflow"),
             ("width: 10px;", "width: 20px;", "width"),
+            ("fill: rgb(0, 0, 0);", "fill: rgb(255, 0, 0);", "fill"),
+            ("stroke-width: 1px;", "stroke-width: 2px;", "stroke-width"),
         ] {
             let mut doc = Doc::new();
             let el = doc.el(doc.root, "view");
