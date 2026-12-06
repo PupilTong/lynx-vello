@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1020" height="680" viewBox="0 0 1020 680" font-family="sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#444d56"/>
+    </marker>
+    <marker id="arrow-focus" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#cf222e"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1a7f37"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1020" height="680" fill="#ffffff"/>
+
+  <text x="510" y="34" text-anchor="middle" font-size="18" font-weight="700" fill="#1f2328">After: Direct Destination Coalescing &amp; Initiator-Only Fetch Timestamps</text>
+  <text x="510" y="54" text-anchor="middle" font-size="12" fill="#57606a">Unified spawn/run load pipeline in crates/bobcat-resources/src/sources.rs with direct SourceCompletion waiters</text>
+
+  <!-- Callers -->
+  <rect x="40" y="76" width="280" height="62" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+  <text x="180" y="100" text-anchor="middle" font-size="13" font-weight="700" fill="#1f2328">Initiator (MTS or BTS)</text>
+  <text x="180" y="121" text-anchor="middle" font-size="11.5" font-family="monospace" fill="#57606a">SourceRequest::Fetch { url, timed }</text>
+
+  <rect x="370" y="76" width="280" height="62" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+  <text x="510" y="100" text-anchor="middle" font-size="13" font-weight="700" fill="#1f2328">Concurrent Joiner (Other Realm)</text>
+  <text x="510" y="121" text-anchor="middle" font-size="11.5" font-family="monospace" fill="#57606a">SourceRequest::Fetch { url, timed }</text>
+
+  <rect x="700" y="76" width="280" height="62" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+  <text x="840" y="100" text-anchor="middle" font-size="13" font-weight="700" fill="#1f2328">Late Caller (After Settlement)</text>
+  <text x="840" y="121" text-anchor="middle" font-size="11.5" font-family="monospace" fill="#57606a">AlreadyFetched in FetchIndex</text>
+
+  <!-- InFlightFetches / request_fetch -->
+  <rect x="60" y="172" width="600" height="106" rx="8" fill="#fff5f5" stroke="#cf222e" stroke-width="2.5"/>
+  <text x="360" y="196" text-anchor="middle" font-size="13.5" font-weight="700" fill="#cf222e">Shared::in_flight_fetches (Mutex&lt;FxHashMap&lt;Url, PendingFetch&gt;&gt;)</text>
+  <text x="360" y="216" text-anchor="middle" font-size="11.5" font-family="monospace" fill="#1f2328">PendingFetch { token: Arc&lt;()&gt;, waiters: Vec&lt;FetchWaiter&gt; }</text>
+  <text x="360" y="236" text-anchor="middle" font-size="11.5" fill="#57606a">Initiator inserts Destination::Request(SourceCompletion) (initiator = true)</text>
+  <text x="360" y="254" text-anchor="middle" font-size="11.5" fill="#57606a">Joiner prunes cancelled waiters and pushes Destination directly (no watch task)</text>
+  <text x="360" y="270" text-anchor="middle" font-size="11" fill="#82071e">is_cancelled prunes waiters via Destination::is_cancelled and removes entry when empty</text>
+
+  <!-- FetchIndex -->
+  <rect x="700" y="172" width="280" height="106" rx="8" fill="#ddf4ff" stroke="#0969da" stroke-width="2"/>
+  <text x="840" y="196" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0550ae">FetchIndex (Arc&lt;FetchIndex&gt;)</text>
+  <text x="840" y="218" text-anchor="middle" font-size="11.5" font-family="monospace" fill="#1f2328">FxHashMap&lt;Url, Option&lt;u64&gt;&gt;</text>
+  <text x="840" y="238" text-anchor="middle" font-size="11.5" fill="#0550ae">Stores size_bytes only (no stale Instants)</text>
+  <text x="840" y="258" text-anchor="middle" font-size="11.5" fill="#57606a">Updated before in-flight removal &amp; completion</text>
+
+  <line x1="180" y1="138" x2="230" y2="172" stroke="#cf222e" stroke-width="1.8" marker-end="url(#arrow-focus)"/>
+  <line x1="510" y1="138" x2="480" y2="172" stroke="#cf222e" stroke-width="1.8" marker-end="url(#arrow-focus)"/>
+  <line x1="840" y1="138" x2="840" y2="172" stroke="#444d56" stroke-width="1.6" marker-end="url(#arrow)"/>
+
+  <!-- Single Unified Load Pipeline -->
+  <rect x="60" y="314" width="600" height="114" rx="8" fill="#f6f8fa" stroke="#1a7f37" stroke-width="2"/>
+  <text x="360" y="338" text-anchor="middle" font-size="13.5" font-weight="700" fill="#116329">Unified spawn() / run() Pipeline via LoadSink::Fetch(Arc&lt;()&gt;)</text>
+  <text x="360" y="359" text-anchor="middle" font-size="11.5" fill="#1f2328">1. wait_for_install  -&gt;  2. ONE shared.fetch_job()  -&gt;  3. arrival(kind) = Instant::now()</text>
+  <text x="360" y="379" text-anchor="middle" font-size="11.5" fill="#1f2328">4. is_cancelled(url, token)? prune &amp; abort before install  -&gt;  5. ONE install_container()</text>
+  <text x="360" y="399" text-anchor="middle" font-size="11.5" fill="#116329">6. fetches.remember(url, size_bytes)  -&gt;  take_if_same(url, token)  -&gt;  complete waiters outside lock</text>
+  <text x="360" y="418" text-anchor="middle" font-size="11" fill="#57606a">Errors take_if_same and fail waiters outside mutex without touching FetchIndex</text>
+
+  <line x1="250" y1="278" x2="250" y2="314" stroke="#1a7f37" stroke-width="1.8" marker-end="url(#arrow-green)"/>
+  <line x1="660" y1="388" x2="700" y2="250" stroke="#0969da" stroke-width="1.6" marker-end="url(#arrow)"/>
+
+  <!-- Per-caller FetchOutcome projection -->
+  <rect x="40" y="464" width="940" height="122" rx="8" fill="#fff5f5" stroke="#cf222e" stroke-width="2.5"/>
+  <text x="510" y="488" text-anchor="middle" font-size="13.5" font-weight="700" fill="#cf222e">Per-Caller FetchOutcome Projection (for_caller / FetchIndex::outcome)</text>
+
+  <rect x="65" y="502" width="280" height="70" rx="6" fill="#ffffff" stroke="#1a7f37" stroke-width="1.5"/>
+  <text x="205" y="523" text-anchor="middle" font-size="12.5" font-weight="700" fill="#116329">timed: true Initiator</text>
+  <text x="205" y="542" text-anchor="middle" font-size="11" font-family="monospace" fill="#1f2328">size_bytes, Some(received),</text>
+  <text x="205" y="558" text-anchor="middle" font-size="11" font-family="monospace" fill="#1f2328">Some(installed) -&gt; decode: Some</text>
+
+  <rect x="370" y="502" width="280" height="70" rx="6" fill="#ffffff" stroke="#cf222e" stroke-width="1.5"/>
+  <text x="510" y="523" text-anchor="middle" font-size="12.5" font-weight="700" fill="#cf222e">timed: true Joiner / AlreadyFetched</text>
+  <text x="510" y="542" text-anchor="middle" font-size="11" font-family="monospace" fill="#1f2328">size_bytes, received: None,</text>
+  <text x="510" y="558" text-anchor="middle" font-size="11" font-family="monospace" fill="#1f2328">installed: None -&gt; fallback delivered</text>
+
+  <rect x="675" y="502" width="280" height="70" rx="6" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+  <text x="815" y="523" text-anchor="middle" font-size="12.5" font-weight="700" fill="#57606a">timed: false (Any Caller)</text>
+  <text x="815" y="544" text-anchor="middle" font-size="11" font-family="monospace" fill="#57606a">FetchOutcome::default()</text>
+  <text x="815" y="560" text-anchor="middle" font-size="11" font-family="monospace" fill="#57606a">(None, None, None)</text>
+
+  <line x1="280" y1="428" x2="220" y2="502" stroke="#1a7f37" stroke-width="1.6" marker-end="url(#arrow-green)"/>
+  <line x1="450" y1="428" x2="495" y2="502" stroke="#cf222e" stroke-width="1.6" marker-end="url(#arrow-focus)"/>
+  <line x1="840" y1="278" x2="570" y2="502" stroke="#cf222e" stroke-width="1.6" marker-end="url(#arrow-focus)"/>
+
+  <!-- Still open sequential boundary note -->
+  <rect x="40" y="604" width="940" height="54" rx="8" fill="#fff8c5" stroke="#bf8700" stroke-width="1.5"/>
+  <text x="510" y="626" text-anchor="middle" font-size="12.5" font-weight="700" fill="#4d2d00">Remaining Boundary Documented in docs/still-ahead.md</text>
+  <text x="510" y="644" text-anchor="middle" font-size="11.5" fill="#6e4700">Sequential ordering where BTS finishes fetchBundle and posts its patch before MTS even calls lynx.fetchBundle remains open (unlike web-core's #bundleLoadCache).</text>
+</svg>
