@@ -365,9 +365,6 @@ impl LynxGroup {
         }
     }
 
-    /// Waits until every dropped view on `bobcat-main` and every worker realm on
-    /// `bobcat-workers` has finished tearing down, returning `false` if either
-    /// thread has ended or trapped.
     pub async fn wait_idle(&self) -> bool {
         if self.inner.workers.trapped().load(Ordering::Acquire) {
             return false;

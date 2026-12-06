@@ -347,22 +347,9 @@ struct WarmGroup {
     wakeup: Arc<CaptureWakeup>,
 }
 
-#[cfg(test)]
-#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
-struct ReuseStats {
-    group_creations: u64,
-    group_reuses: u64,
-    painter_creations: u64,
-    painter_resizes: u64,
-    painter_reuses: u64,
-}
-
 struct WarmCaptureState<P: FrameWriter + 'static> {
-    // Drop the detached GPU target before joining the group's engine threads.
     painter: Option<Painter<P>>,
     group: Option<WarmGroup>,
-    #[cfg(test)]
-    stats: ReuseStats,
 }
 
 impl<P: FrameWriter + 'static> Default for WarmCaptureState<P> {
@@ -370,8 +357,6 @@ impl<P: FrameWriter + 'static> Default for WarmCaptureState<P> {
         Self {
             painter: None,
             group: None,
-            #[cfg(test)]
-            stats: ReuseStats::default(),
         }
     }
 }
@@ -389,10 +374,6 @@ impl<P: FrameWriter + 'static> WarmCaptureState<P> {
             match tokio::time::timeout_at(idle_deadline, warm.group.wait_idle()).await {
                 Ok(true) => {
                     warm.wakeup.drain_pending().await;
-                    #[cfg(test)]
-                    {
-                        self.stats.group_reuses += 1;
-                    }
                 }
                 Ok(false) => {
                     self.group = None;
@@ -417,19 +398,12 @@ impl<P: FrameWriter + 'static> WarmCaptureState<P> {
                 url: url.clone(),
                 source: Box::new(source),
             })?;
-            #[cfg(test)]
-            {
-                self.stats.group_creations += 1;
-            }
             self.group = Some(WarmGroup { group, wakeup });
         }
         Ok(self.group.as_ref().expect("group was initialized"))
     }
 }
 
-/// Ensures `painter.detach()` runs before `view` drops on every exit path,
-/// discards broken painters on render/GPU failure, and tears down the
-/// `LynxGroup` unless the capture finished cleanly without a worker ending.
 struct AttachedSession<'a, F: ResourceFetcher + 'static> {
     painter: &'a mut Option<Painter<F::PlatformFrame>>,
     view: Option<LynxView<F>>,
@@ -604,7 +578,6 @@ async fn attach_painter<F>(
     session: &mut AttachedSession<'_, F>,
     request: &CaptureRequest,
     startup_deadline: tokio::time::Instant,
-    #[cfg(test)] stats: &mut ReuseStats,
 ) -> Result<(), CaptureFailure>
 where
     F: ResourceFetcher + 'static,
@@ -612,16 +585,6 @@ where
     let width = f32::from(request.width);
     let height = f32::from(request.height);
     if let Some(painter) = session.painter.as_mut() {
-        #[cfg(test)]
-        {
-            stats.painter_reuses += 1;
-            if let Ok(expected) =
-                bobcat_core::FrameSize::for_viewport(width, height, DEVICE_PIXEL_RATIO)
-                && painter.frame_size() != expected
-            {
-                stats.painter_resizes += 1;
-            }
-        }
         if let Err(error) = painter.resize(width, height, DEVICE_PIXEL_RATIO) {
             session.painter_failed = true;
             return Err(CaptureFailure::StartView {
@@ -630,10 +593,6 @@ where
             });
         }
     } else {
-        #[cfg(test)]
-        {
-            stats.painter_creations += 1;
-        }
         let painter = tokio::time::timeout_at(
             startup_deadline,
             Painter::with_platform_frames(DrawTarget::Offscreen, width, height, DEVICE_PIXEL_RATIO),
@@ -757,14 +716,7 @@ where
         painter_failed: false,
     };
 
-    attach_painter::<F>(
-        &mut session,
-        request,
-        startup_deadline,
-        #[cfg(test)]
-        &mut state.stats,
-    )
-    .await?;
+    attach_painter::<F>(&mut session, request, startup_deadline).await?;
 
     tokio::time::timeout_at(startup_deadline, async {
         loop {
@@ -1408,41 +1360,45 @@ mod tests {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         let url = Url::parse("file:///card.lynxml").unwrap();
 
-        {
-            let _ = state
+        let initial_wakeup = Arc::clone(
+            &state
                 .acquire_group(deadline, Duration::from_secs(30), &url)
                 .await
-                .expect("initial group starts");
-            assert_eq!(state.stats.group_creations, 1);
-            assert_eq!(state.stats.group_reuses, 0);
-        }
+                .expect("initial group starts")
+                .wakeup,
+        );
+        assert!(state.group.is_some());
+        assert!(state.painter.is_none());
 
-        // Source errors fail before view creation and preserve the warm group.
         let bad_zip = CaptureRequest {
             input: CaptureInput::Zip(b"not a zip".to_vec()),
             ..request()
         };
-        let mut factory = |resources: Resources, _: &mut ViewSources| CaptureView {
-            before_capture: None,
-            resources: move |reports| resources.for_view(reports),
-            native_modules: Vec::new(),
+        let mut views = 0_u32;
+        let mut factory = |resources: Resources, _: &mut ViewSources| {
+            views += 1;
+            CaptureView {
+                before_capture: None,
+                resources: move |reports| resources.for_view(reports),
+                native_modules: Vec::new(),
+            }
         };
         assert!(matches!(
             capture_page(&bad_zip, &mut factory, &mut state).await,
             Err(CaptureFailure::Zip { .. })
         ));
+        assert_eq!(views, 0);
         assert!(state.group.is_some());
 
-        // Subsequent acquire_group reuses the same warm group after wait_idle.
-        let _ = state
-            .acquire_group(deadline, Duration::from_secs(30), &url)
-            .await
-            .expect("warm group is reused");
-        assert_eq!(state.stats.group_creations, 1);
-        assert_eq!(state.stats.group_reuses, 1);
+        let reused_after_source_error = Arc::clone(
+            &state
+                .acquire_group(deadline, Duration::from_secs(30), &url)
+                .await
+                .expect("warm group is reused")
+                .wakeup,
+        );
+        assert!(Arc::ptr_eq(&initial_wakeup, &reused_after_source_error));
 
-        // Creating a view with duplicate native modules fails in create_lynx_view;
-        // the next acquire_group still succeeds cleanly.
         let xml_req = CaptureRequest {
             input: CaptureInput::Bytes(lynxml_solid_color("#ff0000")),
             url: url.clone(),
@@ -1451,29 +1407,39 @@ mod tests {
             timeout: Duration::from_secs(30),
             ..request()
         };
-        let mut dup_factory = |resources: Resources, _sources: &mut ViewSources| CaptureView {
-            before_capture: None,
-            resources: move |reports| resources.for_view(reports),
-            native_modules: vec![Box::new(Dup("Dup")), Box::new(Dup("Dup"))],
+        let mut dup_views = 0_u32;
+        let mut dup_factory = |resources: Resources, _sources: &mut ViewSources| {
+            dup_views += 1;
+            CaptureView {
+                before_capture: None,
+                resources: move |reports| resources.for_view(reports),
+                native_modules: vec![Box::new(Dup("Dup")), Box::new(Dup("Dup"))],
+            }
         };
         assert!(matches!(
             capture_page(&xml_req, &mut dup_factory, &mut state).await,
             Err(CaptureFailure::StartView { .. })
         ));
-        let _ = state
-            .acquire_group(deadline, Duration::from_secs(30), &url)
-            .await
-            .expect("group remains usable after pre-attach StartView error");
-        assert_eq!(state.stats.group_creations, 1);
-        assert_eq!(state.stats.group_reuses, 3);
+        assert_eq!(dup_views, 1);
+        let reused_after_start_error = Arc::clone(
+            &state
+                .acquire_group(deadline, Duration::from_secs(30), &url)
+                .await
+                .expect("group remains usable after pre-attach StartView error")
+                .wakeup,
+        );
+        assert!(Arc::ptr_eq(&initial_wakeup, &reused_after_start_error));
 
-        // Dropping the group simulates recovery after a failed capture.
         state.group = None;
-        let _ = state
-            .acquire_group(deadline, Duration::from_secs(30), &url)
-            .await
-            .expect("missing group is recreated cleanly");
-        assert_eq!(state.stats.group_creations, 2);
+        let recreated_wakeup = Arc::clone(
+            &state
+                .acquire_group(deadline, Duration::from_secs(30), &url)
+                .await
+                .expect("missing group is recreated cleanly")
+                .wakeup,
+        );
+        assert!(state.group.is_some());
+        assert!(!Arc::ptr_eq(&initial_wakeup, &recreated_wakeup));
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -1521,16 +1487,21 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn gpu_reuses_group_and_painter_across_viewport_resizes() {
         let mut state = WarmCaptureState::<std::convert::Infallible>::default();
-        let mut factory = |resources: Resources, _: &mut ViewSources| CaptureView {
-            before_capture: None,
-            resources: move |reports| resources.for_view(reports),
-            native_modules: Vec::new(),
+        let mut views = 0_u32;
+        let mut factory = |resources: Resources, _: &mut ViewSources| {
+            views += 1;
+            CaptureView {
+                before_capture: None,
+                resources: move |reports| resources.for_view(reports),
+                native_modules: Vec::new(),
+            }
         };
         let cases = [
             (64_u16, 64_u16, "#ff0000", [255_u8, 0, 0, 255]),
             (120_u16, 80_u16, "#00ff00", [0, 255, 0, 255]),
             (40_u16, 90_u16, "#0000ff", [0, 0, 255, 255]),
         ];
+        let mut initial_wakeup: Option<Arc<CaptureWakeup>> = None;
         for (width, height, color, expected_pixel) in cases {
             let shot = capture_page(
                 &CaptureRequest {
@@ -1556,16 +1527,108 @@ mod tests {
                     .all(|&pixel| pixel == expected_pixel),
                 "expected {expected_pixel:?} across {width}x{height}"
             );
-        }
-        assert_eq!(
-            state.stats,
-            ReuseStats {
-                group_creations: 1,
-                group_reuses: 2,
-                painter_creations: 1,
-                painter_resizes: 2,
-                painter_reuses: 2,
+
+            let warm = state.group.as_ref().expect("warm group retained");
+            match initial_wakeup.as_ref() {
+                None => initial_wakeup = Some(Arc::clone(&warm.wakeup)),
+                Some(first) => assert!(
+                    Arc::ptr_eq(first, &warm.wakeup),
+                    "warm group is reused across captures"
+                ),
             }
+            let painter = state
+                .painter
+                .as_ref()
+                .expect("painter retained across viewport resizes");
+            assert_eq!(
+                painter.frame_size(),
+                bobcat_core::FrameSize::for_viewport(
+                    f32::from(width),
+                    f32::from(height),
+                    DEVICE_PIXEL_RATIO,
+                )
+                .expect("valid frame size")
+            );
+        }
+        assert_eq!(views, 3);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn gpu_warm_captures_match_cold_shots_in_either_order() {
+        async fn capture_png(
+            state: &mut WarmCaptureState<std::convert::Infallible>,
+            fixture: &str,
+            width: u16,
+            height: u16,
+        ) -> Vec<u8> {
+            let mut factory = |resources: Resources, _: &mut ViewSources| CaptureView {
+                before_capture: None,
+                resources: move |reports| resources.for_view(reports),
+                native_modules: Vec::new(),
+            };
+            let shot = capture_page(
+                &CaptureRequest {
+                    input: CaptureInput::Bytes(fixtures::fixture(fixture).page.to_vec()),
+                    width,
+                    height,
+                    screenshot_settle: Duration::ZERO,
+                    timeout: Duration::from_secs(30),
+                    url: Url::parse(&format!("file:///{fixture}.web.bundle")).expect("fixture URL"),
+                },
+                &mut factory,
+                state,
+            )
+            .await
+            .expect("capture succeeds");
+            prime_radiant::Image::from_rgba8(shot.size.width, shot.size.height, shot.pixels)
+                .expect("valid RGBA capture")
+                .encode_png()
+                .expect("encode PNG")
+        }
+
+        let cold_a = capture_png(
+            &mut WarmCaptureState::default(),
+            "basic-class-selector",
+            640,
+            480,
+        )
+        .await;
+        let cold_b = capture_png(&mut WarmCaptureState::default(), "react-swiper", 800, 600).await;
+
+        let mut warm_ab = WarmCaptureState::default();
+        let ab_a = capture_png(&mut warm_ab, "basic-class-selector", 640, 480).await;
+        let ab_wakeup = Arc::clone(&warm_ab.group.as_ref().expect("warm group retained").wakeup);
+        let ab_b = capture_png(&mut warm_ab, "react-swiper", 800, 600).await;
+        assert!(Arc::ptr_eq(
+            &ab_wakeup,
+            &warm_ab.group.as_ref().expect("warm group retained").wakeup
+        ));
+        assert!(warm_ab.painter.is_some());
+        assert_eq!(
+            ab_a, cold_a,
+            "warm [A, B] first card matches cold PNG byte-for-byte"
+        );
+        assert_eq!(
+            ab_b, cold_b,
+            "warm [A, B] second card matches cold PNG byte-for-byte"
+        );
+
+        let mut warm_ba = WarmCaptureState::default();
+        let ba_b = capture_png(&mut warm_ba, "react-swiper", 800, 600).await;
+        let ba_wakeup = Arc::clone(&warm_ba.group.as_ref().expect("warm group retained").wakeup);
+        let ba_a = capture_png(&mut warm_ba, "basic-class-selector", 640, 480).await;
+        assert!(Arc::ptr_eq(
+            &ba_wakeup,
+            &warm_ba.group.as_ref().expect("warm group retained").wakeup
+        ));
+        assert!(warm_ba.painter.is_some());
+        assert_eq!(
+            ba_b, cold_b,
+            "warm [B, A] first card matches cold PNG byte-for-byte"
+        );
+        assert_eq!(
+            ba_a, cold_a,
+            "warm [B, A] second card matches cold PNG byte-for-byte"
         );
     }
 
@@ -1668,7 +1731,6 @@ mod tests {
             .unwrap();
         assert_eq!(&first.pixels[..4], &[255, 0, 0, 255]);
 
-        // Trigger a startup timeout with an unsettled top-level await.
         let stalled = br#"<lynx engine-version="4.2">
             <script thread="main">
                 await new Promise(() => {});
@@ -1687,7 +1749,6 @@ mod tests {
             .unwrap();
         assert!(matches!(timed_out, Err(CaptureFailure::Timeout { .. })));
 
-        // Next capture after timeout must succeed cleanly with resized viewport.
         let recovered = executor
             .capture(CaptureRequest {
                 input: CaptureInput::Bytes(lynxml_solid_color("#00ff00")),

@@ -136,9 +136,18 @@ Axum accepts HTTP requests concurrently. An eight-item bounded queue feeds
 one dedicated capture thread; each capture owns a fresh view with its resource
 registry while reusing a warm `LynxGroup` (drained with `wait_idle` between
 healthy jobs) and a persistent offscreen painter resized and attached to that
-view, recreating either on failure or timeout. BMP encoding
-runs on Tokio's blocking pool; TOS uploads run asynchronously after capture
-and encoding, without holding the capture thread.
+view, recreating either on failure or timeout. Across sequential warm captures,
+both QuickJS runtimes (`bobcat-main` and `bobcat-workers`, built with
+`memory_limit: None`, retaining runtime atoms, object shapes, built-in module
+registrations, and GC heap), the group's `StylePool`, and the `Painter`'s GPU
+device, rasterizer, and filter/vector caches persist. Between healthy jobs,
+`LynxGroup::wait_idle()` guarantees zero live views on `bobcat-main` and zero
+live worker realms on `bobcat-workers` (releasing `bobcat-internal:worker`'s
+`sharedObject` state and reporting `false` if either thread ended or trapped),
+while `Painter::detach()` clears per-view frame, gesture, scroll, image, and
+timing state and the capture thread drains any stale wakeup permit. BMP
+encoding runs on Tokio's blocking pool; TOS uploads run asynchronously after
+capture and encoding, without holding the capture thread.
 A full/unavailable queue returns `503`; invalid multipart or ZIP input returns
 `400`; a page source that cannot be loaded, a view that cannot start, an engine
 panic and render failures return `422`; capture and multipart upload timeouts
