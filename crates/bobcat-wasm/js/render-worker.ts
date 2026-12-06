@@ -3,7 +3,7 @@ import initWasm, {
   deliverMediaEvent,
   deliverMediaFrame,
 } from '../pkg/bobcat_wasm.js'
-import { createFrameRateMonitor, type FrameRateMonitor } from './frame-rate.ts'
+import { createFrameRateTracker, type FrameRateTracker } from './frame-rate.ts'
 import type {
   EditCommand,
   ExplorerMessage,
@@ -28,7 +28,7 @@ let initialized = false
 let scriptCompletion: Promise<void> | undefined
 let engineEventGeneration = 0
 let requestQueue: Promise<void> = Promise.resolve()
-let frameRateMonitor: FrameRateMonitor | undefined
+let frameRateTracker: FrameRateTracker | undefined
 // Whether the page asked for performance entries. When it did not, no view
 // observes anything and no `setExtraTiming` is sent either.
 let observePerformance = false
@@ -72,13 +72,9 @@ function postResponse(request: number, ok: boolean, error?: unknown): void {
   }
 }
 
-function wakeFrameRate(): void {
-  frameRateMonitor?.wake()
-}
-
 function stopFrameRate(): void {
-  frameRateMonitor?.stop()
-  frameRateMonitor = undefined
+  frameRateTracker?.stop()
+  frameRateTracker = undefined
 }
 
 function reportFatal(error: unknown): void {
@@ -97,12 +93,12 @@ function reportFatal(error: unknown): void {
 // is not.
 const FRAME_INTERVAL_MS = 16
 
-function nextDisplayFrame(): Promise<void> {
+function nextDisplayFrame(): Promise<number> {
   return new Promise((resolve) => {
     if (typeof self.requestAnimationFrame === 'function') {
-      self.requestAnimationFrame(() => resolve())
+      self.requestAnimationFrame(resolve)
     } else {
-      setTimeout(resolve, FRAME_INTERVAL_MS)
+      setTimeout(() => resolve(performance.now()), FRAME_INTERVAL_MS)
     }
   })
 }
@@ -115,13 +111,13 @@ function nextDisplayFrame(): Promise<void> {
 // display's rate, and the engine names no interval for it. A realm timer is
 // not this loop's to wait out either: the engine waits its own out and arms
 // this signal when the round it ran commits.
-async function nextEngineWakeup(): Promise<boolean> {
+async function nextEngineWakeup(): Promise<number | undefined> {
   if (renderer!.owesFrame()) {
-    await nextDisplayFrame()
-    return true
+    return await nextDisplayFrame()
   }
+  frameRateTracker?.markIdle()
   await renderer!.waitForEngineEvent()
-  return false
+  return undefined
 }
 
 // One Explorer message, built by the engine's `ExplorerModule` on this
@@ -216,14 +212,7 @@ async function initialize(message: InitMessage): Promise<void> {
       self.postMessage({ type: 'bobcat-frame-rate', fps } satisfies RenderWorkerMessage)
     }
     if (typeof self.requestAnimationFrame === 'function') {
-      frameRateMonitor = createFrameRateMonitor(
-        (callback) => self.requestAnimationFrame(callback),
-        (id) => self.cancelAnimationFrame(id),
-        report,
-        {
-          isActive: () => running && renderer !== undefined && renderer.owesFrame(),
-        },
-      )
+      frameRateTracker = createFrameRateTracker(report)
     } else {
       report(null)
     }
@@ -325,11 +314,12 @@ async function readBoundedBytes(
 }
 
 async function waitForScriptCompletion(): Promise<void> {
-  wakeFrameRate()
   while (running && renderer !== undefined && !renderer.pump()) {
-    const vsync = await nextEngineWakeup()
-    if (vsync && running) renderer?.vsync()
-    if (!vsync || renderer?.owesFrame()) wakeFrameRate()
+    const vsyncTimestamp = await nextEngineWakeup()
+    if (vsyncTimestamp !== undefined && running && renderer !== undefined) {
+      renderer.vsync()
+      frameRateTracker?.recordFrame(vsyncTimestamp)
+    }
   }
   if (!running || renderer === undefined) {
     throw new Error('Bobcat was disposed before the script completed')
@@ -342,11 +332,13 @@ async function servePage(generation: number): Promise<void> {
   const isCurrent = () =>
     running && renderer !== undefined && generation === engineEventGeneration
   while (isCurrent()) {
-    const vsync = await nextEngineWakeup()
+    const vsyncTimestamp = await nextEngineWakeup()
     if (isCurrent()) {
-      if (vsync) renderer!.vsync()
+      if (vsyncTimestamp !== undefined) {
+        renderer!.vsync()
+        frameRateTracker?.recordFrame(vsyncTimestamp)
+      }
       renderer!.pump()
-      if (!vsync || renderer!.owesFrame()) wakeFrameRate()
     }
   }
 }
@@ -538,7 +530,6 @@ async function dispatchRequest(message: RequestMessage): Promise<void> {
       break
     case 'setDeviceSize':
       renderer.setDeviceSize(message.width, message.height)
-      wakeFrameRate()
       postResponse(request, true)
       break
     case 'setLocale':
@@ -551,7 +542,6 @@ async function dispatchRequest(message: RequestMessage): Promise<void> {
         message.height,
         message.devicePixelRatio,
       )
-      wakeFrameRate()
       postResponse(request, true)
       break
     case 'dispose':
@@ -596,7 +586,6 @@ self.addEventListener('message', (event) => {
           message.buttons,
           message.defaultPrevented,
         )
-        wakeFrameRate()
       } catch (error) {
         reportFatal(error)
       }
@@ -617,7 +606,6 @@ self.addEventListener('message', (event) => {
           message.deltaY,
           message.defaultPrevented,
         )
-        wakeFrameRate()
       } catch (error) {
         reportFatal(error)
       }
@@ -637,7 +625,6 @@ self.addEventListener('message', (event) => {
           message.repeat,
           message.modifiers,
         )
-        wakeFrameRate()
       } catch (error) {
         reportFatal(error)
       }
@@ -651,7 +638,6 @@ self.addEventListener('message', (event) => {
       }
       try {
         applyEdit(message.command)
-        wakeFrameRate()
       } catch (error) {
         reportFatal(error)
       }
@@ -665,7 +651,6 @@ self.addEventListener('message', (event) => {
     // decoder buffer for nothing. A frame of a video closed since is closed
     // there.
     deliverMediaFrame(message.player, message.frame)
-    wakeFrameRate()
   } else if (message?.type === 'bobcat-media-event') {
     // Outside the request queue for the same reason: a report is kept for
     // the host's next turn, which it wakes.
@@ -676,7 +661,6 @@ self.addEventListener('message', (event) => {
     } else {
       deliverMediaEvent(message.player, message.event, 0, 0, 0, '', '')
     }
-    wakeFrameRate()
   } else if (message?.type === 'bobcat-request') {
     const dispatch = async () => {
       try {
