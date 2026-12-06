@@ -205,8 +205,12 @@ type and depends only on `bytes`, `http`, `url`, `serde_json`, `thiserror`,
   finite count the last frame stays. `steps` is the picture's generation.
   `Step::loops_done` is what a step owes a control surface's loop events: a
   completed loop, and whether it was the final one.
-  `ImageDecoder` answers frames through `frames_blocking`/`frames` and
-  `decode_frame_blocking`/`decode_frame`, whose defaults answer one frame;
+  `ImageDecoder` answers frames through `frames_blocking`/`frames`,
+  `decode_frame_blocking`/`decode_frame` (whose defaults answer one frame),
+  and `decode_and_frames_blocking` (whose default calls `decode_blocking` and
+  `frames_blocking` when `format.may_animate()`, and which decoders such as
+  `NativeDecoder` override to decode frame 0 and inspect animation metadata
+  from one container handle);
   its blocking decodes answer CPU pixels (`Bitmap`) and its asynchronous ones
   a `DecodedImage<Self::Frame>` — a `Bitmap` or a `PlatformBitmap` of the
   decoder's own frame type (`ImageDecoder::Frame`, `Threaded`; `Infallible`

@@ -37,6 +37,7 @@ use vant::image::animation::{ImageFrames, Loops};
 
 use super::{Bitmap, DecodeError, target_size};
 use crate::image_header::ImageHeader;
+use crate::mime::ImageFormat;
 
 type CFTypeRef = *const c_void;
 type CFIndex = isize;
@@ -60,6 +61,39 @@ struct CGRect {
     size: CGSize,
 }
 
+type CFAllocatorRetainCallBack = Option<unsafe extern "C" fn(info: *const c_void) -> *const c_void>;
+type CFAllocatorReleaseCallBack = Option<unsafe extern "C" fn(info: *const c_void)>;
+type CFAllocatorCopyDescriptionCallBack =
+    Option<unsafe extern "C" fn(info: *const c_void) -> CFTypeRef>;
+type CFAllocatorAllocateCallBack = Option<
+    unsafe extern "C" fn(alloc_size: CFIndex, hint: usize, info: *mut c_void) -> *mut c_void,
+>;
+type CFAllocatorReallocateCallBack = Option<
+    unsafe extern "C" fn(
+        ptr: *mut c_void,
+        newsize: CFIndex,
+        hint: usize,
+        info: *mut c_void,
+    ) -> *mut c_void,
+>;
+type CFAllocatorDeallocateCallBack =
+    Option<unsafe extern "C" fn(ptr: *mut c_void, info: *mut c_void)>;
+type CFAllocatorPreferredSizeCallBack =
+    Option<unsafe extern "C" fn(size: CFIndex, hint: usize, info: *mut c_void) -> CFIndex>;
+
+#[repr(C)]
+struct CFAllocatorContext {
+    version: CFIndex,
+    info: *mut c_void,
+    retain: CFAllocatorRetainCallBack,
+    release: CFAllocatorReleaseCallBack,
+    copy_description: CFAllocatorCopyDescriptionCallBack,
+    allocate: CFAllocatorAllocateCallBack,
+    reallocate: CFAllocatorReallocateCallBack,
+    deallocate: CFAllocatorDeallocateCallBack,
+    preferred_size: CFAllocatorPreferredSizeCallBack,
+}
+
 #[repr(C)]
 struct CFDictionaryCallBacks {
     version: CFIndex,
@@ -81,7 +115,16 @@ unsafe extern "C" {
     static kCFTypeDictionaryKeyCallBacks: CFDictionaryCallBacks;
     static kCFTypeDictionaryValueCallBacks: CFDictionaryCallBacks;
     static kCFBooleanTrue: CFTypeRef;
+    fn CFAllocatorCreate(allocator: CFTypeRef, context: *mut CFAllocatorContext) -> CFTypeRef;
     fn CFDataCreate(allocator: CFTypeRef, bytes: *const u8, length: CFIndex) -> CFTypeRef;
+    fn CFDataCreateWithBytesNoCopy(
+        allocator: CFTypeRef,
+        bytes: *const u8,
+        length: CFIndex,
+        bytes_deallocator: CFTypeRef,
+    ) -> CFTypeRef;
+    #[cfg(test)]
+    fn CFRetain(cf: CFTypeRef) -> CFTypeRef;
     fn CFRelease(cf: CFTypeRef);
     fn CFDictionaryCreate(
         allocator: CFTypeRef,
@@ -215,7 +258,39 @@ pub(crate) fn decode(
 }
 
 pub(crate) fn frames(bytes: &[u8]) -> Result<ImageFrames, DecodeError> {
-    let source = ImageSource::open(bytes)?;
+    if let Some(source) = Opened::find_borrowed(bytes) {
+        let source = source.lock().unwrap_or_else(PoisonError::into_inner);
+        return frames_from(&source);
+    }
+    frames_from(&ImageSource::open(bytes)?)
+}
+
+pub(crate) fn decode_and_frames(
+    bytes: &Bytes,
+    format: ImageFormat,
+    header: Option<ImageHeader>,
+    max: (u32, u32),
+) -> Result<(Bitmap, Option<ImageFrames>), DecodeError> {
+    if !format.may_animate() {
+        let source = ImageSource::open_owned(bytes.clone())?;
+        return Ok((decode_from(&source, header, 0, max)?, None));
+    }
+    if let Some(source) = Opened::find(bytes) {
+        let source = source.lock().unwrap_or_else(PoisonError::into_inner);
+        let bitmap = decode_from(&source, header, 0, max)?;
+        let frames = frames_from(&source).ok().filter(ImageFrames::is_animated);
+        return Ok((bitmap, frames));
+    }
+    let source = ImageSource::open_owned(bytes.clone())?;
+    let bitmap = decode_from(&source, header, 0, max)?;
+    let frames = frames_from(&source).ok().filter(ImageFrames::is_animated);
+    if frames.is_some() {
+        Opened::insert_source(bytes.clone(), source);
+    }
+    Ok((bitmap, frames))
+}
+
+fn frames_from(source: &ImageSource) -> Result<ImageFrames, DecodeError> {
     // SAFETY: the source is live.
     let count = unsafe { CGImageSourceGetCount(source.source.0) };
     if count <= 1 {
@@ -298,6 +373,7 @@ pub(crate) fn forget_frames(bytes: &Bytes) {
 }
 
 const OPEN_ANIMATIONS: usize = 16;
+const OPEN_ANIMATION_BYTES: usize = 16 * 1024 * 1024;
 
 static OPENED: Mutex<Vec<Opened>> = Mutex::new(Vec::new());
 
@@ -308,40 +384,73 @@ struct Opened {
 }
 
 impl Opened {
-    fn is(&self, bytes: &Bytes) -> bool {
+    fn next_use() -> u64 {
+        static LOOKUPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        LOOKUPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn is(&self, bytes: &[u8]) -> bool {
         self.bytes.as_ptr() == bytes.as_ptr() && self.bytes.len() == bytes.len()
     }
 
-    fn source(bytes: &Bytes) -> Result<Arc<Mutex<ImageSource>>, DecodeError> {
-        static LOOKUPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let used = LOOKUPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        {
-            let mut opened = OPENED.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(entry) = opened.iter_mut().find(|entry| entry.is(bytes)) {
-                entry.used = used;
-                return Ok(Arc::clone(&entry.source));
-            }
-        }
-        let source = Arc::new(Mutex::new(ImageSource::open(bytes)?));
+    fn find_borrowed(bytes: &[u8]) -> Option<Arc<Mutex<ImageSource>>> {
+        let used = Self::next_use();
         let mut opened = OPENED.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(entry) = opened.iter().find(|entry| entry.is(bytes)) {
-            return Ok(Arc::clone(&entry.source));
+        let entry = opened.iter_mut().find(|entry| entry.is(bytes))?;
+        entry.used = used;
+        Some(Arc::clone(&entry.source))
+    }
+
+    fn find(bytes: &Bytes) -> Option<Arc<Mutex<ImageSource>>> {
+        Self::find_borrowed(bytes)
+    }
+
+    fn insert_source(bytes: Bytes, source: ImageSource) -> Arc<Mutex<ImageSource>> {
+        Self::insert_source_with_limits(bytes, source, OPEN_ANIMATIONS, OPEN_ANIMATION_BYTES)
+    }
+
+    fn insert_source_with_limits(
+        bytes: Bytes,
+        source: ImageSource,
+        max_entries: usize,
+        max_bytes: usize,
+    ) -> Arc<Mutex<ImageSource>> {
+        let used = Self::next_use();
+        let source = Arc::new(Mutex::new(source));
+        let mut opened = OPENED.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(entry) = opened.iter_mut().find(|entry| entry.is(&bytes)) {
+            entry.used = used;
+            return Arc::clone(&entry.source);
         }
-        if opened.len() >= OPEN_ANIMATIONS
-            && let Some(oldest) = opened
+        let mut total_bytes: usize = opened.iter().map(|entry| entry.bytes.len()).sum();
+        while opened.len() >= max_entries
+            || (!opened.is_empty() && total_bytes.saturating_add(bytes.len()) > max_bytes)
+        {
+            let Some(oldest) = opened
                 .iter()
                 .enumerate()
                 .min_by_key(|(_, entry)| entry.used)
                 .map(|(index, _)| index)
-        {
+            else {
+                break;
+            };
+            total_bytes -= opened[oldest].bytes.len();
             opened.swap_remove(oldest);
         }
         opened.push(Self {
-            bytes: bytes.clone(),
+            bytes,
             source: Arc::clone(&source),
             used,
         });
-        Ok(source)
+        source
+    }
+
+    fn source(bytes: &Bytes) -> Result<Arc<Mutex<ImageSource>>, DecodeError> {
+        if let Some(existing) = Self::find(bytes) {
+            return Ok(existing);
+        }
+        let source = ImageSource::open_owned(bytes.clone())?;
+        Ok(Self::insert_source(bytes.clone(), source))
     }
 
     fn forget(bytes: &Bytes) {
@@ -405,19 +514,82 @@ fn max_pixel_for(source: (u32, u32), max: (u32, u32)) -> i32 {
     i32::try_from(longest).unwrap_or(i32::MAX)
 }
 
+unsafe extern "C" fn drop_bytes_deallocator(_ptr: *mut c_void, info: *mut c_void) {
+    if !info.is_null() {
+        // SAFETY: `info` came from `Box::into_raw(Box::new(bytes))` in
+        // `bytes_cf_data` and is passed to `deallocate` once when `CFData`
+        // drops its backing buffer.
+        drop(unsafe { Box::from_raw(info.cast::<Bytes>()) });
+    }
+}
+
+fn bytes_cf_data(bytes: Bytes) -> Result<Owned, DecodeError> {
+    if bytes.is_empty() {
+        return Err(DecodeError::Malformed("the image has no frames".to_owned()));
+    }
+    let length = CFIndex::try_from(bytes.len()).map_err(|_| {
+        DecodeError::Malformed("the image is larger than CFData can hold".to_owned())
+    })?;
+    let boxed = Box::new(bytes);
+    let ptr = boxed.as_ptr();
+    let info = Box::into_raw(boxed);
+    let mut context = CFAllocatorContext {
+        version: 0,
+        info: info.cast::<c_void>(),
+        retain: None,
+        release: None,
+        copy_description: None,
+        allocate: None,
+        reallocate: None,
+        deallocate: Some(drop_bytes_deallocator),
+        preferred_size: None,
+    };
+    // SAFETY: `context` lives across `CFAllocatorCreate`, which copies it;
+    // `info` is an owned `Box<Bytes>` freed on failure or in `deallocate`.
+    let allocator = Owned(unsafe { CFAllocatorCreate(std::ptr::null(), &raw mut context) });
+    if allocator.0.is_null() {
+        // SAFETY: `CFAllocatorCreate` returned null, so `deallocate` will never run.
+        drop(unsafe { Box::from_raw(info) });
+        return Err(DecodeError::Malformed(
+            "CFAllocatorCreate failed".to_owned(),
+        ));
+    }
+    // SAFETY: `ptr` points to `length` bytes owned by the `Bytes` inside
+    // `info`, which `allocator` keeps live until `CFData`'s retain count hits zero.
+    let data =
+        Owned(unsafe { CFDataCreateWithBytesNoCopy(std::ptr::null(), ptr, length, allocator.0) });
+    if data.0.is_null() {
+        // SAFETY: `CFDataCreateWithBytesNoCopy` returned null without creating
+        // a `CFData`, so `deallocate` will not run for `info`.
+        drop(unsafe { Box::from_raw(info) });
+        return Err(DecodeError::Malformed(
+            "CFDataCreateWithBytesNoCopy failed".to_owned(),
+        ));
+    }
+    Ok(data)
+}
+
 struct ImageSource {
     source: Owned,
-    _data: Owned,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "keeps the CFData alive for ImageIO")
+    )]
+    data: Owned,
 }
 
 // SAFETY: a `CoreFoundation` object's reference count is atomic, so the
-// source and its data may be released on any thread, and an `ImageIO` source
-// is used from one thread at a time: by the decode that opened it, or behind
-// the mutex of its `Opened` entry.
+// source and its data (including any `Box<Bytes>` dropped by its custom
+// `CFAllocator`) may be released on any thread; `Bytes` is `Send + Sync`;
+// and an `ImageIO` source is used from one thread at a time: by the decode
+// that opened it, or behind the per-entry mutex of `Opened`.
 unsafe impl Send for ImageSource {}
 
 impl ImageSource {
     fn open(bytes: &[u8]) -> Result<Self, DecodeError> {
+        if bytes.is_empty() {
+            return Err(DecodeError::Malformed("the image has no frames".to_owned()));
+        }
         let length = CFIndex::try_from(bytes.len()).map_err(|_| {
             DecodeError::Malformed("the image is larger than CFData can hold".to_owned())
         })?;
@@ -426,6 +598,14 @@ impl ImageSource {
         if data.0.is_null() {
             return Err(DecodeError::Malformed("CFDataCreate failed".to_owned()));
         }
+        Self::from_data(data)
+    }
+
+    fn open_owned(bytes: Bytes) -> Result<Self, DecodeError> {
+        Self::from_data(bytes_cf_data(bytes)?)
+    }
+
+    fn from_data(data: Owned) -> Result<Self, DecodeError> {
         // SAFETY: the data object is live; a null source means `ImageIO` does
         // not recognise the container at all.
         let source = Owned(unsafe { CGImageSourceCreateWithData(data.0, std::ptr::null()) });
@@ -438,10 +618,7 @@ impl ImageSource {
         if unsafe { CGImageSourceGetCount(source.0) } == 0 {
             return Err(DecodeError::Malformed("the image has no frames".to_owned()));
         }
-        Ok(Self {
-            source,
-            _data: data,
-        })
+        Ok(Self { source, data })
     }
 
     fn intrinsic_size(&self, header: Option<ImageHeader>) -> (u32, u32) {
@@ -595,19 +772,62 @@ impl Drop for CgImage {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex, PoisonError};
+
     use bytes::Bytes;
 
-    use super::{Opened, decode_frame, forget_frames};
+    use super::{
+        CFRelease, CFRetain, ImageSource, OPEN_ANIMATIONS, Opened, bytes_cf_data, decode,
+        decode_and_frames, decode_frame, decode_from, forget_frames, frames,
+    };
+    use crate::mime::ImageFormat;
+
+    static TEST_CACHE_LOCK: Mutex<()> = Mutex::new(());
+
+    struct TrackedOwner {
+        bytes: Vec<u8>,
+        dropped: Arc<AtomicBool>,
+    }
+
+    impl AsRef<[u8]> for TrackedOwner {
+        fn as_ref(&self) -> &[u8] {
+            &self.bytes
+        }
+    }
+
+    impl Drop for TrackedOwner {
+        fn drop(&mut self) {
+            self.dropped.store(true, Ordering::Release);
+        }
+    }
+
+    fn tracked_bytes(raw: &[u8]) -> (Bytes, Arc<AtomicBool>) {
+        let dropped = Arc::new(AtomicBool::new(false));
+        let bytes = Bytes::from_owner(TrackedOwner {
+            bytes: raw.to_vec(),
+            dropped: Arc::clone(&dropped),
+        });
+        (bytes, dropped)
+    }
+
+    fn fixture(name: &str) -> Bytes {
+        Bytes::from(
+            std::fs::read(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures/animated")
+                    .join(name),
+            )
+            .expect("the animated fixture"),
+        )
+    }
 
     #[test]
     fn an_animation_s_source_stays_open_until_its_frames_are_forgotten() {
-        let bytes = Bytes::from(
-            std::fs::read(
-                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("tests/fixtures/animated/rgb-twice.gif"),
-            )
-            .expect("the GIF fixture"),
-        );
+        let _guard = TEST_CACHE_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let bytes = fixture("rgb-twice.gif");
         assert!(!Opened::is_open(&bytes));
         for index in 0..3 {
             decode_frame(&bytes, None, index, (8, 8)).expect("a frame");
@@ -617,5 +837,144 @@ mod tests {
         assert!(!Opened::is_open(&copy), "keyed by allocation, not content");
         forget_frames(&bytes);
         assert!(!Opened::is_open(&bytes));
+    }
+
+    #[test]
+    fn decode_and_frames_reuses_one_source_across_frames_and_matches_uncached_pixels() {
+        let _guard = TEST_CACHE_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let bytes = fixture("rgb-twice.gif");
+        let (frame0, image_frames) =
+            decode_and_frames(&bytes, ImageFormat::Gif, None, (64, 64)).expect("decode_and_frames");
+        assert!(image_frames.is_some());
+        let first = Opened::find(&bytes).expect("cached after decode_and_frames");
+
+        let queried = frames(&bytes).expect("frames hit cached source");
+        assert!(queried.is_animated());
+        let second = Opened::find(&bytes).expect("still cached after frames");
+        assert!(Arc::ptr_eq(&first, &second));
+
+        for index in 0..3 {
+            let cached = decode_frame(&bytes, None, index, (64, 64)).expect("cached frame");
+            let current = Opened::find(&bytes).expect("still cached after decode_frame");
+            assert!(Arc::ptr_eq(&first, &current));
+
+            let uncached_bytes = Bytes::from(bytes.to_vec());
+            let uncached =
+                decode_frame(&uncached_bytes, None, index, (64, 64)).expect("uncached frame");
+            forget_frames(&uncached_bytes);
+            assert_eq!(cached.width, uncached.width);
+            assert_eq!(cached.height, uncached.height);
+            assert_eq!(cached.source_width, uncached.source_width);
+            assert_eq!(cached.source_height, uncached.source_height);
+            assert_eq!(cached.premultiplied, uncached.premultiplied);
+            assert_eq!(cached.rgba, uncached.rgba, "frame {index} pixels match");
+            if index == 0 {
+                assert_eq!(frame0.rgba, cached.rgba);
+            }
+        }
+        drop(first);
+        drop(second);
+        forget_frames(&bytes);
+        assert!(!Opened::is_open(&bytes));
+    }
+
+    #[test]
+    fn still_images_skip_opened_cache_and_cfallocator_releases_bytes_on_last_cfrelease() {
+        let _guard = TEST_CACHE_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut png_bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut png_bytes, 4, 4);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().expect("png header");
+            writer
+                .write_image_data(&[255; 4 * 4 * 4])
+                .expect("png data");
+        }
+        let still = Bytes::from(png_bytes);
+        let decoded = decode(&still, None, (64, 64)).expect("decode still png");
+        assert_eq!((decoded.width, decoded.height), (4, 4));
+        assert!(!Opened::is_open(&still));
+
+        let (bitmap, image_frames) =
+            decode_and_frames(&still, ImageFormat::Png, None, (64, 64)).expect("still png");
+        assert_eq!((bitmap.width, bitmap.height), (4, 4));
+        assert!(image_frames.is_none());
+        assert!(!Opened::is_open(&still));
+
+        let (owned, dropped) = tracked_bytes(&still);
+        let cf_data = bytes_cf_data(owned).expect("cf_data");
+        assert!(!dropped.load(Ordering::Acquire));
+        // SAFETY: `cf_data.0` is a live CFDataRef.
+        let retained = unsafe { CFRetain(cf_data.0) };
+        drop(cf_data);
+        assert!(
+            !dropped.load(Ordering::Acquire),
+            "CFAllocator must keep Bytes alive while CoreFoundation holds a retain"
+        );
+        // SAFETY: `retained` holds the remaining CoreFoundation retain on `cf_data`.
+        unsafe { CFRelease(retained) };
+        assert!(
+            dropped.load(Ordering::Acquire),
+            "CFAllocator deallocate callback must drop Box<Bytes> when retain count reaches zero"
+        );
+
+        for sample in [still, fixture("rgb-twice.gif"), fixture("rgb-thrice.webp")] {
+            let (owned, dropped) = tracked_bytes(&sample);
+            let source = ImageSource::open_owned(owned).expect("open_owned");
+            let _ = decode_from(&source, None, 0, (64, 64)).expect("decode_from");
+            // SAFETY: `source.data.0` is a live CFDataRef.
+            let extra = unsafe { CFRetain(source.data.0) };
+            drop(source);
+            assert!(
+                !dropped.load(Ordering::Acquire),
+                "Bytes must remain live until external CFData retains release"
+            );
+            // SAFETY: `extra` is the explicit retain acquired above.
+            unsafe { CFRelease(extra) };
+            assert!(dropped.load(Ordering::Acquire));
+        }
+    }
+
+    #[test]
+    fn opened_cache_evicts_oldest_entries_by_count_and_byte_budget() {
+        let _guard = TEST_CACHE_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let raw = fixture("rgb-twice.gif");
+        let clones: Vec<Bytes> = (0..=OPEN_ANIMATIONS)
+            .map(|_| Bytes::from(raw.to_vec()))
+            .collect();
+        for bytes in &clones {
+            let _ = decode_and_frames(bytes, ImageFormat::Gif, None, (8, 8))
+                .expect("decode_and_frames");
+        }
+        assert!(
+            !Opened::is_open(&clones[0]),
+            "oldest entry must be evicted once cache exceeds OPEN_ANIMATIONS"
+        );
+        assert!(Opened::is_open(&clones[OPEN_ANIMATIONS]));
+        for bytes in &clones {
+            forget_frames(bytes);
+        }
+
+        let a = Bytes::from(raw.to_vec());
+        let b = Bytes::from(raw.to_vec());
+        let source_a = ImageSource::open_owned(a.clone()).expect("open a");
+        let source_b = ImageSource::open_owned(b.clone()).expect("open b");
+        let budget = a.len();
+        Opened::insert_source_with_limits(a.clone(), source_a, OPEN_ANIMATIONS, budget);
+        assert!(Opened::is_open(&a));
+        Opened::insert_source_with_limits(b.clone(), source_b, OPEN_ANIMATIONS, budget);
+        assert!(
+            !Opened::is_open(&a),
+            "exceeding byte budget must evict oldest entry"
+        );
+        assert!(Opened::is_open(&b));
+        forget_frames(&b);
     }
 }

@@ -314,6 +314,24 @@ pub trait ImageDecoder: Threaded {
         max: (u32, u32),
     ) -> Result<Bitmap, DecodeError>;
 
+    fn decode_and_frames_blocking(
+        &self,
+        bytes: &Bytes,
+        format: ImageFormat,
+        header: Option<ImageHeader>,
+        max: (u32, u32),
+    ) -> Result<(Bitmap, Option<ImageFrames>), DecodeError> {
+        let bitmap = self.decode_blocking(bytes, format, header, max)?;
+        let frames = if format.may_animate() {
+            self.frames_blocking(bytes, format, header)
+                .ok()
+                .filter(ImageFrames::is_animated)
+        } else {
+            None
+        };
+        Ok((bitmap, frames))
+    }
+
     fn decode(
         &self,
         bytes: Bytes,
