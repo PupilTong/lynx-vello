@@ -586,6 +586,12 @@ impl<N: Copy> HoistedPass<N> {
             if idx < len {
                 continue;
             }
+            if let (Some(expected), Some(actual)) =
+                (self.cached_revision, tree.hoisted_revision(state, node))
+                && expected != actual
+            {
+                continue;
+            }
             if self.cached_revision.is_none() && done > 0 {
                 let fresh = tree.hoisted_children(state, node);
                 let total = fresh
@@ -2314,7 +2320,7 @@ mod tests {
         slots: Vec<crate::tree::LayoutSlot>,
         hoisted: Vec<crate::tree::HoistedChild<usize>>,
         revision: u64,
-        spawn_nested: bool,
+        spawn_nested: Option<(usize, usize, crate::tree::HoistedChild<usize>)>,
     }
 
     struct HoistedMockTree {
@@ -2393,11 +2399,11 @@ mod tests {
         ) {
             self.laid_out_order.borrow_mut().push(node);
             state.slots[node].set_unrounded(layout);
-            if state.spawn_nested && node == 1 {
-                state.spawn_nested = false;
-                state
-                    .hoisted
-                    .insert(1, crate::tree::HoistedChild { node: 5, via: 1 });
+            if let Some((trigger, insert_at, nested)) = state.spawn_nested
+                && node == trigger
+            {
+                state.spawn_nested = None;
+                state.hoisted.insert(insert_at, nested);
                 state.revision += 1;
             }
         }
@@ -2414,8 +2420,6 @@ mod tests {
 
     #[test]
     fn hoisted_pass_hoists_collection_out_of_loop_and_handles_revision_updates() {
-        // Case 1: With revision tracking and 4 hoisted children across multiple
-        // `before` / `inside` / `rest` calls, `hoisted_children` is called ONCE.
         let tree = HoistedMockTree::new(true);
         let mut state = HoistedMockState {
             slots: (0..6).map(|_| crate::tree::LayoutSlot::default()).collect(),
@@ -2426,7 +2430,7 @@ mod tests {
                 crate::tree::HoistedChild { node: 4, via: 5 },
             ],
             revision: 1,
-            spawn_nested: false,
+            spawn_nested: None,
         };
         for (node, slot) in state.slots.iter_mut().enumerate().skip(1).take(4) {
             slot.static_position = Point::new(f32::from(u8::try_from(node).unwrap()) * 5.0, 3.0);
@@ -2449,8 +2453,6 @@ mod tests {
             );
         }
 
-        // Case 2: If `lay_out_hoisted` mutates hoisted registry (bumping revision),
-        // `HoistedPass` detects the new revision and lays out the newly registered child.
         let tree = HoistedMockTree::new(true);
         let mut state = HoistedMockState {
             slots: (0..6).map(|_| crate::tree::LayoutSlot::default()).collect(),
@@ -2459,15 +2461,13 @@ mod tests {
                 crate::tree::HoistedChild { node: 2, via: 3 },
             ],
             revision: 1,
-            spawn_nested: true,
+            spawn_nested: Some((1, 1, crate::tree::HoistedChild { node: 5, via: 1 })),
         };
         let mut pass = HoistedPass::new(Size::new(100.0, 100.0), Edges::ZERO, false, None);
         pass.rest(&tree, &mut state, 0);
         assert_eq!(*tree.laid_out_order.borrow(), vec![1, 5, 2]);
         assert_eq!(tree.hoisted_calls.get(), 2);
 
-        // Case 3: Without `hoisted_revision` (`None`), a single batch of 4 hoisted children
-        // queries `hoisted_children` at most twice (never O(H) per item).
         let tree = HoistedMockTree::new(false);
         let mut state = HoistedMockState {
             slots: (0..6).map(|_| crate::tree::LayoutSlot::default()).collect(),
@@ -2478,11 +2478,29 @@ mod tests {
                 crate::tree::HoistedChild { node: 4, via: 3 },
             ],
             revision: 1,
-            spawn_nested: false,
+            spawn_nested: None,
         };
         let mut pass = HoistedPass::new(Size::new(100.0, 100.0), Edges::ZERO, false, None);
         pass.rest(&tree, &mut state, 0);
         assert_eq!(*tree.laid_out_order.borrow(), vec![1, 2, 3, 4]);
+        assert_eq!(tree.hoisted_calls.get(), 2);
+    }
+
+    #[test]
+    fn hoisted_pass_processes_nested_child_spawned_by_last_cached_entry() {
+        let tree = HoistedMockTree::new(true);
+        let mut state = HoistedMockState {
+            slots: (0..6).map(|_| crate::tree::LayoutSlot::default()).collect(),
+            hoisted: vec![
+                crate::tree::HoistedChild { node: 1, via: 1 },
+                crate::tree::HoistedChild { node: 2, via: 3 },
+            ],
+            revision: 1,
+            spawn_nested: Some((2, 2, crate::tree::HoistedChild { node: 5, via: 4 })),
+        };
+        let mut pass = HoistedPass::new(Size::new(100.0, 100.0), Edges::ZERO, false, None);
+        pass.rest(&tree, &mut state, 0);
+        assert_eq!(*tree.laid_out_order.borrow(), vec![1, 2, 5]);
         assert_eq!(tree.hoisted_calls.get(), 2);
     }
 }
