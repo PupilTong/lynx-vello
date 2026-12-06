@@ -687,8 +687,6 @@ fn move_selection(
     let mut selection = step(&current);
     if granularity == Granularity::Character {
         let unit = |selection: &Selection| paragraph.map.byte_to_unit(selection.focus().index());
-        // Cross arbitrarily many zero-unit inline edge clusters in one press,
-        // bounded by the shaped text's byte length + 1 so termination is guaranteed.
         let max_steps = layout.text_len().saturating_add(1);
         let mut from = current;
         for _ in 0..max_steps {

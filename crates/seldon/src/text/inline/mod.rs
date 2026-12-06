@@ -1054,10 +1054,25 @@ mod tests {
         );
         assert_eq!(
             context.shape_count(),
-            3,
-            "cached style and resolved-font fallback hit without re-probing",
+            4,
+            "cached style hits without re-probing; new family list probes once via Parley",
         );
         assert_eq!(second.boxes.areas, vec![(8.0, 2.0), (8.0, 2.0)]);
+
+        let third = InlineFlow::new(
+            &mut context,
+            InlineFlowStyle {
+                strut: styles[0].clone(),
+                ..InlineFlowStyle::default()
+            },
+            &second_items,
+        );
+        assert_eq!(
+            context.shape_count(),
+            5,
+            "both cached styles hit without re-probing",
+        );
+        assert_eq!(third.boxes.areas, vec![(8.0, 2.0), (8.0, 2.0)]);
     }
 
     #[test]
@@ -1089,7 +1104,6 @@ mod tests {
             vertical_align: VerticalAlign::Baseline,
         });
 
-        // Mix empty inline boxes, 12 nested spans, atoms, and multi-byte UTF-8.
         let mut items = vec![run("a")];
         items.push(open(2.0, 3.0));
         items.push(InlineFlowItem::Close);
@@ -1118,7 +1132,6 @@ mod tests {
         flow.set_atom_size(trailing_atom_item, Size::new(12.0, 10.0), None);
         flow.commit(&mut context, BlockConstraint::new(None, 0.0));
 
-        // Source units: "a" (1) + "😀" (2) + "中" (1) + atom (1) + "z" (1) + atom (1) = 7 units.
         let map = flow.offset_map();
         assert_eq!(map.source_len(), 7);
         assert_eq!(flow.atoms().len(), 2);

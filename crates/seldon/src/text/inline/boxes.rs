@@ -139,7 +139,7 @@ pub(super) fn content_areas(context: &mut TextContext, specs: &[BoxSpec]) -> Vec
         }
         let area = match context.cached_content_area(style) {
             Ok(area) => area,
-            Err((hash, font_key)) => {
+            Err(hash) => {
                 let spans = [ShapeSpan {
                     bytes: 0..PROBE.len(),
                     style,
@@ -155,7 +155,7 @@ pub(super) fn content_areas(context: &mut TextContext, specs: &[BoxSpec]) -> Vec
                 })
                 .flatten()
                 .unwrap_or((style.font_size, 0.0));
-                context.store_content_area(hash, style, font_key, area);
+                context.store_content_area(hash, style, area);
                 area
             }
         };
