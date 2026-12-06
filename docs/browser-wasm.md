@@ -17,18 +17,18 @@ browser UI thread
 Render Worker
   initializes shared Wasm
   owns one Painter over the transferred canvas, for its whole life
+  owns one SharedStylePool (built lazily on first load, reused across navigations)
   owns the opaque LynxView of the current page + the resource registry
   owns vello_gpu/wgpu/OffscreenCanvas
   └── core wasm_thread spawn, two Workers per LynxGroup
       ├── Lynx main/VM Worker (bobcat-main)
       │   ├── owner-thread-bound QuickJS realm per view
       │   ├── the realm's own document + Element PAPI
-      │   ├── index 0 of its group's Stylo pool, whose
-      │   │   other members it wasm_thread-spawns
       │   └── one message sender on the worker-realm Worker
       └── worker-realm Worker (bobcat-workers)
           └── its own QuickJS runtime: one realm and one task
               per live Worker of any view in the group
+  └── shared Stylo pool Workers (spawned once via SharedStylePool, reused across loads)
 ```
 
 **The painter outlives the pages.** `BobcatRenderer` builds one `Painter` over
@@ -56,9 +56,10 @@ The Render Worker calls `configure_wasm_workers` once, then sizes its
 over it — a host that owns the surface's backing store has to size it before
 it hands the target over. That core API configures the worker
 bootstrap used by the engine-owned Lynx main Worker, the group's worker-realm
-Worker, the wasm32 alarm Worker, and the group's Stylo
+Worker, the wasm32 alarm Worker, and the renderer's shared Stylo
 Rayon pool. The Wasm embedder does not take a document owner or initialize
-Stylo itself. One Wasm instance owns one `BobcatRenderer`, one painter, and a
+Stylo itself. One Wasm instance owns one `BobcatRenderer`, one painter, one
+lazily built `SharedStylePool`, and a
 sequence of non-overlapping groups and views — none
 until the first load, each later load dropping the current pair. Dropping the
 view ends its task, which releases the realm, the document that realm created,
@@ -78,11 +79,11 @@ inside a job, which on this target is the same primitive it is natively — the
 Worker is already inside one, with atomics — so nothing about the wait is
 wasm-specific.
 
-The Render Worker is not a member of any style pool. Each group's Lynx-main
-Worker is index zero of the pool it builds, taken over in place by rayon's
-`use_current_thread`, and the count `BobcatRenderer::create` is given includes
-it — so the facade asks for the machine's threads less the Render Worker. A
-pool retires with the group that built it.
+The Render Worker is not a member of the style pool, nor is `bobcat-main`:
+`BobcatRenderer` builds one `SharedStylePool` (`StyleThreads::for_parallelism`)
+on first load without `use_current_thread` and passes it to every subsequent
+`LynxGroup::with_style_pool`, so its style Workers stay alive across page loads
+and retire only when the renderer is disposed.
 
 ## Resource and script boundaries
 

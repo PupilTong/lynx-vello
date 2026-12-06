@@ -24,8 +24,8 @@ use crate::resource::{
 };
 use crate::style::PreparsedStyleSheet;
 use crate::view::{
-    DrawTarget, EngineEvent, EventRequester, LynxGroup, LynxView, NoWakeup, StyleThreads,
-    ViewSources,
+    DrawTarget, EngineEvent, EventRequester, LynxGroup, LynxView, NoWakeup, SharedStylePool,
+    StyleThreads, ViewSources,
 };
 
 #[path = "../../../packages/reactlynx-test-fixtures/fixtures.rs"]
@@ -264,6 +264,7 @@ pub(crate) struct TestViewSpec {
     target: TestTarget,
     width: f32,
     height: f32,
+    style_pool: Option<SharedStylePool>,
     #[cfg(feature = "devtools")]
     devtools: bool,
 }
@@ -309,6 +310,7 @@ impl TestViewSpec {
             target: TestTarget::None,
             width: 393.0,
             height: 727.0,
+            style_pool: None,
             #[cfg(feature = "devtools")]
             devtools: false,
         }
@@ -346,6 +348,11 @@ impl TestViewSpec {
             family.to_owned(),
             terminus::link::FontBlob::from_static(bytes),
         ));
+        self
+    }
+
+    pub(crate) fn with_style_pool(mut self, pool: SharedStylePool) -> Self {
+        self.style_pool = Some(pool);
         self
     }
 
@@ -460,6 +467,7 @@ impl TestViewSpec {
             target,
             width,
             height,
+            style_pool,
             #[cfg(feature = "devtools")]
             devtools,
         } = self;
@@ -496,9 +504,11 @@ impl TestViewSpec {
             fetch_requests: Mutex::default(),
         });
         block_on(async move {
-            let group = LynxGroup::new(requester, StyleThreads::Sequential)
-                .await
-                .expect("the test group starts");
+            let group = match style_pool {
+                Some(pool) => LynxGroup::with_style_pool(requester, &pool).await,
+                None => LynxGroup::new(requester, StyleThreads::Sequential).await,
+            }
+            .expect("the test group starts");
             let view = group
                 .create_lynx_view(
                     width,

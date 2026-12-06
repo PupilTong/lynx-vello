@@ -358,3 +358,129 @@ fn the_pool_size_is_stylos_own_heuristic() {
         "the cap is never exceeded, so ScopedTLS is never indexed past its end"
     );
 }
+
+#[test]
+fn worker_pool_does_not_bind_callers_and_reuses_workers_across_sequential_threads() {
+    let spawner = std::thread::current().id();
+    let shared = Arc::new(
+        StylePool::worker_pool(NonZeroUsize::new(2).expect("a positive worker count"))
+            .expect("worker pool starts"),
+    );
+    assert_eq!(shared.thread_count(), 2);
+
+    let mut witnesses = Vec::new();
+    let mut callers = Vec::new();
+    for _ in 0..2 {
+        let shared = Arc::clone(&shared);
+        let (sizes, seen, caller) = std::thread::spawn(move || {
+            let threads: Arc<Mutex<HashSet<ThreadId>>> = Arc::default();
+            let device = witness_device(WitnessProvider {
+                threads: Arc::clone(&threads),
+                rendezvous: Arc::new(Rendezvous::default()),
+                met: AtomicBool::new(true),
+            });
+            let mut document = Document::new(device, "page", ());
+            document.set_shared_style_pool(shared);
+            let children = wide_page(&mut document, 64);
+            document.layout();
+            let sizes: Vec<f32> = children
+                .iter()
+                .map(|id| {
+                    document
+                        .get(*id)
+                        .expect("the child is live")
+                        .computed_style()
+                        .expect("the child is styled")
+                        .slow_clone_font_size()
+                        .computed_size()
+                        .px()
+                })
+                .collect();
+            (
+                sizes,
+                threads.lock().expect("witnessed threads").clone(),
+                std::thread::current().id(),
+            )
+        })
+        .join()
+        .expect("the flushing thread finished");
+
+        assert_eq!(sizes.len(), 64);
+        assert!(
+            sizes
+                .iter()
+                .all(|size| (size - WITNESS_BASE_FONT_SIZE_PX).abs() < f32::EPSILON),
+            "every element restyled: {sizes:?}"
+        );
+        witnesses.push(seen);
+        callers.push(caller);
+    }
+
+    let [first, second] = witnesses.as_slice() else {
+        unreachable!("two documents were flushed")
+    };
+    assert!(!first.is_empty() && !second.is_empty());
+    assert!(!first.contains(&spawner) && !second.contains(&spawner));
+    for caller in &callers {
+        assert!(!first.contains(caller) && !second.contains(caller));
+    }
+    assert!(
+        first.union(second).count() <= 2,
+        "both sequential threads reused the same 2-worker pool: {first:?} and {second:?}"
+    );
+    let second_detached =
+        StylePool::worker_pool(NonZeroUsize::new(2).expect("a positive worker count"))
+            .expect("creating a worker pool never binds the calling thread");
+    drop(second_detached);
+}
+
+#[test]
+fn shared_worker_pool_serializes_concurrent_flushes_safely() {
+    let shared = Arc::new(
+        StylePool::worker_pool(NonZeroUsize::new(2).expect("a positive worker count"))
+            .expect("worker pool starts"),
+    );
+
+    let flushers: Vec<_> = (0..2)
+        .map(|_| {
+            let shared = Arc::clone(&shared);
+            std::thread::spawn(move || {
+                let threads: Arc<Mutex<HashSet<ThreadId>>> = Arc::default();
+                let device = witness_device(WitnessProvider {
+                    threads: Arc::clone(&threads),
+                    rendezvous: Arc::new(Rendezvous::default()),
+                    met: AtomicBool::new(true),
+                });
+                let mut document = Document::new(device, "page", ());
+                document.set_shared_style_pool(shared);
+                let children = wide_page(&mut document, 64);
+                document.layout();
+                children
+                    .iter()
+                    .map(|id| {
+                        document
+                            .get(*id)
+                            .expect("the child is live")
+                            .computed_style()
+                            .expect("the child is styled")
+                            .slow_clone_font_size()
+                            .computed_size()
+                            .px()
+                    })
+                    .collect::<Vec<f32>>()
+            })
+        })
+        .collect();
+
+    for flusher in flushers {
+        let sizes = flusher
+            .join()
+            .expect("concurrent flushes on a shared worker pool do not double-borrow TLS");
+        assert_eq!(sizes.len(), 64);
+        assert!(
+            sizes
+                .iter()
+                .all(|size| (size - WITNESS_BASE_FONT_SIZE_PX).abs() < f32::EPSILON)
+        );
+    }
+}

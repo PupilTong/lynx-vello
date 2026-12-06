@@ -708,7 +708,9 @@ Rulings and limits to know before touching it:
 - Stylo's per-element style data and its traversal/invalidation flags live
   inline on `Node` (bench-defended 2026-08-03: no traversal regression, a
   measurably faster no-op-commit fast path).
-- One `StylePool` per document through `Document::set_style_pool`;
+- One `StylePool` per document through `Document::set_style_pool` (local `Rc`)
+  or `Document::set_shared_style_pool` (shared `Arc` for detached worker pools
+  reused across sequential `bobcat-main` threads);
   `MAX_STYLE_THREADS` is six, a ceiling rather than a tuning knob.
 - Confirm the vendored fork tip with `git -C vendor/stylo rev-parse --short
   HEAD` rather than trusting a written one.

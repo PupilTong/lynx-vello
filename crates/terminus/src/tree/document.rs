@@ -45,9 +45,23 @@ pub(crate) struct PendingRelayout {
     pub kind: RelayoutKind,
 }
 
+enum StylePoolSlot {
+    Local(std::rc::Rc<crate::style::pool::StylePool>),
+    Shared(std::sync::Arc<crate::style::pool::StylePool>),
+}
+
+impl StylePoolSlot {
+    fn as_deref(&self) -> &crate::style::pool::StylePool {
+        match self {
+            Self::Local(pool) => pool,
+            Self::Shared(pool) => pool,
+        }
+    }
+}
+
 pub struct Document<T> {
     style_engine: StyleEngine,
-    style_pool: Option<std::rc::Rc<crate::style::pool::StylePool>>,
+    style_pool: Option<StylePoolSlot>,
     tree: ArenaBox<T>,
     layout: DocumentLayoutState,
     pub(crate) painter: RefCell<crate::paint::painter::FramePainter>,
@@ -161,11 +175,24 @@ impl<T> Document<T> {
         &mut self,
         pool: std::rc::Rc<crate::style::pool::StylePool>,
     ) -> Option<std::rc::Rc<crate::style::pool::StylePool>> {
-        self.style_pool.replace(pool)
+        match self.style_pool.replace(StylePoolSlot::Local(pool)) {
+            Some(StylePoolSlot::Local(previous)) => Some(previous),
+            _ => None,
+        }
+    }
+
+    pub fn set_shared_style_pool(
+        &mut self,
+        pool: std::sync::Arc<crate::style::pool::StylePool>,
+    ) -> Option<std::sync::Arc<crate::style::pool::StylePool>> {
+        match self.style_pool.replace(StylePoolSlot::Shared(pool)) {
+            Some(StylePoolSlot::Shared(previous)) => Some(previous),
+            _ => None,
+        }
     }
 
     pub(crate) fn style_pool(&self) -> Option<&crate::style::pool::StylePool> {
-        self.style_pool.as_deref()
+        self.style_pool.as_ref().map(StylePoolSlot::as_deref)
     }
 
     pub(crate) const fn animations(&self) -> &crate::style::animation::AnimationDriver {
