@@ -18,6 +18,7 @@ use std::fmt;
 use std::num::NonZeroUsize;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use terminus::link::clock::alignment_channel;
 pub(crate) use terminus::link::painter::Viewport;
@@ -301,7 +302,6 @@ struct GroupInner {
     attach: mpsc::UnboundedSender<GroupCommand>,
     #[expect(dead_code, reason = "held to wait for bobcat-main on drop")]
     home: ThreadJoin,
-    #[expect(dead_code, reason = "held to end and wait for bobcat-workers on drop")]
     workers: WorkerHome,
 }
 
@@ -363,6 +363,39 @@ impl LynxGroup {
             }
             .into()),
         }
+    }
+
+    pub async fn wait_idle(&self) -> bool {
+        if self.inner.workers.trapped().load(Ordering::Acquire) {
+            return false;
+        }
+        let (main_done, main_wait) = oneshot::channel();
+        if self
+            .inner
+            .attach
+            .send(GroupCommand::WaitIdle(main_done))
+            .is_err()
+        {
+            return false;
+        }
+        if !matches!(main_wait.await, Ok(true)) {
+            return false;
+        }
+        if self.inner.workers.trapped().load(Ordering::Acquire) {
+            return false;
+        }
+        let (workers_done, workers_wait) = oneshot::channel();
+        if self
+            .inner
+            .workers
+            .commands()
+            .send(crate::background::WorkerCommand::WaitIdle(workers_done))
+            .is_err()
+        {
+            return false;
+        }
+        matches!(workers_wait.await, Ok(true))
+            && !self.inner.workers.trapped().load(Ordering::Acquire)
     }
 
     pub fn preload_text(&self, locale: &str, scripts: &[&str]) -> Result<(), LynxViewError> {
@@ -974,6 +1007,7 @@ impl<F: ResourceFetcher + 'static> LynxView<F> {
 
 pub(crate) enum GroupCommand {
     Attach(Box<ViewAttachment>),
+    WaitIdle(oneshot::Sender<bool>),
 }
 
 pub(crate) struct ViewAttachment {

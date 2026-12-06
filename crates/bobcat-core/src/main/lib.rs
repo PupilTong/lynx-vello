@@ -162,6 +162,7 @@ fn run_group(style_threads: StyleThreads, link: GroupLink) {
 async fn group_task(context: Rc<GroupContext>, mut attach: mpsc::UnboundedReceiver<GroupCommand>) {
     let mut views = JoinSet::new();
     let mut outboxes: FxHashMap<task::Id, ViewOutbox> = FxHashMap::default();
+    let mut idle_waiters: Vec<oneshot::Sender<bool>> = Vec::new();
     loop {
         tokio::select! {
             command = attach.recv() => match command {
@@ -207,10 +208,22 @@ async fn group_task(context: Rc<GroupContext>, mut attach: mpsc::UnboundedReceiv
                     ));
                     outboxes.insert(handle.id(), outbox);
                 }
+                Some(GroupCommand::WaitIdle(reply)) => {
+                    if views.is_empty() {
+                        let _ = reply.send(true);
+                    } else {
+                        idle_waiters.push(reply);
+                    }
+                }
                 None => break,
             },
             Some(finished) = views.join_next_with_id(), if !views.is_empty() => {
                 finish_view(&context, finished, &mut outboxes);
+                if views.is_empty() && !idle_waiters.is_empty() {
+                    for waiter in idle_waiters.drain(..) {
+                        let _ = waiter.send(true);
+                    }
+                }
             }
         }
     }
