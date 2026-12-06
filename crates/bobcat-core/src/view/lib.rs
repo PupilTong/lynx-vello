@@ -32,7 +32,7 @@ use crate::link::{Published, ScrollMailbox, SourceAnswer, ToMain, ViewNotice, Vi
 #[cfg(target_arch = "wasm32")]
 pub use crate::main::configure_wasm_workers;
 use crate::main::tree::PageConfig;
-use crate::main::{GroupLink, spawn_group};
+use crate::main::{GroupLink, GroupStylePool, build_shared_style_pool, spawn_group};
 use crate::native_module::{NativeModule, NativeModuleTable};
 use crate::performance::{
     EntryTypes, ExtraTiming, JsBlockingConfig, LongTaskConfig, MemoryConfig, MonitorTask,
@@ -293,6 +293,23 @@ impl ViewSources {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct SharedStylePool {
+    pool: Option<Arc<StylePool>>,
+}
+
+impl SharedStylePool {
+    pub fn new(style_threads: StyleThreads) -> Result<Self, LynxViewError> {
+        let pool = build_shared_style_pool(style_threads.resolve())?;
+        Ok(Self { pool })
+    }
+
+    #[must_use]
+    pub fn thread_count(&self) -> usize {
+        self.pool.as_deref().map_or(0, StylePool::thread_count)
+    }
+}
+
 pub struct LynxGroup {
     inner: Rc<GroupInner>,
 }
@@ -316,6 +333,24 @@ impl LynxGroup {
         event_requester: Arc<R>,
         style_threads: StyleThreads,
     ) -> Result<Self, LynxViewError> {
+        Self::spawn(event_requester, GroupStylePool::PerGroup(style_threads)).await
+    }
+
+    pub async fn with_style_pool<R: EventRequester>(
+        event_requester: Arc<R>,
+        style_pool: &SharedStylePool,
+    ) -> Result<Self, LynxViewError> {
+        Self::spawn(
+            event_requester,
+            GroupStylePool::Shared(style_pool.pool.clone()),
+        )
+        .await
+    }
+
+    async fn spawn<R: EventRequester>(
+        event_requester: Arc<R>,
+        style_pool: GroupStylePool,
+    ) -> Result<Self, LynxViewError> {
         #[cfg(target_arch = "wasm32")]
         let alarm_clock = crate::alarm::start()?;
         #[cfg(target_arch = "wasm32")]
@@ -331,7 +366,7 @@ impl LynxGroup {
         let (ready, started) = oneshot::channel();
         let (main_clock, main_clock_end) = alignment_channel();
         let home = spawn_group(
-            style_threads,
+            style_pool,
             GroupLink {
                 attach: attachments,
                 requester: event_requester,

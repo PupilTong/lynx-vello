@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use bobcat_core::{
     DrawTarget, LynxGroup, MAX_STYLE_THREADS, NoWakeup, Painter, PreparsedDeclaration,
-    PreparsedRule, PreparsedStyleSheet, StyleThreads, ViewSources,
+    PreparsedRule, PreparsedStyleSheet, SharedStylePool, StyleThreads, ViewSources,
 };
 use support::{FetcherDouble, tick, wait_for_script};
 
@@ -323,4 +323,60 @@ async fn a_group_asking_for_more_workers_than_stylo_indexes_is_not_built() {
         message.contains(&MAX_STYLE_THREADS.to_string()),
         "the ceiling is named: {message}"
     );
+}
+
+#[tokio::test]
+async fn sequential_groups_can_reuse_one_shared_style_pool() {
+    let pool = SharedStylePool::new(StyleThreads::Fixed(
+        NonZeroUsize::new(2).expect("a positive worker count"),
+    ))
+    .expect("shared style pool starts");
+    assert_eq!(pool.thread_count(), 2);
+
+    let sequential = SharedStylePool::new(StyleThreads::Sequential)
+        .expect("sequential style pool succeeds without workers");
+    assert_eq!(sequential.thread_count(), 0);
+
+    let mut frames = Vec::new();
+    for (entry_url, color) in [
+        ("app:///first.js", "#ff0000"),
+        ("app:///second.js", "#00ff00"),
+        ("app:///third.js", "#0000ff"),
+    ] {
+        let group = LynxGroup::with_style_pool(Arc::new(NoWakeup), &pool)
+            .await
+            .expect("group attaches to shared style pool");
+        let mut view = group
+            .create_lynx_view(
+                32.0,
+                24.0,
+                1.0,
+                |_reports| fetcher(entry_url, color),
+                Vec::new(),
+                sources(entry_url),
+            )
+            .expect("view builds");
+        let mut painter = Painter::new(DrawTarget::Offscreen, 32.0, 24.0, 1.0)
+            .await
+            .expect("painter builds");
+        painter.attach(&view).expect("painter attaches");
+        wait_for_script(&mut view).expect("entry boots");
+        tick(&mut painter, true).expect("first frame draws");
+        let shot = painter.capture().expect("frame captures");
+        frames.push(<[u8; 4]>::try_from(&shot.pixels[..4]).expect("RGBA frame"));
+    }
+
+    assert_eq!(
+        frames,
+        [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]]
+    );
+}
+
+#[test]
+fn shared_style_pool_enforces_max_threads() {
+    let error = SharedStylePool::new(StyleThreads::Fixed(
+        NonZeroUsize::new(MAX_STYLE_THREADS + 1).expect("a positive worker count"),
+    ))
+    .expect_err("the ceiling is enforced");
+    assert!(error.to_string().contains(&MAX_STYLE_THREADS.to_string()));
 }

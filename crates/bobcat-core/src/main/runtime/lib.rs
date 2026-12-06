@@ -700,7 +700,7 @@ pub(crate) struct DocumentIngredients {
     pub(crate) viewport: Viewport,
     pub(crate) config: PageConfig,
     pub(crate) text_context: terminus::link::TextContext,
-    pub(crate) style_pool: Option<Rc<StylePool>>,
+    pub(crate) style_pool: Option<Arc<StylePool>>,
 }
 
 #[cfg(test)]
@@ -921,7 +921,7 @@ impl DocumentSlot {
             let mut document =
                 new_document(viewport, device, config, events, autoplays, images, videos);
             if let Some(pool) = style_pool {
-                document.set_style_pool(pool);
+                document.set_shared_style_pool(pool);
             }
             document.adopt_text_context(text_context);
             document

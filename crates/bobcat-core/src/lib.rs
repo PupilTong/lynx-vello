@@ -121,5 +121,5 @@ pub use view::configure_wasm_workers;
 pub use view::{
     DeviceSize, DrawTarget, EngineError, EngineEvent, EventRequester, FrameSize, LynxGroup,
     LynxView, LynxViewError, NoWakeup, PainterError, ScreenMetrics, Screenshot, ScriptSource,
-    StyleThreads, ViewSources, WindowTarget, WorkerId, preload_system_fonts,
+    SharedStylePool, StyleThreads, ViewSources, WindowTarget, WorkerId, preload_system_fonts,
 };
