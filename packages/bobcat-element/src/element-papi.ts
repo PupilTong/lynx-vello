@@ -696,6 +696,8 @@ interface ListCallbacks {
   componentAtIndexes: unknown;
 }
 const datasetSymbol = Symbol("dataset");
+const datasetVersionSymbol = Symbol("datasetVersion");
+const idSymbol = Symbol("id");
 const attributeValuesSymbol = Symbol("attributeValues");
 
 /**
@@ -801,6 +803,8 @@ interface Handle {
   [kindsSymbol]?: Map<string, number>;
   [listCallbacksSymbol]?: ListCallbacks;
   [datasetSymbol]?: Map<string, unknown>;
+  [datasetVersionSymbol]?: number;
+  [idSymbol]?: string | null;
   [attributeValuesSymbol]?: Map<string, unknown>;
   [ownedChildrenSymbol]?: OwnedChildren;
   [ownerSymbol]?: number | undefined;
@@ -850,12 +854,64 @@ const handlesByNodeId: Map<number, WeakRef<Handle>> = new Map();
  * it alive forever, which a `FinalizationRegistry` is specified to reject.
  * No handle is ever unregistered, so none is registered with a token.
  */
+let captureRegistrationCount = 0;
+const captureCountByName: Map<string, number> = new Map();
+const captureCountsByNodeId: Map<number, Map<string, number>> = new Map();
+
+function adjustCaptureCount(nodeId: number, name: string, delta: number): void {
+  if (delta === 0) {
+    return;
+  }
+  let perNode = captureCountsByNodeId.get(nodeId);
+  if (perNode === undefined) {
+    if (delta < 0) {
+      return;
+    }
+    perNode = new Map();
+    captureCountsByNodeId.set(nodeId, perNode);
+  }
+  const prevNode = perNode.get(name) ?? 0;
+  const nextNode = Math.max(0, prevNode + delta);
+  const appliedDelta = nextNode - prevNode;
+  if (appliedDelta === 0) {
+    return;
+  }
+  if (nextNode === 0) {
+    perNode.delete(name);
+    if (perNode.size === 0) {
+      captureCountsByNodeId.delete(nodeId);
+    }
+  } else {
+    perNode.set(name, nextNode);
+  }
+  captureRegistrationCount = Math.max(0, captureRegistrationCount + appliedDelta);
+  const nextGlobal = (captureCountByName.get(name) ?? 0) + appliedDelta;
+  if (nextGlobal <= 0) {
+    captureCountByName.delete(name);
+  } else {
+    captureCountByName.set(name, nextGlobal);
+  }
+}
+
 const registry = new FinalizationRegistry(
   (nodeId: number) => {
     handlesByNodeId.delete(nodeId);
     exposureRegistered.delete(nodeId);
     for (const name of globalNodes.keys()) {
       forgetGlobalNode(name, nodeId);
+    }
+    const deadCaptures = captureCountsByNodeId.get(nodeId);
+    if (deadCaptures !== undefined) {
+      for (const [name, count] of deadCaptures) {
+        captureRegistrationCount = Math.max(0, captureRegistrationCount - count);
+        const nextGlobal = (captureCountByName.get(name) ?? 0) - count;
+        if (nextGlobal <= 0) {
+          captureCountByName.delete(name);
+        } else {
+          captureCountByName.set(name, nextGlobal);
+        }
+      }
+      captureCountsByNodeId.delete(nodeId);
     }
     dropElement(nodeId);
   },
@@ -959,7 +1015,7 @@ let pageHandle: Handle | undefined;
 let pageRootHandle: Handle | undefined;
 
 function createHandle(nodeId: number): Handle {
-  const handle: Handle = { [nodeIdSymbol]: nodeId };
+  const handle: Handle = { [nodeIdSymbol]: nodeId, [idSymbol]: null };
   handlesByNodeId.set(nodeId, new WeakRef(handle));
   registry.register(handle, nodeId);
   return handle;
@@ -1377,18 +1433,31 @@ export function __SetClasses(
   return undefined;
 }
 
+function idOf(handle: Handle): string | null {
+  const cached = handle[idSymbol];
+  if (cached !== undefined) {
+    return cached;
+  }
+  const value = getAttribute(nodeIdOf(handle), "id");
+  handle[idSymbol] = value;
+  return value;
+}
+
 export function __SetID(element: unknown, id: unknown): undefined {
   const nodeId = nodeIdOf(element);
   if (id) {
-    setAttribute(nodeId, "id", String(id));
+    const value = String(id);
+    setAttribute(nodeId, "id", value);
+    (element as Handle)[idSymbol] = value;
   } else {
     removeAttribute(nodeId, "id");
+    (element as Handle)[idSymbol] = null;
   }
   return undefined;
 }
 
 export function __GetID(element: unknown): string | null {
-  return getAttribute(nodeIdOf(element), "id");
+  return idOf(element as Handle);
 }
 
 /**
@@ -1403,14 +1472,19 @@ export function __GetTag(element: unknown): string {
 /**
  * One attribute's value, or null when the element does not carry it.
  *
- * `__GetID` is this member with the name fixed, and both read the same
- * native export: an id is an attribute here, not a field beside them.
+ * `__GetID` is this member with the name fixed, and both read the cached
+ * handle slot (populated lazily on pre-existing host-wrapped handles): an id
+ * is an attribute here, not a field beside them.
  */
 export function __GetAttributeByName(
   element: unknown,
   name: unknown,
 ): string | null {
-  return getAttribute(nodeIdOf(element), String(name));
+  const key = String(name);
+  if (key === "id") {
+    return idOf(element as Handle);
+  }
+  return getAttribute(nodeIdOf(element), key);
 }
 
 /**
@@ -1564,8 +1638,14 @@ export function __SetDataset(element: unknown, dataset: unknown) {
   if (dataset !== null && typeof dataset === "object") {
     const values = valuesOf(element, datasetSymbol);
     const nodeId = nodeIdOf(element);
+    let changed = false;
     for (const [key, value] of Object.entries(copyElementValue(dataset))) {
       setDatasetValue(nodeId, values, key, value);
+      changed = true;
+    }
+    if (changed) {
+      const handle = element as Handle;
+      handle[datasetVersionSymbol] = (handle[datasetVersionSymbol] ?? 0) + 1;
     }
   }
 }
@@ -1578,6 +1658,8 @@ export function __AddDataset(element: unknown, key: string, value: unknown) {
   if (typeof key !== "string") throw new TypeError("dataset key must be a string");
   const values = valuesOf(element, datasetSymbol);
   setDatasetValue(nodeIdOf(element), values, key, copyElementValue(value));
+  const handle = element as Handle;
+  handle[datasetVersionSymbol] = (handle[datasetVersionSymbol] ?? 0) + 1;
 }
 
 /**
@@ -2445,6 +2527,12 @@ export function __SetAttribute(
       valuesOf(element, attributeValuesSymbol).set(key, copyElementValue(value));
     }
   }
+  if (key === "id") {
+    (element as Handle)[idSymbol] = written;
+  } else if (key.startsWith("data-") && !/[A-Z]/.test(key)) {
+    const handle = element as Handle;
+    handle[datasetVersionSymbol] = (handle[datasetVersionSymbol] ?? 0) + 1;
+  }
   if (key === EXPOSURE_ID) {
     syncExposureListener(element as Handle);
   }
@@ -2785,7 +2873,7 @@ function nodeFields(element: Handle, fields: string[]): QueryNode {
   const result: QueryNode = {};
   for (const field of fields) {
     switch (field) {
-      case "id": result['id'] = getAttribute(id, "id") ?? ""; break;
+      case "id": result['id'] = idOf(element) ?? ""; break;
       case "tag": result['tag'] = tagName(id); break;
       case "unique_id": result['unique_id'] = id; break;
       case "name": result['name'] = values?.get("name") ?? getAttribute(id, "name") ?? ""; break;
@@ -2924,18 +3012,6 @@ function handlersFor(handle: Handle): HandlerMaps {
     handle[handlersSymbol] = maps;
   }
   return maps;
-}
-
-/**
- * The handler of one kind filed for one name in one slot, if any.
- */
-function filedHandler(
-  handle: Handle,
-  slot: 0 | 1,
-  kind: 0 | 1,
-  name: string,
-): FiledHandler | undefined {
-  return handlersOf(handle)?.[slot][kind].get(name);
 }
 
 /**
@@ -3089,6 +3165,9 @@ function addListener(
     once: Boolean(settings?.["once"]),
     removed: false,
   });
+  if (phase === CAPTURE) {
+    adjustCaptureCount(nodeIdOf(handle), name, 1);
+  }
   reconcile(handle, name);
   return undefined;
 }
@@ -3125,6 +3204,9 @@ function removeListener(
   const [removed] = list.splice(index, 1);
   if (removed !== undefined) {
     removed.removed = true;
+    if (phase === CAPTURE) {
+      adjustCaptureCount(nodeIdOf(handle), name, -1);
+    }
   }
   reconcile(handle, name);
   return undefined;
@@ -3176,12 +3258,35 @@ function fileEvent(
   const slot = type === GLOBAL_BIND ? GLOBAL : STATIC;
   if (handler === null || handler === undefined) {
     const maps = handlersOf(handle);
-    maps?.[slot][STRING_HANDLER].delete(name);
-    maps?.[slot][WORKLET_HANDLER].delete(name);
-  } else if (typeof handler === "string") {
-    handlersFor(handle)[slot][STRING_HANDLER].set(name, { type, name, handler });
-  } else if (typeof handler === "object") {
-    handlersFor(handle)[slot][WORKLET_HANDLER].set(name, { type, name, handler });
+    if (maps !== undefined) {
+      if (slot === STATIC) {
+        const nodeId = nodeIdOf(handle);
+        const existingString = maps[STATIC][STRING_HANDLER].get(name);
+        if (existingString !== undefined && phaseOfType(existingString.type) === CAPTURE) {
+          adjustCaptureCount(nodeId, name, -1);
+        }
+        const existingWorklet = maps[STATIC][WORKLET_HANDLER].get(name);
+        if (existingWorklet !== undefined && phaseOfType(existingWorklet.type) === CAPTURE) {
+          adjustCaptureCount(nodeId, name, -1);
+        }
+      }
+      maps[slot][STRING_HANDLER].delete(name);
+      maps[slot][WORKLET_HANDLER].delete(name);
+    }
+  } else if (typeof handler === "string" || typeof handler === "object") {
+    const kind = typeof handler === "string" ? STRING_HANDLER : WORKLET_HANDLER;
+    const map = handlersFor(handle)[slot][kind];
+    if (slot === STATIC) {
+      const existing = map.get(name);
+      const wasCapture = existing !== undefined && phaseOfType(existing.type) === CAPTURE;
+      const isCapture = phaseOfType(type) === CAPTURE;
+      if (!wasCapture && isCapture) {
+        adjustCaptureCount(nodeIdOf(handle), name, 1);
+      } else if (wasCapture && !isCapture) {
+        adjustCaptureCount(nodeIdOf(handle), name, -1);
+      }
+    }
+    map.set(name, { type, name, handler });
   } else {
     // Neither a handler name nor a worklet. web-core's `__AddEvent` matches
     // none of its three branches on such a call and so does nothing at all
@@ -3320,6 +3425,14 @@ export function __SetEvents(element: unknown, events: unknown): undefined {
   const names = new Set<string>();
   const maps = handlersOf(handle);
   if (maps !== undefined) {
+    const nodeId = nodeIdOf(handle);
+    for (const kind of maps[STATIC]) {
+      for (const filed of kind.values()) {
+        if (phaseOfType(filed.type) === CAPTURE) {
+          adjustCaptureCount(nodeId, filed.name, -1);
+        }
+      }
+    }
     for (const slot of maps) {
       for (const kind of slot) {
         for (const name of kind.keys()) {
@@ -3403,6 +3516,28 @@ export function __UpdateListCallbacks(
  * node starts at its host, retargeted, which is also what a browser reports
  * as the target to every listener outside the shadow tree.
  */
+function targetInfoForHandle(
+  nodeId: number,
+  handle: Handle,
+): {
+  dataset: Record<string, unknown>;
+  id: string | null;
+  uid: number;
+  elementRefptr: object;
+} {
+  // The document node has no attributes, and the host's attribute members
+  // throw for a node that is not an element.
+  if (nodeId === documentNodeId) {
+    return { dataset: {}, id: null, uid: nodeId, elementRefptr: handle };
+  }
+  return {
+    dataset: datasetOf(nodeId, handle),
+    id: idOf(handle),
+    uid: nodeId,
+    elementRefptr: handle,
+  };
+}
+
 function targetInfo(
   nodeId: number,
 ): {
@@ -3417,17 +3552,7 @@ function targetInfo(
       `no handle names element ${nodeId}: the element ownership graph and the tree disagree`,
     );
   }
-  // The document node has no attributes, and the host's attribute members
-  // throw for a node that is not an element.
-  if (nodeId === documentNodeId) {
-    return { dataset: {}, id: null, uid: nodeId, elementRefptr: handle };
-  }
-  return {
-    dataset: datasetOf(nodeId),
-    id: getAttribute(nodeId, "id"),
-    uid: nodeId,
-    elementRefptr: handle,
-  };
+  return targetInfoForHandle(nodeId, handle);
 }
 
 /**
@@ -3453,19 +3578,27 @@ function targetInfo(
  * function — whose kept copy has lost whatever `toString` it had, or whose
  * `toString` is script's to run — asks the host for that text.
  *
- * Built fresh at each use rather than kept, because web-core rebuilds the
- * whole descriptor per listener invocation and a listener that writes a
- * `data-*` attribute is expected to be seen by the steps after it. A node
- * whose handle is gone has no values left on this side; its attributes
- * still answer from the host, the reflected ones among them, as strings.
+ * Returns `{}` immediately when the handle has had no `dataset` or `data-*`
+ * attribute written (`datasetVersion === 0`), and otherwise builds fresh at
+ * each use rather than caching, because web-core rebuilds the whole
+ * descriptor per listener invocation and a listener that writes a `data-*`
+ * attribute (or mutates `event.target.dataset`) must not leak into steps
+ * after it. A node whose handle is gone has no values left on this side;
+ * its attributes still answer from the host, the reflected ones among them,
+ * as strings.
  */
-function datasetOf(nodeId: number): Record<string, unknown> {
+function datasetOf(
+  nodeId: number,
+  handle: Handle | undefined = handleOf(nodeId),
+): Record<string, unknown> {
   // The document node: no attributes, and no element for the host's
   // attribute members to read.
   if (nodeId === documentNodeId) {
     return {};
   }
-  const handle = handleOf(nodeId);
+  if (handle !== undefined && (handle[datasetVersionSymbol] ?? 0) === 0) {
+    return {};
+  }
   const typed = handle?.[datasetSymbol];
   // Most elements have no typed dataset, and then nothing is reflected.
   let reflected: Set<string> | undefined;
@@ -3482,7 +3615,7 @@ function datasetOf(nodeId: number): Record<string, unknown> {
     }
     const kept = handle?.[attributeValuesSymbol]?.get(name);
     attributeDataset.push([
-      name.slice(5).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase()),
+      name.slice(5).replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase()),
       handle === undefined || typeof kept === "object" || typeof kept === "function"
         ? getAttribute(nodeId, name)
         : String(kept),
@@ -3715,7 +3848,7 @@ function layoutDetailOf(name: string, extras: EventDetail, nodeId: number): Even
     const height = Number(values["height"] ?? 0);
     const handle = handleOf(nodeId);
     return {
-      id: getAttribute(nodeId, "id") ?? "",
+      id: handle === undefined ? (getAttribute(nodeId, "id") ?? "") : (idOf(handle) ?? ""),
       dataset: handle === undefined ? {} : __GetDataset(handle),
       width,
       height,
@@ -4628,6 +4761,8 @@ function walkEvent(
   const state = dispatchStateOf(event) as DispatchState;
   // No node yet for a walk with no step held: its first delivery names one.
   let targetNodeId = firstTarget ?? NaN;
+  let targetHandle = firstTarget === undefined ? undefined : handleOf(firstTarget);
+  let delivered = false;
 
   // Points the event at one delivery. `currentTarget` is rebuilt per step,
   // as web-core rebuilds it per listener invocation; `target` is kept while
@@ -4636,16 +4771,26 @@ function walkEvent(
   // a `data-*` attribute an earlier listener wrote has to be visible to the
   // steps after it. `id` is deliberately not refreshed; see the
   // cached-target note in docs/tracking/dom-events.md.
-  const aim = (node: number, target: number, phase: number): undefined => {
+  const aim = (node: number, target: number, phase: number, nodeHandle: Handle): undefined => {
     state.immediate = false;
     event.eventPhase = phase;
-    event.currentTarget = targetInfo(node);
+    event.currentTarget = targetInfoForHandle(node, nodeHandle);
     if (target === targetNodeId) {
-      event.target.dataset = datasetOf(targetNodeId);
+      if (delivered) {
+        event.target.dataset = datasetOf(targetNodeId, targetHandle);
+      }
     } else {
       targetNodeId = target;
-      event.target = targetInfo(target);
+      const nextTargetHandle = handleOf(target);
+      if (nextTargetHandle === undefined) {
+        throw new Error(
+          `no handle names element ${target}: the element ownership graph and the tree disagree`,
+        );
+      }
+      targetHandle = nextTargetHandle;
+      event.target = targetInfoForHandle(target, nextTargetHandle);
     }
+    delivered = true;
     return undefined;
   };
 
@@ -4654,11 +4799,13 @@ function walkEvent(
   // its global-bind delivery. The capture pass walks the path root-first,
   // the bubble pass target-first.
   const runPass = (phase: 0 | 1): undefined => {
-    for (let index = 0; index < steps; index++) {
+    const start = phase === CAPTURE ? steps - 1 : first;
+    const end = phase === CAPTURE ? first - 1 : steps;
+    const step = phase === CAPTURE ? -1 : 1;
+    for (let at = start; at !== end; at += step) {
       if (state.stopped) {
         return undefined;
       }
-      const at = phase === CAPTURE ? steps - 1 - index : index;
       const node = Number(values[2 * at]);
       const target = Number(values[2 * at + 1]);
       if (phase === BUBBLE && !bubbles && node !== target) {
@@ -4668,22 +4815,21 @@ function walkEvent(
       if (handle === undefined) {
         continue;
       }
-      const published = handlerInPass(
-        filedHandler(handle, STATIC, STRING_HANDLER, name),
-        phase,
-      );
-      const worklet = handlerInPass(
-        filedHandler(handle, STATIC, WORKLET_HANDLER, name),
-        phase,
-      );
-      const list = listenersOf(handle)?.get(name)?.[phase];
+      const staticMaps = handle[handlersSymbol]?.[STATIC];
+      const published = staticMaps === undefined
+        ? undefined
+        : handlerInPass(staticMaps[STRING_HANDLER].get(name), phase);
+      const worklet = staticMaps === undefined
+        ? undefined
+        : handlerInPass(staticMaps[WORKLET_HANDLER].get(name), phase);
+      const list = handle[listenersSymbol]?.get(name)?.[phase];
       const closures = list !== undefined && list.length > 0 ? list : undefined;
       if (
         closures === undefined && published === undefined && worklet === undefined
       ) {
         continue;
       }
-      aim(node, target, eventPhaseOf(node, target, phase));
+      aim(node, target, eventPhaseOf(node, target, phase), handle);
       // Before either handler rather than after: a `catch` form ends the
       // walk because of what it is, so it has to end it even when its
       // handler is a background-thread name delivered asynchronously. Either
@@ -4754,7 +4900,7 @@ function walkEvent(
       if (published === undefined && worklet === undefined) {
         continue;
       }
-      aim(nodeId, firstTarget ?? nodeId, NONE);
+      aim(nodeId, firstTarget ?? nodeId, NONE, handle);
       if (published !== undefined) {
         runEventHandler(published.handler, event);
       }
@@ -4766,7 +4912,9 @@ function walkEvent(
   };
 
   try {
-    runPass(CAPTURE);
+    if (captureRegistrationCount > 0 && (captureCountByName.get(name) ?? 0) > 0) {
+      runPass(CAPTURE);
+    }
     // A non-bubbling event binds on its at-target steps alone, the bubble
     // pass skipping every other step — the target,
     // and any shadow host retargeting made stand in for it, which is the same
@@ -4774,7 +4922,7 @@ function walkEvent(
     // (`terminus`'s `event_steps` keeps exactly the at-target entries). web-core,
     // which has no retargeting to carry, narrows to the path's first entry.
     runPass(BUBBLE);
-    if (bubbles) {
+    if (bubbles && globalNodes.has(name)) {
       runGlobalPass();
     }
   } finally {

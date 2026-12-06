@@ -2999,6 +2999,362 @@ describe("__AddEvent", () => {
     const dataset = { itemName: "row", typed: 7 };
     expect(seen).toEqual([dataset, dataset, dataset, dataset]);
   });
+
+  it("makes zero getAttribute('id') calls across a 10-level ancestor bubble chain", () => {
+    const page = __CreatePage("card", 0);
+    const chain: object[] = [];
+    let parent = page;
+    for (let i = 0; i < 10; i++) {
+      const node = __CreateView(0);
+      if (i === 9) {
+        __SetID(node, "leaf");
+      } else if (i % 3 === 0) {
+        __SetAttribute(node, "id", `level-${i}`);
+      }
+      __AppendElement(parent, node);
+      chain.push(node);
+      parent = node;
+    }
+
+    const seenTargets: unknown[] = [];
+    const seenIds: [string | null, string | null][] = [];
+    for (const node of chain) {
+      __AddEventListener(node, "tap", (event: ListenerEvent) => {
+        seenTargets.push(event.target);
+        seenIds.push([event.target.id, event.currentTarget.id]);
+      }, {});
+    }
+
+    mock.calls.length = 0;
+    const bubbleOrder = [...chain].reverse();
+    dispatch(bubbleOrder, "tap");
+    dispatch(bubbleOrder, "tap");
+
+    for (const node of chain) {
+      __GetID(node);
+      __GetAttributeByName(node, "id");
+    }
+
+    expect(mock.named("getAttribute")).toEqual([]);
+    expect(seenTargets).toHaveLength(20);
+    expect(seenTargets.slice(0, 10).every((t) => t === seenTargets[0])).toBe(true);
+    expect(seenTargets.slice(10).every((t) => t === seenTargets[10])).toBe(true);
+    expect(seenIds.slice(0, 10)).toEqual([
+      ["leaf", "leaf"],
+      ["leaf", null],
+      ["leaf", null],
+      ["leaf", "level-6"],
+      ["leaf", null],
+      ["leaf", null],
+      ["leaf", "level-3"],
+      ["leaf", null],
+      ["leaf", null],
+      ["leaf", "level-0"],
+    ]);
+  });
+
+  it("lazily reads and caches a pre-existing host page root id once", () => {
+    const hostPageId = 2;
+    mock.setAttribute(hostPageId, "id", "host-page");
+    elementModule.__BobcatUsePageRoot(hostPageId);
+    const page = __CreatePage("card", 0);
+    const seen: (string | null)[] = [];
+    __AddEventListener(page, "tap", (event: ListenerEvent) => {
+      seen.push(event.target.id);
+    }, {});
+
+    mock.calls.length = 0;
+    dispatch([page], "tap");
+    expect(mock.named("getAttribute")).toEqual([["getAttribute", hostPageId, "id"]]);
+
+    mock.calls.length = 0;
+    dispatch([page], "tap");
+    expect(mock.named("getAttribute")).toEqual([]);
+
+    __SetID(page, "updated-page");
+    mock.calls.length = 0;
+    dispatch([page], "tap");
+    expect(mock.named("getAttribute")).toEqual([]);
+    expect(seen).toEqual(["host-page", "host-page", "updated-page"]);
+  });
+
+  it("reflects mid-bubble dataset mutations, syncs __SetID for currentTarget, and isolates in-place dataset edits", () => {
+    const { page, outer, inner } = tree();
+    const mid = __CreateView(0);
+    __AppendElement(outer, mid);
+    __RemoveElement(outer, inner);
+    __AppendElement(mid, inner);
+
+    __SetID(inner, "start-id");
+    __SetID(outer, "outer-before");
+    __SetDataset(inner, { count: 1, tag: "a" });
+    __AddEvent(outer, "bindEvent", "tap", "outer:tap");
+
+    const observed: {
+      step: string;
+      sameTarget: boolean;
+      targetId: string | null;
+      currentId: string | null;
+      dataset: Record<string, unknown>;
+    }[] = [];
+    let firstTarget!: TargetInfo;
+
+    __AddEventListener(inner, "tap", (event: ListenerEvent) => {
+      firstTarget = event.target;
+      observed.push({
+        step: "inner",
+        sameTarget: true,
+        targetId: event.target.id,
+        currentId: event.currentTarget.id,
+        dataset: { ...event.target.dataset },
+      });
+      event.target.dataset["hacked"] = "bad";
+      delete event.target.dataset["tag"];
+    }, {});
+
+    __AddEventListener(mid, "tap", (event: ListenerEvent) => {
+      observed.push({
+        step: "mid",
+        sameTarget: event.target === firstTarget,
+        targetId: event.target.id,
+        currentId: event.currentTarget.id,
+        dataset: { ...event.target.dataset },
+      });
+      __SetID(inner, "mid-id");
+      __SetAttribute(outer, "id", "outer-after");
+      __AddDataset(inner, "count", 2);
+      __SetAttribute(inner, "data-extra-key", "yes");
+    }, {});
+
+    __AddEventListener(outer, "tap", (event: ListenerEvent) => {
+      observed.push({
+        step: "outer",
+        sameTarget: event.target === firstTarget,
+        targetId: event.target.id,
+        currentId: event.currentTarget.id,
+        dataset: { ...event.target.dataset },
+      });
+    }, {});
+
+    mock.calls.length = 0;
+    dispatch([inner, mid, outer, page], "tap");
+
+    expect(mock.named("getAttribute")).toEqual([]);
+    expect(__GetID(inner)).toBe("mid-id");
+    expect(__GetID(outer)).toBe("outer-after");
+    expect(observed).toEqual([
+      {
+        step: "inner",
+        sameTarget: true,
+        targetId: "start-id",
+        currentId: "start-id",
+        dataset: { count: 1, tag: "a" },
+      },
+      {
+        step: "mid",
+        sameTarget: true,
+        targetId: "start-id",
+        currentId: null,
+        dataset: { count: 1, tag: "a" },
+      },
+      {
+        step: "outer",
+        sameTarget: true,
+        targetId: "start-id",
+        currentId: "outer-after",
+        dataset: { count: 2, tag: "a", extraKey: "yes" },
+      },
+    ]);
+    const published = mock.named("publishEvent");
+    expect(published).toHaveLength(1);
+    expect((published[0]![3] as { target: TargetInfo; currentTarget: TargetInfo })).toMatchObject({
+      target: {
+        id: "start-id",
+        uid: __GetElementUniqueID(inner),
+        dataset: { count: 2, tag: "a", extraKey: "yes" },
+      },
+      currentTarget: {
+        id: "outer-after",
+        uid: __GetElementUniqueID(outer),
+      },
+    });
+
+    // Nested object values inside dataset are also isolated across steps.
+    const leaf = __CreateView(0);
+    const parent = __CreateView(0);
+    __AppendElement(page, parent);
+    __AppendElement(parent, leaf);
+    __SetDataset(leaf, { nested: { v: 1 } });
+    let seenAtParent: unknown;
+    __AddEventListener(leaf, "tap", (event: ListenerEvent) => {
+      (event.target.dataset["nested"] as { v: number }).v = 999;
+    }, {});
+    __AddEventListener(parent, "tap", (event: ListenerEvent) => {
+      seenAtParent = event.target.dataset["nested"];
+    }, {});
+    dispatch([leaf, parent], "tap");
+    expect(seenAtParent).toEqual({ v: 1 });
+  });
+
+  it("runs capture handlers in root-down order and maintains capture counts across updates", () => {
+    const { page, outer, inner } = tree();
+    const order: string[] = [];
+
+    const pageCapture = () => order.push("page-capture");
+    const outerCaptureOnce = () => order.push("outer-capture-once");
+    __AddEventListener(page, "tap", pageCapture, { capture: true });
+    __AddEventListener(outer, "tap", outerCaptureOnce, { capture: true, once: true });
+    __AddEvent(inner, "capture-bind", "tap", worklet(() => order.push("inner-capture-worklet")));
+    __AddEventListener(inner, "tap", () => order.push("inner-bubble"), {});
+    __AddEventListener(outer, "tap", () => order.push("outer-bubble"), {});
+
+    dispatch([inner, outer, page], "tap");
+    expect(order).toEqual([
+      "page-capture",
+      "outer-capture-once",
+      "inner-capture-worklet",
+      "inner-bubble",
+      "outer-bubble",
+    ]);
+
+    // `outerCaptureOnce` auto-removed; replace `inner` capture-bind with capture-catch.
+    order.length = 0;
+    __AddEvent(inner, "capture-catch", "tap", worklet(() => order.push("inner-capture-catch")));
+    dispatch([inner, outer, page], "tap");
+    expect(order).toEqual(["page-capture", "inner-capture-catch"]);
+
+    // Clear all capture registrations via __RemoveEventListener and __SetEvents,
+    // then verify bubble-only dispatch works cleanly and re-adding capture restores it.
+    order.length = 0;
+    __RemoveEventListener(page, "tap", pageCapture, { capture: true });
+    __SetEvents(inner, []);
+    dispatch([inner, outer, page], "tap");
+    expect(order).toEqual(["inner-bubble", "outer-bubble"]);
+
+    order.length = 0;
+    __AddEvent(outer, "capture-bind", "tap", worklet(() => order.push("outer-capture-again")));
+    dispatch([inner, outer, page], "tap");
+    expect(order).toEqual(["outer-capture-again", "inner-bubble", "outer-bubble"]);
+  });
+
+  it("keeps capture counts consistent across addListener, removeListener, once, fileEvent, __SetEvents, and finalizer cleanup without underflow", async () => {
+    rstest.resetModules();
+    const registered: { held: unknown }[] = [];
+    let cleanup!: (held: never) => void;
+    const real = globalThis.FinalizationRegistry;
+    globalThis.FinalizationRegistry = class {
+      constructor(callback: (held: never) => void) {
+        cleanup = callback;
+      }
+      register(_target: object, held: unknown) {
+        registered.push({ held });
+      }
+      unregister() {}
+    } as unknown as typeof FinalizationRegistry;
+    let papi: typeof elementPapi;
+    try {
+      papi = await import("../src/element-papi.ts");
+    } finally {
+      globalThis.FinalizationRegistry = real;
+    }
+
+    const page = papi.__CreatePage("card", 0);
+    const outer = papi.__CreateView(0);
+    const inner = papi.__CreateView(0);
+    const unrelated = papi.__CreateView(0);
+    const unrelatedHeld = registered.at(-1)?.held;
+    const ephemeral = papi.__CreateView(0);
+    const ephemeralHeld = registered.at(-1)?.held;
+
+    papi.__AppendElement(page, outer);
+    papi.__AppendElement(outer, inner);
+    papi.__AppendElement(page, unrelated);
+
+    const order: string[] = [];
+    const dispatchOn = (path: object[], name: string) => {
+      const ids = path.flatMap((el) => {
+        const id = papi.__GetElementUniqueID(el);
+        return [id, id];
+      });
+      papi.__BobcatDispatchEvent(name, true, 0, path.length, ...ids, 0, 2);
+    };
+
+    // Live capture listener on `outer` that must never be skipped by underflow.
+    const outerCapture = () => order.push("outer-capture");
+    papi.__AddEventListener(outer, "tap", outerCapture, { capture: true });
+    papi.__AddEventListener(inner, "tap", () => order.push("inner-bubble"), {});
+
+    // `unrelated` has a capture listener only for "scroll", not "tap".
+    const unrelatedScrollCapture = () => order.push("unrelated-scroll-capture");
+    papi.__AddEventListener(unrelated, "scroll", unrelatedScrollCapture, { capture: true });
+
+    // 1. `once` + self-removal inside callback + missing-entry removals must not underflow.
+    const innerOnceCapture = () => {
+      order.push("inner-once-capture");
+      papi.__RemoveEventListener(inner, "tap", innerOnceCapture, { capture: true });
+    };
+    papi.__AddEventListener(inner, "tap", innerOnceCapture, { capture: true, once: true });
+    papi.__RemoveEventListener(unrelated, "tap", outerCapture, { capture: true });
+    papi.__AddEvent(unrelated, "capture-bind", "tap", null);
+    papi.__SetEvents(unrelated, []);
+
+    dispatchOn([inner, outer, page], "tap");
+    expect(order).toEqual(["outer-capture", "inner-once-capture", "inner-bubble"]);
+
+    // 2. `fileEvent` transitions via `__AddEvent` (string + worklet, capture <-> bubble, null clear).
+    order.length = 0;
+    papi.__AddEvent(inner, "capture-bind", "tap", "inner:capture");
+    papi.__AddEvent(inner, "capture-bind", "tap", worklet(() => order.push("inner-capture-worklet")));
+    papi.__AddEvent(inner, "bindEvent", "tap", "inner:bubble");
+    papi.__AddEvent(inner, "capture-catch", "tap", worklet(() => order.push("inner-capture-catch")));
+    dispatchOn([inner, outer, page], "tap");
+    expect(order).toEqual(["outer-capture", "inner-capture-catch"]);
+
+    // Clear `inner` via null handler and verify `outerCapture` still fires.
+    order.length = 0;
+    papi.__AddEvent(inner, "capture-bind", "tap", null);
+    dispatchOn([inner, outer, page], "tap");
+    expect(order).toEqual(["outer-capture", "inner-bubble"]);
+
+    // 3. `__SetEvents` replacement and clearing.
+    order.length = 0;
+    papi.__SetEvents(inner, [
+      { type: "capture-bind", name: "tap", function: "inner:capture" },
+      { type: "capture-bind", name: "tap", function: worklet(() => order.push("set-events-worklet")) },
+    ]);
+    dispatchOn([inner, outer, page], "tap");
+    expect(order).toEqual(["outer-capture", "set-events-worklet", "inner-bubble"]);
+
+    order.length = 0;
+    papi.__SetEvents(inner, []);
+    dispatchOn([inner, outer, page], "tap");
+    expect(order).toEqual(["outer-capture", "inner-bubble"]);
+
+    // 4. Finalizer cleanup on `ephemeral` (multiple capture registrations) + repeat/missing cleanup.
+    papi.__AddEventListener(ephemeral, "tap", () => order.push("ephemeral-tap-capture"), { capture: true });
+    papi.__AddEvent(ephemeral, "capture-bind", "tap", worklet(() => order.push("ephemeral-tap-worklet")));
+    papi.__AddEventListener(ephemeral, "scroll", () => order.push("ephemeral-scroll-capture"), { capture: true });
+
+    cleanup(ephemeralHeld as never);
+    // Repeated finalization and finalizing a node without "tap" captures must not underflow.
+    cleanup(ephemeralHeld as never);
+    cleanup(unrelatedHeld as never);
+
+    order.length = 0;
+    dispatchOn([inner, outer, page], "tap");
+    expect(order).toEqual(["outer-capture", "inner-bubble"]);
+
+    // 5. Removing the last live capture listener brings capture count cleanly to 0, and re-adding restores it.
+    order.length = 0;
+    papi.__RemoveEventListener(outer, "tap", outerCapture, { capture: true });
+    dispatchOn([inner, outer, page], "tap");
+    expect(order).toEqual(["inner-bubble"]);
+
+    order.length = 0;
+    papi.__AddEventListener(outer, "tap", outerCapture, { capture: true });
+    dispatchOn([inner, outer, page], "tap");
+    expect(order).toEqual(["outer-capture", "inner-bubble"]);
+  });
 });
 
 describe("the event detail", () => {
