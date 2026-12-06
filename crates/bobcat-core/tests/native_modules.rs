@@ -116,7 +116,7 @@ impl ResourceFetcher for Entries {
             },
             |source| {
                 Ok(LoadedSource::Module {
-                    source,
+                    source: source.into(),
                     url: specifier.clone(),
                 })
             },

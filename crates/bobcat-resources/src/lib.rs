@@ -295,6 +295,13 @@ fn code_config(budget: u64) -> ArtifactConfig {
     }
 }
 
+#[derive(Debug)]
+pub(crate) enum CodePreload {
+    Blocking(vant::artifact::PreloadPlan),
+    Async(vant::artifact::PreloadPlan),
+    AsyncOpen(SourceDigest),
+}
+
 impl<S: Store, A: AsyncStore> CodeCache<S, A> {
     fn open(store: ArtifactStore<S, A>, budget: u64) -> Self {
         let memory = Arc::clone(Artifacts::global());
@@ -352,6 +359,44 @@ impl<S: Store, A: AsyncStore> CodeCache<S, A> {
             })
             .await
             .ok()
+    }
+
+    pub(crate) fn plan_preload(&self, text: &str) -> Option<CodePreload> {
+        if text.len() < bobcat_core::MIN_CACHED_SOURCE_BYTES {
+            return None;
+        }
+        let digest = SourceDigest::of(text.as_bytes());
+        let now = transport::now();
+        match &self.driver {
+            CodeDriver::Blocking(cache) => {
+                cache.plan_preload(digest, now).map(CodePreload::Blocking)
+            }
+            CodeDriver::Async { cache, .. } => match cache.get() {
+                Some(cache) => cache.plan_preload(digest, now).map(CodePreload::Async),
+                None => Some(CodePreload::AsyncOpen(digest)),
+            },
+        }
+    }
+
+    pub(crate) fn run_blocking_preload(&self, plan: vant::artifact::PreloadPlan) {
+        if let CodeDriver::Blocking(cache) = &self.driver {
+            cache.run_preload(plan);
+        }
+    }
+
+    pub(crate) async fn run_async_preload(&self, preload: CodePreload) {
+        let Some(cache) = self.opened().await else {
+            return;
+        };
+        match preload {
+            CodePreload::Async(plan) => {
+                cache.run_preload(plan).await;
+            }
+            CodePreload::AsyncOpen(digest) => {
+                cache.preload(digest, transport::now()).await;
+            }
+            CodePreload::Blocking(_) => {}
+        }
     }
 
     pub(crate) fn preload(&self, text: &str) {
@@ -839,6 +884,24 @@ impl<P: Platform> Resources<P> {
         Ok(url)
     }
 
+    pub fn register_text(
+        &self,
+        url: &str,
+        text: impl Into<Arc<str>>,
+        media_type: Option<&str>,
+    ) -> Result<Url, RegisterError> {
+        let url = parse_registration_url(url)?;
+        self.style_cache.borrow_mut().remove(&url);
+        self.shared.transports.registry.insert(
+            &url,
+            Registered::Text {
+                text: text.into(),
+                media_type: media_type.and_then(mime::MediaType::parse),
+            },
+        );
+        Ok(url)
+    }
+
     pub fn register_style_sheet(
         &self,
         url: &str,
@@ -1002,6 +1065,15 @@ impl<P: Platform> Register<PreparsedStyleSheet, ModuleBytecode> for Resources<P>
         media_type: Option<&str>,
     ) -> Result<Url, RegisterError> {
         Self::register(self, url, bytes, media_type)
+    }
+
+    fn register_text(
+        &self,
+        url: &str,
+        text: impl Into<Arc<str>>,
+        media_type: Option<&str>,
+    ) -> Result<Url, RegisterError> {
+        Self::register_text(self, url, text, media_type)
     }
 
     fn register_style_sheet(

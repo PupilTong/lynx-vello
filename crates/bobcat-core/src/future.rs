@@ -349,7 +349,7 @@ mod tests {
             requested: requested.to_owned(),
             source: RequiredSource {
                 url: "https://cdn.test/chunk.js".to_owned(),
-                body: RequiredBody::Text("module.exports = 42;".to_owned()),
+                body: RequiredBody::Text(std::sync::Arc::from("module.exports = 42;")),
                 kind: RequiredKind::Detect,
             },
         }

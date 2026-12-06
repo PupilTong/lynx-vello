@@ -146,7 +146,7 @@ impl ResourceFetcher for Files {
             }
             SourceRequest::Module(url) => Files::script(url)
                 .map(|source| LoadedSource::Module {
-                    source,
+                    source: source.into(),
                     url: url.clone(),
                 })
                 .ok_or_else(|| missing(url)),

@@ -527,7 +527,7 @@ mod tests {
         let answered = module_answer(
             REQUESTED,
             LoadedSource::Module {
-                source: "export {};".to_owned(),
+                source: "export {};".into(),
                 url: "app:///redirected.js".to_owned(),
             },
         );
@@ -535,7 +535,7 @@ mod tests {
             panic!("a script answer is read as one: {answered:?}");
         };
         assert_eq!(url, "app:///redirected.js");
-        assert_eq!(source, LoadedModule::Text("export {};".to_owned()));
+        assert_eq!(source, LoadedModule::Text("export {};".into()));
         let runtime = quickjs_rust_bridge::Runtime::new().unwrap();
         let compiler = runtime.create_context().unwrap();
         let module =
