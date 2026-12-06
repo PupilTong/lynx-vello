@@ -3236,6 +3236,125 @@ describe("__AddEvent", () => {
     dispatch([inner, outer, page], "tap");
     expect(order).toEqual(["outer-capture-again", "inner-bubble", "outer-bubble"]);
   });
+
+  it("keeps capture counts consistent across addListener, removeListener, once, fileEvent, __SetEvents, and finalizer cleanup without underflow", async () => {
+    rstest.resetModules();
+    const registered: { held: unknown }[] = [];
+    let cleanup!: (held: never) => void;
+    const real = globalThis.FinalizationRegistry;
+    globalThis.FinalizationRegistry = class {
+      constructor(callback: (held: never) => void) {
+        cleanup = callback;
+      }
+      register(_target: object, held: unknown) {
+        registered.push({ held });
+      }
+      unregister() {}
+    } as unknown as typeof FinalizationRegistry;
+    let papi: typeof elementPapi;
+    try {
+      papi = await import("../src/element-papi.ts");
+    } finally {
+      globalThis.FinalizationRegistry = real;
+    }
+
+    const page = papi.__CreatePage("card", 0);
+    const outer = papi.__CreateView(0);
+    const inner = papi.__CreateView(0);
+    const unrelated = papi.__CreateView(0);
+    const unrelatedHeld = registered.at(-1)?.held;
+    const ephemeral = papi.__CreateView(0);
+    const ephemeralHeld = registered.at(-1)?.held;
+
+    papi.__AppendElement(page, outer);
+    papi.__AppendElement(outer, inner);
+    papi.__AppendElement(page, unrelated);
+
+    const order: string[] = [];
+    const dispatchOn = (path: object[], name: string) => {
+      const ids = path.flatMap((el) => {
+        const id = papi.__GetElementUniqueID(el);
+        return [id, id];
+      });
+      papi.__BobcatDispatchEvent(name, true, 0, path.length, ...ids, 0, 2);
+    };
+
+    // Live capture listener on `outer` that must never be skipped by underflow.
+    const outerCapture = () => order.push("outer-capture");
+    papi.__AddEventListener(outer, "tap", outerCapture, { capture: true });
+    papi.__AddEventListener(inner, "tap", () => order.push("inner-bubble"), {});
+
+    // `unrelated` has a capture listener only for "scroll", not "tap".
+    const unrelatedScrollCapture = () => order.push("unrelated-scroll-capture");
+    papi.__AddEventListener(unrelated, "scroll", unrelatedScrollCapture, { capture: true });
+
+    // 1. `once` + self-removal inside callback + missing-entry removals must not underflow.
+    const innerOnceCapture = () => {
+      order.push("inner-once-capture");
+      papi.__RemoveEventListener(inner, "tap", innerOnceCapture, { capture: true });
+    };
+    papi.__AddEventListener(inner, "tap", innerOnceCapture, { capture: true, once: true });
+    papi.__RemoveEventListener(unrelated, "tap", outerCapture, { capture: true });
+    papi.__AddEvent(unrelated, "capture-bind", "tap", null);
+    papi.__SetEvents(unrelated, []);
+
+    dispatchOn([inner, outer, page], "tap");
+    expect(order).toEqual(["outer-capture", "inner-once-capture", "inner-bubble"]);
+
+    // 2. `fileEvent` transitions via `__AddEvent` (string + worklet, capture <-> bubble, null clear).
+    order.length = 0;
+    papi.__AddEvent(inner, "capture-bind", "tap", "inner:capture");
+    papi.__AddEvent(inner, "capture-bind", "tap", worklet(() => order.push("inner-capture-worklet")));
+    papi.__AddEvent(inner, "bindEvent", "tap", "inner:bubble");
+    papi.__AddEvent(inner, "capture-catch", "tap", worklet(() => order.push("inner-capture-catch")));
+    dispatchOn([inner, outer, page], "tap");
+    expect(order).toEqual(["outer-capture", "inner-capture-catch"]);
+
+    // Clear `inner` via null handler and verify `outerCapture` still fires.
+    order.length = 0;
+    papi.__AddEvent(inner, "capture-bind", "tap", null);
+    dispatchOn([inner, outer, page], "tap");
+    expect(order).toEqual(["outer-capture", "inner-bubble"]);
+
+    // 3. `__SetEvents` replacement and clearing.
+    order.length = 0;
+    papi.__SetEvents(inner, [
+      { type: "capture-bind", name: "tap", function: "inner:capture" },
+      { type: "capture-bind", name: "tap", function: worklet(() => order.push("set-events-worklet")) },
+    ]);
+    dispatchOn([inner, outer, page], "tap");
+    expect(order).toEqual(["outer-capture", "set-events-worklet", "inner-bubble"]);
+
+    order.length = 0;
+    papi.__SetEvents(inner, []);
+    dispatchOn([inner, outer, page], "tap");
+    expect(order).toEqual(["outer-capture", "inner-bubble"]);
+
+    // 4. Finalizer cleanup on `ephemeral` (multiple capture registrations) + repeat/missing cleanup.
+    papi.__AddEventListener(ephemeral, "tap", () => order.push("ephemeral-tap-capture"), { capture: true });
+    papi.__AddEvent(ephemeral, "capture-bind", "tap", worklet(() => order.push("ephemeral-tap-worklet")));
+    papi.__AddEventListener(ephemeral, "scroll", () => order.push("ephemeral-scroll-capture"), { capture: true });
+
+    cleanup(ephemeralHeld as never);
+    // Repeated finalization and finalizing a node without "tap" captures must not underflow.
+    cleanup(ephemeralHeld as never);
+    cleanup(unrelatedHeld as never);
+
+    order.length = 0;
+    dispatchOn([inner, outer, page], "tap");
+    expect(order).toEqual(["outer-capture", "inner-bubble"]);
+
+    // 5. Removing the last live capture listener brings capture count cleanly to 0, and re-adding restores it.
+    order.length = 0;
+    papi.__RemoveEventListener(outer, "tap", outerCapture, { capture: true });
+    dispatchOn([inner, outer, page], "tap");
+    expect(order).toEqual(["inner-bubble"]);
+
+    order.length = 0;
+    papi.__AddEventListener(outer, "tap", outerCapture, { capture: true });
+    dispatchOn([inner, outer, page], "tap");
+    expect(order).toEqual(["outer-capture", "inner-bubble"]);
+  });
 });
 
 describe("the event detail", () => {
