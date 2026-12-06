@@ -640,7 +640,7 @@ impl<T> Document<T> {
 
     pub fn set_presentational_hint(&mut self, id: NodeId, property: &str, value: &str) {
         let Ok(update) = self.style_engine().parse_style_update(
-            self.live_element(id).presentational_hints.as_ref(),
+            self.live_element(id).presentational_hints(),
             property,
             value,
             ParsingMode::DEFAULT,
@@ -655,7 +655,9 @@ impl<T> Document<T> {
         let node = tree
             .get_mut(id)
             .expect("stale NodeId passed to a Document mutation method");
-        engine.apply_style_update(&mut node.presentational_hints, update);
+        let mut hints = node.take_presentational_hints();
+        engine.apply_style_update(&mut hints, update);
+        node.set_presentational_hints(hints);
 
         self.note_visual_mutation();
         self.add_restyle_hint(id, RestyleHint::RESTYLE_SELF);

@@ -456,7 +456,7 @@ impl<'a, T: Sync> TElement for &'a Node<T> {
         Self: 'b,
     {
         let node: &'a Node<T> = self;
-        if let Some(block) = &node.presentational_hints {
+        if let Some(block) = node.presentational_hints() {
             hints.push(ApplicableDeclarationBlock::from_declarations(
                 StyleSourceBorrow::from_declarations(block.borrow_arc()),
                 CascadeLevel::new(CascadeOrigin::PresHints),
@@ -622,11 +622,22 @@ impl<T: Sync> Element for &Node<T> {
     }
 
     fn apply_selector_flags(&self, flags: ElementSelectorFlags) {
+        fn selector_flag_bits(flags: ElementSelectorFlags) -> u32 {
+            debug_assert!(u32::try_from(flags.bits()).is_ok());
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "ElementSelectorFlags uses only 12 bits"
+            )]
+            {
+                flags.bits() as u32
+            }
+        }
+
         let self_flags = flags.for_self();
         if !self_flags.is_empty() {
             self.styling_data()
                 .selector_flags
-                .fetch_or(self_flags.bits(), Ordering::Relaxed);
+                .fetch_or(selector_flag_bits(self_flags), Ordering::Relaxed);
         }
         let parent_flags = flags.for_parent();
         if !parent_flags.is_empty()
@@ -635,7 +646,7 @@ impl<T: Sync> Element for &Node<T> {
             parent
                 .styling_data()
                 .selector_flags
-                .fetch_or(parent_flags.bits(), Ordering::Relaxed);
+                .fetch_or(selector_flag_bits(parent_flags), Ordering::Relaxed);
         }
     }
 

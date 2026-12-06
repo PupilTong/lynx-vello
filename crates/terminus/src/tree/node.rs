@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::fmt;
 use std::sync::Arc as StdArc;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 #[cfg(feature = "layout-test-utils")]
 use seldon::compute::LeafMetrics;
@@ -47,7 +47,7 @@ enum NodeData {
 }
 
 pub(crate) struct StylingData {
-    pub(crate) selector_flags: AtomicUsize,
+    pub(crate) selector_flags: AtomicU32,
     pub(crate) dirty_descendants: AtomicBool,
     pub(crate) animation_dirty_descendants: AtomicBool,
     pub(crate) may_have_animations: AtomicBool,
@@ -58,7 +58,7 @@ pub(crate) struct StylingData {
 impl Default for StylingData {
     fn default() -> Self {
         Self {
-            selector_flags: AtomicUsize::new(0),
+            selector_flags: AtomicU32::new(0),
             dirty_descendants: AtomicBool::new(false),
             animation_dirty_descendants: AtomicBool::new(false),
             may_have_animations: AtomicBool::new(false),
@@ -128,6 +128,18 @@ impl NodeFlags {
     }
 }
 
+#[derive(Default)]
+struct NodeRareData {
+    presentational_hints: Option<Arc<Locked<PropertyDeclarationBlock>>>,
+    shadow: Option<Box<ShadowLinks>>,
+}
+
+impl NodeRareData {
+    fn is_empty(&self) -> bool {
+        self.presentational_hints.is_none() && self.shadow.is_none()
+    }
+}
+
 pub struct Node<T> {
     owner: ArenaPtr<T>,
     id: NodeId,
@@ -148,9 +160,6 @@ pub struct Node<T> {
     flags: NodeFlags,
 
     pub(crate) parsed_inline_style: Option<Arc<Locked<PropertyDeclarationBlock>>>,
-    pub(crate) presentational_hints: Option<Arc<Locked<PropertyDeclarationBlock>>>,
-
-    pub(crate) shadow: Option<Box<ShadowLinks>>,
 
     style_data: ElementDataWrapper,
     stylo_data_present: AtomicBool,
@@ -158,6 +167,7 @@ pub struct Node<T> {
     pub(crate) styling: StylingData,
 
     content: Option<Box<NodeContent>>,
+    rare: Option<Box<NodeRareData>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -273,12 +283,33 @@ impl<T> Node<T> {
             custom_definition: None,
             flags: NodeFlags::default(),
             parsed_inline_style: None,
-            presentational_hints: None,
-            shadow: None,
             style_data: ElementDataWrapper::default(),
             stylo_data_present: AtomicBool::new(false),
             styling: StylingData::default(),
             content: text.map(|value| Box::new(NodeContent::Text(value))),
+            rare: None,
+        }
+    }
+
+    #[inline]
+    fn rare(&self) -> Option<&NodeRareData> {
+        self.rare.as_deref()
+    }
+
+    #[inline]
+    fn rare_mut(&mut self) -> Option<&mut NodeRareData> {
+        self.rare.as_deref_mut()
+    }
+
+    #[inline]
+    fn ensure_rare_mut(&mut self) -> &mut NodeRareData {
+        self.rare.get_or_insert_default()
+    }
+
+    #[inline]
+    fn prune_rare(&mut self) {
+        if self.rare.as_deref().is_some_and(NodeRareData::is_empty) {
+            self.rare = None;
         }
     }
 
@@ -563,6 +594,44 @@ impl<T> Node<T> {
         self.id_attribute.as_deref()
     }
 
+    #[inline]
+    pub(crate) fn presentational_hints(&self) -> Option<&Arc<Locked<PropertyDeclarationBlock>>> {
+        self.rare()?.presentational_hints.as_ref()
+    }
+
+    pub(crate) fn take_presentational_hints(
+        &mut self,
+    ) -> Option<Arc<Locked<PropertyDeclarationBlock>>> {
+        self.rare_mut()?.presentational_hints.take()
+    }
+
+    pub(crate) fn set_presentational_hints(
+        &mut self,
+        hints: Option<Arc<Locked<PropertyDeclarationBlock>>>,
+    ) {
+        if let Some(hints) = hints {
+            self.ensure_rare_mut().presentational_hints = Some(hints);
+        } else if let Some(rare) = self.rare_mut() {
+            rare.presentational_hints = None;
+            self.prune_rare();
+        }
+    }
+
+    #[inline]
+    pub(crate) fn shadow_links(&self) -> Option<&ShadowLinks> {
+        self.rare()?.shadow.as_deref()
+    }
+
+    #[inline]
+    pub(crate) fn shadow_links_mut(&mut self) -> Option<&mut ShadowLinks> {
+        self.rare_mut()?.shadow.as_deref_mut()
+    }
+
+    #[inline]
+    pub(crate) fn ensure_shadow_links_mut(&mut self) -> &mut ShadowLinks {
+        self.ensure_rare_mut().shadow.get_or_insert_default()
+    }
+
     #[must_use]
     pub fn has_class(&self, class: &str) -> bool {
         self.classes
@@ -693,16 +762,11 @@ impl<T> Node<T> {
                 size_of::<Option<Arc<Locked<PropertyDeclarationBlock>>>>(),
                 true,
             ),
-            (
-                "presentational_hints",
-                size_of::<Option<Arc<Locked<PropertyDeclarationBlock>>>>(),
-                true,
-            ),
-            ("shadow", size_of::<Option<Box<ShadowLinks>>>(), true),
             ("style_data", size_of::<ElementDataWrapper>(), true),
             ("stylo_data_present", size_of::<AtomicBool>(), true),
             ("styling", size_of::<StylingData>(), true),
             ("content", size_of::<Option<Box<NodeContent>>>(), false),
+            ("rare", size_of::<Option<Box<NodeRareData>>>(), true),
         ]
     }
 
@@ -977,7 +1041,7 @@ impl<T> Node<T> {
 
     pub(crate) fn selector_flags(&self) -> ElementSelectorFlags {
         ElementSelectorFlags::from_bits_retain(
-            self.styling_data().selector_flags.load(Ordering::Relaxed),
+            self.styling_data().selector_flags.load(Ordering::Relaxed) as usize,
         )
     }
 
@@ -1191,7 +1255,7 @@ impl<T> fmt::Debug for Node<T> {
             )
             .field(
                 "has_presentational_hints",
-                &self.presentational_hints.is_some(),
+                &self.presentational_hints().is_some(),
             )
             .field("dirty_descendants", &self.has_dirty_descendants())
             .field("children", &self.children)
@@ -1249,7 +1313,7 @@ impl<T> ExactSizeIterator for ChildrenIter<'_, T> {}
 #[cfg(test)]
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
-    use std::sync::atomic::AtomicIsize;
+    use std::sync::atomic::{AtomicIsize, AtomicUsize};
 
     use seldon::text::FontBlob;
     use stylo::dom::TElement;
@@ -1267,7 +1331,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<NodeData>(), 16);
         assert_eq!(
             std::mem::size_of::<Node<()>>(),
-            if cfg!(debug_assertions) { 232 } else { 224 }
+            if cfg!(debug_assertions) { 224 } else { 216 }
         );
         assert!(
             std::mem::size_of::<NodeData>() < PRE_BOXING_NODE_DATA_SIZE,
@@ -1296,10 +1360,12 @@ mod tests {
         }
 
         assert_eq!(std::mem::size_of::<PreviousStylingData>(), 32);
-        assert_eq!(std::mem::size_of::<StylingData>(), 16);
+        assert_eq!(std::mem::size_of::<StylingData>(), 12);
         assert_eq!(
-            std::mem::size_of::<usize>() + std::mem::size_of::<AtomicIsize>(),
-            32 - 16
+            std::mem::size_of::<usize>()
+                + std::mem::size_of::<AtomicIsize>()
+                + (std::mem::size_of::<usize>() - std::mem::size_of::<u32>()),
+            32 - 12
         );
     }
 
@@ -1440,5 +1506,68 @@ mod tests {
         document.set_inline_style(element, "display: flex; width: 10px; padding-left: 5%");
         document.layout();
         assert!(reads(&document));
+    }
+
+    #[test]
+    fn rare_data_allocates_lazily_keeps_allocation_across_take_and_prunes_when_cleared() {
+        let mut document = Document::<()>::new(crate::tree::document::tests::device(), "page", ());
+        let root = document.document_element().id();
+        let view = document.create_element("view", ());
+        document.append_child(root, view);
+        document.add_class(view, "card");
+        document.set_id_attribute(view, Some("hero"));
+        document.set_inline_style(view, "width: 42px");
+        document.set_attribute(view, "data-role", "item");
+        document.layout();
+
+        assert!(
+            document.get(view).unwrap().rare.is_none(),
+            "standard elements with id, class, attrs, and inline style keep rare unallocated"
+        );
+
+        document.set_presentational_hint(view, "height", "24px");
+        let first_ptr = std::ptr::from_ref(
+            document
+                .get(view)
+                .unwrap()
+                .rare
+                .as_deref()
+                .expect("presentational hint lazily allocates NodeRareData"),
+        );
+
+        document.set_presentational_hint(view, "height", "48px");
+        let second_ptr = std::ptr::from_ref(
+            document
+                .get(view)
+                .unwrap()
+                .rare
+                .as_deref()
+                .expect("presentational hint update keeps NodeRareData"),
+        );
+        assert_eq!(
+            first_ptr, second_ptr,
+            "take_presentational_hints + set_presentational_hints reuses the NodeRareData box"
+        );
+
+        document.set_presentational_hint(view, "height", "");
+        assert!(
+            document.get(view).unwrap().rare.is_none(),
+            "clearing the last rare field prunes NodeRareData"
+        );
+
+        let host = document.create_element("view", ());
+        document.append_child(root, host);
+        assert!(document.get(host).unwrap().rare.is_none());
+        let _shadow = document.attach_shadow(host, ShadowRootMode::Open);
+        assert!(
+            document.get(host).unwrap().rare.is_some(),
+            "attaching a shadow root lazily allocates NodeRareData"
+        );
+        document.set_presentational_hint(host, "height", "10px");
+        document.set_presentational_hint(host, "height", "");
+        assert!(
+            document.get(host).unwrap().rare.is_some(),
+            "NodeRareData stays allocated while shadow links remain"
+        );
     }
 }
