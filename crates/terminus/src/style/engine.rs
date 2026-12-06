@@ -100,6 +100,27 @@ impl RuleGuards<'_> {
     }
 }
 
+pub(crate) fn pin_user_agent_stylesheets(sheets: &[&UserAgentStylesheet]) {
+    let (stylo_device, _) =
+        crate::style::device::Device::new(0.0, 0.0, 1.0, euclid::default::Size2D::new(0.0, 0.0))
+            .into_parts();
+    let mut stylist = Stylist::new(stylo_device, QuirksMode::NoQuirks);
+    let ua_guard = USER_AGENT_LOCK.read();
+    let author_lock = SharedRwLock::new();
+    let author_guard = author_lock.read();
+    let guards = StylesheetGuards {
+        ua_or_user: &ua_guard,
+        author: &author_guard,
+    };
+    for sheet in sheets {
+        stylist.append_stylesheet(DocumentStyleSheet(Arc::clone(&sheet.0)), guards.ua_or_user);
+    }
+    let _ = stylist.flush(&guards);
+    drop(author_guard);
+    drop(ua_guard);
+    std::mem::forget(stylist);
+}
+
 pub(crate) fn rule_guards(author: &SharedRwLock) -> RuleGuards<'_> {
     RuleGuards {
         user_agent: USER_AGENT_LOCK.read(),
@@ -512,6 +533,7 @@ impl StyleEngine {
         })
     }
 
+    #[must_use]
     pub(crate) const fn device_size(&self) -> euclid::Size2D<f32, stylo_traits::CSSPixel> {
         self.device_size
     }
@@ -541,6 +563,23 @@ impl StyleEngine {
 
     pub(crate) fn add_user_agent_stylesheet(&mut self, sheet: &UserAgentStylesheet) {
         self.mount_document_sheet(DocumentStyleSheet(Arc::clone(&sheet.0)), Origin::UserAgent);
+    }
+
+    pub(crate) fn add_user_agent_stylesheets(&mut self, sheets: &[&UserAgentStylesheet]) {
+        if sheets.is_empty() {
+            return;
+        }
+        let guards = rule_guards(&self.lock);
+        for sheet in sheets {
+            self.stylist.append_stylesheet(
+                DocumentStyleSheet(Arc::clone(&sheet.0)),
+                guards.for_origin(Origin::UserAgent),
+            );
+        }
+        let invalidations = self.stylist.flush(&guards.guards());
+        drop(guards);
+        Self::note_flush(&mut self.changed_position_try_names, &invalidations);
+        self.font_faces_dirty = true;
     }
 
     fn mount_document_sheet(&mut self, sheet: DocumentStyleSheet, origin: Origin) {
@@ -839,6 +878,10 @@ impl<T> Document<T> {
 
     pub fn add_user_agent_stylesheet(&mut self, sheet: &UserAgentStylesheet) {
         self.change_style_rules(|engine| engine.add_user_agent_stylesheet(sheet));
+    }
+
+    pub(crate) fn add_user_agent_stylesheets(&mut self, sheets: &[&UserAgentStylesheet]) {
+        self.change_style_rules(|engine| engine.add_user_agent_stylesheets(sheets));
     }
 
     pub fn append_rules(&mut self, rules: Vec<CssRule>) {

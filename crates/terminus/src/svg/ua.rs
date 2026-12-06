@@ -6,9 +6,9 @@
 //! mount it; a document that holds SVG elements does, through
 //! `Document::add_svg_user_agent_stylesheet`.
 
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 
-use crate::style::engine::UserAgentStylesheet;
+use crate::style::engine::{UserAgentStylesheet, pin_user_agent_stylesheets};
 use crate::tree::document::Document;
 
 const UA_RULES: &str = "\
@@ -30,8 +30,17 @@ const IMAGE_RULES: &str = ":root { font-family: sans-serif; }";
 static IMAGE_SHEET: LazyLock<UserAgentStylesheet> =
     LazyLock::new(|| UserAgentStylesheet::parse(IMAGE_RULES));
 
+pub(crate) static SVG_UA_CACHE_PIN: OnceLock<()> = OnceLock::new();
+
+pub(crate) fn pin_svg_image_ua_cache() {
+    SVG_UA_CACHE_PIN.get_or_init(|| {
+        pin_user_agent_stylesheets(&[&SVG_SHEET, &IMAGE_SHEET]);
+    });
+}
+
 impl<T> Document<T> {
-    pub(crate) fn add_svg_image_stylesheet(&mut self) {
-        self.add_user_agent_stylesheet(&IMAGE_SHEET);
+    pub(crate) fn add_svg_image_stylesheets(&mut self) {
+        pin_svg_image_ua_cache();
+        self.add_user_agent_stylesheets(&[&SVG_SHEET, &IMAGE_SHEET]);
     }
 }
