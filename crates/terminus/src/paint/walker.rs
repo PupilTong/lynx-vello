@@ -391,35 +391,25 @@ pub(crate) struct Scratch {
     container_hits: Vec<ContainerHit>,
 }
 
-const MAX_SCRATCH_VEC_BYTES: usize = 64 * 1024;
-
-fn trim_vec<T>(vec: &mut Vec<T>) {
-    vec.clear();
-    let max_elements = (MAX_SCRATCH_VEC_BYTES / std::mem::size_of::<T>().max(1)).max(16);
-    if vec.capacity() > max_elements {
-        vec.shrink_to(max_elements);
-    }
-}
-
 impl Scratch {
     pub(crate) fn trim(&mut self) {
-        trim_vec(&mut self.clip_stack);
-        trim_vec(&mut self.chain);
-        trim_vec(&mut self.scopes);
-        trim_vec(&mut self.push_holds);
-        self.push_cursor = 0;
-        trim_vec(&mut self.layer_floored);
-        trim_vec(&mut self.layer_bounds);
-        trim_vec(&mut self.open_layers);
-        trim_vec(&mut self.bounds_acc);
-        trim_vec(&mut self.layer_moves);
-        trim_vec(&mut self.layer_sigma);
-        trim_vec(&mut self.item_plan);
-        trim_vec(&mut self.layer_live);
-        self.plan.trim();
-        self.paths.ring.truncate(0);
-        self.paths.quad.truncate(0);
-        trim_vec(&mut self.container_hits);
+        let total = crate::visual::vec_heap_bytes(&self.clip_stack)
+            + crate::visual::vec_heap_bytes(&self.chain)
+            + crate::visual::vec_heap_bytes(&self.scopes)
+            + crate::visual::vec_heap_bytes(&self.push_holds)
+            + crate::visual::vec_heap_bytes(&self.layer_floored)
+            + crate::visual::vec_heap_bytes(&self.layer_bounds)
+            + crate::visual::vec_heap_bytes(&self.open_layers)
+            + crate::visual::vec_heap_bytes(&self.bounds_acc)
+            + crate::visual::vec_heap_bytes(&self.layer_moves)
+            + crate::visual::vec_heap_bytes(&self.layer_sigma)
+            + crate::visual::vec_heap_bytes(&self.item_plan)
+            + crate::visual::vec_heap_bytes(&self.layer_live)
+            + self.plan.heap_bytes()
+            + crate::visual::vec_heap_bytes(&self.container_hits);
+        if total > crate::visual::MAX_RETAINED_BUFFER_BYTES {
+            *self = Self::default();
+        }
     }
 
     pub(crate) const fn paints_content(&self) -> bool {
@@ -449,14 +439,13 @@ pub(crate) struct CullPlan {
 }
 
 impl CullPlan {
-    fn trim(&mut self) {
-        self.cull = None;
-        trim_vec(&mut self.clip_bounds);
-        trim_vec(&mut self.slot_windows);
-        trim_vec(&mut self.clip_extent);
-        trim_vec(&mut self.layer_inflate);
-        trim_vec(&mut self.blur_roots);
-        trim_vec(&mut self.inner_blurs);
+    fn heap_bytes(&self) -> usize {
+        crate::visual::vec_heap_bytes(&self.clip_bounds)
+            + crate::visual::vec_heap_bytes(&self.slot_windows)
+            + crate::visual::vec_heap_bytes(&self.clip_extent)
+            + crate::visual::vec_heap_bytes(&self.layer_inflate)
+            + crate::visual::vec_heap_bytes(&self.blur_roots)
+            + crate::visual::vec_heap_bytes(&self.inner_blurs)
     }
 }
 

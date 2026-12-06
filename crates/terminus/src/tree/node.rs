@@ -981,17 +981,6 @@ impl<T> Node<T> {
         )
     }
 
-    pub(crate) fn clear_reset_styling_flags(&self) {
-        let styling = self.styling_data();
-        styling.selector_flags.store(0, Ordering::Relaxed);
-        styling
-            .animation_dirty_descendants
-            .store(false, Ordering::Relaxed);
-        styling.may_have_animations.store(false, Ordering::Relaxed);
-        styling.animates.store(0, Ordering::Relaxed);
-        styling.snapshot_flags.store(0, Ordering::Relaxed);
-    }
-
     pub(crate) fn has_dirty_descendants(&self) -> bool {
         self.styling_data()
             .dirty_descendants

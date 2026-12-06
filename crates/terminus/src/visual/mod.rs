@@ -266,36 +266,32 @@ pub(crate) struct FrameBuffers {
     matrices: Vec<Transform3D<f32>>,
 }
 
-const MAX_FRAME_BUFFER_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_RETAINED_BUFFER_BYTES: usize = 64 * 1024;
 
-fn trim_buffer_vec<T>(vec: &mut Vec<T>) {
-    vec.clear();
-    let max_elements = (MAX_FRAME_BUFFER_BYTES / std::mem::size_of::<T>().max(1)).max(16);
-    if vec.capacity() > max_elements {
-        vec.shrink_to(max_elements);
-    }
+pub(crate) const fn vec_heap_bytes<T>(vec: &Vec<T>) -> usize {
+    vec.capacity() * std::mem::size_of::<T>()
 }
 
 impl FrameBuffers {
     pub(crate) fn trim(&mut self) {
-        trim_buffer_vec(&mut self.items);
-        trim_buffer_vec(&mut self.clips);
-        trim_buffer_vec(&mut self.layers);
-        trim_buffer_vec(&mut self.slots);
-        self.slot_index.clear();
-        if self.slot_index.capacity() > 1024 {
-            self.slot_index.shrink_to(1024);
+        let total = vec_heap_bytes(&self.items)
+            + vec_heap_bytes(&self.clips)
+            + vec_heap_bytes(&self.layers)
+            + vec_heap_bytes(&self.slots)
+            + self.slot_index.capacity() * std::mem::size_of::<(NodeId, u32)>()
+            + vec_heap_bytes(&self.animations)
+            + vec_heap_bytes(&self.stickies)
+            + vec_heap_bytes(&self.spaces)
+            + vec_heap_bytes(&self.anchored)
+            + vec_heap_bytes(&self.anchor_links)
+            + vec_heap_bytes(&self.anchor_clips)
+            + vec_heap_bytes(&self.anchored_order)
+            + vec_heap_bytes(&self.auto_boxes)
+            + vec_heap_bytes(&self.snap_points)
+            + vec_heap_bytes(&self.matrices);
+        if total > MAX_RETAINED_BUFFER_BYTES {
+            *self = Self::default();
         }
-        trim_buffer_vec(&mut self.animations);
-        trim_buffer_vec(&mut self.stickies);
-        trim_buffer_vec(&mut self.spaces);
-        trim_buffer_vec(&mut self.anchored);
-        trim_buffer_vec(&mut self.anchor_links);
-        trim_buffer_vec(&mut self.anchor_clips);
-        trim_buffer_vec(&mut self.anchored_order);
-        trim_buffer_vec(&mut self.auto_boxes);
-        trim_buffer_vec(&mut self.snap_points);
-        trim_buffer_vec(&mut self.matrices);
     }
 
     #[cfg(test)]

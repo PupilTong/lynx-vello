@@ -424,16 +424,17 @@ and the natural size from the root's attributes; it needs no fonts, is
 every report of one parse holds one copy. `ImageEvent::parse_document` is
 the only entry to the parse from outside `terminus`.
 `Document::apply_image_events` never parses: `Document::apply_image_event`
-(`svg/image.rs`) hands `ImageRegistry::apply` a closure that mounts the
-document onto `Document::svg_image_host`'s pooled `IsolatedSvgHost` (reusing
-one warmed `Document<()>` with the SVG UA sheet and the image sheet already
-mounted and flushed, plus its paint `Scratch` and `FrameBuffers`, building a
-fresh `IsolatedSvg` only when the pool is empty, resizing the viewport on the
-reused `Device` if needed, appending the `svg` with `append_svg_markup`, and
-flushing styles) and, through `IsolatedSvg::image_with`, records it with
-`RootGroup::Recorded`, shapes its text with the host document's own
-`TextContext`, so glyphs come from the page's fonts and `@font-face`
-registrations, files the recording in the isolated document's own
+(`svg/image.rs`) hands `ImageRegistry::apply` a closure that builds an
+`IsolatedSvg` (`IsolatedSvg::build`: a `Document<()>` of its own sized to the
+natural size, with `SVG_UA_CACHE_PIN` keeping a flushed `Stylist` for the SVG
+UA sheet and image sheet alive process-wide so `add_svg_image_stylesheets` hits
+stylo's `UA_CASCADE_DATA_CACHE` in O(1) on a single flush, the `svg` built with
+`append_svg_markup`, styles flushed) and, through `IsolatedSvg::image_with`
+using `Document::svg_image_host`'s `IsolatedSvgHost` (reusing paint `Scratch`
+and `FrameBuffers` across builds, resetting either to `Default` if total heap
+capacity exceeds 64 KiB), records it with `RootGroup::Recorded`, shapes its text
+with the host document's own `TextContext`, so glyphs come from the page's fonts
+and `@font-face` registrations, files the recording in the isolated document's own
 `svg_roots`, plans it with the inline root's planning function
 (`Document::plan_svg_image`: identity placement, no root box, clip, space or
 slot) and paints the plan with the paint walk, culling nothing
@@ -441,15 +442,12 @@ slot) and paints the plan with the paint walk, culling nothing
 it. CSS inside the document applies through stylo: `style`
 elements are author sheets of the isolated document and `style` attributes
 inline styles. The isolated document's timeline starts at the host's
-animation clock. Unless it runs a CSS animation or transition, its `<svg>`
-subtree and any author sheets are cleared and the warmed `Document<()>` is
-returned to `IsolatedSvgHost` (dropped instead if its arena grew past
-`MAX_POOLED_SVG_SLOTS`), with `Scratch` and `FrameBuffers` trimmed to cap;
-otherwise `Document::animated_images` keeps it by
+animation clock. It is dropped after the paint unless it runs a CSS animation or
+transition; otherwise `Document::animated_images` keeps it by
 source (empty and unallocated without one) and `advance_animations` ticks it
 with the host's clock while it is in use (presented by a replaced box, or
 drawn by the frame `FramePainter::paint` just built, read through
-`note_drawn_images`), re-recording it with the pooled `Scratch` and
+`note_drawn_images`), re-recording it with `IsolatedSvgHost`'s `Scratch` and
 `FrameBuffers` and replacing the registry entry's
 image after each tick that restyled it; it is dropped when its animations
 finish, the last image staying. While an image in use runs, the frame's
