@@ -98,13 +98,14 @@ const INITIAL_NODE_CAPACITY: usize = 8;
 pub(crate) struct TreeArenas<T> {
     nodes: Slab<Node<T>>,
     generations: Vec<u32>,
-    id_index: IdIndex,
     relevance: RelevanceTable,
     committed_boxes: CommittedBoxTable,
     anchors: AnchorRegistry,
     top_layer: TopLayer,
     anonymous: AnonymousBoxes,
     live_elements: usize,
+    id_index: Option<Box<IdIndex>>,
+    ever_had_id: bool,
 }
 
 pub(crate) struct ArenaPtr<T>(NonNull<TreeArenas<T>>);
@@ -213,37 +214,70 @@ impl<T> TreeArenas<T> {
         Self {
             nodes: Slab::with_capacity(INITIAL_NODE_CAPACITY),
             generations: Vec::with_capacity(INITIAL_NODE_CAPACITY),
-            id_index: IdIndex::default(),
             relevance: RelevanceTable::default(),
             committed_boxes: CommittedBoxTable::default(),
             anchors: AnchorRegistry::default(),
             top_layer: TopLayer::default(),
             anonymous: AnonymousBoxes::default(),
             live_elements: 0,
+            id_index: None,
+            ever_had_id: false,
         }
     }
 
     #[inline]
-    pub(crate) fn id_index(&self) -> &IdIndex {
-        &self.id_index
+    pub(crate) const fn ever_had_id(&self) -> bool {
+        self.ever_had_id
     }
 
     #[inline]
-    pub(crate) fn id_index_mut(&mut self) -> &mut IdIndex {
-        &mut self.id_index
+    pub(crate) const fn note_id_authored(&mut self) {
+        self.ever_had_id = true;
+    }
+
+    #[inline]
+    pub(crate) fn has_indexed_ids(&self) -> bool {
+        self.id_index
+            .as_ref()
+            .is_some_and(|index| !index.is_empty())
+    }
+
+    #[inline]
+    pub(crate) fn id_candidates(&self, scope: NodeId, id: &Atom) -> &[NodeId] {
+        self.id_index
+            .as_deref()
+            .map_or(&[], |index| index.candidates(scope, id))
+    }
+
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn id_index(&self) -> Option<&IdIndex> {
+        self.id_index.as_deref()
     }
 
     #[inline]
     pub(crate) fn insert_id(&mut self, scope: NodeId, id: Atom, node: NodeId) {
+        self.ever_had_id = true;
         let Self {
             nodes, id_index, ..
         } = self;
-        id_index.insert(nodes, scope, id, node);
+        id_index
+            .get_or_insert_with(Box::default)
+            .insert(nodes, scope, id, node);
     }
 
     #[inline]
     pub(crate) fn remove_id(&mut self, scope: NodeId, id: &Atom, node: NodeId) {
-        self.id_index.remove(scope, id, node);
+        if let Some(index) = self.id_index.as_deref_mut() {
+            index.remove(scope, id, node);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn remove_id_scope(&mut self, shadow_root: NodeId) {
+        if let Some(index) = self.id_index.as_deref_mut() {
+            index.remove_scope(shadow_root);
+        }
     }
 
     pub(crate) fn tree_scope_root(&self, id: NodeId) -> Option<NodeId> {

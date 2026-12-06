@@ -339,6 +339,7 @@ impl<T> Document<T> {
                 }
             }
             if new_id.is_some() {
+                self.arenas_mut().note_id_authored();
                 self.mark_ancestors_may_have_id(id);
             }
         }

@@ -442,7 +442,7 @@ impl<T> Document<T> {
             return None;
         }
         let atom = stylo_atoms::Atom::from(id);
-        self.tree.id_index().first(DOCUMENT_NODE_ID, &atom)
+        self.tree.id_index()?.first(DOCUMENT_NODE_ID, &atom)
     }
 
     #[must_use]
@@ -529,7 +529,9 @@ impl<T> Document<T> {
         let child_slot = self.live_slot(child);
         self.tree.insert_child(parent_slot, index, child_slot);
         let appended = index + 1 == self.live(parent).children.len();
-        self.note_id_subtree_change(parent, child, IdSubtreeOp::Insert);
+        if self.tree.ever_had_id() && self.tree.at(child_slot).subtree_may_have_id() {
+            self.sync_id_subtree_change(parent, child, IdSubtreeOp::Insert);
+        }
         let contains_custom_elements = self.note_custom_subtree_inserted(child);
 
         self.note_moved_subtree(child);
@@ -645,7 +647,9 @@ impl<T> Document<T> {
         self.invalidate_layout(child);
 
         let removed_index = self.tree.remove_child(parent, child);
-        self.note_id_subtree_change(parent, child, IdSubtreeOp::Remove);
+        if self.tree.ever_had_id() && self.live(child).subtree_may_have_id() {
+            self.sync_id_subtree_change(parent, child, IdSubtreeOp::Remove);
+        }
         self.note_slot_assignment_removed(parent, child);
         if self.live(parent).in_svg_namespace() {
             self.note_svg_change(parent);
@@ -791,7 +795,7 @@ impl<T> Document<T> {
         if let Some(shadow) = node.shadow_data() {
             self.shadow_roots -= 1;
             self.forget_shadow_state_dependencies(shadow.state_dependencies);
-            self.tree.id_index_mut().remove_scope(id);
+            self.tree.remove_id_scope(id);
         }
         if node.is_container_timing_root() {
             self.forget_container_timing_root(id);
@@ -818,11 +822,10 @@ impl<T> Document<T> {
         }
     }
 
-    fn note_id_subtree_change(&mut self, parent: NodeId, child: NodeId, op: IdSubtreeOp) {
-        if matches!(op, IdSubtreeOp::Remove) && self.tree.id_index().is_empty() {
-            return;
-        }
-        if !self.live(child).subtree_may_have_id() {
+    #[cold]
+    #[inline(never)]
+    fn sync_id_subtree_change(&mut self, parent: NodeId, child: NodeId, op: IdSubtreeOp) {
+        if matches!(op, IdSubtreeOp::Remove) && !self.tree.has_indexed_ids() {
             return;
         }
         if matches!(op, IdSubtreeOp::Insert) {
@@ -885,9 +888,14 @@ impl<T> Document<T> {
             }
         }
 
-        let (actual_doc, actual_shadows) = self.tree.id_index().debug_parts();
-        assert_eq!(actual_doc, &expected_doc, "document IdIndex drifted");
-        assert_eq!(actual_shadows, &expected_shadows, "shadow IdIndex drifted");
+        if let Some(index) = self.tree.id_index() {
+            let (actual_doc, actual_shadows) = index.debug_parts();
+            assert_eq!(actual_doc, &expected_doc, "document IdIndex drifted");
+            assert_eq!(actual_shadows, &expected_shadows, "shadow IdIndex drifted");
+        } else {
+            assert!(expected_doc.is_empty(), "document IdIndex drifted");
+            assert!(expected_shadows.is_empty(), "shadow IdIndex drifted");
+        }
     }
 
     fn prune_relayout_roots(&mut self) {

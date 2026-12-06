@@ -97,6 +97,9 @@ impl<T: Sync> Document<T> {
     ) -> Result<Option<NodeId>, InvalidSelector> {
         let list = self.parse_selectors(selectors)?;
         let root_node = self.query_root(root);
+        if let SimpleIdLookup::Resolved(found) = self.query_first_simple_id(root_node, &list) {
+            return Ok(found);
+        }
         if let Some(matches) = self.query_selector_with_id_index(root_node, &list, true) {
             return Ok(matches.into_iter().next());
         }
@@ -213,6 +216,37 @@ impl<T: Sync> Document<T> {
         context
     }
 
+    fn query_first_simple_id(
+        &self,
+        root_node: &Node<T>,
+        list: &SelectorList<SelectorImpl>,
+    ) -> SimpleIdLookup {
+        let slices = list.slice();
+        if slices.len() != 1 || slices[0].len() != 1 {
+            return SimpleIdLookup::NotSimpleId;
+        }
+        let Some(component) = slices[0].iter().next() else {
+            return SimpleIdLookup::NotSimpleId;
+        };
+        let Some(id_atom) = exact_id_component(component) else {
+            return SimpleIdLookup::NotSimpleId;
+        };
+        let Some(scope) = self.query_scope_root(root_node) else {
+            return SimpleIdLookup::NotSimpleId;
+        };
+        let candidates = self.arenas().id_candidates(scope, id_atom);
+        let root_id = root_node.id();
+        if root_id == scope {
+            return SimpleIdLookup::Resolved(candidates.first().copied());
+        }
+        SimpleIdLookup::Resolved(
+            candidates
+                .iter()
+                .copied()
+                .find(|&candidate| self.is_ancestor(root_id, candidate)),
+        )
+    }
+
     fn query_selector_with_id_index(
         &self,
         root_node: &Node<T>,
@@ -228,7 +262,7 @@ impl<T: Sync> Document<T> {
         if selector.len() == 1 {
             let component = selector.iter().next()?;
             let id_atom = exact_id_component(component)?;
-            let candidates = self.arenas().id_index().candidates(scope, id_atom);
+            let candidates = self.arenas().id_candidates(scope, id_atom);
             return Some(self.filter_id_candidates(root_node.id(), scope, candidates, first_only));
         }
 
@@ -239,7 +273,7 @@ impl<T: Sync> Document<T> {
                 let Some(id_atom) = exact_id_component(component) else {
                     continue;
                 };
-                let candidates = self.arenas().id_index().candidates(scope, id_atom);
+                let candidates = self.arenas().id_candidates(scope, id_atom);
                 if candidates.is_empty() {
                     return Some(Vec::new());
                 }
@@ -285,12 +319,11 @@ impl<T: Sync> Document<T> {
         list: &SelectorList<SelectorImpl>,
         first_only: bool,
     ) -> Option<Vec<NodeId>> {
-        let index = self.arenas().id_index();
         let root_id = root_node.id();
         let mut collected = Vec::new();
         for selector in list.slice() {
             let id_atom = selector.iter().find_map(exact_id_component)?;
-            for &candidate in index.candidates(scope, id_atom) {
+            for &candidate in self.arenas().id_candidates(scope, id_atom) {
                 if root_id == scope || self.is_ancestor(root_id, candidate) {
                     collected.push(candidate);
                 }
@@ -391,6 +424,11 @@ impl<T: Sync> Document<T> {
         }
         out
     }
+}
+
+enum SimpleIdLookup {
+    NotSimpleId,
+    Resolved(Option<NodeId>),
 }
 
 fn exact_id_component(component: &Component<SelectorImpl>) -> Option<&Atom> {
