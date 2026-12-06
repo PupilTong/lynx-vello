@@ -83,172 +83,6 @@ pub(crate) const MAX_VECTOR_TEXTURE_BYTES: u64 = 32 * 1024 * 1024;
 
 const BYTES_PER_TEXEL: u64 = 4;
 
-const MAX_IDLE_FRAMES: u64 = 60;
-
-const MIN_EDGE_SCRATCH: u32 = 64;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ScratchSizing {
-    capacity: u32,
-    last_used: u64,
-    oversized_since: Option<u64>,
-}
-
-impl ScratchSizing {
-    const fn new(capacity: u32, now: u64) -> Self {
-        Self {
-            capacity,
-            last_used: now,
-            oversized_since: None,
-        }
-    }
-
-    fn target_capacity(needed: u32, max_dim: u32) -> u32 {
-        let clamped = needed.max(1).min(max_dim.max(1));
-        clamped
-            .checked_next_power_of_two()
-            .unwrap_or(max_dim.max(1))
-            .max(MIN_EDGE_SCRATCH.min(max_dim.max(1)))
-            .min(max_dim.max(1))
-    }
-
-    fn update(&mut self, needed: u32, max_dim: u32, now: u64) -> Option<u32> {
-        let needed = needed.max(1).min(max_dim.max(1));
-        self.last_used = now;
-        if needed > self.capacity {
-            let grown = Self::target_capacity(needed, max_dim);
-            self.capacity = grown;
-            self.oversized_since = None;
-            return Some(grown);
-        }
-        let shrink_floor = MIN_EDGE_SCRATCH.min(max_dim.max(1));
-        if self.capacity > shrink_floor && needed <= self.capacity / 4 {
-            match self.oversized_since {
-                None => self.oversized_since = Some(now),
-                Some(since) if now.saturating_sub(since) >= MAX_IDLE_FRAMES => {
-                    let shrunk = Self::target_capacity(needed, max_dim);
-                    self.capacity = shrunk;
-                    self.oversized_since = None;
-                    return Some(shrunk);
-                }
-                Some(_) => {}
-            }
-        } else {
-            self.oversized_since = None;
-        }
-        None
-    }
-
-    const fn is_idle(self, now: u64) -> bool {
-        now.saturating_sub(self.last_used) >= MAX_IDLE_FRAMES
-    }
-}
-
-struct EdgeStrip {
-    sizing: ScratchSizing,
-    texture: wgpu::Texture,
-    #[cfg(test)]
-    allocations: u64,
-}
-
-#[derive(Default)]
-struct EdgeScratch {
-    column: Option<EdgeStrip>,
-    row: Option<EdgeStrip>,
-}
-
-impl EdgeScratch {
-    fn column_for(&mut self, device: &wgpu::Device, height: u32, now: u64) -> &wgpu::Texture {
-        let max_dim = device.limits().max_texture_dimension_2d;
-        ensure_strip(
-            &mut self.column,
-            device,
-            height,
-            max_dim,
-            now,
-            "dom vector texture edge column",
-            |cap| wgpu::Extent3d {
-                width: 1,
-                height: cap,
-                depth_or_array_layers: 1,
-            },
-        )
-    }
-
-    fn row_for(&mut self, device: &wgpu::Device, width: u32, now: u64) -> &wgpu::Texture {
-        let max_dim = device.limits().max_texture_dimension_2d;
-        ensure_strip(
-            &mut self.row,
-            device,
-            width,
-            max_dim,
-            now,
-            "dom vector texture edge row",
-            |cap| wgpu::Extent3d {
-                width: cap,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-        )
-    }
-
-    fn reclaim_idle(&mut self, now: u64) {
-        if self
-            .column
-            .as_ref()
-            .is_some_and(|strip| strip.sizing.is_idle(now))
-        {
-            self.column = None;
-        }
-        if self
-            .row
-            .as_ref()
-            .is_some_and(|strip| strip.sizing.is_idle(now))
-        {
-            self.row = None;
-        }
-    }
-}
-
-fn ensure_strip<'strip>(
-    slot: &'strip mut Option<EdgeStrip>,
-    device: &wgpu::Device,
-    needed: u32,
-    max_dim: u32,
-    now: u64,
-    label: &str,
-    extent: impl Fn(u32) -> wgpu::Extent3d,
-) -> &'strip wgpu::Texture {
-    let recreate = match slot.as_mut() {
-        Some(strip) => strip.sizing.update(needed, max_dim, now),
-        None => Some(ScratchSizing::target_capacity(needed, max_dim)),
-    };
-    if let Some(capacity) = recreate {
-        #[cfg(test)]
-        let allocations = slot.as_ref().map_or(0, |strip| strip.allocations) + 1;
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some(label),
-            size: extent(capacity),
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: EDGE_USAGE,
-            view_formats: &[],
-        });
-        *slot = Some(EdgeStrip {
-            sizing: ScratchSizing::new(capacity, now),
-            texture,
-            #[cfg(test)]
-            allocations,
-        });
-    }
-    &slot
-        .as_ref()
-        .expect("the edge scratch strip was just ensured")
-        .texture
-}
-
 struct Entry {
     handle: Texture,
     bytes: u64,
@@ -262,7 +96,6 @@ pub(crate) struct VectorTextures {
     tick: u64,
     budget: u64,
     bake: DisplayList,
-    scratch: EdgeScratch,
 }
 
 impl Default for VectorTextures {
@@ -291,7 +124,6 @@ impl VectorTextures {
             tick: 0,
             budget,
             bake: DisplayList::new(),
-            scratch: EdgeScratch::default(),
         }
     }
 
@@ -304,12 +136,11 @@ impl VectorTextures {
         let device = &gpu.device;
         let draws = frame.vector_draws();
         self.images.clear();
-        self.tick += 1;
-        let tick = self.tick;
         if draws.is_empty() {
-            self.scratch.reclaim_idle(tick);
             return Ok(&self.images);
         }
+        self.tick += 1;
+        let tick = self.tick;
         self.images.reserve(draws.len());
         for draw in draws {
             let (width, height) = draw.device_size();
@@ -325,16 +156,7 @@ impl VectorTextures {
                 self.images.push(Some(entry.handle));
                 continue;
             }
-            let handle = bake(
-                &mut self.bake,
-                &mut self.scratch,
-                tick,
-                draw,
-                width,
-                height,
-                raster,
-                gpu,
-            )?;
+            let handle = bake(&mut self.bake, draw, width, height, raster, gpu)?;
             self.entries.insert(
                 key,
                 Entry {
@@ -347,13 +169,7 @@ impl VectorTextures {
             self.images.push(Some(handle));
         }
         self.evict(raster);
-        self.scratch.reclaim_idle(tick);
         Ok(&self.images)
-    }
-
-    pub(crate) fn tick_idle(&mut self) {
-        self.tick += 1;
-        self.scratch.reclaim_idle(self.tick);
     }
 
     #[cfg(test)]
@@ -400,14 +216,8 @@ fn texture_size(device: &wgpu::Device, width: u32, height: u32) -> (u32, u32) {
 const EDGE_USAGE: wgpu::TextureUsages =
     wgpu::TextureUsages::COPY_SRC.union(wgpu::TextureUsages::COPY_DST);
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "single vector-tile bake with its reusable display list and pooled edge scratch"
-)]
 fn bake(
     scene: &mut DisplayList,
-    scratch: &mut EdgeScratch,
-    tick: u64,
     draw: &VectorDraw,
     width: u32,
     height: u32,
@@ -450,7 +260,7 @@ fn bake(
         Color::TRANSPARENT,
     )?;
     if (texture_width, texture_height) != (width, height) {
-        repeat_edge(gpu, scratch, &texture, width, height, tick);
+        repeat_edge(gpu, &texture, width, height);
     }
 
     let handle = Texture::new(width, height, texture_width, texture_height);
@@ -458,91 +268,71 @@ fn bake(
     Ok(handle)
 }
 
-fn repeat_edge(
-    gpu: &SharedGpu,
-    scratch: &mut EdgeScratch,
-    texture: &wgpu::Texture,
-    width: u32,
-    height: u32,
-    now: u64,
-) {
-    fn texel_copy(
-        texture: &wgpu::Texture,
-        origin: wgpu::Origin3d,
-    ) -> wgpu::TexelCopyTextureInfo<'_> {
-        wgpu::TexelCopyTextureInfo {
-            texture,
-            mip_level: 0,
-            origin,
-            aspect: wgpu::TextureAspect::All,
-        }
-    }
+fn repeat_edge(gpu: &SharedGpu, texture: &wgpu::Texture, width: u32, height: u32) {
     let device = &gpu.device;
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("dom vector texture edge"),
     });
-    if texture.width() > width {
-        let column = scratch.column_for(device, height, now);
-        let size = wgpu::Extent3d {
-            width: 1,
-            height,
-            depth_or_array_layers: 1,
+    let mut repeat = |from: wgpu::Origin3d, to: wgpu::Origin3d, size: wgpu::Extent3d| {
+        let scratch = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dom vector texture edge scratch"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::COPY_SRC.union(wgpu::TextureUsages::COPY_DST),
+            view_formats: &[],
+        });
+        let at = |texture, origin| wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin,
+            aspect: wgpu::TextureAspect::All,
         };
         encoder.copy_texture_to_texture(
-            texel_copy(
-                texture,
-                wgpu::Origin3d {
-                    x: width - 1,
-                    y: 0,
-                    z: 0,
-                },
-            ),
-            texel_copy(column, wgpu::Origin3d::ZERO),
+            at(texture, from),
+            at(&scratch, wgpu::Origin3d::ZERO),
             size,
         );
-        encoder.copy_texture_to_texture(
-            texel_copy(column, wgpu::Origin3d::ZERO),
-            texel_copy(
-                texture,
-                wgpu::Origin3d {
-                    x: width,
-                    y: 0,
-                    z: 0,
-                },
-            ),
-            size,
+        encoder.copy_texture_to_texture(at(&scratch, wgpu::Origin3d::ZERO), at(texture, to), size);
+    };
+    if texture.width() > width {
+        repeat(
+            wgpu::Origin3d {
+                x: width - 1,
+                y: 0,
+                z: 0,
+            },
+            wgpu::Origin3d {
+                x: width,
+                y: 0,
+                z: 0,
+            },
+            wgpu::Extent3d {
+                width: 1,
+                height,
+                depth_or_array_layers: 1,
+            },
         );
     }
     if texture.height() > height {
-        let row = scratch.row_for(device, texture.width(), now);
-        let size = wgpu::Extent3d {
-            width: texture.width(),
-            height: 1,
-            depth_or_array_layers: 1,
-        };
-        encoder.copy_texture_to_texture(
-            texel_copy(
-                texture,
-                wgpu::Origin3d {
-                    x: 0,
-                    y: height - 1,
-                    z: 0,
-                },
-            ),
-            texel_copy(row, wgpu::Origin3d::ZERO),
-            size,
-        );
-        encoder.copy_texture_to_texture(
-            texel_copy(row, wgpu::Origin3d::ZERO),
-            texel_copy(
-                texture,
-                wgpu::Origin3d {
-                    x: 0,
-                    y: height,
-                    z: 0,
-                },
-            ),
-            size,
+        repeat(
+            wgpu::Origin3d {
+                x: 0,
+                y: height - 1,
+                z: 0,
+            },
+            wgpu::Origin3d {
+                x: 0,
+                y: height,
+                z: 0,
+            },
+            wgpu::Extent3d {
+                width: texture.width(),
+                height: 1,
+                depth_or_array_layers: 1,
+            },
         );
     }
     gpu.submit([encoder.finish()]);
@@ -740,83 +530,5 @@ mod tests {
             "half the last column over white: {:?}",
             at(64)
         );
-    }
-
-    #[test]
-    fn edge_scratch_sizing_grows_shrinks_and_expires_after_idle_frames() {
-        use super::{MAX_IDLE_FRAMES, MIN_EDGE_SCRATCH, ScratchSizing};
-
-        assert_eq!(
-            ScratchSizing::target_capacity(16, 8192),
-            MIN_EDGE_SCRATCH,
-            "small icons start at MIN_EDGE_SCRATCH",
-        );
-        assert_eq!(ScratchSizing::target_capacity(100, 8192), 128);
-        assert_eq!(ScratchSizing::target_capacity(5000, 8192), 8192);
-        assert_eq!(ScratchSizing::target_capacity(9000, 8192), 8192);
-
-        let mut sizing = ScratchSizing::new(MIN_EDGE_SCRATCH, 1);
-        assert_eq!(sizing.update(64, 8192, 2), None, "fits existing capacity");
-        assert_eq!(sizing.update(200, 8192, 3), Some(256), "grows in pow2");
-        assert_eq!(sizing.capacity, 256);
-
-        // Using <= capacity / 4 starts the shrink countdown, shrinking after MAX_IDLE_FRAMES.
-        assert_eq!(sizing.update(64, 8192, 10), None);
-        assert_eq!(sizing.update(64, 8192, 10 + MAX_IDLE_FRAMES - 1), None);
-        assert_eq!(
-            sizing.update(64, 8192, 10 + MAX_IDLE_FRAMES),
-            Some(MIN_EDGE_SCRATCH),
-            "oversized strip shrinks after MAX_IDLE_FRAMES",
-        );
-        assert_eq!(sizing.capacity, MIN_EDGE_SCRATCH);
-
-        let last_used = 10 + MAX_IDLE_FRAMES;
-        assert!(!sizing.is_idle(last_used + MAX_IDLE_FRAMES - 1));
-        assert!(sizing.is_idle(last_used + MAX_IDLE_FRAMES));
-    }
-
-    #[test]
-    fn edge_scratch_is_reused_across_bakes_and_reclaimed_when_idle() {
-        let mut gpu = Headless::new().expect("a usable GPU adapter is mandatory");
-        let red = ("app:///red.svg", square("#ff0000"));
-        let blue = ("app:///blue.svg", square("#0000ff"));
-        let (mut doc, nodes) = page(&[(red.0, &red.1), (blue.0, &blue.1)]);
-        let red_frame = showing(&mut doc, &nodes, &[true, false]);
-        let blue_frame = showing(&mut doc, &nodes, &[false, true]);
-
-        let _ = gpu.prepare_vectors(&red_frame).expect("bake red");
-        let (col_cap, row_cap) = {
-            let scratch = &gpu.vector_textures().scratch;
-            let col = scratch.column.as_ref().expect("column scratch");
-            let row = scratch.row.as_ref().expect("row scratch");
-            assert_eq!(col.allocations, 1);
-            assert_eq!(row.allocations, 1);
-            (col.sizing.capacity, row.sizing.capacity)
-        };
-        assert_eq!(col_cap, 64);
-        assert_eq!(row_cap, 128);
-
-        // Second miss reuses the same pooled strips without reallocating.
-        let _ = gpu.prepare_vectors(&blue_frame).expect("bake blue");
-        let scratch = &gpu.vector_textures().scratch;
-        let col = scratch.column.as_ref().expect("column scratch");
-        let row = scratch.row.as_ref().expect("row scratch");
-        assert_eq!(col.sizing.capacity, col_cap);
-        assert_eq!(
-            col.allocations, 1,
-            "column scratch reused without reallocating"
-        );
-        assert_eq!(row.sizing.capacity, row_cap);
-        assert_eq!(
-            row.allocations, 1,
-            "row scratch reused without reallocating"
-        );
-
-        // After MAX_IDLE_FRAMES with no vector draws (or only cache hits), scratch drops.
-        for _ in 0..super::MAX_IDLE_FRAMES {
-            gpu.tick_vectors_idle();
-        }
-        assert!(gpu.vector_textures().scratch.column.is_none());
-        assert!(gpu.vector_textures().scratch.row.is_none());
     }
 }

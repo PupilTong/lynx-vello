@@ -349,24 +349,6 @@ impl Output {
         }
     }
 
-    fn tick_vectors_idle(&mut self) {
-        match self {
-            #[cfg(feature = "painter-test-utils")]
-            Self::None => {}
-            Self::Offscreen(gpu) => gpu.tick_vectors_idle(),
-            Self::Window(graphics) => graphics.tick_vectors_idle(),
-        }
-    }
-
-    fn tick_filters_idle(&mut self) {
-        match self {
-            #[cfg(feature = "painter-test-utils")]
-            Self::None => {}
-            Self::Offscreen(gpu) => gpu.tick_filters_idle(),
-            Self::Window(graphics) => graphics.tick_filters_idle(),
-        }
-    }
-
     #[cfg_attr(
         not(feature = "painter-test-utils"),
         expect(
@@ -1219,22 +1201,16 @@ fn compose_and_render(
         output.prepare_vectors(frame, vectors)?;
     } else {
         vectors.clear();
-        output.tick_vectors_idle();
     }
-    if frame.filter_groups().is_empty() {
-        filtered.clear();
-        output.tick_filters_idle();
-    } else {
-        output.prepare_filters(
-            frame,
-            images,
-            vectors,
-            &|slot| intents.offset_for(slot.node),
-            intents.generation,
-            animation_now,
-            filtered,
-        )?;
-    }
+    output.prepare_filters(
+        frame,
+        images,
+        vectors,
+        &|slot| intents.offset_for(slot.node),
+        intents.generation,
+        animation_now,
+        filtered,
+    )?;
     let scene = if intents.offsets.is_empty()
         && animation_now.is_none()
         && let Some(scene) = frame.scene()

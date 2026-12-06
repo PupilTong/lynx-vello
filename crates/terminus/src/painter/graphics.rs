@@ -309,14 +309,6 @@ impl WindowGraphics {
         self.filters.forget();
     }
 
-    pub(super) fn tick_vectors_idle(&mut self) {
-        self.vectors.tick_idle();
-    }
-
-    pub(super) fn tick_filters_idle(&mut self) {
-        self.filters.tick_idle(&mut self.raster);
-    }
-
     pub(super) fn present(&mut self, acquired: AcquiredFrame) {
         let AcquiredFrame {
             texture: surface_texture,

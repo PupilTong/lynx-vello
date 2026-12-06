@@ -150,17 +150,11 @@ const MAX_LEVELS: u32 = 12;
 
 const MAX_TAPS: usize = 4;
 
-const MAX_IDLE_FRAMES: u64 = 60;
-
 const INITIAL_UNIFORM_SLOTS: usize = 16;
 
 fn aligned_uniform_stride(min_alignment: u32) -> u32 {
     let align = min_alignment.max(4);
     (PARAMS_SIZE as u32).div_ceil(align) * align
-}
-
-const fn is_idle(last_used: u64, now: u64) -> bool {
-    now.saturating_sub(last_used) >= MAX_IDLE_FRAMES
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -370,7 +364,6 @@ impl UniformLayout {
 struct DynamicUniforms {
     layout: UniformLayout,
     gpu: Option<(wgpu::Buffer, wgpu::BindGroup)>,
-    last_used: u64,
 }
 
 impl DynamicUniforms {
@@ -379,7 +372,6 @@ impl DynamicUniforms {
         gpu: &SharedGpu,
         params_layout: &wgpu::BindGroupLayout,
         passes: &[PlannedPass],
-        now: u64,
     ) -> Option<(&wgpu::BindGroup, u32)> {
         if passes.is_empty() {
             return None;
@@ -418,15 +410,12 @@ impl DynamicUniforms {
             .as_ref()
             .expect("the dynamic uniform buffer was just ensured");
         gpu.queue.write_buffer(buffer, 0, &self.layout.staging);
-        self.last_used = now;
         Some((bind_group, self.layout.stride))
     }
 
-    fn reclaim_if_idle(&mut self, now: u64) {
-        if self.gpu.is_some() && is_idle(self.last_used, now) {
-            self.gpu = None;
-            self.layout.reset();
-        }
+    fn release(&mut self) {
+        self.gpu = None;
+        self.layout.reset();
     }
 }
 
@@ -436,7 +425,6 @@ struct Plane {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     bind_groups: [Option<wgpu::BindGroup>; 2],
-    last_used: u64,
 }
 
 impl Plane {
@@ -446,7 +434,6 @@ impl Plane {
         width: u32,
         height: u32,
         usage: wgpu::TextureUsages,
-        now: u64,
     ) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
@@ -469,18 +456,10 @@ impl Plane {
             texture,
             view,
             bind_groups: [None, None],
-            last_used: now,
         }
     }
 
-    fn ensure_bind_group(
-        &mut self,
-        device: &wgpu::Device,
-        pipelines: &Pipelines,
-        mirror: bool,
-        now: u64,
-    ) {
-        self.last_used = now;
+    fn ensure_bind_group(&mut self, device: &wgpu::Device, pipelines: &Pipelines, mirror: bool) {
         let slot = &mut self.bind_groups[usize::from(mirror)];
         if slot.is_none() {
             *slot = Some(pipelines.create_source_bind_group(device, &self.view, mirror));
@@ -502,7 +481,6 @@ struct Bank {
     pong: Option<Plane>,
     output: Plane,
     handle: Texture,
-    last_used: u64,
 }
 
 const BAKE_USAGE: wgpu::TextureUsages = Raster::TARGET_USAGE
@@ -515,16 +493,9 @@ const OUTPUT_USAGE: wgpu::TextureUsages = wgpu::TextureUsages::RENDER_ATTACHMENT
     .union(Raster::BOUND_USAGE);
 
 impl Bank {
-    fn new(raster: &mut Raster, device: &wgpu::Device, width: u32, height: u32, now: u64) -> Self {
-        let target = Plane::new(device, "dom filter bake", width, height, BAKE_USAGE, now);
-        let output = Plane::new(
-            device,
-            "dom filter output",
-            width,
-            height,
-            OUTPUT_USAGE,
-            now,
-        );
+    fn new(raster: &mut Raster, device: &wgpu::Device, width: u32, height: u32) -> Self {
+        let target = Plane::new(device, "dom filter bake", width, height, BAKE_USAGE);
+        let output = Plane::new(device, "dom filter output", width, height, OUTPUT_USAGE);
         let handle = Texture::new(output.width, output.height, output.width, output.height);
         raster.bind_texture(&handle, Some(output.texture.clone()));
         Self {
@@ -535,11 +506,10 @@ impl Bank {
             pong: None,
             output,
             handle,
-            last_used: now,
         }
     }
 
-    fn ensure_target(&mut self, device: &wgpu::Device, now: u64) -> &wgpu::TextureView {
+    fn ensure_target(&mut self, device: &wgpu::Device) -> &wgpu::TextureView {
         let target = self.target.get_or_insert_with(|| {
             Plane::new(
                 device,
@@ -547,30 +517,22 @@ impl Bank {
                 self.width,
                 self.height,
                 BAKE_USAGE,
-                now,
             )
         });
-        target.last_used = now;
         &target.view
     }
 
-    fn ensure_levels(&mut self, device: &wgpu::Device, deepest: u32, now: u64) {
+    fn ensure_levels(&mut self, device: &wgpu::Device, deepest: u32) {
         let wanted = deepest as usize + 1;
         while self.levels.len() < wanted {
             let level = self.levels.len() as u32;
             let (w, h) = level_size(self.width, self.height, level);
-            self.levels.push(Plane::new(
-                device,
-                "dom filter level",
-                w,
-                h,
-                LEVEL_USAGE,
-                now,
-            ));
+            self.levels
+                .push(Plane::new(device, "dom filter level", w, h, LEVEL_USAGE));
         }
     }
 
-    fn ensure_pong(&mut self, device: &wgpu::Device, width: u32, height: u32, now: u64) {
+    fn ensure_pong(&mut self, device: &wgpu::Device, width: u32, height: u32) {
         if self
             .pong
             .as_ref()
@@ -584,7 +546,6 @@ impl Bank {
             width,
             height,
             LEVEL_USAGE,
-            now,
         ));
     }
 
@@ -618,28 +579,10 @@ impl Bank {
         }
     }
 
-    fn reclaim_scratch(&mut self, now: u64) {
-        if self
-            .target
-            .as_ref()
-            .is_some_and(|plane| is_idle(plane.last_used, now))
-        {
-            self.target = None;
-        }
-        if self
-            .pong
-            .as_ref()
-            .is_some_and(|plane| is_idle(plane.last_used, now))
-        {
-            self.pong = None;
-        }
-        while self
-            .levels
-            .last()
-            .is_some_and(|plane| is_idle(plane.last_used, now))
-        {
-            self.levels.pop();
-        }
+    fn release_scratch(&mut self) {
+        self.target = None;
+        self.levels.clear();
+        self.pong = None;
     }
 }
 
@@ -793,13 +736,7 @@ struct ChainContext<'a> {
     planned: &'a mut Vec<PlannedPass>,
 }
 
-fn submit_chain(
-    ctx: &mut ChainContext<'_>,
-    bank: &mut Bank,
-    plan: &Decimation,
-    mirror: bool,
-    now: u64,
-) {
+fn submit_chain(ctx: &mut ChainContext<'_>, bank: &mut Bank, plan: &Decimation, mirror: bool) {
     let ChainContext {
         gpu,
         pipelines,
@@ -809,11 +746,9 @@ fn submit_chain(
     plan_chain(bank.width, bank.height, plan, planned);
     for pass in planned.iter() {
         bank.plane_mut(pass.source)
-            .ensure_bind_group(&gpu.device, pipelines, mirror, now);
-        bank.plane_mut(pass.target).last_used = now;
+            .ensure_bind_group(&gpu.device, pipelines, mirror);
     }
-    let Some((uniform_bg, stride)) = uniforms.upload(gpu, &pipelines.params_layout, planned, now)
-    else {
+    let Some((uniform_bg, stride)) = uniforms.upload(gpu, &pipelines.params_layout, planned) else {
         return;
     };
     let mut encoder = gpu
@@ -865,7 +800,6 @@ pub(crate) struct FilterTextures {
     pictures: Vec<u64>,
     pictures_now: Vec<u64>,
     due: Vec<bool>,
-    frame_serial: u64,
 }
 
 impl std::fmt::Debug for FilterTextures {
@@ -898,9 +832,12 @@ impl FilterTextures {
     ) -> Result<&[Option<Texture>], GpuError> {
         let groups = frame.filter_groups();
         let commit = frame.commit_id();
-        self.frame_serial += 1;
-        let now = self.frame_serial;
         self.adopt_canvas(canvas);
+        if groups.is_empty() {
+            self.clear(raster);
+            self.commit = Some(commit);
+            return Ok(&self.images);
+        }
         let readings = Readings {
             scroll_generation,
             animation_now,
@@ -910,9 +847,18 @@ impl FilterTextures {
         self.pictures_now
             .extend(groups.iter().map(|group| picture_reading(group, images)));
         if self.mark_due(commit, groups, readings) {
-            self.touch_active_banks(groups.len(), now);
+            for ((slot, &due), &admitted) in
+                self.banks.iter_mut().zip(&self.due).zip(&self.admitted)
+            {
+                if !admitted {
+                    if let Some(bank) = slot.take() {
+                        raster.bind_texture(&bank.handle, None);
+                    }
+                } else if !due && let Some(bank) = slot.as_mut() {
+                    bank.release_scratch();
+                }
+            }
             if !self.due.contains(&true) {
-                self.reclaim_idle(raster, now);
                 return Ok(&self.images);
             }
             for (image, &due) in self.images.iter_mut().zip(&self.due) {
@@ -921,24 +867,26 @@ impl FilterTextures {
                 }
             }
         } else {
-            if self.banks.len() < groups.len() {
-                self.banks.resize_with(groups.len(), || None);
+            while self.banks.len() > groups.len() {
+                if let Some(bank) = self.banks.pop().flatten() {
+                    raster.bind_texture(&bank.handle, None);
+                }
             }
+            self.banks.resize_with(groups.len(), || None);
             self.images.clear();
             self.images.resize(groups.len(), None);
             self.plan(groups);
-            self.touch_active_banks(groups.len(), now);
+            for (slot, &admitted) in self.banks.iter_mut().zip(&self.admitted) {
+                if !admitted && let Some(bank) = slot.take() {
+                    raster.bind_texture(&bank.handle, None);
+                }
+            }
         }
         self.commit = None;
         self.readings.clear();
         self.readings
             .extend(groups.iter().map(|group| reading(group, readings)));
         self.pictures.clone_from(&self.pictures_now);
-        if groups.is_empty() {
-            self.commit = Some(commit);
-            self.reclaim_idle(raster, now);
-            return Ok(&self.images);
-        }
         if self.pipelines.is_none() {
             self.pipelines = Some(Pipelines::new(&gpu.device));
         }
@@ -951,54 +899,28 @@ impl FilterTextures {
             offset_of,
             animation_now,
             canvas,
-            now,
         )?;
-        self.reclaim_idle(raster, now);
         self.commit = Some(commit);
         Ok(&self.images)
-    }
-
-    pub(crate) fn tick_idle(&mut self, raster: &mut Raster) {
-        self.frame_serial += 1;
-        let now = self.frame_serial;
-        if !self.images.is_empty() || self.commit.is_some() {
-            self.commit = None;
-            self.images.clear();
-            self.readings.clear();
-            self.pictures.clear();
-        }
-        self.reclaim_idle(raster, now);
     }
 
     pub(crate) fn forget(&mut self) {
         self.commit = None;
     }
 
-    fn touch_active_banks(&mut self, active_len: usize, now: u64) {
-        for (bank, &admitted) in self.banks.iter_mut().take(active_len).zip(&self.admitted) {
-            if admitted && let Some(bank) = bank {
-                bank.last_used = now;
-            }
+    fn clear(&mut self, raster: &mut Raster) {
+        for bank in self.banks.drain(..).flatten() {
+            raster.bind_texture(&bank.handle, None);
         }
-    }
-
-    fn reclaim_idle(&mut self, raster: &mut Raster, now: u64) {
-        for slot in &mut self.banks {
-            let drop_bank = slot
-                .as_ref()
-                .is_some_and(|bank| is_idle(bank.last_used, now));
-            if drop_bank {
-                if let Some(bank) = slot.take() {
-                    raster.bind_texture(&bank.handle, None);
-                }
-            } else if let Some(bank) = slot.as_mut() {
-                bank.reclaim_scratch(now);
-            }
-        }
-        while matches!(self.banks.last(), Some(None)) {
-            self.banks.pop();
-        }
-        self.uniforms.reclaim_if_idle(now);
+        self.images.clear();
+        self.admitted.clear();
+        self.order.clear();
+        self.readings.clear();
+        self.pictures.clear();
+        self.pictures_now.clear();
+        self.due.clear();
+        self.commit = None;
+        self.uniforms.release();
     }
 
     fn adopt_canvas(&mut self, canvas: Color) {
@@ -1073,7 +995,6 @@ impl FilterTextures {
         offset_of: &dyn Fn(&ScrollSlot) -> Option<Vector2D<f32>>,
         animation_now: Option<f64>,
         canvas: Color,
-        now: u64,
     ) -> Result<(), GpuError> {
         let device = &gpu.device;
         let Self {
@@ -1099,7 +1020,7 @@ impl FilterTextures {
             }
             let group = &groups[index];
             let (width, height) = group.size();
-            let bank = ensure_bank(&mut banks[index], raster, device, width, height, now);
+            let bank = ensure_bank(&mut banks[index], raster, device, width, height);
 
             bake.reset();
             frame.bake_filter(
@@ -1116,16 +1037,22 @@ impl FilterTextures {
             } else {
                 Color::TRANSPARENT
             };
-            let target_view = bank.ensure_target(device, now);
+            let target_view = bank.ensure_target(device);
             raster.render_to_texture(bake, target_view, width, height, base)?;
 
             let plan = decimate(f64::from(group.sigma), width, height);
-            if !(plan.levels == 0 && plan.sigma <= 0.0) {
-                bank.ensure_levels(device, plan.levels, now);
-            }
-            if plan.levels > 0 {
+            if plan.levels == 0 && plan.sigma <= 0.0 {
+                bank.levels.clear();
+                bank.pong = None;
+            } else if plan.levels == 0 {
+                bank.ensure_levels(device, 0);
+                bank.levels.truncate(1);
+                bank.pong = None;
+            } else {
+                bank.ensure_levels(device, plan.levels);
+                bank.levels.truncate(plan.levels as usize + 1);
                 let (deep_w, deep_h) = level_size(width, height, plan.levels);
-                bank.ensure_pong(device, deep_w, deep_h, now);
+                bank.ensure_pong(device, deep_w, deep_h);
             }
 
             submit_chain(
@@ -1138,7 +1065,6 @@ impl FilterTextures {
                 bank,
                 &plan,
                 group.is_backdrop(),
-                now,
             );
 
             filtered[index] = Some(bank.handle);
@@ -1259,7 +1185,6 @@ fn ensure_bank<'bank>(
     device: &wgpu::Device,
     width: u32,
     height: u32,
-    now: u64,
 ) -> &'bank mut Bank {
     if !slot
         .as_ref()
@@ -1268,21 +1193,18 @@ fn ensure_bank<'bank>(
         if let Some(stale) = slot.take() {
             raster.bind_texture(&stale.handle, None);
         }
-        *slot = Some(Bank::new(raster, device, width, height, now));
+        *slot = Some(Bank::new(raster, device, width, height));
     }
-    let bank = slot.as_mut().expect("the bank was just ensured");
-    bank.last_used = now;
-    bank
+    slot.as_mut().expect("the bank was just ensured")
 }
 
 #[cfg(test)]
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::{
-        DECIMATE_ABOVE, FilterTextures, INITIAL_UNIFORM_SLOTS, MAX_FILTER_DIMENSION,
-        MAX_IDLE_FRAMES, MAX_LEVELS, MAX_TAPS, PARAMS_SIZE, Params, PlaneRef, PlannedPass,
-        Readings, Stage, UniformLayout, aligned_uniform_stride, decimate, is_idle, kernel,
-        level_size, plan_chain, reading,
+        DECIMATE_ABOVE, FilterTextures, INITIAL_UNIFORM_SLOTS, MAX_FILTER_DIMENSION, MAX_LEVELS,
+        MAX_TAPS, PARAMS_SIZE, Params, PlaneRef, PlannedPass, Readings, Stage, UniformLayout,
+        aligned_uniform_stride, decimate, kernel, level_size, plan_chain, reading,
     };
     use crate::render::image::ImageDescriptor;
 
@@ -1810,20 +1732,17 @@ mod tests {
     }
 
     #[test]
-    fn idle_threshold_reclaims_only_after_max_idle_frames() {
-        assert!(!is_idle(10, 10));
-        assert!(!is_idle(10, 10 + MAX_IDLE_FRAMES - 1));
-        assert!(is_idle(10, 10 + MAX_IDLE_FRAMES));
-        assert!(is_idle(10, 10 + MAX_IDLE_FRAMES + 5));
-    }
-
-    #[test]
-    fn idle_frames_reclaim_filter_banks_and_unused_pyramid_levels() {
+    fn filter_textures_release_scratch_on_cache_hit_and_shrink_on_smaller_sigma() {
         use crate::peniko::Color;
         use crate::render::gpu::Headless;
+        use crate::render::raster::Raster;
         use crate::test_common::Doc;
 
-        let mut gpu = Headless::new().expect("a usable GPU adapter is mandatory");
+        let headless = Headless::new().expect("a usable GPU adapter is mandatory");
+        let gpu = headless.gpu().clone();
+        let mut raster = Raster::new(&gpu);
+        let mut filters = FilterTextures::default();
+
         let mut doc = Doc::with_css(
             "page { display: flex; position: relative; width: 400px; height: 400px; }
              .box { display: flex; width: 128px; height: 128px; background-color: #0d9488; }",
@@ -1833,43 +1752,170 @@ mod tests {
 
         doc.dom.set_inline_style(box_node, "filter: blur(24px)");
         let big_frame = doc.dom.commit();
-        let _ = gpu
-            .prepare_filters(&big_frame, &[], &[], &|_| None, 0, None, Color::WHITE)
-            .expect("prepare big blur");
-        {
-            let filters = gpu.filter_textures();
-            assert_eq!(filters.banks.len(), 1);
-            let bank = filters.banks[0].as_ref().expect("bank allocated");
-            assert!(bank.levels.len() > 1, "large blur builds mip levels");
-            assert!(bank.pong.is_some(), "large blur allocates pong");
-            assert!(filters.uniforms.gpu.is_some(), "uniform buffer allocated");
-        }
+        let handle = filters
+            .prepare(
+                &mut raster,
+                &gpu,
+                &big_frame,
+                &[],
+                &[],
+                &|_| None,
+                0,
+                None,
+                Color::WHITE,
+            )
+            .expect("prepare big blur")[0]
+            .expect("baked handle");
+        assert_eq!(filters.banks.len(), 1);
+        let bank = filters.banks[0].as_ref().expect("bank allocated");
+        assert!(bank.target.is_some());
+        assert!(bank.levels.len() > 1);
+        assert!(bank.pong.is_some());
+        assert!(filters.uniforms.gpu.is_some());
 
-        // Shrink to a tiny blur (0 decimation levels): excess levels and pong go idle.
+        let cached_handle = filters
+            .prepare(
+                &mut raster,
+                &gpu,
+                &big_frame,
+                &[],
+                &[],
+                &|_| None,
+                0,
+                None,
+                Color::WHITE,
+            )
+            .expect("cache hit")[0]
+            .expect("cached output handle stays valid");
+        assert_eq!(cached_handle, handle);
+        let bank = filters.banks[0].as_ref().expect("bank stays resident");
+        assert!(bank.target.is_none());
+        assert_eq!(bank.levels.len(), 0);
+        assert!(bank.pong.is_none());
+
         doc.dom.set_inline_style(box_node, "filter: blur(1px)");
         let small_frame = doc.dom.commit();
-        for _ in 0..MAX_IDLE_FRAMES {
-            let _ = gpu
-                .prepare_filters(&small_frame, &[], &[], &|_| None, 0, None, Color::WHITE)
-                .expect("prepare small blur");
-        }
-        {
-            let filters = gpu.filter_textures();
-            let bank = filters.banks[0].as_ref().expect("bank stays resident");
-            assert_eq!(bank.levels.len(), 1, "unused mip levels were reclaimed");
-            assert!(bank.pong.is_none(), "unused pong plane was reclaimed");
-        }
+        let _ = filters
+            .prepare(
+                &mut raster,
+                &gpu,
+                &small_frame,
+                &[],
+                &[],
+                &|_| None,
+                0,
+                None,
+                Color::WHITE,
+            )
+            .expect("prepare small blur");
+        let bank = filters.banks[0].as_ref().expect("bank stays resident");
+        assert_eq!(bank.levels.len(), 1);
+        assert!(bank.pong.is_none());
+    }
 
-        // Close the blurred element: after MAX_IDLE_FRAMES idle ticks, the whole bank and
-        // dynamic uniform buffer are dropped.
-        for _ in 0..MAX_IDLE_FRAMES {
-            gpu.tick_filters_idle();
-        }
-        let filters = gpu.filter_textures();
-        assert_eq!(filters.banks.len(), 0, "idle bank was reclaimed");
-        assert!(
-            filters.uniforms.gpu.is_none(),
-            "idle uniform buffer was reclaimed"
+    #[test]
+    fn filter_textures_clear_on_empty_and_keep_cached_output_on_partial_rebake() {
+        use crate::peniko::Color;
+        use crate::render::gpu::Headless;
+        use crate::render::raster::Raster;
+        use crate::test_common::Doc;
+
+        let headless = Headless::new().expect("a usable GPU adapter is mandatory");
+        let gpu = headless.gpu().clone();
+        let mut raster = Raster::new(&gpu);
+        let mut filters = FilterTextures::default();
+
+        let mut doc = Doc::with_css(
+            "page { display: flex; position: relative; width: 400px; height: 400px; }
+             .box { display: flex; width: 128px; height: 128px; background-color: #0d9488;
+                    filter: blur(4px); }
+             .pulse { display: flex; width: 64px; height: 64px; filter: blur(4px); }
+             .inner { display: flex; width: 32px; height: 32px; background-color: #ef4444;
+                      animation: fade 1s linear infinite; }
+             @keyframes fade { from { opacity: 0.2; } to { opacity: 1.0; } }",
         );
+        let root = doc.root;
+        let box_node = doc.el(root, "view.box");
+        let pulse = doc.el(root, "view.pulse");
+        let _ = doc.el(pulse, "view.inner");
+        doc.dom.render();
+        doc.dom.advance_animations(0.0);
+        doc.dom.advance_animations(0.25);
+        doc.dom.render();
+        let two_frame = doc.dom.committed_frame().expect("two filter groups");
+        assert_eq!(two_frame.filter_groups().len(), 2);
+        let _ = filters
+            .prepare(
+                &mut raster,
+                &gpu,
+                &two_frame,
+                &[],
+                &[],
+                &|_| None,
+                0,
+                Some(0.25),
+                Color::WHITE,
+            )
+            .expect("prepare two groups");
+        assert_eq!(filters.banks.len(), 2);
+
+        let _ = filters
+            .prepare(
+                &mut raster,
+                &gpu,
+                &two_frame,
+                &[],
+                &[],
+                &|_| None,
+                0,
+                Some(0.5),
+                Color::WHITE,
+            )
+            .expect("partial re-bake");
+        let static_bank = filters.banks[0].as_ref().expect("static bank kept");
+        let animating_bank = filters.banks[1].as_ref().expect("animating bank kept");
+        assert!(static_bank.target.is_none());
+        assert_eq!(static_bank.levels.len(), 0);
+        assert!(static_bank.pong.is_none());
+        assert!(animating_bank.target.is_some());
+        assert!(!animating_bank.levels.is_empty());
+
+        doc.dom.set_inline_style(pulse, "filter: none");
+        let one_frame = doc.dom.commit();
+        assert_eq!(one_frame.filter_groups().len(), 1);
+        let _ = filters
+            .prepare(
+                &mut raster,
+                &gpu,
+                &one_frame,
+                &[],
+                &[],
+                &|_| None,
+                0,
+                None,
+                Color::WHITE,
+            )
+            .expect("prepare shrunk group list");
+        assert_eq!(filters.banks.len(), 1);
+
+        doc.dom.set_inline_style(box_node, "filter: none");
+        let zero_frame = doc.dom.commit();
+        assert_eq!(zero_frame.filter_groups().len(), 0);
+        let empty = filters
+            .prepare(
+                &mut raster,
+                &gpu,
+                &zero_frame,
+                &[],
+                &[],
+                &|_| None,
+                0,
+                None,
+                Color::WHITE,
+            )
+            .expect("prepare zero groups");
+        assert_eq!(empty, []);
+        assert_eq!(filters.banks.len(), 0);
+        assert!(filters.uniforms.gpu.is_none());
     }
 }

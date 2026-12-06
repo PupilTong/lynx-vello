@@ -318,14 +318,6 @@ impl Headless {
         self.filters.forget();
     }
 
-    pub(crate) fn tick_vectors_idle(&mut self) {
-        self.vectors.tick_idle();
-    }
-
-    pub(crate) fn tick_filters_idle(&mut self) {
-        self.filters.tick_idle(&mut self.raster);
-    }
-
     pub fn prepare_vectors(
         &mut self,
         frame: &CommittedFrame,
@@ -401,11 +393,6 @@ impl Headless {
     #[cfg(test)]
     pub(crate) fn vector_textures(&self) -> &VectorTextures {
         &self.vectors
-    }
-
-    #[cfg(test)]
-    pub(crate) fn filter_textures(&self) -> &FilterTextures {
-        &self.filters
     }
 
     pub fn render_frame(
