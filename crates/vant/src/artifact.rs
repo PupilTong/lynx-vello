@@ -73,9 +73,10 @@
 //! no shared index file. Each process rebuilds its index from a scan of the
 //! store and treats it as a hint, since the store may lose entries at any
 //! time ([`Volatility::EvictableAnytime`](crate::Volatility)). Within a
-//! process the index is held under one mutex. [`ArtifactCache`] runs Store
-//! IO under it, as [`ByteCache`](crate::byte_cache::ByteCache) does;
-//! [`AsyncArtifactCache`] never holds it across an await.
+//! process the index is held under one mutex. Both [`ArtifactCache`] and
+//! [`AsyncArtifactCache`] release it across every [`Store`] / [`AsyncStore`]
+//! IO call (and across encoding/decoding), using per-key in-flight guards
+//! and entry generation counters to reconcile overlapping operations.
 
 use std::collections::VecDeque;
 use std::hash::Hasher;
@@ -462,12 +463,6 @@ struct Touch {
     previous: SystemTime,
 }
 
-struct Write {
-    key: ArtifactKey,
-    meta: Meta,
-    entry: Vec<u8>,
-}
-
 struct Delete {
     key: ArtifactKey,
     name: String,
@@ -637,38 +632,24 @@ impl Index {
         })
     }
 
-    fn plan_write(
+    fn reserve_write(
         &mut self,
         owner: EngineId,
         engine: EngineId,
         key: ArtifactKey,
-        artifact: &[u8],
+        entry_len: u64,
         budget: u64,
-        now: SystemTime,
-    ) -> Option<Write> {
+    ) -> bool {
         if engine != owner
+            || entry_len > budget
             || self.contains(key)
             || self.writing.contains(&key)
             || self.deleting.contains(&key)
         {
-            return None;
-        }
-        let entry = encode(engine, key, artifact);
-        let len = entry.len() as u64;
-        if len > budget {
-            return None;
+            return false;
         }
         self.writing.insert(key);
-        Some(Write {
-            key,
-            meta: Meta {
-                key: store_key(engine, key),
-                len,
-                last_used: now,
-                record: record(engine, key),
-            },
-            entry,
-        })
+        true
     }
 
     fn written(&mut self, key: ArtifactKey, meta: Meta) {
@@ -761,6 +742,23 @@ impl<S: Store> std::fmt::Debug for ArtifactCache<S> {
     }
 }
 
+fn build_write(
+    engine: EngineId,
+    key: ArtifactKey,
+    artifact: &[u8],
+    now: SystemTime,
+) -> (Meta, Vec<u8>) {
+    let entry = encode(engine, key, artifact);
+    debug_assert_eq!(entry.len(), HEADER_LEN + artifact.len());
+    let meta = Meta {
+        key: store_key(engine, key),
+        len: entry.len() as u64,
+        last_used: now,
+        record: record(engine, key),
+    };
+    (meta, entry)
+}
+
 impl<S: Store> ArtifactCache<S> {
     #[must_use]
     pub fn open(
@@ -770,47 +768,50 @@ impl<S: Store> ArtifactCache<S> {
         config: ArtifactConfig,
         now: SystemTime,
     ) -> Self {
-        let budget = config.budget(store.estimate().quota);
+        let budget = config.budget(store.quota());
         let (mut index, doomed) =
             Index::scanned(store.scan().unwrap_or_default(), engine, config.ttl, now);
         for name in doomed {
             let _ = store.delete(&name);
         }
-        let cache = Self {
+        for delete in index.plan_trim(budget) {
+            let _ = store.delete(&delete.name);
+            index.delete_settled(delete.key);
+        }
+        Self {
             memory,
             engine,
             store,
             budget,
-            index: Mutex::new(Index::default()),
-        };
-        let victims = index.plan_trim(budget);
-        cache.delete_all(&mut index, victims);
-        *cache.index() = index;
-        cache
+            index: Mutex::new(index),
+        }
     }
 
     pub fn preload(&self, source: SourceDigest, now: SystemTime) -> usize {
-        let mut index = self.index();
-        let plan = index.plan_preload(&self.memory, self.engine, source, now);
+        let plan = self
+            .index()
+            .plan_preload(&self.memory, self.engine, source, now);
+        let mut touches = plan.touches;
         let mut admitted = 0;
         for read in plan.reads {
             let answer = self.store.get(&read.name);
             let Some(artifact) = verified(self.engine, read.key, &read.name, read.len, answer)
             else {
-                if let Some(delete) = index.read_failed(&read) {
-                    self.delete_all(&mut index, [delete]);
+                let delete = self.index().read_failed(&read);
+                if let Some(delete) = delete {
+                    self.delete(&delete);
                 }
                 continue;
             };
             if self.memory.admitted(self.engine, read.key, artifact) {
                 admitted += 1;
             }
-            if let Some(touch) = index.mark_used(read.key, now) {
-                self.touch(&mut index, &touch, now);
-            }
+            touches.extend(self.index().mark_used(read.key, now));
         }
-        for touch in plan.touches {
-            self.touch(&mut index, &touch, now);
+        for touch in touches {
+            if self.store.touch(&touch.name, now).is_err() {
+                self.index().touch_failed(&touch, now);
+            }
         }
         admitted
     }
@@ -820,23 +821,26 @@ impl<S: Store> ArtifactCache<S> {
             return 0;
         }
         let pending = self.memory.take_pending();
-        let mut index = self.index();
         let mut written = 0;
         for (engine, key, artifact) in pending {
-            let Some(write) =
-                index.plan_write(self.engine, engine, key, &artifact, self.budget, now)
-            else {
+            let entry_len = (HEADER_LEN + artifact.len()) as u64;
+            if !self
+                .index()
+                .reserve_write(self.engine, engine, key, entry_len, self.budget)
+            {
                 continue;
-            };
-            if self.store.put(&write.meta, &write.entry).is_ok() {
-                index.written(write.key, write.meta);
+            }
+            let in_flight = InFlight::put(&self.index, key);
+            let (meta, entry) = build_write(engine, key, &artifact, now);
+            if self.store.put(&meta, &entry).is_ok() {
+                in_flight.finish_put(meta);
                 written += 1;
-            } else {
-                index.put_settled(write.key);
             }
         }
-        let victims = index.plan_trim(self.budget);
-        self.delete_all(&mut index, victims);
+        let victims = self.index().plan_trim(self.budget);
+        for delete in victims {
+            self.delete(&delete);
+        }
         written
     }
 
@@ -871,9 +875,10 @@ impl<S: Store> ArtifactCache<S> {
     }
 
     pub fn clear(&self) {
-        let mut index = self.index();
-        let doomed = index.plan_clear();
-        self.delete_all(&mut index, doomed);
+        let doomed = self.index().plan_clear();
+        for delete in doomed {
+            self.delete(&delete);
+        }
     }
 
     #[must_use]
@@ -882,20 +887,13 @@ impl<S: Store> ArtifactCache<S> {
     }
 
     fn index(&self) -> MutexGuard<'_, Index> {
-        self.index.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.index)
     }
 
-    fn touch(&self, index: &mut Index, touch: &Touch, now: SystemTime) {
-        if self.store.touch(&touch.name, now).is_err() {
-            index.touch_failed(touch, now);
-        }
-    }
-
-    fn delete_all(&self, index: &mut Index, doomed: impl IntoIterator<Item = Delete>) {
-        for delete in doomed {
-            let _ = self.store.delete(&delete.name);
-            index.delete_settled(delete.key);
-        }
+    fn delete(&self, delete: &Delete) {
+        let in_flight = InFlight::delete(&self.index, delete.key);
+        let _ = self.store.delete(&delete.name);
+        drop(in_flight);
     }
 }
 
@@ -923,10 +921,39 @@ struct InFlight<'a> {
     index: &'a Mutex<Index>,
     key: ArtifactKey,
     delete: bool,
+    settled: bool,
+}
+
+impl<'a> InFlight<'a> {
+    fn put(index: &'a Mutex<Index>, key: ArtifactKey) -> Self {
+        Self {
+            index,
+            key,
+            delete: false,
+            settled: false,
+        }
+    }
+
+    fn delete(index: &'a Mutex<Index>, key: ArtifactKey) -> Self {
+        Self {
+            index,
+            key,
+            delete: true,
+            settled: false,
+        }
+    }
+
+    fn finish_put(mut self, meta: Meta) {
+        self.settled = true;
+        lock(self.index).written(self.key, meta);
+    }
 }
 
 impl Drop for InFlight<'_> {
     fn drop(&mut self) {
+        if self.settled {
+            return;
+        }
         let mut index = lock(self.index);
         if self.delete {
             index.delete_settled(self.key);
@@ -1003,27 +1030,20 @@ impl<A: AsyncStore> AsyncArtifactCache<A> {
         let pending = self.memory.take_pending();
         let mut written = 0;
         for (engine, key, artifact) in pending {
-            let write =
-                self.index()
-                    .plan_write(self.engine, engine, key, &artifact, self.budget, now);
-            let Some(write) = write else {
+            let entry_len = (HEADER_LEN + artifact.len()) as u64;
+            if !self
+                .index()
+                .reserve_write(self.engine, engine, key, entry_len, self.budget)
+            {
                 continue;
-            };
-            let in_flight = InFlight {
-                index: &self.index,
-                key: write.key,
-                delete: false,
-            };
-            let stored = self
-                .store
-                .put(&write.meta, Bytes::from(write.entry))
-                .await
-                .is_ok();
+            }
+            let in_flight = InFlight::put(&self.index, key);
+            let (meta, entry) = build_write(engine, key, &artifact, now);
+            let stored = self.store.put(&meta, Bytes::from(entry)).await.is_ok();
             if stored {
-                self.index().written(write.key, write.meta);
+                in_flight.finish_put(meta);
                 written += 1;
             }
-            drop(in_flight);
         }
         let victims = self.index().plan_trim(self.budget);
         for delete in victims {
@@ -1079,11 +1099,7 @@ impl<A: AsyncStore> AsyncArtifactCache<A> {
     }
 
     async fn delete(&self, delete: Delete) {
-        let in_flight = InFlight {
-            index: &self.index,
-            key: delete.key,
-            delete: true,
-        };
+        let in_flight = InFlight::delete(&self.index, delete.key);
         let _ = self.store.delete(&delete.name).await;
         drop(in_flight);
     }
@@ -1649,6 +1665,107 @@ mod tests {
     fn the_memory_tier_is_shared_across_threads() {
         fn shared<T: Send + Sync>() {}
         shared::<Artifacts>();
+    }
+
+    #[test]
+    fn flush_and_preload_on_distinct_keys_run_store_io_concurrently() {
+        use std::sync::Barrier;
+
+        use crate::test_store::{BlockingStore, Op};
+
+        let store = BlockingStore::default();
+        let cache = ArtifactCache::open(
+            Arc::new(Artifacts::new(1 << 20)),
+            store.clone(),
+            ENGINE,
+            config(1 << 20),
+            at(0),
+        );
+        let (k1, k2) = (key_of("one", "module"), key_of("two", "module"));
+        cache.memory().insert(ENGINE, k2, bytes(b"code2"));
+        assert_eq!(cache.flush(at(0)), 1);
+        cache.memory().clear();
+
+        cache.memory().insert(ENGINE, k1, bytes(b"code1"));
+        let gate = store.gate(Op::Put, store_key(ENGINE, k1));
+        std::thread::scope(|scope| {
+            let flusher = scope.spawn(|| cache.flush(at(1)));
+            gate.wait_entered();
+
+            assert_eq!(cache.preload(k2.source, at(2)), 1);
+            assert_eq!(
+                cache.memory().get(ENGINE, k2).as_deref(),
+                Some(&b"code2"[..])
+            );
+
+            gate.release();
+            assert_eq!(flusher.join().unwrap(), 1);
+        });
+        assert_eq!(cache.len(), 2);
+        assert_eq!(cache.used_bytes(), entry_len(5) * 2);
+
+        cache.memory().clear();
+        let barrier = Arc::new(Barrier::new(2));
+        store.barrier(Op::Get, store_key(ENGINE, k1), Arc::clone(&barrier), 2);
+        store.barrier(Op::Get, store_key(ENGINE, k2), barrier, 2);
+        std::thread::scope(|scope| {
+            let a = scope.spawn(|| cache.preload(k1.source, at(3)));
+            let b = scope.spawn(|| cache.preload(k2.source, at(3)));
+            assert_eq!(a.join().unwrap(), 1);
+            assert_eq!(b.join().unwrap(), 1);
+        });
+    }
+
+    #[test]
+    fn concurrent_preload_clear_and_flush_races_preserve_index_invariants() {
+        use crate::test_store::{BlockingStore, Op};
+
+        let store = BlockingStore::default();
+        let cache = ArtifactCache::open(
+            Arc::new(Artifacts::new(1 << 20)),
+            store.clone(),
+            ENGINE,
+            config(1 << 20),
+            at(0),
+        );
+        let k1 = key_of("reborn", "module");
+        cache.memory().insert(ENGINE, k1, bytes(b"code"));
+        assert_eq!(cache.flush(at(0)), 1);
+        Store::delete(&store.inner, &store_key(ENGINE, k1)).unwrap();
+        cache.memory().clear();
+
+        let get_gate = store.gate_after(Op::Get, store_key(ENGINE, k1));
+        std::thread::scope(|scope| {
+            let preloader = scope.spawn(|| cache.preload(k1.source, at(1)));
+            get_gate.wait_entered();
+
+            cache.clear();
+            cache.memory().insert(ENGINE, k1, bytes(b"code"));
+            assert_eq!(cache.flush(at(2)), 1);
+
+            get_gate.release();
+            assert_eq!(preloader.join().unwrap(), 0);
+        });
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.used_bytes(), entry_len(4));
+        assert!(store.inner.holds(&store_key(ENGINE, k1)));
+
+        let k2 = key_of("fresh", "module");
+        cache.memory().insert(ENGINE, k2, bytes(b"fresh"));
+        let put_gate = store.gate(Op::Put, store_key(ENGINE, k2));
+        std::thread::scope(|scope| {
+            let flusher = scope.spawn(|| cache.flush(at(3)));
+            put_gate.wait_entered();
+
+            cache.clear();
+
+            put_gate.release();
+            assert_eq!(flusher.join().unwrap(), 1);
+        });
+        assert!(!store.inner.holds(&store_key(ENGINE, k1)));
+        assert!(store.inner.holds(&store_key(ENGINE, k2)));
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.used_bytes(), entry_len(5));
     }
 }
 
