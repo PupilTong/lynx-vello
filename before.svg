@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 500" width="960" height="500" font-family="sans-serif">
+  <rect width="100%" height="100%" fill="#ffffff"/>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#cf222e"/>
+    </marker>
+  </defs>
+
+  <text x="28" y="34" font-size="18" font-weight="700" fill="#0f172a">Before: Single Copy-Every-Buffer Trampoline &amp; Unbounded return_bytes</text>
+  <text x="28" y="54" font-size="12" fill="#475569">All host functions copy fixed ArrayBuffers via js_malloc + memcpy; large return_bytes capacities persist while idle</text>
+
+  <!-- JS / bobcat-core caller -->
+  <rect x="28" y="82" width="215" height="175" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="44" y="106" font-size="13" font-weight="700" fill="#0f172a">bobcat-core / JS Realm</text>
+  <text x="44" y="128" font-size="11.5" fill="#334155">canvasPutImageData(buf, ...)</text>
+  <text x="44" y="146" font-size="11.5" fill="#334155">canvasBitmapFromPixels(buf, ...)</text>
+  <text x="44" y="164" font-size="11.5" fill="#64748b">+ 64 canvas / worker members</text>
+  <rect x="44" y="182" width="183" height="58" rx="5" fill="#eff6ff" stroke="#60a5fa" stroke-width="1"/>
+  <text x="54" y="201" font-size="11" font-weight="600" fill="#1e3a8a">register_host_module_function</text>
+  <text x="54" y="218" font-size="10.5" fill="#1e40af">Single registration path for all</text>
+  <text x="54" y="232" font-size="10.5" fill="#1e40af">host functions (QJS_HOST_ORDINARY)</text>
+
+  <!-- C Trampoline -->
+  <rect x="295" y="82" width="320" height="230" rx="8" fill="#fff5f5" stroke="#cf222e" stroke-width="3"/>
+  <text x="313" y="106" font-size="13" font-weight="700" fill="#991b1b">shim.c: qjs_host_trampoline (Redundant Copy)</text>
+  <text x="313" y="128" font-size="11.5" fill="#334155">qjs_host_describe() per argument:</text>
+  <rect x="313" y="142" width="284" height="72" rx="6" fill="#ffebe9" stroke="#cf222e" stroke-width="1.5"/>
+  <text x="325" y="162" font-size="11.5" font-weight="700" fill="#991b1b">Fixed ArrayBuffer -> js_malloc + memcpy</text>
+  <text x="325" y="180" font-size="11" fill="#7f1d1d">Copies full pixel buffer into QuickJS heap</text>
+  <text x="325" y="196" font-size="11" fill="#7f1d1d">on every call; doubles peak memory budget</text>
+  <text x="313" y="235" font-size="11.5" fill="#334155">Calls runtime-&gt;host_dispatch(...)</text>
+  <text x="313" y="255" font-size="11.5" fill="#334155">Frees js_malloc copy via qjs_host_release_arg</text>
+  <text x="313" y="275" font-size="11.5" fill="#334155">Copies return bytes: qjs_host_build / failure</text>
+
+  <!-- Rust HostDispatch -->
+  <rect x="670" y="82" width="262" height="230" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="688" y="106" font-size="13" font-weight="700" fill="#0f172a">quickjs-rust-bridge: host_dispatch</text>
+  <text x="688" y="128" font-size="11.5" fill="#334155">HostSlot::Exclusive / Reentrant</text>
+  <text x="688" y="148" font-size="11.5" fill="#334155">HostArgument::Bytes(&amp;[u8])</text>
+  <text x="688" y="166" font-size="11" fill="#64748b">borrows temporary js_malloc copy</text>
+  <rect x="688" y="186" width="226" height="62" rx="5" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1"/>
+  <text x="698" y="206" font-size="11" font-weight="600" fill="#0f172a">write_result / write_failure</text>
+  <text x="698" y="223" font-size="10.5" fill="#334155">Parks String / Structured / Transferred</text>
+  <text x="698" y="238" font-size="10.5" fill="#334155">bytes into HostTable::return_bytes</text>
+  <text x="688" y="272" font-size="11" fill="#475569">Returns status (0 ok / 1 err) to C</text>
+
+  <!-- Idle return_bytes box -->
+  <rect x="295" y="346" width="637" height="114" rx="8" fill="#fff5f5" stroke="#cf222e" stroke-width="3"/>
+  <text x="313" y="372" font-size="13" font-weight="700" fill="#991b1b">HostTable::return_bytes: Unbounded Idle Retention</text>
+  <text x="313" y="395" font-size="11.5" fill="#334155">After C copies String / Structured / Transferred / error bytes into QuickJS:</text>
+  <text x="313" y="416" font-size="11.5" fill="#7f1d1d" font-weight="600">Option&lt;Vec&lt;u8&gt;&gt; stays allocated at peak capacity (e.g., multi-MB) across HostValue::Undefined, Number, or Bytes calls</text>
+  <text x="313" y="437" font-size="11.5" fill="#7f1d1d">and across Runtime::run_gc(), until another String / Structured / Transferred value happens to overwrite it.</text>
+
+  <!-- Arrows -->
+  <line x1="243" y1="168" x2="292" y2="168" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="615" y1="168" x2="667" y2="168" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="670" y1="248" x2="618" y2="248" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <path d="M 800 248 L 800 343" fill="none" stroke="#cf222e" stroke-width="2" stroke-dasharray="5,4" marker-end="url(#arrow-red)"/>
+
+  <!-- Legend -->
+  <rect x="28" y="346" width="215" height="114" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="44" y="370" font-size="12" font-weight="700" fill="#0f172a">Review Focus (Before)</text>
+  <rect x="44" y="384" width="16" height="12" rx="2" fill="#fff5f5" stroke="#cf222e" stroke-width="2"/>
+  <text x="68" y="394" font-size="11" fill="#334155">Red outline: bottleneck /</text>
+  <text x="68" y="408" font-size="11" fill="#334155">unbounded retention</text>
+  <rect x="44" y="424" width="16" height="12" rx="2" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="68" y="434" font-size="11" fill="#334155">Unchanged seam / flow</text>
+</svg>
