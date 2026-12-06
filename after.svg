@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 450" width="920" height="450">
+  <rect width="100%" height="100%" fill="#ffffff"/>
+  <style>
+    .title { font: 700 17px sans-serif; fill: #1f2328; }
+    .subtitle { font: 400 12px sans-serif; fill: #57606a; }
+    .box { fill: #f6f8fa; stroke: #d0d7de; stroke-width: 1.5; rx: 8; }
+    .focus { fill: #fff5f5; stroke: #d73a49; stroke-width: 3; rx: 8; }
+    .unchanged { fill: #f6f8fa; stroke: #8c959f; stroke-width: 1.5; stroke-dasharray: 5 4; rx: 8; }
+    .label { font: 600 13px sans-serif; fill: #1f2328; }
+    .focus-label { font: 700 13px sans-serif; fill: #b62324; }
+    .mono { font: 500 11.5px monospace; fill: #24292f; }
+    .muted { font: 400 11px sans-serif; fill: #57606a; }
+    .arrow { stroke: #57606a; stroke-width: 2; fill: none; marker-end: url(#arr); }
+    .focus-arrow { stroke: #d73a49; stroke-width: 2.5; fill: none; marker-end: url(#farr); }
+  </style>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#57606a"/>
+    </marker>
+    <marker id="farr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+  </defs>
+
+  <text x="28" y="34" class="title">After: Ancestor ClipPathNode chain + packed OptIndex on PaintItem</text>
+  <text x="28" y="54" class="subtitle">F-20a standalone CSS clip-path hit containment (split from #617; no HitChunk/HitContext)</text>
+
+  <!-- Build stage -->
+  <rect x="28" y="78" width="268" height="172" class="focus"/>
+  <text x="44" y="104" class="focus-label">visual/build.rs</text>
+  <text x="44" y="126" class="mono">open_clip_path() / close_clip_path()</text>
+  <text x="44" y="148" class="muted">• Pushes ClipPathNode linked to parent</text>
+  <text x="44" y="166" class="muted">• Clips all descendants (incl. fixed)</text>
+  <text x="44" y="184" class="muted">• Pops unused node if subtree emits 0 items</text>
+  <text x="44" y="202" class="muted">• build_top_layer() runs after root closes:</text>
+  <text x="44" y="220" class="mono">  current_clip_path = OptIndex::NONE</text>
+  <text x="44" y="238" class="muted">  (top-layer dialogs escape clip-path)</text>
+
+  <!-- PaintItem & ClipPathNode -->
+  <rect x="330" y="78" width="268" height="172" class="focus"/>
+  <text x="346" y="104" class="focus-label">PaintItem (104 B, down from 112 B)</text>
+  <text x="346" y="128" class="mono">clip: OptIndex        (4 B NonZeroU32)</text>
+  <text x="346" y="148" class="mono">clip_path: OptIndex   (4 B NonZeroU32)</text>
+  <text x="346" y="172" class="label">PaintOrder.clip_paths: Vec&lt;ClipPathNode&gt;</text>
+  <text x="346" y="194" class="mono">{ parent: OptIndex, transform, space,</text>
+  <text x="346" y="212" class="mono">  bounds: Rect, shape: BoxShape, fill }</text>
+  <text x="346" y="236" class="muted">• Recycled across frames in FrameBuffers</text>
+
+  <!-- Hit test stage -->
+  <rect x="632" y="78" width="260" height="172" class="focus"/>
+  <text x="648" y="104" class="focus-label">visual/hit.rs :: item_hit()</text>
+  <text x="648" y="128" class="mono">1-3. space/matrix + radii + clips</text>
+  <text x="648" y="150" class="focus-label">4. point_passes_clip_paths()</text>
+  <text x="648" y="170" class="mono">   while let Some(i) = clip_path.get()</text>
+  <text x="648" y="190" class="mono">   • unmap_node(space, transform)</text>
+  <text x="648" y="210" class="mono">   • bounds +/- 1e-4 guard</text>
+  <text x="648" y="230" class="mono">   • node.shape.contains(pt, fill)</text>
+
+  <!-- BoxShape::contains -->
+  <rect x="28" y="282" width="440" height="136" class="focus"/>
+  <text x="44" y="308" class="focus-label">paint/shape.rs :: BoxShape::contains(point, fill)</text>
+  <text x="44" y="330" class="mono">Rect / Rounded : x1 &gt; x0 &amp;&amp; y1 &gt; y0 &amp;&amp; winding != 0</text>
+  <text x="44" y="350" class="mono">Ellipse (new)  : rx, ry &gt; 0 &amp;&amp; finite &amp;&amp; winding != 0</text>
+  <text x="44" y="370" class="mono">Path           : NonZero (w != 0) | EvenOdd (w % 2 != 0)</text>
+  <text x="44" y="394" class="muted">Shared reference_rects() + clip_path_for_layout() with BoxFragment</text>
+
+  <!-- Unchanged boundary -->
+  <rect x="496" y="282" width="396" height="136" class="unchanged"/>
+  <text x="512" y="308" class="label">Unchanged boundaries (outside F-20a)</text>
+  <text x="512" y="330" class="muted">• Hit scan stays direct reverse-order scan over items</text>
+  <text x="512" y="348" class="muted">  (HitChunk &amp; HitContext inverse caching stay in PR #617)</text>
+  <text x="512" y="368" class="muted">• clip-path: url(...) returns None (SVG ref deferred)</text>
+  <text x="512" y="386" class="muted">• opacity, filter, backdrop-filter, mask still ignored by hits</text>
+  <text x="512" y="404" class="muted">• Paint walker keeps using BoxShape via with_shape!</text>
+
+  <path d="M 296 164 L 326 164" class="focus-arrow"/>
+  <path d="M 598 164 L 628 164" class="focus-arrow"/>
+  <path d="M 762 250 L 762 270 L 472 350" class="focus-arrow"/>
+</svg>
