@@ -701,16 +701,8 @@ interface ListCallbacks {
 }
 const datasetSymbol = Symbol("dataset");
 const datasetVersionSymbol = Symbol("datasetVersion");
-const datasetCacheSymbol = Symbol("datasetCache");
 const idSymbol = Symbol("id");
 const attributeValuesSymbol = Symbol("attributeValues");
-
-interface DatasetSnapshot {
-  version: number;
-  hasObject: boolean;
-  keys: string[];
-  data: Record<string, unknown>;
-}
 
 /**
  * Set on a `frame` element's handle, which is what makes its `src` a load:
@@ -816,7 +808,6 @@ interface Handle {
   [listCallbacksSymbol]?: ListCallbacks;
   [datasetSymbol]?: Map<string, unknown>;
   [datasetVersionSymbol]?: number;
-  [datasetCacheSymbol]?: DatasetSnapshot;
   [idSymbol]?: string | null;
   [attributeValuesSymbol]?: Map<string, unknown>;
   [ownedChildrenSymbol]?: OwnedChildren;
@@ -875,13 +866,6 @@ function adjustCaptureCount(nodeId: number, name: string, delta: number): void {
   if (delta === 0) {
     return;
   }
-  captureRegistrationCount += delta;
-  const nextGlobal = (captureCountByName.get(name) ?? 0) + delta;
-  if (nextGlobal <= 0) {
-    captureCountByName.delete(name);
-  } else {
-    captureCountByName.set(name, nextGlobal);
-  }
   let perNode = captureCountsByNodeId.get(nodeId);
   if (perNode === undefined) {
     if (delta < 0) {
@@ -890,14 +874,26 @@ function adjustCaptureCount(nodeId: number, name: string, delta: number): void {
     perNode = new Map();
     captureCountsByNodeId.set(nodeId, perNode);
   }
-  const nextNode = (perNode.get(name) ?? 0) + delta;
-  if (nextNode <= 0) {
+  const prevNode = perNode.get(name) ?? 0;
+  const nextNode = Math.max(0, prevNode + delta);
+  const appliedDelta = nextNode - prevNode;
+  if (appliedDelta === 0) {
+    return;
+  }
+  if (nextNode === 0) {
     perNode.delete(name);
     if (perNode.size === 0) {
       captureCountsByNodeId.delete(nodeId);
     }
   } else {
     perNode.set(name, nextNode);
+  }
+  captureRegistrationCount = Math.max(0, captureRegistrationCount + appliedDelta);
+  const nextGlobal = (captureCountByName.get(name) ?? 0) + appliedDelta;
+  if (nextGlobal <= 0) {
+    captureCountByName.delete(name);
+  } else {
+    captureCountByName.set(name, nextGlobal);
   }
 }
 
@@ -911,7 +907,7 @@ const registry = new FinalizationRegistry(
     const deadCaptures = captureCountsByNodeId.get(nodeId);
     if (deadCaptures !== undefined) {
       for (const [name, count] of deadCaptures) {
-        captureRegistrationCount -= count;
+        captureRegistrationCount = Math.max(0, captureRegistrationCount - count);
         const nextGlobal = (captureCountByName.get(name) ?? 0) - count;
         if (nextGlobal <= 0) {
           captureCountByName.delete(name);
@@ -3557,7 +3553,7 @@ function targetInfoForHandle(
     return { dataset: {}, id: null, uid: nodeId, elementRefptr: handle };
   }
   return {
-    dataset: datasetOfHandle(nodeId, handle),
+    dataset: datasetOf(nodeId, handle),
     id: idOf(handle),
     uid: nodeId,
     elementRefptr: handle,
@@ -3581,132 +3577,76 @@ function targetInfo(
   return targetInfoForHandle(nodeId, handle);
 }
 
-function buildDatasetSnapshot(
+/**
+ * One element's dataset as an event descriptor reports it: every `data-*`
+ * attribute `__SetAttribute` wrote, under DOMStringMap's camelCased name,
+ * with the typed values `__SetDataset`/`__AddDataset` filed merged over them
+ * — native keeps those apart from the DOM strings, and the typed value wins
+ * where both name the same key.
+ *
+ * A typed key is on the node as well, as the `data-<key>` attribute
+ * [`setDatasetValue`] reflects it under. That attribute is the typed value's
+ * own text and is left out here: the key answers once, typed, under the
+ * spelling it was filed with, and never a second time as a string under the
+ * camelCased spelling of its attribute (`fooBar` is not also `foobar`, and
+ * `foo-bar` is not also `fooBar`).
+ *
+ * Read from the handle rather than the host. `__SetAttribute` is the one
+ * writer of a `data-*` attribute that is not such a reflection — no engine
+ * component writes one on an element script created — and it keeps every
+ * `data-*` value it writes ([`keepsAttributeString`]) in the order the
+ * element acquired the attributes, so the kept values are the node's own:
+ * a primitive's string is the text it wrote, and only an object or a
+ * function — whose kept copy has lost whatever `toString` it had, or whose
+ * `toString` is script's to run — asks the host for that text.
+ *
+ * Returns `{}` immediately when the handle has had no `dataset` or `data-*`
+ * attribute written (`datasetVersion === 0`), and otherwise builds fresh at
+ * each use rather than caching, because web-core rebuilds the whole
+ * descriptor per listener invocation and a listener that writes a `data-*`
+ * attribute (or mutates `event.target.dataset`) must not leak into steps
+ * after it. A node whose handle is gone has no values left on this side;
+ * its attributes still answer from the host, the reflected ones among them,
+ * as strings.
+ */
+function datasetOf(
   nodeId: number,
-  handle: Handle,
-  version: number,
-): DatasetSnapshot {
-  const data: Record<string, unknown> = {};
-  const typed = handle[datasetSymbol];
-  // Most elements have no typed dataset, and then nothing is reflected.
-  let reflected: Set<string> | undefined;
-  if (typed !== undefined && typed.size !== 0) {
-    reflected = new Set(typed.keys().map(datasetAttributeName));
-  }
-  const keptAttrs = handle[attributeValuesSymbol];
-  if (keptAttrs !== undefined) {
-    for (const [name, kept] of keptAttrs) {
-      if (!name.startsWith("data-") || /[A-Z]/.test(name) || reflected?.has(name) === true) {
-        continue;
-      }
-      const camelKey = name.slice(5).replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase());
-      const value = typeof kept === "object" || typeof kept === "function"
-        ? getAttribute(nodeId, name)
-        : String(kept);
-      Object.defineProperty(data, camelKey, {
-        value,
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      });
-    }
-  }
-  let hasObject = false;
-  if (typed !== undefined && typed.size !== 0) {
-    for (const [key, rawValue] of typed) {
-      const value = copyElementValue(rawValue);
-      if (value !== null && typeof value === "object") {
-        hasObject = true;
-      }
-      Object.defineProperty(data, key, {
-        value,
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      });
-    }
-  }
-  return {
-    version,
-    hasObject,
-    keys: Object.keys(data),
-    data,
-  };
-}
-
-function datasetSnapshot(nodeId: number, handle: Handle): DatasetSnapshot {
-  const version = handle[datasetVersionSymbol] ?? 0;
-  let cache = handle[datasetCacheSymbol];
-  if (cache === undefined || cache.version !== version) {
-    cache = buildDatasetSnapshot(nodeId, handle, version);
-    handle[datasetCacheSymbol] = cache;
-  }
-  return cache;
-}
-
-function cloneDatasetFromSnapshot(snapshot: DatasetSnapshot): Record<string, unknown> {
-  if (snapshot.keys.length === 0) {
-    return {};
-  }
-  if (!snapshot.hasObject) {
-    return { ...snapshot.data };
-  }
-  return copyElementValue(snapshot.data);
-}
-
-function isEmptyRecord(record: Record<string, unknown>): boolean {
-  for (const key in record) {
-    if (Object.hasOwn(record, key)) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function isShallowEqual(
-  actual: Record<string, unknown>,
-  expected: Record<string, unknown>,
-  expectedKeys: string[],
-): boolean {
-  let count = 0;
-  for (const key in actual) {
-    if (!Object.hasOwn(actual, key)) {
-      continue;
-    }
-    if (!Object.hasOwn(expected, key) || !Object.is(actual[key], expected[key])) {
-      return false;
-    }
-    count += 1;
-  }
-  return count === expectedKeys.length;
-}
-
-function datasetOfHandle(
-  nodeId: number,
-  handle: Handle | undefined,
+  handle: Handle | undefined = handleOf(nodeId),
 ): Record<string, unknown> {
   // The document node: no attributes, and no element for the host's
   // attribute members to read.
   if (nodeId === documentNodeId) {
     return {};
   }
-  if (handle === undefined) {
-    const attributeDataset: [string, unknown][] = [];
-    for (const name of splitRecord(attributeNames(nodeId))) {
-      if (!name.startsWith("data-") || /[A-Z]/.test(name)) {
-        continue;
-      }
-      attributeDataset.push([
-        name.slice(5).replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase()),
-        getAttribute(nodeId, name),
-      ]);
-    }
-    return Object.fromEntries(attributeDataset);
-  }
-  if ((handle[datasetVersionSymbol] ?? 0) === 0) {
+  if (handle !== undefined && (handle[datasetVersionSymbol] ?? 0) === 0) {
     return {};
   }
-  return cloneDatasetFromSnapshot(datasetSnapshot(nodeId, handle));
+  const typed = handle?.[datasetSymbol];
+  // Most elements have no typed dataset, and then nothing is reflected.
+  let reflected: Set<string> | undefined;
+  if (typed !== undefined && typed.size !== 0) {
+    reflected = new Set(typed.keys().map(datasetAttributeName));
+  }
+  const attributeDataset: [string, unknown][] = [];
+  const names = handle === undefined
+    ? splitRecord(attributeNames(nodeId))
+    : handle[attributeValuesSymbol]?.keys() ?? [];
+  for (const name of names) {
+    if (!name.startsWith("data-") || /[A-Z]/.test(name) || reflected?.has(name) === true) {
+      continue;
+    }
+    const kept = handle?.[attributeValuesSymbol]?.get(name);
+    attributeDataset.push([
+      name.slice(5).replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase()),
+      handle === undefined || typeof kept === "object" || typeof kept === "function"
+        ? getAttribute(nodeId, name)
+        : String(kept),
+    ]);
+  }
+  return {
+    ...Object.fromEntries(attributeDataset),
+    ...(handle === undefined ? {} : __GetDataset(handle)),
+  };
 }
 
 /**
@@ -4848,64 +4788,14 @@ function walkEvent(
   // No node yet for a walk with no step held: its first delivery names one.
   let targetNodeId = firstTarget ?? NaN;
   let targetHandle = firstTarget === undefined ? undefined : handleOf(firstTarget);
-  let targetVersion = targetHandle === undefined ? 0 : (targetHandle[datasetVersionSymbol] ?? 0);
-  let targetSnapshot = targetVersion > 0 ? targetHandle?.[datasetCacheSymbol] : undefined;
-  let targetDataset = firstTarget === undefined ? undefined : event.target.dataset;
   let delivered = false;
-
-  const refreshTargetDataset = (): undefined => {
-    if (targetNodeId === documentNodeId) {
-      if (
-        event.target.dataset !== targetDataset ||
-        targetDataset === undefined ||
-        !isEmptyRecord(targetDataset)
-      ) {
-        targetDataset = {};
-        event.target.dataset = targetDataset;
-      }
-      return undefined;
-    }
-    const handle = targetHandle!;
-    const currentVersion = handle[datasetVersionSymbol] ?? 0;
-    if (currentVersion === 0 && targetVersion === 0) {
-      if (
-        event.target.dataset !== targetDataset ||
-        targetDataset === undefined ||
-        !isEmptyRecord(targetDataset)
-      ) {
-        targetDataset = {};
-        event.target.dataset = targetDataset;
-      }
-      return undefined;
-    }
-    if (
-      currentVersion === targetVersion &&
-      targetSnapshot !== undefined &&
-      !targetSnapshot.hasObject &&
-      event.target.dataset === targetDataset &&
-      targetDataset !== undefined &&
-      isShallowEqual(targetDataset, targetSnapshot.data, targetSnapshot.keys)
-    ) {
-      return undefined;
-    }
-    targetVersion = currentVersion;
-    if (currentVersion === 0) {
-      targetSnapshot = undefined;
-      targetDataset = {};
-    } else {
-      targetSnapshot = datasetSnapshot(targetNodeId, handle);
-      targetDataset = cloneDatasetFromSnapshot(targetSnapshot);
-    }
-    event.target.dataset = targetDataset;
-    return undefined;
-  };
 
   // Points the event at one delivery. `currentTarget` is rebuilt per step,
   // as web-core rebuilds it per listener invocation; `target` is kept while
   // it names the same node, so `event.target === event.target` holds across
-  // a walk as it does in a browser, and `dataset` refreshes only when
-  // mutated via `__SetDataset`/`__AddDataset`/`__SetAttribute` or in-place
-  // on `event.target.dataset`. `id` is deliberately not refreshed; see the
+  // a walk as it does in a browser, and only its `dataset` is read again —
+  // a `data-*` attribute an earlier listener wrote has to be visible to the
+  // steps after it. `id` is deliberately not refreshed; see the
   // cached-target note in docs/tracking/dom-events.md.
   const aim = (node: number, target: number, phase: number, nodeHandle: Handle): undefined => {
     state.immediate = false;
@@ -4913,7 +4803,7 @@ function walkEvent(
     event.currentTarget = targetInfoForHandle(node, nodeHandle);
     if (target === targetNodeId) {
       if (delivered) {
-        refreshTargetDataset();
+        event.target.dataset = datasetOf(targetNodeId, targetHandle);
       }
     } else {
       targetNodeId = target;
@@ -4925,9 +4815,6 @@ function walkEvent(
       }
       targetHandle = nextTargetHandle;
       event.target = targetInfoForHandle(target, nextTargetHandle);
-      targetVersion = nextTargetHandle[datasetVersionSymbol] ?? 0;
-      targetSnapshot = targetVersion > 0 ? nextTargetHandle[datasetCacheSymbol] : undefined;
-      targetDataset = event.target.dataset;
     }
     delivered = true;
     return undefined;
