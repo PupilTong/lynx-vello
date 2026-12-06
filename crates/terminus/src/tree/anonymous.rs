@@ -623,7 +623,7 @@ impl<T: Sync> Document<T> {
             self.invalidate_layout(container);
         }
         if relayout || placed.restyled {
-            self.note_visual_mutation();
+            self.record_harvested_visual_dirty(!relayout && placed.paint_only);
         }
         relayout
     }
@@ -656,6 +656,7 @@ impl<T: Sync> Document<T> {
             owners: Vec::with_capacity(sequences.len()),
             relayout: moved,
             restyled: false,
+            paint_only: true,
         };
         for sequence in sequences {
             if !sequence.renders {
@@ -674,18 +675,28 @@ impl<T: Sync> Document<T> {
             if regrouped {
                 node.children.clone_from(&sequence.sources);
             }
-            let damage = match node.layout_computed_style_arc() {
-                None => Some(true),
-                Some(old) if Arc::ptr_eq(old, &style) => None,
-                Some(old) => StyleDamage::from_style_change(
-                    ServoRestyleDamage::compute_style_difference::<&Node<T>>(old, &style).damage,
-                    false,
-                )
-                .map(StyleDamage::needs_relayout),
+            let (damage, paint_only) = match node.layout_computed_style_arc() {
+                None => (Some(true), false),
+                Some(old) if Arc::ptr_eq(old, &style) => (None, true),
+                Some(old) => {
+                    let paint_only =
+                        crate::style::damage::is_paint_only_change(old, &style, false, false);
+                    let damage = StyleDamage::from_style_change(
+                        ServoRestyleDamage::compute_style_difference::<&Node<T>>(old, &style)
+                            .damage,
+                        false,
+                        paint_only,
+                    );
+                    (
+                        damage.map(StyleDamage::needs_relayout),
+                        damage.is_some_and(StyleDamage::is_paint_only),
+                    )
+                }
             };
             if damage.is_some() {
                 node.replace_pseudo_style(style.clone());
                 placed.restyled = true;
+                placed.paint_only &= paint_only;
             }
             if moved || regrouped || damage == Some(true) {
                 placed.relayout = true;
@@ -710,6 +721,7 @@ struct Placed {
     owners: Vec<Option<NodeId>>,
     relayout: bool,
     restyled: bool,
+    paint_only: bool,
 }
 
 fn overrides<T>(

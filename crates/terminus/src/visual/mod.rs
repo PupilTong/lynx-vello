@@ -94,14 +94,18 @@
 //!   out of that region when it reveals. Those are re-determined by the next commit, not this one:
 //!   a box determined in an earlier pass of a commit is deliberately not re-asked in a later one,
 //!   which is what bounds the pass loop. Browsers have the same one-update lag.
-//! - No incremental visual-order structure. The last `PaintOrder` is retained beside the scene, but
-//!   only as the hit-test snapshot: it is never an input to the next build, and every visual
-//!   mutation rebuilds the whole order. Invalidation is one private dirty bit
-//!   ([`Document::needs_render`]) — every kind of change sets the same bit, so any two changes are
-//!   indistinguishable to the render path; a frame's identity is its commit id, which orders
-//!   commits and carries no damage information. `StyleDamage`'s repaint and stacking classes are
-//!   computed by the style flush and dropped; they are what a tiered scheme would key on, but
-//!   nothing on this path reads them today.
+//! - No incremental subtree-patching of `PaintOrder`: any structural, layout, scroll-window,
+//!   relevance, SVG, or `PaintOrder`-cached style change (`VisualDirty::Full`) rebuilds
+//!   `PaintOrder`. Style-invalidating setters mark `VisualDirty::PendingStyle`, which harvests
+//!   resolve to `Paint` or `Full` without downgrading Stylo's `RELAYOUT`, `RECALCULATE_OVERFLOW`,
+//!   or `REBUILD_STACKING_CONTEXT` damage. Pure paint mutations (`VisualDirty::Paint`: `color`,
+//!   `background-*`, `outline-*`, image resolution, editing carets/selections, node highlights)
+//!   reuse the retained `Arc<PaintOrder>` directly and re-record only the display list fragments
+//!   via `FramePainter::paint`, while style-flush classification
+//!   (`style::damage::is_paint_only_change`) upgrades `REPAINT` to `REBUILD_STACKING_CONTEXT`
+//!   (`Full`) whenever any `PaintOrder`-cached property (`z-index`, `opacity`, `transform`,
+//!   `filter`, `backdrop-filter`, `clip-path`, `mask-*`, `mix-blend-mode`, `isolation`,
+//!   `visibility`, `pointer-events`, `overflow`, `border-radius`, …) changed.
 
 pub(crate) mod anchored;
 mod build;
@@ -147,7 +151,7 @@ use crate::paint::display_list::DisplayList;
 use crate::render::image::{DocumentRequest, FrameImages, ImageEvent, ImageStatus};
 use crate::scroll::initial_target::InitialTarget;
 use crate::scroll::{AutoScrollRequest, SnapAxis, SnapPoint};
-use crate::tree::document::{Document, NodeId};
+use crate::tree::document::{Document, NodeId, VisualDirty};
 
 #[derive(Debug)]
 pub(crate) struct PaintOrder {
@@ -731,6 +735,7 @@ impl<T: Sync> Document<T> {
         let (mut frame, scratch) = build::build(self, scratch, buffers);
         self.painter.get_mut().restore_build_scratch(scratch);
         frame.bind_scroll_timelines(&mut self.animations_mut().timelines.painted);
+        self.note_paint_order_built();
         frame
     }
 
@@ -785,21 +790,54 @@ impl<T: Sync> Document<T> {
             self.layout();
         }
         self.record_last_successful_options();
-        let commit_id = self.next_commit_id();
-        let frame_build_start = self.commit_timer.close();
-        let frame = self.build_frame_with_relevance();
-        self.retain_scroll_requests(|node| frame.slot_of(node).is_some());
-        let (animations_active, needs_main_ticks) = self.refresh_animation_activity(Some(&frame));
+        debug_assert!(
+            self.visual_dirty_level() != VisualDirty::PendingStyle,
+            "render reached frame selection with an unharvested style mutation"
+        );
         let viewport = self.viewport_size();
         let device_pixel_ratio = self.device_pixel_ratio();
+        let order_commit_id = self.paint_order_commit_id();
+        let reused = (self.visual_dirty_level() == VisualDirty::Paint)
+            .then(|| {
+                let candidate = self
+                    .painter
+                    .get_mut()
+                    .frame()
+                    .filter(|prev| {
+                        prev.order.commit_id() == order_commit_id
+                            && prev.viewport() == viewport
+                            && prev.device_pixel_ratio().to_bits() == device_pixel_ratio.to_bits()
+                    })
+                    .map(|prev| Arc::clone(&prev.order))?;
+                let scroll_matches = candidate.slots().iter().all(|slot| {
+                    let current = self.scroll_offset(slot.node);
+                    slot.offset.x.to_bits() == current.x.to_bits()
+                        && slot.offset.y.to_bits() == current.y.to_bits()
+                });
+                scroll_matches.then_some(candidate)
+            })
+            .flatten();
+        let commit_id = self.next_commit_id();
+        let frame_build_start = self.commit_timer.close();
+        let frame = if let Some(reused) = reused {
+            reused
+        } else {
+            let built = Arc::new(self.build_frame_with_relevance());
+            self.retain_scroll_requests(|node| built.slot_of(node).is_some());
+            built
+        };
+        let (animations_active, needs_main_ticks) = self.refresh_animation_activity(Some(&frame));
         let needs_main_ticks = needs_main_ticks || self.arenas().relevance_owed();
         self.painter.borrow_mut().paint(
             self,
             frame,
-            animations_active,
-            needs_main_ticks,
-            viewport,
-            device_pixel_ratio,
+            crate::paint::painter::CommitMeta {
+                commit_id,
+                animations_active,
+                needs_main_ticks,
+                viewport,
+                device_pixel_ratio,
+            },
         );
         if let Some(start) = frame_build_start {
             self.commit_timer.finish(commit_id, start);
@@ -944,7 +982,7 @@ impl<T> Document<T> {
                 continue;
             };
             settled.push((Arc::clone(source), status));
-            self.note_visual_mutation();
+            self.note_paint_mutation();
         }
         settled
     }

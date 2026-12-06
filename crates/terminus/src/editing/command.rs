@@ -491,7 +491,7 @@ impl<T: Sync> Document<T> {
             }
         }
         session.composition = edit.composition;
-        self.note_visual_mutation();
+        self.note_paint_mutation();
         EditOutcome {
             applied: true,
             events: edit.events,
@@ -538,7 +538,7 @@ impl<T: Sync> Document<T> {
         }
         session.pending = Some(selection);
         session.composition = None;
-        self.note_visual_mutation();
+        self.note_paint_mutation();
     }
 
     fn write_host_value(&mut self, host: NodeId, value: String)
