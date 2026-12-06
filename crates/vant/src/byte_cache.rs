@@ -100,6 +100,14 @@ impl Index {
         true
     }
 
+    fn still_current(&self, key: &str, generation: u64) -> bool {
+        !self.writing.contains(key)
+            && self
+                .slots
+                .get(key)
+                .is_some_and(|slot| slot.generation == generation)
+    }
+
     fn read_failed(&mut self, key: &str, generation: u64) -> bool {
         if self.writing.contains(key) || self.deleting.contains(key) {
             return false;
@@ -225,30 +233,34 @@ impl<'a> InFlight<'a> {
         mut self,
         meta: Meta,
         response: StoredResponse,
-        media_type: Option<String>,
         generation: u64,
         persisted: Option<SystemTime>,
-    ) -> Entry {
+    ) -> Result<Entry, Option<Self>> {
         self.settled = true;
         let mut index = lock(self.index);
         index.writing.remove(&self.key);
-        let next_generation = index.next_generation();
-        if let Some(slot) = index.slots.get_mut(&self.key)
-            && slot.generation == generation
-        {
-            slot.entry.meta = meta;
-            slot.entry.response = response;
-            slot.generation = next_generation;
-            if let Some(persisted) = persisted {
-                slot.persisted = persisted;
+        if !index.still_current(&self.key, generation) {
+            if index.deleting.contains(&self.key) {
+                return Err(None);
             }
-            return slot.entry.clone();
+            index.deleting.insert(self.key.clone());
+            return Err(Some(Self::delete(
+                self.index,
+                std::mem::take(&mut self.key),
+            )));
         }
-        Entry {
-            meta,
-            media_type,
-            response,
+        let next_generation = index.next_generation();
+        let slot = index
+            .slots
+            .get_mut(&self.key)
+            .expect("still_current verified slot");
+        slot.entry.meta = meta;
+        slot.entry.response = response;
+        slot.generation = next_generation;
+        if let Some(persisted) = persisted {
+            slot.persisted = persisted;
         }
+        Ok(slot.entry.clone())
     }
 
     fn upgrade_to_delete(mut self, generation: u64) -> Option<Self> {
@@ -403,12 +415,16 @@ impl<S: Store> ByteCache<S> {
             }
         };
 
-        let Some(bytes) = self.read_body(key, entry.meta.len, read) else {
+        let Some(bytes) = self.read_body(key, entry.meta.len, &entry.meta.record, read) else {
             if self.index().read_failed(key, generation) {
                 self.delete_reserved(key);
             }
             return Self::lookup_without_entry(policy, now);
         };
+
+        if !self.index().still_current(key, generation) {
+            return Self::lookup_without_entry(policy, now);
+        }
 
         if let Some(previous) = touch_prev
             && self.store.touch(key, now).is_err()
@@ -469,7 +485,7 @@ impl<S: Store> ByteCache<S> {
         now: SystemTime,
         read: Read,
     ) -> Option<(Entry, Bytes)> {
-        let (in_flight, meta, response, media_type, persisted, generation) = {
+        let (in_flight, meta, old_record, response, persisted, generation) = {
             let mut index = self.index();
             if index.writing.contains(key) || index.deleting.contains(key) {
                 return None;
@@ -477,38 +493,59 @@ impl<S: Store> ByteCache<S> {
             let slot = index.slots.get(key)?;
             let response = slot.entry.response.refreshed_by(not_modified, now);
             let mut meta = slot.entry.meta.clone();
+            let old_record = meta.record.clone();
             meta.record = response.to_record(slot.entry.media_type.as_deref());
             meta.last_used = now;
-            let media_type = slot.entry.media_type.clone();
             let persisted = slot.persisted;
             let generation = slot.generation;
             index.writing.insert(key.to_owned());
             let in_flight = InFlight::put(&self.index, key.to_owned());
-            (in_flight, meta, response, media_type, persisted, generation)
+            (in_flight, meta, old_record, response, persisted, generation)
         };
 
         let put_ok = self.store.put_meta(&meta).is_ok();
-        let Some(bytes) = self.read_body(key, meta.len, read) else {
+        let expected_record = if put_ok { &meta.record } else { &old_record };
+        let Some(bytes) = self.read_body(key, meta.len, expected_record, read) else {
             if let Some(_delete_guard) = in_flight.upgrade_to_delete(generation) {
                 let _ = self.store.delete(key);
             }
             return None;
         };
-        let touched = !put_ok && touch_due(persisted, now) && self.store.touch(key, now).is_ok();
+        let should_touch = !put_ok
+            && touch_due(persisted, now)
+            && self
+                .index()
+                .slots
+                .get(key)
+                .is_some_and(|slot| slot.generation == generation);
+        let touched = should_touch && self.store.touch(key, now).is_ok();
         let persisted = (put_ok || touched).then_some(now);
-        let entry = in_flight.finish_refresh(meta, response, media_type, generation, persisted);
-        Some((entry, bytes))
+        match in_flight.finish_refresh(meta, response, generation, persisted) {
+            Ok(entry) => Some((entry, bytes)),
+            Err(delete_guard) => {
+                if let Some(_delete_guard) = delete_guard {
+                    let _ = self.store.delete(key);
+                }
+                None
+            }
+        }
     }
 
     #[must_use]
     pub fn map_body(&self, key: &str) -> Option<Bytes> {
-        let (len, generation) = {
+        let (len, expected_record, generation) = {
             let index = self.index();
             let slot = index.slots.get(key)?;
-            (slot.entry.meta.len, slot.generation)
+            (
+                slot.entry.meta.len,
+                slot.entry.meta.record.clone(),
+                slot.generation,
+            )
         };
         let bytes = self.store.map_body(key)?;
-        if self.verified_mapping(key, len, &bytes) {
+        if self.verified_mapping(key, len, &expected_record, &bytes)
+            && self.index().still_current(key, generation)
+        {
             Some(bytes)
         } else {
             if self.index().read_failed(key, generation) {
@@ -572,15 +609,26 @@ impl<S: Store> ByteCache<S> {
         Self::from_plan(plan(policy, None, now))
     }
 
-    fn read_body(&self, key: &str, len: u64, read: Read) -> Option<Bytes> {
+    fn read_body(
+        &self,
+        key: &str,
+        len: u64,
+        expected_record: &serde_json::Value,
+        read: Read,
+    ) -> Option<Bytes> {
         if read == Read::Mapped
             && let Some(bytes) = self.store.map_body(key)
         {
-            return self.verified_mapping(key, len, &bytes).then_some(bytes);
+            return self
+                .verified_mapping(key, len, expected_record, &bytes)
+                .then_some(bytes);
         }
         match self.store.get(key) {
             Ok(Some((meta, bytes)))
-                if meta.key == key && meta.len == len && bytes.len() as u64 == len =>
+                if meta.key == key
+                    && meta.len == len
+                    && meta.record == *expected_record
+                    && bytes.len() as u64 == len =>
             {
                 Some(bytes)
             }
@@ -588,11 +636,20 @@ impl<S: Store> ByteCache<S> {
         }
     }
 
-    fn verified_mapping(&self, key: &str, len: u64, bytes: &Bytes) -> bool {
+    fn verified_mapping(
+        &self,
+        key: &str,
+        len: u64,
+        expected_record: &serde_json::Value,
+        bytes: &Bytes,
+    ) -> bool {
         bytes.len() as u64 == len
             && matches!(
                 self.store.get_meta(key),
-                Ok(Some(meta)) if meta.key == key && meta.len == len
+                Ok(Some(meta))
+                    if meta.key == key
+                        && meta.len == len
+                        && meta.record == *expected_record
             )
     }
 
@@ -1195,5 +1252,134 @@ mod tests {
         assert_eq!(cache.len(), 2);
         assert_eq!(cache.used_bytes(), 8);
         assert_eq!(store.inner.entries().len(), 2);
+    }
+
+    #[test]
+    fn same_length_concurrent_overwrite_does_not_pair_stale_entry_with_new_body() {
+        use crate::test_store::{BlockingStore, Op};
+
+        let store = BlockingStore::default();
+        let cache = ByteCache::open(store.clone(), 1024);
+        assert!(cache.store(
+            "k1",
+            None,
+            &response(
+                &[("cache-control", "max-age=100"), ("etag", "\"v1\"")],
+                b"aaaa"
+            ),
+            at(0),
+        ));
+
+        let get_gate = store.gate(Op::Get, "k1");
+        std::thread::scope(|scope| {
+            let reader =
+                scope.spawn(|| cache.lookup("k1", CachePolicy::Default, at(1), Read::Owned));
+            get_gate.wait_entered();
+
+            assert!(cache.store(
+                "k1",
+                None,
+                &response(
+                    &[("cache-control", "max-age=100"), ("etag", "\"v2\"")],
+                    b"bbbb"
+                ),
+                at(2),
+            ));
+
+            get_gate.release();
+            assert!(is_plain_fetch(&reader.join().unwrap()));
+        });
+
+        let (entry_b, bytes_b) = hit(cache.lookup("k1", CachePolicy::Default, at(3), Read::Owned));
+        assert_eq!(entry_b.response.headers.get("etag").unwrap(), "\"v2\"");
+        assert_eq!(&bytes_b[..], b"bbbb");
+
+        let get_after_gate = store.gate_after(Op::Get, "k1");
+        std::thread::scope(|scope| {
+            let reader =
+                scope.spawn(|| cache.lookup("k1", CachePolicy::Default, at(4), Read::Owned));
+            get_after_gate.wait_entered();
+
+            assert!(cache.store(
+                "k1",
+                None,
+                &response(
+                    &[("cache-control", "max-age=100"), ("etag", "\"v3\"")],
+                    b"cccc"
+                ),
+                at(5),
+            ));
+
+            get_after_gate.release();
+            assert!(is_plain_fetch(&reader.join().unwrap()));
+        });
+
+        let (entry_c, bytes_c) = hit(cache.lookup("k1", CachePolicy::Default, at(6), Read::Owned));
+        assert_eq!(entry_c.response.headers.get("etag").unwrap(), "\"v3\"");
+        assert_eq!(&bytes_c[..], b"cccc");
+    }
+
+    #[test]
+    fn refreshed_raced_by_remove_or_clear_returns_none_and_cleans_store() {
+        use crate::test_store::{BlockingStore, Op};
+
+        let store = BlockingStore::default();
+        let cache = ByteCache::open(store.clone(), 1024);
+        assert!(cache.store(
+            "k1",
+            None,
+            &response(
+                &[("cache-control", "max-age=10"), ("etag", "\"v1\"")],
+                b"aaaa"
+            ),
+            at(0),
+        ));
+
+        let get_gate = store.gate(Op::Get, "k1");
+        std::thread::scope(|scope| {
+            let refresher = scope.spawn(|| {
+                cache.refreshed(
+                    "k1",
+                    &headers(&[("cache-control", "max-age=600")]),
+                    at(20),
+                    Read::Owned,
+                )
+            });
+            get_gate.wait_entered();
+            cache.remove("k1");
+            get_gate.release();
+            assert!(refresher.join().unwrap().is_none());
+        });
+        assert!(cache.is_empty());
+        assert_eq!(cache.used_bytes(), 0);
+        assert!(!store.inner.holds("k1"));
+
+        assert!(cache.store(
+            "k1",
+            None,
+            &response(
+                &[("cache-control", "max-age=10"), ("etag", "\"v1\"")],
+                b"aaaa"
+            ),
+            at(30),
+        ));
+        let clear_gate = store.gate(Op::Get, "k1");
+        std::thread::scope(|scope| {
+            let refresher = scope.spawn(|| {
+                cache.refreshed(
+                    "k1",
+                    &headers(&[("cache-control", "max-age=600")]),
+                    at(50),
+                    Read::Owned,
+                )
+            });
+            clear_gate.wait_entered();
+            cache.clear();
+            clear_gate.release();
+            assert!(refresher.join().unwrap().is_none());
+        });
+        assert!(cache.is_empty());
+        assert_eq!(cache.used_bytes(), 0);
+        assert!(!store.inner.holds("k1"));
     }
 }
