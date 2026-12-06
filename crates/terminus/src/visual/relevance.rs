@@ -63,12 +63,12 @@
 //!
 //! css-contain-2 also makes a box relevant when it is in the **top layer**,
 //! contains the **focused** element, contains a **selection**, or is captured
-//! in a **view transition**. The top layer exists (`tree::top_layer`), and
-//! its clause sits beside the geometric test in
-//! [`Document::determine_relevance`]. The other three are N/A: `terminus` has no
-//! focus model, no selection, and no view transitions. When any of them
-//! arrives, it belongs there too, beside the geometric test, never instead
-//! of it.
+//! in a **view transition**. The top layer (`tree::top_layer`) and editing
+//! focus (`Document::focused`, which tracks specifically the focused editing
+//! host) exist, and their clauses sit beside the geometric test in
+//! [`Document::is_relevant`]. Non-editing focus, selection, and view
+//! transitions are N/A here: when any arrives, it belongs there too, beside
+//! the geometric test, never instead of it.
 //!
 //! # The pass loop
 //!
@@ -122,6 +122,8 @@
 //! it. A node freed in between stays queued and resolves to nothing at
 //! dispatch — a [`NodeId`] is retired on free and never reissued.
 
+use smallvec::SmallVec;
+
 use crate::layout::relevance::{Freshness, Relevance};
 use crate::paint::walker::CullPlan;
 use crate::tree::document::{Document, NodeId};
@@ -141,6 +143,7 @@ pub struct ContentVisibilityChange {
 pub(crate) struct RelevanceScratch {
     plan: CullPlan,
     flips: Vec<NodeId>,
+    focused_ancestors: SmallVec<[NodeId; 16]>,
 }
 
 impl<T: Sync> Document<T> {
@@ -153,6 +156,7 @@ impl<T: Sync> Document<T> {
             return false;
         }
         scratch.plan.resolve_for_relevance(self, frame);
+        self.populate_focused_ancestors(scratch);
         scratch.flips.clear();
         for auto in frame.auto_boxes() {
             let Some(slot) = self.slot(auto.node) else {
@@ -162,7 +166,7 @@ impl<T: Sync> Document<T> {
             if freshness == Freshness::Final {
                 continue;
             }
-            let relevant = self.is_relevant(&scratch.plan, frame, auto);
+            let relevant = self.is_relevant(&scratch.plan, frame, auto, &scratch.focused_ancestors);
             if freshness == Freshness::Revealable && !relevant {
                 continue;
             }
@@ -194,19 +198,36 @@ impl<T: Sync> Document<T> {
             return false;
         }
         scratch.plan.resolve_for_relevance(self, frame);
+        self.populate_focused_ancestors(scratch);
         frame.auto_boxes().iter().any(|auto| {
             self.slot(auto.node).is_some_and(|slot| {
                 self.arenas().relevance_freshness(slot) != Freshness::Final
                     && self.arenas().relevance(slot).skips()
-                    && self.is_relevant(&scratch.plan, frame, auto)
+                    && self.is_relevant(&scratch.plan, frame, auto, &scratch.focused_ancestors)
             })
         })
     }
 
-    fn is_relevant(&self, plan: &CullPlan, frame: &PaintOrder, auto: &AutoBox) -> bool {
+    fn populate_focused_ancestors(&self, scratch: &mut RelevanceScratch) {
+        scratch.focused_ancestors.clear();
+        let mut current = self.focused().and_then(|focused| self.get(focused));
+        while let Some(node) = current {
+            scratch.focused_ancestors.push(node.id());
+            current = node.flat_parent();
+        }
+    }
+
+    fn is_relevant(
+        &self,
+        plan: &CullPlan,
+        frame: &PaintOrder,
+        auto: &AutoBox,
+        focused_ancestors: &[NodeId],
+    ) -> bool {
         plan.admits_auto_box(frame, auto)
             || self.anchor_keeps_relevant(auto.node)
             || self.in_top_layer(auto.node)
+            || focused_ancestors.contains(&auto.node)
     }
 
     pub(crate) fn settle_relevance(&mut self) {

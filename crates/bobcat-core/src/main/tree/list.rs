@@ -8,9 +8,13 @@
 //! written against it; its cells **skip their contents** until the frame
 //! reaches them; and its `list-type` picks the layout mode the cells are
 //! placed by. All three are the UA sheet's whole contribution, as are sticky
-//! cells and scroll snapping (below). No cell recycling and no
-//! `scrollstatechange` — `docs/tracking/components.md` rows 23-24 carry what
-//! is still missing.
+//! cells and scroll snapping (below). Under `l-lazy-cells`, unbuilt
+//! placeholder cells carry `l-list-placeholder` (keeping their size estimate
+//! and `overflow-anchor: none`), while built cells carry
+//! `:not([l-list-placeholder])` so an empty built cell (`<list-item />`) still
+//! uses `contain-intrinsic-size: none auto none` instead of snapping back to
+//! `100cqh` or its estimate. No cell recycling and no `scrollstatechange` —
+//! `docs/tracking/components.md` rows 23-24 carry what is still missing.
 //!
 //! The component ([`List`]) adds five of the methods Lynx documents for the
 //! tag (lynxjs.org/api/elements/built-in/list), which the runtime's
@@ -274,11 +278,18 @@ list[scroll-orientation="horizontal"] list-item {
   contain-intrinsic-size: auto attr(estimated-main-axis-size-px px, 100cqw) none;
 }
 list-item[recyclable="false"] { content-visibility: visible; contain: none; }
-list[l-lazy-cells] > list-item:not(:empty) { contain-intrinsic-size: none auto none; }
-list[l-lazy-cells][scroll-orientation="horizontal"] > list-item:not(:empty) {
+list[l-lazy-cells] > list-item:not([l-list-placeholder]),
+list[l-lazy-cells] > wrapper > list-item:not([l-list-placeholder]) {
+  contain-intrinsic-size: none auto none;
+}
+list[l-lazy-cells][scroll-orientation="horizontal"] > list-item:not([l-list-placeholder]),
+list[l-lazy-cells][scroll-orientation="horizontal"] > wrapper > list-item:not([l-list-placeholder]) {
   contain-intrinsic-size: auto none none;
 }
-list[l-lazy-cells] > list-item:empty { overflow-anchor: none; }
+list[l-lazy-cells] > list-item[l-list-placeholder],
+list[l-lazy-cells] > wrapper > list-item[l-list-placeholder] {
+  overflow-anchor: none;
+}
 list[sticky="true"] list-item[sticky-top="true"],
 list[sticky="true"] list-item[sticky-bottom="true"] { position: sticky; z-index: 1; }
 list[sticky="true"] > list-item[sticky-top="true"],
@@ -1057,8 +1068,14 @@ mod tests {
         let (mut document, lazy) = list_page("width: 300px; height: 200px");
         document.set_attribute(lazy, "l-lazy-cells", "");
         let placeholder = cell(&mut document, lazy, "");
+        document.set_attribute(placeholder, "l-list-placeholder", "");
         let built = cell(&mut document, lazy, "");
         element_under(&mut document, built, "view", "height: 20px");
+        let empty_built = cell(&mut document, lazy, "");
+        let wrapper = element_under(&mut document, lazy, "wrapper", "");
+        let wrapped_empty_built = cell(&mut document, wrapper, "");
+        let wrapped_placeholder = cell(&mut document, wrapper, "");
+        document.set_attribute(wrapped_placeholder, "l-list-placeholder", "");
         let eager = child(&mut document, "list", "width: 300px; height: 200px");
         let card_cell = cell(&mut document, eager, "");
         element_under(&mut document, card_cell, "view", "height: 20px");
@@ -1067,6 +1084,7 @@ mod tests {
         document.set_attribute(horizontal, "l-lazy-cells", "");
         let built_across = cell(&mut document, horizontal, "");
         element_under(&mut document, built_across, "view", "width: 20px");
+        let empty_built_across = cell(&mut document, horizontal, "");
         document.layout();
 
         assert_eq!(
@@ -1075,11 +1093,33 @@ mod tests {
         );
         assert_eq!(value(&document, placeholder, "overflow-anchor"), "none");
         assert_eq!(
+            value(&document, wrapped_placeholder, "contain-intrinsic-height"),
+            "auto 200px"
+        );
+        assert_eq!(
+            value(&document, wrapped_placeholder, "overflow-anchor"),
+            "none"
+        );
+        assert_eq!(
             value(&document, built, "contain-intrinsic-height"),
             "auto none",
             "a built cell is laid out at its own size before it can skip",
         );
         assert_eq!(value(&document, built, "overflow-anchor"), "auto");
+        assert_eq!(
+            value(&document, empty_built, "contain-intrinsic-height"),
+            "auto none",
+            "an empty hydrated cell must not snap back to 100cqh or its estimate",
+        );
+        assert_eq!(value(&document, empty_built, "overflow-anchor"), "auto");
+        assert_eq!(
+            value(&document, wrapped_empty_built, "contain-intrinsic-height"),
+            "auto none",
+        );
+        assert_eq!(
+            value(&document, wrapped_empty_built, "overflow-anchor"),
+            "auto"
+        );
         assert_eq!(
             value(&document, card_cell, "contain-intrinsic-height"),
             "auto 200px",
@@ -1093,6 +1133,10 @@ mod tests {
         assert_eq!(
             value(&document, built_across, "contain-intrinsic-height"),
             "none"
+        );
+        assert_eq!(
+            value(&document, empty_built_across, "contain-intrinsic-width"),
+            "auto none"
         );
     }
 
