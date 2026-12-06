@@ -220,6 +220,11 @@ pub trait LayoutTree {
         !self.hoisted_children(state, node).is_empty()
     }
 
+    fn hoisted_revision(&self, state: &Self::State, node: Self::NodeId) -> Option<u64> {
+        let _ = (state, node);
+        None
+    }
+
     fn hoisted_parent_offset(
         &self,
         state: &Self::State,

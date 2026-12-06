@@ -49,7 +49,10 @@ pub(crate) struct TextBlockStore {
     pub(crate) block: TextBlock,
     pub(crate) source_ids: Vec<NodeId>,
     pub(crate) truncation_source_ids: Vec<NodeId>,
+    pub(crate) atoms: Vec<(NodeSlot, u64)>,
     fingerprint: u64,
+    font_generation: u64,
+    pub(crate) dirty: bool,
     pub(crate) rebuilds: u32,
 }
 
@@ -233,18 +236,43 @@ fn block_style<T>(tree: &TreeArenas<T>, element: NodeSlot) -> BlockStyle {
     }
 }
 
+struct BlockSnapshot<'tree> {
+    flat: Flattened<'tree>,
+    stamp: u64,
+    atoms: Vec<(NodeSlot, u64)>,
+}
+
+fn collect_block_snapshot<T>(tree: &TreeArenas<T>, element: NodeSlot) -> BlockSnapshot<'_> {
+    let flat = collect_block(tree, element);
+    let stamp = fingerprint(&flat);
+    let offset = flat.content.len();
+    let mut atoms = atoms_of(&flat.content, 0);
+    atoms.extend(atoms_of(&flat.truncation, offset));
+    BlockSnapshot { flat, stamp, atoms }
+}
+
 pub(crate) fn refresh<T>(
     tree: &TreeArenas<T>,
     state: &mut DocumentLayoutState,
     element: NodeSlot,
 ) -> Vec<(NodeSlot, u64)> {
-    let flat = collect_block(tree, element);
-    let stamp = fingerprint(&flat);
+    let font_generation = state.text_context_generation();
+    if let Some(store) = state.text_block(element)
+        && !store.dirty
+        && store.font_generation == font_generation
+    {
+        #[cfg(debug_assertions)]
+        {
+            let expected = collect_block_snapshot(tree, element);
+            debug_assert_eq!(store.fingerprint, expected.stamp);
+            debug_assert_eq!(store.atoms, expected.atoms);
+        }
+        return store.atoms.clone();
+    }
+
+    let BlockSnapshot { flat, stamp, atoms } = collect_block_snapshot(tree, element);
     let style = block_style(tree, element);
     let offset = flat.content.len();
-
-    let mut atoms = atoms_of(&flat.content, 0);
-    atoms.extend(atoms_of(&flat.truncation, offset));
 
     let needs_build = state.text_block(element).is_none_or(|store| {
         store.fingerprint != stamp
@@ -274,6 +302,7 @@ pub(crate) fn refresh<T>(
             .map(|entry| tree.at(entry.source).id())
             .collect();
         let (context, slot) = state.text_store_parts(element);
+        let font_generation = context.generation();
         let rebuilds = slot.as_deref().map_or(0, |store| store.rebuilds() + 1);
         let truncation = (!flat.markers.is_empty()).then_some(&truncation_items[..]);
         let block = TextBlock::new(context, style, &items, truncation);
@@ -281,13 +310,20 @@ pub(crate) fn refresh<T>(
             block,
             source_ids,
             truncation_source_ids,
+            atoms: atoms.clone(),
             fingerprint: stamp,
+            font_generation,
+            dirty: false,
             rebuilds,
         })));
-    } else if let Some((_, store)) = context_and_store(state, element)
-        && let Some(store) = store.as_block_mut()
-    {
-        store.block.set_style(style);
+    } else if let Some((context, store)) = context_and_store(state, element) {
+        let font_generation = context.generation();
+        if let Some(store) = store.as_block_mut() {
+            store.block.set_style(style);
+            store.atoms.clone_from(&atoms);
+            store.font_generation = font_generation;
+            store.dirty = false;
+        }
     }
     atoms
 }
@@ -1242,5 +1278,156 @@ mod layout_report_tests {
     fn reporting_on_an_element_that_is_not_lynx_text_panics() {
         let (mut doc, _, sibling) = paragraph("width: 100px;", "abcde fghij");
         doc.set_text_layout_reporting(sibling, true);
+    }
+
+    #[test]
+    fn pure_resize_and_multi_pass_probes_skip_text_block_refresh() {
+        let mut doc = Document::new(crate::tree::document::tests::device(), "page", ());
+        crate::test_common::define_lynx_text(&mut doc, "text");
+        doc.register_fonts(FontBlob::from_static(include_bytes!(
+            "../../../seldon/tests/fixtures/Ahem.ttf"
+        )));
+        doc.add_stylesheet(
+            "page { display: flex; flex-direction: column; width: 400px; height: 400px; }
+             .wrap { display: flex; flex-direction: column; align-items: stretch; width: 200px; }
+             text { font-family: Ahem; font-size: 10px; }
+             span { display: contents; }",
+            StylesheetOrigin::Author,
+        );
+        let wrap = doc.create_element("view", ());
+        doc.set_classes(wrap, "wrap");
+        doc.append_child(doc.document_element().id(), wrap);
+        let text = doc.create_element("text", ());
+        doc.append_child(wrap, text);
+        let span = doc.create_element("span", ());
+        doc.append_child(text, span);
+        let run = doc.create_text_node("aaaa bbbb cccc", ());
+        doc.append_child(span, run);
+
+        doc.layout();
+        assert_eq!(doc.text_block_rebuilds(text), Some(0));
+        assert_eq!(doc.paragraph_line_count(text), Some(1));
+        assert!(
+            !doc.layout_state()
+                .text_block(doc.slot(text).unwrap())
+                .unwrap()
+                .dirty
+        );
+
+        doc.set_inline_style(wrap, "width: 60px;");
+        doc.flush_styles_with_damage_sink(&mut |_, _| {});
+        assert!(
+            !doc.layout_state()
+                .text_block(doc.slot(text).unwrap())
+                .unwrap()
+                .dirty
+        );
+        doc.layout();
+        assert_eq!(doc.paragraph_line_count(text), Some(3));
+        assert_eq!(doc.text_block_rebuilds(text), Some(0));
+        assert!(
+            !doc.layout_state()
+                .text_block(doc.slot(text).unwrap())
+                .unwrap()
+                .dirty
+        );
+
+        doc.set_inline_style(wrap, "width: 100px;");
+        doc.layout();
+        assert_eq!(doc.paragraph_line_count(text), Some(2));
+        assert_eq!(doc.text_block_rebuilds(text), Some(0));
+    }
+
+    #[test]
+    fn text_block_refresh_detects_style_text_dom_and_font_mutations() {
+        fn store(doc: &Document<()>, text: NodeId) -> &super::TextBlockStore {
+            doc.layout_state()
+                .text_block(doc.slot(text).unwrap())
+                .unwrap()
+        }
+
+        let mut doc = Document::new(crate::tree::document::tests::device(), "page", ());
+        crate::test_common::define_lynx_text(&mut doc, "text");
+        doc.register_fonts(FontBlob::from_static(include_bytes!(
+            "../../../seldon/tests/fixtures/Ahem.ttf"
+        )));
+        doc.add_stylesheet(
+            r#"@property --lynx-text-maxline { syntax: "<integer>"; inherits: false; initial-value: 0; }
+               @property --lynx-inline-truncation { syntax: "<integer>"; inherits: false; initial-value: 0; }"#,
+            StylesheetOrigin::UserAgent,
+        );
+        doc.add_stylesheet(
+            "page { display: flex; flex-direction: column; width: 400px; height: 400px; }
+             .wrap { display: flex; flex-direction: column; align-items: stretch; width: 60px; }
+             text { font-family: Ahem; font-size: 10px; text-overflow: ellipsis; }
+             span { display: contents; }
+             .trunc { --lynx-inline-truncation: 1; }",
+            StylesheetOrigin::Author,
+        );
+        let wrap = doc.create_element("view", ());
+        doc.set_classes(wrap, "wrap");
+        doc.append_child(doc.document_element().id(), wrap);
+        let text = doc.create_element("text", ());
+        doc.append_child(wrap, text);
+        let span = doc.create_element("span", ());
+        doc.append_child(text, span);
+        let run = doc.create_text_node("aaaa bbbb cccc", ());
+        doc.append_child(span, run);
+
+        doc.layout();
+        assert_eq!(doc.text_block_rebuilds(text), Some(0));
+        assert_eq!(doc.paragraph_line_count(text), Some(3));
+
+        doc.set_inline_style(span, "color: rgb(255, 0, 0);");
+        doc.set_inline_style(wrap, "width: 65px;");
+        doc.flush_styles_with_damage_sink(&mut |_, _| {});
+        assert!(store(&doc, text).dirty);
+        doc.layout();
+        assert!(!store(&doc, text).dirty);
+
+        doc.set_inline_style_property(text, "--lynx-text-maxline", "1");
+        doc.layout();
+        assert_eq!(doc.text_block_rebuilds(text), Some(0));
+        assert_eq!(doc.paragraph_line_count(text), Some(1));
+
+        let trunc = doc.create_element("text", ());
+        doc.set_classes(trunc, "trunc");
+        let trunc_text = doc.create_text_node("...", ());
+        doc.append_child(trunc, trunc_text);
+        doc.append_child(text, trunc);
+        doc.layout();
+        assert_eq!(doc.text_block_rebuilds(text), Some(1));
+        assert_eq!(store(&doc, text).truncation_source_ids.len(), 1);
+
+        doc.set_inline_style(span, "font-size: 20px;");
+        doc.layout();
+        assert_eq!(doc.text_block_rebuilds(text), Some(2));
+
+        doc.set_text_node_data(run, "xxxx yyyy");
+        doc.layout();
+        assert_eq!(doc.text_block_rebuilds(text), Some(3));
+
+        doc.remove_element(trunc);
+        doc.layout();
+        assert_eq!(doc.text_block_rebuilds(text), Some(4));
+        assert_eq!(store(&doc, text).truncation_source_ids.as_slice(), &[]);
+
+        assert!(doc.text_context_mut().set_locale("ja"));
+        let expected_gen = doc.layout_state().text_context_generation();
+        doc.set_inline_style(wrap, "width: 70px;");
+        doc.layout();
+        assert_eq!(store(&doc, text).font_generation, expected_gen);
+
+        assert_eq!(
+            doc.register_font_face(
+                "CustomAhem",
+                FontBlob::from_static(include_bytes!("../../../seldon/tests/fixtures/Ahem.ttf"))
+            ),
+            1
+        );
+        let expected_gen = doc.layout_state().text_context_generation();
+        doc.layout();
+        assert_eq!(doc.text_block_rebuilds(text), Some(0));
+        assert_eq!(store(&doc, text).font_generation, expected_gen);
     }
 }

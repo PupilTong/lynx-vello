@@ -105,7 +105,13 @@ pub(crate) struct InlineFlowStore {
     pub(crate) flow: InlineFlow,
     pub(crate) source_ids: Vec<NodeId>,
     pub(crate) insets: Vec<InlineBoxInsets>,
+    pub(crate) atoms: Vec<(NodeSlot, u32)>,
+    pub(crate) out_of_flow: Vec<(NodeSlot, u32)>,
     fingerprint: u64,
+    font_generation: u64,
+    verified_basis: Option<u32>,
+    basis_sensitive_insets: bool,
+    pub(crate) dirty: bool,
     pub(crate) rebuilds: u32,
 }
 
@@ -366,12 +372,19 @@ struct Refreshed {
     out_of_flow: Vec<(NodeSlot, u32)>,
 }
 
-fn refresh<T>(
-    tree: &TreeArenas<T>,
+struct FlowSnapshot<'tree> {
+    collected: Vec<Collected<'tree>>,
+    atoms: Vec<(NodeSlot, u32)>,
+    out_of_flow: Vec<(NodeSlot, u32)>,
+    stamp: u64,
+}
+
+fn collect_snapshot<'tree, T>(
+    tree: &'tree TreeArenas<T>,
     state: &mut DocumentLayoutState,
     element: NodeSlot,
     basis: Option<f32>,
-) -> Refreshed {
+) -> FlowSnapshot<'tree> {
     let (mut collected, out_of_flow) = collect_flow(tree, element, basis);
     resolve_percent_alignments(tree, state, element, &mut collected);
     let stamp = {
@@ -379,9 +392,7 @@ fn refresh<T>(
         hash_flow(&collected, &mut hasher);
         hasher.finish()
     };
-    let style = flow_style(tree, element);
-    let items = items_of(tree, &collected);
-    let atoms: Vec<(NodeSlot, u32)> = collected
+    let atoms = collected
         .iter()
         .enumerate()
         .filter(|(_, entry)| matches!(entry.item, OwnedItem::Atom { .. }))
@@ -392,6 +403,62 @@ fn refresh<T>(
             )
         })
         .collect();
+    FlowSnapshot {
+        collected,
+        atoms,
+        out_of_flow,
+        stamp,
+    }
+}
+
+fn refresh<T>(
+    tree: &TreeArenas<T>,
+    state: &mut DocumentLayoutState,
+    element: NodeSlot,
+    basis: Option<f32>,
+) -> Refreshed {
+    let font_generation = state.text_context_generation();
+    let basis_bits = basis.map(f32::to_bits);
+    if let Some(store) = state.text_store(element).and_then(TextStore::as_flow)
+        && !store.dirty
+        && store.font_generation == font_generation
+        && (!store.basis_sensitive_insets || store.verified_basis == basis_bits)
+    {
+        #[cfg(debug_assertions)]
+        {
+            let stored_fingerprint = store.fingerprint;
+            let stored_atoms = store.atoms.clone();
+            let stored_out_of_flow = store.out_of_flow.clone();
+            let expected = collect_snapshot(tree, state, element, basis);
+            debug_assert_eq!(stored_fingerprint, expected.stamp);
+            debug_assert_eq!(stored_atoms, expected.atoms);
+            debug_assert_eq!(stored_out_of_flow, expected.out_of_flow);
+            return Refreshed {
+                atoms: stored_atoms,
+                out_of_flow: stored_out_of_flow,
+            };
+        }
+        #[cfg(not(debug_assertions))]
+        return Refreshed {
+            atoms: store.atoms.clone(),
+            out_of_flow: store.out_of_flow.clone(),
+        };
+    }
+
+    let FlowSnapshot {
+        collected,
+        atoms,
+        out_of_flow,
+        stamp,
+    } = collect_snapshot(tree, state, element, basis);
+    let style = flow_style(tree, element);
+    let items = items_of(tree, &collected);
+    let basis_sensitive_insets = collected.iter().any(|entry| {
+        matches!(entry.item, OwnedItem::Open { .. })
+            && seldon::style::style_edges_depend_on_inline_basis(&StyleView::of(
+                tree.at(entry.source),
+            ))
+    });
 
     let needs_build = state
         .text_store(element)
@@ -418,19 +485,33 @@ fn refresh<T>(
             })
             .collect();
         let (context, slot) = state.text_store_parts(element);
+        let font_generation = context.generation();
         let rebuilds = slot.as_deref().map_or(0, |store| store.rebuilds() + 1);
         let flow = InlineFlow::new(context, style, &items);
         *slot = Some(Box::new(TextStore::Flow(InlineFlowStore {
             flow,
             source_ids,
             insets,
+            atoms: atoms.clone(),
+            out_of_flow: out_of_flow.clone(),
             fingerprint: stamp,
+            font_generation,
+            verified_basis: basis_bits,
+            basis_sensitive_insets,
+            dirty: false,
             rebuilds,
         })));
-    } else if let Some((_, store)) = context_and_store(state, element)
-        && let Some(store) = store.as_flow_mut()
-    {
-        store.flow.set_style(style);
+    } else if let Some((context, store)) = context_and_store(state, element) {
+        let font_generation = context.generation();
+        if let Some(store) = store.as_flow_mut() {
+            store.flow.set_style(style);
+            store.atoms.clone_from(&atoms);
+            store.out_of_flow.clone_from(&out_of_flow);
+            store.font_generation = font_generation;
+            store.verified_basis = basis_bits;
+            store.basis_sensitive_insets = basis_sensitive_insets;
+            store.dirty = false;
+        }
     }
     Refreshed { atoms, out_of_flow }
 }
@@ -1707,5 +1788,162 @@ mod tests {
             assert_eq!(size(&doc, p), block, "page {page}");
             assert_eq!(size(&doc, wide), atom, "page {page}");
         }
+    }
+
+    #[test]
+    fn pure_resize_skips_inline_flow_refresh_unless_inline_box_insets_depend_on_basis() {
+        let (mut doc, p) = flow_page(400.0, "");
+        doc.add_stylesheet(
+            "wrap { display: flex; flex-direction: column; align-items: stretch; width: 200px; }
+             p { display: block; }
+             span.fixed { display: inline; padding-left: 10px; }
+             span.pct { display: inline; padding-left: 10%; }",
+            StylesheetOrigin::Author,
+        );
+        let root = doc.document_element().id();
+        let wrap = element(&mut doc, root, "wrap");
+        doc.insert_before(wrap, p, None);
+        let fixed = element(&mut doc, p, "span");
+        doc.set_classes(fixed, "fixed");
+        text(&mut doc, fixed, "aaaa bbbb cccc");
+
+        doc.layout();
+        assert_eq!(doc.text_block_rebuilds(p), Some(0));
+        assert_eq!(doc.inline_flow(p).expect("a flow").line_geometry().len(), 1);
+        let flow_store = doc
+            .layout_state()
+            .text_store(doc.slot(p).unwrap())
+            .and_then(crate::layout::paragraph::TextStore::as_flow)
+            .unwrap();
+        assert!(!flow_store.basis_sensitive_insets);
+        assert_eq!(flow_store.verified_basis, Some(200.0_f32.to_bits()));
+
+        doc.set_inline_style(wrap, "width: 70px;");
+        doc.flush_styles_with_damage_sink(&mut |_, _| {});
+        assert!(
+            !doc.layout_state()
+                .text_store(doc.slot(p).unwrap())
+                .and_then(crate::layout::paragraph::TextStore::as_flow)
+                .unwrap()
+                .dirty
+        );
+        doc.layout();
+        assert_eq!(doc.inline_flow(p).expect("a flow").line_geometry().len(), 3);
+        assert_eq!(doc.text_block_rebuilds(p), Some(0));
+        let flow_store = doc
+            .layout_state()
+            .text_store(doc.slot(p).unwrap())
+            .and_then(crate::layout::paragraph::TextStore::as_flow)
+            .unwrap();
+        assert_eq!(flow_store.verified_basis, Some(200.0_f32.to_bits()));
+
+        doc.set_classes(fixed, "pct");
+        doc.set_inline_style(wrap, "width: 100px;");
+        doc.flush_styles_with_damage_sink(&mut |_, _| {});
+        assert!(
+            doc.layout_state()
+                .text_store(doc.slot(p).unwrap())
+                .and_then(crate::layout::paragraph::TextStore::as_flow)
+                .unwrap()
+                .dirty
+        );
+        doc.layout();
+        let flow_store = doc
+            .layout_state()
+            .text_store(doc.slot(p).unwrap())
+            .and_then(crate::layout::paragraph::TextStore::as_flow)
+            .unwrap();
+        assert!(!flow_store.dirty);
+        assert!(flow_store.basis_sensitive_insets);
+        assert_eq!(flow_store.verified_basis, Some(100.0_f32.to_bits()));
+        assert_eq!(flow_store.insets[0].padding.left, 10.0);
+
+        doc.set_inline_style(wrap, "width: 200px;");
+        doc.layout();
+        assert_eq!(doc.text_block_rebuilds(p), Some(1));
+        let flow_store = doc
+            .layout_state()
+            .text_store(doc.slot(p).unwrap())
+            .and_then(crate::layout::paragraph::TextStore::as_flow)
+            .unwrap();
+        assert_eq!(flow_store.verified_basis, Some(200.0_f32.to_bits()));
+        assert_eq!(flow_store.insets[0].padding.left, 20.0);
+    }
+
+    #[test]
+    fn inline_flow_refresh_detects_text_style_dom_and_font_mutations() {
+        let (mut doc, p) = flow_page(400.0, "p { width: 80px; } span { display: inline; }");
+        let span = element(&mut doc, p, "span");
+        let run = text(&mut doc, span, "aaaa bbbb");
+
+        doc.layout();
+        assert_eq!(doc.text_block_rebuilds(p), Some(0));
+
+        doc.set_inline_style(span, "padding-left: 10px;");
+        doc.layout();
+        assert_eq!(doc.text_block_rebuilds(p), Some(1));
+        assert_eq!(
+            doc.layout_state()
+                .text_store(doc.slot(p).unwrap())
+                .and_then(crate::layout::paragraph::TextStore::as_flow)
+                .unwrap()
+                .insets[0]
+                .padding
+                .left,
+            10.0
+        );
+
+        doc.set_inline_style(span, "padding-left: 10px; font-size: 20px;");
+        doc.layout();
+        assert_eq!(doc.text_block_rebuilds(p), Some(2));
+
+        doc.set_inline_style(
+            span,
+            "padding-left: 10px; font-size: 20px; color: rgb(255, 0, 0);",
+        );
+        doc.set_inline_style(p, "width: 90px;");
+        doc.flush_styles_with_damage_sink(&mut |_, _| {});
+        assert!(
+            doc.layout_state()
+                .text_store(doc.slot(p).unwrap())
+                .and_then(crate::layout::paragraph::TextStore::as_flow)
+                .unwrap()
+                .dirty
+        );
+        doc.layout();
+        assert!(
+            !doc.layout_state()
+                .text_store(doc.slot(p).unwrap())
+                .and_then(crate::layout::paragraph::TextStore::as_flow)
+                .unwrap()
+                .dirty
+        );
+
+        doc.set_text_node_data(run, "aaaa bbbb cccc");
+        doc.layout();
+        assert_eq!(doc.text_block_rebuilds(p), Some(3));
+
+        let extra = text(&mut doc, span, " dddd");
+        doc.layout();
+        assert_eq!(doc.text_block_rebuilds(p), Some(4));
+        doc.remove_element(extra);
+        doc.layout();
+        assert_eq!(doc.text_block_rebuilds(p), Some(5));
+
+        assert_eq!(
+            doc.register_font_face("CustomFlowAhem", FontBlob::from_static(AHEM)),
+            1
+        );
+        let expected_gen = doc.layout_state().text_context_generation();
+        doc.layout();
+        assert_eq!(doc.text_block_rebuilds(p), Some(0));
+        assert_eq!(
+            doc.layout_state()
+                .text_store(doc.slot(p).unwrap())
+                .and_then(crate::layout::paragraph::TextStore::as_flow)
+                .unwrap()
+                .font_generation,
+            expected_gen
+        );
     }
 }
