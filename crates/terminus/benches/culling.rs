@@ -1,18 +1,10 @@
 //! Commit benchmarks for culling under exported transform curves: what one
 //! commit costs when a page's content moves by a compose-time curve.
 //!
-//! One iteration is one full commit: a background flip on the document
-//! element invalidates the frame, so the build, the cull plan and the encode
-//! all rerun, while every curve stays exported. The composition a curve
-//! drives per frame is not measured here; a commit is where culling pays.
-//!
-//! - **`still`** is the floor: 500 boxes in a card that does not animate.
-//! - **`rotor`** is the same card rotating: every box's admitted region is pulled back through the
-//!   card's curve reach, and all of them are on screen.
-//! - **`nested`** puts the boxes under three animated wrappers (rotate, alternating scale,
-//!   translate), so each pull-back crosses three reaches.
-//! - **`rows`** is 200 list rows each fading in and up: the reach lets the list's window bound the
-//!   rows, so only the ones that can reach the screen encode.
+//! One iteration is one full commit, invalidated by a background flip on the
+//! document element while every curve stays exported. The per-frame
+//! composition a curve drives is not measured, because a commit is where
+//! culling pays.
 
 use std::cell::{Cell, RefCell};
 

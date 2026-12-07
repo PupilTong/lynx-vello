@@ -2,125 +2,34 @@
 //! web-core reads it, into an owned [`MarkdownTree`] the component turns into
 //! shadow-tree elements.
 //!
-//! # What web-core does
+//! web-core parses with markdown-it, filters raw HTML, renders, runs
+//! `DOMPurify` and swaps inline-view images for slots. All of that is
+//! replicated here as data: the tree holds what the browser's DOM would hold
+//! after those steps, so the component builds the same elements from it.
 //!
-//! web-core, in
-//! `lynx-stack/packages/web-platform/web-elements/src/elements/XMarkdown/XMarkdownAttributes.ts`,
-//! parses with markdown-it 15 created as `{html: true, linkify: true}` and then
-//! `enable(['table', 'strikethrough'])` (`getMarkdownParser`, `:138-151`), rewrites every raw-HTML
-//! token through `sanitizeAllowedHtml` (`applyRawHtmlPolicy`, `:118-127`, and `:74-116`), renders,
-//! runs `DOMPurify` with its HTML profile over the result (`sanitizeHtml`, `:160-166`), and
-//! replaces each image whose source is `inlineview://<id>` with a slot
-//! (`preprocessInlineView`, `:379-383`, and `#injectInlineViews`,
-//! `:1284-1304`). The whole of that is replicated here as data: the tree
-//! below holds what the browser's DOM would hold after those steps, and the
-//! component builds the same elements from it.
+//! [`pulldown_cmark`] is `CommonMark`, as markdown-it is. Only tables and
+//! strikethrough are enabled, the rules web-core enables; every other
+//! extension stays off because markdown-it 15 has no such rule or has it off
+//! by default. A single-tilde strikethrough is put back as text, since
+//! markdown-it's needs `~~`.
 //!
-//! # Parser options
+//! Link validation and linkify follow markdown-it and linkify-it's defaults,
+//! including `fuzzyLink: false`: web-core links `https://example.com` but not
+//! `example.com`. Known differences: host names are not converted to or from
+//! punycode; scheme-relative `//host` links are not found; the [`linkify`]
+//! crate's rules for where a link ends are not linkify-it's code; and
+//! emphasis is parsed before linkify here, where markdown-it links first.
 //!
-//! [`pulldown_cmark`] is `CommonMark`, as markdown-it is. Of its extensions only
-//! [`Options::ENABLE_TABLES`] and [`Options::ENABLE_STRIKETHROUGH`] are on,
-//! the two rules web-core enables (markdown-it's `default` preset already has
-//! both). Everything else stays off because markdown-it 15 has no such rule,
-//! or has it off by default: footnotes, task lists, math, definition lists,
-//! super- and subscript, wiki links and GFM blockquote tags (no markdown-it
-//! rule); smart punctuation (markdown-it's `typographer`, off); heading
-//! attributes and YAML or `+++` metadata blocks (no rule). markdown-it's
-//! `breaks: false` is `CommonMark`'s own soft break.
+//! pulldown-cmark does not pair HTML tags, so the two allowed tags (`span`,
+//! `p`) are paired here the way the HTML tree builder pairs them, but never
+//! across the Markdown construct they were written in. A browser would let an
+//! unclosed tag of an HTML block run on into the Markdown after it and would
+//! reopen formatting elements; neither is replicated.
 //!
-//! pulldown-cmark's strikethrough also accepts a single `~`; markdown-it's
-//! (`src/rules_inline/strikethrough.ts`) needs `~~`, so a single-tilde span
-//! is put back as text with its tildes.
-//!
-//! # Links
-//!
-//! Every link and image destination goes through markdown-it's
-//! `normalizeLink` and `validateLink` (`src/index.ts`): percent-encoding by
-//! `mdurl.encode` ([`normalize_link`]), and refusal of `javascript:`,
-//! `vbscript:`, `file:` and `data:` other than `data:image/(gif|png|jpeg|webp);`
-//! ([`validate_link`]). markdown-it then does not parse the construct as a
-//! link at all, so a refused link or image is its source text again, with
-//! its label still parsed as inline content. The link text of an autolink is
-//! `normalizeLinkText`, which percent-decodes ([`normalize_link_text`]).
-//! `normalizeLink` also converts a host name to punycode and
-//! `normalizeLinkText` back to Unicode; neither is done here, so an `href`
-//! with a non-ASCII host keeps it percent-encoded instead.
-//!
-//! Bare links are markdown-it's `linkify`: its inline rule for
-//! `scheme://` (`src/rules_inline/linkify.ts`) and its core rule over text
-//! tokens (`src/rules_core/linkify.ts`), both over linkify-it 6 with its
-//! defaults. Those defaults are the schemes `http:`, `https:`, `ftp:`, `//`
-//! and `mailto:`, `fuzzyEmail: true`, and **`fuzzyLink: false`**: web-core
-//! links `https://example.com` and `a@b.com` but not `www.example.com` or
-//! `example.com`. The [`linkify`] crate finds the candidates here (see
-//! [`Builder::find_links`]); a URL is kept when its scheme is `http`,
-//! `https` or `ftp` (any case), an email address always, with a preceding
-//! `mailto:` taken into the link. Not matched: linkify-it's scheme-relative
-//! `//host` links, which the crate does not find; and the two libraries'
-//! own rules for where a link ends, which agree on the common cases
-//! (trailing punctuation, balanced parentheses) and are not the same code.
-//! markdown-it's inline rule runs before emphasis, so `http://a.com/_b_` is
-//! one link there; here emphasis is parsed first and the `_b_` is emphasis.
-//! No text inside a link, an image description, a code span or a code block
-//! is linked, nor text between a raw `<a ...>` and `</a>` (markdown-it's
-//! `isLinkOpen`/`isLinkClose`, counted forward).
-//!
-//! # Raw HTML
-//!
-//! An HTML fragment is one inline HTML construct (markdown-it's
-//! `html_inline`, pulldown-cmark's [`Event::InlineHtml`]) or the whole of an
-//! HTML block (`html_block`, the [`Event::Html`] lines of one
-//! [`Tag::HtmlBlock`]). `sanitizeAllowedHtml` (`:74-116`) keeps a fragment
-//! only when every tag in it is `<span>` or `<p>` and it holds no `<!`, `<?`
-//! or `<%`; otherwise the whole fragment is text, exactly as written. A kept
-//! tag keeps only its `class` attribute, reduced to the tokens matching
-//! `^[A-Za-z0-9_-]+$` (`normalizeClassList`, `:68-72`). `DOMPurify`, which web-core
-//! runs next, has nothing left to remove.
-//!
-//! pulldown-cmark does not pair tags, so the fragments are tokenized here and
-//! paired the way the HTML tree builder pairs them, for these two tags:
-//! a `<p>` start tag closes an open `p`; `</p>` closes the open `p` and
-//! every `span` inside it, and with no `p` open inserts an empty one; and
-//! `</span>` closes the nearest open `span` unless a `p` is open inside it,
-//! in which case it is ignored (the tree builder's "any other end tag" step
-//! stops at a special element). A tag never closes anything outside the
-//! Markdown construct it was written in, and a tag left open is closed where
-//! that construct ends — the end of the HTML block, or the end of the
-//! paragraph, heading, cell, emphasis or link around an inline tag. (A
-//! browser would let an unclosed tag of an HTML block run on into the
-//! Markdown after it, and would reopen formatting elements an inline end tag
-//! crossed; neither is replicated.) An inline `<p>` stays an inline
-//! [`Inline::Html`] where the browser would split the paragraph around it. A
-//! stray inline end tag is ignored. Text inside an HTML block has its
-//! character references decoded, as the browser does, for the numeric forms
-//! and `&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;` and `&nbsp;` only (see
-//! [`decode_entities`]).
-//!
-//! markdown-it keeps an HTML block's last line break in its content, and the
-//! browser keeps it as text: inside a `<p>` left open, at the end of a
-//! refused block's text, and otherwise a text node after the block's
-//! elements. So is the white space outside every element and run of content
-//! between them. Those text nodes are [`Block::HtmlSpace`], which render
-//! nothing and are part of `textContent`.
-//!
-//! # Offsets
-//!
-//! Every node carries its source range as UTF-16 code-unit offsets into the
-//! full `content` string — JavaScript string indices, the unit web-core's
-//! `content-range` slices by (`:727`, `:740`) — even when only a
-//! `content-range` slice was parsed. [`Inline::append_text_content`] and its
-//! block and tree counterparts give the text each node renders, which is
-//! the node's `textContent` in web-core's shadow tree, with one difference:
-//! web-core's tree also holds the `"\n"` text nodes markdown-it's renderer
-//! writes between block tags (`</p>\n<p>`, `<li>\n<p>` in a loose list),
-//! which are not nodes here.
-//!
-//! # Nesting
-//!
-//! Containers deeper than [`MAX_NESTING`] are dropped with their contents,
-//! markdown-it's `maxNesting: 100` (`src/presets/default.ts`), which drops
-//! them too, so no tree built here is deeper than that and dropping or
-//! comparing one stays within the stack.
+//! Offsets are UTF-16 code units into the full `content` string, the unit
+//! web-core's `content-range` slices by. Containers deeper than
+//! [`MAX_NESTING`] are dropped, as markdown-it's `maxNesting` drops them, so
+//! dropping or comparing a tree stays within the stack.
 
 use std::ops::Range;
 

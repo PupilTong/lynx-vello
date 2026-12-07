@@ -1,9 +1,5 @@
 //! The [`Platform`] this crate ships: [`NativePlatform`], on macOS and
-//! Linux. It is the [`DefaultPlatform`](crate::DefaultPlatform), which
-//! [`Resources::new`](crate::Resources::new) builds with no persistent
-//! store; an embedder with a disk cache builds one itself and hands it to
-//! [`Resources::with_platform`](crate::Resources::with_platform). The
-//! browser's platform is `bobcat-wasm`'s.
+//! Linux.
 //!
 //! Building a platform never fails on anything the embedder chose: a store
 //! that cannot be opened, or a decoder that cannot be reached, is left out

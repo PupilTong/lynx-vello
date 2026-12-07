@@ -1,23 +1,16 @@
-//! Replicas of `lynx-stack`'s web-platform text tests that land on `terminus`:
-//! text re-layout when a run's content or position changes, percentage sizing
-//! against a text block, the scrollable-target geometry a text block exposes,
-//! and the paint of gradient-valued `color` and of atomic inline boxes.
+//! Replicas of `lynx-stack`'s web-platform text tests that land on `terminus`.
 //!
-//! The reference is **web-core**, not native Lynx (`AGENTS.md`'s compatibility
+//! The reference is web-core, not native Lynx (`AGENTS.md`'s compatibility
 //! target): where the browser-hosted implementation and the Android/iOS
 //! engines disagree, what a `.web.bundle` does in a browser today is the
 //! behavior these tests pin.
 //!
-//! Two adaptations run through the whole file. The originals are Playwright
-//! screenshot tests over Lynx elements; `crates/terminus` has no Lynx element
-//! vocabulary at all (it must not contain any), so a `<text>` is an element
-//! each test defines as a Lynx text element (`common::define_lynx_text`), as
-//! `crates/bobcat-core` defines the Lynx text tags, and a `text-maxline="n"`
-//! attribute is spelled as the `--lynx-text-maxline` custom property the Lynx
-//! UA sheet reflects it into. And every metric assertion shapes the
-//! vendored Ahem face, whose glyphs are solid em squares: an advance is
-//! exactly glyph-count x font-size and a glyph's ink is pixel-assertable,
-//! which a full-page golden could never be.
+//! `crates/terminus` must not contain Lynx element vocabulary, so a `<text>`
+//! is an element each test defines as a Lynx text element, as
+//! `crates/bobcat-core` does, and `text-maxline` is spelled as the custom
+//! property the Lynx UA sheet reflects it into. Every metric assertion
+//! shapes the vendored Ahem face, whose solid em squares make advances exact
+//! and ink pixel-assertable, which a full-page golden could never be.
 
 #![allow(clippy::float_cmp, reason = "Ahem geometry is exact at these sizes")]
 

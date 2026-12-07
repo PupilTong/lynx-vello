@@ -13,7 +13,9 @@ use std::sync::atomic::Ordering;
 
 use app_units::Au;
 use euclid::default::Size2D;
-use selectors::attr::{AttrSelectorOperation, CaseSensitivity, NamespaceConstraint};
+use selectors::attr::{
+    AttrSelectorOperation, AttrSelectorOperator, CaseSensitivity, NamespaceConstraint,
+};
 use selectors::bloom::{BLOOM_HASH_MASK, BloomFilter};
 use selectors::matching::{ElementSelectorFlags, VisitedHandlingMode};
 use selectors::sink::Push;
@@ -36,7 +38,7 @@ use stylo::{CaseSensitivityExt, LocalName, Namespace};
 use stylo_atoms::Atom;
 use stylo_dom::ElementState;
 
-use crate::tree::node::{ChildrenIter, Node};
+use crate::tree::node::{AttrText, CLASS, ChildrenIter, Node, STYLE};
 
 fn element_namespace(
     svg: bool,
@@ -298,8 +300,8 @@ impl<'a, T: Sync> TElement for &'a Node<T> {
     where
         F: FnMut(&LocalName),
     {
-        for (name, _) in &self.attrs {
-            callback(name);
+        for attr in &self.attrs {
+            callback(&attr.local_name);
         }
     }
 
@@ -592,8 +594,28 @@ impl<T: Sync> Element for &Node<T> {
         local_name: &LocalName,
         operation: &AttrSelectorOperation<&AtomString>,
     ) -> bool {
-        self.attr_local_name(local_name)
-            .is_some_and(|value| operation.eval_str(&value))
+        let Some(attr_value) = self.find_attr(local_name) else {
+            return false;
+        };
+        if matches!(operation, AttrSelectorOperation::Exists) {
+            return true;
+        }
+        if attr_value.is_empty() && (*local_name == *CLASS || *local_name == *STYLE) {
+            let text = self.attribute_text(local_name, attr_value.as_str());
+            return operation.eval_str(&text);
+        }
+        match operation {
+            AttrSelectorOperation::Exists => unreachable!("handled above"),
+            AttrSelectorOperation::WithValue {
+                operator: AttrSelectorOperator::Equal,
+                case_sensitivity: CaseSensitivity::CaseSensitive,
+                value,
+            } => match attr_value {
+                AttrText::Interned(atom) => *atom == value.0,
+                AttrText::Owned(stored) => stored.as_ref() == &*value.0,
+            },
+            AttrSelectorOperation::WithValue { .. } => operation.eval_str(attr_value.as_str()),
+        }
     }
 
     fn match_non_ts_pseudo_class(

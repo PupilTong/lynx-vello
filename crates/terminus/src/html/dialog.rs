@@ -2,116 +2,42 @@
 //! element") over the document's top layer (css-position-4 §3,
 //! [`Document::add_to_top_layer`]).
 //!
-//! This module implements HTML's behaviour, reduced where this crate has no
-//! counterpart, as listed below. [`Document::define_html_elements`] defines
-//! its component; [`UA_RULES`] are its rules for the embedder's UA sheet.
+//! HTML's behaviour, reduced where this crate has no counterpart.
+//! [`UA_RULES`] adapt HTML's UA sheet for the element:
 //!
-//! # The UA rules
+//! - HTML's `display: block` has no box here, so the rules leave `display` out and the embedder
+//!   writes it ([`crate::html`], "The UA rules"). An author `display: contents` on a modal dialog
+//!   is blockified to `flex`, the initial display of the Stylo fork's grammar, where a browser
+//!   computes `block`.
+//! - `dialog[open="false"]` is closed too, for an embedder whose attribute writes stringify a
+//!   script `false`, where HTML would read any value as open. The component reads it the same way.
+//! - `dialog:modal` writes `overflow: scroll` and `top: 0; bottom: 0` for HTML's `overflow: auto`
+//!   and `inset-block: 0`: `overflow: auto` is deliberately out of this crate and the Stylo fork
+//!   disables `inset-block`. It declares `-servo-top-layer: auto` to switch on css-position-4
+//!   §3.1's computed-value fixups; membership remains this crate's truth for what the computed
+//!   value does not carry: paint order, the backdrop, inertness and the initial containing block.
+//! - `::backdrop` also declares `display: flex`, because the pseudo-element's style has no other
+//!   source of a display this crate lowers.
 //!
-//! [`UA_RULES`] is HTML's UA sheet for the element (rendering.html, "Flow
-//! content") adapted to this crate:
+//! The component keeps no Rust state per element: HTML's two facts are the
+//! `open` attribute and top-layer membership with the blocks-the-document
+//! flag. Each method sets or removes the attribute and lets the attribute
+//! callback do the state work, so there is one path for each fact. Removing
+//! the attribute fires no `close` event, as HTML's attribute change steps
+//! fire none. A modal dialog removed from the document leaves the top layer
+//! in the unlink path, where `disconnected_callback` cannot mutate, so
+//! `connected_callback` clears the stale `:modal` bit; a disconnected
+//! element has no style, so the bit is invisible until then.
 //!
-//! - **`display`.** HTML gives `dialog` `block`, which no box here lowers to, so the rules leave
-//!   `display` out: the embedder writes the display its block-like containers get, ahead of them
-//!   ([`crate::html`], "The UA rules"). An author `display: contents` on a modal dialog is
-//!   blockified by §3.1's fixup (below) to `flex`, the initial display of the Stylo fork's grammar,
-//!   where a browser computes `block`; the dialog then renders as a `flex` box centred in the
-//!   viewport.
-//! - **Closed is `display: none`.** `dialog:not([open])` as in HTML, plus `dialog[open="false"]`:
-//!   `open` is a boolean attribute, and the value `"false"` is read as closed, for an embedder
-//!   whose attribute writes stringify a script `false`, where HTML would read any value as open.
-//!   The component reads it the same way.
-//! - **`dialog:modal`.** HTML writes `overflow: auto` and `inset-block: 0`. `overflow: auto` is
-//!   deliberately out of this crate and the Stylo fork disables `inset-block`, so the rule writes
-//!   `overflow: scroll` and `top: 0; bottom: 0`. HTML's `position: fixed` is kept. The rule also
-//!   declares `-servo-top-layer: auto`, a UA-only longhand (an author or user sheet drops it) that
-//!   switches on Stylo's `StyleAdjuster::adjust_for_top_layer`, css-position-4 §3.1's
-//!   computed-value fixups: a `position` other than `absolute`/`fixed` computes to `absolute`, as
-//!   in a browser, and `display: contents` is blockified. Membership remains this crate's truth for
-//!   what the computed value does not carry: paint order, the backdrop, inertness and the initial
-//!   containing block.
-//! - **Colours.** HTML's `background-color: Canvas; color: CanvasText`. Both compute through
-//!   Stylo's Servo device (`device/servo.rs`, `system_color`) under the light colour scheme — this
-//!   crate's device has no other — to `rgb(255, 255, 255)` and `rgb(0, 0, 0)`.
-//! - **`::backdrop`.** HTML's `position: fixed; inset: 0`, plus `-servo-top-layer: auto` as on
-//!   `dialog:modal`, and `display: flex`, because the pseudo-element's style has no other source of
-//!   a display this crate lowers. `dialog::backdrop` is HTML's `rgba(0, 0, 0, 0.1)`.
+//! `cancel` is not cancelable: this crate's event model has no
+//! `preventDefault`, so `requestClose()` always closes.
 //!
-//! Every rule is HTML's selector inside `:where()`, so it has no specificity
-//! and every embedder rule that names a tag outranks it, as an author rule
-//! outranks a browser's UA sheet; among themselves they keep HTML's
-//! precedence by source order ([`crate::html`], "The UA rules").
-//!
-//! No rule is `!important`. HTML's `width: fit-content; height: fit-content;
-//! margin: auto` centres a modal dialog by shrink-to-fit sizing, and so it
-//! does here: seldon's absolute pass stretch-fits only an `auto` size
-//! between two insets (css-position-3 §4.1), so a dialog with no author size
-//! takes its fit-content size (css-sizing-3 §3.2) in the viewport and its
-//! `auto` margins centre it.
-//!
-//! # State
-//!
-//! The component keeps no Rust state per element. HTML's two facts about a
-//! dialog are its `open` attribute and its "is modal" flag:
-//!
-//! - **Open** is the attribute, present and not `"false"`. The attribute callback is the one path
-//!   that sets or clears `ElementState::OPEN` (`:open`), whoever wrote the attribute — the
-//!   embedder's script binding or a method below. Removing the attribute (or writing `"false"`)
-//!   also takes a modal dialog out of the top layer and clears `ElementState::MODAL`, without a
-//!   `close` event: HTML's attribute change steps for `open` fire none, and the dialog simply stops
-//!   rendering. A dialog showing as a popover stays in the layer: the popover is the document's
-//!   ([`Document::show_popover`]), and `close()` leaves it too.
-//! - **Modal** is top-layer membership with the blocks-the-document flag,
-//!   [`Document::blocks_document`]. `ElementState::MODAL` (`:modal`) follows it. One case needs the
-//!   component's help: a modal dialog removed from the document leaves the top layer in the
-//!   document's unlink path (HTML's removing steps), where no callback can mutate
-//!   (`disconnected_callback` takes `&Document`). A disconnected element has no style, so the stale
-//!   bit is invisible until the element is connected again, and the component's
-//!   `connected_callback` clears it there: a re-inserted dialog is open and not modal, as in a
-//!   browser.
-//!
-//! # Methods
-//!
-//! [`show`], [`show_modal`], [`close`] and [`request_close`] are HTML's
-//! `show()`, `showModal()`, `close()` and `requestClose()`. The component
-//! answers the same four names from its [`CustomElement::invoke`], which an
-//! embedder reaches through [`Document::invoke_element_method`]: an
-//! [`InvalidState`] there is [`MethodError::InvalidState`], and every other
-//! name is [`MethodOutcome::NotFound`]. Each sets or removes the `open`
-//! attribute and lets the attribute callback do the state work, so there is
-//! one path for each fact.
-//!
-//! - `show()`: no-op on an open non-modal dialog; [`InvalidState`] on a modal one; otherwise adds
-//!   `open`.
-//! - `showModal()`: no-op on a modal dialog; [`InvalidState`] on an open non-modal one, on a
-//!   disconnected one and on one showing as a popover ([`super::popover`]); otherwise adds `open`,
-//!   enters the top layer blocking the document, and sets `:modal`.
-//! - `close()`: no-op on a closed dialog; otherwise removes `open` and queues `close`.
-//! - `requestClose()`: no-op on a closed dialog; otherwise queues `cancel`, then closes as
-//!   `close()` does.
-//!
-//! [`InvalidState`] is HTML's `InvalidStateError`. The methods' `params` are
-//! not read, so `close(returnValue)` drops its value.
-//!
-//! # Events
-//!
-//! `close` and `cancel` go to the document's
-//! [`QueuedEventSink`](crate::event::QueuedEventSink) at the moment the
-//! method queues them — HTML queues `close` as a task too — so the embedder
-//! fires them later, in one order with the events its own components queue.
-//! With no sink registered they are dropped. `cancel` is not cancelable:
-//! this crate's event model has no `preventDefault`, so `requestClose()`
-//! always closes.
-//!
-//! # What is not implemented
-//!
-//! - Close requests (Escape, the back gesture), `closedby` and light dismiss: there is no close
-//!   watcher, and `closedby` is not parsed.
-//! - `beforetoggle` / `toggle`, the focusing steps, `autofocus`, `returnValue`, popovers and
-//!   fullscreen.
-//! - The `overlay` property and the pending top-layer removals: leaving the top layer is immediate.
-//!   `::backdrop` animations and transitions do not run (the lazy pseudo-element cascade carries no
-//!   animation declarations).
+//! Not implemented: close requests, `closedby` and light dismiss (there is no
+//! close watcher); `beforetoggle`/`toggle`, the focusing steps, `autofocus`,
+//! `returnValue` and fullscreen; the `overlay` property and pending top-layer
+//! removals, so leaving the top layer is immediate. `::backdrop` animations
+//! do not run: the lazy pseudo-element cascade carries no animation
+//! declarations.
 
 use stylo_dom::ElementState;
 

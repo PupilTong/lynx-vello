@@ -1,19 +1,12 @@
 //! The paint walk's SVG painter: one path or text item, or one layer push,
-//! of an outermost `svg` element's recording (`crate::svg::present`), as
-//! the visual plan placed it (`crate::visual::svg`), for an `svg` element in
-//! a document and for an SVG image, whose isolated document files its
-//! root's recording the same way.
+//! of an outermost `svg` element's recording, for an `svg` element in a
+//! document and for an SVG image, whose isolated document files its root's
+//! recording the same way.
 //!
-//! An item is drawn by [`draw`], under the transform the walk resolved for
-//! the item in place of the item's own absolute one. A layer push is
-//! described by [`layer`] and opened under the same kind of transform: the
-//! monolithic walk pushes it into its display list with [`Layer::push`],
-//! and the compose walk emits it as a `ComposeOp::Push` of its rectangle or
-//! path (`paint::walker`, `push_svg_layer`). Glyphs are drawn as
-//! `paint/text.rs` draws them (`draw_glyphs`, the run's size and normalised
-//! coordinates, no hinting). A paint item's and a layer's
-//! matrix place the item's ink rectangle or the layer shape's bounding box
-//! at its origin, so the painter moves the origin back before it draws.
+//! An item is drawn under the transform the walk resolved for it in place
+//! of its own absolute one. An item's or a layer's matrix places its ink
+//! rectangle or shape bounding box at its origin, so the painter moves the
+//! origin back before it draws.
 
 use std::sync::Arc;
 

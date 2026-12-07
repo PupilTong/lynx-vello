@@ -1,23 +1,15 @@
 //! [`BrowserSockets`]: the WebSocket client of the Render Worker, the
 //! browser's own `WebSocket`.
 //!
-//! [`Sockets::open`] constructs `new WebSocket(url, protocols)` with
-//! `binaryType = "arraybuffer"` and handlers for `open`, `message` and
-//! `close`; `error` needs none, since a `close` event always follows it. The
-//! handlers hold the sink, and the answered [`BrowserSocket`] holds the
-//! handlers. `opened` reports the socket's `protocol` and `extensions`, each
-//! message its text or its `ArrayBuffer`'s bytes, and `closed` the
-//! `CloseEvent`'s `code`, `reason` and `wasClean`; the `close` handler
-//! detaches every handler and releases them once it has returned. A
-//! constructor that throws reports an abnormal close at once. The request's
-//! `user_agent()` and `timeout()` are ignored: the browser sets its own.
+//! No `error` handler is installed, since a `close` event always follows an
+//! error. The request's `user_agent()` and `timeout()` are ignored: the
+//! browser sets its own.
 //!
 //! `sent(len)` is an approximation: the browser does not say when bytes of a
-//! message reached the network, so it is reported right after `send` accepted
-//! the message, and a card's `bufferedAmount` drops then. `close(code,
-//! reason)` is the browser's `close`, `close()` with neither when no code
-//! was given, as the native client sends an empty Close frame. Dropping the [`BrowserSocket`]
-//! detaches the handlers and calls `close()`.
+//! message reached the network, so it is reported right after `send`
+//! accepted the message, and a card's `bufferedAmount` drops then. A close
+//! with no code calls `close()` with neither argument, as the native client
+//! sends an empty Close frame.
 
 use std::cell::RefCell;
 use std::rc::Rc;

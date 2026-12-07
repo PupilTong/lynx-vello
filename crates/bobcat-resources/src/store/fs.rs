@@ -1,18 +1,15 @@
 //! [`FsStore`]: a [`Store`] over one directory, natively.
 //!
-//! One entry is two files named by a hash of its key — `<hash>.bin` for the
-//! body, `<hash>.json` for the [`Meta`]: `{ "key", "len", "last_used",
-//! "record" }`, where `record` is the tier's own serialisation, kept as it
-//! was handed over. The hash is 64-bit FNV-1a, which is not collision-free,
-//! so the file stores the full key and every tier built on a Store checks it
-//! on every read: a collision reads as a miss, never as another URL's bytes.
+//! An entry's files are named by a 64-bit FNV-1a hash of its key, which is
+//! not collision-free, so the file stores the full key and every tier built
+//! on a Store checks it on every read: a collision reads as a miss, never as
+//! another URL's bytes.
 //!
 //! Writes go to a temporary file in the same directory and are renamed into
 //! place, so a crash mid-write leaves a stray temporary file rather than a
-//! truncated entry, and [`Store::scan`] removes strays, orphaned halves and
-//! records that do not parse. A record written by the disk tier this crate
-//! had before `vant` (a flat record with no `record` member) does not parse
-//! either and is deleted at the first scan: a cache is a cache.
+//! truncated entry; [`Store::scan`] removes strays, orphaned halves and
+//! records that do not parse. An old-format record is deleted rather than
+//! migrated: a cache is a cache.
 
 use std::fs;
 use std::io::{self, Write};
@@ -219,6 +216,10 @@ impl Store for FsStore {
             .map(|metadata| metadata.len())
             .sum();
         Estimate { used, quota: None }
+    }
+
+    fn quota(&self) -> Option<u64> {
+        None
     }
 
     fn volatility(&self) -> Volatility {
@@ -535,5 +536,131 @@ mod tests {
                 dir.display()
             );
         }
+    }
+
+    struct CountingStore<S> {
+        inner: S,
+        scans: std::sync::atomic::AtomicUsize,
+        estimates: std::sync::atomic::AtomicUsize,
+    }
+
+    impl<S> CountingStore<S> {
+        fn new(inner: S) -> Self {
+            Self {
+                inner,
+                scans: std::sync::atomic::AtomicUsize::new(0),
+                estimates: std::sync::atomic::AtomicUsize::new(0),
+            }
+        }
+    }
+
+    impl<S: Store> Store for CountingStore<S> {
+        fn scan(&self) -> Result<Vec<Meta>, StoreError> {
+            self.scans.fetch_add(1, Ordering::Relaxed);
+            self.inner.scan()
+        }
+
+        fn get(&self, key: &str) -> Result<Option<(Meta, Bytes)>, StoreError> {
+            self.inner.get(key)
+        }
+
+        fn get_meta(&self, key: &str) -> Result<Option<Meta>, StoreError> {
+            self.inner.get_meta(key)
+        }
+
+        fn put(&self, meta: &Meta, body: &[u8]) -> Result<(), StoreError> {
+            self.inner.put(meta, body)
+        }
+
+        fn put_meta(&self, meta: &Meta) -> Result<(), StoreError> {
+            self.inner.put_meta(meta)
+        }
+
+        fn delete(&self, key: &str) -> Result<(), StoreError> {
+            self.inner.delete(key)
+        }
+
+        fn touch(&self, key: &str, now: SystemTime) -> Result<(), StoreError> {
+            self.inner.touch(key, now)
+        }
+
+        fn map_body(&self, key: &str) -> Option<Bytes> {
+            self.inner.map_body(key)
+        }
+
+        fn estimate(&self) -> Estimate {
+            self.estimates.fetch_add(1, Ordering::Relaxed);
+            self.inner.estimate()
+        }
+
+        fn quota(&self) -> Option<u64> {
+            self.inner.quota()
+        }
+
+        fn volatility(&self) -> Volatility {
+            self.inner.volatility()
+        }
+    }
+
+    #[test]
+    fn byte_cache_open_performs_a_single_directory_scan() {
+        let dir = TempDir::new();
+        let now = SystemTime::now();
+        let initial = ByteCache::open(FsStore::open(&dir.0).expect("open"), 1024);
+        assert!(initial.store(
+            "https://a.test/one",
+            None,
+            &response("https://a.test/one", &[], b"one"),
+            now,
+        ));
+        drop(initial);
+
+        let reopened = ByteCache::open(
+            CountingStore::new(FsStore::open(&dir.0).expect("reopen")),
+            1024,
+        );
+        assert_eq!(reopened.len(), 1);
+        assert_eq!(reopened.store_ref().scans.load(Ordering::Relaxed), 1);
+        assert_eq!(reopened.store_ref().estimates.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn artifact_cache_open_performs_a_single_directory_scan() {
+        use std::sync::Arc;
+
+        use vant::artifact::{
+            ArtifactCache, ArtifactConfig, ArtifactKey, Artifacts, EngineId, SourceDigest, Variant,
+        };
+
+        let dir = TempDir::new();
+        let now = SystemTime::now();
+        let engine = EngineId(1);
+        let key = ArtifactKey {
+            source: SourceDigest::of(b"export default 1;"),
+            variant: Variant::of(&[b"module"]),
+        };
+        let initial = ArtifactCache::open(
+            Arc::new(Artifacts::new(1024)),
+            FsStore::open(&dir.0).expect("open"),
+            engine,
+            ArtifactConfig::default(),
+            now,
+        );
+        initial
+            .memory()
+            .insert(engine, key, Bytes::from_static(b"bytecode"));
+        assert_eq!(initial.flush(now), 1);
+        drop(initial);
+
+        let reopened = ArtifactCache::open(
+            Arc::new(Artifacts::new(1024)),
+            CountingStore::new(FsStore::open(&dir.0).expect("reopen")),
+            engine,
+            ArtifactConfig::default(),
+            now,
+        );
+        assert_eq!(reopened.len(), 1);
+        assert_eq!(reopened.store_ref().scans.load(Ordering::Relaxed), 1);
+        assert_eq!(reopened.store_ref().estimates.load(Ordering::Relaxed), 0);
     }
 }

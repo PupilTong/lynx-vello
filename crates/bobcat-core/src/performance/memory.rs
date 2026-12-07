@@ -2,17 +2,12 @@
 //! the three categories it reads, the `memory` entry it reports, and the
 //! view's task that samples on the monitor's interval.
 //!
-//! Off unless the embedder turns it on
-//! ([`crate::LynxView::set_memory_monitor`]), as Lynx's
-//! `enable_memory_monitor` is. Off, nothing is read anywhere: no clock, no
-//! heap walk, no footprint, no task.
-//!
-//! On, each category is read by the thread that holds what it measures and
-//! replaces that category's last reading; each reading reports a `memory`
-//! entry with every category's latest reading when the total moved by at
-//! least the configured threshold, the way Lynx's `UpdateMemoryUsage` and
-//! `ReportMemory` do. The entry is the Rust embedder's alone, as Lynx sends
-//! it to the platform alone.
+//! Off unless the embedder turns it on, as Lynx's `enable_memory_monitor`
+//! is; off, nothing is read anywhere. On, each category is read by the
+//! thread that holds what it measures, and an entry is reported when the
+//! total moved by at least the configured threshold, the way Lynx's
+//! `UpdateMemoryUsage` and `ReportMemory` do. The entry is the Rust
+//! embedder's alone, as Lynx sends it to the platform alone.
 
 use std::sync::Arc;
 use std::time::Duration;

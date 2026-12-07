@@ -1,21 +1,12 @@
 //! `raw-text` is a CSS text carrier. Its attribute supplies generated content
 //! to the box that holds it; no custom element or DOM text child is needed.
 //!
-//! # Where a carrier renders
-//!
-//! - **Inside Lynx text** (`text`, `inline-text`, directly or through one `wrapper`): its text is a
-//!   run of the paragraph, as in both references.
-//! - **Inside any other Lynx tag** (`view`, `scroll-view`, `list`, …): nothing. Native Lynx drops a
-//!   raw-text there (a virtual node never laid out or painted,
-//!   `lynx/core/renderer/dom/fiber/fiber_element.cc:4099-4131`), and web-core hides every carrier
-//!   outside `x-text` (`raw-text { display: none }`,
-//!   `lynx-stack/packages/web-platform/web-elements/src/elements/ XText/x-text.css:261-265`).
-//! - **Inside a tag that is not a Lynx tag** — an HTML element such as `div` or `span`, or any
-//!   other name — directly or through one `wrapper`: its text is loose text of that element, laid
-//!   out the way CSS lays out the text children of a flex, grid or grid-lanes container: each
-//!   contiguous sequence in one anonymous block box, which is one item (`terminus`'s
-//!   `tree::anonymous`). A ruled deviation from web-core, which hides it there too
-//!   (`docs/tracking/deviations.md`); native has no such tags.
+//! Inside Lynx text its text is a run of the paragraph, and inside any other
+//! Lynx tag it renders nothing, as in native Lynx and web-core. Inside a tag
+//! that is not a Lynx tag (an HTML element such as `div`) its text is loose
+//! text of that element, laid out as CSS lays out the text children of a
+//! container. That is a ruled deviation from web-core, which hides it there
+//! too (`docs/tracking/deviations.md`); native has no such tags.
 //!
 //! A tag is a Lynx tag when [`LYNX_TAGS`] lists it. `wrapper` is not one: it
 //! generates no box, so the tag that matters is the one holding the wrapper —

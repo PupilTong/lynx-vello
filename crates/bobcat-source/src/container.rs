@@ -2,70 +2,27 @@
 //! `.lynx.bundle` becomes — a page's own, a `<frame>`'s, or one
 //! `lynx.fetchBundle` fetched.
 //!
-//! There is **one registration path** for a container, whoever asked for it.
+//! There is **one registration path** for a container, whoever asked for it:
 //! [`ContainerSources`] decodes the bytes once and names every body and every
 //! stylesheet the container carries by one URL rule, derived from the
-//! container's own URL `U`; [`PageSource`](crate::PageSource) registers a
-//! page's container through it, and [`BundleInstaller`] — the
-//! [`ContainerInstaller`] the reference fetcher offers every fetch's bytes
-//! to — registers a fetched one through it. Nothing is evaluated here; a
-//! realm loads a body afterwards, synchronously, through the same loader a
-//! `require` uses, by the URL it builds for it.
+//! container's own URL. Nothing is evaluated here; a realm loads a body
+//! afterwards, synchronously, through the same loader a `require` uses, by
+//! the URL it builds for it. Every URL hangs **under** the container URL, and
+//! both realms write exactly these strings, over
+//! `packages/bobcat-element/src/section-url.ts`, so the two sides must change
+//! together.
 //!
-//! # The URL rule
+//! A fetched container's `StyleInfo` is never asked for by a lazy component:
+//! native applies a lazy bundle's CSS only through `__LoadStyleSheet('CSS')`
+//! (`docs/tracking/deviations.md`).
 //!
-//! Every URL hangs **under** `U`'s path `P` (one trailing `/` of it dropped),
-//! with `U`'s `?#` suffix `S` kept after it. A name is encoded the way
-//! `form_urlencoded` encodes it, a space as `%20`, after one leading `/` is
-//! stripped. Both realms write exactly these strings, over
-//! `packages/bobcat-element/src/section-url.ts`:
+//! A `.lynx.bundle`'s custom source section, and a bare-name manifest path of
+//! a `.web.bundle` with no entry (the web encoder moves custom sections into
+//! the manifest, and the background thread still asks for them by name), land
+//! at two URLs, and so two module evaluations if a card asks for one by both.
 //!
-//! | What | URL | Registered as |
-//! |---|---|---|
-//! | the Lepus `root` (or the native entry named explicitly, aliased) | `P/root.js S` | [`mts_entry_source`] |
-//! | a Lepus chunk or string custom section named `main-thread` / `*__main-thread` | `P/<name>.js S` | [`MTS_CHUNK_PREAMBLE`], `export default `, the body |
-//! | the same named `*__main-thread`, in a `.web.bundle` | `P/<name>.js S` | [`MTS_CHUNK_PREAMBLE`] around a `CommonJS` body, in the shape [`bts_module_source`] gives one |
-//! | any other Lepus chunk | `P/<name>.js S` | verbatim |
-//! | any other string custom section | `P/<name>.js S` | a `.json` name verbatim, else [`bts_module_source`] |
-//! | a manifest path `p` | `P/<p> S`, no `.js` appended, a `?`/`#` inside `p` escaped | the same choice by name |
-//! | in a `.web.bundle` with no entry, a manifest path `/<n>` that is a bare name, again | `P/<n>.js S` | the same choice by name |
-//! | a `.web.bundle`'s module bytecode entry `p` (label 8, read only through [`BytecodeBundles`]) | `P/<p> S`, as a manifest path | its [`ModuleBytecode`]; a `root.js` entry is the entry, an `app-service.js` one is required by the BTS boot |
-//! | a named stylesheet `k` | `P/custom_section/<k>.css S` | a [`PreparsedStyleSheet`] |
-//! | the container's own non-empty `StyleInfo` | `P/style-info.css S` | a lowered [`PreparsedStyleSheet`] |
-//! | the BTS boot script (every container with an entry) | `U` with its fragment replaced by `#background-thread` | `background_boot_source` |
-//!
-//! Who asks for each: a page's boot imports `root.js`; MTS's
-//! `__LoadLepusChunk` a Lepus chunk and its `lynx.loadScript` (a lazy
-//! container's prepare) a `main-thread` section; BTS's
-//! `lynx.loadScript(key, {bundleName})` a custom section, and its
-//! `lynx.requireModule` and `nativeApp.loadScript` a manifest path;
-//! `__LoadStyleSheet` a named stylesheet. A page's view lists its
-//! `style-info.css` as its author sheet; a fetched container's is registered,
-//! adopted by a `<frame src>` boot into the frame's shadow root, and never
-//! asked for by a lazy component (native applies a lazy bundle's CSS only
-//! through `__LoadStyleSheet('CSS')`, `docs/tracking/deviations.md`).
-//!
-//! A `.lynx.bundle`'s decoder maps each custom source section `n` to both
-//! `custom_sections[n]` and `manifest["/n"]`, so its body lands at both
-//! `P/n.js` and `P/n` — two URLs, and so two module evaluations if a card
-//! asks for it by both.
-//!
-//! A `.web.bundle` assembled from custom sections — a lazy bundle compiled on
-//! the `lynx.fetchBundle` path — has no custom section left: the web encoder
-//! moves each one that is neither CSS nor bytecode into the manifest as
-//! `/<n>` (`WebEncodePlugin.routeSections` in
-//! `@lynx-js/template-webpack-plugin`), and the background thread still asks
-//! for it by name. Such a container has no entry, and each of its manifest
-//! paths that is a bare name — one segment, no extension, as a section's name
-//! is — lands at `P/n.js` too, the same two URLs.
-//!
-//! # Collisions
-//!
-//! Two names that reach one URL with one text are one registration. Two that
-//! reach it with different texts, a module bytecode entry and a text, or a
-//! stylesheet URL some script also reaches, are
-//! [`SourceError::ConflictingSection`]: no half of a container is registered. A container URL that cannot be a base has no path to hang
-//! anything under, and is [`SourceError::OpaqueContainerUrl`].
+//! Two names that reach one URL with one text are one registration. Any other
+//! collision is an error and no half of a container is registered.
 //!
 //! The URLs are equal only while the two bases are: the container URL is
 //! resolved by the fetcher against its own base, a section load by the engine

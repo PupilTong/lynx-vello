@@ -1,33 +1,25 @@
 //! CSS Grid Layout Level 3 grid lanes (`display: grid-lanes`), the masonry
 //! layout mode.
 //!
-//! One axis carries the tracks (the **grid axis**); items stack along the
-//! other (the **stacking axis**), each landing at the running end of the
-//! shortest lane its span can occupy. The grid axis reuses regular Grid's
-//! template expansion, line resolution and §12 track sizing verbatim;
-//! placement, stacking and the container's stacking-axis size are Level 3's
-//! own.
+//! The grid axis reuses regular Grid's template expansion, line resolution
+//! and §12 track sizing verbatim; placement, stacking and the container's
+//! stacking-axis size are Level 3's own.
 //!
 //! Grid-axis sizing groups the span-1 items in the manner of §3.4.2's virtual
-//! items: every span-1 item that may sit in a track — the definite-position
-//! ones placed there and every auto-placed one — contributes through one
-//! aggregate entry per track, whose contributions are the maxima of its
-//! members' (`sizing::LaneSizingItems`). A contribution depends on the track
-//! only through the automatic minimum and the fixed-maximum clamp, which the
-//! aggregate keeps apart and applies per track, and every step that reads a
-//! span-1 contribution takes a maximum through monotone operations, so the
-//! tracks come out bit-for-bit as with one clone per candidate position — a
-//! debug build sizes both ways and compares. An item spanning several tracks
-//! is still cloned per candidate start position, since spreading a spanning
-//! contribution over its tracks is not shown to commute with the maximum in
-//! floating point. No entry is built at all unless some track consults its
-//! items.
+//! items: one aggregate entry per track instead of one clone per candidate
+//! position. A contribution depends on the track only through the automatic
+//! minimum and the fixed-maximum clamp, which the aggregate keeps apart and
+//! applies per track, and every step that reads a span-1 contribution takes a
+//! maximum through monotone operations, so the tracks come out bit-for-bit as
+//! with one clone per position — a debug build sizes both ways and compares.
+//! An item spanning several tracks is still cloned per candidate start
+//! position, since spreading a spanning contribution over its tracks is not
+//! shown to commute with the maximum in floating point.
 //!
-//! Also not implemented: `inline-grid-lanes`; an orientation property and
-//! `grid-auto-flow: normal`; `dense` backfilling (§4.4 step 4); §3.1.1's
-//! intrinsic `repeat(auto-fill, auto)`; §6.4 stacking-axis self-alignment;
-//! baseline alignment and baseline sharing in either axis; subgrid;
-//! fragmentation.
+//! Not implemented: `inline-grid-lanes`; an orientation property and
+//! `grid-auto-flow: normal`; `dense` backfilling; §3.1.1's intrinsic
+//! `repeat(auto-fill, auto)`; §6.4 stacking-axis self-alignment; baseline
+//! alignment; subgrid; fragmentation.
 
 #![allow(clippy::cast_precision_loss)]
 

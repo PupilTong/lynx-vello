@@ -1,18 +1,12 @@
 //! Shared-memory browser composition exported through `wasm-bindgen`.
 //!
-//! Lynx performance entries reach the page only when it asks for them. The
-//! facade sets `observePerformance` in the init message when the page passed
-//! `onPerformanceEntry`; the Render Worker then hands
-//! [`BobcatRenderer::create`] a callback, and each view this renderer builds
-//! is told to [`LynxView::observe_performance`] every entry type. Without the
-//! callback no view is asked, and the engine assembles nothing. Each
-//! [`EngineEvent::Performance`] that [`BobcatRenderer::pump`] drains is
-//! written here, on the Render Worker, as the JSON object Lynx native's
-//! `onPerformanceEvent` hands a host
-//! ([`PerformanceEntry::write_lynx_json`]), and crosses as one string; the
-//! facade parses it. The host's own marks around a view (Lynx's
-//! `setExtraTiming`) come back the other way through
-//! [`BobcatRenderer::set_extra_timing`] as Unix milliseconds.
+//! Lynx performance entries reach the page only when it asks for them: the
+//! facade sets `observePerformance` only when the page passed
+//! `onPerformanceEntry`, and without it no view is asked to observe, so the
+//! engine assembles nothing. Each entry is written on the Render Worker as
+//! the JSON object Lynx native's `onPerformanceEvent` hands a host
+//! ([`PerformanceEntry::write_lynx_json`]) and crosses as one string that the
+//! facade parses.
 
 use std::future::Future;
 use std::pin::Pin;

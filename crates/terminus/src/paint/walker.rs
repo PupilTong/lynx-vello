@@ -1531,7 +1531,7 @@ fn attribute_to_containers<T>(
             marking,
             painted,
             space: item.space,
-            clip: item.clip,
+            clip: item.clip.get(),
             rect,
         });
     });
@@ -1824,7 +1824,7 @@ fn sync_clips(
         .last()
         .map_or((0, None), |scope| (scope.base, scope.floor));
     scratch.chain.clear();
-    let mut next = item.clip;
+    let mut next = item.clip.get();
     while let Some(index) = next
         && next != floor
     {
@@ -2007,7 +2007,9 @@ fn plan_frame<T>(scratch: &mut Scratch, document: &Document<T>, frame: &PaintOrd
             continue;
         };
         let top = scratch.open_layers.last().copied();
-        let admitted = scratch.plan.admitted_for(frame, item.clip, item.space, top);
+        let admitted = scratch
+            .plan
+            .admitted_for(frame, item.clip.get(), item.space, top);
 
         if top.is_none() && admitted.reached_by(box_bounds(local, item.size, 0.0)) {
             scratch.item_plan[index] = Some(local);
@@ -2020,16 +2022,21 @@ fn plan_frame<T>(scratch: &mut Scratch, document: &Document<T>, frame: &PaintOrd
             let group = layers[top].space;
             let within = moves_within(frame, item.space, group);
             let moves = scratch.layer_moves[top] || within;
-            if let Some(bounds) = held(scratch, frame, moves, (item.clip, item.space), top, bounds)
-                && let Some(bounds) = into_group(
-                    scratch,
-                    frame,
-                    within,
-                    bounds,
-                    (item.space, item.clip),
-                    (group, top),
-                )
-            {
+            if let Some(bounds) = held(
+                scratch,
+                frame,
+                moves,
+                (item.clip.get(), item.space),
+                top,
+                bounds,
+            ) && let Some(bounds) = into_group(
+                scratch,
+                frame,
+                within,
+                bounds,
+                (item.space, item.clip.get()),
+                (group, top),
+            ) {
                 scratch.bounds_acc[top] =
                     Some(scratch.bounds_acc[top].map_or(bounds, |united| united.union(bounds)));
             }
@@ -2112,7 +2119,7 @@ fn plan_clip_pushes<T>(scratch: &mut Scratch, document: &Document<T>, frame: &Pa
         }
         let floor = scopes.last().and_then(|&(_, floor)| floor);
         scratch.chain.clear();
-        let mut next = item.clip;
+        let mut next = item.clip.get();
         while let Some(link) = next
             && next != floor
         {
@@ -2751,7 +2758,8 @@ mod tests {
             node: crate::tree::document::DOCUMENT_ELEMENT_NODE_ID,
             kind: PaintItemKind::ElementBox,
             transform: crate::visual::ItemTransform::Translate(euclid::vec2(x, y)),
-            clip: None,
+            clip: crate::visual::OptIndex::NONE,
+            clip_path: crate::visual::OptIndex::NONE,
             size: Size2D::new(size, size),
             radii: CornerRadii::ZERO,
             hit_testable: true,

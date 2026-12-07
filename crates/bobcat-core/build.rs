@@ -6,10 +6,8 @@
 //! `OUT_DIR`; no generated runtime files are read from or written to the
 //! source tree.
 //!
-//! The bytecode is what a realm loads: `esm.rs` registers each module's
-//! `.qbc` on the runtime, and a realm that imports it reads the module back
-//! (`JS_ReadObject`) instead of parsing and compiling the text, which is
-//! what makes a realm's boot cheap. It is written by the same
+//! A realm reads the bytecode back instead of parsing and compiling the
+//! text, which is what makes a realm's boot cheap. It is written by the same
 //! `quickjs-rust-bridge` the engine links, compiled for the build machine,
 //! so the format is the engine's own; `QuickJS` bytecode names atoms by
 //! their text and carries no pointer-sized or endian-specific layout, so

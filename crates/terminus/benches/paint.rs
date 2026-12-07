@@ -2,78 +2,36 @@
 //! retained `DisplayList`, CPU-side only (no GPU dispatch),
 //! `CodSpeed`-compatible.
 //!
-//! Three kinds of measurement live here, and they answer different questions.
+//! Three kinds of measurement live here, answering different questions:
+//! `render_document` is the cold cost of putting a page on screen once;
+//! `frame_*` is the steady-state cost of one mutation plus one repaint of a
+//! warm document, ending as the production painter does; `strips_*` is the
+//! rasterizer's CPU half, which every render pays and `frame_*` does not
+//! contain. Warm-up runs the whole frame, so kept buffers have their capacity
+//! before timing and the peak-memory value is the frame's.
 //!
-//! - `render_document` is the **cold** number: a document built by `with_inputs` and never
-//!   rendered, so one iteration pays the first style flush, the first full layout, the first
-//!   paint-order build, and the first scene encode together. It is what an embedder pays to put a
-//!   page on screen once.
-//! - Every `frame_*` benchmark is a **steady-state** number: the page is built, rendered, and both
-//!   phases of its mutation are exercised before timing starts, so one iteration is one mutation
-//!   plus one repaint of an already-warm document. The repaint ends as the production painter's
-//!   does: it takes the committed frame and uses the frame's own scene when the frame is one root
-//!   fragment, and otherwise describes the frame's pictures into image and source vectors and
-//!   composes the frame into a `DisplayList`, all three kept across iterations. Both warm-up phases
-//!   run that step too, so the kept vectors and list have their capacity before timing starts and
-//!   the peak-memory value is the frame's, not fresh allocations per iteration. These are the
-//!   frames a running app actually produces — a scroll tick, a color change, a transform write —
-//!   and none of them were observable before, because a fresh document's first render swamped them.
-//! - Every `strips_*` benchmark is the rasterizer's **CPU half** of one frame: a committed display
-//!   list replayed into a `vello_gpu` scene, where every path is flattened and turned into sparse
-//!   strips. That is the per-frame cost of drawing a list at all — every render pays it, a scroll
-//!   or animation frame that recommits nothing included — and the `frame_*` numbers, which stop at
-//!   the list, do not contain it.
+//! Almost nothing is incremental yet: any visual mutation rebuilds the whole
+//! paint order and scene, so most `frame_*` numbers are the same constant.
+//! That constant is the baseline the tiered-damage work has to break, and the
+//! cases are paired (by reach, by text, by document size) so that breaking it
+//! shows as divergence between paired cases rather than one number moving.
+//! The visible/offscreen row pair measures the damage tier, not viewport
+//! culling: both re-encode from the same scroll offset, so culling lowers
+//! them together, and a persistent tie there does not mean culling failed.
+//! The size-scaled list cases measure everything upstream of the encode,
+//! which the scrollport already bounds. `frame_inert_attribute` is the floor
+//! a `Clean` damage tier should collapse to nothing.
 //!
-//! What the `frame_*` set is arranged to expose:
+//! Two properties every `frame_*` benchmark must keep, both easy to lose:
 //!
-//! - **Almost nothing is incremental yet.** [`terminus::link::Document::render`] is gated on one
-//!   dirty bit, so any visual mutation rebuilds the whole paint order and re-encodes the whole
-//!   scene. Every `frame_*` number here is therefore roughly the same constant, whatever the
-//!   mutation touched. That is the point: the constant is the baseline the tiered-damage work has
-//!   to break, and the benchmarks are shaped so that breaking it shows up as divergence between
-//!   paired cases rather than as one number moving. The one mutation already off that path is a
-//!   windowed scroll: the frame is baked unscrolled and a scroll tick only replays the compose
-//!   program, so `frame_scroll_tick` times composition, not `render`.
-//! - **Paired by reach.** `frame_visible_row_flip` and `frame_offscreen_row_flip` differ only in
-//!   whether the repainted row is inside the scrollport; `frame_with_text_runs` and
-//!   `frame_without_text_runs` differ only in whether the same boxes carry text. Today each pair
-//!   ties. The text pair's gap is the glyph encode. The row pair's gap is the **damage tier**, not
-//!   viewport culling: both cases re-encode the whole frame from the same scroll offset, so culling
-//!   drops the same rows out of both and lowers them together. Reading a persistent tie there as
-//!   culling having failed is the available misreading, so it is written down here.
-//! - **Scaled by document size.** The list cases take a row-count argument. Their encode is already
-//!   bounded by the scrollport — the walker discards items no clip chain admits — so the scene the
-//!   512-row page produces is the same size as the 64-row one. What the two arguments still
-//!   separate is everything *upstream* of the encode: the style flush, the layout commit, the
-//!   paint-order build and the walker's own prepass all walk the whole document, and that is what
-//!   the remaining ratio measures. Read the pair as the cost of rebuilding a frame the damage tiers
-//!   should not be rebuilding, not as a check on culling; culling shows up in the absolute number,
-//!   which fell by about three quarters at 512 rows when it landed.
-//! - **`frame_inert_attribute` is the floor.** It writes a `data-` attribute no rule selects. The
-//!   write still sets the dirty bit (`ensure_snapshot` in
-//!   `crates/terminus/src/style/invalidation.rs` notes a visual mutation unconditionally), so today
-//!   it costs a whole rebuild for a change nothing paints. It is the case a `Clean` damage tier
-//!   should collapse to nothing.
-//!
-//! Two properties every `frame_*` benchmark here must keep, both easy to lose:
-//!
-//! 1. **The mutation must be real.** After a successful render a second `render` with no mutation
-//!    returns `false` immediately without building anything. A benchmark whose step writes a value
-//!    that is already there measures that early return and nothing else. Several of `terminus`'s
-//!    mutators silently skip when the value does not change — `Document::add_class`/`remove_class`
-//!    return early when the class is already present/absent, and
-//!    `Document::set_inline_style_property` returns early when the declaration block would not
-//!    change. [`Staleness::Repaints`] runs both phases before timing and asserts at least one
-//!    produced a frame. (`Document::scroll_to` never invalidates a frame that carries the
-//!    scroller's slot at all — which is why `frame_scroll_tick` times composition instead.)
-//! 2. **The mutation must not drift.** Every step takes a `phase` and *writes from* it rather than
-//!    accumulating: two colors, two transforms, two scroll offsets, two image buffers. Iteration N
-//!    therefore starts where iteration 0 started. A step that scrolled one more pixel each time
-//!    would walk down the list and eventually hit the clamp, where it stops invalidating
-//!    altogether; a step that grew a declaration block would report a rising cost that is the
-//!    benchmark's own doing. The two phases are also chosen to be structurally identical — both
-//!    colors opaque, both transforms non-`none`, both images the same size — so the two frames
-//!    encode the same draw count and the mean is one number rather than an average of two shapes.
+//! 1. The mutation must be real. A render with no mutation returns early, and several mutators
+//!    silently skip a write that changes nothing, so a step that rewrites the current value
+//!    measures only the early return. [`Staleness::Repaints`] asserts that a phase produced a
+//!    frame.
+//! 2. The mutation must not drift. Every step writes from a `phase` rather than accumulating, so
+//!    iteration N starts where iteration 0 did; a step that scrolled one more pixel each time would
+//!    eventually hit the clamp and stop invalidating. The two phases are structurally identical, so
+//!    both frames encode the same draw count and the mean is one number.
 
 use std::rc::Rc;
 
@@ -574,6 +532,23 @@ fn frame_background_flip(bencher: divan::Bencher<'_, '_>) {
     let (page, card) = card_page(CARDS);
     bench_frames(bencher, page, Staleness::Repaints, move |dom, phase| {
         dom.set_inline_style_property(card, "background-color", flip_color(phase));
+    });
+}
+
+#[divan::bench(args = ["paint_only", "full_rebuild"])]
+fn frame_paint_only_background(bencher: divan::Bencher<'_, '_>, mode: &str) {
+    let full_rebuild = match mode {
+        "paint_only" => false,
+        "full_rebuild" => true,
+        other => panic!("unexpected mode: {other}"),
+    };
+    let page = list_page(512);
+    let row = page.visible_row;
+    bench_frames(bencher, page.dom, Staleness::Repaints, move |dom, phase| {
+        dom.set_inline_style_property(row, "background-color", flip_color(phase));
+        if full_rebuild {
+            dom.note_scroll_windows_stale();
+        }
     });
 }
 

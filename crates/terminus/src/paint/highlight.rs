@@ -23,7 +23,7 @@ impl<T> Document<T> {
     pub fn set_node_highlight(&mut self, highlight: Option<NodeHighlight>) {
         if self.node_highlight != highlight {
             self.node_highlight = highlight;
-            self.note_visual_mutation();
+            self.note_paint_mutation();
         }
     }
 }

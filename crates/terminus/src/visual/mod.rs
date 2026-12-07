@@ -1,107 +1,52 @@
 //! Visual order over the laid-out tree: CSS stacking contexts, Appendix-E
 //! paint order, transform matrices, and hit testing.
 //!
-//! [`Document::render`] builds the private `PaintOrder`: a flat item list in
-//! back-to-front order, each item carrying its viewport-space transform and
-//! innermost clip. It may build it more than once — see
-//! [`relevance`] — but claims one commit id and publishes one frame either
-//! way. The private painter walks it forwards, back to front,
-//! then retains it — together with the encoded scene and the scroll-slot
-//! table — as one immutable [`CommittedFrame`] behind an `Arc`.
-//! [`Document::elements_from_point`], [`Document::elements_from_points`], and
-//! [`Document::route_input`] walk that retained frame backwards as pure reads
-//! — hit testing never re-runs the pipeline. [`Document::commit`] publishes
-//! the same `Arc` across the document API boundary: a thread that does not
-//! hold the document composites, hit-tests, and recognizes scroll gestures
-//! against the published frame alone.
-//! The hit queries answer from the retained frame however stale it is,
-//! skipping only the items whose node has since been freed. That is safe
-//! because a [`crate::tree::document::NodeId`] is retired on free and never reissued: an id
-//! the frame still names resolves either to the node it was drawn for or to
-//! nothing, never to a different node that took its place.
-//! Painting is pinned harder — to the current commit id with a clean dirty
-//! bit via its freshness assertion, let-it-crash — because it resolves the
-//! frame against live styles/layouts/text, which any visual mutation
-//! desynchronizes; hit testing's snapshot is self-contained and tolerates
-//! non-structural mutations, which is exactly what lets an event landing
-//! between a scroll and its repaint hit the content the user was shown.
+//! [`Document::render`] builds one flat back-to-front order per commit and
+//! retains it with the encoded scene as one immutable [`CommittedFrame`]
+//! behind an `Arc`; [`Document::commit`] publishes the same `Arc`, so a thread
+//! that does not hold the document composites, hit-tests, and recognizes
+//! scroll gestures against the published frame alone. Hit testing never
+//! re-runs the pipeline and answers from the retained frame however stale it
+//! is, skipping only items whose node has since been freed. That is safe
+//! because a [`crate::tree::document::NodeId`] is never reissued. Painting is
+//! pinned harder, to the current commit with a clean dirty bit, because it
+//! resolves the frame against live styles, layouts and text; hit testing's
+//! self-contained snapshot is what lets an event landing between a scroll and
+//! its repaint hit the content the user was shown.
 //!
 //! The frame is built unscrolled, unstuck and at committed transforms. Scroll
-//! offsets ([`crate::scroll`]), sticky shifts, anchor-positioned boxes'
-//! default scroll shifts and `position-visibility` ([`anchored`]) and
-//! exported animation curves are nodes of its compose space tree ([`space`]),
-//! applied at composition
-//! and inverted by hit testing, so a scroll inside its encode window or a
-//! frame of an exported animation recomposes the retained frame instead of
-//! rebuilding it.
+//! offsets, sticky shifts, anchored boxes' shifts ([`anchored`]) and exported
+//! animation curves are nodes of its compose space tree ([`space`]), so a
+//! scroll inside its encode window or a frame of an exported animation
+//! recomposes the retained frame instead of rebuilding it.
 //!
-//! Invariants this module relies on (verified against the layout host):
-//! - `Layout.location` is border-box-relative to the **box parent**'s border box for every box —
-//!   the container whose formatting context laid the box out, which is the DOM parent except across
-//!   dissolved `display: contents` levels — including hoisted absolute/fixed boxes (the layout
-//!   host's `hoisted` module rewrites their location back into parent-relative terms). The build
-//!   walks the same flattened box-tree, so plain offset accumulation along it is sound.
-//! - Rounded layouts stay in CSS px with parent-relative locations that telescope exactly to
-//!   snapped absolute positions at any device scale.
-//! - Subtrees the layout host zeroes (display:none, unstyled descendants, `DisplayMode::Leaf`
-//!   children, skipped `content-visibility` contents) are exactly the subtrees this module skips.
-//!   The descendants of an outermost `svg` element are among them: what they draw reaches the order
-//!   as the element's recording, appended after its box item ([`svg`]). That is a two-way street
-//!   for `content-visibility: auto`: the skipping is decided *here*, by [`relevance`], out of the
-//!   frame this module built — so the frame a render publishes is always the one built under the
-//!   bits the layout it was built on used. Note that the decision reads the build's [`AutoBox`]
-//!   records, not its items: relevance is geometric, and a `visibility: hidden` `auto` element has
-//!   no item yet still decides whether its contents lay out.
-//! - `display: contents` (css-display-3 §2.5) dissolves in lockstep with layout: this module walks
-//!   the engine's own `LayoutTree::flattened_children`, so dissolved grandchildren paint, stack,
-//!   and hit as members of the box parent's context; the boxless element itself paints nothing,
-//!   triggers nothing (no stacking context, clip, or transform), and relays only inherited values
-//!   (visibility, pointer-events) into its children. A text run whose DOM parent is boxless still
-//!   hit-targets that parent — the singular text-hit rule, matching Chrome's `elementFromPoint`.
+//! Invariants this module relies on:
+//! - `Layout.location` is relative to the box parent's border box for every box, hoisted
+//!   absolute/fixed boxes included, and the build walks the same flattened box tree, so plain
+//!   offset accumulation along it is sound.
+//! - Subtrees the layout host zeroes are exactly the subtrees this module skips. For
+//!   `content-visibility: auto` the skipping is decided here, by [`relevance`], out of the frame
+//!   this module built, so the published frame is always the one built under the bits its layout
+//!   used. The decision reads the build's [`AutoBox`] records, not its items, because a
+//!   `visibility: hidden` `auto` element has no item yet still decides whether its contents lay
+//!   out.
+//! - A text run whose DOM parent is a boxless `display: contents` element still hit-targets that
+//!   parent, matching Chrome's `elementFromPoint`.
 //!
-//! Deliberate v1 limits (see docs/tracking/css-layout.md for status):
-//! - Group effects (`opacity`, `filter`, `backdrop-filter`, `clip-path`, `mask`) surface as private
-//!   `RenderLayer` boundaries for the private painter to composite; they still do not affect hit
-//!   testing (a `clip-path` that clips painting away does not clip the hit region yet).
-//!   `backdrop-filter` reaches the cascade, the stacking-context predicate, the group layer and the
-//!   fixed/absolute containing-block rule; its backdrop is baked by the painter
-//!   ([`crate::paint::compose`]).
-//! - Motion paths (motion-1) are composed into the matrix between the individual transforms and the
-//!   transform list: `path()`, `circle()`, `ellipse()`, and `inset()` — the shapes the fork parses,
-//!   with the coord box fixed to the border box. The anchor is always `transform-origin`
-//!   (`offset-anchor`/`offset-position` are not compiled), `ray()`/`url()` are gated out, and the
-//!   fork's `offset-rotate` grammar is `auto | <angle 0..=360>` (no `reverse`, no `auto <angle>` —
-//!   Lynx's own surface; the computed-value handling folds the general form for rebase safety).
-//! - The css-display-3 replaced-element "unbox" rule is not implemented: `display: contents` on a
-//!   natural-size (replaced) element with DOM children renders those children as box-parent items
-//!   instead of suppressing them; childless replaced elements already match the spec outcome.
-//! - Hit regions are half-open at a box's trailing (right/bottom) edges, matching browser event
-//!   targeting; clip containment stays inclusive.
-//! - Clipping is resolved per axis, because `overflow: clip` on one axis with `visible` on the
-//!   other is a pair the style adjuster leaves alone (it only reconciles axes that disagree about
-//!   being *scrollable*, and neither of those is). A one-axis clip is an infinite strip, so it
-//!   carries no corner radii; every other combination clips the padding box as before.
-//! - `position: sticky` establishes a stacking context and retains its normal-flow layout. Private
-//!   sticky constraints clamp its visual offset to the scrollport and containing block at
-//!   composition time; descendants and clips inherit that offset through their containing blocks,
-//!   and hit testing samples the same geometry.
-//! - `transform-style: preserve-3d`, `backface-visibility`, and `perspective-origin` are not
-//!   authorable (the latter two are not even compiled) — everything flattens and perspective
-//!   projects about the border-box center. Scroll and sticky displacements use the ancestor's
-//!   affine axes; projective ancestors do not reproject these displacements as the offset changes.
-//! - `content-visibility: auto` relevance is decided against the frame's own culling region, so an
-//!   `auto` box whose estimate (`contain-intrinsic-size`) was wrong may move other boxes into or
-//!   out of that region when it reveals. Those are re-determined by the next commit, not this one:
-//!   a box determined in an earlier pass of a commit is deliberately not re-asked in a later one,
-//!   which is what bounds the pass loop. Browsers have the same one-update lag.
-//! - No incremental visual-order structure. The last `PaintOrder` is retained beside the scene, but
-//!   only as the hit-test snapshot: it is never an input to the next build, and every visual
-//!   mutation rebuilds the whole order. Invalidation is one private dirty bit
-//!   ([`Document::needs_render`]) — every kind of change sets the same bit, so any two changes are
-//!   indistinguishable to the render path; a frame's identity is its commit id, which orders
-//!   commits and carries no damage information. `StyleDamage`'s repaint and stacking classes are
-//!   computed by the style flush and dropped; they are what a tiered scheme would key on, but
-//!   nothing on this path reads them today.
+//! Deliberate limits (see docs/tracking/css-layout.md for status):
+//! - Of the group effects only `clip-path` clips hit testing (CSS Masking 1 §6.1); `opacity`,
+//!   `filter`, `backdrop-filter` and `mask` do not affect it.
+//! - The css-display-3 replaced-element "unbox" rule is not implemented.
+//! - Hit regions are half-open at a box's trailing edges, matching browser event targeting; clip
+//!   containment stays inclusive.
+//! - `content-visibility: auto` boxes moved into or out of the region by a reveal are re-determined
+//!   by the next commit, not this one: not re-asking a box within a commit is what bounds the pass
+//!   loop. Browsers have the same one-update lag.
+//! - No incremental patching of the visual order: a change to anything the order caches (structure,
+//!   layout, scroll windows, relevance, a property it reads) rebuilds it whole. A change that only
+//!   repaints reuses the retained order and records the display list again.
+//!   `style::damage::is_paint_only_change` decides which, and answers "rebuild" for every property
+//!   it does not list.
 
 pub(crate) mod anchored;
 mod build;
@@ -147,12 +92,13 @@ use crate::paint::display_list::DisplayList;
 use crate::render::image::{DocumentRequest, FrameImages, ImageEvent, ImageStatus};
 use crate::scroll::initial_target::InitialTarget;
 use crate::scroll::{AutoScrollRequest, SnapAxis, SnapPoint};
-use crate::tree::document::{Document, NodeId};
+use crate::tree::document::{Document, NodeId, VisualDirty};
 
 #[derive(Debug)]
 pub(crate) struct PaintOrder {
     items: Vec<PaintItem>,
     clips: Vec<ClipNode>,
+    clip_paths: Vec<ClipPathNode>,
     layers: Vec<RenderLayer>,
     slots: Vec<ScrollSlot>,
     slot_index: FxHashMap<NodeId, u32>,
@@ -251,6 +197,7 @@ pub(crate) struct AnimationSample {
 pub(crate) struct FrameBuffers {
     items: Vec<PaintItem>,
     clips: Vec<ClipNode>,
+    clip_paths: Vec<ClipPathNode>,
     layers: Vec<RenderLayer>,
     slots: Vec<ScrollSlot>,
     slot_index: FxHashMap<NodeId, u32>,
@@ -280,12 +227,40 @@ impl FrameBuffers {
             self.matrices.capacity(),
         ]
     }
+
+    #[cfg(test)]
+    pub(crate) fn hit_capacities(&self) -> usize {
+        self.clip_paths.capacity()
+    }
+
+    pub(crate) fn assert_empty(&self) {
+        debug_assert!(
+            self.items.is_empty()
+                && self.clips.is_empty()
+                && self.clip_paths.is_empty()
+                && self.layers.is_empty()
+                && self.slots.is_empty()
+                && self.slot_index.is_empty()
+                && self.animations.is_empty()
+                && self.stickies.is_empty()
+                && self.spaces.is_empty()
+                && self.anchored.is_empty()
+                && self.anchor_links.is_empty()
+                && self.anchor_clips.is_empty()
+                && self.anchored_order.is_empty()
+                && self.auto_boxes.is_empty()
+                && self.snap_points.is_empty()
+                && self.matrices.is_empty(),
+            "a recycled frame is emptied before it is handed back to the builder",
+        );
+    }
 }
 
 impl PaintOrder {
     pub(crate) fn into_buffers(mut self) -> FrameBuffers {
         self.items.clear();
         self.clips.clear();
+        self.clip_paths.clear();
         self.layers.clear();
         self.slots.clear();
         self.slot_index.clear();
@@ -302,6 +277,7 @@ impl PaintOrder {
         FrameBuffers {
             items: self.items,
             clips: self.clips,
+            clip_paths: self.clip_paths,
             layers: self.layers,
             slots: self.slots,
             slot_index: self.slot_index,
@@ -322,6 +298,7 @@ impl PaintOrder {
         Self {
             items: Vec::new(),
             clips: Vec::new(),
+            clip_paths: Vec::new(),
             layers: Vec::new(),
             slots: Vec::new(),
             slot_index: FxHashMap::with_hasher(rustc_hash::FxBuildHasher),
@@ -638,17 +615,62 @@ impl ItemTransform {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(transparent)]
+pub(crate) struct OptIndex(Option<std::num::NonZeroU32>);
+
+impl OptIndex {
+    pub(crate) const NONE: Self = Self(None);
+
+    #[inline]
+    pub(crate) fn from_index(index: usize) -> Self {
+        let one_based = index
+            .checked_add(1)
+            .and_then(|value| u32::try_from(value).ok())
+            .and_then(std::num::NonZeroU32::new)
+            .expect("a frame cannot hold 2^32 - 1 entries");
+        Self(Some(one_based))
+    }
+
+    #[inline]
+    pub(crate) fn from_option(index: Option<usize>) -> Self {
+        match index {
+            Some(index) => Self::from_index(index),
+            None => Self::NONE,
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn get(self) -> Option<usize> {
+        match self.0 {
+            Some(value) => Some(value.get() as usize - 1),
+            None => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct PaintItem {
     pub(crate) node: NodeId,
     pub(crate) kind: PaintItemKind,
     pub(crate) transform: ItemTransform,
-    pub(crate) clip: Option<usize>,
+    pub(crate) clip: OptIndex,
+    pub(crate) clip_path: OptIndex,
     pub(crate) size: Size2D<f32>,
     pub(crate) radii: CornerRadii,
     pub(crate) hit_testable: bool,
     pub(crate) slot: Option<u32>,
     pub(crate) space: Option<u32>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ClipPathNode {
+    pub(crate) parent: OptIndex,
+    pub(crate) transform: ItemTransform,
+    pub(crate) space: Option<u32>,
+    pub(crate) bounds: crate::kurbo::Rect,
+    pub(crate) shape: crate::paint::shape::BoxShape,
+    pub(crate) fill: crate::peniko::Fill,
 }
 
 #[derive(Debug, Clone)]
@@ -731,6 +753,7 @@ impl<T: Sync> Document<T> {
         let (mut frame, scratch) = build::build(self, scratch, buffers);
         self.painter.get_mut().restore_build_scratch(scratch);
         frame.bind_scroll_timelines(&mut self.animations_mut().timelines.painted);
+        self.note_paint_order_built();
         frame
     }
 
@@ -785,21 +808,54 @@ impl<T: Sync> Document<T> {
             self.layout();
         }
         self.record_last_successful_options();
-        let commit_id = self.next_commit_id();
-        let frame_build_start = self.commit_timer.close();
-        let frame = self.build_frame_with_relevance();
-        self.retain_scroll_requests(|node| frame.slot_of(node).is_some());
-        let (animations_active, needs_main_ticks) = self.refresh_animation_activity(Some(&frame));
+        debug_assert!(
+            self.visual_dirty_level() != VisualDirty::PendingStyle,
+            "render reached frame selection with an unharvested style mutation"
+        );
         let viewport = self.viewport_size();
         let device_pixel_ratio = self.device_pixel_ratio();
+        let order_commit_id = self.paint_order_commit_id();
+        let reused = (self.visual_dirty_level() == VisualDirty::Paint)
+            .then(|| {
+                let candidate = self
+                    .painter
+                    .get_mut()
+                    .frame()
+                    .filter(|prev| {
+                        prev.order.commit_id() == order_commit_id
+                            && prev.viewport() == viewport
+                            && prev.device_pixel_ratio().to_bits() == device_pixel_ratio.to_bits()
+                    })
+                    .map(|prev| Arc::clone(&prev.order))?;
+                let scroll_matches = candidate.slots().iter().all(|slot| {
+                    let current = self.scroll_offset(slot.node);
+                    slot.offset.x.to_bits() == current.x.to_bits()
+                        && slot.offset.y.to_bits() == current.y.to_bits()
+                });
+                scroll_matches.then_some(candidate)
+            })
+            .flatten();
+        let commit_id = self.next_commit_id();
+        let frame_build_start = self.commit_timer.close();
+        let frame = if let Some(reused) = reused {
+            reused
+        } else {
+            let built = Arc::new(self.build_frame_with_relevance());
+            self.retain_scroll_requests(|node| built.slot_of(node).is_some());
+            built
+        };
+        let (animations_active, needs_main_ticks) = self.refresh_animation_activity(Some(&frame));
         let needs_main_ticks = needs_main_ticks || self.arenas().relevance_owed();
         self.painter.borrow_mut().paint(
             self,
             frame,
-            animations_active,
-            needs_main_ticks,
-            viewport,
-            device_pixel_ratio,
+            crate::paint::painter::CommitMeta {
+                commit_id,
+                animations_active,
+                needs_main_ticks,
+                viewport,
+                device_pixel_ratio,
+            },
         );
         if let Some(start) = frame_build_start {
             self.commit_timer.finish(commit_id, start);
@@ -924,6 +980,15 @@ impl<T> Document<T> {
         out
     }
 
+    #[cfg(test)]
+    pub(crate) fn hit_storage_capacities(&self) -> [usize; 2] {
+        let painter = self.painter.borrow();
+        let order = painter
+            .frame()
+            .map_or(0, |frame| frame.order.clip_paths.capacity());
+        [order, painter.hit_storage_capacities()]
+    }
+
     pub(crate) fn images(&self) -> &crate::render::image::ImageRegistry {
         &self.images
     }
@@ -944,7 +1009,7 @@ impl<T> Document<T> {
                 continue;
             };
             settled.push((Arc::clone(source), status));
-            self.note_visual_mutation();
+            self.note_paint_mutation();
         }
         settled
     }

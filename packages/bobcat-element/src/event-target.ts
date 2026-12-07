@@ -6,26 +6,17 @@
 // between them. What they share is this file, registered on both runtimes and
 // compiled once per realm.
 //
-// Listeners never cross the host boundary. Registration identity and mutation
-// during dispatch follow EventTarget's `(type, callback, capture)` rules; the
-// capture bit participates in identity even on a standalone target with no
-// ancestor path for it to reorder.
+// Listeners never cross the host boundary. The capture bit participates in
+// listener identity even on a standalone target with no ancestor path for it
+// to reorder, as EventTarget's `(type, callback, capture)` rules say.
 //
-// One listener that throws never ends the dispatch: DOM's "inner invoke"
-// reports the exception and moves on to the next listener, which is what this
-// module does. *Where* it is reported is realm-specific, and this module can
-// import nothing realm-specific, so each runtime installs its own reporter as
-// it evaluates (`installExceptionReporter`), and `reportException` hands an
-// exception to it for any shared module that isolates callbacks the same way.
+// One listener that throws never ends the dispatch (DOM's "inner invoke").
+// Where it is reported is realm-specific, and this module can import nothing
+// realm-specific, so each runtime installs its own reporter as it evaluates.
 //
-// It also exports the DOM's `Event` and HTML's `MessageEvent` and
-// `CloseEvent`, which `bobcat:websocket` and `bobcat:event-source`
-// construct; none is a global. `dispatchEvent` accepts any object with a
-// `type`, as it always has, and for an `Event` it also keeps the event's
-// `target`, `currentTarget` and `eventPhase` and honors
-// `stopImmediatePropagation()`. A target here has no parent, so an event's
-// path is the target alone. `domError` is the one shape every module here
-// throws a `DOMException` as, since no realm has that class.
+// A target here has no parent, so an event's path is the target alone. No
+// realm has a `DOMException` class, so `domError` is the one shape every
+// module here throws one as.
 
 const eventTargetListeners = Symbol("eventTargetListeners");
 

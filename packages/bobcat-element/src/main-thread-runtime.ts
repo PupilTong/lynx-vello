@@ -1,54 +1,33 @@
-// The `bobcat:runtime` compatibility ESM imported by each transformed MTS entry.
+// The `bobcat:runtime` compatibility ESM imported by each transformed MTS
+// entry.
 //
-// The JS Context and lifecycle/event calls reach this view's BTS Worker.
-// `NativeModules` is `undefined` here, as it is on native's main thread and in
-// web-core. Native's main thread does have a native module path of its own,
-// `lynx.module(name).invoke(method, ...args)`, off by default and turned on by
-// the host's `enableMTSModule`; web-core's has none, and neither does this
-// runtime yet. The transport is in place: this realm declares
-// `bobcat-internal:native-modules`, and a call made through
-// `bobcat:native-modules` is answered back here. The view's module table is
-// one of this realm's startup members, which it posts unread to its BTS Worker,
-// where `NativeModules` is built out of it.
-// Diagnostics reach the view's host through `bobcat:diagnostics`, as every
-// realm's do, and the BTS Worker's own reach it without this realm; global
-// events reach BTS through the same Worker FIFO as Context messages. This
-// realm never waits on the BTS: a BTS that closed itself, failed, or trapped
-// leaves the view running, and later messages go to its Worker all the same,
-// where the host drops them as a browser drops a post to a terminated worker.
-// The one local delivery path is `lynx.getEngine()`:
-// its stable EventTarget retains realm-local listeners so `bobcat:boot` can
-// dispatch `__RenderPage` when an entry has no legacy `globalThis.renderPage`.
-// None of these bindings is installed on `globalThis`. A card's entry receives
-// them only through the import declarations `bobcat-source` prepends to its
-// body (`MTS_CHUNK_PREAMBLE`), and any other entry through its own imports:
-// the engine adds nothing to an entry.
+// `NativeModules` is `undefined` here, as it is on native's main thread and
+// in web-core. Native's main thread does have `lynx.module(name).invoke`,
+// off by default; web-core's has none, and neither does this runtime yet.
 //
-// The host's page data arrives through `bobcat-internal:host` as the strings
-// the view was given, and is parsed here as this module evaluates.
+// This realm never waits on the BTS: a BTS that closed itself, failed, or
+// trapped leaves the view running, and later messages go to its Worker all
+// the same, where the host drops them as a browser drops a post to a
+// terminated worker. The BTS Worker is started like any other `Worker` and
+// receives the view's data in one `initialize` message, so a plain worker,
+// which is posted none of this, sees none of it.
 //
-// The view's data reaches the BTS Worker in one `initialize` message, which
-// `__BobcatConnectBackground` posts as boot connects it: the page data, the
-// BTS entry's URL, this realm's own `SystemInfo` and the view's native module
-// table. The worker is started like any other `Worker`, so a plain one, which
-// is posted none of this, sees none of it.
+// None of these bindings is installed on `globalThis`. A card's entry
+// receives them only through the import declarations `bobcat-source`
+// prepends to its body (`MTS_CHUNK_PREAMBLE`), and any other entry through
+// its own imports: the engine adds nothing to an entry.
 //
-// A `frame`'s card runs this same module in a `ShadowRealm` child of the page
-// realm (`bobcat:frame-boot`), with a BTS Worker of its own, which the child
-// creates and connects the way the page's boot does. What the child is
-// handed instead of the host's startup members — its page data, `SystemInfo`
-// and the view's native module table — comes through `__BobcatInitializeMTS`.
+// A `frame`'s card runs this same module in a `ShadowRealm` child of the
+// page realm, so what the host's startup members give the page, the child
+// is handed through `__BobcatInitializeMTS` instead.
 //
-// This is not an Element PAPI implementation. Every `__*` element member,
-// including the scoped-style sink `__SetCSSId`, belongs to element-papi.ts.
-// Background-thread-only bindings such as `lynxCoreInject` also do not belong
-// in this realm.
+// This is not an Element PAPI implementation: every `__*` element member
+// belongs to element-papi.ts, and background-thread-only bindings such as
+// `lynxCoreInject` do not belong in this realm.
 //
 // `EventTarget` is imported rather than defined here: the worker realm needs
 // the same class and cannot link this module, whose imports name
-// `bobcat-internal:host` members only an MTS realm has. So the class is a
-// module of its own: both runtimes register it, and each realm that imports it
-// gets its own instance.
+// `bobcat-internal:host` members only an MTS realm has.
 
 import { EventTarget, hasEventListener, installExceptionReporter } from "bobcat:event-target";
 import {

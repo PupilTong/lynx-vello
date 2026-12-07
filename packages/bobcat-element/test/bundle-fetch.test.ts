@@ -1,14 +1,9 @@
-// `lynx.fetchBundle`'s handle, over a stand-in for the host members
-// `crates/bobcat-core/src/fetch.rs` and `crates/bobcat-core/src/future.rs`
-// install.
+// `lynx.fetchBundle`'s handle, over a stand-in for the host's fetch and
+// `Future` members.
 //
-// What is stood in for is exactly those: `fetchResource` starts one plain
-// fetch and answers a future id, and the three `Future` members park, take
-// and settle that future. The `Future` class itself is the real one — the
-// handle's `wait` and `then` are its, and the refusal a `wait` after a `then`
-// gets comes from there. What core does with the bytes is nothing at all;
-// whether a fetched container's sections became loadable is the fetcher's,
-// and the real boundary runs in crates/bobcat-core/tests/fetch_bundle.rs.
+// The `Future` class itself is the real one, because the handle's `wait` and
+// `then` are its, and so is the refusal a `wait` after a `then` gets. The
+// real boundary runs in crates/bobcat-core/tests/fetch_bundle.rs.
 
 import { beforeEach, describe, expect, it, rstest } from "@rstest/core";
 

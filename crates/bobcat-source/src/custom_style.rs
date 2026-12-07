@@ -1,17 +1,12 @@
 //! Named stylesheets: the custom sections a compiler tagged `encoding: CSS`,
 //! which a card loads by name through `__LoadStyleSheet`.
 //!
-//! A container carries them in one of three shapes, all lowered here to the
-//! core stylesheet vocabulary; no stylesheet text is synthesized or reparsed:
-//!
-//! 1. the `.web.bundle` `CustomSectionsStyleInfo` section (label 7), one pre-parsed `StyleInfo` per
-//!    section name — what web-core's encoder writes since lynx-stack#4138;
-//! 2. **legacy**: the compiler's JSON descriptor (`{"encoding": "CSS", "content": {"ruleList":
-//!    [...]}}`) inside the JSON `CustomSections` section, which is where encoders before
-//!    lynx-stack#4138 left it. Kept so such bundles still load; it can go once no supported bundle
-//!    is built by an older encoder (`docs/tracking/deviations.md`);
-//! 3. a `.lynx.bundle`'s CSS custom sections, which `native::decode` puts in the same
-//!    `custom_sections_style_info` map as shape 1.
+//! Every shape a container carries them in is lowered here to the core
+//! stylesheet vocabulary; no stylesheet text is synthesized or reparsed. The
+//! legacy JSON descriptor inside the `CustomSections` section, where encoders
+//! before lynx-stack#4138 left it, is kept so such bundles still load; it can
+//! go once no supported bundle is built by an older encoder
+//! (`docs/tracking/deviations.md`).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

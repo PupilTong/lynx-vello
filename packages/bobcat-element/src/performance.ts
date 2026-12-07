@@ -1,15 +1,12 @@
 // The `bobcat:performance` ESM: `lynx.performance`'s JavaScript half, for
 // both realm kinds. It imports nothing: each runtime hands it the host
-// members of its own realm (`bobcat-internal:host`'s pipeline hooks, and in
-// a worker its observer members), so the one module serves a main-thread
-// realm and a worker realm alike.
+// members of its own realm, so the one module serves a main-thread realm and
+// a worker realm alike.
 //
-// The pipeline hooks are what ReactLynx calls (`_generatePipelineOptions`,
-// `_onPipelineStart`, `_markTiming`, `_bindPipelineIdWithTimingFlag`); each
-// unpacks the options object ReactLynx passes into primitive arguments, so
-// no object crosses into the host. The entries themselves are built in
-// Rust, on the worker's own thread, as one record of key and value fields
-// (`takePerformanceEntries`), and folded into objects here.
+// The pipeline hooks unpack the options object ReactLynx passes into
+// primitive arguments, so no object crosses into the host. The entries
+// themselves are built in Rust as one record of key and value fields and
+// folded into objects here.
 //
 // Lynx's legacy Timing API (`addTimingListener`, `removeTimingListener`,
 // `removeAllTimingListener`, `nativeApp.markTiming`) is deliberately absent.

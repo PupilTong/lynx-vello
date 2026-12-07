@@ -144,7 +144,7 @@ fn hoisted_scroll_content_keeps_its_scrollers_clip_and_space() {
         .iter()
         .find(|item| item.node == content)
         .expect("the content paints");
-    let clip = &frame.clips()[item.clip.expect("the content is clipped")];
+    let clip = &frame.clips()[item.clip.get().expect("the content is clipped")];
     assert_eq!(clip.node, scroller, "the scroller's scrollport cuts it");
     let space = item.space.expect("the content rides a space");
     assert!(
@@ -414,7 +414,7 @@ fn overflow_hidden_clips_paint_and_hits_of_in_flow_descendants() {
         .iter()
         .find(|item| item.node == big)
         .expect("clipped content still paints");
-    let clip = &paint.clips()[item.clip.expect("descendant carries the clip")];
+    let clip = &paint.clips()[item.clip.get().expect("descendant carries the clip")];
     assert_eq!(clip.node, clipper);
     assert_eq!(h.hit(25.0, 25.0), Some(big));
     assert_eq!(h.hit(100.0, 25.0), Some(root));
@@ -441,7 +441,11 @@ fn absolute_boxes_escape_clips_outside_their_containing_block_chain() {
     let paint = h.paint();
     for id in [escaper, static_child, abs_child] {
         let item = paint.items().iter().find(|item| item.node == id).unwrap();
-        assert_eq!(item.clip, None, "escaping box must not carry the clip");
+        assert_eq!(
+            item.clip.get(),
+            None,
+            "escaping box must not carry the clip"
+        );
     }
 }
 
@@ -465,7 +469,7 @@ fn absolute_boxes_are_clipped_by_their_own_containing_block() {
         .iter()
         .find(|item| item.node == out_of_bounds)
         .unwrap();
-    let clip = &paint.clips()[item.clip.expect("clipped by its containing block")];
+    let clip = &paint.clips()[item.clip.get().expect("clipped by its containing block")];
     assert_eq!(clip.node, clipping_block);
     assert_eq!(h.hit(10.0, 160.0), Some(root));
 }
@@ -741,7 +745,11 @@ fn fixed_position_escapes_static_clippers_to_the_viewport() {
     let fix = h.el(clipper, "view.fix");
     let paint = h.paint();
     let item = paint.items().iter().find(|item| item.node == fix).unwrap();
-    assert_eq!(item.clip, None, "no fixed-CB ancestor: every clip escaped");
+    assert_eq!(
+        item.clip.get(),
+        None,
+        "no fixed-CB ancestor: every clip escaped"
+    );
     assert_eq!(h.hit(110.0, 110.0), Some(fix));
     let _ = clipper;
 }
@@ -761,7 +769,7 @@ fn clip_chains_link_across_nested_clippers() {
     let big = h.el(inner, "view.big");
     let paint = h.paint();
     let item = paint.items().iter().find(|item| item.node == big).unwrap();
-    let inner_clip = &paint.clips()[item.clip.expect("clipped by inner")];
+    let inner_clip = &paint.clips()[item.clip.get().expect("clipped by inner")];
     assert_eq!(inner_clip.node, inner);
     let outer_clip = &paint.clips()[inner_clip.parent.expect("chained to outer")];
     assert_eq!(outer_clip.node, outer);
@@ -856,7 +864,7 @@ fn a_clipping_pseudo_inside_an_escaping_pseudo_starts_a_fresh_chain() {
         .iter()
         .find(|item| item.node == filler)
         .unwrap();
-    let clip = &paint.clips()[item.clip.expect("clipped by the escaping pseudo")];
+    let clip = &paint.clips()[item.clip.get().expect("clipped by the escaping pseudo")];
     assert_eq!(clip.node, escaper);
     assert_eq!(
         clip.parent, None,
@@ -937,7 +945,7 @@ fn text_runs_are_clipped_by_their_element() {
         .iter()
         .find(|item| item.kind == PaintItemKind::TextRun { element: clipper })
         .expect("the block paints one paragraph item");
-    let clip = &paint.clips()[item.clip.expect("text is clipped by its element")];
+    let clip = &paint.clips()[item.clip.get().expect("text is clipped by its element")];
     assert_eq!(clip.node, clipper);
     assert_eq!(h.hit(30.0, 10.0), Some(clipper));
     assert_eq!(h.hit(100.0, 10.0), Some(root));
@@ -962,7 +970,7 @@ fn text_runs_are_clipped_by_their_element_outside_a_stacking_context() {
         .iter()
         .find(|item| item.kind == PaintItemKind::TextRun { element: clipper })
         .expect("the block paints one paragraph item");
-    let clip = &paint.clips()[item.clip.expect("text is clipped by its element")];
+    let clip = &paint.clips()[item.clip.get().expect("text is clipped by its element")];
     assert_eq!(clip.node, clipper);
     assert_eq!(h.hit(30.0, 10.0), Some(clipper));
     assert_eq!(h.hit(100.0, 10.0), Some(root));
@@ -1160,7 +1168,7 @@ fn transform_and_overflow_are_inert_on_contents_elements() {
         .transform_point2d(Point2D::new(0.0, 0.0))
         .unwrap();
     assert_eq!((mapped.x, mapped.y), (0.0, 0.0));
-    assert_eq!(item.clip, None);
+    assert_eq!(item.clip.get(), None);
     assert_eq!(h.hit(150.0, 150.0), Some(big));
     let _ = wrap;
 }
@@ -1180,7 +1188,7 @@ fn fixed_child_of_contents_escapes_clips() {
     let fix = h.el(wrap, "view.fix");
     let paint = h.paint();
     let item = paint.items().iter().find(|item| item.node == fix).unwrap();
-    assert_eq!(item.clip, None);
+    assert_eq!(item.clip.get(), None);
     assert_eq!(h.hit(110.0, 110.0), Some(fix));
     let _ = clipper;
 }
@@ -1226,7 +1234,7 @@ fn absolute_child_of_contents_is_clipped_by_its_containing_block() {
     let abs = h.el(wrap, "view.abs");
     let paint = h.paint();
     let item = paint.items().iter().find(|item| item.node == abs).unwrap();
-    let clip = &paint.clips()[item.clip.expect("clipped by the containing block")];
+    let clip = &paint.clips()[item.clip.get().expect("clipped by the containing block")];
     assert_eq!(clip.node, clipper);
     assert_eq!(h.hit(110.0, 110.0), Some(root));
     let _ = wrap;
@@ -1805,8 +1813,12 @@ fn scroll_to(document: &mut crate::tree::document::Document<()>, scroller: NodeI
 }
 
 fn nudge(document: &mut crate::tree::document::Document<()>, scroller: NodeId, alternate: bool) {
-    let color = if alternate { "navy" } else { "teal" };
-    document.set_inline_style(scroller, &format!("background-color: {color}"));
+    let style = if alternate {
+        "background-color: navy; z-index: 1"
+    } else {
+        "background-color: teal"
+    };
+    document.set_inline_style(scroller, style);
     assert!(
         document.needs_render(),
         "the nudge must invalidate the frame"
@@ -3332,7 +3344,7 @@ fn a_top_layer_element_escapes_its_ancestors_group_clip_and_transform() {
     let paint = h.paint();
     let index = element_index(&paint, dialog);
     let item = &paint.items()[index];
-    assert_eq!(item.clip, None, "no ancestor clip chain");
+    assert_eq!(item.clip.get(), None, "no ancestor clip chain");
     assert_eq!(item.space, None, "no ancestor space");
     assert_eq!(
         paint.matrix(item.transform),
@@ -3348,7 +3360,7 @@ fn a_top_layer_element_escapes_its_ancestors_group_clip_and_transform() {
     );
     let backdrop = &paint.items()[backdrop_index(&paint, dialog).expect("has a box")];
     assert_eq!(backdrop.size, euclid::default::Size2D::new(800.0, 600.0));
-    assert_eq!(backdrop.clip, None);
+    assert_eq!(backdrop.clip.get(), None);
 }
 
 #[test]
@@ -3572,4 +3584,820 @@ fn a_top_layer_element_ignores_its_ancestors_scroll_offset() {
             .map(|rect| (rect.origin.x, rect.origin.y)),
         Some((300.0, 100.0))
     );
+}
+
+#[test]
+fn clip_path_circle_and_ellipse_clip_hit_testing() {
+    let mut h = Harness::new(&format!(
+        "{PAGE}
+         .circle {{ position: absolute; left: 0; top: 0; width: 100px; height: 100px;
+                    clip-path: circle(40px at 50px 50px); }}
+         .ellipse {{ position: absolute; left: 200px; top: 0; width: 100px; height: 100px;
+                     clip-path: ellipse(45px 20px at 50px 50px); }}"
+    ));
+    let root = h.root();
+    let circle = h.el(root, "view.circle");
+    let ellipse = h.el(root, "view.ellipse");
+
+    assert_eq!(h.hit(50.0, 50.0), Some(circle));
+    assert_eq!(h.hit(89.0, 50.0), Some(circle));
+    assert_eq!(h.hit(15.0, 15.0), Some(root));
+    assert_eq!(h.hit(95.0, 50.0), Some(root));
+
+    assert_eq!(h.hit(250.0, 50.0), Some(ellipse));
+    assert_eq!(h.hit(294.0, 50.0), Some(ellipse));
+    assert_eq!(h.hit(250.0, 20.0), Some(root));
+    assert_eq!(h.hit(250.0, 80.0), Some(root));
+}
+
+#[test]
+fn clip_path_inset_round_and_empty_inset_clip_hit_testing() {
+    let mut h = Harness::new(&format!(
+        "{PAGE}
+         .inset {{ position: absolute; left: 0; top: 0; width: 100px; height: 100px;
+                   clip-path: inset(10px round 20px); }}
+         .empty {{ position: absolute; left: 200px; top: 0; width: 100px; height: 100px;
+                   clip-path: inset(60%); }}"
+    ));
+    let root = h.root();
+    let inset = h.el(root, "view.inset");
+    let _empty = h.el(root, "view.empty");
+
+    assert_eq!(h.hit(50.0, 50.0), Some(inset));
+    assert_eq!(h.hit(50.0, 12.0), Some(inset));
+    assert_eq!(h.hit(5.0, 50.0), Some(root));
+    assert_eq!(h.hit(12.0, 12.0), Some(root));
+    assert_eq!(h.hit(250.0, 50.0), Some(root));
+}
+
+#[test]
+fn clip_path_path_nonzero_vs_evenodd_handles_interior_holes() {
+    let d = "M 0 0 L 100 0 L 100 100 L 0 100 Z M 25 25 L 75 25 L 75 75 L 25 75 Z";
+    let mut h = Harness::new(&format!(
+        "{PAGE}
+         .nz {{ position: absolute; left: 0; top: 0; width: 100px; height: 100px;
+                clip-path: path(nonzero, \"{d}\"); }}
+         .eo {{ position: absolute; left: 200px; top: 0; width: 100px; height: 100px;
+                clip-path: path(evenodd, \"{d}\"); }}"
+    ));
+    let root = h.root();
+    let nz = h.el(root, "view.nz");
+    let eo = h.el(root, "view.eo");
+
+    assert_eq!(h.hit(10.0, 50.0), Some(nz));
+    assert_eq!(h.hit(210.0, 50.0), Some(eo));
+    assert_eq!(h.hit(50.0, 50.0), Some(nz));
+    assert_eq!(h.hit(250.0, 50.0), Some(root));
+}
+
+#[test]
+fn clip_path_clips_descendants_including_fixed_while_top_layer_escapes() {
+    let mut h = top_layer_harness(
+        ".clipper { position: relative; width: 100px; height: 100px;
+                    clip-path: circle(40px at 50px 50px); }
+         .ghost { position: relative; width: 100px; height: 100px;
+                  clip-path: circle(40px at 50px 50px); pointer-events: none; }
+         .auto { position: absolute; left: 0; top: 0; width: 100px; height: 100px;
+                 pointer-events: auto; }
+         .fixed { position: fixed; left: 0; top: 0; width: 100px; height: 100px; }
+         .dialog { left: 0; top: 0; width: 100px; height: 100px; }
+         dialog::backdrop { display: none; }",
+    );
+    let root = h.root();
+    let clipper = h.el(root, "view.clipper");
+    let fixed_child = h.el(clipper, "view.fixed");
+    assert_eq!(h.hit(50.0, 50.0), Some(fixed_child));
+    assert_eq!(h.hit(10.0, 10.0), Some(root));
+
+    let mut h2 = Harness::new(&format!(
+        "{PAGE}
+         .ghost {{ position: absolute; left: 0; top: 0; width: 100px; height: 100px;
+                  clip-path: circle(40px at 50px 50px); pointer-events: none; }}
+         .auto {{ position: absolute; left: 0; top: 0; width: 100px; height: 100px;
+                 pointer-events: auto; }}"
+    ));
+    let root2 = h2.root();
+    let ghost = h2.el(root2, "view.ghost");
+    let auto_child = h2.el(ghost, "view.auto");
+    assert_eq!(h2.hit(50.0, 50.0), Some(auto_child));
+    assert_eq!(h2.hit(10.0, 10.0), Some(root2));
+
+    let dialog = h.el(clipper, "dialog.modal.dialog");
+    h.doc.dom.add_to_top_layer(dialog, true);
+    assert_eq!(h.hit(10.0, 10.0), Some(dialog));
+}
+
+#[test]
+fn nested_transformed_and_scrolled_clip_path_ancestors_clip_accurately() {
+    let mut h = Harness::new(&format!(
+        "{PAGE}
+         .outer {{ position: absolute; left: 0; top: 0; width: 200px; height: 200px;
+                   clip-path: circle(90px at 100px 100px); }}
+         .rotated {{ position: absolute; left: 50px; top: 50px; width: 100px; height: 100px;
+                     transform: rotate(45deg);
+                     clip-path: inset(0px 0px 0px 50px); }}
+         .scroller {{ position: absolute; left: 300px; top: 0; width: 120px; height: 120px;
+                      overflow: scroll; clip-path: circle(50px at 60px 60px); }}
+         .tall {{ display: flex; flex-direction: column; width: 120px; height: 300px; }}
+         .scrolled_clip {{ width: 120px; height: 120px; flex-shrink: 0;
+                           clip-path: circle(30px at 60px 60px); }}"
+    ));
+    let root = h.root();
+    let outer = h.el(root, "view.outer");
+    let rotated = h.el(outer, "view.rotated");
+    let scroller = h.el(root, "view.scroller");
+    let tall = h.el(scroller, "view.tall");
+    let _spacer = h.el(tall, "view.scrolled_clip");
+    let child = h.el(tall, "view.scrolled_clip");
+
+    assert_eq!(h.hit(121.0, 121.0), Some(rotated));
+    assert_eq!(h.hit(79.0, 79.0), Some(outer));
+    assert_eq!(h.hit(10.0, 10.0), Some(root));
+
+    h.doc.dom.layout();
+    h.doc
+        .dom
+        .scroll_to(scroller, euclid::default::Vector2D::new(0.0, 120.0));
+    h.doc.dom.render();
+    assert_eq!(h.hit(360.0, 60.0), Some(child));
+    assert_eq!(h.hit(398.0, 60.0), Some(tall));
+    assert_eq!(h.hit(312.0, 12.0), Some(root));
+}
+
+#[test]
+fn clip_path_buffers_settle_without_reallocation() {
+    let mut h = Harness::new(&format!(
+        "{PAGE}
+         .cell {{ width: 40px; height: 20px; clip-path: circle(15px at 20px 10px); }}"
+    ));
+    let root = h.root();
+    let mut cells = Vec::new();
+    for _ in 0..90 {
+        cells.push(h.el(root, "view.cell"));
+    }
+    h.doc.dom.render();
+    for round in 0..4 {
+        let width = if round % 2 == 0 { 41 } else { 40 };
+        h.doc
+            .dom
+            .set_inline_style(cells[0], &format!("width: {width}px"));
+        h.doc.dom.render();
+    }
+    let settled = h.doc.dom.hit_storage_capacities();
+    assert!(
+        settled.iter().all(|&cap| cap > 0),
+        "all clip_paths buffers (frame + spare) must be exercised: {settled:?}"
+    );
+    for round in 0..4 {
+        let width = if round % 2 == 0 { 41 } else { 40 };
+        h.doc
+            .dom
+            .set_inline_style(cells[0], &format!("width: {width}px"));
+        h.doc.dom.render();
+    }
+    assert_eq!(
+        settled,
+        h.doc.dom.hit_storage_capacities(),
+        "clip_paths capacities must settle with zero reallocation"
+    );
+}
+
+fn assert_paint_only_step(
+    h: &mut Harness,
+    front: NodeId,
+    label: NodeId,
+    prev_committed: &std::sync::Arc<crate::visual::CommittedFrame>,
+    step: (&str, &str, Option<&str>, &str),
+) -> std::sync::Arc<crate::visual::CommittedFrame> {
+    use std::sync::Arc;
+
+    use crate::render::image::NoImages;
+    use crate::tree::document::VisualDirty;
+
+    let (step_name, front_css, front_class, label_css) = step;
+
+    h.doc.set_inline(front, front_css);
+    if let Some(cls) = front_class {
+        h.doc.add_class(front, cls);
+    }
+    h.doc.set_inline(label, label_css);
+    assert_eq!(
+        h.doc.dom.visual_dirty_level(),
+        VisualDirty::PendingStyle,
+        "{step_name}: pending style flush must mark PendingStyle"
+    );
+    h.doc.dom.layout();
+    assert_eq!(
+        h.doc.dom.visual_dirty_level(),
+        VisualDirty::Paint,
+        "{step_name}: post-flush must resolve to Paint (no Full rebuild)"
+    );
+
+    let committed = h.doc.dom.commit();
+    assert_ne!(
+        committed.commit_id(),
+        prev_committed.commit_id(),
+        "{step_name}: commit_id must advance"
+    );
+    assert!(
+        Arc::ptr_eq(&committed.order, &prev_committed.order),
+        "{step_name}: PaintOrder must be reused without calling build_frame"
+    );
+    assert!(!h.doc.dom.needs_render(), "{step_name}: clean after commit");
+
+    let paint_scene = h.doc.dom.scene(&NoImages).clone();
+    h.doc.dom.note_visual_mutation();
+    let rebuilt = h.doc.dom.commit();
+    assert!(
+        !Arc::ptr_eq(&rebuilt.order, &committed.order),
+        "{step_name}: forced Full rebuild must produce a fresh PaintOrder"
+    );
+    crate::paint::equivalence::assert_scenes_identical(&paint_scene, &h.doc.dom.scene(&NoImages));
+    rebuilt
+}
+
+#[test]
+fn pure_paint_updates_reuse_paint_order_and_match_fresh_rebuild() {
+    const BASE_CSS: &str = "
+        page { display: flex; flex-direction: column; width: 320px; height: 240px; }
+        .stage { position: relative; width: 240px; height: 180px; overflow: hidden; border-radius: 10px; }
+        .back { position: absolute; left: 10px; top: 10px; width: 120px; height: 80px; z-index: 1;
+                opacity: 0.9; border: 3px solid rgb(10, 20, 30); border-radius: 6px;
+                background-color: rgb(200, 200, 200); }
+        .front { position: absolute; left: 40px; top: 30px; width: 140px; height: 90px; z-index: 2;
+                 border: 2px solid rgb(0, 0, 0); outline: 2px solid rgb(30, 30, 30);
+                 background-color: rgb(240, 240, 240);
+                 box-shadow: 0px 2px 6px rgba(0, 0, 0, 0.2); }
+        .label { font-size: 16px; color: rgb(10, 10, 10);
+                 text-decoration-line: underline; text-decoration-color: rgb(20, 20, 20); }
+        .hot { background-color: rgb(15, 160, 90); color: rgb(255, 255, 255); }
+    ";
+
+    let mut h = Harness::new(BASE_CSS);
+    h.doc.define_lynx_text("text");
+    h.doc.dom.register_fonts(FontBlob::from_static(AHEM));
+    let root = h.root();
+    let stage = h.el(root, "view.stage");
+    h.el(stage, "view.back");
+    let front = h.el(stage, "view.front");
+    let label = h.el(front, "text.label");
+    let text = h.doc.dom.create_text_node("hello", ());
+    h.doc.dom.append_child(label, text);
+    let mut prev_committed = h.doc.dom.commit();
+
+    let steps: &[(&str, &str, Option<&str>, &str)] = &[
+        (
+            "background-color",
+            "background-color: rgb(220, 40, 40);",
+            None,
+            "",
+        ),
+        (
+            "outline-color",
+            "background-color: rgb(220, 40, 40); outline-color: rgb(255, 140, 0);",
+            None,
+            "",
+        ),
+        (
+            "outline-width",
+            "background-color: rgb(220, 40, 40); outline-color: rgb(255, 140, 0); outline-width: 4px;",
+            None,
+            "",
+        ),
+        (
+            "background-image",
+            "background-color: rgb(220, 40, 40); outline-color: rgb(255, 140, 0); outline-width: 4px; background-image: linear-gradient(90deg, red, blue);",
+            None,
+            "",
+        ),
+        (
+            "color",
+            "background-color: rgb(220, 40, 40); outline-color: rgb(255, 140, 0); outline-width: 4px; background-image: linear-gradient(90deg, red, blue);",
+            None,
+            "color: rgb(10, 200, 80);",
+        ),
+        (
+            "background-position",
+            "background-color: rgb(220, 40, 40); outline-color: rgb(255, 140, 0); outline-width: 4px; background-image: linear-gradient(90deg, red, blue); background-position: 8px 4px;",
+            None,
+            "color: rgb(10, 200, 80);",
+        ),
+        (
+            "class-flip-paint",
+            "",
+            Some("hot"),
+            "color: rgb(10, 200, 80);",
+        ),
+    ];
+
+    for &step in steps {
+        prev_committed = assert_paint_only_step(&mut h, front, label, &prev_committed, step);
+    }
+}
+
+const NON_PAINT_TEST_CSS: &str = "
+    page { position: relative; width: 300px; height: 200px; }
+    .a { position: absolute; left: 20px; top: 20px; width: 80px; height: 80px;
+         z-index: 1; background-color: rgb(200, 0, 0); }
+    .b { position: absolute; left: 40px; top: 40px; width: 80px; height: 80px;
+         z-index: 2; background-color: rgb(0, 0, 200); }
+";
+
+fn assert_full_rebuild_matches_fresh(
+    h: &mut Harness,
+    nodes: (NodeId, NodeId),
+    prev: &std::sync::Arc<crate::visual::CommittedFrame>,
+    a_css: &str,
+    b_css: &str,
+    extra_child: bool,
+) -> std::sync::Arc<crate::visual::CommittedFrame> {
+    use std::sync::Arc;
+
+    use crate::render::image::NoImages;
+
+    let (a, b) = nodes;
+
+    h.doc.set_inline(a, a_css);
+    h.doc.set_inline(b, b_css);
+    let curr = h.doc.dom.commit();
+    assert!(
+        !Arc::ptr_eq(&prev.order, &curr.order),
+        "expected Full rebuild for {a_css} / {b_css}"
+    );
+
+    let mut fresh = Harness::new(NON_PAINT_TEST_CSS);
+    let root = fresh.root();
+    let fa = fresh.el(root, "view.a");
+    let fb = fresh.el(root, "view.b");
+    fresh.doc.set_inline(fa, a_css);
+    fresh.doc.set_inline(fb, b_css);
+    if extra_child {
+        let fc = fresh.el(root, "view.a");
+        fresh.doc.set_inline(
+            fc,
+            "left: 50px; top: 50px; z-index: 10; background-color: rgb(0, 255, 0);",
+        );
+    }
+    fresh.doc.dom.render();
+    crate::paint::equivalence::assert_scenes_identical(
+        &h.doc.dom.scene(&NoImages),
+        &fresh.doc.dom.scene(&NoImages),
+    );
+    curr
+}
+
+#[test]
+fn non_paint_hit_test_changes_rebuild_committed_frame() {
+    use crate::tree::document::VisualDirty;
+
+    let mut h = Harness::new(NON_PAINT_TEST_CSS);
+    let root = h.root();
+    let a = h.el(root, "view.a");
+    let b = h.el(root, "view.b");
+    let mut prev = h.doc.dom.commit();
+    assert_eq!(
+        h.doc
+            .dom
+            .elements_from_point(Point2D::new(60.0, 60.0))
+            .first()
+            .copied(),
+        Some(b)
+    );
+
+    h.doc.set_inline(a, "z-index: 5;");
+    h.doc.dom.layout();
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Full);
+    prev = assert_full_rebuild_matches_fresh(&mut h, (a, b), &prev, "z-index: 5;", "", false);
+    assert_eq!(
+        h.doc
+            .dom
+            .elements_from_point(Point2D::new(60.0, 60.0))
+            .first()
+            .copied(),
+        Some(a)
+    );
+
+    prev = assert_full_rebuild_matches_fresh(
+        &mut h,
+        (a, b),
+        &prev,
+        "z-index: 5; pointer-events: none;",
+        "",
+        false,
+    );
+    assert_eq!(
+        h.doc
+            .dom
+            .elements_from_point(Point2D::new(60.0, 60.0))
+            .first()
+            .copied(),
+        Some(b)
+    );
+
+    prev = assert_full_rebuild_matches_fresh(
+        &mut h,
+        (a, b),
+        &prev,
+        "z-index: 5; pointer-events: none;",
+        "visibility: hidden;",
+        false,
+    );
+    assert_eq!(
+        h.doc
+            .dom
+            .elements_from_point(Point2D::new(60.0, 60.0))
+            .first()
+            .copied(),
+        Some(root)
+    );
+
+    prev = assert_full_rebuild_matches_fresh(
+        &mut h,
+        (a, b),
+        &prev,
+        "z-index: 5; pointer-events: none;",
+        "border-radius: 40px;",
+        false,
+    );
+    assert_eq!(
+        h.doc
+            .dom
+            .elements_from_point(Point2D::new(42.0, 42.0))
+            .first()
+            .copied(),
+        Some(root)
+    );
+
+    let _curr = assert_full_rebuild_matches_fresh(
+        &mut h,
+        (a, b),
+        &prev,
+        "z-index: 5; pointer-events: none;",
+        "border-radius: 40px; transform: translateX(40px);",
+        false,
+    );
+    assert_eq!(
+        h.doc
+            .dom
+            .elements_from_point(Point2D::new(130.0, 70.0))
+            .first()
+            .copied(),
+        Some(b)
+    );
+}
+
+#[test]
+fn non_paint_effects_layout_and_dom_changes_rebuild_committed_frame() {
+    let mut h = Harness::new(NON_PAINT_TEST_CSS);
+    let root = h.root();
+    let a = h.el(root, "view.a");
+    let b = h.el(root, "view.b");
+    let mut prev = h.doc.dom.commit();
+
+    for (a_css, b_css) in [
+        ("z-index: 5; opacity: 0.5;", ""),
+        ("z-index: 5; opacity: 0.8;", ""),
+        ("z-index: 5; opacity: 0.8; filter: blur(4px);", ""),
+        (
+            "z-index: 5; opacity: 0.8; filter: blur(4px); backdrop-filter: blur(2px);",
+            "",
+        ),
+        (
+            "z-index: 5; opacity: 0.8; filter: blur(4px); backdrop-filter: blur(2px); clip-path: circle(20px);",
+            "",
+        ),
+        (
+            "z-index: 5; opacity: 0.8; filter: blur(4px); backdrop-filter: blur(2px); clip-path: circle(20px); border: 2px solid rgb(0, 0, 0);",
+            "",
+        ),
+        (
+            "z-index: 5; opacity: 0.8; filter: blur(4px); backdrop-filter: blur(2px); clip-path: circle(20px); border: 2px solid rgb(0, 255, 0);",
+            "",
+        ),
+        (
+            "z-index: 5; opacity: 0.8; filter: blur(4px); backdrop-filter: blur(2px); clip-path: circle(20px); border: 2px solid rgb(0, 255, 0); box-shadow: 0px 4px 8px rgb(0, 0, 0);",
+            "",
+        ),
+        (
+            "z-index: 5; opacity: 0.8; filter: blur(4px); backdrop-filter: blur(2px); clip-path: circle(20px); border: 2px solid rgb(0, 255, 0); box-shadow: 0px 4px 8px rgb(0, 0, 0); width: 120px;",
+            "",
+        ),
+        (
+            "z-index: 9; opacity: 0.8; filter: blur(4px); backdrop-filter: blur(2px); clip-path: circle(20px); border: 2px solid rgb(0, 255, 0); box-shadow: 0px 4px 8px rgb(0, 0, 0); width: 120px;",
+            "background-color: rgb(10, 220, 120);",
+        ),
+    ] {
+        prev = assert_full_rebuild_matches_fresh(&mut h, (a, b), &prev, a_css, b_css, false);
+    }
+
+    let c = h.el(root, "view.a");
+    h.doc.set_inline(
+        c,
+        "left: 50px; top: 50px; z-index: 10; background-color: rgb(0, 255, 0);",
+    );
+    let _curr = assert_full_rebuild_matches_fresh(
+        &mut h,
+        (a, b),
+        &prev,
+        "z-index: 9; opacity: 0.8; filter: blur(4px); backdrop-filter: blur(2px); clip-path: circle(20px); width: 120px;",
+        "background-color: rgb(10, 220, 120);",
+        true,
+    );
+    assert_eq!(
+        h.doc
+            .dom
+            .elements_from_point(Point2D::new(60.0, 60.0))
+            .first()
+            .copied(),
+        Some(c)
+    );
+}
+
+#[test]
+fn background_color_animation_ticks_take_paint_only_fast_path() {
+    use std::sync::Arc;
+
+    use crate::render::image::NoImages;
+    use crate::tree::document::VisualDirty;
+
+    const CSS: &str = "
+        @keyframes fadebg {
+            from { background-color: rgb(0, 0, 0); }
+            to { background-color: rgb(200, 100, 40); }
+        }
+        page { width: 100px; height: 100px; }
+        .card { width: 60px; height: 60px; animation: fadebg 1s linear; }
+    ";
+
+    let mut h = Harness::new(CSS);
+    let _card = h.el(h.root(), "view.card");
+    h.doc.dom.render();
+    h.doc.dom.advance_animations(0.0);
+    let mut prev = h.doc.dom.commit();
+
+    for now in [0.25, 0.5, 0.75] {
+        let tick = h.doc.dom.advance_animations(now);
+        assert!(
+            tick.restyled > 0,
+            "tick at {now}s must restyle background-color"
+        );
+        assert!(
+            !tick.relayout,
+            "background-color animation must not relayout"
+        );
+        assert_eq!(
+            h.doc.dom.visual_dirty_level(),
+            VisualDirty::Paint,
+            "background-color animation tick at {now}s must keep VisualDirty::Paint"
+        );
+        let curr = h.doc.dom.commit();
+        assert!(
+            Arc::ptr_eq(&prev.order, &curr.order),
+            "background-color animation tick at {now}s must reuse PaintOrder"
+        );
+        assert_ne!(prev.commit_id(), curr.commit_id());
+
+        let paint_scene = h.doc.dom.scene(&NoImages).clone();
+        h.doc.dom.note_visual_mutation();
+        let rebuilt = h.doc.dom.commit();
+        assert!(!Arc::ptr_eq(&rebuilt.order, &curr.order));
+        crate::paint::equivalence::assert_scenes_identical(
+            &paint_scene,
+            &h.doc.dom.scene(&NoImages),
+        );
+        prev = rebuilt;
+    }
+}
+
+#[test]
+fn pending_style_lattice_transitions_and_render_resolution() {
+    use crate::render::image::{ImageEvent, NoImages};
+    use crate::tree::document::VisualDirty;
+
+    let mut h = Harness::new(
+        "page { width: 200px; height: 200px; }
+         .card { width: 80px; height: 80px; background-color: rgb(0, 0, 0); opacity: 0.9; }",
+    );
+    let card = h.el(h.root(), "view.card");
+    let detached = h.doc.dom.create_element("view", ());
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Full);
+
+    let first = h.doc.dom.commit();
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Clean);
+
+    h.doc.dom.apply_image_events(&[ImageEvent::Failed {
+        source: std::sync::Arc::from("app:///missing.png"),
+    }]);
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Paint);
+
+    h.doc.set_inline(card, "background-color: rgb(10, 20, 30);");
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::PendingStyle);
+    h.doc.dom.apply_image_events(&[ImageEvent::Failed {
+        source: std::sync::Arc::from("app:///missing-2.png"),
+    }]);
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::PendingStyle);
+
+    let after_paint = h.doc.dom.commit();
+    assert!(std::sync::Arc::ptr_eq(&first.order, &after_paint.order));
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Clean);
+
+    h.doc.set_inline(detached, "color: rgb(255, 0, 0);");
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::PendingStyle);
+    assert!(h.doc.dom.render());
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Clean);
+
+    h.doc.dom.set_attribute(card, "data-unmatched", "1");
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::PendingStyle);
+    h.doc
+        .dom
+        .add_element_state(card, stylo_dom::ElementState::FOCUS);
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::PendingStyle);
+    assert!(h.doc.dom.render());
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Clean);
+
+    h.doc.dom.note_visual_mutation();
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Full);
+    h.doc.set_inline(card, "background-color: rgb(40, 50, 60);");
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Full);
+    let after_full = h.doc.dom.commit();
+    assert!(!std::sync::Arc::ptr_eq(
+        &after_paint.order,
+        &after_full.order
+    ));
+
+    h.doc.set_inline(card, "opacity: 0.5;");
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::PendingStyle);
+    h.doc.dom.layout();
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Full);
+    let after_opacity = h.doc.dom.commit();
+    assert!(!std::sync::Arc::ptr_eq(
+        &after_full.order,
+        &after_opacity.order
+    ));
+    assert!(!h.doc.dom.scene(&NoImages).is_empty());
+}
+
+#[test]
+fn non_scroll_content_visibility_relevance_flip_rebuilds_paint_order() {
+    use std::sync::Arc;
+
+    use crate::tree::document::VisualDirty;
+
+    let mut h = Harness::new(
+        "page { position: relative; width: 400px; height: 300px; }
+         .auto { position: absolute; left: 0; top: 2000px; width: 100px; height: 80px;
+                 content-visibility: auto; contain-intrinsic-size: 100px 80px; }
+         .child { width: 60px; height: 40px; background-color: rgb(255, 0, 0); }",
+    );
+    let auto_box = h.el(h.root(), "view.auto");
+    let child = h.el(auto_box, "view.child");
+    let initial = h.doc.dom.commit();
+    assert_eq!(
+        h.doc
+            .dom
+            .rounded_layout(child)
+            .map(|r| (r.size.width, r.size.height)),
+        Some((0.0, 0.0))
+    );
+
+    h.doc.dom.add_to_top_layer(auto_box, false);
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Full);
+    let revealed = h.doc.dom.commit();
+    assert!(!Arc::ptr_eq(&initial.order, &revealed.order));
+    assert_eq!(
+        h.doc
+            .dom
+            .rounded_layout(child)
+            .map(|r| (r.size.width, r.size.height)),
+        Some((60.0, 40.0))
+    );
+
+    h.doc.dom.remove_from_top_layer(auto_box);
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Full);
+    let hidden_again = h.doc.dom.commit();
+    assert!(!Arc::ptr_eq(&revealed.order, &hidden_again.order));
+
+    h.doc.set_inline(auto_box, "content-visibility: visible;");
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::PendingStyle);
+    h.doc.dom.layout();
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Full);
+    let visible = h.doc.dom.commit();
+    assert!(!Arc::ptr_eq(&hidden_again.order, &visible.order));
+    assert_eq!(
+        h.doc
+            .dom
+            .rounded_layout(child)
+            .map(|r| (r.size.width, r.size.height)),
+        Some((60.0, 40.0))
+    );
+}
+
+#[test]
+fn sticky_scroll_change_invalidates_paint_order_reuse() {
+    use std::sync::Arc;
+
+    use euclid::default::Vector2D;
+
+    use crate::render::image::NoImages;
+    use crate::tree::document::VisualDirty;
+
+    const CSS: &str = "
+        page { display: flex; width: 300px; height: 200px; }
+        .scroller { display: flex; flex-direction: column; overflow: scroll; width: 300px; height: 200px; }
+        .lead { width: 300px; height: 40px; flex-shrink: 0; }
+        .sticky { position: sticky; top: 0px; width: 120px; height: 40px; flex-shrink: 0;
+                  background-color: rgb(200, 30, 30); }
+        .tail { width: 300px; height: 900px; flex-shrink: 0; }
+    ";
+
+    let mut h = Harness::new(CSS);
+    let scroller = h.el(h.root(), "view.scroller");
+    h.el(scroller, "view.lead");
+    let sticky = h.el(scroller, "view.sticky");
+    h.el(scroller, "view.tail");
+    let initial = h.doc.dom.commit();
+
+    h.doc.dom.scroll_to(scroller, Vector2D::new(0.0, 60.0));
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Clean);
+    assert_eq!(h.hit(20.0, 10.0), Some(sticky));
+
+    h.doc
+        .set_inline(sticky, "background-color: rgb(20, 180, 60);");
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::PendingStyle);
+    h.doc.dom.layout();
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Paint);
+    let after_scroll_paint = h.doc.dom.commit();
+    assert!(!Arc::ptr_eq(&initial.order, &after_scroll_paint.order));
+
+    let mut fresh = Harness::new(CSS);
+    let fscroller = fresh.el(fresh.root(), "view.scroller");
+    fresh.el(fscroller, "view.lead");
+    let fsticky = fresh.el(fscroller, "view.sticky");
+    fresh.el(fscroller, "view.tail");
+    fresh
+        .doc
+        .set_inline(fsticky, "background-color: rgb(20, 180, 60);");
+    fresh.doc.dom.layout();
+    fresh.doc.dom.scroll_to(fscroller, Vector2D::new(0.0, 60.0));
+    fresh.doc.dom.render();
+    crate::paint::equivalence::assert_scenes_identical(
+        &h.doc.dom.scene(&NoImages),
+        &fresh.doc.dom.scene(&NoImages),
+    );
+
+    h.doc.dom.scroll_to(scroller, Vector2D::new(0.0, 600.0));
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Full);
+    let non_composable = h.doc.dom.commit();
+    assert!(!Arc::ptr_eq(
+        &after_scroll_paint.order,
+        &non_composable.order
+    ));
+}
+
+#[test]
+fn anchor_scroll_change_rebuilds_or_invalidates_paint_order() {
+    use std::sync::Arc;
+
+    use euclid::default::Vector2D;
+
+    use crate::tree::document::VisualDirty;
+
+    let mut h = Harness::new(
+        "page { display: flex; flex-direction: column; width: 800px; height: 600px; }
+         view { display: flex; flex-direction: column; flex-shrink: 0; }
+         .cb { position: relative; width: 400px; height: 400px; }
+         .scroller { overflow: scroll; width: 400px; height: 400px; }
+         .content { width: 400px; height: 1000px; }
+         .anchor { anchor-name: --a; width: 40px; height: 30px; margin-top: 250px; }
+         .anchored { position: absolute; position-anchor: --a; position-area: top;
+                     position-try-fallbacks: flip-block; width: 10px; height: 150px;
+                     background-color: rgb(20, 120, 220); }",
+    );
+    let cb = h.el(h.root(), "view.cb");
+    let scroller = h.el(cb, "view.scroller");
+    let content = h.el(scroller, "view.content");
+    h.el(content, "view.anchor");
+    let anchored = h.el(cb, "view.anchored");
+    let initial = h.doc.dom.commit();
+    assert_eq!(
+        h.doc.dom.anchor_outcome(anchored).expect("reported").chosen,
+        0
+    );
+
+    h.doc.dom.scroll_to(scroller, Vector2D::new(0.0, 40.0));
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Clean);
+    h.doc
+        .set_inline(anchored, "background-color: rgb(220, 120, 20);");
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::PendingStyle);
+    let after_scroll_paint = h.doc.dom.commit();
+    assert!(!Arc::ptr_eq(&initial.order, &after_scroll_paint.order));
+
+    h.doc.dom.scroll_to(scroller, Vector2D::new(0.0, 200.0));
+    let after_flip = h.doc.dom.commit();
+    assert!(!Arc::ptr_eq(&after_scroll_paint.order, &after_flip.order));
+    assert_eq!(
+        h.doc.dom.anchor_outcome(anchored).expect("reported").chosen,
+        1
+    );
+    assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Clean);
 }

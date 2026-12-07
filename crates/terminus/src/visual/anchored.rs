@@ -3,71 +3,35 @@
 //! at.
 //!
 //! Layout places an anchor-positioned box against its anchors' *remembered*
-//! scroll offsets (`layout::anchors`), so between two anchor recalculation
-//! points nothing re-lays it out when a scroller between its default anchor
-//! and its containing block moves. What follows the anchor instead is one
-//! node of the frame's space tree, [`SpaceKind::Anchored`], that every record
-//! of the box — its own box, clip, group layer and content — composes
+//! scroll offsets, so between two anchor recalculation points nothing re-lays
+//! it out when a scroller between its default anchor and its containing block
+//! moves. What follows the anchor instead is one node of the frame's space
+//! tree, [`SpaceKind::Anchored`], that every record of the box composes
 //! through, outside its own sticky, animation and scroll nodes: "as if
 //! affected by a transform (before any other transforms)".
 //!
-//! The node's translation is the box's **default scroll shift**. For the
-//! default anchor, the host remembers a *displacement* — Σ sticky shifts −
-//! Σ scroll offsets over the anchor's scroll-adjustment ancestors below the
-//! box's containing block ([`RememberedScroll`]). At compose time
+//! The live and the remembered displacement are snapped to device pixels the
+//! same way, so a box whose scrollers have not moved since its recalculation
+//! point has a shift of exactly zero at any fractional offset. With one
+//! scroller between the anchor and the containing block the box moves exactly
+//! as far as the anchor's pixels do; with more it may differ from them by one
+//! device pixel. The main thread's fit test
+//! ([`Document::default_scroll_shift`]) snaps the same two terms.
 //!
-//! ```text
-//! live  = Σ own(sticky) − Σ offset(scroller) + fixed
-//! shift = mask(snap(live) − snap(remembered))
-//! delta = L · shift
-//! ```
-//!
-//! with `offset(scroller)` the live offset the compose uses for the same
-//! scroll slot, `own(sticky)` the sticky node's own layout-space shift at
-//! those offsets, `fixed` the displacement of the scrollers and sticky boxes
-//! the frame carries no slot for (their offsets cannot move without a
-//! commit), `snap` the device-pixel snap a scroll node applies to its
-//! offset, `mask` zeroing the axes the box does not compensate in, and `L`
-//! the linear part of the box's containing block's world, which maps the
-//! layout-space shift into viewport CSS px. Both displacements are snapped
-//! the same way, so a box whose scrollers have not moved since its
-//! recalculation point has a shift of exactly zero, at any fractional
-//! offset; with one scroller between the anchor and the containing block
-//! the box moves exactly as far as the anchor's pixels do (`round` is odd),
-//! with more it may differ from them by one device pixel. The main thread's
-//! fit test ([`Document::default_scroll_shift`]) snaps the same two terms.
-//!
-//! `position-visibility` rides the same node: a hidden box's node is the
-//! zero map, so the box and everything composed through it — its descendants
-//! on its containing-block chain — draw nothing and hit nothing. A
-//! descendant that escapes that chain (a `position: fixed` box whose
-//! containing block is outside the anchored box) composes through the slot's
-//! second node, [`SpaceKind::AnchoredVisibility`], which the build opens on
-//! the fixed-containing-block context it hands the box's descendants: the
-//! same zero map while the box is hidden, the identity otherwise. Draw and
-//! hit testing read records through their spaces alike, so every
-//! descendant — escaping or not — hides and stops hitting with the box. Its
+//! `position-visibility` rides the same node: a hidden box's node is the zero
+//! map, so the box and everything composed through it draw nothing and hit
+//! nothing. A descendant that escapes its containing-block chain (a
+//! `position: fixed` box) composes through a second node,
+//! [`SpaceKind::AnchoredVisibility`], so it hides with the box too. The
 //! computed `visibility` is untouched (Blink's model; the spec's
-//! `force-hidden` is not a computed value here). Each predicate is evaluated
-//! per sample, on the painter per composed frame and on the main thread per
-//! hit test, from the frame alone:
+//! `force-hidden` is not a computed value here). A box anchored to a hidden
+//! anchored box finds its anchor degenerate and hides too (the spec's chained
+//! case), which is why slots are sampled in an order that puts every anchored
+//! node on an anchor's path first. Ink overflow is taken as the border box.
 //!
-//! - `anchor-valid`: the chosen option references the default anchor and there is none — decided at
-//!   commit.
-//! - `anchor-visible`: the default anchor's computed `visibility` is not `visible`, or its border
-//!   box (ink overflow ≈ border box here) mapped through its live space is fully clipped by one of
-//!   the clips between it and the box's containing block, each mapped through its own live space. A
-//!   hidden anchored box composes through the zero map, so a box anchored to it — or to anything
-//!   inside it — finds its anchor degenerate and hides too (the spec's chained case): slots are
-//!   sampled in an order that puts every anchored node on an anchor's path first.
-//! - `no-overflow`: the margin box shifted by the default scroll shift is not inside the
-//!   inset-modified containing block, whose carried edges (`seldon`'s
-//!   [`seldon::tree::AnchorOutcome::carried_edges`]: a non-`auto` inset's, a `position-area` line
-//!   that is the anchor's own edge) shift with it ([`fits_shifted`]).
-//!
-//! Nothing here is linear in page content: a frame samples its anchored
-//! slots and, for each, the few scroll slots, sticky slots and clips between
-//! its anchor and its containing block.
+//! Nothing here is linear in page content: a frame samples its anchored slots
+//! and, for each, the few scroll slots, sticky slots and clips between its
+//! anchor and its containing block.
 
 use std::ops::Range;
 
@@ -481,7 +445,7 @@ impl PaintOrder {
                 });
             if !invisible && let Some(&Some(item)) = anchors.get(&anchor) {
                 let start = u32::try_from(self.anchor_clips.len()).expect("bounded by the frame");
-                let (mut clip, mut box_clip) = (self.items[item].clip, box_clip);
+                let (mut clip, mut box_clip) = (self.items[item].clip.get(), box_clip);
                 while clip != box_clip {
                     match clip {
                         Some(at) if clip > box_clip => {

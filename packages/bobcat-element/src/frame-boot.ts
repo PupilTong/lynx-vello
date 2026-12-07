@@ -1,100 +1,41 @@
 // The `bobcat:frame-boot` ESM: a nested card's main-thread boot, inside the
 // `ShadowRealm` child `bobcat:frame` created for a `frame` element.
 //
-// It is the page's own boot (the `bobcat:boot` module `bobcat-core` writes in
-// `main/runtime/lib.rs`), in the page's order, minus what a frame does not
-// have: no `Document` is constructed — the child shares the page realm's
-// document, and its `__CreatePage` answers the nested page the `frame`
-// element built in its shadow root, which `framePage` reads and
-// `__BobcatUsePageRoot` makes this realm's page root — and the entry is not
-// imported but loaded synchronously, from the URL the fetched container
-// registered its `root` at. The page data is whatever the parent hands over,
-// as JSON text: `bobcat:frame` hands over the frame's `data` and
-// `global-props` as they stand when this card boots, `{}` for one the frame
-// was never given.
+// It is the page's own boot, in the page's order, minus what a frame does
+// not have: no `Document` is constructed, because the child shares the page
+// realm's document and its page is the nested page the `frame` element built
+// in its shadow root; and the entry is loaded synchronously rather than
+// imported.
 //
 // Once the entry has loaded, a throwing one included, the boot dispatches
-// the frame's `load` at the nested page, this realm's page root (user
-// rulings 2026-10-21 and 2026-10-23): a `__CreateEvent` event, bubbling and
-// composed, whose `detail` is `{statusCode: 0, statusMessage: "success",
-// url}` with `url` the frame's `src` as written. Its path crosses the
-// frame's shadow root into the page, so the listener table invites the realm
-// that holds the frame's handle, whose `bindload` on the frame, listeners on
-// the frame's ancestors and `global-bindEvent` for `load` hear it with
-// `event.target` the frame; this realm's own listeners on its page hear it
-// after them, in the routed dispatch's realm order (the page realm first,
-// then the cards), all inside the host's `dispatchEvent` call. It is
-// web-core's event — `dispatchLynxViewLoadEvent`
-// (`web-core/ts/client/mainthread/elementAPIs/createElementAPI.ts`) dispatches
-// the same `load` at the nested `lynx-view`, inside the card's first
-// `__FlushElementTree`, and makes it cancelable, which nothing is here — at
-// native's time: `FrameElement::SendLoadEvent`
-// (`lynx/core/renderer/dom/fiber/frame_element.cc`) sends its `load` once the
-// bundle is loaded, before the nested instance renders, as this boot sends
-// it before `__BobcatRenderPage`. Native's does not bubble, is also sent for
-// a failed fetch with the error code and message, and comes with a Lepus
-// global `frameLoaded` event; the failure `load` and `frameLoaded` are not
-// built, so a boot that fails before the entry loaded, and a fetch or an
-// import `bobcat:frame` saw fail, dispatch nothing. What any realm's
-// listener throws is that realm's failure, which the host reports, and boot
-// goes on. The parent's listeners run inside the dispatch, so one of them can
-// let go of this card while it boots — a new `src` written in `bindload` —
-// and then boot stops there.
+// the frame's `load` at the nested page (user rulings 2026-10-21 and
+// 2026-10-23), bubbling and composed, so the parent hears it retargeted to
+// the frame. It is web-core's event (`dispatchLynxViewLoadEvent`), not
+// cancelable here, at native's time (`FrameElement::SendLoadEvent`, before
+// the nested instance renders). Native's does not bubble and is also sent
+// for a failed fetch, with a Lepus `frameLoaded` event; those two are not
+// built, so a failed boot dispatches nothing. The parent's listeners run
+// inside the dispatch, so one of them can let go of this card while it
+// boots, and then boot stops there.
 //
 // The card has a background thread of its own, as a frame's card has in
-// native (a nested `LynxTemplateRender`) and in web-core (a nested
-// `lynx-view`'s `BackgroundThread`): this realm creates a `Worker` at
-// `bobcat:bts` named `lynx-bg`, exactly as the page's boot does, and
-// connects it with the card's BTS boot script — the container URL at
-// `#background-thread` — as its entry. The worker is this realm's: what it
-// says is delivered here, and the host keeps this realm while it runs. Its
-// `initialize` carries the parent's `SystemInfo` and the view's native module
-// table, as native's nested view inherits both; its `lynx.setSharedData` is
-// the group's, which every BTS shares.
+// native and in web-core; the worker is this realm's, and the host keeps
+// this realm while it runs.
 //
-// Once the card's load has completed — its first frame presented and its
-// BTS's entry loaded — the host hands this realm the card's
-// `pipeline.loadBundle` performance entry as JSON text, and
-// `__BobcatLoadMetrics` dispatches it at the nested page as Lynx's
-// `loadmetrics` component event, bubbling and composed like `load`, so the
-// parent realm's `bindloadmetrics` on the frame hears it retargeted to the
-// frame. Its `detail` is native's (`LynxFrameView.java`
-// `buildFrameLoadMetricsDetail`): `{url, mode, entry}`, `url` the frame's
-// `src` as written (native's `mUrl`), `mode` always `"standard"` — this
-// engine has no embedded mode — and `entry` the entry's own object. It is
-// sent for every card load, whatever the host observes, as native's
-// `FramePerformanceClient` is attached to every frame's render; native
-// checks for a `loadmetrics` listener before it sends, which the dispatch
-// here needs no check for.
+// The `loadmetrics` event's `detail` is native's
+// (`buildFrameLoadMetricsDetail`). `mode` is always `"standard"` because this
+// engine has no embedded mode, and it is sent for every card load because
+// native attaches its `FramePerformanceClient` to every frame's render.
 //
-// `updateData` and `updateGlobalProps` take each later write of the frame's
-// `data` and `global-props` while this card runs, as the page's own
-// `__BobcatUpdateData` and `__BobcatUpdateGlobalProps` take the view's
-// `update_data` and `update_global_props`, the BTS's `updateCardData` and
-// `updateGlobalProps` included.
-//
-// The card's exposure is its own: its records are events at its elements,
-// whose handles this realm holds, so its BTS hears its own elements alone;
-// its `lynx.stopExposure` lists the elements this realm registered, so it
-// stops this card's elements alone.
-//
-// `dispose` is the other half: `bobcat:frame` calls it when the frame lets
-// go of this card, with a `done` of its own. It stops the card's exposure
-// with `sendEvent` — the elements this realm registered — as native's card
-// sends its exposed elements a last `disexposure` when it is torn down (user
-// ruling 2026-10-16), and lets go of every card a frame of this card's
-// loaded. When the stop queued records they are dispatched at the card's
-// elements in the host's next intersection delivery entry, so `dispose`
-// waits for this realm's next flush of records, which posts the last list
-// to the card's BTS (user ruling 2026-10-20, option A), and for its own
-// frames' cards to do the same; then it disposes of the card's BTS — its
-// app cleanup runs and acknowledges — calls `done`, and closes this realm
-// once the BTS answered. When nothing waits, all of it happens inside
-// `dispose`, as before. The nested page is this card's alone: the parent's
-// `resetFrame`, in `done`, frees it with everything under it, so this
-// realm's page root then names a freed node, which nothing on the way to
-// `closeRealm` reads: `__DestroyLifetime` runs before `done`, before the
-// free, and what the BTS says meanwhile is ignored.
+// The card's exposure is its own: its BTS hears and stops its own elements
+// alone. On `dispose` the card sends its exposed elements a last
+// `disexposure`, as native's card does when it is torn down (user ruling
+// 2026-10-16), and waits for this realm's next flush of records to reach the
+// card's BTS (user ruling 2026-10-20, option A) before it disposes of the
+// BTS. The parent's `resetFrame`, in `done`, frees the nested page, so this
+// realm's page root then names a freed node: nothing on the way to
+// `closeRealm` may read it, which is why `__DestroyLifetime` runs before
+// `done` and what the BTS says meanwhile is ignored.
 //
 // `bobcat:runtime` is imported before `bobcat:element`, as the boot module
 // imports them: the two import each other, and this order is what lets

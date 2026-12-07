@@ -1,99 +1,34 @@
 //! The `frame` tag: a box another card renders into.
 //!
-//! Native's `FrameElement` loads a second Lynx bundle by its `src` and
-//! renders it in a pipeline of its own (`lynx/core/renderer/dom/fiber/
-//! frame_element.cc`); web-core maps `frame` to a nested `lynx-view`
-//! (`web-core/ts/constants.ts:121`), whose shadow root holds the nested
-//! card's `[part="page"]` and its sheets, whose MTS runs in a realm of its
-//! own, and which renders its card on `connectedCallback` and disposes of it
-//! on `disconnectedCallback` (`web-core/ts/client/mainthread/LynxView.ts`).
-//! This engine follows web-core's structure over one document, as a custom
-//! element ability (user ruling): the element, its shadow root and the
-//! nested page in it are this component's, and the realm that renders the
-//! card is a `ShadowRealm` child of the MTS realm, which `bobcat:frame`
-//! creates and disposes of.
+//! This engine follows web-core's structure (a nested `lynx-view`) over one
+//! document, as a custom element ability (user ruling): the element, its open
+//! shadow root and the nested page in it are this component's, and the realm
+//! that renders the card is a `ShadowRealm` child of the MTS realm, which
+//! `bobcat:frame` creates and disposes of.
 //!
-//! # The component
+//! The page belongs to the card, not to the frame: a card the frame lets go
+//! of takes its page and its shadow sheets with it, and the next card gets a
+//! fresh page, so a card's realm never meets the next card's nodes. The
+//! shadow root has no slot, so light children never render, which is native's
+//! "a frame cannot adopt any child" without refusing the insertion.
 //!
-//! [`Frame`] attaches an open shadow root when the element is constructed
-//! and appends the nested page to it: a `page` element with web-core's
-//! `part="page"`. The page belongs to the card, not to the frame: a card the
-//! frame loads renders under the page the frame holds then ([`nested_page`]
-//! is how the host's `framePage` finds it), and a card it lets go of takes
-//! its page with it, everything under the page and the sheets on the shadow
-//! root included; [`reset_frame`] frees them and builds a fresh page for the next
-//! card, as web-core's nested `lynx-view` renders each card into a page of
-//! its own. A card's realm therefore never meets the next card's nodes, and
-//! a node of the old page names nothing once it is freed. There is no
-//! shadow sheet and no slot. With no
-//! slot, the frame's light children are assigned nowhere and never render,
-//! which is native's "a frame element cannot adopt any child"
-//! (`frame_element.cc`, `OnNodeAdded`) without refusing the insertion.
-//! No attribute is observed here: `src`, `data` and `global-props` are
-//! `bobcat:frame`'s, in JavaScript, which `bobcat:element` calls after
-//! writing them, and `auto-width` and `auto-height` act through the UA
-//! rules alone.
+//! Connection changes are queued as component events rather than acted on,
+//! because the callback holds the document; the runtime dispatches them to
+//! the realm that holds the frame's handle.
 //!
-//! What the component does observe is its connection: each
-//! `connectedCallback` and `disconnectedCallback` queues a
-//! [`ComponentEvent::Frame`](super::ComponentEvent::Frame), which the
-//! runtime dispatches at the frame as the internal event
-//! `bobcat:frameconnected` or `bobcat:framedisconnected`, out of the mutation
-//! that caused it, so the realm that holds the frame's handle hears it. A
-//! reaction queues and never acts, because the callback holds the document.
+//! `contain: strict`, web-core's `lynx-view` containment, makes the frame's
+//! size independent of the card in it. `auto-height` relaxes it to inline-size
+//! containment, as web-core does. `auto-width` is native's alone, and native
+//! is what this follows (user ruling); CSS has no containment of the height
+//! alone, so an `auto-width` frame with no author height takes its content's
+//! height too, where native leaves it 0 tall (a gap accepted by the same
+//! ruling). Both attributes are matched with `:not([…="false"])` because
+//! `__SetAttribute` writes `false` as the string `"false"`.
 //!
-//! # The UA rules
-//!
-//! The common box block of [`super::ua_sheet`] — a border box,
-//! `position: relative`, `overflow: clip`, zero minimums — and
-//! [`UA_RULES`]: `display: flex`, whatever `defaultDisplayLinear` says,
-//! and `contain: strict`, web-core's `lynx-view` containment
-//! (`web-core/css/index.css:7-18`). Strict containment makes the frame's
-//! size independent of what renders in it: it is what its author and its
-//! container give it. Under the default linear page, that is stretched
-//! across the page's width and 0 tall with no author height and no
-//! `auto-height`; a row stretches its height instead. The nested page is a
-//! `page`, so the UA sheet sizes it 100% of the frame, which is web-core's
-//! `[part="page"] { width: 100%; height: 100% }`
-//! (`web-core/css/index.css:47-55`).
-//!
-//! Two boolean attributes let the nested card's content size the frame.
-//! Each is a selector over the attribute and `:not([…="false"])`, as
-//! `image[auto-size]` is ([`super::image`]), because `__SetAttribute`
-//! writes `false` as the string `"false"`.
-//!
-//! - `auto-height`, on which native and web-core agree, relaxes the containment to `inline-size
-//!   layout paint style`. That is web-core's `lynx-view[auto-height] { contain: content }` over the
-//!   `container-type: inline-size` every `lynx-view` has (`web-core/css/index.css:7-45`), which
-//!   together contain the width alone. Native lays the nested card out with an unspecified height
-//!   (`LynxFrameView.java:199-208`) and gives the frame the height the card reports
-//!   (`FrameShadowNode.java:57-83`).
-//! - `auto-width` is native's alone, and native is what this follows (user ruling). Native lays the
-//!   nested card out with an unspecified width (`LynxFrameView.java:188-197`), and
-//!   `FrameShadowNode.measure` gives the frame the width the card reports wherever its own width is
-//!   not `EXACTLY`: an author width or a stretch still wins, and min and max still clamp. Here that
-//!   is `contain: layout paint style`, no size containment at all, so the frame's width is its
-//!   content's on an axis nothing makes definite, as any flex box's is. The rule comes after
-//!   `auto-height`'s at the same specificity, so a frame with both attributes takes it. The gap,
-//!   accepted by the same ruling: CSS has no containment of the height alone, so an `auto-width`
-//!   frame with no author height takes its content's height too, where native leaves it 0 tall.
-//!
-//! The nested page needs no rule of its own for either. Its `height: 100%`
-//! of an indefinite height behaves as `auto`, so its content's height is
-//! an `auto-height` frame's; its `width: 100%` is cyclic in the frame's
-//! intrinsic size contribution, which takes it as `auto` (css-sizing-3
-//! §5.2.1), so its content's width is an `auto-width` frame's. Either way
-//! the page then fills what the frame became.
-//!
-//! `preset-width` and `preset-height` are accepted and do nothing. Native
-//! hands them to the nested card as its viewport until the frame has a
-//! content rect of its own (`LynxFrameView.java:106-110`, `149-156`) and
-//! never sizes the frame's box by them; web-core reads neither. Here the
-//! nested page lays out in the same pass as the frame, so there is no
-//! moment before the frame has a size. `enable-multi-async-thread` is
-//! native's choice of threads for the nested card
-//! (`LynxFrameView.java:103-105`), which web-core does not read either: it
-//! is accepted and does nothing.
+//! `preset-width`, `preset-height` and `enable-multi-async-thread` are
+//! accepted and do nothing: the nested page lays out in the same pass as the
+//! frame, so there is no moment before the frame has a size, and web-core
+//! reads none of them.
 
 use terminus::link::{CustomElement, NodeId, ShadowRootMode};
 

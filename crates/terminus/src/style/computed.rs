@@ -3,32 +3,16 @@
 //! `el.computedStyleMap()` answers, served straight off the style the last
 //! flush left on the node.
 //!
-//! Neither entry point runs style, layout or paint. They read the styles the
-//! last completed pass produced and — for the resolved set — the box that pass
-//! measured, so an element that has never been flushed answers `None`/empty and
-//! a mutation made after the last flush is invisible here until the caller
-//! flushes. That is deliberate: the readback is a pure query, and the embedder
-//! decides when a pipeline pass runs.
+//! Neither entry point runs style, layout or paint, so a mutation made after
+//! the last flush is invisible until the caller flushes. That is deliberate:
+//! the readback is a pure query, and the embedder decides when a pipeline
+//! pass runs.
 //!
-//! Two name spaces meet here and only one of them is stylo's full longhand
-//! table. The fork compiles a set of non-authorable longhands
-//! (`LYNX_INTERNAL_LONGHANDS` in `properties/data.py` — `writing-mode`,
-//! `float`, `mix-blend-mode`, `rotate`, `zoom`, `column-count`, …) that the
-//! cascade needs as storage but that never enter the name map. One more,
-//! `-servo-top-layer` (`LYNX_UA_LONGHANDS`), is in the name map but parses
-//! only in a UA-origin sheet (`enabled_in = "ua"`). All of them have a
-//! `name()`, and the internal ones pass [`NonCustomPropertyId`]'s
-//! `enabled_for_all_content` check, so enumeration has to filter them back
-//! out by asking the author parser whether it would accept the name — which
-//! is what [`PropertyId::parse_enabled_for_all_content`] answers (it refuses
-//! both kinds), and why the enumeration below round-trips every name through
-//! it.
-//!
-//! Logical longhands (`margin-inline-start` and friends) stay in the
-//! enumeration under their logical names; stylo physicalizes them against the
-//! element's writing mode as it serializes
-//! (`ComputedValues::computed_or_resolved_value`), so `margin-inline-start` and
-//! `margin-left` report the same text in a horizontal-tb ltr element.
+//! The fork compiles non-authorable longhands (`LYNX_INTERNAL_LONGHANDS`)
+//! that the cascade needs as storage, and a UA-only one (`-servo-top-layer`).
+//! They pass the `enabled_for_all_content` check, so enumeration filters them
+//! out by round-tripping every name through
+//! [`PropertyId::parse_enabled_for_all_content`], which refuses both kinds.
 
 use std::collections::HashSet;
 

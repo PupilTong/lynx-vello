@@ -1,27 +1,9 @@
-//! `<frame src>` end to end, over a real view: the page realm's
-//! `__CreateFrame` and `__SetAttribute(frame, "src", …)`, `bobcat:frame`'s
-//! fetch and `ShadowRealm`, `bobcat:frame-boot` running the nested card's
-//! `root` in the child under the frame's nested page and connecting the
-//! card's own background thread, a `Worker` the child creates, the frame's
-//! `data` and `global-props`, which the card boots with and takes as updates
-//! on both threads, and the frame's connection and disconnection, which the
-//! custom element queues and `bobcat:frame` turns into a load and a
-//! disposal that waits for the card's background thread. Then input events
-//! inside a frame, which the kernel's walk delivers to each listening realm
-//! once, at the path's top: the page realm first, then each card's realm,
-//! each walking the steps it holds handles for. Then exposure and the nested
-//! lifecycle: each record is an event at its element and each connection an
-//! event at its frame, which the listener table hands the realm holding the
-//! handle, so each card's BTS hears its own elements, a card's
-//! `stopExposure` stops its own, a card let go of sends its last
-//! `disexposure` list before its BTS is disposed of and its page reset, and
-//! a frame a card created is that card's to load and let go of.
+//! `<frame src>` end to end, over a real view: loading a nested card into a
+//! `ShadowRealm` and booting its background thread, its page data on both
+//! threads, its connection and disposal, input events inside a frame, and
+//! exposure and lifecycle events reaching the card whose elements they are.
 //!
-//! The host stands in for a container installer: it answers the plain fetch
-//! of the card's URL, and serves `<url>/root.js` (the card's root as an MTS
-//! entry, `MTS_CHUNK_PREAMBLE` and then the body), `<url>/style-info.css`
-//! (its page CSS) and `<url>#background-thread` (its BTS boot, here a
-//! stand-in that logs what the BTS is handed), which is what
+//! The host stands in for a container installer: it serves what
 //! `bobcat-source`'s `BundleInstaller` registers for a fetched full card.
 
 use std::sync::Arc;

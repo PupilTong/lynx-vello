@@ -239,15 +239,27 @@ to its views yet, though `ViewSources` takes both as JSON text. See
 `crates/bobcat-cli/SERVER.md` for examples.
 
 Axum accepts HTTP requests concurrently, but a bounded FIFO of eight waiting
-jobs feeds one dedicated capture thread — the embedder thread for each job. It
-starts a fresh `LynxGroup`, constructs its non-`Send` `LynxView`, builds a
-`Painter` over `DrawTarget::Offscreen` beside it and attaches the two; both
-stay on that thread, the view because it owns the host's resource system and
-the painter because it owns the GPU target. It settles on a plain frame
-interval, one frame per step (`painter.post_frame()`, `view.pump()` on every
-wakeup until the view has serviced the post, `painter.draw_posted(…)`), and
-returns its RGBA capture. Dropping that view releases its group, including the Lynx
-main thread, QuickJS runtime and Stylo pool; no runtime is shared across jobs.
+jobs feeds one dedicated capture thread — the embedder thread for each job. That
+thread keeps a warm `LynxGroup` (sharing its `bobcat-main` thread, `bobcat-workers`
+thread, both QuickJS runtimes built with `memory_limit: None` along with their
+atoms, shapes, and GC heaps, and `StylePool`) and lazily initializes a
+persistent `Painter` over `DrawTarget::Offscreen` beside it (retaining its GPU
+device, rasterizer, and filter/vector texture caches), resizing the painter when
+request dimensions change (`painter.resize`) and attaching it to each job's
+fresh, non-`Send` `LynxView`; both stay on that thread, the view because it owns
+the host's resource system and the painter because it owns the GPU target. It
+settles on a plain frame interval, one frame per step (`painter.post_frame()`,
+`view.pump()` on every wakeup until the view has serviced the post,
+`painter.draw_posted(…)`), and returns its RGBA capture. An RAII session guard
+detaches the painter (`painter.detach()`, clearing per-view frame, scroll,
+gesture, image, and timing state) before dropping the view on every exit path;
+healthy captures that saw no `WorkerEnded` retain the group and await
+`LynxGroup::wait_idle()` (bounded by a 2 s drain timeout, guaranteeing zero live
+views on `bobcat-main` and zero live worker realms on `bobcat-workers` so
+`sharedObject` is cleared, without resetting QuickJS runtime heaps or GPU
+caches) plus stale wakeup drain before the next job, while errors, timeouts, or
+`WorkerEnded` discard the group and any `Render` or GPU failure discards the
+broken painter so the next job rebuilds cleanly.
 BMP encoding runs on Tokio's blocking pool after the view is gone, so it cannot
 retain the view or hold the GPU lane. Queue saturation and an unavailable
 worker are 503, input/render failures 422, encoding failures 500, and
@@ -267,8 +279,9 @@ system without filesystem extraction. ZIP validation errors are 400;
 unsupported source/rendering errors remain 422. Source-based native bundles
 require a `root` module; real bytecode remains unsupported. It listens on all
 IPv4 and IPv6 interfaces and has no auth, TLS, or CORS. Captures still require
-trusted JavaScript: fresh groups on a capture thread do not provide UI Judge's
-process isolation, and page subresources use the ordinary resource transport.
+trusted JavaScript: reusing a `LynxGroup` on the capture thread (even after
+draining per-view realms with `wait_idle`) does not provide UI Judge's process
+isolation, and page subresources use the ordinary resource transport.
 `timeoutMs` cannot preempt synchronous QuickJS execution, GPU driver calls, or
 synchronous view teardown. Source fetching, HTTP policy, BMP encoding,
 queueing, and server lifecycle stay outside core.

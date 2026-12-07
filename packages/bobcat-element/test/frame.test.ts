@@ -1,14 +1,10 @@
 // `bobcat:frame`: what a frame's `src`, `data`, `global-props`, connection and
 // disconnection do in the realm that holds its handle, over stand-ins for the
-// host members it reaches (`resolveUrl`, `fetchResource`, `resetFrame` and
-// the `Future` trio), for the diagnostics pair, and for `ShadowRealm`.
+// host members it reaches, the diagnostics pair and `ShadowRealm`.
 //
-// The `Future` class is the real one; its settle is driven through its own
-// `__BobcatSettleFuture`, as the host's epilogue drives it. The child half —
-// `bobcat:frame-boot` rendering the card under the nested page — runs
-// against the real realm in crates/bobcat-core/src/main/runtime/tests.rs and
-// frame_tests.rs. The collection path (a collected frame handle disposes of
-// its card) needs a collector this suite cannot drive; frame_tests.rs runs it.
+// The `Future` class is the real one. The child half runs against the real
+// realm in crates/bobcat-core/src/main/runtime/frame_tests.rs, and so does the
+// collection path, which needs a collector this suite cannot drive.
 
 import { beforeEach, describe, expect, it, rstest } from "@rstest/core";
 

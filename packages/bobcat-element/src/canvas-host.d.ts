@@ -1,36 +1,16 @@
 /**
  * The canvas members of `bobcat-internal:host`, in every realm kind: the
- * Canvas 2D API as functions over ids. They are the surface an embedder's
- * native-module ES module (`lynx:<name>`, `NativeModule::esm` in
- * `crates/bobcat-core/src/native_module.rs`) and the engine's built-in
- * modules call. Nothing checks the caller, and no realm has an
- * `OffscreenCanvas` class or any other canvas global.
- * `crates/bobcat-core/docs/canvas.md` describes them, and
- * `crates/bobcat-core/src/canvas/` implements them.
+ * Canvas 2D API as functions over ids, for an embedder's native-module ES
+ * module and the engine's built-in modules. Nothing checks the caller, and
+ * no realm has an `OffscreenCanvas` class or any other canvas global.
+ * `crates/bobcat-core/docs/canvas.md` describes them.
  *
- * The member contract:
+ * A member converts nothing, and a failure the HTML Standard defines throws
+ * nothing: the member answers the exception's name as a string
+ * (`CanvasErrorName`), and the caller decides what to do with it.
  *
- * - A member converts nothing. Arguments are numbers, strings, booleans,
- *   and a fixed-length `ArrayBuffer` with the offset and length of the bytes
- *   to read in it; lists of numbers are trailing arguments.
- * - A value of the wrong type, or an id naming nothing of the kind the
- *   member takes, throws the bridge's `InternalError`, whose message starts
- *   with the member's full name.
- * - A failure the HTML Standard defines throws nothing: the member answers
- *   the exception's name as a string (`CanvasErrorName`), and the caller
- *   decides what to do with it.
- * - A member that answers several numbers answers a `Float64Array`'s bytes
- *   as an `ArrayBuffer`.
- *
- * Each canvas, path, gradient, pattern and image bitmap is an entry of the
- * realm's own table under an id, from 1 and never reused. An entry lives
- * until `canvasDrop(id)`, `canvasDetach(id)` or the realm's end; nothing
- * drops one when the caller stops using its id. A canvas `target` names a
- * canvas; the path members also take a path's id there. A `which` selects
- * one attribute of a shared getter and setter, in the order its comment
- * lists. `fillStyle`, `strokeStyle`, `shadowColor` and `font` have setters
- * only: `canvasSetColor` and `canvasSetFont` answer the serialization of
- * what they set, and nothing reads the value back.
+ * An entry lives until `canvasDrop(id)`, `canvasDetach(id)` or the realm's
+ * end; nothing drops one when the caller stops using its id.
  *
  * The bytecode an embedder compiles with `compile_native_module_esm` is
  * tied to one engine build: a view refuses bytecode another build wrote. A

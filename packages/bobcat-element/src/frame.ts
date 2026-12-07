@@ -2,136 +2,45 @@
 // holds its handle — the parent half of a nested card.
 //
 // The `frame` custom element (`bobcat-core`'s `main/tree/frame.rs`) holds the
-// nested page, `page[part=page]` in its shadow root, which belongs to the
-// card rendered under it: letting go of a card frees its page, and the next
-// card gets a fresh one. Which card renders, what that card is given, and
-// when it is let go of, is this module's, over four inputs:
+// nested page in its shadow root, which belongs to the card rendered under
+// it: letting go of a card frees its page, and the next card gets a fresh
+// one. Which card renders, what that card is given, and when it is let go
+// of, is this module's. The listener table invites the realm that holds the
+// frame's handle to its connection events, so a frame a card created is that
+// card's to load and let go of, at any depth, as each web-core nested
+// `lynx-view` hears its own `connectedCallback` and `disconnectedCallback`.
 //
-// - `frameSourceChanged`, which `bobcat:element` calls after it has written
-//   `src` to a frame's node;
-// - `frameDataChanged`, which it calls after it has written `data` or
-//   `global-props`, with the text the attribute now holds;
-// - `frameConnectionChanged`, which `bobcat:element`'s own listener calls
-//   for each `bobcat:frameconnected` and `bobcat:framedisconnected` event the
-//   host dispatches at the frame, one per connection and disconnection the
-//   custom element queued, out of the mutation that caused it. The listener
-//   table invites the realm that holds the frame's handle, so a frame a card
-//   created is that card's to load and let go of, at any depth, as each
-//   web-core nested `lynx-view` hears its own `connectedCallback` and
-//   `disconnectedCallback`.
+// A `null`, empty or unchanged `src` does nothing, as native's
+// `FrameElement::OnSetSrc` and web-core's `LynxView` both keep the running
+// card. A load always starts in a later microtask, so a start is never inside
+// the `__SetAttribute` that asked for it.
 //
-// The steps:
+// Every boot reads the last `data` and `global-props` written, as web-core's
+// `LynxView` renders every card with its current `initData` and
+// `globalProps`; native boots a new `src` with none, and this follows
+// web-core (a user ruling). A disconnection lets go of the card and a
+// connection loads it again, as web-core's `LynxView` does, so moving a
+// frame re-renders it. A frame whose handle is collected while it still has
+// a card lets go of it too, through a `FinalizationRegistry`, so no orphan
+// child is left running on its timers.
 //
-// 1. A `null` or empty `src` does nothing: the frame keeps the card it has,
-//    as native's `FrameElement::OnSetSrc` ignores a `src` it cannot load
-//    (`lynx/core/renderer/dom/fiber/frame_element.cc`) and web-core's
-//    `LynxView` keeps its running card when `url` is removed
-//    (`web-core/ts/client/mainthread/LynxView.ts`). So does the `src` the
-//    frame already has, as native skips an unchanged `src` and web-core an
-//    unchanged `url`. A new `src` lets go of the frame's current card first
-//    (`teardown`) and loads the new one, connected or not: a frame given a
-//    `src` while detached renders into its nested page all the same.
-// 2. `src` is resolved against the view's base URL (`resolveUrl`), once per
-//    load, into the card's URL `U`, and `fetchResource(U)` fetches the
-//    container: its installer (`BundleInstaller`) registers the card's
-//    `root` at `<U>/root.js`, its StyleInfo at `<U>/style-info.css` and its
-//    BTS boot at `U#background-thread` before the fetch settles. `true` is a
-//    container this view already fetched, which still starts in a later
-//    microtask, so a start is never inside the `__SetAttribute` that asked
-//    for it.
-// 3. Once it settles, a fresh `ShadowRealm` imports `bobcat:frame-boot`'s
-//    `boot`, `dispose`, `updateData` and `updateGlobalProps`, and calls
-//    `boot` with primitives alone — the frame's node id, `U`, `src` as
-//    written, the frame's `data` and `global-props` as they stand at that
-//    moment and `SystemInfo`, each as JSON text, and the view's native module
-//    table — which renders the card under the frame's nested page and
-//    connects the card's own BTS Worker, which the child realm creates and
-//    owns. The child's boot also fires the frame's `load`: once the card's
-//    entry has loaded, a throwing one included, it dispatches a bubbling,
-//    composed `load` at its nested page with the `detail`
-//    `{statusCode: 0, statusMessage: "success", url: src}`, whose path
-//    crosses the frame's shadow root, so this realm's `bindload` on the
-//    frame, its listeners on the frame's ancestors and its
-//    `global-bindEvent` for `load` hear it, retargeted to the frame, before
-//    the card's own listeners do. That is web-core's event
-//    (`dispatchLynxViewLoadEvent`, which also makes it cancelable and
-//    dispatches it inside the card's first flush) at native's time, before
-//    the card renders; native's `FrameElement::SendLoadEvent` does not
-//    bubble and is also sent for a failed fetch, with its error, and native
-//    adds a Lepus global `frameLoaded` event, neither of which is built: a
-//    failed fetch or import here, and a boot that fails before the entry
-//    loaded, fire nothing.
-// 4. A frame keeps its `data` and `global-props` as JSON text, `{}` until
-//    one is written. A write takes a plain object alone — a non-null,
-//    non-array object, which `bobcat:element` hands over as its JSON text,
-//    or text that parses to one — and ignores anything else (a number, a
-//    boolean, an array, text that is not JSON), which leaves the frame as it
-//    was. Before the card booted, including while its fetch or its import is
-//    in flight, a write only replaces what `boot` reads. Once it booted,
-//    every write is also handed to it, equal to the last one or not: `data`
-//    as the page's own `updateData` takes it (the card's `processData` with
-//    the default processor, then its `updatePage`), `global-props` as the
-//    page's `updateGlobalProps` merges it — what web-core's `lynx-view` does
-//    with a new `data` or `globalProps` for its running card
-//    (`LynxView.ts:228-276`). A removal makes what the next boot reads `{}`
-//    and leaves the running card as it is.
-// 5. Every boot reads the last values written: the first, a new `src`'s,
-//    and a reconnected frame's, as web-core's `LynxView` renders every card
-//    with its current `initData` and `globalProps` (`#render`,
-//    `LynxView.ts:500-560`). Native boots a new `src` with none; this
-//    follows web-core (a user ruling).
-// 6. A disconnection lets go of the card, as web-core's `LynxView` disposes
-//    of its card on `disconnectedCallback`; a connection loads the frame's
-//    `src` again if nothing is loaded or loading, as `connectedCallback`
-//    renders it. Moving a frame is both, so it re-renders.
-// 7. A frame whose handle is collected while it still has a card — it was
-//    given a `src` and never connected — lets go of it too, through this
-//    module's `FinalizationRegistry`, so no orphan child is left running on
-//    its timers.
-//
-// Letting go (`teardown`) is the child's `dispose`, handed a `done` the child
-// calls once its card's last `disexposure` list is posted to its BTS — at
-// once when its exposure stop queued nothing, or after the host's next
-// intersection delivery entry dispatched those records at the card's
-// elements, which are still live because the nested page is not reset
-// before — and then, in `done`, `resetFrame(frameId)`, which frees the
-// nested page with everything under it and the sheets on the frame's shadow
-// root, and builds the next card's page. The old card's listener
-// registrations and exposure registrations, the ones its stop left stopped
-// included, go with its nodes, so no dispatch calls it again for a name it
-// held on them, and the next card starts with nothing stopped, in a realm
-// of its own. Until `done` the
-// frame's handle is held by it, so the nested page stays, and a load of the
-// frame waits: a new `src`'s card, fetched or not, boots only into the fresh
-// page. The child's `dispose` lets go of the frames its own card loaded,
-// waiting for their last lists too, and starts its card's disposal: the
-// card's BTS runs its app cleanup and acknowledges, the child terminates the
-// Worker, and only then calls `closeRealm`. Until then the child stays, for
-// the host keeps a realm whose worker still runs; it is freed outside every
-// JavaScript call once it closed. The frame keeps its `src`, its `data` and
-// its `global-props`, which the next boot reads, and a new `src` boots into
-// the fresh nested page without waiting for the old card's BTS to
+// Letting go waits for the child's `done` before `resetFrame` frees the
+// nested page, because the card's last `disexposure` records are dispatched
+// at its elements, which must still be live. A new `src`'s card boots only
+// into the fresh page, but does not wait for the old card's BTS to
 // acknowledge.
 //
 // Every step checks that the frame still wants this load: a later `src` or a
 // teardown bumps the frame's generation, and a fetch or an import that
 // settles for an earlier one starts nothing.
 //
-// What the nested card does is the child's to report: a failure in the child
-// reports there, through the same diagnostics pair, and its `boot` answers
-// `false` for it, so nothing here reports it a second time; its update
-// functions report what they meet there, too. What fails here — the fetch,
-// the realm, the import, a call into the child that throws across the
-// boundary — is one diagnostic naming `src`. Nothing ends, and the frame
-// stays empty.
+// A failure in the child reports there, and its `boot` answers `false` for
+// it, so nothing here reports it a second time. What fails here is one
+// diagnostic naming `src`; nothing ends, and the frame stays empty.
 //
 // The per-frame state lives on the handle, under a symbol of this module,
-// for the reason every per-handle record in `bobcat:element` does: QuickJS's
-// `WeakMap` holds its values strongly. Every input arrives with the handle,
-// so a frame whose handle another realm holds is nothing to this realm. The
-// states with a load started are also in `loaded`, and those whose nested
-// page waits for a closed card's last list in `owing`, both for
-// `__BobcatCloseFrames`; a state holds no handle, so neither keeps one
+// because QuickJS's `WeakMap` holds its values strongly. A state holds no
+// handle, so the sets that list states for `__BobcatCloseFrames` keep none
 // alive.
 
 import { fetchResource, resetFrame, resolveUrl } from "bobcat-internal:host";

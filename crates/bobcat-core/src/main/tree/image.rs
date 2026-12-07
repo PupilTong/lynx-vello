@@ -1,197 +1,47 @@
-//! The `image` component joins how Lynx *writes* a picture and what the
-//! engine can lay out and paint.
+//! The `image` component joins how Lynx *writes* a picture (attributes on an
+//! `image` element) and what the engine can lay out and paint (replaced
+//! content): it reflects the attributes into the element's sources and owns
+//! the UA rules that shape the box it draws into ([`UA_RULES`]).
 //!
-//! Script names a picture with an attribute — `__CreateImage()` builds an
-//! `image` element and `__SetAttribute(element, 'src', …)` writes the source
-//! on it — while everything downstream speaks replaced content: the source
-//! reaches the host's resource system, the completed load reports an intrinsic
-//! size back, and the paint walk draws the bitmap into the content box. So
-//! this module owns both halves of the join: a [`terminus::link::CustomElement`]
-//! reflecting the attributes into the element's sources ([`ImageSources`]),
-//! which put the picture the element shows on its replaced box in
-//! [`terminus`], and the UA rules that decide what shape the box it draws into
-//! has ([`UA_RULES`]).
+//! `mode`, `auto-size` and the rest of what a picture's shape depends on are
+//! attribute selectors, not node state: that is web-core's own spelling, it
+//! costs `terminus` no per-node field, and author CSS outranks the attribute.
+//! `blur-radius` is a presentational hint instead, because its value is a
+//! length the sheet cannot spell as a finite set of literals; it removes its
+//! hint before setting a new one, since an unparsable value is a no-op that
+//! would keep the previous radius. A `load` or `error` known at the
+//! `__SetAttribute` that names the source arrives inside a JavaScript call,
+//! where nothing may dispatch, so it is queued for the entry's epilogue.
 //!
-//! # Which attribute becomes what
+//! An `<image>` box is CSS-sized, never bitmap-sized. `<image>` is a Lynx tag,
+//! not `<img>`, so the standards policy follows Lynx: native measures it as a
+//! childless leaf (zero on any axis without a constraint), and web-core gets
+//! the same with `contain: strict`. Sizing it from the bitmap, as the
+//! replaced-content path would for free, would be an "improvement" the policy
+//! forbids. `contain: size` is the CSS spelling, and a normal declaration on
+//! purpose, so that `image[auto-size]`'s `contain: none` can outrank it.
 //!
-//! Four of the tag's attributes are reflected, and they reach the engine
-//! three different ways; `loop-count` and `autoplay` are read rather than
-//! reflected, when an animated `src` loads ([Animated images](#animated-images)).
+//! `auto-size` is the opt-out, and native's measurement under it is what CSS
+//! does for a replaced element with `max-width: 100%; max-height: 100%`, which
+//! web-core also writes. The maxima stop a size transferred through the ratio
+//! from overflowing the parent; they clamp without re-deriving the other axis,
+//! as both references do. Under `auto-size` web-core makes `mode` and
+//! `blur-radius` inert as a side effect, not a decision; native keeps both
+//! live, and so does this engine. A placeholder can size an `auto-size` box
+//! until `src` has pixels, as on iOS and web-core; Android sizes from `src`
+//! alone.
 //!
-//! `src` and `placeholder` are the two *sources*, named on the element's
-//! record in [`ImageSources`] under [`ImageRole::Source`] and
-//! [`ImageRole::Placeholder`] respectively. They are concurrent, not a
-//! fallback chain — [`super::image_sources`] owns that model and
-//! `docs/tracking/media-resources.md` carries the 2026-09-17 ruling behind
-//! it; the reflection relays the strings, identically for both, with an empty
-//! value meaning no source at all.
+//! The rules must stay after the container rules in the UA sheet: `image > *`
+//! only ties with their `display` rules, so source order decides, and a test
+//! guards the order rather than a selector list that would be a snapshot of
+//! today's tags. A `text` inside an `image` is hidden like any other child.
+//! Inside a `text`, an image keeps `contain: size`, which follows native
+//! rather than web-core.
 //!
-//! `mode`, `auto-size` and the rest of what a picture's *shape* depends on are
-//! attribute selectors in [`UA_RULES`], not node state. That is web-core's own
-//! spelling (`x-image.css`), it costs `terminus` no per-node field, and it leaves
-//! author CSS outranking the attribute the way PR #261 left `text-overflow`
-//! outranking its own.
-//!
-//! `blur-radius` is a presentational hint, because its value is a length this
-//! sheet cannot spell as a finite set of literals. It reflects into
-//! `filter: blur(…)`.
-//!
-//! Writing `src` can also *settle* it in the same call: naming a URL is what
-//! asks the document for it, so a URL this document has already seen settle
-//! answers at once rather than through a later report. That answer is a `load` or
-//! an `error` this element owes, and it arrives in the middle of a JavaScript
-//! call — inside the `__SetAttribute` that wrote the attribute — where nothing
-//! may dispatch. So it is queued in [`ComponentEvents`], which the runtime drains
-//! in the epilogue of the entry that produced it; `docs/runtime-architecture.md`
-//! has the entry boundary, and [`crate::realm::owner`] the epilogue's order.
-//!
-//! What is deliberately still missing: `cap-insets` (a 9-slice composite the
-//! paint layer has no primitive for).
-//!
-//! # Animated images
-//!
-//! An animated `src` plays under a playhead of the element's own, in a
-//! picture of its own ([`super::image_sources`] has the lifetime): native
-//! Lynx's surface, the behaviour Android and iOS share and iOS's where they
-//! share none (`docs/picture-source-design.md`, "Animated images").
-//! `loop-count` and `autoplay` are read when the `src` loads, so neither is
-//! observed here. The four UI methods are this component's
-//! ([`CustomElement::invoke`]): `startAnimate` restarts at the first frame
-//! from any state, `pauseAnimation` stops advancing and keeps the frame
-//! shown, `resumeAnimation` continues from the paused position or, after a
-//! stop or the final loop, from the first frame, and `stopAnimation` stops
-//! advancing and moves the position to the first frame while the frame shown
-//! stays. Each answers code 0 with native's message as its data, whether or
-//! not anything was playing; a call on an element showing no animated `src`
-//! changes nothing. The control reaches the host with the entry's other
-//! requests, and the events it causes (`currentloopcomplete`,
-//! `finalloopcomplete`) come back with the host's reports, so none is fired
-//! inside the call. `startplay`, `currentloopcomplete` and
-//! `finalloopcomplete` are queued in [`ComponentEvents`] like `load`, each
-//! with an empty detail.
-//!
-//! # An `<image>` box is CSS-sized, never bitmap-sized
-//!
-//! This is the one non-obvious rule, and `contain: size` is the whole of its
-//! implementation. `<image>` is not `<img>`: it is a Lynx tag, so `AGENTS.md`'s
-//! standards policy puts it in the second bucket, where the engine implements
-//! what Lynx does rather than what the nearest W3C feature would do.
-//!
-//! What Lynx does is give the tag no measurement at all. Native refuses to
-//! build a platform layout node for `image` unless it carries `auto-size`
-//! (`LayoutContext::NoNeedPlatformLayoutNode`,
-//! `core/renderer/ui_wrapper/layout/layout_context.cc`, whose table is exactly
-//! `{"image": {"auto-size"}}`), which leaves starlight measuring it as a
-//! childless leaf: `LayoutObject::UpdateMeasureWithLeafNode`
-//! (`core/renderer/starlight/layout/layout_object.cc`) writes the constraint on
-//! a definite axis and **zero** on every other one. No intrinsic ratio softens
-//! that — starlight's `SL_DEFAULT_ASPECT_RATIO` is `-1.0f`, i.e. absent. The
-//! Android and iOS image views agree, and so does web-core, which buys the same
-//! rule from the browser with `contain: strict` on `x-image`
-//! (`web-elements`' `x-image.css`). Both references therefore render an
-//! unsized `<image src>` as nothing.
-//!
-//! Our replaced-content path would otherwise do the opposite for free — it
-//! sizes a leaf from its natural size the way an `<img>` does — and shipping
-//! that would be precisely the "improvement" of a Lynx-only feature the
-//! standards policy forbids. `contain: size` is the CSS spelling of Lynx's
-//! rule, and it is a *normal* declaration on purpose: `image[auto-size]`'s
-//! `contain: none` has to be able to outrank it, and a UA-origin `!important`
-//! here could not be outranked by another UA rule.
-//!
-//! The natural size still arrives and still reaches the node. Containment
-//! removes its effect on layout, not the data: `object-fit: contain`/`cover` —
-//! what `mode` maps to — reads it at paint time, in `terminus`'s
-//! `paint_replaced_content`.
-//!
-//! # `auto-size` is the opt-out, and it is exactly a `<img>` again
-//!
-//! `image[auto-size]` is the one case in which Lynx *does* build a platform
-//! layout node for the tag, and `AutoSizeImage.measure`
-//! (`platform/android/.../image/AutoSizeImage.java:57-162`) is what it measures
-//! with: both axes exact means take them; one exact axis derives the other
-//! through the bitmap's ratio, capped by the available space on the free one;
-//! neither exact means the natural size where it fits and a ratio-preserving
-//! shrink where it does not. Every clause of that is what CSS already does for
-//! a replaced element sized `width: auto; height: auto; max-width: 100%;
-//! max-height: 100%` — which is also, near-literally, what web-core writes on
-//! its shadow `<img>` under `x-image[auto-size]` (`x-image.css:55-81`). So the
-//! rule is `contain: none` plus those two maxima, and the replaced-content
-//! path `contain: size` was suppressing does the rest.
-//!
-//! The maxima are what stops the box overflowing its parent: a stretched cross
-//! size transfers through the ratio to a main size that can be larger than the
-//! space there is, and `flex-shrink` cannot pull it back, because the transfer
-//! *is* the item's flex base size. `auto_size_sizes_the_box_from_its_bitmap`'s
-//! 500x400 parent is the case — 400 of height through a 2:1 ratio asks for 800
-//! of width, and both references give 500. They clamp *without* re-deriving the
-//! other axis through the ratio, which is again both references' behaviour:
-//! web-core's own e2e fixture has a 40px-wide, 200px-tall parent whose
-//! auto-size image comes out 40x200 with the bitmap stretched to fill it.
-//!
-//! The rule depends on `seldon` handing a stretched item's cross size to the
-//! measurement that produces its flex base size (css-flexbox-1 §9.8 with §9.2
-//! step B, PR #287), without which an auto-size image in a parent that
-//! stretches it reported its own pixels' main size and came out 40x400 where
-//! every browser renders 500x400.
-//!
-//! Under `auto-size` web-core makes `mode` and `blur-radius` inert — a side
-//! effect of the `::part(img)` rules its host-erasing `display: contents`
-//! leaves unmatched, not a decision. Native keeps both live, and so does this
-//! engine, because nothing here couples them.
-//!
-//! # Two cascade facts worth knowing before editing [`UA_RULES`]
-//!
-//! **These rules have to stay after the container rules.** Only
-//! [`super::lynx_svg`]'s, which carry the same constraint, follow them in the
-//! sheet. `image > *` is specificity
-//! (0,0,1) and merely *ties* with the (0,0,1) `display` rules `view`,
-//! `scroll-view`, `list`, `blur-view`, `x-blur-view` and `wrapper` carry in
-//! [`super::ua_sheet`], so source
-//! order is what decides them, and moving this block earlier would let an
-//! image's children generate boxes again. Writing those six tags out a second
-//! time at (0,0,2) would make the block order-free, but only against today's
-//! tag list — a tag module added after this one would tie all the same — so
-//! the guard is `nothing_inside_an_image_generates_a_box`, which fails the
-//! moment the order stops holding, rather than a selector list that can only
-//! ever be a snapshot.
-//!
-//! **A `text` child is suppressed like any other.** `text` and `inline-text`
-//! are Lynx text elements by their kind, and the sheet gives them no `display`
-//! of its own ([`super::text`]), so the `image > *` rule hides a `text`
-//! written inside an `image` too. A `src`
-//! would hide it regardless: an element with one is replaced, and `terminus` hides
-//! every child of a replaced box outright, whatever the cascade said.
-//!
-//! `text > image` is [`super::text`]'s rule, not this module's — an image
-//! written *inside* a text is content of that paragraph, and so is the
-//! `padding: 0 !important` that module gives it. Note that `contain: size`
-//! applies to it there too, which follows native (an inline image is sized
-//! from its own style) rather than web-core (which erases the host element
-//! with `display: contents !important` and promotes the shadow `<img>` in its
-//! place).
-//!
-//! # Recorded traps
-//!
-//! - `Document::set_natural_size` makes *any* element replaced, including one that never carried a
-//!   source. Nothing here calls it; [`ImageSources`] presents the natural size of the picture the
-//!   element shows with that picture (`Document::set_picture`), recomputed from whichever of the
-//!   two sources the element draws, so a size written by hand survives only until the next report
-//!   or source change that moves it.
-//! - Under `auto-size` that recomputation is a *layout* input, and the bitmap it names is whichever
-//!   one the element draws: the placeholder's size until `src` has pixels, `src`'s afterwards. So a
-//!   placeholder can size the box, which is iOS's and web-core's behaviour; Android sizes from
-//!   `src` alone (`AutoSizeImage.justSize` is fed by the source load).
-//! - `Document::set_presentational_hint` leaves an unparsable value as a *no-op*, so `blur-radius`
-//!   removes its hint before offering a new one. Setting it in one call would let
-//!   `blur-radius="garbage"` keep the previous `blur-radius="10px"`.
-//! - `filter: blur(…)` paints since PR #273, as an offscreen bake of the *whole element*: a
-//!   `blur-radius` here blurs the background and border along with the bitmap, and its ink
-//!   overflows the box, where native and web-core blur only the bitmap and keep it inside the box.
-//!   Ruled 2026-09-20 to stay so in this change; bitmap-only blur is a separate piece of paint
-//!   work, and needs a declaration other than `filter` for this module to write.
-//! - A `load` or an `error` is the *element's own source* settling. The placeholder produces
-//!   neither: [`super::ImageOutcome`] has no variant naming a placeholder.
+//! `filter: blur(…)` blurs the whole element, background and border included,
+//! and its ink overflows the box, where native and web-core blur only the
+//! bitmap; ruled 2026-09-20 to stay so until bitmap-only blur exists in paint.
+//! Not built: `cap-insets`, which needs a 9-slice primitive paint lacks.
 
 use terminus::link::{CustomElement, MethodCall, MethodOutcome, NodeId, PlaybackControl};
 

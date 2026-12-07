@@ -1,23 +1,16 @@
 //! Image sizing and decoded pixels: the size hint a frame reports for each
 //! image, the one downsampling rule every host shares, the shapes a
-//! platform decoder answers in ([`Bitmap`] for CPU pixels,
-//! [`PlatformBitmap`] for a frame of the platform's own type, either as a
-//! [`DecodedImage`]), when a resident bitmap is worth decoding again at
-//! another size, the residency policy built on them
-//! ([`residency::Residency`]), and the playback policy of an animated image
-//! ([`animation`]).
-//!
-//! # Platform frames
+//! platform decoder answers in, and the residency and playback policies
+//! built on them.
 //!
 //! A decoder may answer a frame that is not CPU pixels: the browser's
 //! `createImageBitmap` answers an `ImageBitmap`, whose pixels live where the
 //! browser keeps them and are copied straight into a texture. This crate
-//! never looks inside one. It is a value of the decoder's own type
-//! ([`ImageDecoder::Frame`](crate::ImageDecoder::Frame)), carried as
-//! [`PictureFrame::Platform`] beside the [`ImageDescriptor`] minted for it
-//! ([`ImageDescriptor::platform`]), and its bytes are counted from its size.
-//! A decoder that answers CPU pixels only names an uninhabited frame type
-//! ([`std::convert::Infallible`]), and every generic here defaults to it.
+//! never looks inside one; it carries it as a value of the decoder's own
+//! type ([`ImageDecoder::Frame`](crate::ImageDecoder::Frame)) and counts its
+//! bytes from its size. A decoder that answers CPU pixels only names an
+//! uninhabited frame type ([`std::convert::Infallible`]), and every generic
+//! here defaults to it.
 
 use std::convert::Infallible;
 

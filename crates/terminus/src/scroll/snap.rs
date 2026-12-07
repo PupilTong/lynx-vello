@@ -1,80 +1,37 @@
-//! css-scroll-snap-1: snap positions from `scroll-snap-type`,
-//! `scroll-snap-align`, `scroll-snap-stop`, `scroll-padding` and
-//! `scroll-margin`, and the two ways a scroll settles onto them.
+//! css-scroll-snap-1: snap positions and the two ways a scroll settles onto
+//! them.
 //!
-//! The document computes a scroll container's snap positions from live
-//! layout ([`Document::snap_positions`]) and the paint build copies them
-//! into the committed frame's scroll-slot table, so the runtime's painter
-//! snaps against the same numbers without the document. The choosing rules
-//! ([`SnapAxis::settle`] and [`SnapAxis::step`]) are pure over those
-//! numbers; both sides reach them through [`resolve_step`] and
-//! [`settle_offset`].
+//! The document computes snap positions from live layout and the paint
+//! build copies them into the committed frame, so the runtime's painter
+//! snaps against the same numbers without the document; the choosing rules
+//! are pure over those numbers and shared by both sides.
 //!
-//! What is implemented, by section of css-scroll-snap-1:
+//! The proximity range is the ratio Blink uses. `scroll-padding: auto` is
+//! `0`, since this engine has no UA-chosen inset.
 //!
-//! - §6.1 `scroll-snap-type`: the axis (`block` and `inline` are `y` and `x` — this engine lays out
-//!   horizontal-tb only) and `mandatory` or `proximity`. The proximity range is [`PROXIMITY_RATIO`]
-//!   of the scrollport on that axis, the ratio Blink uses.
-//! - §6.2 `scroll-padding`: the snapport is the scrollport inset by it; `auto` is `0`, since this
-//!   engine has no UA-chosen inset. §6.3 `scroll-margin`: a snap area is the border box outset by
-//!   it.
-//! - §6.4 `scroll-snap-align` per axis, `start`, `end` or `center`, each clamped into the
-//!   scrollable range (normalized into the period on a circular axis, below). An area larger than
-//!   the snapport on an axis is a *range* of valid positions (§6.2: the scroll position may rest
-//!   anywhere the snapport is inside the area) rather than a point.
-//! - §6.5 `scroll-snap-stop: always`: an operation cannot pass such a position — one that would
-//!   travel past it settles on it instead.
-//! - §7 choosing: a drag settles on the position nearest to where it ended. A discrete directed
-//!   step (a wheel tick) moves to the next position in its direction under `mandatory`; under
-//!   `proximity` it takes its natural end and snaps only when a position is within range.
-//! - §6.1's "must rest on a snap position": the runtime settles a container from its own offset
-//!   whenever a commit publishes one — initial layout, a relayout that moved areas, a programmatic
-//!   scroll — as long as no drag is holding it.
-//! - §4.1.3 re-snapping after a layout change: a container that stood on an area's snap position
-//!   before the change stands on that same area's position after it, whatever the strictness and
-//!   however far the position moved, as long as the area still contributes one. Every position
-//!   names its area ([`SnapPoint::area`]), so "snapped to" is read off the positions the last
-//!   commit published and the offset the container stands at ([`SnapAxis::snapped_area`]) and needs
-//!   no record of its own; the area's new position is [`SnapAxis::position_of`]. The document does
-//!   this for its own offset inside the render that publishes the new positions
-//!   (`Document::resnap`), and the runtime's painter for the offset it holds when it adopts that
-//!   commit, at rest only. Where several areas are aligned at the offset, §6.2.1 picks the first in
-//!   tree order ([`SnapPoint::order`]). The move is a jump, which §4.1.3 leaves to the user agent
-//!   for a re-snap to the same box. A container snapped to nothing, or whose area is gone, falls to
-//!   the at-rest rule above.
+//! Re-snapping after a layout change (§4.1.3) needs no record of its own:
+//! every position names its area, so "snapped to" is read off the positions
+//! the last commit published and the offset the container stands at. The
+//! move is a jump, which §4.1.3 leaves to the user agent.
 //!
-//! An axis with `overscroll-behavior: circular` has no boundary on the
-//! painter's side, so its snap positions repeat: a [`SnapAxis`] with a
-//! [`period`](SnapAxis::period) holds every point shifted by every whole
-//! number of periods. The choosing rules normalize the query into one
-//! period and search the three copies around it — that period and its two
-//! neighbours — so their work does not depend on how far the offset has
-//! travelled. A flick forward from the last page therefore lands on the
-//! first page's next copy instead of stopping at the end. The document's own
-//! axes carry the period too ([`SnapAxisPositions::period`]), and each
-//! position it computes there is normalized into `[0, period)` instead of
-//! clamped into the scrollable range, so an alignment that needs an offset
-//! past `max_offset` or before `0` is a position across the seam;
-//! [`Document::settle_scroll`] and the directed chain steps
-//! ([`Document::scroll_chain_directed`]) find positions across the seam as
-//! the painter does.
+//! A circular axis's snap positions repeat every period. The choosing rules
+//! normalize the query into one period and search that period and its two
+//! neighbours, so their work does not depend on how far the offset has
+//! travelled, and a flick forward from the last page lands on the first
+//! page's next copy.
 //!
 //! Deliberately absent: css-scroll-snap-2's `scrollsnapchange` and
-//! `scrollsnapchanging` events (scoped out of the request), snap
-//! *animation* in this crate (every snap the document applies is
-//! instantaneous; the runtime's painter animates the snap after a drag's
-//! release), and §7's preference for the same element on both axes (axes
-//! are chosen independently). §6.2.1's other two steps are absent with it:
-//! there is no focused or targeted box to prefer (this crate has no focus
-//! model), and an area is not set aside for a descendant of it aligned at
-//! the same position.
+//! `scrollsnapchanging` events (scoped out of the request); snap animation
+//! in this crate (the runtime's painter animates a snap after a release);
+//! §7's preference for the same element on both axes (axes are chosen
+//! independently); §6.2.1's preference for a focused or targeted box (this
+//! crate has no focus model); and setting an area aside for a descendant of
+//! it aligned at the same position.
 //!
-//! Snap areas are the elements in the container's DOM subtree whose nearest
-//! scroll container on the containing-block chain is this one. The walk
-//! does not enter a nested scroll container's subtree, so an out-of-flow box
-//! escaping from inside a nested scroller to this container is not found —
-//! a recorded approximation. Transforms are ignored, as they are for every
-//! measurement in this crate.
+//! The walk for snap areas does not enter a nested scroll container, so an
+//! out-of-flow box escaping from inside a nested scroller to this container
+//! is not found, a recorded approximation. Transforms are ignored, as for
+//! every measurement in this crate.
 
 use euclid::default::{Point2D, Rect, Size2D, Vector2D};
 use stylo::properties::ComputedValues;

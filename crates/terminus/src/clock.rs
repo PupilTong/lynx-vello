@@ -1,46 +1,25 @@
 //! The one monotonic instant type every timestamp the engine takes is read
-//! from — the painter's frame clock, a commit's timing marks
-//! ([`crate::visual::timing`]), a presented frame's
-//! ([`crate::painter::PresentedFrame`]), and every instant `bobcat-core`
-//! reads — and the alignment that makes a reading on one engine thread
+//! from, and the alignment that makes a reading on one engine thread
 //! comparable with a reading on another.
 //!
-//! # One clock per process natively, one per Worker on wasm32
-//!
-//! Natively a [`ClockInstant`] is a `std::time::Instant`, which is one
-//! monotonic clock for every thread of the process: a commit's marks on the
-//! document's thread and a present's on the painter's subtract as they are.
-//!
-//! `std::time::Instant` panics on `wasm32-unknown-unknown`, so that target
-//! reads `web_time::Instant`, which is the current Worker's
-//! `performance.timeOrigin + performance.now()`. `timeOrigin` is a reading
-//! of the system clock taken when that Worker was created, and `now()` is
-//! monotonic from then, so two Workers disagree by a constant: how far the
-//! system clock and the monotonic clock had drifted apart between their two
-//! creations (NTP slewing, and the whole length of any sleep in between,
-//! during which the monotonic clock stops and the system clock does not).
-//!
-//! # Alignment at thread start
+//! Natively a [`ClockInstant`] is a `std::time::Instant`, one monotonic clock
+//! for every thread of the process. `std::time::Instant` panics on
+//! `wasm32-unknown-unknown`, so that target reads `web_time::Instant`, which
+//! is per Worker: `timeOrigin` is a system-clock reading taken when the
+//! Worker was created, so two Workers disagree by however far the system and
+//! monotonic clocks drifted apart between their creations (NTP slewing, and
+//! any sleep in between).
 //!
 //! Each engine thread is therefore aligned once, as the first thing it runs,
-//! to the thread that spawned it ([`alignment_channel`]): the spawned thread
-//! reads its own clock, asks the spawner for the spawner's reading, reads its
-//! own clock again when the answer arrives, and takes the spawner's reading
-//! to have been made halfway between its own two (NTP's offset estimate,
-//! RFC 5905 §8). The difference is a per-thread offset that every later
-//! [`ClockInstant::now`] on that thread adds. The spawner answers with its own
-//! aligned reading, so a thread spawned by an aligned thread is aligned to the
-//! same clock, and every aligned thread reads the clock of the first spawner,
-//! the embedder's thread. Before the timed exchange the spawned thread waits
-//! until the spawner is blocked listening for it, so neither timed message
-//! waits on an executor or an event loop: the estimate's error is at most
-//! half the round trip, and a round trip between two threads that each wait
-//! on a futex is microseconds.
+//! to the thread that spawned it, with NTP's offset estimate (RFC 5905 §8).
+//! The spawner answers with its own aligned reading, so every aligned thread
+//! reads the clock of the first spawner, the embedder's thread. The spawned
+//! thread waits until the spawner is blocked listening before the timed
+//! exchange, so neither timed message waits on an executor or event loop and
+//! the error is at most half a futex round trip.
 //!
 //! Natively the exchange still runs, so its channels and timeouts are tested
-//! where tests run, but its offset is only measured — the spawner's answer
-//! hands it back — and never applied: `now()` there is `Instant::now()` and
-//! nothing else.
+//! where tests run, but its offset is only measured, never applied.
 
 #[cfg(any(test, target_arch = "wasm32"))]
 use std::cell::Cell;

@@ -1,14 +1,9 @@
 // Behavior tests for `bobcat:module` over a recording host mock.
 //
-// These pin the semantics that live in module.ts: the cache and its key, the
-// `module` object, the wrapper call, cycles, eviction, `require.resolve` and
-// the response-versus-request URL split. The two members underneath are the
-// host's, and are stood in for here — the mock resolves with Node's own `URL`,
-// refusing a bare name as the engine's normalizer does, and compiles with
-// `new Function`, neither of which the engine does: there, resolution is the
-// normalizer an `import` uses and compilation happens inside QuickJS with the
-// source text never becoming a value. The real boundary runs
-// in crates/bobcat-core/src/main/runtime/tests.rs,
+// These pin the semantics that live in module.ts. The two host members
+// underneath are stood in for: the mock resolves with Node's own `URL` and
+// compiles with `new Function`, neither of which the engine does, so the
+// real boundary runs in crates/bobcat-core/src/main/runtime/tests.rs,
 // crates/bobcat-core/src/background/tests.rs and
 // crates/bobcat-core/tests/require.rs.
 

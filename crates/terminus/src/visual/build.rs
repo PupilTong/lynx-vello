@@ -1,40 +1,24 @@
 //! The paint-order builder: CSS2 Appendix E over the laid-out tree,
 //! collapsed for an engine with no floats.
 //!
-//! A paragraph — a Lynx text element, or a block container's inline
-//! formatting context — paints as one record after its element's box: every
-//! inline box background and border in tree order, then every glyph
-//! (`paint::walker`). Its atomic inline boxes follow as records of their own,
-//! each painted whole. That is Appendix E step 7's order for content that
-//! does not overlap; it does not interleave the steps line by line. A
-//! non-atomic inline box emits no record of its own and clips nothing
-//! (`layout::inline_flow`).
+//! A paragraph paints as one record after its element's box, its inline box
+//! backgrounds and borders before all of its glyphs, and its atomic inline
+//! boxes follow as records of their own. That is Appendix E step 7's order
+//! for content that does not overlap; it does not interleave the steps line
+//! by line.
 //!
-//! Per stacking context `E` the emitted order is:
-//! 1. `E`'s own item;
-//! 2. members with negative stack level, by `(level, seq)`;
-//! 3. `E`'s in-flow stream — non-positioned, non-context descendants in order-modified document
-//!    order, each element followed by its content;
-//! 4. members with stack level ≥ 0, by `(level, seq)`.
-//!
-//! A *member* is either a real stacking context (painted atomically via
-//! recursion) or a pseudo-stacking context — a positioned box with
-//! `z-index: auto` and no other trigger, which paints its own item and
-//! in-flow content here while its positioned/context descendants surface as
-//! separate members of `E` (they interleave; CSS2 §E.2 step 8). `seq` is one
-//! monotone counter over the collection walk, which iterates the **flattened
-//! box-tree children** (`LayoutTree::flattened_children` — the same
-//! `display: contents` dissolution layout used) by `(Layout::order, flattened
-//! index)` at every level, so tree-order tiebreaks are order-modified
-//! document order over exactly the sibling space the engine ranked.
+//! The collection walk iterates the flattened box-tree children (the same
+//! `display: contents` dissolution layout used) by `(Layout::order,
+//! flattened index)`, so tree-order tiebreaks are order-modified document
+//! order over exactly the sibling space the engine ranked.
 //!
 //! Clip and scroll state is tracked as three [`FlowContext`]s: the current one
 //! plus the two as seen from the nearest absolute- and fixed-containing-block
-//! ancestors. A member keyed by **computed** position swaps the appropriate one
-//! in as its own — that is precisely the containing-block escape rule
-//! (CSS2 §11.1.1): boxes are only clipped by, and only scroll with, ancestors
-//! in their containing-block chain. Both escapes are the same rule, which is
-//! why one struct carries both.
+//! ancestors. A member keyed by computed position swaps the appropriate one in
+//! as its own; that is the containing-block escape rule (CSS2 §11.1.1): boxes
+//! are only clipped by, and only scroll with, ancestors in their
+//! containing-block chain. Both escapes are the same rule, which is why one
+//! struct carries both.
 
 use euclid::default::{Point2D, Rect, Size2D, Transform3D, Vector2D};
 use seldon::style::containment::effective_containment;
@@ -51,9 +35,9 @@ use super::frame::MAX_MOVING_EXTENT_VIEWPORTS;
 use super::geometry::{inner_radii, resolve_corner_radii};
 use super::transform::{ContextMatrix, ParentPerspective, as_translation, same_bits};
 use super::{
-    AnimationSlot, AutoBox, ClipNode, CornerRadii, FrameBuffers, ItemTransform, LayerKind,
-    PaintItem, PaintItemKind, PaintOrder, RenderLayer, ScrollSlot, SnapSlot, SnapSlotAxis, Space,
-    SpaceKind, StickySlot, stacking, svg,
+    AnimationSlot, AutoBox, ClipNode, ClipPathNode, CornerRadii, FrameBuffers, ItemTransform,
+    LayerKind, OptIndex, PaintItem, PaintItemKind, PaintOrder, RenderLayer, ScrollSlot, SnapSlot,
+    SnapSlotAxis, Space, SpaceKind, StickySlot, stacking, svg,
 };
 use crate::layout::inline_flow::is_inline_box;
 use crate::layout::{
@@ -73,6 +57,7 @@ pub(crate) fn build<T: Sync>(
     scratch: BuildScratch,
     buffers: FrameBuffers,
 ) -> (PaintOrder, BuildScratch) {
+    buffers.assert_empty();
     let (tree, state) = document.visual_parts();
     let mut builder = Builder {
         document,
@@ -80,6 +65,7 @@ pub(crate) fn build<T: Sync>(
         state,
         items: buffers.items,
         clips: buffers.clips,
+        clip_paths: buffers.clip_paths,
         layers: buffers.layers,
         slots: buffers.slots,
         animations: buffers.animations,
@@ -91,25 +77,9 @@ pub(crate) fn build<T: Sync>(
         matrices: buffers.matrices,
         initial_targets: Vec::new(),
         current_layer: None,
+        current_clip_path: OptIndex::NONE,
         scratch,
     };
-    debug_assert!(
-        builder.items.is_empty()
-            && builder.clips.is_empty()
-            && builder.layers.is_empty()
-            && builder.slots.is_empty()
-            && builder.animations.is_empty()
-            && builder.stickies.is_empty()
-            && builder.spaces.is_empty()
-            && builder.anchored.is_empty()
-            && buffers.anchor_links.is_empty()
-            && buffers.anchor_clips.is_empty()
-            && buffers.anchored_order.is_empty()
-            && builder.auto_boxes.is_empty()
-            && builder.snap_points.is_empty()
-            && builder.matrices.is_empty(),
-        "a recycled frame is emptied before it is handed back to the builder",
-    );
     builder.scratch.assert_settled();
 
     let commit_id = document.commit_id();
@@ -134,6 +104,10 @@ pub(crate) fn build<T: Sync>(
     };
     builder.scratch.scroll_stickies.clear();
     builder.scratch.assert_settled();
+    debug_assert!(
+        builder.current_clip_path == OptIndex::NONE,
+        "the root context closed its clip-path"
+    );
 
     let mut slot_index = buffers.slot_index;
     debug_assert!(slot_index.is_empty(), "a recycled index is emptied");
@@ -152,6 +126,7 @@ pub(crate) fn build<T: Sync>(
     let mut order = PaintOrder {
         items: builder.items,
         clips: builder.clips,
+        clip_paths: builder.clip_paths,
         layers: builder.layers,
         slots: builder.slots,
         slot_index,
@@ -326,6 +301,7 @@ struct Builder<'doc, T> {
     state: &'doc DocumentLayoutState,
     items: Vec<PaintItem>,
     clips: Vec<ClipNode>,
+    clip_paths: Vec<ClipPathNode>,
     layers: Vec<RenderLayer>,
     slots: Vec<ScrollSlot>,
     animations: Vec<AnimationSlot>,
@@ -337,6 +313,7 @@ struct Builder<'doc, T> {
     matrices: Vec<Transform3D<f32>>,
     initial_targets: Vec<InitialTarget>,
     current_layer: Option<usize>,
+    current_clip_path: OptIndex,
     scratch: BuildScratch,
 }
 
@@ -641,6 +618,7 @@ impl<'doc, T: Sync> Builder<'doc, T> {
         if let Some(index) = own_animation {
             box_space = Some(self.push_space(box_space, SpaceKind::Animation(index)));
         }
+        let items_start = self.items.len();
         let layer = self.open_layer(
             root,
             values,
@@ -649,6 +627,7 @@ impl<'doc, T: Sync> Builder<'doc, T> {
             (box_space, seed.current.clip),
             self.node(root).animates_opacity(),
         );
+        let clip_path_state = self.open_clip_path(root, values, &world, size, box_space, layer);
 
         let own_slot = self.allocate_scroll_slot(
             root,
@@ -678,7 +657,8 @@ impl<'doc, T: Sync> Builder<'doc, T> {
                 node: root,
                 kind: PaintItemKind::ElementBox,
                 transform,
-                clip: seed.current.clip,
+                clip: OptIndex::from_option(seed.current.clip),
+                clip_path: self.current_clip_path,
                 size,
                 radii: resolve_corner_radii(values, size),
                 hit_testable,
@@ -705,6 +685,7 @@ impl<'doc, T: Sync> Builder<'doc, T> {
         let mode = style.display_mode();
         if mode == DisplayMode::Leaf || skips_contents(self.node(root), values) {
             self.close_layer(layer);
+            self.close_clip_path(clip_path_state, self.items.len() == items_start);
             return;
         }
         let mut inner_seed = seed;
@@ -756,11 +737,12 @@ impl<'doc, T: Sync> Builder<'doc, T> {
                 spaces,
                 animations,
                 current_layer,
+                current_clip_path,
                 scratch,
                 ..
             } = self;
             for record in &scratch.stream[stream_base..stream_end] {
-                push_record(items, matrices, record, &world);
+                push_record(items, matrices, record, &world, *current_clip_path);
                 if record.svg_root {
                     svg::plan_root(
                         *document,
@@ -786,6 +768,55 @@ impl<'doc, T: Sync> Builder<'doc, T> {
         self.scratch.members.truncate(member_base);
         self.scratch.stream.truncate(stream_base);
         self.close_layer(layer);
+        self.close_clip_path(clip_path_state, self.items.len() == items_start);
+    }
+
+    fn open_clip_path(
+        &mut self,
+        node: NodeId,
+        values: &ComputedValues,
+        world: &Transform3D<f32>,
+        size: Size2D<f32>,
+        space: Option<u32>,
+        layer: Option<usize>,
+    ) -> Option<(usize, OptIndex)> {
+        if values.get_svg().clip_path == stylo::values::computed::basic_shape::ClipPath::None {
+            return None;
+        }
+        let (transform, radii) = match layer {
+            Some(index) => (self.layers[index].transform, self.layers[index].radii),
+            None => (
+                intern(&mut self.matrices, *world),
+                resolve_corner_radii(values, size),
+            ),
+        };
+        let layout = self.rounded(node);
+        let (shape, fill) =
+            crate::paint::shape::clip_path_for_layout(values, size, &radii, layout)?;
+        let prev = self.current_clip_path;
+        let bounds = shape.bounding_box();
+        self.clip_paths.push(ClipPathNode {
+            parent: prev,
+            transform,
+            space,
+            bounds,
+            shape,
+            fill,
+        });
+        let index = self.clip_paths.len() - 1;
+        self.current_clip_path = OptIndex::from_index(index);
+        Some((index, prev))
+    }
+
+    fn close_clip_path(&mut self, opened: Option<(usize, OptIndex)>, empty: bool) {
+        let Some((index, prev)) = opened else {
+            return;
+        };
+        self.current_clip_path = prev;
+        if empty {
+            debug_assert_eq!(index, self.clip_paths.len() - 1);
+            self.clip_paths.pop();
+        }
     }
 
     fn open_layer(
@@ -932,7 +963,8 @@ impl<'doc, T: Sync> Builder<'doc, T> {
             node: root,
             kind: PaintItemKind::TextRun { element: root },
             transform,
-            clip: ctx.current.clip,
+            clip: OptIndex::from_option(ctx.current.clip),
+            clip_path: self.current_clip_path,
             size,
             radii: CornerRadii::ZERO,
             hit_testable,
@@ -952,7 +984,8 @@ impl<'doc, T: Sync> Builder<'doc, T> {
                 node: fragment.node,
                 kind: fragment.kind,
                 transform,
-                clip: fragment.clip,
+                clip: OptIndex::from_option(fragment.clip),
+                clip_path: self.current_clip_path,
                 size: fragment.size,
                 radii: fragment.radii,
                 hit_testable: fragment.hit_testable,
@@ -1192,12 +1225,13 @@ impl<'doc, T: Sync> Builder<'doc, T> {
                     spaces,
                     animations,
                     current_layer,
+                    current_clip_path,
                     scratch,
                     ..
                 } = self;
                 let buffer = &mut scratch.pseudo_pool[stream as usize];
                 for record in buffer.iter() {
-                    push_record(items, matrices, record, world);
+                    push_record(items, matrices, record, world, *current_clip_path);
                     if record.svg_root {
                         svg::plan_root(
                             *document,
@@ -1288,12 +1322,14 @@ fn push_record(
     matrices: &mut Vec<Transform3D<f32>>,
     record: &ItemRecord,
     world: &Transform3D<f32>,
+    clip_path: OptIndex,
 ) {
     items.push(PaintItem {
         node: record.node,
         kind: record.kind,
         transform: intern(matrices, translated(world, record.offset)),
-        clip: record.clip,
+        clip: OptIndex::from_option(record.clip),
+        clip_path,
         size: record.size,
         radii: record.radii,
         hit_testable: record.hit_testable,

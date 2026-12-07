@@ -1,14 +1,10 @@
 //! The seam the crate's own benchmarks drive the private runtime through.
 //!
-//! Everything the composed script boundary does — the Element PAPI evaluating
-//! in a realm, host members reaching the document, an event path walking back
-//! into the realm — lives behind `pub(crate)` types, because none of it is a
-//! contract an embedder should see. A benchmark is a separate crate, so it
-//! cannot reach any of it.
-//!
-//! This module is the deliberate exception: a small, purpose-built harness,
-//! not a re-export of the runtime. It is `#[doc(hidden)]` and carries no
-//! stability promise.
+//! The composed script boundary lives behind `pub(crate)` types, because
+//! none of it is a contract an embedder should see, and a benchmark is a
+//! separate crate that cannot reach it. This module is the deliberate
+//! exception: a small, purpose-built harness, not a re-export of the
+//! runtime. It is `#[doc(hidden)]` and carries no stability promise.
 
 use std::rc::Rc;
 use std::sync::Arc;

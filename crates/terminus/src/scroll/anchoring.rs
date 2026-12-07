@@ -1,77 +1,38 @@
 //! css-scroll-anchoring-1: a layout change above what a scroll container
-//! shows does not move what it shows.
+//! shows does not move what it shows. This is what keeps a `<list>` still
+//! while its cells trade their `contain-intrinsic-size` placeholder for
+//! their real size.
 //!
-//! Before a layout, every scroll container that is scrolled away from its
-//! block start, and whose `overflow-anchor` is `auto`, has an **anchor
-//! node** (§2.1): the first box in tree order that the scrollport shows, or,
-//! where that box is only partly shown, the deepest such box inside it.
-//! After the layout, the container's block offset moves by however far the
-//! anchor's block-start edge moved (§2.2), so the anchor stays where it was
-//! on screen. This is what keeps a `<list>` still while its cells trade their
-//! `contain-intrinsic-size` placeholder for their real size
-//! ([`crate::visual::relevance`]).
+//! Where the draft leaves a choice to the engine, this follows Blink, which
+//! is what web-core's lists get from a browser. Only the block axis is
+//! adjusted, as this engine lays out horizontal-tb only. Two containers are
+//! left unanchored: one that snaps on the block axis, which re-snapping
+//! keeps on its area, and one with a pending programmatic scroll, whose
+//! target owns its position until the painter has carried it out.
 //!
-//! # What follows Blink
+//! Not Blink, and not the draft: a `content-visibility: auto` box that
+//! skips its contents is no candidate, nor is anything under it. Its size
+//! is a placeholder and it shows nothing, so keeping its block-start in
+//! place keeps nothing the user saw, and anchored to one, a page that builds
+//! content as its placeholders turn relevant chases the next placeholder
+//! down. The choice puts filling the screen after a long scroll ahead of
+//! where that screen lands (`docs/tracking/deviations.md`). An anchor whose
+//! placeholder size this layout changed was chosen at that size, so keeping
+//! its block-start is no promise about its contents: the adjustment stops
+//! where its block-end meets the scrollport's top, and the anchor is
+//! cleared.
 //!
-//! The draft leaves several choices to the engine, and these follow Blink
-//! (`scroll_anchor.cc`), which is what web-core's lists get from a browser:
+//! Not implemented: the suppression trigger "an element in the container
+//! became or stopped being absolutely positioned", and §2.2's `scroll`
+//! event, which the runtime fires from the painter's posts.
 //!
-//! - Only the block axis is adjusted — `y`, as this engine lays out horizontal-tb only.
-//! - The anchor is selected at the first layout that needs one and kept until a scroll the
-//!   anchoring did not make — a painter post, a script's scroll, a snap — clears it
-//!   ([`Document::clear_scroll_anchor`]); it is also cleared when it loses its box or leaves the
-//!   container, and when a suppression trigger fires.
-//! - An inline box is never the anchor; the walk goes through it. A box with no area, a box the
-//!   visible rect misses, a `fixed` or `sticky` box, an `absolute` box whose containing block is
-//!   outside the container, and an `overflow-anchor: none` subtree are skipped. A nested scroll
-//!   container or a Lynx paragraph may be the anchor, but the walk does not enter it.
-//! - The visible rect is the scrollport inset by `scroll-padding`; a box's bounds are its border
-//!   box.
-//! - §2.1 lets an engine decline to anchor a container, and two are left alone: one that snaps on
-//!   the block axis, which css-scroll-snap-1 §4.1.3 re-snapping keeps on its area
-//!   ([`crate::scroll::snap`]), and one with a pending programmatic scroll, whose target owns its
-//!   position until the painter has carried it out ([`crate::scroll::ScrollRequest`]).
-//! - **Not Blink, and not the draft:** a `content-visibility: auto` box that skips its contents is
-//!   no candidate, nor is anything under it, and a kept anchor that has come to skip is dropped.
-//!   Its size is its `contain-intrinsic-size` or its last remembered size, never a layout of what
-//!   it holds, and it shows nothing, so keeping its block-start in place keeps nothing the user
-//!   saw. Anchored to one, a page that builds content where its placeholders turn relevant chases
-//!   the next placeholder down for as long as it builds: Chrome does, Firefox and Safari select the
-//!   same anchors, and css-scroll-anchoring-1 §2.1's excluded subtrees do not include it. The
-//!   choice puts filling the screen after a long scroll ahead of where that screen lands. Recorded
-//!   in `docs/tracking/deviations.md`.
-//! - An anchor that is a `content-visibility: auto` box whose size this layout changed was still
-//!   standing at its placeholder size when it was chosen. Keeping its block-start edge in place is
-//!   then no promise about its contents: if the adjustment would leave it wholly above the
-//!   scrollport, the adjustment stops where its block-end edge meets the scrollport's top, and the
-//!   anchor is cleared so the next layout chooses one that has been laid out.
-//!
-//! # Suppression
-//!
-//! §2.2.2's triggers on the path from the anchor up to the container: a
-//! computed change of `position`, an inset, a margin, a padding, a size or
-//! `transform` since the anchor's position was read clears the anchor
-//! instead of adjusting. The trigger "an element in the container became or
-//! stopped being absolutely positioned" is not implemented; the path
-//! triggers cover the anchor's own ancestry.
-//!
-//! Nor is §2.2's last step: an adjustment fires no `scroll` event. The
-//! runtime fires `scroll` from the painter's posts, and a post that only
-//! catches up with an adjustment moves nothing the document holds.
-//!
-//! # The painter
-//!
-//! The painter owns the offset it is scrolling, so an adjustment is not a
-//! position but a distance: each container keeps the sum of every adjustment
-//! anchoring made to it, and the committed frame carries that sum in its
-//! scroll slot ([`crate::visual::ScrollSlot::anchor_shift`]). The painter moves
-//! its own offset by whatever part of the sum it has not applied yet, and
-//! names the sum it had applied in every offset it posts back, so the
-//! document can add what a post made before the painter saw an adjustment is
-//! missing ([`Document::scroll_anchor_shift`]). The clamp a layout makes when
-//! the scrolling area shrinks past the offset is one more adjustment in the
-//! same sum ([`Document::clamp_scroll_offsets_after_layout`]): the painter
-//! follows it the same way, on whichever frame it adopts next.
+//! The painter owns the offset it is scrolling, so an adjustment travels as
+//! a distance, not a position: each container keeps the sum of every
+//! adjustment, the painter applies whatever part it has not yet, and every
+//! offset it posts names the sum it had applied, so the document can add
+//! what a post made before the painter saw an adjustment is missing. A
+//! layout's clamp when the scrolling area shrinks is one more adjustment in
+//! the same sum.
 
 use euclid::default::{Rect, Vector2D};
 use seldon::style::PositionProperty;

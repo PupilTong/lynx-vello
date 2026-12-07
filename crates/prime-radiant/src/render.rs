@@ -1,9 +1,7 @@
 //! Capturing a laid-out document as an image (feature `render`).
 //!
-//! This is the half that needs the render stack: it asks `terminus` to render through its
-//! private paint pipeline, submits the retained scene to `terminus`'s headless
-//! wgpu surface, and reads the pixels back. Everything else in the crate works
-//! on pixels that are already in hand.
+//! This is the only part of the crate that needs the render stack; everything
+//! else works on pixels already in hand.
 //!
 //! [`capture_document`] goes through the committed frame rather than through
 //! `Document::scene`, for two reasons a screenshot cares about: the frame's

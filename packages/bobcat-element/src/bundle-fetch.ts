@@ -1,43 +1,27 @@
 // `lynx.fetchBundle`: the handle native answers with, over one plain host
 // fetch and the `bobcat:future` `Future` it answers with.
 //
-// # What core does, and what it does not
-//
-// `fetchResource(url)` is **a fetch and nothing else** — the same thing that
-// happens to an image source. `bobcat-core` learns that a URL was fetched and
+// `fetchResource(url)` is a fetch and nothing else, the same thing that
+// happens to an image source: `bobcat-core` learns that a URL was fetched and
 // never what came back. Whether those bytes were a Lynx container whose
 // sections are now loadable is the fetcher's business
-// (`bobcat_resources::ContainerInstaller`, implemented by
-// `bobcat_source::BundleInstaller`, which registers a fetched container
-// through the same `ContainerSources` a page's own goes through), settled
-// before the fetch completes.
-// Everything Lynx-shaped about a `fetchBundle` — the `{wait, then}` object,
-// the `{url, code, error_msg}` record, the `-2` timeout — lives here.
+// (`bobcat_resources::ContainerInstaller`), settled before the fetch
+// completes. Everything Lynx-shaped about a `fetchBundle` lives here.
 //
-// It is **not a Promise**. Native's `ResponsePromise` is a host object with
+// It is not a Promise. Native's `ResponsePromise` is a host object with
 // exactly `wait(seconds)` and `then(callback)`, `.then` answers `undefined`,
-// and there is no chaining — so this builds that object rather than wrapping
+// and there is no chaining, so this builds that object rather than wrapping
 // one. `options` is accepted and ignored, as native ignores it.
 //
-// # The two ways out are the Future's
+// `.then` is the one conversion of the Future into its Promise, so a `wait`
+// after a `then` throws a `TypeError`, `bobcat:future`'s structural refusal;
+// see `docs/tracking/deviations.md`.
 //
-// `wait(seconds)` is `Future.wait` in milliseconds — the job parks, the
-// engine thread's tasks go on running, and a deadline that passes leaves the
-// fetch running — and `.then` is the one conversion of that Future into its
-// Promise, which the owner's epilogue settles. A `wait` **after** a `then`
-// therefore throws a `TypeError`, `bobcat:future`'s structural refusal; see
-// `docs/tracking/deviations.md`.
-//
-// # The repeat fetch, and why it settles at once
-//
-// Nothing here remembers a URL. What does is the **fetcher**, which answers
-// `fetchResource` with `true` — no request, no Future — for a URL this view
-// has already fetched. That handle is settled from the start: `wait` copies
-// its record and `.then` runs through `later`. It is the fetcher's cache made
-// visible *in the same job*, which is what native's `FindTemplateBundle` and
-// web-core's promise cache both are, and what `rLynxPrepareLazyBundleMTS`
-// depends on — its `lynx.loadScript('main-thread')` and
-// `__LoadStyleSheet('CSS')` have to have run before the `callLepusMethod`
+// Nothing here remembers a URL; the fetcher does, and answers a repeat fetch
+// at once, so its handle is settled in the same job. That is what native's
+// `FindTemplateBundle` and web-core's promise cache both are, and what
+// `rLynxPrepareLazyBundleMTS` depends on: its `lynx.loadScript('main-thread')`
+// and `__LoadStyleSheet('CSS')` have to have run before the `callLepusMethod`
 // reply reaches BTS.
 //
 // That is also the one place the two threads differ, which is why `later` is

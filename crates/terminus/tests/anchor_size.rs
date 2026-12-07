@@ -1,14 +1,10 @@
 //! css-anchor-position-1 `anchor-name` (§2.1) and `anchor-size()` (§5.1),
 //! resolved through a real document.
 //!
-//! The grammar lives in the vendored Stylo fork (`lynx` feature): the computed
-//! value keeps the function, and `seldon` resolves it during layout through
-//! `terminus`'s target-anchor lookup (§2.3, `crates/terminus/src/layout/anchors.rs`).
 //! These tests pin `anchor-size()` itself and the lookup cases its first
-//! users rely on; the rest of the module (and the rest of §2.3) is
-//! `anchor_positioning.rs`'s. The WPT cases are ported from
-//! `css/css-anchor-position/anchor-size-*.html`; each names its file and says
-//! what changed.
+//! users rely on; the rest of the module is `anchor_positioning.rs`'s. The
+//! WPT cases are ported from `css/css-anchor-position/anchor-size-*.html`;
+//! each names its file and says what changed.
 
 #![allow(clippy::float_cmp)]
 

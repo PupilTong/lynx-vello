@@ -1,37 +1,21 @@
 //! Editing commands and the events they owe.
 //!
-//! The command set is Chromium's IME surface (`ImeSetComposition`,
-//! `ImeCommitText`, `ImeFinishComposingText`,
-//! `SetCompositionFromExistingText`, `DeleteSurroundingText`,
-//! `ExtendSelectionAndDelete`, `SetEditableSelectionOffsets`) plus the local
-//! editing actions a keyboard and a pointer produce. Offsets in commands are
-//! UTF-16 code units into the host's value; points are CSS px from the
-//! host's border-box origin.
-//!
-//! # The prepare/commit seam
+//! The command set is Chromium's IME surface plus the local editing actions a
+//! keyboard and a pointer produce.
 //!
 //! [`Document::apply_editing`] is [`Document::prepare_editing`] followed by
-//! [`Document::commit_editing`]. Preparing computes the whole change — the
-//! replaced ranges, the selection and composition after it, and the event
-//! list — and touches nothing but layout. Committing applies it. An embedder
-//! that dispatches into script calls the two halves itself: it dispatches
-//! [`PreparedEdit::events`] up to [`PreparedEdit::commit_index`], commits,
-//! then dispatches the rest. None of the events cancels the edit: this
-//! engine's script events are not cancelable
+//! [`Document::commit_editing`], split so that an embedder that dispatches
+//! into script can dispatch the events owed before the change, commit, then
+//! dispatch the rest. Preparing touches nothing but layout. None of the
+//! events cancels the edit: this engine's script events are not cancelable
 //! (`docs/tracking/deviations.md`). A commit whose host lost focus, or whose
 //! value a listener changed in between, applies nothing (last write wins, as
-//! the design rules), and reports `applied: false`.
+//! the design rules).
 //!
-//! # Event order
-//!
-//! UI Events' composition sequence with Input Events Level 2's input types:
-//! `compositionstart`, then for each update `beforeinput`
-//! (`insertCompositionText`), `compositionupdate`, the DOM change, `input`,
-//! and finally `compositionend`, which no `beforeinput`/`input` pair
-//! accompanies. Outside a composition a change is `beforeinput`, the change,
-//! `input`. Committing a composition with text uses `insertCompositionText`
-//! (Chromium's choice) rather than Safari's `deleteCompositionText` plus
-//! `insertFromComposition` pair.
+//! The event order is UI Events' composition sequence with Input Events
+//! Level 2's input types. Committing a composition with text uses
+//! `insertCompositionText` (Chromium's choice) rather than Safari's
+//! `deleteCompositionText` plus `insertFromComposition` pair.
 
 use core::ops::Range;
 
@@ -491,7 +475,7 @@ impl<T: Sync> Document<T> {
             }
         }
         session.composition = edit.composition;
-        self.note_visual_mutation();
+        self.note_paint_mutation();
         EditOutcome {
             applied: true,
             events: edit.events,
@@ -538,7 +522,7 @@ impl<T: Sync> Document<T> {
         }
         session.pending = Some(selection);
         session.composition = None;
-        self.note_visual_mutation();
+        self.note_paint_mutation();
     }
 
     fn write_host_value(&mut self, host: NodeId, value: String)

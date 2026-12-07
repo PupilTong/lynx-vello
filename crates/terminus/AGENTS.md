@@ -166,8 +166,7 @@ Subsystems:
   (`transform-box` honoured; references through one id map over the root's
   light subtree; gradients per reference, `svg/gradient.rs`; group effects
   `svg/layers.rs`; attribute-only values `svg/attributes.rs`; `xml:space`
-  `svg/text.rs`); its module docs list the elements, values and drawing
-  rules. `svg/image.rs`: SVG images (see "Vector images" below).
+  `svg/text.rs`). `svg/image.rs`: SVG images (see "Vector images" below).
   `svg/present.rs`: an outermost `svg` element draws its recorded subtree
   as paint items of the ordinary visual order, painted into the frame's
   display list by the ordinary walk; it makes no vector draw and no
@@ -231,7 +230,11 @@ Subsystems:
   (`paint::walker`, `paint_inline_boxes`), the paint-order build gives each a
   hit-only `PaintItemKind::InlineFragment` record so a hit on it targets the
   box, and `Document::bounding_client_rect` unions them. `paragraph.rs` holds
-  what both kinds share: the `TextStore` a node's layout state keeps, either
+  what both kinds share: the `TextStore` a node's layout state keeps (evicted
+  immediately on `display: none`, `content-visibility: hidden`, and skipped
+  `content-visibility: auto`, except for an active focused editing host not in
+  `display: none`, with `committed_paragraph`/`painted_paragraph`/
+  `paragraph_of` returning `None` while hidden or skipping), either
   kind, the probe/restore routing, the measure closure, the
   `PaintedParagraph` the painter reads, and `paragraph_of` /
   `inline_source_range`, which the geometry APIs (`text_range_boxes`,
@@ -252,7 +255,9 @@ Subsystems:
   `TextBlock::lines`). The host side (listener gate, component event, detail)
   is not built yet.
 - `visual/` — stacking contexts, CSS2 Appendix E paint order, transforms,
-  `RenderLayer` group effects, reverse-paint-order hit testing, and
+  `RenderLayer` group effects, CSS `clip-path` hit-test containment
+  (`ClipPathNode` chains indexed alongside overflow `clip` via 4-byte
+  `OptIndex` on `PaintItem`), reverse-paint-order hit testing, and
   `content-visibility: auto` relevance determination (`relevance.rs`), which
   runs inside `render` between the paint-order build and the walk.
 - `paint/` — the document-owned private `FramePainter`, walker, fragment painters

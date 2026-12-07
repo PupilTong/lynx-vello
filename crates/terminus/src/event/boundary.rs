@@ -5,31 +5,13 @@
 //! which events that change owes, at which nodes and in which order, because
 //! that needs the tree. The host dispatches them; nothing here calls anyone.
 //!
-//! For a change from `from` to `to` ([`Document::boundary_events`]), in order:
-//!
-//! 1. `out` at `from` (Pointer Events Level 3 §4.2.8 `pointerout`).
-//! 2. `leave` at each inclusive ancestor element of `from` that is not an inclusive ancestor of
-//!    `to`, innermost first (§4.2.9 `pointerleave`: the pointer left the element and all of its
-//!    descendants).
-//! 3. `over` at `to` (§4.2.1 `pointerover`).
-//! 4. `enter` at each inclusive ancestor element of `to` that is not an inclusive ancestor of
-//!    `from`, outermost first (§4.2.2 `pointerenter`).
-//!
-//! That is the order Pointer Events Level 4's mouse event order gives for its
-//! nested-element example (`mouseenter` at A, B, C entering C inside B inside A,
-//! `mouseleave` at C, B, A leaving it), applied to the pointer events and to the
-//! compatibility mouse events alike ([`BoundaryKind::pointer_name`],
-//! [`BoundaryKind::mouse_name`]). `over` and `out` bubble and are composed;
-//! `enter` and `leave` do neither (§4.1.3.1, and the mouse events' tables).
-//!
-//! The ancestors are the event path's parents, composed — the walk
-//! [`Document::nearest_common_event_ancestor`] takes — so a slotted node's
-//! ancestors pass through its slot and a shadow tree's through its host, and
-//! the shadow roots and the document node on that walk receive nothing: an
-//! `enter` or a `leave` is dispatched to elements. A node freed since the
-//! change was decided receives nothing and has no ancestors. A host that has
-//! no listener for `enter` or for `leave` asks for neither expansion, so a
-//! deep tree costs nothing for a name nobody hears.
+//! The order is the one Pointer Events Level 4's mouse event order gives for
+//! its nested-element example, applied to the pointer events and to the
+//! compatibility mouse events alike. The ancestors are the event path's
+//! composed parents, so a slotted node's pass through its slot and a shadow
+//! tree's through its host. A host that has no listener for `enter` or for
+//! `leave` asks for neither expansion, so a deep tree costs nothing for a
+//! name nobody hears.
 
 use smallvec::SmallVec;
 

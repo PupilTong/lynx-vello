@@ -1,38 +1,19 @@
 //! Shadow roots, slot assignment, and the flat tree.
 //!
-//! Three trees coexist once a shadow root exists, exactly as the DOM and CSS
-//! Scoping standards define them:
+//! The node tree, the shadow tree and the flat tree coexist as the DOM and
+//! CSS Scoping standards define them. Selectors match against the node tree;
+//! style inheritance, layout, painting and hit testing read the flat tree
+//! and nothing else, which is what makes a shadow tree render at all.
 //!
-//! * the **node tree** — [`Node::parent`]/[`Node::children`]. Selectors match against it and the
-//!   public navigation API reports it. A shadow root is *not* one of its host's children, so a
-//!   host's child list stays its light children alone.
-//! * the **shadow tree** — the node tree rooted at a shadow root, reached from its host only
-//!   through [`Document::shadow_root`].
-//! * the **flat tree** — the node tree with every host replaced by its shadow tree, and every
-//!   `<slot>` replaced by the nodes assigned to it (or, when nothing is assigned, by the slot's own
-//!   children as fallback content). Style inheritance, layout, painting, and hit testing read this
-//!   tree and nothing else, which is what makes a shadow tree render at all.
-//!
-//! Slot assignment is eager: every mutation that can change it (a host's child
-//! list, a shadow tree's slot set, a `slot` or `name` attribute) resolves the
+//! Slot assignment is eager: every mutation that can change it resolves the
 //! affected tree's assignment in the same call, so no consumer ever has to
-//! remember to resolve a pending assignment first. The whole hook costs one
-//! branch on [`Document::has_shadow_roots`] in a document that has none.
-//!
-//! Eager does not mean recomputing the tree. Appending a light child to a host
-//! and removing one — the two mutations a list does per row — update only the
-//! slot involved; a full reassignment is reserved for the cases that can
-//! reorder or re-target more than one node (a changed slot set, a changed
-//! `slot`/`name`, a non-append insertion). `benches/shadow.rs` measures the
+//! remember to resolve a pending assignment first. The hook costs one branch
+//! in a document with no shadow root. Eager does not mean recomputing the
+//! tree: appending and removing a light child, the two mutations a list does
+//! per row, update only the slot involved. `benches/shadow.rs` measures the
 //! difference: with the append path reassigning the whole tree, building a
 //! 1024-row host cost 51× the same rows with no shadow root; it now costs
 //! 1.4×.
-//!
-//! Each path that changes a slot's assigned nodes — and an insertion into or
-//! removal from a slot showing its fallback content — signals a slot change
-//! (DOM §4.2.2.4 *assign slottables*, §4.2.3 *insert* and *remove*), and the
-//! signalled slots receive `slotchange` once the mutation's reactions have
-//! drained (`tree/custom.rs`).
 
 use std::sync::LazyLock;
 

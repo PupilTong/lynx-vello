@@ -1,37 +1,20 @@
 //! Host-injected `NativeModules`, for whichever realm calls them.
 //!
-//! A Lynx application reaches host capabilities through
-//! `NativeModules.<name>.<method>(...)`, and this is the whole of what that
-//! call is: the calling realm hands the host a method name, the arguments as
-//! JSON text, and one [`ModuleCallback`] per function argument; the embedder's
-//! module answers by invoking a callback, whenever it likes and from wherever
-//! it likes.
-//!
 //! The shape is native Lynx's, not a promise's. A method returns `undefined`
 //! in JavaScript — there is no synchronous result to return, because the
 //! module runs on the embedder's thread and the caller is on another one —
-//! and every function argument becomes a single-shot callback the way
-//! native's `ModuleCallback` does. A callback that is never invoked and never
-//! dropped simply keeps its JavaScript function alive, as native's does.
+//! and every function argument becomes a single-shot [`ModuleCallback`] the
+//! way native's `ModuleCallback` does. A callback that is never invoked and
+//! never dropped keeps its JavaScript function alive, as native's does.
 //!
-//! Every realm kind declares the host module this installs,
-//! `bobcat-internal:native-modules`, and every realm kind can be answered: a
-//! callback goes back to the view's MTS realm through its command FIFO and to
-//! a worker realm through that worker's inbox (`ModuleReply`). Which modules
-//! a `NativeModules` object names is data: the MTS realm reads the view's
-//! table as one of its startup members and posts it to its BTS in the
-//! `initialize` message. A plain `Worker` is posted no table, and the MTS
-//! realm has no `NativeModules`.
+//! Which modules a `NativeModules` object names is data the MTS realm posts
+//! to its BTS. A plain `Worker` is posted no table, and the MTS realm has no
+//! `NativeModules`.
 //!
-//! A module may also supply one ES module, as a [`ModuleBytecode`]
-//! ([`NativeModule::esm`], compiled by [`compile_native_module_esm`]): the
-//! module `lynx:<name>`, which a worker realm of the view imports. The view
-//! keeps it in one shared table ([`NativeModuleEsms`]) that travels
-//! with its host outbox to every worker realm it opens; a worker realm whose
-//! import of `lynx:<name>` is unanswered is completed from it on the worker
-//! thread, and nothing is asked of the embedder or the fetcher. The module
-//! table tells the BTS which modules have one, and which of those it imports
-//! before the view's BTS entry.
+//! A module's optional ES module, `lynx:<name>`, is kept in one table that
+//! travels with the view's host outbox to every worker realm it opens, so a
+//! worker completes that import on its own thread and nothing is asked of
+//! the embedder or the fetcher.
 
 use std::sync::Arc;
 

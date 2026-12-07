@@ -2,52 +2,32 @@
 //! runs, the list the children live in, and what the owner's epilogue does
 //! with them.
 //!
-//! A child is a fresh realm on its parent's runtime, which the bridge hands
-//! to the host inside the construction (`HostInitializeShadowRealm`). The
-//! host owns it from then on, so it is the realm core's: [`ChildRealms`] is
-//! a field of [`super::RealmCore`], declared after the parent's engine, so
-//! the parent realm — and with it every `ShadowRealm` object and wrapped
-//! function it holds — is freed before any child is.
+//! A child is a fresh realm on its parent's runtime that the host owns from
+//! its construction, so it is the realm core's: [`ChildRealms`] is a field
+//! of [`super::RealmCore`], declared after the parent's engine, so the
+//! parent realm, and with it every `ShadowRealm` object and wrapped function
+//! it holds, is freed before any child is.
 //!
-//! A child gets the core every realm has, installed by the same
-//! [`super::install_realm_core`] over tables of its own — its own timers,
-//! its own futures — and the same host outbox, thread and [`ScriptSource`]
-//! as its parent, so its requests are the view's or the worker's and its
-//! diagnostics are named by its parent's source. The one member that does
-//! nothing in a child is `requestScriptFrame`: the frame demand is reported
-//! per realm key, and a child has none of its own, so its `false` would
-//! cancel its parent's demand (`docs/tracking/deviations.md`). What else a
-//! child gets is its owner's [`ChildHostModules`], if the owner names any:
-//! an MTS realm's children get the page's document members, the same code
-//! over the same document, with a `closeRealm` that sets the child's
-//! `retired` flag, and the `Worker` members over a worker owner of the
-//! child's own (`main/runtime/lib.rs`'s `DocumentHost`); a worker realm's get
-//! nothing more, so a worker's child has no worker member. Grandchildren
-//! are in the same flat list, and get the same modules, because every child
-//! is the owner's to service.
+//! A child shares its parent's host outbox, thread and [`ScriptSource`], so
+//! its requests are the view's or the worker's and its diagnostics are named
+//! by its parent's source. The one member that does nothing in a child is
+//! `requestScriptFrame`: the frame demand is reported per realm key, and a
+//! child has none of its own, so its `false` would cancel its parent's
+//! demand (`docs/tracking/deviations.md`). Grandchildren are in the same
+//! flat list and get the same modules, because every child is the owner's
+//! to service. A child's [`ChildHostState`] is dropped after its realm, so
+//! freeing a child ends what it started.
 //!
-//! What those modules keep for one child — an MTS child's workers — is its
-//! [`ChildHostState`], held by the child and dropped with it, after its
-//! realm: freeing a child ends what it started.
-//!
-//! The owner's epilogue services every child (`realm/owner.rs`): their due
-//! timers after the owner's own, their module requests and future settles
-//! after the owner's, then what they — and, beside them, the owner — left
-//! unhandled, reported under [`super::policy::Scene::ShadowRealm`]. Its last
-//! step before the deadline releases every child nothing needs any more:
-//! nothing of another realm refers to it, it has no timer armed, no load or
-//! settle in flight and no worker of its own running. That is the only place
-//! a child is freed while its owner lives (the MTS realm also runs it right
-//! after a `frame`'s disconnection), and it is outside every JavaScript call,
-//! because freeing a realm collects the whole runtime.
+//! While its owner lives, a child is freed only by the epilogue's release
+//! step, once nothing needs it any more. That step is outside every
+//! JavaScript call, because freeing a realm collects the whole runtime.
 //!
 //! Each child is kept behind an `Rc`, and every operation on one clones it
-//! out of the list under a borrow that ends before the child runs anything,
-//! then calls it through a shared borrow: a `new ShadowRealm()` the child's
-//! code makes pushes a grandchild without meeting a borrow of the list, and a
-//! call into a child from inside one of its own calls — a synthetic event
-//! the child dispatched, which invites the child itself — finds the child in
-//! the list, where it always is until its release.
+//! out of the list under a borrow that ends before the child runs anything:
+//! a `new ShadowRealm()` the child's code makes pushes a grandchild without
+//! meeting a borrow of the list, and a call into a child from inside one of
+//! its own calls finds the child in the list, where it always is until its
+//! release.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};

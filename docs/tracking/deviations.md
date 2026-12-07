@@ -498,6 +498,18 @@ consequential choice about whether to follow the spec or the quirk.
 - **`background-clip: border-area`** — a genuine Lynx-only value with no CSS
   equivalent (distinct from `border-box`); needs its own behavioral
   spec-mining rather than mapping to any standard box.
+- **`clip-path` hit-testing containment** — CSS Masking Level 1 §6.1 specifies
+  that points outside an element's `clip-path` clipping path (or an enclosing
+  ancestor's `clip-path`) do not hit the element or its clipped descendants;
+  `web-core` gets this behaviour from the browser. Native Android Lynx does not
+  test `clip-path` geometry during hit testing: `LynxBaseUI.containsPoint`
+  (`lynx/platform/android/lynx_android/src/main/java/com/lynx/tasm/behavior/ui/LynxBaseUI.java:3466`)
+  checks only bounds and `overflow`. **Decision: follow W3C (Bucket 1,
+  matching `web-core`)** — `crates/terminus/src/visual/hit.rs` enforces
+  `ClipPathNode` ancestor chains against `BoxShape::contains`
+  (`crates/terminus/src/paint/shape.rs`) for basic shapes and geometry boxes,
+  while `opacity`, `filter`, `backdrop-filter`, and `mask` continue not to
+  affect hit testing.
 - **Color glyphs ignore the alpha of `color`** — CSS Color 4 §3.2: `color`,
   including its alpha component, has no effect on color glyphs (the emoji of
   a color font); only a palette entry that names the foreground color (a
@@ -2713,8 +2725,12 @@ consequential choice about whether to follow the spec or the quirk.
   answers them in the `scroll-view` component's `CustomElement::invoke`.
   References: iOS `LynxUIScroller.m:1078-1118,1219-1360`, Android
   `UIScrollView.java:746-749,922-931,960-1050`, Harmony
-  `ui_scroll.cc:64-155,750-799`, web-core `ScrollView.ts:32-112` (all under
-  the paths the module documentation gives). Where it leaves a reference:
+  `ui_scroll.cc:64-155,750-799`, web-core `ScrollView.ts:32-112` (under
+  `lynx/platform/darwin/ios/lynx/ui/scroll_view/`,
+  `lynx/platform/android/lynx_android/src/main/java/com/lynx/tasm/behavior/ui/scroll/`,
+  `lynx/platform/harmony/lynx_harmony/src/main/cpp/ui/` and
+  `lynx-stack/packages/web-platform/web-elements/src/elements/ScrollView/`).
+  Where it leaves a reference:
   - *The other axis keeps its offset.* Every method moves the axis the UA
     rules scroll (x under `scroll-x` / `scroll-orientation="horizontal"`,
     else y, iOS's `_enableScrollY`, Harmony's `IsHorizontal()`). Native

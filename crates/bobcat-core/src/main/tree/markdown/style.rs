@@ -3,19 +3,11 @@
 //! declarations, turned into the text of one stylesheet for the component's
 //! shadow tree.
 //!
-//! Ported from web-core's
-//! `lynx-stack/packages/web-platform/web-elements/src/elements/XMarkdown/XMarkdownAttributes.ts`:
-//! `parseMarkdownStyle` (`:454-466`), `#applyMarkdownStyle` (`:1123-1130`),
-//! `buildMarkdownStyleCss` (`:474-505`), `selectorMap` (`:395-421`),
-//! `toCssValue` (`:434-445`), `normalizeColor` (`:423-429`), `camelToKebab`
-//! (`:431-432`) and `unitlessCssProperties` (`:385-393`). The output is
-//! web-core's byte for byte, with one exception: the `image` key's selector
-//! (see [`selector_map`]).
+//! Ported from web-core's `XMarkdownAttributes.ts`; the output is web-core's
+//! byte for byte, except the `image` key's selector (see [`selector_map`]).
 //!
-//! The attribute is read in its own key order. CSS gives the later of two
-//! equally specific declarations the win, so `{ marginTop: 4, margin: 0 }`
-//! and `{ margin: 0, marginTop: 4 }` style differently, and web-core walks
-//! `Object.entries`, which is insertion order with array-index keys first.
+//! The attribute is read in its own key order, because the later of two
+//! equally specific declarations wins and web-core walks `Object.entries`.
 //! `serde_json::Value` keeps a sorted map in this build (no `preserve_order`
 //! feature), so the attribute is read into [`Json`], which keeps the order.
 

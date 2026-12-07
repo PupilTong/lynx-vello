@@ -1,54 +1,21 @@
 //! Pictures: what an image draw samples, named by a key, with a generation
 //! that changes exactly when its pixels do.
 //!
-//! A picture is either the URL a page wrote ([`PictureKey::Url`], shared by
-//! every draw of that URL in a document) or a process-unique
-//! [`PictureId`] one element owns ([`PictureKey::Id`]). Nothing about a draw
-//! distinguishes the two: `object-fit`, the sampler, the clip shape and the
-//! scroll space apply to both, and the painter asks one store about both
-//! ([`FrameImages`](crate::render::image::FrameImages)).
+//! A picture is either a URL the page wrote, shared by every draw of it, or
+//! an id one element owns. Nothing about a draw distinguishes the two, so
+//! the painter asks one store about both.
 //!
-//! # Frames and slots
-//!
-//! An `Id` picture's content arrives as frames. A [`PictureSlot`] holds a
-//! picture's newest frame: a producer on any thread replaces it
-//! ([`PictureSlot::publish_pixels`]) and wakes its host when the slot says a
-//! wake is owed, and the painter takes it ([`PictureSlot::take`]) when it
-//! next adopts. Nothing queues behind the newest frame: a frame replaced
+//! A [`PictureSlot`] holds a picture's newest frame only: a frame replaced
 //! before the painter took it is never drawn.
 //!
-//! A frame is CPU pixels ([`PictureFrame::Pixels`]) or a value of the
-//! embedder's own type ([`PictureFrame::Platform`]), named by
-//! [`FrameImages::PlatformFrame`](crate::render::image::FrameImages::PlatformFrame)
-//! — an `ImageBitmap` in the browser. The painter writes CPU pixels itself;
-//! a platform frame writes itself ([`FrameWriter`]) into a texture the
-//! painter created for it, on the painter's thread. A store with no
-//! platform frames names [`std::convert::Infallible`], which needs no
-//! writer.
-//!
 //! A frame is used on the thread of the store that answers it, which is the
-//! painter's. A producer on another thread hands its frame to that thread
-//! by its platform's own means first — the browser transfers an
-//! `ImageBitmap` or a `VideoFrame` to the Render Worker with `postMessage` —
-//! and publishes it there.
+//! painter's. A producer on another thread hands its frame there by its
+//! platform's own means first (the browser transfers an `ImageBitmap` or a
+//! `VideoFrame` to the Render Worker). The thread that builds the document
+//! holds a picture's key and natural size, never a frame.
 //!
-//! The thread that builds the document holds a picture's key and its natural
-//! size, never a frame.
-//!
-//! # Playback
-//!
-//! An `Id` picture may be filled by one of two players. The store plays an
-//! animated image's frames under a playhead of its own
-//! ([`vant::image::animation`]), or the platform's media player plays a
-//! video into it ([`vant::media`]). Whoever owns the picture asks the store
-//! for either with a [`PlaybackRequest`] — play a URL's frames under a
-//! [`PlayPolicy`], open a video under [`MediaSettings`], one of the four
-//! [`PlaybackControl`]s or a [`MediaCommand`], or the end of the picture —
-//! and the store reports what the player did as a [`PlaybackReport`]
-//! ([`ImageReports::playback`](crate::render::image::ImageReports::playback)),
-//! which travels back with the image reports: an animation's loops, or a
-//! video's [`MediaEvent`]s. Which element owns the picture, and what it
-//! makes of a report, is the embedder's.
+//! Which element owns a picture, and what it makes of a playback report, is
+//! the embedder's.
 
 use std::convert::Infallible;
 use std::num::NonZeroU64;

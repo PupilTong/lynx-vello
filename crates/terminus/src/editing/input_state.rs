@@ -1,21 +1,18 @@
 //! [`TextInputState`]: everything a platform input method asks about the
 //! focused host, in one comparable value.
 //!
-//! Chromium's `TextInputState` is the model: the field type, mode and
-//! action, the whole value, the selection and the composition in UTF-16
-//! units, and the caret's and each composed character's bounds. An embedder
-//! publishes it whenever it differs from the last one it published
-//! (`PartialEq`), and answers every synchronous platform query from it.
+//! Chromium's `TextInputState` is the model. An embedder publishes it
+//! whenever it differs from the last one it published, and answers every
+//! synchronous platform query from it.
 //!
-//! Offsets are value offsets, read back from the host's paragraph through
-//! its source map. While that paragraph is not built from the value alone
-//! (generated `content`, an element child's text) and the selection is one
-//! placed in it, or an end of it lies past a truncation cut, the selection
-//! is reported collapsed at the value's end ([`crate::editing`]).
+//! Offsets are value offsets, read back through the paragraph's source map.
+//! While that paragraph is not built from the value alone (generated
+//! `content`, an element child's text) and the selection is one placed in it,
+//! or an end of it lies past a truncation cut, the selection is reported
+//! collapsed at the value's end ([`crate::editing`]).
 //!
-//! Geometry is viewport CSS px from the last committed layout, walked the way
-//! [`Document::bounding_client_rect`] walks it: sticky offsets and scroll
-//! offsets are applied, transforms are not.
+//! Geometry is walked the way [`Document::bounding_client_rect`] walks it:
+//! sticky and scroll offsets are applied, transforms are not.
 
 use core::ops::Range;
 

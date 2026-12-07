@@ -1,31 +1,19 @@
 //! The Canvas 2D API's host state: one [`CanvasTable`] per realm, holding
-//! the Canvas 2D objects (`terminus::link::html::canvas`) — canvases, paths,
-//! gradients, patterns and image bitmaps — that the realm's JavaScript names
-//! by id through the canvas members of `bobcat-internal:host`.
+//! the Canvas 2D objects (`terminus::link::html::canvas`) that the realm's
+//! JavaScript names by id through the canvas members of
+//! `bobcat-internal:host`.
 //!
-//! The table is installed with the core every realm has
-//! ([`crate::realm::open_realm`], and each `ShadowRealm` child its own), so
-//! every realm kind has the members. They are [`members::install`]'s; the
-//! engine's built-in modules and an embedder's native-module ES module
-//! (`lynx:<name>`, [`crate::NativeModule::esm`]) call them, nothing checks
-//! the caller, and no realm has a canvas class or global.
-//! `crates/bobcat-core/docs/canvas.md` is the topic.
+//! The table is installed with the core every realm has, so every realm kind
+//! has the members; nothing checks the caller, and no realm has a canvas
+//! class or global. `crates/bobcat-core/docs/canvas.md` is the topic.
 //!
-//! - **Ids** are handed out from 1 and never reused, so a stale id reaches nothing rather than
-//!   another object's entry. `canvasDrop` removes an entry; nothing else does while the realm
-//!   lives, and the table goes with the realm.
-//! - **Entries** are owned `Send` values ([`Entry`]), so an entry can leave this table for another
-//!   realm's: `canvasDetach` puts a canvas or image bitmap in the view's [`CanvasHandOver`] under a
-//!   token, and `canvasAttach` files it in the table of the realm that names the token.
-//! - **The glyph outline cache** a canvas replay uses is its thread's, shared by every canvas
-//!   encoded there (`terminus`'s `render::canvas`). The table holds a [`ReplayUser`] while it holds
-//!   a canvas, so the cache is dropped once no realm on the thread holds one: a group's view realms
-//!   and their `ShadowRealm` children share `bobcat-main`, and its BTS and every `Worker` share
-//!   `bobcat-workers`.
-//! - **The per-entry step** is [`CanvasTable::settle_drawn`]: the owner's epilogue runs it after
-//!   every entry. Each canvas drawn during the entry replays what it recorded, so a recording
-//!   nothing reads stays one entry long, and one bound to a placeholder `<canvas>` that changed is
-//!   committed to it.
+//! Ids are never reused, so a stale id reaches nothing rather than another
+//! object's entry. Entries are owned `Send` values so a canvas or image
+//! bitmap can move to another realm's table. The table holds a
+//! [`ReplayUser`] while it holds a canvas, so the thread's shared glyph
+//! outline cache is dropped once no realm on the thread holds one. Each
+//! canvas drawn during an entry replays what it recorded at the end of that
+//! entry, so a recording nothing reads stays one entry long.
 
 mod members;
 #[cfg(test)]

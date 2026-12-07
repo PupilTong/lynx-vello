@@ -3,32 +3,16 @@
 //! (the test and screenshot surface; the painter's window stack is
 //! `crate::painter::graphics`).
 //!
-//! # One stack per process
+//! Every target in a process draws through one [`SharedGpu`], so the
+//! shaders are compiled once and a bitmap two views draw is uploaded once.
+//! It is held weakly and goes with the last target that holds it; a native
+//! one is process-wide, a wasm32 one per thread, since a WebGPU device
+//! belongs to the Worker that requested it. [`SharedGpu::build`] is the one
+//! place this crate creates a device, so a window and a headless target run
+//! the rasterizer on the same features and limits.
 //!
-//! Every target in a process — each [`Headless`] and each painter window —
-//! draws through one [`SharedGpu`]: one wgpu device and queue, and on them
-//! one `vello_gpu` renderer with its resources and the bitmaps uploaded to
-//! them ([`super::sparse::SharedRaster`]). The shaders are compiled once, and
-//! a bitmap two views draw is uploaded once. The stack is held weakly
-//! ([`SharedGpu::offscreen`], [`SharedGpu::for_surface`]) and goes with the
-//! last target that holds it; a native one is process-wide, a wasm32 one per
-//! thread, since a WebGPU device belongs to the Worker that requested it. A
-//! window whose surface the shared adapter cannot present to gets a stack of
-//! its own.
-//!
-//! [`SharedGpu::build`] is the one place this crate creates a device, so a
-//! window and a headless target run the rasterizer on the same features and
-//! limits.
-//!
-//! Every target owns one [`Raster`] on the stack — its render state: the
-//! scene it fills, the textures it binds, and its pins on the shared
-//! bitmaps — and beside it a
-//! [`super::vector_textures::VectorTextures`] and a
-//! [`super::blur::FilterTextures`]. Those two are optional per frame: a frame
-//! drawing no SVG document asks nothing of the first, and one with no
-//! `filter: blur()` group and no `backdrop-filter` element nothing of the
-//! second. Where a frame owes both, the vector textures come first: a filter
-//! bake replays ops that may draw them.
+//! Where a frame owes both vector textures and filter bakes, the vector
+//! textures come first: a filter bake replays ops that may draw them.
 
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError, Weak};

@@ -1,44 +1,20 @@
 //! Text runs: retained Parley layouts as display-list glyph runs, plus
-//! decorations, `text-shadow` (offset + color, no blur — recorded v1
-//! limit), and `text-stroke`.
+//! decorations, `text-shadow` and `text-stroke`.
 //!
-//! Spec sketch:
-//! - Walk `layout.lines()` → `line.items()` → `PositionedLayoutItem::GlyphRun`; for each run:
-//!   `scene.draw_glyphs(run.font())` with `font_size`, the run's `normalized_coords` (parley coord
-//!   i16s convert to `F2Dot14` bits), `hint(false)` (transforms are arbitrary), `brush` = the
-//!   element's used `color`, glyphs mapped from `glyph_run.positioned_glyphs()`.
-//! - Synthesis (fake bold/oblique) from `run.synthesis()`: embolden via `DrawGlyphs::font_embolden`
-//!   (font-size units; the list stores it in the units the glyph renderer widens outlines in),
-//!   oblique via a `glyph_transform` skew in the run's y-down space.
-//! - `text-shadow`: repeat the glyph pass per shadow (last-specified first, under the main pass),
-//!   offset by the shadow offset, shadow color.
-//! - `text-stroke` (`-webkit-text-stroke` semantics): a second glyph pass drawn with
-//!   `StyleRef::Stroke` of the stroke width and color, over the fill (`WebKit` and Lynx native
-//!   convention: fill first, stroke on top).
-//! - Color glyphs (COLR, `sbix`/`CBDT` emoji): the ink and stroke passes draw them in their own
-//!   colors, whatever `color` and its alpha are (CSS Color 4 §3.2). A shadow pass, and the ink pass
-//!   of a gradient `color`, record [`ColorGlyphs::Mask`]: each color glyph draws as its alpha
-//!   filled with the run's paint, the shadow color as browsers draw it, the gradient as web-core's
+//! - `text-shadow` paints offset and color, no blur (recorded v1 limit).
+//! - Glyphs are drawn unhinted, because transforms are arbitrary.
+//! - `text-stroke` draws over the fill, the `WebKit` and Lynx native convention.
+//! - Color glyphs draw in their own colors whatever `color` and its alpha are (CSS Color 4 §3.2). A
+//!   shadow pass, and the ink pass of a gradient `color`, draw each as its alpha filled with the
+//!   run's paint: the shadow color as browsers draw it, the gradient as web-core's
 //!   `background-clip: text` lowering does.
-//! - Decorations from the element style (`text-decoration-line`/`style`/ thickness defaults): per
-//!   line, per run — underline/line-through rects from `run.metrics()` (offsets are
-//!   baseline-relative); `wavy` builds one sine-period path tiled across the run advance; `double`
-//!   draws two lines a thickness apart. The stylo fork compiles `overline` out of
-//!   `text-decoration-line` under the `lynx` feature (Lynx's decoration bitflags have no overline),
-//!   so only underline and line-through can reach the painter.
-//! - Inline backgrounds: a nested `<text>`/`<span>` scope has no layout box of its own — the
-//!   paragraph is flattened and its slot hidden — so `background-color`/`background-image` declared
-//!   on it paints as an *inline box*: one fragment per line, behind that scope's own glyphs
-//!   ([`inline_background_fragments`]). The fragments are handed back to the walker, which paints
-//!   them with the same `background::paint` an element box uses. That is a Lynx paragraph's: a CSS
-//!   inline formatting context's inline boxes report fragments of their own, border and padding
-//!   included, which the walker paints (`paint_inline_boxes`), and an inline box's edge cluster is
-//!   advance with no ink ([`PaintedParagraph::draws`]), skipped here.
-//! - The whole painter works in the text item's local space (origin at the text box's top-left,
-//!   which is also the Parley layout origin); `transform` already includes the device scale.
-//! - Everything parley positioned on a line — glyphs, decoration bands, background fragments,
-//!   gradient tiles — is already on that line's box: parley 0.13 builds CSS 2.2 §10.8.1 line boxes
-//!   for both paragraph kinds.
+//! - Only underline and line-through reach the painter: the stylo fork compiles `overline` out
+//!   under `lynx`, as Lynx's decoration bitflags have none.
+//! - A nested `<text>`/`<span>` scope has no layout box of its own, since the paragraph is
+//!   flattened, so its background paints as an inline box: one fragment per line behind its own
+//!   glyphs, painted by the walker with the same `background::paint` an element box uses.
+//! - Everything parley positions on a line is already on that line's box: parley 0.13 builds CSS
+//!   2.2 §10.8.1 line boxes for both paragraph kinds.
 
 use parley::{GlyphRun, Layout, PositionedLayoutItem};
 use seldon::text::block::PlacedBox;

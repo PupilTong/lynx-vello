@@ -6,40 +6,15 @@
 //! css-overscroll-1 leaves the boundary effect to the user agent, and
 //! nothing in CSS describes inertia at all, so these are the engine's own:
 //! a rubber band with `UIKit`'s coefficient, flings that decay at `UIKit`'s
-//! deceleration rates, and a critically damped spring.
+//! deceleration rates, and a critically damped spring. Past a boundary a
+//! fling decays faster, so an overshoot is short; a glide's initial
+//! velocity is limited so the spring never crosses its target.
 //!
-//! - **Rubber band** — a drag past a boundary. With `x` the finger's travel past the edge and `L`
-//!   the scrollport's extent on that axis, `d(x) = (1 − 1 / (x·c/L + 1))·L`, `c =`
-//!   [`RUBBER_BAND_COEFFICIENT`]: the stretch starts at slope `c` and never reaches `L`. The
-//!   inverse, [`rubber_band_travel`], is what lets a drag that finds a container already stretched
-//!   continue the same curve from there.
-//! - **Fling** — the release velocity decays geometrically per millisecond, `v(t) = v₀·r^t`, so the
-//!   distance covered by `t` is `v₀·(r^t − 1)/ln r` and the whole curve covers `−v₀/ln r`. In range
-//!   the rate is [`FLING_DECAY_PER_MS`]; past a boundary it is the faster
-//!   [`OVERSHOOT_DECAY_PER_MS`], so an overshoot is short.
-//! - **Bounce back** — a critically damped spring from displacement `C₁` with no initial velocity:
-//!   `x(t) = (C₁ + β·C₁·t)·e^(−β·t)`, `β =` [`BOUNCE_BACK_STIFFNESS`] per second.
-//! - **Glide** — the same spring toward a target inside the range, from displacement `C` with an
-//!   initial velocity `v` of the displacement: `x(t) = (C + (v + β·C)·t)·e^(−β·t)`. With `v = 0` it
-//!   is the bounce back. What moves a container to a snap position after a release, and to the
-//!   target of a smooth programmatic scroll. `v` is limited ([`glide_velocity`]) so the curve never
-//!   crosses its target.
-//!
-//! Rest is one physical pixel ([`rest_threshold`]): a curve whose remaining
-//! travel is under it is over, and a stretch under it is none.
-//!
-//! [`resolve_elastic_step`] is the boundary rule itself — one chain step on
-//! a container whose axis may stretch — and is what the intents run in
-//! place of [`resolve_step`] alone.
-//!
-//! An `overscroll-behavior: circular` axis has no boundary at all, so none
-//! of the curves above ever meets an edge there: a drag, a fling or a wheel
-//! tick on it moves the offset along an unbounded line and absorbs its
-//! whole delta, so nothing stretches and nothing chains outward. The line
-//! repeats the scrolling area every [`crate::visual::ScrollSlot::wrap_period`]; the
-//! intents normalize the offset into one period when a commit is adopted,
-//! and this crate normalizes it wherever it composes, hit-tests or samples, so
-//! these functions never wrap anything themselves.
+//! An `overscroll-behavior: circular` axis has no boundary, so none of the
+//! curves meets an edge there. The intents normalize the offset into one
+//! period when a commit is adopted, and this crate normalizes it wherever
+//! it composes, hit-tests or samples, so these functions never wrap
+//! anything themselves.
 
 use euclid::default::{Size2D, Vector2D};
 
