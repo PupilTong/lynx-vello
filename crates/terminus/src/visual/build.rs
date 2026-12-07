@@ -140,6 +140,7 @@ pub(crate) fn build<T: Sync>(
         auto_boxes: builder.auto_boxes,
         snap_points: builder.snap_points,
         matrices: builder.matrices,
+        hit_chunks: std::sync::OnceLock::new(),
         initial_targets: builder.initial_targets,
         auto_scroll_requests,
         inert_floor,
