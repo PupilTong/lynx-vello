@@ -42,11 +42,11 @@
 //! - `content-visibility: auto` boxes moved into or out of the region by a reveal are re-determined
 //!   by the next commit, not this one: not re-asking a box within a commit is what bounds the pass
 //!   loop. Browsers have the same one-update lag.
-//! - No incremental patching of the visual order: a change to anything the order caches
-//!   (structure, layout, scroll windows, relevance, a property it reads) rebuilds it whole. A
-//!   change that only repaints reuses the retained order and records the display list again.
-//!   `style::damage::is_paint_only_change` decides which, and answers "rebuild" for every
-//!   property it does not list.
+//! - No incremental patching of the visual order: a change to anything the order caches (structure,
+//!   layout, scroll windows, relevance, a property it reads) rebuilds it whole. A change that only
+//!   repaints reuses the retained order and records the display list again.
+//!   `style::damage::is_paint_only_change` decides which, and answers "rebuild" for every property
+//!   it does not list.
 
 pub(crate) mod anchored;
 mod build;

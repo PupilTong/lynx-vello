@@ -3737,10 +3737,10 @@ fn clip_path_buffers_settle_without_reallocation() {
     }
     h.doc.dom.render();
     for round in 0..4 {
-        let color = if round % 2 == 0 { "red" } else { "blue" };
+        let width = if round % 2 == 0 { 41 } else { 40 };
         h.doc
             .dom
-            .set_inline_style(cells[0], &format!("background-color: {color}"));
+            .set_inline_style(cells[0], &format!("width: {width}px"));
         h.doc.dom.render();
     }
     let settled = h.doc.dom.hit_storage_capacities();
@@ -3749,10 +3749,10 @@ fn clip_path_buffers_settle_without_reallocation() {
         "all clip_paths buffers (frame + spare) must be exercised: {settled:?}"
     );
     for round in 0..4 {
-        let color = if round % 2 == 0 { "green" } else { "yellow" };
+        let width = if round % 2 == 0 { 41 } else { 40 };
         h.doc
             .dom
-            .set_inline_style(cells[0], &format!("background-color: {color}"));
+            .set_inline_style(cells[0], &format!("width: {width}px"));
         h.doc.dom.render();
     }
     assert_eq!(
