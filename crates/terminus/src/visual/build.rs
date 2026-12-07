@@ -1,40 +1,24 @@
 //! The paint-order builder: CSS2 Appendix E over the laid-out tree,
 //! collapsed for an engine with no floats.
 //!
-//! A paragraph — a Lynx text element, or a block container's inline
-//! formatting context — paints as one record after its element's box: every
-//! inline box background and border in tree order, then every glyph
-//! (`paint::walker`). Its atomic inline boxes follow as records of their own,
-//! each painted whole. That is Appendix E step 7's order for content that
-//! does not overlap; it does not interleave the steps line by line. A
-//! non-atomic inline box emits no record of its own and clips nothing
-//! (`layout::inline_flow`).
+//! A paragraph paints as one record after its element's box, its inline box
+//! backgrounds and borders before all of its glyphs, and its atomic inline
+//! boxes follow as records of their own. That is Appendix E step 7's order
+//! for content that does not overlap; it does not interleave the steps line
+//! by line.
 //!
-//! Per stacking context `E` the emitted order is:
-//! 1. `E`'s own item;
-//! 2. members with negative stack level, by `(level, seq)`;
-//! 3. `E`'s in-flow stream — non-positioned, non-context descendants in order-modified document
-//!    order, each element followed by its content;
-//! 4. members with stack level ≥ 0, by `(level, seq)`.
-//!
-//! A *member* is either a real stacking context (painted atomically via
-//! recursion) or a pseudo-stacking context — a positioned box with
-//! `z-index: auto` and no other trigger, which paints its own item and
-//! in-flow content here while its positioned/context descendants surface as
-//! separate members of `E` (they interleave; CSS2 §E.2 step 8). `seq` is one
-//! monotone counter over the collection walk, which iterates the **flattened
-//! box-tree children** (`LayoutTree::flattened_children` — the same
-//! `display: contents` dissolution layout used) by `(Layout::order, flattened
-//! index)` at every level, so tree-order tiebreaks are order-modified
-//! document order over exactly the sibling space the engine ranked.
+//! The collection walk iterates the flattened box-tree children (the same
+//! `display: contents` dissolution layout used) by `(Layout::order,
+//! flattened index)`, so tree-order tiebreaks are order-modified document
+//! order over exactly the sibling space the engine ranked.
 //!
 //! Clip and scroll state is tracked as three [`FlowContext`]s: the current one
 //! plus the two as seen from the nearest absolute- and fixed-containing-block
-//! ancestors. A member keyed by **computed** position swaps the appropriate one
-//! in as its own — that is precisely the containing-block escape rule
-//! (CSS2 §11.1.1): boxes are only clipped by, and only scroll with, ancestors
-//! in their containing-block chain. Both escapes are the same rule, which is
-//! why one struct carries both.
+//! ancestors. A member keyed by computed position swaps the appropriate one in
+//! as its own; that is the containing-block escape rule (CSS2 §11.1.1): boxes
+//! are only clipped by, and only scroll with, ancestors in their
+//! containing-block chain. Both escapes are the same rule, which is why one
+//! struct carries both.
 
 use euclid::default::{Point2D, Rect, Size2D, Transform3D, Vector2D};
 use seldon::style::containment::effective_containment;
@@ -156,6 +140,7 @@ pub(crate) fn build<T: Sync>(
         auto_boxes: builder.auto_boxes,
         snap_points: builder.snap_points,
         matrices: builder.matrices,
+        hit_chunks: std::sync::OnceLock::new(),
         initial_targets: builder.initial_targets,
         auto_scroll_requests,
         inert_floor,

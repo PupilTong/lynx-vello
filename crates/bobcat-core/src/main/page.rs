@@ -1,159 +1,49 @@
 //! One view on `bobcat-main`: the page every task of that view acts on, and
 //! the one boundary each of them enters JavaScript through.
 //!
-//! # Tasks wait; jobs run JavaScript
+//! Tasks wait; jobs run JavaScript. `bobcat-main` is one engine thread of
+//! [`crate::jobs`], whose module doc is the model: nothing here runs
+//! JavaScript, touches this view's document or borrows the group's
+//! `ScriptRuntime` from inside a task.
 //!
-//! `bobcat-main` is one engine thread of [`crate::jobs`], whose module doc is
-//! the model: nothing here runs JavaScript, touches this view's document or
-//! borrows the group's `ScriptRuntime` from inside a task.
+//! A view is not one task with a wait for everything. It is a set of tasks,
+//! one per thing that can be waited for, and tokio polls, parks and wakes
+//! them. Nothing is spawned per input: an ordered stream stays serial because
+//! one task consumes it — a consumer, not a scheduler.
 //!
-//! # One task per wait
+//! Every task reaches the realm through [`owner::enter`], the driver a view
+//! shares with every worker, so what an operation leaves owing is settled by
+//! one epilogue in one place. Before the operation the document's animation
+//! clock moves to the painter's, so whatever it restyles computes from the
+//! current instant. [`Page::open_realm`] is the *first* job of every view,
+//! queued before any task is spawned, so a command that arrived before the
+//! realm existed is a job queued behind it rather than something a task has
+//! to answer on its own.
 //!
-//! A view is not one task with a wait for everything. It is a set of tasks on
-//! the thread's `LocalSet`, one per thing that can be waited for, and tokio is
-//! what polls, parks and wakes them:
+//! Jobs are one FIFO for the whole thread and each is synchronous, so entries
+//! never interleave, and a burst of commands is one entry, one commit and one
+//! acknowledgement. A posted frame is applied only after every command the
+//! seat sent before the post (its [`FramePost::fence`]), so the events a
+//! painter pass dispatched and the host's own updates run before the frame an
+//! acknowledgement implies. A [`ToMain::ModuleCallback`] and a
+//! [`ToMain::CanvasResized`] are not sent through that sender, so a frame
+//! post does not wait for one sent before it.
 //!
-//! - the owner, [`serve_view`], which builds the page, spawns the rest, and then has exactly one
-//!   wait of its own — the view's [`Lifetime`], which is the end or the next task of the view to
-//!   finish;
-//! - [`consume_commands`], the one ordered consumer of the command stream;
-//! - [`consume_metrics`], which settles the page once per change of the painter's metrics, so a
-//!   resize with no JavaScript behind it still commits;
-//! - one [`load_entry`] for its MTS entry, entering the realm when its answer arrives;
-//! - one [`owner::load_module`] per resource load an import produced, and one
-//!   [`owner::settle_future`] per host-backed `Future` a `.then` asked this realm to settle, each
-//!   spawned by the driver's epilogue;
-//! - one [`load_font_face`] per `@font-face` rule a mounted sheet declared;
-//! - [`consume_worker_events`], the one ordered consumer of this view's workers;
-//! - [`serve_clock`], which owns this realm's one pinned sleep and watches the runtime-wide
-//!   checkpoint generation for a sibling's entry into JavaScript.
-//!
-//! Nothing is spawned per input. An ordered stream stays serial because one
-//! task consumes it with `while let Some(x) = rx.recv().await` — a consumer,
-//! not a scheduler.
-//!
-//! # One boundary into JavaScript
-//!
-//! Every one of those tasks reaches the realm through [`owner::enter`], the
-//! driver a view shares with every worker, which queues one job and answers
-//! with what it returned. The job runs one synchronous operation and then the
-//! driver's epilogue, which settles what that operation left owing: due
-//! timers, the commit, the boot report, the frame-post acknowledgement, the
-//! module requests and future settles the entry produced, the `@font-face`
-//! loads, the next timer deadline. Before the operation it moves the
-//! document's animation clock to the painter's, so whatever the operation
-//! restyles computes from the current instant. [`Settles::settle`] is the
-//! epilogue alone, for a wake that carries no operation of its own.
-//! [`Page::open_realm`] is a job too, and the one before the realm exists
-//! that does not go through `enter`, because the realm it would enter does
-//! not exist until it returns. After the end, the disposal exchange the page
-//! runs as its `before_release` hook and the release of its realm in
-//! [`owner::run_owner`] are [`owner::after_end`] jobs, which run past the
-//! latch and the epilogue.
-//!
-//! The epilogue's steps, and their order, are the driver's
-//! ([`crate::realm::owner`]). What the driver is told about a page is the
-//! page's [`RealmOwner`] impl: where the realm, the runtime and the host are,
-//! that its reports are engine events, the epilogue steps only a page has —
-//! the commit and the deliveries it posts, `ScriptFinished`, the frame-post
-//! acknowledgement, the `@font-face` loads — and the three things only a page
-//! owes — the animation clock moved to the painter's before an entry's
-//! operation, the acknowledgement of a pending frame post at the end, and the
-//! JavaScript disposal before the release.
-//!
-//! What a failure is reported as, and whether it ends the view, is the MTS
-//! table in [`policy`], read by the scene the failure happened in: every
-//! report here goes through [`policy::report`], except the disposal's, which
-//! is the table's Disposal row, and the Open failures [`load_entry`] meets —
-//! an entry the fetcher could not load, one it answered with something other
-//! than a script or from a URL that is not absolute, and naming the entry —
-//! which are each already a `LynxViewError` and are sent as `StartupFailed`
-//! as they are, through [`owner::terminal`].
-//!
-//! Nothing of this view's is served outside a job. [`Page::open_realm`] is the
-//! *first* job of every view, queued before any of those tasks is spawned, so
-//! a command that arrived before the realm existed is a job queued behind it
-//! rather than something a task has to answer on its own.
-//!
-//! # Ordering
-//!
-//! Jobs are one FIFO for the whole thread and each of them is synchronous, so
-//! entries never interleave: each stream is consumed in order by its one
-//! consumer, and a burst of commands is one entry, one commit and one
-//! acknowledgement. A [`ToMain::Posted`] marker in a burst adopts the
-//! painter's scroll offsets where it stands, and the frame the painter
-//! posted is applied once, after the last command of the first burst that
-//! has applied every command the seat's
-//! [`CommandSender`](crate::link::CommandSender) sent before the post (its
-//! [`FramePost::fence`]), so the events a painter pass dispatched and the
-//! host's own updates run before the frame an acknowledgement implies. A
-//! [`ToMain::ModuleCallback`] is not sent through that sender, and neither
-//! the sender nor this page counts it, so a frame post does not wait for one
-//! sent before it; nor is a [`ToMain::CanvasResized`]. Module completions, timer wakes and a
-//! sibling's checkpoint are independent tasks and may queue an entry between any two bursts.
-//!
-//! # The end
-//!
-//! One [`Lifetime`] per view carries the tasks, the token that ends them and
-//! the latch this thread reads. The token is the embedder's: `LynxView::drop`
-//! and a fatal `pump` event cancel it, [`serve_view`]'s drop guard cancels it
-//! on every exit. Worker tokens are independent: after ordinary view tasks
-//! stop, MTS completes JS disposal over the same Worker inbox before releasing
-//! its realm. What ended a view is not recorded anywhere, because nothing reads it:
-//! what the embedder was told is whatever was reported before the end, and a
-//! release is the token having been cancelled from outside.
-//!
-//! Between an embedder-side cancel and the owner's turn a task may still queue
-//! one entry, because only this thread writes the latch. A command queued
-//! behind a release lands in exactly that window — its wake is served before
-//! the owner's — so the discard cannot rest on the owner running first:
-//! [`consume_commands`] reads the token at the wake boundary, and the burst's
-//! own job reads it again as it starts, because the top loop runs queued jobs
-//! back to back and the owner may not have mirrored the cancel yet. A burst
+//! What ended a view is not recorded, because nothing reads it. Between an
+//! embedder-side cancel and the owner's turn a task may still queue one
+//! entry, because only this thread writes the latch, so the discard cannot
+//! rest on the owner running first: [`consume_commands`] reads the token at
+//! the wake boundary and the burst's job reads it again as it starts. A burst
 //! already inside its entry when the cancel lands finishes, the way
-//! synchronous JavaScript already executing does.
-//!
-//! # Borrows
+//! synchronous JavaScript already executing does. Worker tokens are
+//! independent: MTS completes JS disposal over the Worker inbox before
+//! releasing its realm.
 //!
 //! No `RefCell` borrow and no borrow of the shared script runtime is ever held
-//! across an `.await`, and none is ever taken by a task. A job holds the
-//! shared runtime and this page's realm for its whole length, its own
-//! synchronous wait included; [`crate::jobs`] is what makes that safe. The
-//! document's ingredients are held by the realm from the moment it opens, and
-//! the first job of the view is what spends them.
-//!
-//! # Waits
-//!
-//! After this module every `select!` in this crate is one of six kinds, and
-//! each is a wait rather than a dispatcher:
-//!
-//! - **the top loop's turn** — one per engine thread, inside
-//!   [`JsThread::run`](crate::jobs::JsThread), waiting on its `main` task finishing versus a job
-//!   having been pushed;
-//! - **thread lifetime** — `group_task` (waiting on attach, view join, and deferred GC deadlines)
-//!   and `serve_workers`;
-//! - **an object's lifetime** — one [`Lifetime::serve`] per view and per worker, waiting on the end
-//!   versus the next task of that object to finish;
-//! - **a realm's clock** — one [`serve_clock`] per live realm, a view's and a worker's alike,
-//!   waiting on its deadline, the re-arm that moves it, and a sibling's checkpoint;
-//! - **a worker's message consumer** — one `consume_messages` per worker, waiting on what is
-//!   posted, termination included, versus the worker's root module finishing until it has;
-//! - **the painter's metrics** — one [`consume_metrics`] per view, waiting on the end versus the
-//!   next value the view's seat publishes.
-//!
-//! How many there are is the group's shape rather than a constant: one of the
-//! first two kinds per engine thread, one of the third and one of the sixth
-//! per live view, one of the third per live worker, one of the fourth per
-//! live realm, one of the fifth per live worker.
-//! `link.rs`'s `block_on_deadline` is a hand-rolled poll loop rather than a
-//! select, and the only one left. The synchronous host members are a wait of
-//! their own shape — this view's token against the answer — parked on inside
-//! a job through [`JsThread::wait`](crate::jobs::JsThread): stylesheet
-//! adoption, [`crate::future`]'s `waitFuture`, which adds an optional
-//! deadline behind the token, and `__FlushElementTree`, which waits for each
-//! listed author sheet not answered yet and then, before a painter has bound,
-//! on that same metrics watch. Those two waits inside boot's own flush are
-//! the only things boot waits on.
+//! across an `.await`, and none is ever taken by a task; a job holds them for
+//! its whole length, its own synchronous wait included, which [`crate::jobs`]
+//! makes safe. Every `select!` in this crate is a wait rather than a
+//! dispatcher.
 
 use std::cell::{Cell, RefCell};
 use std::future::poll_fn;

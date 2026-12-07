@@ -2,25 +2,16 @@
 // `BobcatCanvas`, what the Explorer homepage's `NativeModules.ExplorerModule`
 // asks of the page, and the Lynx XML editor, all on the page's main thread.
 //
-// The Lynx performance section, below the source in the same scrolling
-// column, reads the same entries a native LynxView hands its host's
-// `onPerformanceEvent`. The page passes `onPerformanceEntry` to
-// `BobcatCanvas.create`, which is what has the Render Worker tell each view
-// to observe; the engine writes each entry as Lynx's JSON on that Worker, the
-// facade parses it, and `PerformanceTimeline` (from bobcat-wasm) files it
-// under the load it belongs to. Every load the page
-// starts — the Load button, a navigation, an Explorer `openSchema`, a Lynx
-// XML render — begins a group and passes `openTime`, the instant it was asked
-// for, so the load entry reports `totalFcp`; the facade adds the canvas's
-// `containerInit` marks and the Render Worker the `prepareTemplate` marks
-// around its fetch.
+// The Lynx performance section reads the same entries a native LynxView
+// hands its host's `onPerformanceEvent`. Every load the page starts passes
+// `openTime`, the instant it was asked for, so the load entry reports
+// `totalFcp`.
 //
-// The source panel's tabs hold the page source and the two pieces of page
-// data a load hands its page, each edited as a JSON object. They are scoped
-// as they are in Lynx. initData belongs to one page: a load from this panel
-// passes it, the navigation stack keeps it with the page it was passed to,
-// and a page opened from the canvas gets none. globalProps belong to the
-// host: every page the canvas loads is given what the editor holds.
+// The page data is scoped as it is in Lynx. initData belongs to one page: a
+// load from the source panel passes it, the navigation stack keeps it with
+// the page it was passed to, and a page opened from the canvas gets none.
+// globalProps belong to the host: every page the canvas loads is given what
+// the editor holds.
 
 import './styles.css';
 

@@ -2,13 +2,9 @@
 //! `code` a `KeyboardEvent` reports, which is what the engine's key events
 //! carry.
 //!
-//! winit names its `NamedKey` and `KeyCode` variants after the UI Events
-//! `key` and `code` value tables, so each arm below is the variant's own
-//! name, except where a browser reports a different value for the same key:
-//! the Command key is `Meta`/`MetaLeft`/`MetaRight` (winit's `Super`), and the
-//! space bar's `key` is `" "` (winit's `NamedKey::Space`). A variant winit adds
-//! later, and a key winit cannot identify, is `"Unidentified"`, the UI Events
-//! value for a key no other value describes.
+//! winit names its variants after the UI Events value tables, so each arm is
+//! the variant's own name, except where a browser reports a different value
+//! for the same key. A variant winit adds later is `"Unidentified"`.
 
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 

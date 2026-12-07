@@ -2,21 +2,15 @@
 //
 // The engine lays out, paints and edits its `contenteditable` hosts itself;
 // what a page cannot give it is the browser's input method and its
-// clipboard, which only reach a focused text control. So
-// the facade keeps one hidden `<textarea>` — Monaco's, CodeMirror 5's and
-// Flutter web's technique — over the canvas at the engine's caret, focused
-// while the engine has an editing host focused, holding the host's value and
-// selection, and turns its events into the engine's editing commands:
+// clipboard, which only reach a focused text control. So the facade keeps
+// one hidden `<textarea>` (Monaco's, CodeMirror 5's and Flutter web's
+// technique) over the canvas at the engine's caret, focused while the engine
+// has an editing host focused, and turns its events into editing commands.
 //
-// - every `beforeinput` outside a composition is prevented, so the textarea never holds text the
-//   engine does not, and the insertion or deletion it describes is sent as a command;
-// - a composition is the browser's to draw into the textarea while it lasts (its `beforeinput` is
-//   not cancelable); each update is sent as `setComposition` and its end as `commitText`;
-// - each `TextInputState` the engine publishes is mirrored back: the value, the selection, where
-//   the box sits, the host's `inputmode` and `enterkeyhint`.
-//
-// The pure mapping is exported for `scripts/text-input.test.ts`; the class
-// at the end owns the element.
+// Every `beforeinput` outside a composition is prevented, so the textarea
+// never holds text the engine does not. A composition is the browser's to
+// draw into the textarea while it lasts, because its `beforeinput` is not
+// cancelable.
 
 import type {
   EditCommand,

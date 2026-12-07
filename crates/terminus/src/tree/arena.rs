@@ -562,6 +562,7 @@ pub(crate) struct DocumentLayoutState {
     vacant: NodeLayoutState,
     pub(crate) text_context: Option<Box<TextContext>>,
     probed_text: Vec<NodeId>,
+    protected_editing_host: Option<NodeId>,
     interleaves_containers: bool,
     container_deferrals: Vec<DeferredContainer>,
     pub(crate) initial_targets: Vec<(NodeId, NodeId)>,
@@ -605,6 +606,7 @@ impl DocumentLayoutState {
             vacant: NodeLayoutState::default(),
             text_context: None,
             probed_text: Vec::new(),
+            protected_editing_host: None,
             interleaves_containers: false,
             container_deferrals: Vec::new(),
             initial_targets: Vec::new(),
@@ -779,10 +781,6 @@ impl DocumentLayoutState {
         }
     }
 
-    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = &mut NodeLayoutState> {
-        self.entries.iter_mut()
-    }
-
     #[inline]
     pub(crate) fn at_mut(&mut self, slot: NodeId) -> &mut NodeLayoutState {
         self.entry_mut(slot)
@@ -804,6 +802,7 @@ impl DocumentLayoutState {
             vacant: _,
             text_context,
             probed_text: _,
+            protected_editing_host: _,
             interleaves_containers: _,
             container_deferrals: _,
             initial_targets: _,
@@ -870,6 +869,7 @@ impl DocumentLayoutState {
             vacant: _,
             text_context,
             probed_text: _,
+            protected_editing_host: _,
             interleaves_containers: _,
             container_deferrals: _,
             initial_targets: _,
@@ -926,9 +926,26 @@ impl DocumentLayoutState {
         }
     }
 
-    pub(crate) fn clear_layout_cache(&mut self, slot: NodeId) {
-        self.clear_box_cache(slot);
-        self.clear_text_artifact(slot);
+    pub(crate) fn clear_all_layout_caches(&mut self) {
+        for entry in &mut self.entries {
+            entry.slot.clear_layout_cache();
+            entry.text = None;
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn set_protected_editing_host(&mut self, host: Option<NodeId>) {
+        self.protected_editing_host = host;
+    }
+
+    #[inline]
+    pub(crate) const fn protected_editing_host(&self) -> Option<NodeId> {
+        self.protected_editing_host
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_text_store(&self, slot: NodeId) -> bool {
+        self.text_store(slot).is_some()
     }
 }
 

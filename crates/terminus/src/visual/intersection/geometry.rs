@@ -2,135 +2,42 @@
 //! §3.2.7 "compute the intersection" with Chromium's clipping — read off the
 //! last completed layout and the live scroll offsets.
 //!
-//! # No pass runs
-//!
 //! Like [`Document::bounding_client_rect`], nothing here runs style, layout
-//! or paint: the answer is what the last [`Document::layout`] left behind,
-//! moved by the scroll offsets as they are now. A scroll the painter posted
-//! inside the encode window commits nothing, and still moves every answer
-//! here.
+//! or paint, so a scroll the painter posted inside the encode window, which
+//! commits nothing, still moves every answer here.
 //!
-//! # The walk
+//! Each box's local matrix is the painter's own [`ContextMatrix`], so the
+//! geometry is the frame's, not a second reading of the same properties. A
+//! box off the target's containing-block chain adds its location and nothing
+//! else: an out-of-flow box neither scrolls with nor is clipped by the boxes
+//! between it and its containing block. That such a box carries no matrix is
+//! not a simplification: every box with one establishes a containing block
+//! for all of its descendants, so it is on every chain that passes it (the
+//! individual transforms would be the exception, and they are storage-only
+//! in the fork's grammar).
 //!
-//! The target's border box, dilated by the target margin (see "The target"
-//! below), is carried up its containing-block chain ([`ContainingBlockChain`],
-//! the walk `bounding_client_rect` folds too) to the viewport. Each box on the
-//! way contributes, in this order:
+//! Matrices compose, and a rect is projected only where a clip has to read
+//! it, as Chromium's geometry mapper does, so a target under nested rotations
+//! keeps its exact bounding box. Every clip and the root intersect
+//! inclusively, Chromium's answers; euclid's `Rect::intersection` drops
+//! zero-area overlaps, hence [`intersect_inclusive`].
 //!
-//! 1. **Its local matrix**, into its box parent's border-box space: the painter's own
-//!    [`ContextMatrix`] — the transform list, the individual transforms, the motion path,
-//!    `transform-origin`, the offset in the parent and the parent's `perspective` — so the geometry
-//!    is the frame's, not a second reading of the same properties. The offset is the rounded
-//!    location plus the live sticky offset and css-anchor-position-1's default scroll shift,
-//!    exactly where `bounding_client_rect` adds them: for the target always, for an ancestor when
-//!    it is on the chain. A box with no transform factor under no perspective is a plain
-//!    translation.
-//! 2. **Its scroll offset**, when it is a scroll container on the chain.
-//! 3. **Its clip**, when it clips on any axis and is on the chain: its padding box, an unbounded
-//!    strip on an axis it does not clip — the rect the frame's own clip node carries (`contain:
-//!    paint`, and so `content-visibility`, included).
-//!
-//! A box *off* the chain — a scroller an out-of-flow target escapes — adds
-//! its location and nothing else: an out-of-flow box neither scrolls with
-//! nor is clipped by the boxes between it and its containing block, the
-//! escape the paint walk keys its flow contexts on. That such a box carries
-//! no matrix is not a simplification. Every box with one (a `transform`, a
-//! `perspective`, an `offset-path`, a running transform animation)
-//! establishes a containing block for all of its descendants, so it is on
-//! every chain that passes it — the individual `translate`/`rotate`/`scale`
-//! would be the exception, and they are storage-only in the fork's grammar.
-//! The ancestors of a top-layer element are off its chain by membership, and
-//! the painter builds such an element at the identity, past every ancestor's
-//! matrix, as the walk does.
-//!
-//! # Matrices compose, rects are projected at clips
-//!
-//! The carry is one matrix from the target's space into the current box's,
-//! and the part of the target the clips met so far left visible. A rect is
-//! projected — its four corners mapped, their bounding box taken — only where
-//! a clip has to read it, as Chromium's geometry mapper does: a target under
-//! nested rotations keeps its exact bounding box, and its intersection rect
-//! inflates only where a clip cut it in a rotated space. A corner a
-//! perspective puts behind the viewer (`w ≤ 0`) has no projection; such a
-//! target is reported rendered, with zero rects, and not intersecting.
-//!
-//! # Intersection is edge-inclusive
-//!
-//! Every clip and the root intersect *inclusively*: two rects that only touch
-//! still intersect, in a zero-area rect on the shared edge. So a zero-area
-//! target on the root's edge is intersecting with ratio 1, and a target
-//! scrolled exactly to a scrollport's edge is intersecting with ratio 0 —
-//! Chromium's answers. euclid's `Rect::intersection` drops zero-area
-//! overlaps, hence [`intersect_inclusive`].
-//!
-//! # The target
-//!
-//! What the walk carries is the target's border box dilated by the
-//! observer's target margin, in the target's own border-box space: the rect
-//! starts at `(-left, -top)` and each axis grows by both of its sides. The
-//! dilation comes before the walk's first step, so the target's own matrix
-//! moves the dilated rect — a rotated target's margin rotates with it — and
-//! every clip and the root cut the dilated rect, not the border box.
-//! Percentages resolve against the undilated border box, top and bottom by
-//! its height, left and right by its width, the root margin's rule. A
-//! negative margin that eats the box clamps its size at 0 at the moved
-//! origin, as the root's does, and the zero-area rule above then applies.
-//! The entry's `boundingClientRect`, its `intersectionRect` and the ratio's
-//! denominator are all the dilated rect. The zero margin leaves the border
-//! box exactly as it was.
-//!
-//! The spec has no target margin; this is an extension for Lynx's exposure.
+//! The target margin is an extension for Lynx's exposure; the spec has none.
 //! Native grows the element's own rect, then tests it against every scroll
 //! container on its way up, so a positive margin reaches an element that a
 //! scrollport, or a page that clips, has cut out of view. A root margin
-//! cannot: it moves the root's edges after every clip below the root has
-//! cut. An element root's bounds are carried with the zero margin.
+//! cannot: it moves the root's edges after every clip below the root has cut.
 //!
-//! # The root
+//! An element root's rect is its padding box when it clips on any axis;
+//! Chromium takes the padding box only when both axes clip, which differs
+//! only for an `overflow: clip visible` root with a border.
 //!
-//! The implicit root is the viewport: `(0, 0, viewport size)`, dilated by the
-//! resolved root margin, intersected after the document element's own
-//! matrix.
-//!
-//! An element root's rect is its padding box when it clips on any axis and
-//! its border box otherwise, dilated in its own border-box space (a negative
-//! margin that eats the rect clamps its size at 0). Chromium takes the
-//! padding box only when *both* axes clip; the two differ only for an
-//! `overflow: clip visible` root with a border. Its bounds, the entry's
-//! `rootBounds`, are that rect carried to the viewport (matrices and scroll
-//! offsets, no clips). The target has to reach the root **on its chain** —
-//! the spec's "descendant of the intersection root in the containing block
-//! chain". A target whose chain passes the root off it (a `fixed` box under
-//! a scroller root that is not its containing block, a top-layer element),
-//! never passes it, or *is* the root is not a descendant: rendered, zero
-//! rects, the root bounds still reported. At the root the carry is cut to
-//! the root's dilated rect — in place of the root's own clip, which the margin
-//! extends — and above it nothing clips any more: the carry is only mapped,
-//! so every rect comes out in viewport coordinates.
-//!
-//! # Not rendered
-//!
-//! [`IntersectionGeometry::UNRENDERED`] answers for a target that generates
-//! no box: no live node, no style, `display: none` or `contents`, no rounded
-//! layout, a layout slot seldon hid — every box under a `display: none`
-//! ancestor, every box under one that skips its contents (css-contain-2
-//! §4.5: skipped contents are never intersecting), an inline element a text
-//! block absorbed into its paragraph — or a chain that ends detached or
-//! under a `display: none` ancestor. `visibility: hidden` is rendered: it
-//! hides the paint, not the box.
-//!
-//! # Out
-//!
-//! - **Clip shapes.** Clips are padding-box rectangles: `clip-path`, masks and rounded corners do
-//!   not narrow them, nor does `overflow-clip-margin` widen them (the frame clips to the padding
-//!   box too).
-//! - **`scrollMargin`**, **`delay`** and **`trackVisibility`**: `isVisible` is not modelled.
-//!   `scrollMargin` dilates only scroll containers' clips and keeps the undilated ratio basis; the
-//!   target margin is what Lynx's exposure needs instead.
-//! - **A transform curve mid-flight on the compositor.** The matrix is the main thread's last
-//!   cascade, as of the document's animation clock, not the painter's sample of an exported curve.
-//! - **`position-visibility`.** A box it hides stays geometric, as it does for
-//!   `bounding_client_rect`: the hide is a paint and hit-testing effect.
+//! Not modelled: clip shapes (`clip-path`, masks, rounded corners,
+//! `overflow-clip-margin`; the frame clips to the padding box too),
+//! `scrollMargin`, `delay` and `trackVisibility` (the target margin is what
+//! Lynx's exposure needs instead), a transform curve mid-flight on the
+//! compositor (the matrix is the main thread's last cascade), and
+//! `position-visibility`, a paint and hit-testing effect.
 
 use euclid::default::{Point2D, Rect, Size2D, Transform3D, Vector2D};
 use seldon::geometry::Edges;

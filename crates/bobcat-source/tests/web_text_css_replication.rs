@@ -1,118 +1,37 @@
 //! Replications of web-core's CSS encoder tests, run against this crate's
 //! decoder and its lowering into the engine's pre-parsed stylesheet contract.
 //!
-//! Upstream these are *encoder* tests: they build a `StyleInfo` section out of
-//! CSS text and assert that the emitted bytes exist, hash to a fixed digest, or
-//! decode back to a fixed string. lynx-vello never produces that section — it
-//! only consumes it — so every case inverts. What upstream proves the encoder
-//! emits becomes the shape this decoder must accept and carry to the engine
-//! without rewriting it.
+//! Upstream these are *encoder* tests. lynx-vello never produces that section
+//! — it only consumes it — so every case inverts: what upstream proves the
+//! encoder emits becomes the shape this decoder must accept and carry to the
+//! engine without rewriting it.
 //!
-//! # What each case observes
+//! Each case observes one of two real seams: the wire, read through exactly
+//! the accessors `lower_style.rs` reads it through, so no test re-serializes
+//! CSS itself; and the engine's stylesheet hand-off, the registered sheet
+//! under the URL `bobcat-core` asks for at view startup. A test outside
+//! `bobcat-core` cannot read the lowered rules back, so every block-level
+//! step of the lowering is exercised only by `lower_style.rs`'s own tests.
 //!
-//! Two seams, both real:
+//! Every wire fixture was derived by running the upstream authored CSS
+//! through web-core's serializer and encoder and tokenizer. Not obvious from
+//! the authored CSS and relied on here: the serializer re-emits every `url()`
+//! single-quoted, so it rides as a function token; `var()` fallbacks are
+//! restored on the encoder side; and declarations come before custom
+//! properties.
 //!
-//! * the wire, through `bobcat_source::web::decode`, read by [`lowerable_rules`] through exactly
-//!   the accessors `crates/bobcat-source/src/lower_style.rs` reads it through —
-//!   `Selector::write_css_string` for a prelude (`lower_style.rs:237-269`),
-//!   `ParsedDeclaration::value_and_importance` for a declaration (`lower_style.rs:302-320`),
-//!   `ParsedDeclaration::write_value_text` for an `@font-face` descriptor
-//!   (`lower_style.rs:322-338`). No test in this file re-serializes CSS itself: every asserted
-//!   string is the return value of one production call on one decoded item.
-//! * the engine's stylesheet hand-off, through [`registered_style_sheet`] —
-//!   `PageSource::from_bytes` runs the whole lowering (`ContainerSources::from_template`) and
-//!   `PageSource::register_with` installs the result in an embedder-owned `Resources` under the URL
-//!   the card's `ViewSources` name, which is the URL `bobcat-core` asks for at view startup.
+//! Dropped deliberately: the `:not([l-e-name])` suffix, the double-bracketed
+//! attribute selector and the separate `fontFace` channel belong to the
+//! browser decoder rather than to the format, and no lazy bundle's
+//! `StyleInfo` is mounted here. The computed value of a `var()` and stylo's
+//! handling of `var()` in `@font-face` belong in `crates/terminus` tests.
 //!
-//! # What is no longer covered here
-//!
-//! An earlier revision of this file read the lowered `PreparsedStyleSheet`
-//! back and asserted concrete `PreparsedRule` values, by calling
-//! `ViewResources::fetch_style_sheet` — the byte-fetch half of the resource
-//! protocol. PR #221 removed that half. The registered sheet is now delivered
-//! only through `ResourceFetcher::request_source`, whose `SourceCompletion` is
-//! the sole channel and has no public constructor
-//! (`bobcat-core/src/resource.rs:167-186`, both `new` and `over` are
-//! `pub(crate)`), and `lower_style::to_preparsed_style_sheet` is `pub(crate)`
-//! too. A test outside `bobcat-core` therefore cannot read the lowered rules at
-//! all. What that costs this file, concretely, is every *block-level* step of
-//! the lowering: `selector_text`'s `,` join across a selector list,
-//! `descriptor_text`'s `:` / `;` joining and its empty-name skip,
-//! `convert_rule`'s keyframe-child walk, and `fragment_order`'s import
-//! ordering. Those are exercised only by `lower_style.rs`'s own `mod tests`.
-//! Everything asserted below is the per-item input those steps consume.
-//!
-//! # Fixture provenance
-//!
-//! Every wire fixture below was derived by running the upstream authored CSS
-//! through `@lynx-js/css-serializer` (`packages/tools/css-serializer`) and
-//! `encodeCSS` (`packages/web-platform/web-core/ts/encode/encodeCSS.ts`), then
-//! tokenizing the resulting value string the way web-core's own tokenizer does
-//! (`packages/web-platform/web-core/src/css_tokenizer/tokenize.rs`,
-//! `ParsedDeclaration::new` at
-//! `.../template_sections/style_info/css_property.rs:587-597`). Three
-//! consequences are not obvious from the authored CSS and are relied on here:
-//!
-//! * `@lynx-js/css-serializer` re-emits every `url()` **single-quoted**, so `src:
-//!   url("myfont.woff")` reaches the wire as `url('myfont.woff')` and `src: url(a.woff2)` as
-//!   `url('a.woff2')`. A quoted `url()` is a `<function-token>` in CSS syntax, never a
-//!   `<url-token>` (`tokenize.rs:56-83`), so it rides as FUNCTION + STRING + `)`.
-//! * `restoreCSSVarValue` runs on the *encoder* side (`encodeCSS.ts:26`), so a `var()` and its
-//!   fallback reach the wire as ordinary value tokens, with the `, ` between name and fallback
-//!   inserted by that function's template literal (`encodeCSS.ts:19-21`). Nothing here has to
-//!   restore a `{{--name}}` interchange placeholder; the web path's job is to leave the tokens
-//!   alone.
-//! * `encodeCSS` pushes a rule's declarations **before** its custom properties
-//!   (`encodeCSS.ts:153-162`), so `:root{--accent:#f00;font-size:14px}` arrives with `font-size`
-//!   first.
-//!
-//! # Upstream artifacts deliberately dropped
-//!
-//! Three belong to the browser decoder rather than to the format: the
-//! `:not([l-e-name])` suffix web-core appends to every rule, its
-//! double-bracketed re-emission of an attribute selector
-//! (`style_info_decoder.rs:96`, `:205-215`), and the separate `fontFace`
-//! output channel. The entry-name guard separates a lazy bundle's own
-//! `StyleInfo` from its host card's, and no lazy bundle's `StyleInfo` is
-//! mounted here; the lowering keeps every rule kind in one sheet. The
-//! `:where([l-css-id="N"])` guard web-core adds to a scoped fragment's rules
-//! *is* synthesized, by `lower_style`, and is asserted there: the lowered
-//! sheet is not readable from this crate (see above).
-//!
-//! # Halves that live in other crates
-//!
-//! Two assertions the assignment asked for are not expressible from this
-//! crate and are **not** claimed here:
-//!
-//! * the computed value of `color: var(--X, rgba(22,24,35,.6))` with `--X` unset belongs in
-//!   `crates/terminus/tests/custom_properties.rs`;
-//! * what stylo does with a `var()` inside an `@font-face` descriptor, and the
-//!   `DescriptorId::FontFamily` / `DescriptorId::Src` readback, belong in
-//!   `crates/terminus/tests/at_rules.rs` — which today has no `var()` case at all.
-//!
-//! Both are stated in the relevant case's doc comment rather than asserted.
-//!
-//! # `@font-face`: nine green cases that stop at the wire
-//!
-//! All nine cases in this file pass, six of them touching `@font-face` — the
-//! rule kind, the `src: url()` round trip, descriptor order and form, the
-//! `var()` fallback, the encoder corpus, and the group-at-rule survival case.
-//! Every one of them is correct about what it observes: the decoder accepts
-//! the section web-core's
-//! encoder emits, and the lowering hands each descriptor to the engine's
-//! stylesheet contract unrewritten. None of them observes anything downstream
-//! of that hand-off, and downstream the path ends. The rule parses into a real
-//! stylo `FontFaceRule` (`crates/terminus/src/style/engine.rs:417-426`) and enters
-//! the cascade, but no reader of that variant exists, no `src:` URL is ever
-//! fetched, and a face reaches shaping only as embedder-supplied bytes through
-//! `Document::register_fonts` (`crates/terminus/src/layout/mod.rs:192`). A card
-//! that ships its own face and names it therefore renders in the default
-//! family. That gap is carried by
-//! `a_font_face_declared_family_shapes_the_text_that_names_it` in
-//! `crates/terminus/tests/web_text_replication.rs`, which asserts the shaped
-//! advance a browser gives web-core and is `#[ignore]`d on the gap. Read the
-//! green count below as "the wire and the lowering", never as "`@font-face`
-//! works".
+//! The `@font-face` cases stop at the wire: no `src:` URL is ever fetched and
+//! a card that ships its own face renders in the default family. That gap is
+//! carried by an ignored test in
+//! `crates/terminus/tests/web_text_replication.rs`.
+//! Read the green count here as "the wire and the lowering", never as
+//! "`@font-face` works".
 // These tests build the native resource system, which wasm32 has no default
 // platform for; the wasm32 run covers `decode_web_bundle` and `zip_source`.
 #![cfg(not(target_arch = "wasm32"))]

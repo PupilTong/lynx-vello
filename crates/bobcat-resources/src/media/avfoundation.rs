@@ -1,5 +1,4 @@
-//! macOS: `AVFoundation`, reading a video with `AVAssetReader` (its video
-//! track asked for BGRA, each frame handed over as CPU pixels) and timing it
+//! macOS: `AVFoundation`, reading a video with `AVAssetReader` and timing it
 //! with an `AVSampleBufferRenderSynchronizer`, whose clock an
 //! `AVSampleBufferAudioRenderer` playing the audio track drives.
 //!
@@ -8,51 +7,31 @@
 //! An `AVPlayerItem` loads, and an `AVPlayer` advances, only while the
 //! process's main run loop runs: on a thread of its own the item stays at
 //! `AVPlayerItemStatusUnknown` and the player's time at zero, whatever that
-//! thread does with its own run loop, and both move as soon as the main
-//! run loop is run (verified on macOS 26). An embedder's main thread is its
-//! own — a test harness, a server or a command-line host runs none — so
-//! the player is built from the parts that run on any thread: a reader that
-//! decodes on the calling thread, and a synchronizer and an audio renderer
-//! that run on their own.
+//! thread does with its own run loop (verified on macOS 26). An embedder's
+//! main thread is its own — a test harness, a server or a command-line host
+//! runs none — so the player is built from the parts that run on any thread:
+//! a reader that decodes on the calling thread, and a synchronizer and an
+//! audio renderer that run on their own.
 //!
-//! # The clock
+//! # Other decisions
 //!
-//! The synchronizer owns it. A video with an audio track has an audio
-//! renderer added to it, so the synchronizer's time follows the audio
-//! device, and audio is the master; a video without one runs on the
-//! synchronizer's own clock. Each video frame is handed over when the
-//! synchronizer's time reaches its presentation time; a frame whose time
-//! passed before it was shown is replaced by the newest one due, so frames
-//! are dropped rather than the video falling behind its audio.
+//! Audio is the master clock when there is an audio track. A frame whose
+//! time passed before it was shown is replaced by the newest one due, so
+//! frames are dropped rather than the video falling behind its audio.
 //!
-//! # The thread
+//! The frame a video stops on (a pause, the end, a failure) is handed over
+//! whether the sink wants frames or not, so a picture drawn again after its
+//! video stopped shows where it stopped.
 //!
-//! Each open video is driven by a thread of its own (`bobcat-video`), which
-//! every message to it is sent from. It waits for a command from the
-//! [`AvPlayer`] handle, at most until the next frame is due, at most
-//! [`PLAYING_POLL`] while playing and [`PAUSED_POLL`] while paused, and then
-//! hands over the frame due, keeps the audio renderer fed, and notices the
-//! end: [`MediaEvent::Ended`], or a new reader from the start when it
-//! loops. The first frame is handed over and reported
-//! ([`MediaEvent::FirstFrame`], the frame's size and the asset's duration)
-//! as soon as the video opens, paused; later frames are converted only when
-//! the sink wants them, except the one the video stops on (a pause, the end,
-//! a failure), which is handed over wanted or not, so a picture drawn again
-//! after its video stopped shows where it stopped.
+//! Bytes are written to a temporary file named for their type, because
+//! `AVFoundation` reads a file by its extension. The video thread writes
+//! it, so the caller does not wait on the disk, and a write that fails
+//! arrives as [`MediaEvent::Failed`]. An `http` video is fetched by the
+//! resource system first, since an asset reader is not meant for a network
+//! source.
 //!
-//! Bytes ([`MediaSource::Bytes`]) are written to a file in the temporary
-//! directory named for their type, which `AVFoundation` reads by its
-//! extension, and the file is removed when the thread ends. The player reads
-//! `file` URLs itself and nothing else ([`AvMedia::reads`]): an `http` video
-//! is fetched by the resource system first, since an asset reader is not
-//! meant for a network source.
-//!
-//! Dropping the [`AvPlayer`] tells the thread to stop; it lets go of every
-//! object as it leaves, without the dropping thread waiting for it.
-//!
-//! Messages go through `objc2`'s `msg_send!`; the C entry points of
-//! `CoreFoundation`, `CoreMedia` and `CoreVideo` are declared here, as `ImageIO`'s
-//! are in `decode/imageio.rs`.
+//! Dropping the [`AvPlayer`] tells the thread to stop without the dropping
+//! thread waiting for it.
 
 #![expect(
     unsafe_code,
@@ -61,6 +40,7 @@
 )]
 
 use std::ffi::{CStr, c_char, c_void};
+use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -206,7 +186,7 @@ impl<F: 'static> Media<F> for AvMedia {
         settings: MediaSettings,
         sink: S,
     ) -> Result<AvPlayer, MediaError> {
-        let (path, file) = match source {
+        let worker_source = match source {
             MediaSource::Url(url) => {
                 let path = url.to_file_path().map_err(|()| {
                     MediaError::new(
@@ -214,30 +194,21 @@ impl<F: 'static> Media<F> for AvMedia {
                         format!("`{url}` is not a file AVFoundation can read"),
                     )
                 })?;
-                (path, None)
+                WorkerSource::File(path)
             }
             MediaSource::Bytes {
                 url,
                 bytes,
                 media_type,
             } => {
-                let path = temporary_file(media_type.as_deref(), &url);
-                std::fs::write(&path, &bytes).map_err(|error| {
-                    MediaError::new(
-                        MediaErrorKind::Source,
-                        format!("`{url}` could not be handed to AVFoundation: {error}"),
-                    )
-                })?;
-                (path.clone(), Some(path))
+                let guard = TemporaryFile::new(temporary_file(media_type.as_deref(), &url));
+                WorkerSource::Staged { url, bytes, guard }
             }
         };
         let (commands, receiver) = mpsc::channel();
         std::thread::Builder::new()
             .name("bobcat-video".to_owned())
-            .spawn(move || {
-                let _file = file.map(TemporaryFile);
-                run(&path, settings, &receiver, &sink);
-            })
+            .spawn(move || run_worker(worker_source, settings, &receiver, &sink))
             .map_err(|error| {
                 MediaError::new(
                     MediaErrorKind::Playback,
@@ -287,11 +258,47 @@ impl Drop for AvPlayer {
     }
 }
 
-struct TemporaryFile(std::path::PathBuf);
+enum WorkerSource {
+    File(std::path::PathBuf),
+    Staged {
+        url: url::Url,
+        bytes: bytes::Bytes,
+        guard: TemporaryFile,
+    },
+}
+
+struct TemporaryFile {
+    path: std::path::PathBuf,
+    created: bool,
+}
+
+impl TemporaryFile {
+    fn new(path: std::path::PathBuf) -> Self {
+        Self {
+            path,
+            created: false,
+        }
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
+    fn write_new(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&self.path)?;
+        self.created = true;
+        file.write_all(bytes)
+    }
+}
 
 impl Drop for TemporaryFile {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        if self.created {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -691,6 +698,34 @@ fn hand_over<F, S: MediaSink<F>>(sink: &S, buffer: &SampleBuffer) -> Option<(u32
     let descriptor = ImageDescriptor::of(&pixels);
     sink.frame(PictureFrame::Pixels(pixels), descriptor);
     Some(size)
+}
+
+fn run_worker<F, S: MediaSink<F>>(
+    source: WorkerSource,
+    settings: MediaSettings,
+    commands: &mpsc::Receiver<Command>,
+    sink: &S,
+) {
+    let (path, _guard) = match source {
+        WorkerSource::File(path) => (path, None),
+        WorkerSource::Staged {
+            url,
+            bytes,
+            mut guard,
+        } => {
+            if let Err(error) = guard.write_new(&bytes) {
+                sink.event(MediaEvent::Failed(MediaError::new(
+                    MediaErrorKind::Source,
+                    format!("`{url}` could not be handed to AVFoundation: {error}"),
+                )));
+                return;
+            }
+            drop(bytes);
+            let path = guard.path().to_owned();
+            (path, Some(guard))
+        }
+    };
+    run(&path, settings, commands, sink);
 }
 
 fn run<F, S: MediaSink<F>>(

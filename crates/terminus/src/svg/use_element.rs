@@ -1,33 +1,19 @@
 //! SVG's `use` element (SVG 2 §5.6): a closed shadow root holding a deep
 //! clone of the element its `href` names, as Gecko
-//! (`dom/svg/SVGUseElement.cpp`, `UpdateShadowTree`) and Chromium
-//! (`core/svg/svg_use_element.cc`, `CreateInstanceTree`) build it.
+//! (`dom/svg/SVGUseElement.cpp`) and Chromium
+//! (`core/svg/svg_use_element.cc`) build it.
 //!
-//! - The `href` (or `xlink:href`, [`href`]) is fragment-only (`#id`) and resolves among the
-//!   elements the markup built — the originals, never a clone — so an `id` inside an instance never
-//!   shadows the element it was cloned from. The document's own id lookup (`#id` in
-//!   `query_selector`) walks the light tree and never enters a shadow root, so it does not see the
-//!   clones either.
-//! - A clone is made through the SVG-namespace creation path and `set_attribute`, so its
-//!   presentation attributes are hints as the original's are. Text nodes are cloned; shadow roots
-//!   are not (a `use` inside the clone gets its own instance).
-//! - A `use` whose expansion reaches a reference cycle — its target containing it, or a chain of
-//!   `use`s that comes back to a target already being expanded — instantiates nothing, as both
-//!   browsers refuse a circular reference; an unresolvable or non-fragment `href` instantiates
-//!   nothing either.
-//! - The expansion is a level of its own, so instances nested in instances count against
-//!   [`MAX_NESTING`] like nested elements; elements past it are not cloned. One build clones at
-//!   most [`MAX_INSTANCE_NODES`] nodes, because a chain of `use`s each naming the previous one
-//!   several times grows exponentially with the chain's length.
+//! The `href` resolves among the elements the markup built, never a clone,
+//! so an `id` inside an instance never shadows the element it was cloned
+//! from. A reference cycle instantiates nothing, as both browsers refuse a
+//! circular reference. One build clones at most [`MAX_INSTANCE_NODES`]
+//! nodes, because a chain of `use`s each naming the previous one several
+//! times grows exponentially with the chain's length.
 //!
-//! The instance inherits from the `use` element (the flat tree runs through
-//! the shadow root), and the document's rules match it: stylo skips a
-//! shadow root whose host is an SVG `use` when it looks for the tree whose
-//! rules apply (`containing_shadow_ignoring_svg_use`), which needs
-//! `is_svg_element` and the local name of the host, and asserts that the
-//! root has no style data, which `TShadowRoot::style_data` answers for a
-//! `use` host's root (`style/traits.rs`) from `ShadowRootData`'s
-//! `svg_use_instance`, set once in `attach_shadow`.
+//! The document's rules match the instance because stylo skips a shadow
+//! root whose host is an SVG `use` when it looks for the tree whose rules
+//! apply, and asserts that such a root has no style data, which
+//! `ShadowRootData`'s `svg_use_instance` answers.
 //!
 //! No re-instantiation on a later mutation of the `use`, its target or the
 //! target's subtree.

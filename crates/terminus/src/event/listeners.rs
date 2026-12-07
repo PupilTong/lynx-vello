@@ -1,76 +1,35 @@
 //! The document's event listener table: which registrant listens for which
 //! event type on which node, minus the callback itself.
 //!
-//! The standard keeps an *event listener list* on every `EventTarget`. A
-//! script listener is a JavaScript value in a realm this crate knows nothing
-//! about, so the callback stays in the realm; what the realm reports here is
-//! the rest of a registration — the node, the type, which pass it runs in,
-//! and who holds it. That is enough for this crate to answer three questions
-//! no layer above can answer without walking the tree:
+//! A script listener's callback is a JavaScript value in a realm this crate
+//! knows nothing about, so it stays in the realm; the realm reports the rest
+//! of a registration here. That is enough for this crate to answer what no
+//! layer above can answer without walking the tree: whether anything would
+//! hear an event, so an event that is costly to produce is produced only
+//! when someone hears it; which registrants one dispatch reaches, so a
+//! registrant with nothing to run is not called; and when a name's
+//! registration count crosses zero.
 //!
-//! - a component's: does anything listen for `name` on me ([`Document::has_listener`]), or would an
-//!   event I fire reach a listener anywhere ([`Document::would_reach_listener`]) — so an event that
-//!   is costly to produce (a `<text>` `layout`, scroll metrics) is produced only when someone hears
-//!   it;
-//! - a host's, per event: which registrants hold a registration on this path
-//!   ([`Document::listeners_on_path`]), which hold a global one the path reaches
-//!   ([`Document::global_registrants_on_path`]) and which hold a global one anywhere
-//!   ([`Document::global_registrants`]), so a registrant with nothing to run is not called at all;
-//! - a router's, per name: does anything hear `name` at all ([`Document::hears`]), and each change
-//!   that adds the name's first registration or removes its last ([`RegistrationChange`]), which
-//!   feeds the presenting thread's name filter.
-//!
-//! # Why a side table
-//!
-//! The listener list is per-node state in the standard, and this table keeps
-//! it beside the tree rather than on [`Node`](crate::tree::node::Node) because
+//! The standard keeps the listener list on every node; this table sits
+//! beside the tree rather than on [`Node`](crate::tree::node::Node) because
 //! registrations are sparse: the project's performance assumption is that a
-//! page registers on a small fraction of its nodes, and very rarely every
-//! listener on every node. A field on `Node` would make every node pay for an
-//! empty list. Keyed by node, most probes miss on the first lookup, and the
-//! free path ([`Document`]'s one `free_node`) costs one probe per freed node
-//! while the table holds anything and no probe when it is empty.
+//! page registers on a small fraction of its nodes. A field on `Node` would
+//! make every node pay for an empty list, while the table costs the free
+//! path one probe per freed node, and none when it is empty.
 //!
-//! # Shape
+//! Rows are keyed by node alone rather than by (node, name) so a freed
+//! node's rows leave in one removal. Global registrations are also listed
+//! per name, so which of them a path reaches is a scan of the name's few
+//! global rows rather than of the table. A name's id is not recycled: the
+//! set of names is the page's event vocabulary, a few dozen strings for the
+//! life of the document. Nothing is kept per registrant: a registrant's
+//! removal scans the table.
 //!
-//! - `by_target`: node → its registrations, one per (name, registrant). Keyed by node alone rather
-//!   than by (node, name) so a freed node's rows leave in one removal; a node carries one to three
-//!   rows in practice, which the inline storage holds.
-//! - `global_rows`: name → the (node, registrant) of each registration holding
-//!   [`ListenerKinds::GLOBAL`], in the order they were made, so which global registrations a path
-//!   reaches, and who holds one at all, is a scan of the name's few global rows rather than of the
-//!   table.
-//! - `by_name`: name → the name's id, with per-name path, capture and global counts in `names`. The
-//!   ids keep the rows and `global_rows`' keys a few bytes wide and make a probe from a borrowed
-//!   `&str` one string hash, done once per question. The counts are document-wide: they answer
-//!   whether anything hears a name ([`Document::hears`]) and let a path or global probe of a name
-//!   with no registration of that kind return at once. The capture count is what lets
-//!   [`Document::would_reach_listener`] answer a non-bubbling, non-composed event from the target's
-//!   own rows: with no global and no capture registration of the name, only a registration on the
-//!   target itself runs on that event's path, so no path is built. A name's id outlives its last
-//!   registration: the set of names is the page's event vocabulary, a few dozen strings for the
-//!   life of the document, so ids are not recycled.
-//!
-//! Nothing is kept per registrant: which registrants a dispatch reaches is read from the rows of
-//! the path's nodes and the name's global rows, and a registrant's removal
-//! ([`Document::remove_listeners_of`]) scans the table.
-//!
-//! # A name's registration count crossing zero
-//!
-//! A name is *heard* while at least one registration of any kind holds it.
-//! [`Document::add_listener`] and [`Document::remove_listener`] return what
-//! their own change did to that count — the first registration of the name
-//! added, the last one removed, or neither ([`RegistrationChange`]) — and
-//! [`Document::remove_listeners_of`] the names whose last registration it
-//! removed. A node freed by a removal or a handle collection has no caller
-//! to return that to, so the names whose last registration left with it wait
-//! in a queue that [`Document::take_pending_last_removals`] drains. A last
-//! removal waiting there that an add undoes before the drain is withdrawn
-//! and the add reports [`RegistrationChange::Unchanged`], so a host that
-//! applies every returned change as it gets it, and the drained ones
-//! whenever it drains, holds the table's set of heard names after each drain.
-//! The host drains after every mutation batch, as it drains
-//! [`Document::take_observed_name_changes`].
+//! A node freed by a removal or a handle collection has no caller to report
+//! a name's last removal to, so those names wait in a queue the host drains
+//! after every mutation batch. An add that undoes a waiting last removal
+//! withdraws it, so a host that applies every change it gets holds the
+//! table's set of heard names after each drain.
 
 use std::ops::BitOr;
 use std::sync::Arc;

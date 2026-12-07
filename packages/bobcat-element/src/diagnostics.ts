@@ -1,18 +1,11 @@
 // The `bobcat:diagnostics` ESM: one realm's `console` and `reportError`, the
 // same in every realm kind.
 //
-// Both are written over the two members every realm's core carries under
-// `bobcat-internal:host`, `logScriptMessage` and `reportScriptError`. Each
-// hands the host one level and one message, and the host sends them to the
-// embedder as an engine event named by the realm that made the call. Nothing
-// is relayed through another realm: the BTS's `console` and `lynx.reportError`
-// reach the embedder without a message to the main thread.
-//
-// Where the bindings appear is each realm's own business. MTS exports both
-// from `bobcat:runtime` as `console` and `_ReportError`, and `lynx.reportError`
-// is the latter; `bobcat:bts-runtime` exports this `console` and makes
-// `lynx.reportError` this `reportError`; `bobcat:worker` installs this
-// `console` on a worker realm's global.
+// The host sends each message to the embedder as an engine event named by
+// the realm that made the call. Nothing is relayed through another realm:
+// the BTS's `console` and `lynx.reportError` reach the embedder without a
+// message to the main thread. Where the bindings appear is each realm's own
+// business.
 //
 // This is the MVP console surface: no formatting directives, no grouping, no
 // inspection and no native `alog`.

@@ -7,13 +7,11 @@
 //! drops, with the alignment set on the layout beforehand
 //! (`Layout::set_alignment`), which building the layout resets to `Start`.
 //!
-//! Parley 0.13 represents an atomic inline box — an *inline object* — by a
-//! U+FFFC OBJECT REPLACEMENT CHARACTER in the text it shapes ([`OBJECT`]),
-//! and indexes every layout it builds by the bytes of that text. The
-//! normalized text the paragraph core keeps has no such character: a box is
-//! a place between two bytes there (`super::content`). Building a layout
-//! inserts one before each box's byte, in a style run of its own
-//! ([`build_into_scratch`]); [`Objects`] maps a layout's bytes back.
+//! Parley 0.13 represents an atomic inline box by a U+FFFC in the text it
+//! shapes and indexes every layout by the bytes of that text. The normalized
+//! text the paragraph core keeps has no such character, so building a layout
+//! inserts one before each box's byte, and [`Objects`] maps a layout's bytes
+//! back.
 
 use core::ops::Range;
 use std::borrow::Cow;

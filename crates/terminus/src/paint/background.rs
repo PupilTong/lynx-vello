@@ -1,34 +1,18 @@
 //! Backgrounds: `background-color` and the `background-image` layer stack
-//! (css-backgrounds-3), plus the shared CSS-gradient → peniko resolution
-//! `mask.rs` reuses.
+//! (css-backgrounds-3), plus the CSS-gradient resolution `mask.rs` reuses.
 //!
-//! Spec sketch (docs/tracking/css-visual.md is the authority for the fork's
-//! grammar surface):
-//! - Paint `background-color` first (bottom), clipped to the used `background-clip` box shape
-//!   (`border-box`/`padding-box`/`content-box`; `text` clips through the glyph-silhouette `SrcIn`
-//!   sandwich in [`text_clip_sandwich`]; Lynx's `border-area` is a recorded v1 limit — skip the
-//!   layer. The authoritative support/limit matrix lives in the crate docs, `lib.rs`).
-//! - Then image layers **last-specified first** (CSS lists the first layer topmost): for each
-//!   non-`None` layer resolve origin box (`background-origin`), positioning area, `background-size`
-//!   (`auto`/`cover`/`contain`/lengths), `background-position`, and `background-repeat` per axis.
-//!   `url(…)` layers look up [`ImageRegistry::resolve`](crate::render::image) (not yet loaded, or a
-//!   zero intrinsic axis → skip); gradients resolve via [`gradient_brush`].
-//! - A `url(…)` that names an SVG document resolves to a vector image. Its tile grid, or a replaced
-//!   element's `object-fit` destination, is computed by the same code as a bitmap's, from the
-//!   natural size the registry holds; then each visible tile becomes one
-//!   [`VectorDraw`](crate::paint::compose::VectorDraw) — the image's scene, the tile, and the
-//!   tile's share of the clip shape — which the painter's raster cache
-//!   ([`crate::render::vector_textures`]) bakes at the device size and draws as a texture. The
-//!   scene is never appended to the frame, and the painter never asks for the image through
-//!   `FrameImages`.
-//! - Repeat via `peniko::Extend::Repeat` on the image sampler where the tile grid is uniform;
-//!   gradients restart per tile, so when more than one tile is visible they are drawn as an
-//!   explicit tile loop. `space` is approximated as `repeat` (recorded v1 limit) and `round`
-//!   rescales the tile so a whole number fits.
-//! - Every draw is clipped to the `background-clip` shape — directly (the shape is the fill), by
-//!   rect intersection, or via `scene.push_clip_layer` + fill.
-//! - `background-attachment` does not exist in the fork's grammar (Lynx has no viewport-fixed
-//!   backgrounds); layers are always origin-box anchored.
+//! An SVG image's tiles are laid out by the same code as a bitmap's, but
+//! each tile is handed to the painter's raster cache, which bakes the
+//! image's scene at the device size and draws it as a texture; the scene is
+//! never appended to the frame.
+//!
+//! Gradients restart per tile, so a repeated gradient draws as an explicit
+//! tile loop where a bitmap repeats through its sampler.
+//!
+//! Recorded v1 limits: Lynx's `background-clip: border-area` skips its
+//! layer, and `background-repeat: space` is approximated as `repeat`. There
+//! is no `background-attachment`: Lynx has no viewport-fixed backgrounds, so
+//! the fork's grammar omits it.
 
 use std::f64::consts::{FRAC_PI_2, PI, SQRT_2, TAU};
 use std::sync::Arc;

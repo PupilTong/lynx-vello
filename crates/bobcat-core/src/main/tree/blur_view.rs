@@ -1,101 +1,31 @@
 //! The `blur-view` component: the container whose `blur-radius` attribute
 //! blurs what is behind it.
 //!
-//! The whole of it is one reflection. `backdrop-filter` is already
-//! implemented, W3C-style, from the cascade down to the painter's prefix bake,
-//! so nothing here touches paint or layout: the component turns the attribute
-//! into a `backdrop-filter: blur(…)` presentational hint and the rest of the
-//! engine does what it would have done for author CSS.
+//! `backdrop-filter` is already implemented, W3C-style, from the cascade down
+//! to the painter, so nothing here touches paint or layout: the attribute is
+//! reflected as a `backdrop-filter: blur(…)` presentational hint. Native
+//! registers `blur-view` and web-core `x-blur-view`, which a compiled
+//! `.web.bundle` writes into the tree verbatim, so both names are defined.
 //!
-//! # Two tag names, one component
+//! The radius is a CSS length, not a number. web-core and iOS drop the unit,
+//! Android and Harmony honor it. Ruled (user, 2026-09-20): unit conversion is
+//! the styling engine's job, so the attribute's text goes into the cascade as
+//! a CSS length. Only a bare number is rewritten (`25` to `25px`), since it is
+//! not a CSS length and every reference reads it as pixels.
 //!
-//! Native registers `blur-view` — `LYNX_LAZY_REGISTER_UI("blur-view")` on iOS,
-//! `@LynxBehavior(tagName = ["blur-view"])` on Android,
-//! `map["blur-view"] = {UIBlurView::Make}` in `lynx_xelement/registry.cc` on
-//! Harmony. web-core registers `x-blur-view`
-//! (`@Component('x-blur-view', [CommonEventsAndMethods, BlurRadius], …)` in
-//! `web-elements/src/elements/XView/XBlurView.ts`) and nothing else: the tag is
-//! absent from `LYNX_TAG_TO_HTML_TAG_MAP`, so `__CreateElement` passes the JSX
-//! tag through verbatim and a compiled `.web.bundle` writes `x-blur-view` into
-//! the tree. Both names therefore reach this engine, and both are defined.
+//! The hint setter treats an invalid value as a no-op, which would leave an
+//! earlier radius standing, and the grammar that decides validity is the
+//! fork's; so every write clears the hint first and then sets it.
 //!
-//! # The radius is a CSS length, not a number
+//! The UA sheet treats both tags as views, as native does (its blur view is a
+//! view to layout). web-core makes `x-blur-view` a row flex container that
+//! always clips; matching that would need a per-tag `!important` exception,
+//! which the sheet forbids. The author's own `backdrop-filter` outranks the
+//! attribute, which is web-core's ordering too.
 //!
-//! The three references disagree about units, and only one of them is a
-//! styling engine:
-//!
-//! - web-core drops the unit. `BlurRadius.ts` writes `:host { backdrop-filter:
-//!   blur(${parseFloat(newVal)}px) }` into a per-instance shadow `<style>`, so `20rpx` becomes
-//!   `20px`.
-//! - iOS drops it too, by a different route: `blur-radius` is a `LYNX_PROP_SETTER(…, CGFloat)`, and
-//!   `LynxConverter`'s `toCGFloat` is `[value doubleValue]` — `NSString`'s own numeric prefix scan.
-//! - Android honors it. `LynxUIBlurView.setBlurRadius` runs the string through
-//!   `UnitUtils.toPxWithDisplayMetrics`, which knows `rpx`, `ppx`, `px`, `%`, `rem`, `em`, `vw` and
-//!   `vh`.
-//! - Harmony honors it as CSS: `UIBlurView::OnPropUpdate` parses with
-//!   `CSSStringParser::ParseLengthTo` and hands the result to `NODE_BACKDROP_BLUR` — the same
-//!   property the platform's own toolkit spells the same way.
-//!
-//! **Ruled (user, 2026-09-20): unit conversion is the styling engine's job**,
-//! so the attribute's text goes into the cascade as a CSS length rather than
-//! through a `parseFloat`. `20rpx` resolves against the viewport, `1.5em`
-//! against the element's own font size, `2vw` against the viewport — one
-//! resolution path, the one every other length in this engine already takes.
-//! A bare number is the one value that needs rewriting: `25` is not a CSS
-//! length, and both references read it as pixels, so it is reflected as
-//! `25px`. Recorded in `docs/tracking/deviations.md`.
-//!
-//! # A rejected value has to clear the hint
-//!
-//! [`terminus::link::Document::set_presentational_hint`] has `setProperty` semantics: an
-//! empty value removes the hint, and **an invalid value is a no-op**. A no-op
-//! is the wrong answer here — `blur-radius="abc"` after `blur-radius="25"`
-//! would leave the 25px blur standing — and the grammar that decides valid is
-//! the fork's, not this module's, so the reflection cannot pre-judge it. So
-//! every write clears first and then sets. The clear costs nothing when there
-//! is nothing to clear (the setter returns before it touches the element when
-//! the property is not in the block), and when there is, the element was
-//! already being restyled.
-//!
-//! # What the cascade gives the tag
-//!
-//! Both tags are in [`super::ua_sheet`]'s container list — a border box and
-//! the display mode `defaultDisplayLinear` picks — and in its
-//! `defaultOverflowVisible` rule beside `page` and `view`. That follows
-//! native, where `LynxUIBlurView` extends `LynxUIView` and a blur view is a
-//! view in every respect layout can see. web-core is not quite that:
-//! `x-blur-view` is in `linear.css`'s common block (`display: flex`,
-//! `box-sizing: border-box`, `position: relative`, `overflow: clip`,
-//! `border-width: 0`, `min-width`/`min-height: 0`) and in the linear *item*
-//! rules, but in neither the `--lynx-display-toggle` list that
-//! `defaultDisplayLinear` drives nor the `[lynx-default-overflow-visible=true]
-//! x-view` escape — so in a browser a blur view is a row flex container that
-//! always clips, whichever way the two switches are set. The divergence is the
-//! one `scroll-view` and `list` already record in
-//! `docs/tracking/deviations.md`: a per-tag exception to either switch would
-//! have to be `!important`, which `docs/style-assumptions.md` §D.15 forbids in
-//! this sheet.
-//!
-//! The author's own `backdrop-filter` outranks the attribute, because a
-//! presentational hint loses to author rules and to inline style. That is
-//! web-core's ordering too: its `:host` rule is the lowest-priority author
-//! rule an element can carry.
-//!
-//! # What is deliberately absent
-//!
-//! Every platform-only property: `blur-effect` (the iOS
-//! `light`/`dark`/`extra-light`/`glass`/`glass-container` system tint),
-//! `blur-sampling`, `spacing`, `android-capture-target`, `enable-auto-blur`,
-//! `experimental-update-blur-radius`, `ios-user-interface-style`,
-//! `glass-interactive`, `glass-tint-color` and `glass-style`. web-core ignores
-//! all ten as well — `BlurRadius` observes `blur-radius` alone — so ignoring
-//! them is the compat target rather than a gap.
-//!
-//! Backgrounds and borders on the element paint normally, which is web-core's
-//! behavior (the host element is an ordinary box under its shadow `<slot>`)
-//! and not iOS's, where `LynxUIBlurView` overrides every `background-*` setter
-//! with an empty body because the view *is* a `UIVisualEffectView`. Recorded
-//! in `docs/tracking/deviations.md`.
+//! Every platform-only property (`blur-effect`, the glass options, …) is
+//! ignored, as web-core ignores them. Backgrounds and borders paint normally,
+//! as in web-core and unlike iOS, where the view is a `UIVisualEffectView`.
 
 use std::borrow::Cow;
 

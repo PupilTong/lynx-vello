@@ -1,16 +1,11 @@
 //! One line of text shaped with one style: the shaper behind SVG `<text>`
 //! and the Canvas 2D context's `fillText`, `strokeText` and `measureText`.
 //!
-//! The block path (`block/`) lays a whole Lynx paragraph out; this is the
-//! other thing a host needs from parley, a single run of characters under
-//! one resolved font, with no breaking, no alignment and no paragraph
-//! state. [`shape_line`] builds a one-style [`parley::RangedBuilder`] over
-//! the shared [`TextContext`], breaks it as one line, and reads the
-//! positioned glyphs back per font run. The output names each run's font
-//! handle, size, variation coordinates and synthesis, which is exactly what
-//! a glyph run draw takes, and the glyph positions are relative to the
-//! line's start on its alphabetic baseline, so a caller places the line by
-//! one translation.
+//! The block path lays a whole Lynx paragraph out; this is the other thing a
+//! host needs from parley, a single run of characters under one resolved
+//! font, with no breaking, no alignment and no paragraph state. The output is
+//! exactly what a glyph run draw takes, positioned relative to the line's
+//! start on its baseline, so a caller places the line by one translation.
 //!
 //! Lives in this crate because the context's parley handles are
 //! `pub(super)`: a one-line shaper is the one other reader they have.

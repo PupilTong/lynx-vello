@@ -1,63 +1,32 @@
 //! Turns already-loaded Lynx page inputs into Bobcat view sources.
 //!
-//! [`PageSource::from_bytes`] sniffs and decodes a native or a web container
-//! or strict UTF-8 Lynx XML for native embedders. [`register_lynx_xml_response`]
-//! is the one-shot browser path: it accepts text decoded under browser
-//! policy, maps sections to fragments of the final response URL, and
-//! registers only the sources a view can load. Filesystem, network IO, and
-//! byte-to-text policy remain the caller's responsibility.
+//! Filesystem, network IO, and byte-to-text policy remain the caller's
+//! responsibility.
 //!
 //! **A container page is a [`ContainerSources`].** Its registration path is
 //! the one every container takes — the page's own, a `<frame>`'s, and one
-//! `lynx.fetchBundle` fetched alike — so every body and stylesheet of it
-//! hangs *under* the page's input URL `U` by the one URL rule
-//! `crate::container` documents: the entry at `<U>/root.js`, a named chunk
-//! or section at `<U>/<encoded name>.js`, a manifest path at `<U>/<path>`, a
-//! named stylesheet at `<U>/custom_section/<encoded key>.css`, the page's
-//! own `StyleInfo` at `<U>/style-info.css`, and the BTS boot script at
-//! `U#background-thread`. The view names `U` as its card URL, so `__Card__`
-//! is the container rather than its entry, and both realms build those same
-//! URLs from it. A page adds only what makes it a page: it must have a
-//! `root` (or, natively, the main-thread module named explicitly), and its
-//! view lists the `StyleInfo` as its author sheet.
+//! `lynx.fetchBundle` fetched alike — by the one URL rule `crate::container`
+//! documents. The view names the input URL as its card URL, so `__Card__` is
+//! the container rather than its entry, and both realms build those same URLs
+//! from it. A page adds only what makes it a page: an entry, and its
+//! `StyleInfo` as the view's author sheet.
 //!
 //! Nothing here splices a source table into a script. Every body is
 //! registered with the embedder's resource system at a URL of its own, and
-//! what loads it is the realm, through the fetcher, on demand: BTS's
-//! `lynx.requireModule`, `lynx.loadScript` and `nativeApp.loadScript` each
-//! build the URL their path names and `require` it synchronously, and MTS's
-//! `__LoadLepusChunk` loads a named chunk — a plain script resource,
-//! registered verbatim — again on every call, as native's `TemplateEntry`
-//! does. The boot script registers the container's own URL and starts the
-//! card, and imports nothing.
+//! what loads it is the realm, through the fetcher, on demand. A named Lepus
+//! chunk is loaded again on every call, as native's `TemplateEntry` does.
 //!
 //! Every card body registered here is wrapped in a preamble, one physical
-//! line long so the body keeps its own line numbering; only a column on the
-//! body's first line is offset, by the preamble's length. This crate is what
-//! wraps it, because the engine adds nothing to a script: it loads each as the
-//! fetcher answered it. A body is wrapped in the list of names its realm
-//! gives a card, which `bobcat-core` keeps:
-//!
-//! - An MTS body — the root Lepus script of a `.web.bundle` or a `.lynx.bundle`, and an XML page's
-//!   main-thread script — is [`bobcat_core::MTS_CHUNK_PREAMBLE`] and then the body
-//!   ([`mts_entry_source`]).
-//! - A BTS body is [`bobcat_core::BTS_CHUNK_PREAMBLE`], which is every name web-core's chunk
-//!   wrapper would have had as a parameter, plus — for a [`BundleTarget::Web`] body, which is a
-//!   `CommonJS` file — a `module` object of its own and an `export default` of what it left there.
-//!   A [`BundleTarget::Lynx`] body is one expression, whose value native's host keeps as a script
-//!   completion value and which is `export default`'d here ([`bts_module_source`]). An XML page's
-//!   background-thread script is a `Web` body, because web-core runs it through that same chunk
-//!   wrapper.
-//! - A container's `main-thread` or `*__main-thread` section is the MTS preamble with the body as
-//!   the module's default export, because what `ReactLynx` calls is its value. In a `.web.bundle` a
-//!   `*__main-thread` body is a `CommonJS` file, and takes the `Web` shape above behind the MTS
-//!   preamble.
-//! - Any other named Lepus chunk is wrapped in nothing at all: the realm compiles it as a function
-//!   body, whose parameters are the bindings `MTS_CHUNK_PREAMBLE` gives a card's root, so an
-//!   `import` could not appear in it anyway.
-//!
-//! The BTS boot script (`background_boot_source`) is no card body: it is
-//! this crate's own module, and imports what it uses.
+//! line long so the body keeps its own line numbering. This crate is what
+//! wraps it, because the engine adds nothing to a script: it loads each as
+//! the fetcher answered it. A `main-thread` section is the module's default
+//! export because what `ReactLynx` calls is its value. A `Lynx` BTS body is
+//! one expression, whose value native's host keeps as a script completion
+//! value, so it is `export default`'d. An XML page's background-thread script
+//! takes the `Web` shape because web-core runs it through that same chunk
+//! wrapper. Any other named Lepus chunk is wrapped in nothing: the realm
+//! compiles it as a function body, so an `import` could not appear in it
+//! anyway.
 
 use std::sync::Arc;
 

@@ -8,75 +8,33 @@
 //! artifact is opaque here: this module names no engine and never looks
 //! inside one.
 //!
-//! # Roles
+//! The engine looks an artifact up in the process-wide memory tier
+//! synchronously, at the moment it would derive one; the resource system,
+//! which owns the embedder's Store, preloads stored artifacts before it
+//! delivers a script's text and flushes new ones later. A host with no Store
+//! skips that role: the memory tier alone then serves, with the same keys,
+//! so artifacts are still shared by every engine instance in the process,
+//! and adding a Store later changes no caller.
 //!
-//! - **The engine** looks an artifact up in [`Artifacts`], the process-wide memory tier,
-//!   synchronously, at the moment it would derive one, by [`EngineId`] and [`ArtifactKey`]. On a
-//!   miss it derives the artifact and [`Artifacts::insert`]s it, which also queues it for
-//!   persistence.
-//! - **The resource system**, which owns the embedder's [`Store`] through an [`ArtifactCache`] (or
-//!   its [`AsyncStore`] through an [`AsyncArtifactCache`]), [`preload`](ArtifactCache::preload)s
-//!   every stored artifact of a script's text into the memory tier before it delivers that text,
-//!   and later [`flush`](ArtifactCache::flush)es what the engine derived in the meantime to the
-//!   store.
-//! - **A host with no Store** skips the second role. The memory tier alone then serves, with the
-//!   same keys, so artifacts are still shared by every engine instance in the process (every view
-//!   and every capture of a server process), and adding a Store later changes no caller.
+//! Both key hashes use fixed keys, since they name content across processes
+//! and runs. An engine typically reads its artifacts with a reader that
+//! trusts its input, so [`decode`] verifies every field and the checksum
+//! before it hands the payload over, and an entry that fails is deleted.
+//! Entries another engine build wrote are deleted at open: a new build
+//! wipes the namespace.
 //!
-//! # Keys
-//!
-//! An artifact is named by the [`SourceDigest`] of the text it was derived
-//! from, the [`Variant`] of the derivation (the kind of compile and the names
-//! it bakes in), and the [`EngineId`] of the build that derived it. Both
-//! hashes use fixed keys: they name content across processes and runs.
-//!
-//! # Entry layout
-//!
-//! What a Store holds for one artifact ([`encode`], [`decode`]), all integers
-//! little-endian:
-//!
-//! ```text
-//! magic "VANTART\0" (8) | format u32 (= 1) | engine u64 | source u128
-//!   | variant u64 | payload length u64 | CRC-64/ECMA-182 of the payload u64
-//!   | payload
-//! ```
-//!
-//! An engine typically reads its artifacts with a reader that trusts its
-//! input, so [`decode`] verifies every field and the checksum before it
-//! hands the payload over, and an entry that fails is deleted.
-//!
-//! # Expiry
-//!
-//! [`ArtifactCache::open`] deletes entries another engine build wrote (a new
-//! build wipes the namespace), entries not used within the configured TTL,
-//! and entries whose record does not parse; it then trims least recently
-//! used entries to the byte budget, which is the configured one or the
-//! Store's quota when that is smaller. [`ArtifactCache::flush`] trims again
-//! after it writes. [`AsyncArtifactCache`] does the same. Recency reaches
-//! the store through a touch ([`Store::touch`], [`AsyncStore::touch`]) at
-//! most once a day per entry, as in the HTTP byte tier.
-//!
-//! # Two drivers
-//!
-//! The tier's decisions — what a preload reads, what `open` keeps and
-//! deletes, what a flush writes, what a trim deletes, and how the index
-//! changes after each IO answer — are IO-free steps on one index type. Two
-//! drivers run them: [`ArtifactCache`] over a synchronous [`Store`], and
-//! [`AsyncArtifactCache`] over an [`AsyncStore`] (a browser's Cache API),
-//! which awaits each IO with the index lock released and documents how
-//! overlapping calls behave.
-//!
-//! # Concurrency
+//! The tier's decisions are IO-free steps on one index type, so that two
+//! drivers can run them: [`ArtifactCache`] over a synchronous [`Store`], and
+//! [`AsyncArtifactCache`] over an [`AsyncStore`] (a browser's Cache API).
+//! Both release the index lock across every Store IO call and across
+//! encoding, and reconcile overlapping operations with per-key in-flight
+//! guards and entry generation counters.
 //!
 //! Entries are content-addressed: two processes that write one key write
 //! identical bytes, so a flush needs no lock across processes and there is
 //! no shared index file. Each process rebuilds its index from a scan of the
 //! store and treats it as a hint, since the store may lose entries at any
-//! time ([`Volatility::EvictableAnytime`](crate::Volatility)). Within a
-//! process the index is held under one mutex. Both [`ArtifactCache`] and
-//! [`AsyncArtifactCache`] release it across every [`Store`] / [`AsyncStore`]
-//! IO call (and across encoding/decoding), using per-key in-flight guards
-//! and entry generation counters to reconcile overlapping operations.
+//! time ([`Volatility::EvictableAnytime`](crate::Volatility)).
 
 use std::collections::VecDeque;
 use std::hash::Hasher;

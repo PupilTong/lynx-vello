@@ -3,33 +3,22 @@
 //!
 //! Production stores fetch, decode, cache and evict; this one does none of
 //! that. It holds exactly the pixels a test put in it, so a render either
-//! draws them or proves it looked the image up under the wrong source.
+//! draws them or proves it looked the image up under the wrong source. It
+//! reports every load inline, so a test needs no async runtime.
 //!
-//! It reports every load inline through the [`terminus::link::ImageReports`] a view
-//! handed it, so a test needs no async runtime at all. What it does honour is
-//! the identity contract: every [`FrameImages::describe`] of one source
-//! answers a clone sharing the same `Blob`, which is what the rasterizer
-//! keys its bitmap uploads on.
+//! What it does honour is the identity contract: every
+//! [`FrameImages::describe`] of one source answers a clone sharing the same
+//! `Blob`, which is what the rasterizer keys its bitmap uploads on.
 //!
-//! An SVG document is parsed here, the way a production host parses one:
-//! with the engine's own parser ([`ImageEvent::parse_document`]), and
-//! reported as the parsed document, or as a failure when it does not parse.
-//! A document is published through [`TestImages::insert_svg`], or handed
-//! over by the page as markup, which reaches the store as a document request
-//! ([`TestImages::request_document`], driven by [`pump_images`]). A
-//! document request keeps nothing, as a production host keeps nothing:
-//! every one is parsed and reported on its own. [`FrameImages::describe`]
-//! never answers for either, because the engine never asks.
+//! An SVG document is parsed with the engine's own parser, the way a
+//! production host parses one, and a document request keeps nothing, as a
+//! production host keeps nothing.
 //!
-//! By default the store keeps every bitmap it answers: a painter's
-//! [`FrameImages::release`] is logged and changes nothing, and every
-//! describe answers the pixels. A store built with [`TestImages::releasing`]
-//! behaves as a production host does instead: a release drops the pixels — a
-//! copy of the bytes stays behind so a later [`FrameImages::want`] can
-//! restore them, as a host restores from its encoded bytes, into a new blob
-//! — and a describe answers the bitmap's descriptor alone until then. The
-//! restore is made inside the want, since this store has nothing to decode,
-//! so the painter's next describe finds the pixels.
+//! By default the store keeps every bitmap it answers. A store built with
+//! [`TestImages::releasing`] behaves as a production host does instead, so a
+//! test can exercise release and restore; the restore is made inside the want,
+//! since this store has nothing to decode, so the painter's next describe
+//! finds the pixels.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;

@@ -1,44 +1,29 @@
 //! The painter: input routing, scrolling, composition, and one draw target.
 //!
 //! A painter is a standalone object an embedder builds on the thread that
-//! will draw, and points at a view by attaching to it. Everything here runs
-//! on that thread, inside the calls the embedder makes, and nothing it owns —
-//! a surface, a scene buffer, a gesture arena — is ever touched from anywhere
-//! else. [`Painter`] is `!Send` by construction, which is what makes the
-//! constructing thread the painting thread for its whole life.
+//! will draw, and points at a view by attaching to it. Nothing it owns is
+//! ever touched from another thread. [`Painter`] is `!Send` by construction,
+//! which is what makes the constructing thread the painting thread for its
+//! whole life.
 //!
-//! Everything that turns frames into pixels — the gesture router, the scroll
-//! intents, the composition, the frame clock and the draw target — is
-//! `terminus`'s presenting painter ([`terminus::link::painter::Painter`]). This
-//! module is its link to one view: what it holds of a view is a receiver on
-//! the view's publication watch and a `Weak` on the view's [`ViewSeat`].
-//! Neither owns anything: a painter observes a view; it does not keep one
-//! alive, cannot end one, and asks its host for nothing — servicing the
-//! resource protocol is [`crate::LynxView::pump`]'s alone. It adopts what the
-//! view publishes into the presenting painter, sends the events that painter
-//! decides as [`ToMain::DispatchEvent`] commands — only those some listener
-//! in the document is registered for — and the pointer state changes it
-//! decides as [`ToMain::Active`] and [`ToMain::Boundary`] commands, only while
-//! the published name set routes them, posts its scroll offsets and frame
-//! requests into the view's mailbox, and delivers the script frame requests.
-//!
-//! Lynx's gesture vocabulary and thresholds are the policy the presenting
-//! painter is built with ([`LYNX_GESTURES`]).
+//! Everything that turns frames into pixels is `terminus`'s presenting
+//! painter ([`terminus::link::painter::Painter`]); this module is its link
+//! to one view. It holds a receiver on the view's publication watch and a
+//! `Weak` on the view's [`ViewSeat`], and neither owns anything: a painter
+//! observes a view; it does not keep one alive, cannot end one, and asks
+//! its host for nothing. It sends only the events some listener in the
+//! document is registered for.
 //!
 //! Its scroll physics are fixed in `terminus` rather than passed in, and
-//! they are lynx-ui's `useBounce`
-//! (`packages/lynx-ui-scroll-view/src/hooks/useBounce.tsx`), so a page that
-//! bounces through `overscroll-behavior: contain-bounce` and one that bounces
-//! through that hook's transforms move the same way: the rubber band's
-//! coefficient is its `rubberC` (`UIKit`'s), a fling's decay past a boundary
-//! its `flingDeceleratingRate`, the bounce back's stiffness its `beta`, and a
-//! fling past a boundary stretches raw up to one scrollport, as its overshoot
-//! does. A stretched fling ends once its velocity is under one physical
-//! pixel, lynx-ui's rule, so the bounce back starts promptly. lynx-ui leaves
-//! the in-range fling to the native scroller and names no rate of its own, so
-//! that decay is `UIKit`'s normal deceleration rate; and it springs only from
-//! rest, so the limit on a glide's initial velocity, which keeps the spring
-//! from crossing its target, is the engine's own.
+//! they are lynx-ui's `useBounce`, so a page that bounces through
+//! `overscroll-behavior: contain-bounce` and one that bounces through that
+//! hook's transforms move the same way. A stretched fling ends once its
+//! velocity is under one physical pixel, lynx-ui's rule, so the bounce back
+//! starts promptly. lynx-ui leaves the in-range fling to the native scroller
+//! and names no rate of its own, so that decay is `UIKit`'s normal
+//! deceleration rate; and it springs only from rest, so the limit on a
+//! glide's initial velocity, which keeps the spring from crossing its
+//! target, is the engine's own.
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod animation_tests;

@@ -1,52 +1,28 @@
-//! css-anchor-position-1 through a real document: the `terminus` host's target
-//! anchor lookup (§2.3), default anchors (§2.4), anchor relevance (§2.5),
-//! position options cascaded at the style harvest (§6), the last successful
-//! position option (§6.5.1), the scrollable containing block
-//! (css-position-4) and the settle loop (`crates/terminus/src/layout/anchors.rs`).
-//! `seldon`'s own rules are pinned against a mock host in
-//! `crates/seldon/tests/anchor_positioning.rs`; `anchor-size()` has
-//! `anchor_size.rs`.
+//! css-anchor-position-1 through a real document: the `terminus` host's half
+//! (anchor lookup, default anchors, relevance, position options, the
+//! scrollable containing block and the settle loop). `seldon`'s own rules are
+//! pinned against a mock host in its own tests.
 //!
-//! Most cases are web-platform-tests ports from
-//! `css/css-anchor-position/`; each names its file and what changed. The
-//! usual adaptation: this engine has no block layout, so a block container
-//! is a column flexbox (`.col`), which stacks its children at the start
-//! edge as block flow does but collapses no margins; expected numbers are
-//! restated where a collapsed margin moved them.
+//! Most cases are web-platform-tests ports; each names its file and what
+//! changed. The usual adaptation: a block container is a column flexbox,
+//! which stacks its children as block flow does but collapses no margins, so
+//! expected numbers are restated where a collapsed margin moved them.
 //!
-//! **Where the Editor's Draft and a file disagree, the ED wins** and the
-//! port says so: §2.3 now prefers an acceptable *ancestor* over the last
-//! element in tree order (`anchor-name-001.html`,
-//! `anchor-position-003.html`), and loosely matched names reach into
-//! shadow trees (`anchor-name-in-shadow.html`'s second case).
+//! Where the Editor's Draft and a file disagree, the ED wins and the port says
+//! so: §2.3 now prefers an acceptable ancestor over the last element in tree
+//! order, and loosely matched names reach into shadow trees.
 //!
-//! **Not ported, and why:** top-layer, popover, dialog and `::backdrop`
-//! cases (the top layer exists, but §2.3's top-layer acceptability clause is
-//! not implemented, and `terminus` has no popover or dialog element);
-//! pseudo-element cases (`::before` anchors and implicit anchors);
-//! `writing-mode` and `vertical-*` cases (only
-//! `direction` exists); multicol, inline-fragmentation, table and fieldset
-//! cases (none of those boxes exists here); `transform-*` (the layout box
-//! is the anchor box, §28); `zoom`, print and iframe cases; CSSOM, Typed OM,
-//! `getComputedStyle`-inset and IDL cases, and the `@position-try` rule
-//! caching files (CSSOM); animation, transition and interpolation cases;
-//! container-query cases (`@container` is not supported); `ident()`
-//! (css-values-5, not in the fork); `CSS.registerProperty`; removing a
-//! stylesheet (`remove-position-try-rules-001.html` — no API for it);
-//! `-crash` files; `anchor-scroll-*`, `position-visibility-*` and the
-//! other scroll-compensation files (they drive scrolling and visibility
-//! through the browser's rendering loop; `bounding_client_rect` reports the
-//! default scroll shift — see
-//! `bounding_client_rect_includes_the_default_scroll_shift` — and the
-//! painter's tests in `crates/bobcat-core/src/paint/event_loop_tests.rs`
-//! and `crates/terminus/src/visual/anchored.rs` cover §3.3 and §6.6);
-//! `position-try-order-include-base.html` (it passes only if the base
-//! style is re-sorted while it fits; the ED determines fallback only on
-//! overflow); `position-area-fixed.html` and the fixed-position and
-//! `position-area-overflow-icb-*` reftests (they size the root element
-//! against the initial containing block, which is the viewport here); the
-//! remaining reftests; and parse/computed-value cases (the fork's
-//! `lynx_anchor_positioning.rs` has them).
+//! Not ported, and why: cases for features this engine does not have
+//! (top-layer acceptability, popover and dialog, pseudo-elements,
+//! `writing-mode`, multicol, tables, `@container`, `ident()`,
+//! `CSS.registerProperty`, removing a stylesheet, CSSOM and Typed OM);
+//! animation and `-crash` files; scroll-compensation and
+//! `position-visibility` files, which drive the browser's rendering loop and
+//! are covered by the painter's tests; `position-try-order-include-base.html`,
+//! which passes only if the base style is re-sorted while it fits, while the
+//! ED determines fallback only on overflow; cases that size the root against
+//! the initial containing block, which is the viewport here; the remaining
+//! reftests; and parse and computed-value cases, which the fork has.
 
 #![allow(clippy::float_cmp)]
 

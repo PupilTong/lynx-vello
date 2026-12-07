@@ -275,7 +275,13 @@ where `wgpu`'s handles are not `Send` under shared memory and an
 `OffscreenCanvas` cannot be transferred on again. Dropping a view cancels its
 source work, detaches its image inbox, then closes its command channel, the
 goodbye its task ends on; the group handle drops last, so the group's threads
-are joined only once nothing is left on them.
+are joined only once nothing is left on them. `LynxGroup::wait_idle()` awaits
+that asynchronous teardown on both `bobcat-main` (all views finished) and
+`bobcat-workers` (all worker realms freed, releasing `bobcat-internal:worker`'s
+`sharedObject` and reporting `false` if the worker thread trapped or either
+thread ended), so a sequential host reusing one `LynxGroup` across independent
+views pays no `StylePool` or QuickJS runtime rebuild without overlapping or
+leaking `sharedObject`.
 
 **Views in a group share one thread, one `QuickJS` runtime and one Stylo
 pool.** `create_lynx_view` is the only way to build a view, because naming the

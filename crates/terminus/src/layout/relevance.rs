@@ -2,16 +2,13 @@
 //! ([css-contain-2 §4.1](https://drafts.csswg.org/css-contain-2/#relevant-to-the-user)):
 //! the one bit that decides whether an `auto` box skips its contents.
 //!
-//! It is **layout-side per-element state**, never a Stylo `ElementState` and
+//! It is layout-side per-element state, never a Stylo `ElementState` and
 //! never a restyle trigger: flipping it changes what layout computes, not what
 //! the cascade produces, so it must not be able to invalidate a selector match.
-//! It lives in a slot-keyed side table on [`TreeArenas`](crate::tree::TreeArenas)
-//! rather than beside the scroll offset in `DocumentLayoutState`, for one
-//! structural reason: `LayoutTree::style` hands seldon a
-//! [`StyleView`](crate::layout::StyleView) built from the tree arenas alone —
-//! the layout state is a separately borrowed parameter the style view cannot
-//! reach — so the bit has to be readable from `&Node`, which
-//! [`Node::arenas`](crate::tree::node::Node::arenas) makes it.
+//! It lives on [`TreeArenas`](crate::tree::TreeArenas) rather than in
+//! `DocumentLayoutState` because the
+//! [`StyleView`](crate::layout::StyleView) seldon reads is built from the tree
+//! arenas alone, so the bit has to be readable from `&Node`.
 //!
 //! Three states, because "not yet asked" is not the same answer as "asked and
 //! told no". The spec determines relevance in the *next rendering update*, so

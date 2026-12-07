@@ -2,13 +2,9 @@
 //! the re-arms an element's attributes make, and the changes `terminus`'s
 //! intersection updates turn into.
 //!
-//! Each test plays the page's part by hand: [`deliver`] is one render, one
-//! update and one notify loop — what an entry's epilogue and the delivery
-//! entry it posts do between them — followed by the drain that entry makes.
-//! [`set`], [`remove`] and [`listen`] also play the realm's Lynx layer, which
-//! files the record listener on an element while it has a non-empty
-//! `exposure-id` or a `uiappear`/`uidisappear` handler ([`follow`]). The
-//! viewport is `test_support`'s, 393 by 727.
+//! Each test plays the page's part and the realm's Lynx layer by hand: one
+//! render, update and notify loop followed by the drain stands for what an
+//! entry's epilogue and the delivery entry it posts do between them.
 
 #![allow(clippy::float_cmp)] // Authored pixel sizes and ratios are exact.
 

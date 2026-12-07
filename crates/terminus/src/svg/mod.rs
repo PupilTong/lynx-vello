@@ -1,39 +1,15 @@
 //! SVG-namespace elements in the document tree.
 //!
-//! An element is in the HTML namespace or in the SVG namespace
-//! ([`SVG_NAMESPACE`]), one node bit set at creation
-//! (`Node::in_svg_namespace`). `Document::create_element("svg", …)` makes
-//! the SVG `svg` element, as HTML's tree construction does for an `svg`
-//! start tag in HTML content; every other tag is HTML. An SVG element keeps
-//! its local name's case, matches type and attribute selectors
-//! case-sensitively (it is not an HTML element in an HTML document), answers
-//! the SVG namespace to `@namespace` selectors, and never takes a custom
-//! element definition.
+//! The namespace is one node bit set at creation. Creating an `svg` element
+//! makes the SVG `svg` element, as HTML's tree construction does for an
+//! `svg` start tag in HTML content. An SVG element keeps its local name's
+//! case and matches type and attribute selectors case-sensitively, because
+//! it is not an HTML element in an HTML document.
 //!
-//! What this module adds on top of the tree:
-//!
-//! - [`presentation`]: SVG presentation attributes, reflected into the element's
-//!   presentational-hint declaration block on every `set_attribute` and `remove_attribute`, so
-//!   stylo cascades them at the presentational-hint origin (below author rules and the `style`
-//!   attribute).
-//! - [`root`]: every SVG `svg` element is replaced content whose natural size follows its `width`,
-//!   `height` and `viewBox` attributes; its descendants generate no box.
-//! - `ua`: the user-agent rules SVG content needs, in one sheet a document mounts explicitly, and
-//!   the sheet of an isolated SVG image document.
-//! - [`build`], [`use_element`]: markup parsed by the tree's XML layer ([`crate::tree::xml`]) and
-//!   built into an SVG subtree with it, then its `style` elements mounted as document sheets and
-//!   its `use` elements instantiated; `href` (`attributes`) reads an element's `href`, else its
-//!   `xlink:href`. [`image`] decides how a document's markup is read (an element in no namespace is
-//!   SVG; the root must be `svg`).
-//! - [`record`]: a cascaded subtree as a [`recording::Recording`], every value from computed style;
-//!   [`gradient`] is its paint-server half and [`paint_server`] the brush a resolved gradient
-//!   paints with, `layers` its group effects, [`shapes`] the basic shapes and path data,
-//!   [`attributes`] the attribute values it reads, [`text`] the text chunk model, its whitespace
-//!   rule and the shaping into the recording. Drawing a recording is `paint::svg`'s.
-//! - [`image`]: an SVG document used as an image, built as an isolated document, recorded, and
-//!   planned and painted as an inline root's recording is.
-//! - [`present`]: an outermost `svg` element draws its recorded subtree into its box, recorded
-//!   again when something under it changes.
+//! Presentation attributes are reflected into presentational hints so that
+//! stylo cascades them at that origin, below author rules and the `style`
+//! attribute, and a recording reads every value from computed style.
+//! Drawing a recording is `paint::svg`'s.
 
 #[cfg(test)]
 #[cfg_attr(coverage_nightly, coverage(off))]

@@ -1,65 +1,29 @@
 //! Golden screenshots for the `lynx-stack` text cases whose own oracle was a
 //! picture.
 //!
-//! The originals are Playwright full-page diffs at `maxDiffPixelRatio: 0`
-//! (`packages/web-platform/web-elements/tests/web-elements.spec.ts`,
-//! `packages/web-platform/web-core-e2e/tests/reactlynx.spec.ts`). The metric
-//! replicas of those cases — in `crates/terminus/tests/web_text_replication.rs`,
-//! `crates/bobcat-core/src/main/tree/web_text_replication.rs` and
-//! `crates/seldon/tests/web_text_replication.rs` — assert advances, frames and
-//! sampled pixels, which is the right oracle for layout and says nothing about
-//! what the paragraph *looks like*: whether a run really wears its own colour,
-//! whether two sizes hang from one baseline, whether an atomic box is drawn at
-//! all. This file restores the originals' oracle for the cases whose claim is
-//! visual. Every test here names the sibling metric test it doubles; none of
-//! them makes a claim that is not already made there.
+//! The metric replicas of those cases assert advances, frames and sampled
+//! pixels, which is the right oracle for layout and says nothing about what
+//! the paragraph looks like. This file restores the originals' visual oracle
+//! for the cases whose claim is visual; every test names the metric sibling
+//! it doubles and makes no claim not already made there. The reference is
+//! web-core, not native Lynx (`AGENTS.md`'s compatibility target).
 //!
-//! The reference is **web-core**, not native Lynx (`AGENTS.md`'s compatibility
-//! target).
+//! `crates/terminus` holds no Lynx element vocabulary and no UA sheet, so a
+//! `<text>` is spelled with `support/html.rs`'s `text-block` class and a
+//! stacking container says `display: flex; flex-direction: column`. Fixtures
+//! shape vendored Roboto, because a golden exists to be looked at and a host
+//! face could not have a committed golden; widths are chosen so each line
+//! still fits. The one case whose subject is where a cut falls shapes Ahem,
+//! so a reviewer can count em squares. The fixture importer drops
+//! whitespace-only text nodes, so a space a fixture relies on is written
+//! inside the preceding run.
 //!
-//! Three adaptations run through the file, the first two shared with
-//! `crates/terminus/tests/web_text_replication.rs`:
-//!
-//! * `crates/terminus` holds no Lynx element vocabulary, so a `<text>` is spelled as an element
-//!   wearing `support/html.rs`'s `text-block` class, which that harness creates as a Lynx text
-//!   element — and a compiled `<raw-text>` as [`RAW_TEXT_SHEET`]'s `display: contents;
-//!   white-space-collapse: preserve-breaks`, which is what that element's UA rules amount to
-//!   (`crates/bobcat-core/src/main/tree/raw_text.rs:8-11`).
-//! * `crates/terminus` has no UA sheet at all, so a container that stacks its children says
-//!   `display: flex; flex-direction: column` rather than relying on a block-level default. Where a
-//!   case's claim is about block-level stacking, it is the metric sibling that carries it.
-//! * These fixtures shape **vendored Roboto**, never a host font: a golden exists to be looked at,
-//!   and a host face could not have a committed golden at all (`support/screenshot.rs`). Advances
-//!   therefore differ from the Ahem-based metric replicas — every width here is chosen so the line
-//!   the fixture wants still fits. The one exception is
-//!   `a_custom_truncation_marker_is_laid_in_at_the_clamp_in_its_own_colour`, whose whole subject is
-//!   *where* a cut falls: it shapes the vendored Ahem face, so the picture is em squares a reviewer
-//!   can count instead of letterforms they would have to measure.
-//!
-//! * The fixture importer drops whitespace-only text nodes outright (`support/html.rs:110-112`), so
-//!   the newline-and-indent a browser would collapse to one space between two adjacent runs never
-//!   reaches the engine. Where a fixture relies on that space it is written inside the preceding
-//!   run instead, so the picture shows the space the reference renders.
-//!
-//! A golden is committed only where the frame is right. Where this engine
-//! renders a case wrongly today, the case appears here only if the fixture can
-//! be built so the defective element is absent and the golden shows correct
-//! output — `a_block_s_gradient_reaches_the_run_that_inherits_it` is that
-//! shape. A case whose whole frame is wrong gets **no test in this file at
-//! all**: an `#[ignore]`d screenshot test would be self-healing, because
-//! `assert_golden` writes a missing PNG and fails only on that first run
-//! (`crates/prime-radiant/src/golden.rs:100-103`), so the second run would pass
-//! against a golden of the defect. The two visual claims in that position —
-//! the marker on a bare `text-maxline` clamp, and a one-line clamp keeping its
-//! nested run's colour — are carried by `#[ignore]`d metric siblings:
-//! `a_bare_maxline_clamp_marks_its_last_visible_line` in
-//! `crates/seldon/tests/web_text_replication.rs` and
-//! `a_one_line_clamp_fills_the_available_width_instead_of_breaking_at_a_word`
-//! in `crates/bobcat-core/src/main/tree/web_text_replication.rs`. Add the
-//! golden here when those close.
-//!
-//! Refresh with:
-//! `PRIME_RADIANT_UPDATE_SNAPSHOTS=1 cargo test -p terminus --test web_text_screenshots`.
+//! A golden is committed only where the frame is right. A case whose whole
+//! frame is wrong today gets no test here at all: an `#[ignore]`d screenshot
+//! test would be self-healing, because `assert_golden` writes a missing PNG
+//! and fails only on that first run, so the second run would pass against a
+//! golden of the defect. Those claims are carried by `#[ignore]`d metric
+//! siblings; add the golden here when they close.
 
 #[path = "support/html.rs"]
 mod html;

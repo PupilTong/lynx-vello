@@ -2,29 +2,24 @@
 //! deadlines and wakes whoever is waiting on each.
 //!
 //! tokio's timer reads `std::time::Instant`, which panics on
-//! wasm32-unknown-unknown, so no engine thread there can enable one. What is
-//! left is what a driver is made of anyway — a sorted set of deadlines and a
-//! wait that ends at the earliest of them — and a Worker can do that with
+//! wasm32-unknown-unknown, so no engine thread there can enable one. A Worker
+//! can keep a sorted set of deadlines and wait for the earliest with
 //! `park_timeout`, which takes a duration rather than an instant and so needs
 //! no clock the platform does not have.
 //!
 //! One thread for the whole process, never joined. It owns no realm, no
-//! runtime and no view: a registration is a deadline and a slot to wake
-//! through, and waking one is legal from any thread.
+//! runtime and no view, and waking a registration is legal from any thread.
 //!
-//! # Why a slot rather than a bare waker
-//!
-//! A registration outlives the poll that made it, so the two facts a driver
-//! owes have to be readable from both ends of it. The state flag is what the
-//! woken task reads instead of the clock — the thread's clock is aligned to
-//! its starter's to within half a round trip ([`crate::clock`]), not exactly,
-//! so a wake can land while the task's own reading of the time is still
-//! behind the deadline, and a future that trusted the clock there would
-//! return `Pending` without re-registering and never be woken again. The
-//! cancellation the flag also carries is what keeps the heap bounded: a
-//! `Sleep` that is dropped un-fired — which is every re-armed wait in the
-//! engine — takes its entry out of the thread's next sweep rather than leaving
-//! it to fire into nothing.
+//! A registration is a slot rather than a bare waker, because it outlives
+//! the poll that made it. Its state flag is what the woken task reads
+//! instead of the clock: the thread's clock is aligned to its starter's to
+//! within half a round trip ([`crate::clock`]), not exactly, so a wake can
+//! land while the task's own reading of the time is still behind the
+//! deadline, and a future that trusted the clock there would return
+//! `Pending` without re-registering and never be woken again. The flag also
+//! carries cancellation, which keeps the heap bounded: a `Sleep` dropped
+//! un-fired, which is every re-armed wait in the engine, leaves the heap at
+//! the thread's next sweep rather than firing into nothing.
 
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;

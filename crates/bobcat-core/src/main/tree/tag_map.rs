@@ -1,39 +1,19 @@
-//! The Lynx tags whose document element has another name. There are three:
+//! The Lynx tags whose document element has another name.
 //!
-//! - `svg`, which is the [`super::lynx_svg`] component `lynx-svg` in the document, because the tag
-//!   `svg` is left for the SVG element itself (ruled 2026-11-23);
-//! - `input` and `textarea`, which are the [`super::text_field`] fields `x-input` and `x-textarea`,
-//!   web-core's element names (user ruling 2026-11-26).
+//! `svg` is the component `lynx-svg` in the document, because the tag `svg`
+//! is left for the SVG element itself (ruled 2026-11-23). `input` and
+//! `textarea` are `x-input` and `x-textarea`, web-core's element names (user
+//! ruling 2026-11-26).
 //!
-//! web-core maps every Lynx tag to its own custom element the same way
-//! (`svg` → `x-svg`, `input` → `x-input`, `textarea` → `x-textarea`), from
-//! one table its element creation and its `StyleInfo` decoder share
-//! (`lynx-stack/packages/web-platform/web-core/src/constants.rs:25-55`,
-//! `ts/constants.ts:93-130`). This table is that one table here, and is read
-//! in the same places:
+//! As in web-core, one table serves element creation, the tag read and a
+//! `StyleInfo` type selector. Nothing else is mapped, also as in web-core: a
+//! selector query's selector and a stylesheet that arrives as text reach the
+//! document unchanged, so the type selector `svg` finds no element and
+//! `lynx-svg` does.
 //!
-//! - creation: the host member `createElement`, which every `__Create*` of the Element PAPI
-//!   reaches, creates [`document_tag`];
-//! - the tag read: the host member `tagName` — `__GetTag` and a `SelectorQuery`'s `tag` field —
-//!   answers [`lynx_tag`];
-//! - a `StyleInfo` type selector: `bobcat-source`'s lowering (`lower_style.rs`) writes a `Type`
-//!   component through [`document_tag`], as web-core's decoder does
-//!   (`web-core/src/template/template_sections/style_info/style_info_decoder.rs:148-156`).
-//!
-//! Nothing else is mapped, as in web-core: a selector query's selector goes
-//! to the document unchanged (`web-core/ts/client/mainthread/elementAPIs/
-//! pureElementPAPIs.ts:242`), so the type selector `svg` finds no element
-//! and `lynx-svg` does; nor is a stylesheet that arrives as text, or selector
-//! text inside a pseudo-class argument (`:not(svg)`).
-//!
-//! The table is read both ways, so a page that creates `lynx-svg`,
-//! `x-input` or `x-textarea` itself gets the same element, whose `__GetTag`
-//! then answers `svg`, `input` or `textarea`. For `x-textarea` web-core
-//! answers the same; for `x-input` it answers `x-input-ng`
-//! (`ts/constants.ts:125-136`, `HTML_TAG_TO_LYNX_TAG_MAP`), and native Lynx
-//! answers the tag the element was created under
-//! (`docs/tracking/deviations.md`). An element created as `x-input-ng` or
-//! `x-textarea-ng` keeps that document tag and reads it.
+//! The table is read both ways, so a page that creates `x-input` itself
+//! reads `input` back. web-core answers `x-input-ng` there and native Lynx
+//! the tag the element was created under (`docs/tracking/deviations.md`).
 
 use super::{lynx_svg, text_field};
 

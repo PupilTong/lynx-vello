@@ -2,26 +2,18 @@
 //!
 //! A frame committed at one instant and composed at a later one must equal
 //! the frame the main thread commits at that later instant: every item and
-//! clip at the same place, every animated effect layer at the same alpha,
-//! and every hit test answering the same element. `early` is committed with
-//! the curve running; for each later `t` the document is advanced and
-//! committed again as `late`, and `early` sampled at `Some(t)` is compared
-//! with `late` sampled at `None` — the reference involves no curve at all.
-//! Every item `late` shows inside the viewport must also be one `early`'s
-//! culled walk encodes, inside the rect of every group holding it: an encode
-//! and a group rect serve their curves' whole domain.
+//! clip at the same place, every animated effect layer at the same alpha, and
+//! every hit test answering the same element. The reference is the later
+//! commit sampled with no curve at all. An item the later frame shows must
+//! also be one the earlier frame's culled walk encodes, because an encode and
+//! a group rect serve their curves' whole domain.
 //!
-//! Before any geometry, the values themselves: `early`'s curves sample a
-//! property at `t` exactly when `late`'s cascade takes it from the
-//! animations origin, every sampled `opacity` and `transform` value is
-//! bit-equal to the one `late` committed, and the world a sampled transform
-//! folds to is `late`'s bit for bit relative to the parent's committed world.
-//! Composed geometry agrees to f32 rounding. At `early` itself every delta is
-//! the identity and every alpha the committed opacity. Past a curve's end
-//! the frame hands back and the curve holds its last instant, which is all it
-//! claims there. Timings are binary fractions, so a chain of main-thread
-//! ticks and the sampler's one step from the commit accumulate the same
-//! start times; for other durations they can differ in the last bit.
+//! Sampled values are expected bit-equal to the cascade's and composed
+//! geometry equal to f32 rounding. Past a curve's end only its last instant
+//! is checked, which is all it claims there. Timings are binary fractions, so
+//! a chain of main-thread ticks and the sampler's one step from the commit
+//! accumulate the same start times; for other durations they can differ in
+//! the last bit.
 
 use euclid::default::{Point2D, Vector2D};
 use seldon::text::FontBlob;
@@ -429,10 +421,11 @@ impl Fixture {
             if groups.is_empty() {
                 continue;
             }
+            let mut hit_ctx = super::hit::HitContext::new(&late_samples);
             for row in 0_u16..86 {
                 for column in 0_u16..115 {
                     let point = Point2D::new(f32::from(column) * 7.0, f32::from(row) * 7.0);
-                    if late.order.item_hit(item, point, &late_samples).is_none() {
+                    if late.order.item_hit(item, point, &mut hit_ctx).is_none() {
                         continue;
                     }
                     for (unmap, rect) in &groups {
@@ -463,6 +456,7 @@ impl Fixture {
         let samples = late
             .order
             .space_samples(&animations, &stickies, &anchored, 1.0, &offset_of);
+        let mut hit_ctx = super::hit::HitContext::new(&samples);
         for (index, item) in late.order.items().iter().enumerate() {
             if encoded[index] {
                 continue;
@@ -471,7 +465,7 @@ impl Fixture {
                 for column in 0_u16..115 {
                     let point = Point2D::new(f32::from(column) * 7.0, f32::from(row) * 7.0);
                     assert!(
-                        late.order.item_hit(item, point, &samples).is_none(),
+                        late.order.item_hit(item, point, &mut hit_ctx).is_none(),
                         "{label}: {:?} {:?} shows at {point:?} but early culled it",
                         item.node,
                         item.kind,

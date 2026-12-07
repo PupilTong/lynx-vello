@@ -8,56 +8,25 @@
 //! replica is `#[ignore]`d with the cause, never weakened: an ignored test
 //! still compiles and still asserts the reference.
 //!
-//! One deliberate exception to that rule is on record. The truncation marker
-//! `text-maxlength` appends is gated on `text-overflow: ellipsis` here
-//! (`crates/seldon/src/text/block/truncate.rs`), which neither the initial
-//! value `clip` nor the Lynx UA sheet ever sets, where both web-core and the
-//! native platforms append it unconditionally. The 2026-09-14 ruling adopts
-//! this engine's gating as the intended behavior, so the maxlength replicas
-//! below assert the bare cut and state in their own doc comments what the
+//! One deliberate exception is on record. The truncation marker
+//! `text-maxlength` appends is gated on `text-overflow: ellipsis` here, where
+//! both web-core and the native platforms append it unconditionally. The
+//! 2026-09-14 ruling adopts this engine's gating, so the maxlength replicas
+//! assert the bare cut and state in their own doc comments what the
 //! references render instead.
 //!
 //! Geometry is measured with the vendored Ahem face, whose glyphs are solid
-//! em squares, so a run's advance is exactly its glyph count times its font
-//! size and every metric below is an exact number rather than a tolerance.
+//! em squares, so every metric is an exact number rather than a tolerance.
 //!
-//! # The cases that are not replicated here
+//! Cases not replicated here:
 //!
-//! Two of the assigned cases have no replica, each for its own reason.
-//!
-//! `reactlynx/api-SelectorQuery` (`web-core-e2e/tests/reactlynx.spec.ts:1515`)
-//! runs 30 selector forms and asks each subject for its `boundingClientRect`,
-//! asserting only the `id` the answer carries. Both halves of that are
-//! reachable now: a background-thread card builds a `SelectorQuery`
-//! (`packages/bobcat-element/src/selector-query.ts`) whose requests
-//! `__BobcatQueryNodes` answers against the document's own selector engine,
-//! and its `invoke` operation reaches `__InvokeUIMethod`, which answers the
-//! rect together with the element's `id` and `dataset`. It is still not
-//! replicated here, for a reason that has nothing to do with gaps: the card
-//! asserts no text behaviour at all. Its rows are produced *by*
-//! `SelectorQuery`, so its screenshot cannot be reconstructed from the
-//! outside; what can be replicated of it is the selector matching (in
-//! `crates/terminus`) and the 8px-on-10px row geometry (in the tree replicas),
-//! neither of which belongs here.
-//!
-//! `web-core-e2e/web-core/add-class-css-og-style-font-size` calls `__AddClass`,
-//! which is not implemented and is not a global (`element-papi.ts:81-88`
-//! names it among the members a bundle fails at). A replica would die on a
-//! `ReferenceError` at its first line and would pin the absence of a *name*,
-//! not any text behaviour — it could not state what web-core renders, so it
-//! could not be strengthened into a reference assertion later.
-//!
-//! That is what separates it from `x-text/event-layoutchange` and
-//! `text/bindlayout`, which the assignment files under the same
-//! `blocked-by-engine-gap` verdict but which *are* written as replicas below:
-//! every member those call exists, so the replica runs the whole card and
-//! states the reference. Both pass, over the `layoutchange` resize delivery and
-//! the `text` `layout` component event (`crate::main::layout_change`).
-//!
-//! The four `text/set-native-props-*` cases are not replicated: they are about
-//! web-core retargeting a `setNativeProps({text})` push onto a text's leading
-//! `raw-text`, a behaviour this engine does not support (user, 2026-10-21),
-//! and their replicas were deleted with the e2e cards.
+//! - `reactlynx/api-SelectorQuery` asserts no text behaviour: its rows are produced by
+//!   `SelectorQuery`, and what can be replicated of it belongs to `crates/terminus` and the tree
+//!   replicas.
+//! - `add-class-css-og-style-font-size` calls `__AddClass`, which is not a global; a replica would
+//!   pin the absence of a name and could not state what web-core renders.
+//! - `text/set-native-props-*` are about web-core retargeting a `setNativeProps({text})` push onto
+//!   a text's leading `raw-text`, which this engine does not support (user, 2026-10-21).
 
 use terminus::link::stylo::color::AbsoluteColor;
 use terminus::link::stylo::values::computed::FontStyle;

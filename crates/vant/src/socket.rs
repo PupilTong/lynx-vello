@@ -2,32 +2,12 @@
 //! one connection for a `WebSocket` object of a card (the WHATWG `WebSockets`
 //! Standard).
 //!
-//! [`SocketRequest::new`] runs the steps of the `WebSocket` constructor that
-//! need no network: the URL is parsed against a base, `http` becomes `ws` and
-//! `https` becomes `wss`, any other scheme and a non-null fragment are
-//! refused, and every protocol must be an RFC 7230 token (the element grammar
-//! of `Sec-WebSocket-Protocol`, RFC 6455 §4.1) that occurs once, compared
-//! case-sensitively. The request also carries what the connection is made
-//! with: a `User-Agent` (empty, the default, sends none) and the bound on
-//! connecting, the TCP connect, TLS and the handshake together
-//! ([`DEFAULT_CONNECT_TIMEOUT`], 30 s, unless
-//! [`SocketRequest::with_transport`] sets it); a browser sets both itself
-//! and ignores them. Each refusal is a `SyntaxError` in the standard; the
-//! caller maps [`SocketRequestError`] to it. [`validate_close`] is the
-//! argument check of `close(code, reason)`: a code is 1000 or in
-//! 3000..=4999 ([`CloseError::InvalidCode`], an `InvalidAccessError`), and a
-//! reason is at most 123 UTF-8 bytes ([`CloseError::ReasonTooLong`], a
-//! `SyntaxError`).
+//! The steps of the constructor and of `close(code, reason)` that need no
+//! network run here; the caller maps each refusal to the standard's
+//! exception. A browser sets the `User-Agent` and the connect bound itself
+//! and ignores the request's.
 //!
-//! [`Sockets::open`] starts a connection and answers its [`Socket`] at once.
-//! What the connection produces goes to the [`SocketSink`] the caller handed
-//! it: `opened` with the negotiated protocol and extensions, each message,
-//! `sent` with the byte count of an earlier [`Socket::send`] once it reached
-//! the network (the caller lowers `bufferedAmount` by it), and `closed`, the
-//! one terminal call, after which the sink is gone. [`Socket::close`] starts
-//! the closing handshake; dropping a [`Socket`] ends the connection without
-//! one. A platform with no WebSocket client names [`NoSockets`], whose every
-//! open reports an abnormal close (1006) at once.
+//! Dropping a [`Socket`] ends the connection without a closing handshake.
 
 use std::time::Duration;
 

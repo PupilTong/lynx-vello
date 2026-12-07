@@ -1,18 +1,15 @@
 //! Transports: how bytes are moved for each kind of URL, and the byte tier
 //! they pass through on the way.
 //!
-//! Order of precedence is fixed. A URL the embedder registered is served
-//! from the registry whatever its scheme. `data:` URLs are their own bytes.
-//! Everything else goes to the platform's [`Fetch`]: `file:` URLs (native
-//! only) straight there, and `http` and `https` through `vant`'s
-//! [`ByteCache`] over the platform's [`Store`](vant::Store) first, when it
-//! has one and the transport does not apply HTTP cache semantics itself.
-//! Anything else is refused at resolution, before a request exists.
+//! Order of precedence is fixed: a URL the embedder registered is served
+//! from the registry whatever its scheme, ahead of `data:` and the
+//! platform's [`Fetch`]. `http` and `https` pass through `vant`'s
+//! [`ByteCache`] only when the platform has a store and the transport does
+//! not apply HTTP cache semantics itself. Anything else is refused at
+//! resolution, before a request exists.
 //!
-//! The native adapters this crate ships are here too: [`NativeFetch`]
-//! (libcurl loaded at runtime, and the local filesystem), whose streaming
-//! GET runs each transfer on a thread of its own, and [`NativeSockets`], the
-//! WebSocket client. The browser's are `bobcat-wasm`'s.
+//! The native adapters this crate ships are here too; the browser's are
+//! `bobcat-wasm`'s.
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod curl;

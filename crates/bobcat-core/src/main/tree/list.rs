@@ -1,228 +1,51 @@
 //! The `list` and `list-item` tags: a scroller whose cells are virtualized by
 //! `content-visibility: auto` and placed by `list-type`.
 //!
-//! A `list` is a [`super::scroll_container`] in everything the axis rules say
-//! — which is why the scrolling half of `x-list.css` lives here rather than
-//! there, one module per tag — plus three things a `scroll-view` has no idea
-//! about: it is a **size query container**, so a cell's size estimate can be
-//! written against it; its cells **skip their contents** until the frame
-//! reaches them; and its `list-type` picks the layout mode the cells are
-//! placed by. All three are the UA sheet's whole contribution, as are sticky
-//! cells and scroll snapping (below). Under `l-lazy-cells`, unbuilt
-//! placeholder cells carry `l-list-placeholder` (keeping their size estimate
-//! and `overflow-anchor: none`), while built cells carry
-//! `:not([l-list-placeholder])` so an empty built cell (`<list-item />`) still
-//! uses `contain-intrinsic-size: none auto none` instead of snapping back to
-//! `100cqh` or its estimate. No cell recycling and no `scrollstatechange` —
-//! `docs/tracking/components.md` rows 23-24 carry what is still missing.
+//! The UA rules are translated from web-elements' `x-list.css` with the
+//! shadow-part machinery dropped: web-core puts the grid on a
+//! `::part(content)` box because a custom element cannot lay its own light
+//! children out in two modes at once, while here the authored `list` *is* the
+//! box. The list has no `scrollTo` of its own, as web-core's has none, so the
+//! base set's answers. Its UI methods read the last completed layout and
+//! never flush; `getScrollInfo` is not built (user ruling 2026-10-11).
 //!
-//! The component ([`List`]) adds five of the methods Lynx documents for the
-//! tag (lynxjs.org/api/elements/built-in/list), which the runtime's
-//! `callElementMethod` reaches through
-//! [`terminus::link::Document::invoke_element_method`]: `scrollToPosition`
-//! ([`scroll_to_position`]), `scrollBy` and `autoScroll` (`scroll-view`'s
-//! own, [`super::scroll_container::scroll_by`] and
-//! [`super::scroll_container::auto_scroll`], on the list's axis),
-//! `getScrollContainerInfo` ([`scroll_container_info`]) and
-//! `getVisibleCells` ([`visible_cells`]). The list has no `scrollTo` of its
-//! own, as web-core's `XList` has none, so the base set's CSSOM-View
-//! `scrollTo` answers one ([`super::base_methods`]).
+//! The threshold and edge events are decided from the list's own `scroll`
+//! rather than by web-core's sentinel observers. The count form of a
+//! threshold re-reads the children at each `scroll`, so an insertion moves
+//! the watched child with no bookkeeping. web-core and native also fire the
+//! edge events at render and on layout; `snap` here reads x on a horizontal
+//! list where web-core compares `scrollTop`, and native's `snap` is a
+//! different event. All three differences are in `docs/tracking/deviations.md`.
 //!
-//! It fires `scroll-view`'s threshold events, `scrolltoupper` and
-//! `scrolltolower`, by `scroll-view`'s rule
-//! ([`super::scroll_container::ScrollEdges`]): decided on the list's own
-//! `scroll` only, each on entering its zone, each queued only for a listener
-//! on the list, with the scroll metrics as its `detail`. A zone is
-//! `upper-threshold`/`lower-threshold` px from the edge, read and defaulted
-//! to 0 as on a `scroll-view` — the native lists read both forms, Android's
-//! `AbsLynxList.java:146-158` defaulting each px threshold to 50, and
-//! web-core's `XList` has no px form, its zones starting at the edge —
-//! unless `upper-threshold-item-count`/`lower-threshold-item-count` names a
-//! positive count `k`, web-core's only form (`XListEvents.ts:90-137,186-233`): then
-//! the upper zone holds while element child number `k` (from 1) overlaps
-//! the scrollport on the scrolling axis, and the lower one while element
-//! child number `k` from the end does — web-core's `children[k - 1]` and
-//! `children[children.length - k]`, which its intersection observers watch.
-//! The children are read at each `scroll`, so an insertion moves the
-//! watched child with no bookkeeping; a count past the children, or one
-//! naming a child with no box, holds no zone ([`zones`]).
+//! `initial-scroll-index` is read once, at connect (user ruling 2026-10-21,
+//! both references' behavior), unlike `scroll-view`'s live attribute: the
+//! component writes it as a presentational hint of `--list-initial-index`,
+//! and the UA default of `-1` stops a list without the hint from inheriting
+//! an outer list's number.
 //!
-//! `scrolltoupperedge` and `scrolltoloweredge` (`XListEvents.ts:392-438`)
-//! are two more zones in the same [`super::scroll_container::ScrollEdges`]
-//! entry, decided and queued by the same rule: the upper one holds while the
-//! offset on the scrolling axis is at most 0, the lower one while it is at
-//! least the largest offset, so each fires when the list's own `scroll`
-//! reaches that edge having been away from it, with the scroll metrics as its
-//! `detail`. A list too short to scroll stands in both. web-core's sentinel
-//! observers also fire at the first render and on a layout change, and
-//! native's list sends each edge event on every scroll, diff and layout that
-//! finds the list at the edge (`core/list/decoupled_list_event_manager.cc:138-206`);
-//! both are recorded in `docs/tracking/deviations.md`.
+//! Where this deliberately leaves web-core:
 //!
-//! `snap` (`XListEvents.ts:440-472`) is decided at the list's own
-//! `scrollend` ([`List`]'s `scroll_ended`), and queued only when the list
-//! has the `item-snap` attribute and a listener for the name. Its `detail` is
-//! web-core's `{position, scrollTop, scrollLeft}`: `position` is the index,
-//! among the list's `list-item` element children, of the first cell whose box
-//! contains the offset on the scrolling axis (`offset >= start` and
-//! `offset < start + size`, [`snapped_cell`]), and is absent when none does.
-//! web-core compares `scrollTop` with `offsetTop` on a horizontal list too;
-//! here the horizontal list reads x. Native's `snap` is a different event,
-//! sent when its snap helper picks a target, with the target's scroll
-//! offsets beside the current ones (`docs/tracking/deviations.md`).
+//! - The span count defaults to `1`, not `0`: `repeat(0, 1fr)` is invalid and would drop the
+//!   declaration, and here the sheet is its only reader.
+//! - A horizontal `flow` or `waterfall` list resets `grid-template-columns`, because `grid-lanes`
+//!   reads the absence of a column template as tracks on the block axis; without it a horizontal
+//!   waterfall would stack downwards.
+//! - `waterfall` is `display: grid-lanes`, not JavaScript-positioned cells, and keeps the W3C
+//!   placement tie-break (ruling 2026-09-18).
+//! - A cell is a container like a `view`, not `display: none` outside a list: a per-tag exception
+//!   would need `!important`, which this sheet forbids. So a stray `list-item` renders, and a cell
+//!   under any depth of `wrapper` is placed.
+//! - `wrapper` is exempt from the non-cell suppression, because here both rules share one origin
+//!   and the suppression would win, and `ReactLynx` wraps list children routinely.
 //!
-//! The methods' references:
+//! Under `l-lazy-cells` an unbuilt cell is told apart by `l-list-placeholder`
+//! rather than by `:empty`, so an empty built cell (`<list-item />`) keeps
+//! its measured size instead of snapping back to its estimate.
 //!
-//! - web-core `lynx-stack/packages/web-platform/web-elements/src/elements/XList/XList.ts`:
-//!   `scrollToPosition` (`:70-116`), `autoScroll` (`:162-205`), `getScrollContainerInfo`
-//!   (`:211-218`), `getVisibleCells` (`:220-250`). It has no `scrollBy`, so `HTMLElement.scrollBy`
-//!   answers one.
-//! - iOS `lynx/platform/darwin/ios/lynx/ui/list/container/LynxUIListContainer.mm`: `scrollBy`,
-//!   `scrollToPosition` and `getVisibleCells` at `:1107-1215`, `visibleCellsInfo` at `:1704`; the
-//!   older list's
-//!   `lynx/platform/darwin/ios/lynx/ui/list/lynx_collection/LynxUICollection+Delegate.m` at
-//!   `:323-480`.
-//! - Android `lynx/platform/android/lynx_android/src/main/java/com/lynx/tasm/behavior/ui/list/`
-//!   `container/UIListContainer.java:815-1042`: `getScrollInfo`, `scrollToPosition`, `scrollBy` and
-//!   `getVisibleCells` (`:966-1002`).
-//!
-//! Each method reads the last completed layout and never flushes, as every
-//! UI method does here. `autoScroll({rate, start, autoStop})` is
-//! `scroll-view`'s own ([`super::scroll_container::auto_scroll`]) on the
-//! list's axis. Not built, and so code 3: `getScrollInfo`, which only the
-//! natives answer on a list and the docs do not list, left out as
-//! `setDragGesture` is (user ruling 2026-10-11).
-//!
-//! Everything here is translated from web-elements'
-//! `lynx-stack/packages/web-platform/web-elements/src/elements/XList/x-list.css`,
-//! with the tag renamed (`x-list` → `list`, `lynx-wrapper` → `wrapper`) and
-//! the shadow-part machinery dropped: web-core puts the grid on a
-//! `::part(content)` box inside the shadow tree because a custom element
-//! cannot lay its own light-tree children out in two modes at once, while here
-//! the authored `list` *is* the box, so every `::part(content)` declaration
-//! lands on the tag itself.
-//!
-//! # The initial cell
-//!
-//! `initial-scroll-index` names the cell the list starts scrolled to.
-//! web-core reads it once, in `connectedCallback`, and calls
-//! `scrollToPosition({position})` (`XListAttributes.ts:45-63`), which puts
-//! `children.item(position)`'s `offsetTop` and `offsetLeft` at the
-//! scrollport's start, and does nothing for a position at or past
-//! `childElementCount` (`XList.ts:89-115`). Native reads the same name once
-//! (`core/renderer/ui_component/list/list_container_impl.cc:397-400,543-548`).
-//!
-//! The cascade picks the target with `scroll-view`'s
-//! `initial-scroll-to-index` rule ([`super::scroll_container`]'s "The initial
-//! child"): each element child of a list that carries the attribute is its
-//! `scroll-initial-target` exactly when the registered, inherited `<integer>`
-//! `--list-initial-index` equals the child's `sibling-index() - 1`. Only the
-//! number differs. A `scroll-view` reads its live attribute with `attr()`, so
-//! every write names a new target; the list reads the attribute once (user
-//! ruling 2026-10-21, both references' behavior). [`List`]'s
-//! `connected_callback` parses it as `attr(… type(<integer>))` would
-//! ([`initial_index`]) and writes the number as a presentational hint of
-//! `--list-initial-index` on the list, which nothing else writes. The UA rule
-//! `list { --list-initial-index: -1 }` stands under it, so a list without the
-//! hint never inherits an outer list's number. Consequences:
-//!
-//! - A later write of the attribute changes no hint and so names no new target: the list stays
-//!   where it is. Removing the attribute leaves the children unmatched, so there is no target and
-//!   nothing moves; writing it again brings back the frozen target, which has already been
-//!   honoured, so nothing moves then either.
-//! - An attribute first written after connect gets no hint: `-1`, no target, as web-core reads
-//!   nothing then.
-//! - Each connect reads the attribute again, as web-core's `connectedCallback` runs again. A list
-//!   moved within the document is therefore reconnected with the attribute's value at that moment.
-//! - Cells that arrive after connect bring the target with them, honoured once, where web-core
-//!   waits a microtask and then polls each animation frame until the list has a height.
-//!
-//! A cell is a target by its own box, so a cell whose contents still skip —
-//! every cell past the first screen at the first commit — sets the position
-//! from its size or its estimate. Alignment and the index behave as on a
-//! `scroll-view`, with the list's own axis (`scroll-orientation`) for the
-//! inline-axis gap: a horizontal list's cell narrower than the scrollport is
-//! aligned `nearest`, recorded in `docs/tracking/deviations.md`. A `wrapper`
-//! child is the indexed child, as in web-core, and has no box of its own
-//! (`display: contents`), so an index naming one scrolls nothing; web-core
-//! reads its `offsetTop`, 0.
-//!
-//! # Where this deliberately leaves web-core
-//!
-//! - **The span count defaults to `1`, not `0`** (`x-list.css:11`). Zero is not a workable CSS
-//!   default: `repeat(0, 1fr)` is invalid, so the whole `grid-template-columns` declaration would
-//!   be dropped and a `flow` list would fall back to a single implicit column anyway. web-core
-//!   survives it because its own JavaScript reads the attribute and re-writes the property; here
-//!   the sheet is the only reader. web-core's changelog records the same symptom from the other end
-//!   — "list may only render only one column in `ReactLynx`" when `span-count` is unset
-//!   (`web-elements/CHANGELOG.md:376-378`, lynx-stack PR #1280).
-//! - **A horizontal `flow` or `waterfall` list resets `grid-template-columns: none`.** web-core's
-//!   horizontal `flow` rule (`x-list.css:221-229`) sets the row template and leaves the column
-//!   template standing, which in a browser makes an `n x n` grid rather than `n` rows; its
-//!   horizontal `waterfall` rule (`:262-264`) only swaps a `flex-direction`, since that waterfall
-//!   is JavaScript-positioned and never a grid at all. Here the reset is load-bearing rather than
-//!   cosmetic: `grid-lanes` reads the *absence* of a column template as the statement that the
-//!   block axis carries the tracks (css-grid-3 §2.3's initial `grid-auto-flow: normal` behaviour,
-//!   `crates/seldon/src/compute/grid/lanes.rs:535-547`), so without it a horizontal waterfall would
-//!   stack downwards.
-//! - **`waterfall` is `display: grid-lanes`, not absolutely positioned cells.** web-core computes
-//!   the staggered placement in JavaScript and writes `left`/`top` onto absolutely positioned cells
-//!   (`XListWaterfall.ts`, `x-list.css:270-303`); this engine has the layout mode, and the
-//!   2026-09-18 ruling stands that its W3C cursor tie-break is kept rather than switched to Lynx's
-//!   always-lowest-index rule. The placement differences are itemised in
-//!   `docs/tracking/deviations.md`.
-//! - **A cell is a container like a `view`**: it takes `box-sizing` and the `defaultDisplayLinear`
-//!   display from [`super::ua_sheet`]'s common block, where web-core pins `list-item { display:
-//!   none }` and restores `display: flex` for a cell that is a list's child or grandchild through a
-//!   `lynx-wrapper` (`x-list.css:63-64,81-84`). That is the same one-rule, one-switch decision
-//!   `scroll-view` and `list` already record for their own display (`docs/tracking/deviations.md`,
-//!   2026-08-21): the alternative is `!important`, which `docs/style-assumptions.md` §D.15 forbids
-//!   in this sheet. Two consequences follow, both accepted: a `list-item` written outside any list
-//!   is an ordinary container rather than an invisible one, and a cell nested in *any* depth of
-//!   `wrapper` is placed, where web-core handles exactly one level.
-//! - **`wrapper` is exempt from the non-cell suppression.** web-core writes `x-list >
-//!   *:not(list-item) { display: none }` (`x-list.css:16-18`) and gets away with it because a
-//!   `lynx-wrapper` is `display: contents` in the *browser's* author sheet at a specificity the
-//!   rule does not reach in the same way. Here the two rules are in one origin and the suppression
-//!   is the more specific of the two, so a wrapped cell would vanish; `ReactLynx` wraps list
-//!   children routinely (`__CreateWrapperElement` mints the tag,
-//!   `packages/bobcat-element/src/element-papi.ts:797-799`), so `wrapper` is named in the `:not()`
-//!   rather than left to lose.
-//!
-//! Sticky cells are `x-list.css:104-135`, gated on the list as both
-//! references gate them (web-core `x-list[sticky="true"]`, native's
-//! `sticky_enabled_`, false by default): under `list[sticky="true"]`, a cell
-//! with `sticky-top="true"` or `sticky-bottom="true"` is `position: sticky`
-//! with `z-index: 1`, and a direct cell or one inside a direct `wrapper`
-//! takes `top` (or `bottom`) from the list's sticky offset, which is
-//! `max(0px, var(--list-item-sticky-offset))`; on a horizontal list the
-//! vertical inset is unset and `left` (or `right`) takes the offset. The cell
-//! attributes are matched by the value `"true"` rather than by presence,
-//! because `__SetAttribute` stringifies a boolean, so `sticky-top={false}`
-//! arrives as `"false"`; web-core matches `[sticky-top]` by presence.
-//!
-//! Scroll snapping is `:137-151`: `item-snap` (by presence) and
-//! `paging-enabled` (unless `"false"`) make the list `scroll-snap-type: y
-//! mandatory` (x on a horizontal list) with `scroll-snap-stop: always`, and
-//! each cell of an `item-snap` list, direct or inside a direct `wrapper`, is
-//! `scroll-snap-align: start`. `scroll-snap-stop` applies to snap areas, so on
-//! the list it governs the list as an area of an outer snap container and
-//! nothing about its own cells, as in web-core. `paging-enabled` alone gives
-//! no cell an alignment and so snaps nothing, as in web-core; native pages
-//! by its own snap helper. The value of `item-snap` is not read: native's
-//! `{factor, offset}` is not built.
-//!
-//! The scrollbar rules (`:8,45-61`) are still missing. The `::part()`
-//! threshold observers behind the threshold and edge events (`:153-193`) are
-//! not needed: the component decides them from the list's `scroll`.
-//!
-//! Gaps are the author's own `row-gap`/`column-gap`. web-core's
-//! `--list-main-axis-gap`/`--list-cross-axis-gap` indirection exists because
-//! its style transformer renames the Lynx-only `list-main-axis-gap` /
-//! `list-cross-axis-gap` properties into custom properties; neither property
-//! exists in this engine's grammar, pinned by `list_main_axis_gap_is_absent`
-//! (`crates/terminus/tests/grammar_layout.rs:342-351`), so there is nothing to
-//! rename and the real gap properties are what an author writes.
+//! Sticky cell attributes match the value `"true"` rather than presence,
+//! because `__SetAttribute` stringifies a boolean. Gaps are the author's own
+//! `row-gap`/`column-gap`: web-core's gap custom properties exist only to
+//! rename Lynx-only properties this engine's grammar does not have.
 
 use std::borrow::Cow;
 

@@ -2,19 +2,16 @@
 //! take over the curve's whole domain, a region pulled back through every
 //! delta that range allows, and content bounds carried forward through them.
 //!
-//! Culling reads the pullback: content below an animation node encodes when
-//! it can meet the admitted region at some instant of the curve, so one
-//! encode serves the whole domain. Group bounds read the forward carry: a
-//! group whose content moves inside it must hold every place that content
-//! can go. Each op's parameters range independently, which only widens the
-//! set — the ranges are a superset of what one progress value produces.
+//! Culling reads the pullback, so one encode serves the whole domain; group
+//! bounds read the forward carry, because a group whose content moves inside
+//! it must hold every place that content can go. Each op's parameters range
+//! independently, which only widens the set: the ranges are a superset of
+//! what one progress value produces.
 //!
-//! The ranges exist where stylo interpolates op by op: every contributor's
-//! lists hold the same translate, scale and planar rotate primitives in the
-//! same order, a shorter one padded with identities as stylo pads it. A list
-//! holding an op the reach does not model (matrix, skew, 3D rotation) or a
-//! mismatched remainder stylo decomposes has no reach: its pullback admits
-//! everything, and the per-element extent budget is what bounds its encode.
+//! The ranges exist where stylo interpolates op by op. A list holding an op
+//! the reach does not model (matrix, skew, 3D rotation) or a mismatched
+//! remainder stylo decomposes has no reach: its pullback admits everything,
+//! and the per-element extent budget is what bounds its encode.
 
 use euclid::default::Size2D;
 use stylo::values::computed::transform::{

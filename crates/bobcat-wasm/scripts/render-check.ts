@@ -1,44 +1,20 @@
 // A rendering check for the browser target: a Lynx XML card with a still
-// image and three animated ones, drawn by the threaded Wasm build in a real
-// Chrome with WebGPU, screenshotted, and asserted on pixel by pixel.
+// image, animated images and a video, drawn by the threaded Wasm build in a
+// real Chrome with WebGPU, screenshotted, and asserted on pixel by pixel.
 //
 //   pnpm --filter bobcat-wasm build
-//   node crates/bobcat-wasm/scripts/render-check.ts [--package <dir>] [--chrome <path>] [--out <dir>] [--repeat <n>] [--console]
+//   node crates/bobcat-wasm/scripts/render-check.ts [--package <dir>]
+//     [--chrome <path>] [--out <dir>] [--repeat <n>] [--console]
 //
-// `--package` serves another build's `pkg/` and `dist/` (the default is this
-// package's own); `--out` keeps the screenshots; `--repeat` runs the check
-// that many times, each in a fresh browser, and fails if any run fails;
-// `--console` prints the console of the page and its Workers, which a failed
-// run prints anyway; `CHROME` or `--chrome`
-// names the browser, by default Google Chrome where macOS installs it. The
-// check is local: it needs a WebGPU adapter in headless Chrome, and CI's
-// Ubuntu runner has no GPU.
+// The check is local: it needs a WebGPU adapter in headless Chrome, and CI's
+// Ubuntu runner has no GPU. It uses nothing but Node and Chrome (a static
+// server, the DevTools protocol over Node's `WebSocket`, a PNG reader over
+// `node:zlib`).
 //
-// It uses nothing but Node and Chrome: a static server that sends the
-// cross-origin isolation headers a threaded build needs, Chrome's own
-// `--headless` and `--remote-debugging-port`, the DevTools protocol over
-// Node's `WebSocket`, and a PNG reader over `node:zlib`.
-//
-// What it asserts:
-// - `still.png`, 16 × 16, left half opaque orange, right half blue at 50 %
-//   alpha, is drawn with the browser's colour and alpha handling: orange,
-//   and the blue composited over the white page.
-// - `rgb-twice.gif` (red, green, then blue over the left half; its file says
-//   two plays) as a CSS `background-image`, a URL picture, ends on its last
-//   frame, blue left and green right: frames decoded by index with earlier
-//   frames composited under them, played to the count the file states.
-// - The same file as an `<image loop-count="1">`, a picture of the element's
-//   own, ends on its last frame too, after one play. An `<image>` without
-//   `loop-count` loops forever whatever the file states (Lynx's rule,
-//   `docs/picture-source-design.md` "Animated images"), so it never rests.
-// - `fast-forever.gif` (white, then red; forever) in an `<image>` is seen in
-//   both colours.
-// - `rgb.mp4` (`bobcat-resources/tests/fixtures/video`: red, green, then
-//   blue, 0.4 s each, H.264 in MP4) in a muted, looping `<video>` that the
-//   card plays as it renders: a muted play needs no user gesture. The
-//   browser's `<video>` on the page's thread plays it, and its frames reach
-//   the Render Worker as `VideoFrame`s. Once its first frame is drawn, every
-//   screenshot shows one of the clip's colours, and all three are seen.
+// An `<image>` without `loop-count` loops forever whatever the file states
+// (Lynx's rule, `docs/picture-source-design.md` "Animated images"), so the
+// card sets `loop-count="1"` on the one that must come to rest. The video is
+// muted, because a muted play needs no user gesture.
 
 import { spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'

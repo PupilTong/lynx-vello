@@ -1,12 +1,9 @@
 //! Source-range geometry: where a range of the paragraph's source text sits.
 //!
 //! The query Lynx's `getTextBoundingRect({start, end})` UI method is written
-//! over. Its offsets are the layout event's: UTF-16 units of the
-//! pre-collapse flattened source, an atomic box counting one
-//! ([`super::content`]). The answer is one box per rendered line the range
-//! shows content on, which is what iOS's `getTextBoundingBoxes:withEnd:`
-//! reports (`lynx/platform/darwin/ios/lynx/ui/text/LynxTextView.m:205-235`,
-//! the layout manager's enclosing rect per line fragment).
+//! over. Its offsets are the layout event's. The answer is one box per
+//! rendered line the range shows content on, which is what iOS's
+//! `getTextBoundingBoxes:withEnd:` reports.
 //!
 //! The inverse query, a point to the source unit drawn under it, walks the
 //! same clusters with the same exclusions, so the two cannot disagree about

@@ -1,19 +1,9 @@
 // The one URL rule a container's sections are named by, shared by both realms.
 //
-// A container — the page's own, or a lazy one `lynx.fetchBundle` installed —
-// answers its bodies and its stylesheets at URLs derived from its own, every
-// one of them *under* the container URL's path with its `?#` suffix kept: a
-// named section as a `.js` file, a manifest path as the path it is, a named
-// stylesheet as `custom_section/<encoded name>.css`, and the page's own
-// StyleInfo as `style-info.css`; and the BTS boot script beside them, at the
-// container URL itself with another fragment. `bobcat-source` registers
-// exactly these strings, for every container through one `ContainerSources`
-// (`named_chunk_url`, `bundle_path_url`, `named_style_url`,
-// `bundle_style_url` and `background_boot_url` in
-// `crates/bobcat-source/src/container.rs`), so the rule lives in one module
-// rather than once per realm — MTS builds them for `__LoadLepusChunk`,
-// `lynx.loadScript`, `__LoadStyleSheet` and a frame's boot, BTS for
-// `lynx.requireModule`, `lynx.loadScript` and `nativeApp.loadScript`.
+// Every section URL lies under the container URL's path with its `?#` suffix
+// kept. `bobcat-source` registers exactly these strings, for every container
+// through one `ContainerSources` (`crates/bobcat-source/src/container.rs`), so
+// the rule lives in one module rather than once per realm.
 
 /**
  * One section name as `ContainerSources` percent-encodes it: `form_urlencoded`'s

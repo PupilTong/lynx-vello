@@ -1,32 +1,18 @@
-//! CSSOM-View's `scrollIntoView(options)`: §"scroll an element into view"
-//! over the scroll containers above an element, each placed by
-//! §"determine the scroll-into-view position"
-//! (<https://drafts.csswg.org/cssom-view/#dom-element-scrollintoview>, the
-//! editor's draft, with its `container` option).
+//! CSSOM-View's `scrollIntoView(options)` over the scroll containers above
+//! an element (the editor's draft, with its `container` option).
 //!
 //! The scrolling boxes are the scroll containers on the element's
-//! **containing-block** chain, innermost first — the boxes whose offsets move
-//! the element, which is the chain [`Document::nearest_scroll_container`]
-//! walks. Each one is scrolled to the position that aligns the element's
-//! border box, grown by its `scroll-margin`, with the container's scrollport
-//! inset by its `scroll-padding` (the snapport, css-scroll-snap-1 §4), and
-//! each scroll is a script-facing request ([`Document::scroll_to_with`]), so
-//! the painter carries it out.
+//! containing-block chain, the boxes whose offsets move the element. Each
+//! scroll is a script-facing request, so the painter carries it out.
 //!
-//! **Axes.** The block axis is y and the inline axis is x: the engine lays
-//! out `horizontal-tb` alone. The fork compiles `writing-mode` as an
-//! internal longhand no author can set (`style/computed.rs`'s module
-//! documentation), and `seldon` assumes a vertical block axis wherever it
-//! resolves a logical keyword (`compute/anchor.rs`, `compute/anchor_area.rs`:
-//! "the only writing modes the fork has: `horizontal-tb`, `ltr` or `rtl`").
-//! `direction` does exist, so the inline start edge (the draft's edge C) is
-//! the scrolling box's right edge when its `direction` is `rtl`.
+//! The block axis is y and the inline axis x: the engine lays out
+//! `horizontal-tb` alone, as the fork's `writing-mode` is an internal
+//! longhand no author can set. `direction` exists, so the inline start edge
+//! is the right edge under `rtl`.
 //!
-//! **Geometry.** Positions are computed from the last completed layout and
-//! nothing here flushes, like every scrolling method. The element's rect is
-//! its laid-out border box ([`Document::rect_in_scroll_container`], as for
-//! snap areas): transforms, sticky offsets and anchor scroll shifts do not
-//! move it.
+//! Like every scrolling method, nothing here flushes layout, and the
+//! element's rect is its laid-out border box: transforms, sticky offsets
+//! and anchor scroll shifts do not move it.
 
 use euclid::default::Vector2D;
 use stylo::properties::ComputedValues;

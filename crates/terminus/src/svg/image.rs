@@ -1,34 +1,21 @@
 //! SVG documents used as images: parsed by the host, drawn as an isolated
 //! SVG document cascaded by stylo.
 //!
-//! A host turns a document's bytes into a [`VectorDocument`] with
-//! `ImageEvent::parse_document`, on whatever thread it decodes bitmaps on:
-//! the parsed [`XmlMarkup`] and the natural size the root's attributes give,
-//! nothing that needs a document or fonts, so it is `Send + Sync`. On the
-//! document thread, applying it ([`vector_image`]) builds an
-//! [`IsolatedSvg`]: a `Document<()>` of its own whose document element holds
-//! the one `svg` element (`Document::append_svg_markup`), with the SVG
-//! user-agent sheet and [`IMAGE_SHEET`](super::ua) mounted, its styles
-//! flushed. Its subtree is recorded with [`RootGroup::Recorded`] (an image's
-//! root has no box to carry its own `opacity`, `clip-path`, mask and
-//! `transform`) and its text shaped with the host document's `TextContext`,
-//! so SVG glyphs come from the page's fonts and `@font-face` registrations.
-//! The recording is then drawn as an inline root's is: planned into paint
-//! items and group layers (`Document::plan_svg_image`) and painted by the
-//! paint walk, with nothing culled, into the image's one display list. The
-//! root is not a CSS box: the document is never laid out or rendered. The
-//! isolated document is dropped once the image is drawn.
-//!
-//! CSS inside the document applies: its `style` elements are author sheets
-//! of the isolated document and its `style` attributes are inline styles,
-//! both through stylo.
+//! The parse yields only the markup and the natural size, nothing that
+//! needs a document or fonts, so it is `Send + Sync` and runs on whatever
+//! thread the host decodes bitmaps on. The isolated document is built on
+//! the document thread and its text shaped with the host document's
+//! `TextContext`, so SVG glyphs come from the page's fonts and `@font-face`
+//! registrations. Its root is recorded with [`RootGroup::Recorded`] because
+//! an image's root has no box to carry its own `opacity`, `clip-path`, mask
+//! and `transform`. The document is never laid out, and is dropped once the
+//! image is drawn.
 //!
 //! The parse reads an element in no namespace as an SVG element, so markup
-//! written without `xmlns` (`<svg viewBox="…">`) draws, as it did under the
-//! engine's earlier converter; a browser refuses such a document as an
-//! image. This is SVG-image policy, passed to the tree's XML parser
-//! ([`XmlMarkup::parse`]), which has no default of its own. The root must
-//! then be the SVG `svg` element ([`SvgError::NotSvg`]).
+//! written without `xmlns` draws, as it did under the engine's earlier
+//! converter; a browser refuses such a document as an image. This is
+//! SVG-image policy passed to the tree's XML parser, which has no default
+//! of its own.
 
 use std::cell::Cell;
 use std::sync::Arc;
@@ -278,7 +265,7 @@ impl<T: Sync> Document<T> {
                     .isolated
                     .image(&mut self.layout_state_mut().text_context);
                 self.images.replace_vector(source, image);
-                self.note_visual_mutation();
+                self.note_paint_mutation();
                 tick.restyled += moved.restyled;
             }
             let runs = animated.isolated.runs();

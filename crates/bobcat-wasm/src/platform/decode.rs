@@ -2,28 +2,19 @@
 //! itself. Nothing here parses an image container, and nothing crosses to
 //! the main thread.
 //!
-//! - **A still image, and an animation's first frame**, are `createImageBitmap` of the bytes as a
-//!   `Blob`: the browser's codecs, its colour management and its EXIF orientation. The answer is an
-//!   `ImageBitmap`, a [`BrowserFrame`], whose pixels never pass through Wasm memory: the painter
-//!   copies it straight into a texture ([`bobcat_core::FrameWriter`]). An image larger than the
-//!   size asked for is resized by a second `createImageBitmap` of the first, with `resizeWidth`,
-//!   `resizeHeight` and `resizeQuality: "high"`; the first is closed.
-//! - **An animation's frames** are `WebCodecs`' `ImageDecoder`: its selected track's `frameCount`
-//!   and `repetitionCount` and each frame's `duration` say what the frames are
-//!   ([`crate::image_frames`]), and `decode({ frameIndex })` answers a frame as a `VideoFrame`,
-//!   which `createImageBitmap` turns into an `ImageBitmap` at frame 0's decoded size before the
-//!   `VideoFrame` is closed. One `ImageDecoder` per animation stays open between frames, so the
-//!   browser composites a frame from the one before it rather than from the first, until
-//!   [`vant::ImageDecoder::forget_frames`]. Where `ImageDecoder` is missing, or does not decode the
-//!   type, an image is one frame: its `createImageBitmap` decode.
+//! A decoded image is an `ImageBitmap`, a [`BrowserFrame`], whose pixels
+//! never pass through Wasm memory: the painter copies it straight into a
+//! texture. Bitmaps are decoded with the orientation and colour management
+//! the `Image` element applies and the premultiplied alpha the engine draws.
 //!
-//! Every bitmap is decoded with `imageOrientation: "from-image"`,
-//! `premultiplyAlpha: "premultiply"` and `colorSpaceConversion: "default"`:
-//! the orientation and colour management the `Image` element applied, and
-//! the premultiplied alpha the engine draws. The bytes are copied into a
-//! buffer of their own first: the Wasm memory is a `SharedArrayBuffer`, which
-//! neither a `Blob` nor an `ImageDecoder` may be built over, and a view of it
-//! is detached by a memory growth.
+//! One `ImageDecoder` per animation stays open between frames, so the
+//! browser composites a frame from the one before it rather than from the
+//! first. Where `ImageDecoder` is missing, or does not decode the type, an
+//! image is one frame.
+//!
+//! The bytes are copied into a buffer of their own first: the Wasm memory is
+//! a `SharedArrayBuffer`, which neither a `Blob` nor an `ImageDecoder` may be
+//! built over, and a view of it is detached by a memory growth.
 
 use std::cell::RefCell;
 

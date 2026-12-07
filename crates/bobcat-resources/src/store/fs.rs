@@ -1,18 +1,15 @@
 //! [`FsStore`]: a [`Store`] over one directory, natively.
 //!
-//! One entry is two files named by a hash of its key — `<hash>.bin` for the
-//! body, `<hash>.json` for the [`Meta`]: `{ "key", "len", "last_used",
-//! "record" }`, where `record` is the tier's own serialisation, kept as it
-//! was handed over. The hash is 64-bit FNV-1a, which is not collision-free,
-//! so the file stores the full key and every tier built on a Store checks it
-//! on every read: a collision reads as a miss, never as another URL's bytes.
+//! An entry's files are named by a 64-bit FNV-1a hash of its key, which is
+//! not collision-free, so the file stores the full key and every tier built
+//! on a Store checks it on every read: a collision reads as a miss, never as
+//! another URL's bytes.
 //!
 //! Writes go to a temporary file in the same directory and are renamed into
 //! place, so a crash mid-write leaves a stray temporary file rather than a
-//! truncated entry, and [`Store::scan`] removes strays, orphaned halves and
-//! records that do not parse. A record written by the disk tier this crate
-//! had before `vant` (a flat record with no `record` member) does not parse
-//! either and is deleted at the first scan: a cache is a cache.
+//! truncated entry; [`Store::scan`] removes strays, orphaned halves and
+//! records that do not parse. An old-format record is deleted rather than
+//! migrated: a cache is a cache.
 
 use std::fs;
 use std::io::{self, Write};

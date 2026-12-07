@@ -1,53 +1,19 @@
-//! Programmatic scroll requests: CSSOM-View's `scrollTo({behavior})`
-//! (§3.1 "Scrolling", §4's `ScrollBehavior`) over a document whose scroll
-//! positions are also moved by a painter on another thread.
+//! Programmatic scroll requests: CSSOM-View's `scrollTo({behavior})` over a
+//! document whose scroll positions are also moved by a painter on another
+//! thread.
 //!
-//! The document is not the only writer of a scroll position. The runtime's
-//! painter moves containers on its own clock — drags, flings, bounce backs,
-//! glides — and posts the offsets back, and the document adopts them with
-//! [`Document::scroll_to`]. A programmatic scroll that only wrote the
-//! document's offset would be overwritten by the next such post, and a
-//! smooth one has nobody on this side to animate it. So a script-facing
-//! scroll is a **request** the committed frame carries to the painter:
+//! The runtime's painter moves containers on its own clock and posts the
+//! offsets back. A programmatic scroll that only wrote the document's offset
+//! would be overwritten by the next such post, and a smooth one has nobody
+//! on this side to animate it. So a script-facing scroll is a request the
+//! committed frame carries to the painter, with a serial number: the
+//! runtime drops a post naming an older serial than the container's pending
+//! request, because it was made before the painter saw the request.
 //!
-//! - [`Document::scroll_to_with`] records it, keyed by the container, with a serial number taken
-//!   from one counter per document. An [`ScrollBehavior::Instant`] request also moves the
-//!   document's own offset at once, as [`Document::scroll_to`] does; a [`ScrollBehavior::Smooth`]
-//!   one leaves it where it is, because the painter animates it and the offsets come back through
-//!   the painter's posts like a fling's.
-//! - The paint build copies a container's pending request into its [`ScrollSlot`], re-admitted
-//!   against the built geometry (clamped to the built range, or on a circular axis normalized into
-//!   the built period); a request whose container has no slot in the frame the render publishes is
-//!   dropped.
-//! - The painter handles each serial once, and every offset it posts for the container afterwards
-//!   names the newest serial it has handled there. The runtime drops a post naming an older serial
-//!   than the container's pending request — it was made before the painter saw the request — and
-//!   acknowledges the request with one that names it ([`Document::acknowledge_scroll_request`]).
-//!
-//! One request the painter may decline: [`Document::scroll_to_yielding`]
-//! records a scroll it carries out only while no pointer holds the
-//! container, for a turn a timer asked for rather than a script. The
-//! document moves no offset for it; the painter's post names it either way.
-//!
-//! # Auto-scroll
-//!
-//! Lynx's `autoScroll` is the other thing a script asks of a scroll
-//! container: move along one axis at a constant rate until told to stop, or
-//! until the edge. It names no position, so it is no [`ScrollRequest`]; it
-//! is a state of the container the painter keeps, which a scroll request
-//! neither starts nor ends. [`Document::auto_scroll`] records the change —
-//! start at a rate, or stop — as an [`AutoScrollRequest`] with a serial from
-//! the same counter, and the frame carries it beside its slots
-//! ([`CommittedFrame::auto_scroll_requests`]) rather than in one, so a
-//! scroll request and an auto-scroll change made in one turn both arrive.
-//! The painter handles each serial once and names it in its posts as it does
-//! a scroll request's, and [`Document::acknowledge_auto_scroll`] ends the
-//! pending change. The document moves no offset for one and drops no post
-//! on its account: the offsets an auto-scroll produces come back through
-//! the painter's posts like a fling's.
-//!
-//! [`ScrollSlot`]: crate::visual::ScrollSlot
-//! [`CommittedFrame::auto_scroll_requests`]: crate::visual::CommittedFrame::auto_scroll_requests
+//! Lynx's `autoScroll` names no position, so it is no [`ScrollRequest`] but
+//! a state of the container the painter keeps. Its changes travel beside
+//! the frame's slots rather than in one, so a scroll request and an
+//! auto-scroll change made in one turn both arrive.
 
 use std::num::NonZeroU64;
 

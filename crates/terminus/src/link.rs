@@ -2,16 +2,12 @@
 //!
 //! Every other module of this crate is private and the crate root re-exports
 //! nothing, so an item is named from outside through here or not at all.
-//! Each item is re-exported by name, for one of two reasons: a crate built on
-//! `terminus` names it (as do this crate's own integration tests, benchmarks
-//! and examples, which build against the link like any other crate), or an
-//! item here hands it out, so a type an embedder can hold is a type it can
-//! write down. The submodules keep the names of the crate's own modules;
-//! everything else is at the top.
-//!
-//! The crate denies `unreachable_pub`, so a `pub` item that nothing here
-//! reaches fails the build: it is named here or it is `pub(crate)`.
-//! `docs/terminus-link-api.md` records why each item is on the link.
+//! An item is re-exported because a crate built on `terminus` names it (this
+//! crate's own tests, benchmarks and examples included), or because an item
+//! here hands it out, so a type an embedder can hold is a type it can write
+//! down. The crate denies `unreachable_pub`, so a `pub` item that nothing
+//! here reaches fails the build. `docs/terminus-link-api.md` records why each
+//! item is on the link.
 
 pub use euclid::default::{Point2D, Rect, Size2D, Vector2D};
 pub use seldon::text::{FontBlob, TextContext};

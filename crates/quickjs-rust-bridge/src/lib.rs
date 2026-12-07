@@ -1,43 +1,27 @@
 //! A small, safe Rust boundary around the repository's pinned `QuickJS` source.
 //!
-//! The two `QuickJS` objects are the two types here. A [`Runtime`] is one
-//! JavaScript heap, atom table, promise-job queue, and set of execution
-//! limits. A [`Context`] is one realm on it — a global object and the modules
-//! loaded into it — and a runtime can carry as many realms as the host wants,
-//! all on the owning thread. Realms share everything the runtime owns and
-//! nothing else: a [`Value`] never crosses between them. Shared module sources
-//! register on the runtime and compile per realm; imported sources and native
-//! host modules can be registered on an individual realm.
+//! The two `QuickJS` objects are the two types here: a [`Runtime`] (heap, atom
+//! table, job queue, limits) and a [`Context`] (one realm on it). Realms share
+//! everything the runtime owns and nothing else: a [`Value`] never crosses
+//! between them. URL normalization and IO for module loading remain the
+//! caller's policy.
 //!
 //! Every C heap allocation compiled into this bridge is routed through Rust's
-//! global allocator. Its C formatting calls use one private, allocator-free
-//! formatter on native and Wasm. Both targets compile against the same narrow
+//! global allocator, and both native and Wasm compile against the same narrow
 //! standard-library declaration facade; unsupported `FILE` diagnostics are
 //! removed instead of becoming a host ABI. A runtime deliberately omits
-//! JavaScript shared-memory primitives (`Atomics` and `SharedArrayBuffer`);
-//! this does not disable Rust or host-side synchronization. A realm may also
-//! preload exact-name UTF-8 modules and Rust-backed native host modules into
-//! its loader, inspect their namespaces, and inspect a module-evaluation
-//! `Promise` after driving the runtime's pending-job queue. Opt-in asynchronous
-//! loading exposes missing source requests and resumes the original imports
-//! after completion; URL normalization and IO remain the caller's policy. A
-//! realm can also load one module by name as the root of a graph, the way an
-//! `import()` of it would, and hold the promise that load settles.
+//! JavaScript shared-memory primitives (`Atomics` and `SharedArrayBuffer`).
 //!
-//! A realm may carry the TC39 `ShadowRealm` built-in
-//! ([`Context::install_shadow_realm`]): each `new ShadowRealm()` is a child
-//! realm on the same runtime that the host adopts as a [`Context`] of its own
-//! and owns, and whose values reach the parent only as primitives and wrapped
-//! functions. The whole callable boundary is in the engine; JavaScript holds a
-//! child only through a token that a released realm turns into a `TypeError`.
+//! The `ShadowRealm` callable boundary is entirely in the engine; JavaScript
+//! holds a child realm only through a token that a released realm turns into
+//! a `TypeError`.
 //!
 //! The host-function boundary carries primitives plus opaque structured
-//! clones: anything that is not a primitive is serialized by `QuickJS` itself
-//! into a [`StructuredClone`], which the host can hold, move between threads
-//! and hand back, but never look inside. Realm values still never cross as
-//! themselves — a clone is a copy the realm made, not a handle on anything in
-//! it — and a value the serializer refuses (a function, a `Symbol`, a `Map`)
-//! throws in the realm at the call rather than reaching the host at all.
+//! clones: anything else is serialized by `QuickJS` itself into a
+//! [`StructuredClone`], which the host can hold, move between threads and hand
+//! back, but never look inside. A clone is a copy the realm made, not a handle
+//! on anything in it, and a value the serializer refuses throws in the realm at
+//! the call rather than reaching the host at all.
 
 #[allow(
     unsafe_code,

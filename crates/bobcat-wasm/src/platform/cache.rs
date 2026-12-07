@@ -8,26 +8,20 @@
 //! [`AsyncArtifactCache`](vant::artifact::AsyncArtifactCache). All of the
 //! tier's policy is `vant`'s; this file only moves bytes.
 //!
-//! # Entries
-//!
-//! A store key is the request URL `https://bobcat.invalid/<key>`, each `/`
-//! separated segment of the key percent-encoded. The scheme is `https`
-//! because `Cache.put` refuses any scheme other than `http` and `https`; the
-//! host is in the `.invalid` top-level domain, so nothing is ever fetched
-//! from it. An entry's response carries the entry's bytes as its body, and
-//! its [`Meta`] as headers: the full key, the body's length, `last_used` in
-//! whole Unix seconds, and the record as percent-encoded JSON (a header
-//! value is a byte string).
+//! A store key is a URL under `https://bobcat.invalid/`: `https` because
+//! `Cache.put` refuses any scheme other than `http` and `https`, and the
+//! `.invalid` top-level domain so nothing is ever fetched from it. The
+//! record travels as percent-encoded JSON because a header value is a byte
+//! string.
 //!
 //! Recency is the `last_used` header alone. Nothing depends on the order in
 //! which `keys()` or `matchAll()` list entries, or on whether a second `put`
 //! of a key moves it in that order.
 //!
 //! Every body crosses into and out of Wasm memory through a fresh,
-//! non-shared `Uint8Array`, as the decoder's job bytes and `fetch`'s bodies
-//! do: on threaded Wasm the linear memory is a `SharedArrayBuffer`, which a
-//! `Response` body cannot be built over, and a view over it would be
-//! detached by a memory growth during the call.
+//! non-shared `Uint8Array`: on threaded Wasm the linear memory is a
+//! `SharedArrayBuffer`, which a `Response` body cannot be built over, and a
+//! view over it would be detached by a memory growth during the call.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 

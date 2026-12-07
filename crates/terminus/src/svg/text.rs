@@ -1,19 +1,13 @@
 //! SVG `text`: the chunk model the recorder collects, the whitespace rule
 //! `xml:space` applies to it, and the shaping that turns it into glyph runs.
 //!
-//! A `text` element is a list of *chunks*, each positioned absolutely
-//! (the `text`'s own `x`/`y`, or a `tspan`'s), and a chunk is a list of
-//! *spans*, one per run of characters under one style. `text-anchor`
-//! anchors a whole chunk by its total advance, so a `tspan` that only
-//! changes the font stays inside its chunk. Shaping needs fonts, which the
-//! walk over the cascaded tree does not read: the chunks carry their text
-//! and resolved font, and [`shape`] shapes each span through the document's
-//! `TextContext`, created on the first span shaped so a document that never
-//! draws text pays for no font context, and stores the result in the item
-//! ([`TextItem::shaped`]). A gradient paint resolves against the chunk's
-//! advance box once shaped, and text inside a compositing layer extends the
-//! layer's bounds when it is shaped. A `@font-face` registered after a
-//! recording was shaped does not re-shape it.
+//! `text-anchor` anchors a whole chunk by its total advance, so a `tspan`
+//! that only changes the font stays inside its chunk. Shaping needs fonts,
+//! which the walk over the cascaded tree does not read, so the chunks carry
+//! their text and resolved font and are shaped afterwards. The
+//! `TextContext` is created on the first span shaped, so a document that
+//! never draws text pays for no font context. A `@font-face` registered
+//! after a recording was shaped does not re-shape it.
 
 use std::sync::Arc;
 

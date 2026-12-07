@@ -1,49 +1,30 @@
 //! Exports one element's animation state as a curve the painter samples.
 //!
-//! The export is the element's whole stylo set, all or nothing: every
-//! non-canceled animation in the set's order and every pending or running
-//! transition, cloned into the curve (see [`crate::visual::curves`]), which
-//! samples them with stylo's own code. A running animation on an active
-//! scroll timeline takes its binding along, and the painter samples it from
-//! its source's live offset.
+//! The export is the element's whole stylo set, all or nothing, sampled with
+//! stylo's own code, so the painter cannot drift from the main thread's
+//! cascade.
 //!
 //! The curve is exact whenever, per exported property, either nothing
-//! contributed at the commit instant and offsets — the committed value is
-//! then the base value, which a sample without that property reproduces —
-//! or every instant and offset inside its domain keeps a contribution. On
-//! the document timeline that holds by construction: an animation starts
-//! contributing only when a pending one starts, before which it contributed
-//! nothing, and stops only when it ends without a forwards fill, at
-//! `expires_at`, where the frame hands the element back to the main thread;
-//! a transition contributes from its creation to its end, its delay
-//! included. A scroll timeline has no hand-back — its offsets move both
-//! ways — so a property contributed at the commit must keep a contributor
-//! with an effect over the whole scroll range: one on the document timeline
-//! contributing now, a transition, a held progress-driven sample, or a
-//! scroll-driven animation with no before or after phase in that range
-//! without the matching fill. The specification's examples use `both` for
-//! that reason.
+//! contributed at the commit instant and offsets (the committed value is then
+//! the base value), or every instant and offset inside its domain keeps a
+//! contribution. On the document timeline that holds by construction, since
+//! the frame hands the element back to the main thread at `expires_at`. A
+//! scroll timeline has no hand-back, since its offsets move both ways, so a
+//! property contributed at the commit must keep a contributor over the whole
+//! scroll range; the specification's examples use `both` fill for that
+//! reason.
 //!
-//! A transition is exportable because every job on the main thread starts
-//! with [`Document::sync_animation_clock`] at the painter's clock: a restyle
-//! that retargets or reverses one while a curve covers the element reads
-//! its progress at the current instant, not at the last tick.
+//! A transition is exportable because every main-thread job starts with
+//! [`Document::sync_animation_clock`] at the painter's clock: a restyle that
+//! retargets one reads its progress at the current instant.
 //!
-//! The export refuses — and the element keeps animating through per-frame
-//! main-thread ticks — when the painter could not reproduce the main
-//! thread's cascade over the domain:
-//!
-//! - an animation animates a property other than `opacity` or `transform`;
-//! - a transition on any other property;
-//! - author `!important` on a property only animations drive (a transition outranks it);
-//! - a pending animation or transition the driver has not anchored yet: its next tick moves its
-//!   start;
-//! - the element was frozen when the last tick ended: the next tick carries its start times;
-//! - a property contributed at the commit that some offset of a scroll timeline leaves without a
-//!   contribution (above). Such an animation re-cascades on the main thread when its scroll
-//!   container moves instead.
-//!
-//! The geometry refusals are the builder's (`TransformTrack::new`).
+//! The export refuses, and the element keeps animating through main-thread
+//! ticks, whenever the painter could not reproduce the main thread's cascade
+//! over the domain: an animated property other than `opacity` or `transform`,
+//! author `!important` on a property only animations drive, a pending start
+//! the driver has not anchored yet, an element that was frozen at the last
+//! tick (its next tick moves its start times), or a scroll range with a gap
+//! in contribution.
 
 use stylo::dom::OpaqueNode;
 use stylo::properties::{LonghandId, PropertyDeclarationId};

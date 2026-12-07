@@ -4,96 +4,37 @@
 //!
 //! Neither has a standards counterpart with its event shape, so both live
 //! here rather than in `terminus`, over two primitives `terminus` has: the W3C
-//! `ResizeObserver` ([`terminus::link::ResizeEventHandler`]) for `layoutchange`, and the
-//! per-pass text layout report list
-//! ([`terminus::link::Document::set_text_layout_reporting`],
-//! [`terminus::link::Document::take_text_layout_reports`]) for `layout`.
+//! `ResizeObserver` ([`terminus::link::ResizeEventHandler`]) for
+//! `layoutchange`, and the per-pass text layout report list for `layout`.
 //!
-//! # `layoutchange` (the user's rulings of 2026-10-20, §5 of the design)
+//! `layoutchange` follows the user's rulings of 2026-10-20:
 //!
-//! **Size changes only.** An element hears `layoutchange` when its border
-//! box changes size, and once on the first observation after it registered,
-//! with the size it has then: web-core's `ResizeObserver` on the element
-//! (`CommonEventsAndMethods.ts:23-58`), ruling 1. An element that moves
-//! without changing size, or changes an edge without changing its border-box
-//! size, hears nothing; native fires there too (`layout_object.cc:300-322`),
-//! which `docs/tracking/deviations.md` records.
+//! - **Size changes only**, plus once on the first observation, as web-core's `ResizeObserver` on
+//!   the element does. A move without a size change hears nothing, where native fires;
+//!   `docs/tracking/deviations.md` records it.
+//! - **One observer for the document.** The entry names its target and there are no per-element
+//!   options to keep apart, so nothing is gained from one observer per element.
+//! - **Delivery is a posted entry after the frame**, so a handler's writes land in the next commit.
+//! - **The detail's rect is [`terminus::link::Document::bounding_client_rect`]**, read at delivery:
+//!   the transform-free walk `boundingClientRect` answers from, with nothing subtracted.
 //!
-//! **One observer for the document** (ruling 5): every registered element is
-//! one `border-box` target of it. The entry names its target, and there are
-//! no per-element options to keep apart, so nothing is gained from one
-//! observer per element.
-//!
-//! **Delivery is a posted entry after the frame** (ruling 2): the epilogue
-//! runs `terminus`'s update after its commit and posts the page's resize delivery
-//! entry when the update queued something
-//! ([`crate::main::runtime::MainThreadRuntime::notify_resize_observers`]).
-//! A handler's writes land in the next commit.
-//!
-//! **The detail's rect is [`terminus::link::Document::bounding_client_rect`]** (rulings
-//! 3 and 8), read when the event is delivered: the transform-free walk the
-//! `boundingClientRect` UI method answers from, in the Lynx view's own CSS
-//! px, with nothing subtracted. A target that has no box at delivery —
-//! `display: none`, which the primitive reports as a `0 × 0` entry, or a
-//! detached element — reports `0` for all four numbers.
-//!
-//! # Which box is observed
-//!
-//! An element's own border box, except an `overlay`'s or `x-overlay-ng`'s,
-//! which generates no box: there the box observed is its shadow `#dialog`'s,
-//! web-core's `layoutChangeTarget` (`XOverlayNg.ts:21-23`), and the event is
-//! dispatched at the overlay with the dialog's rect
-//! (`CommonEventsAndMethods.ts:31-50`). [`layout_change_target`] answers
-//! which node that is; [`LayoutChangeObserver`] keeps the retargeted pairs
-//! (observed node to overlay) for the delivery to dispatch at the overlay.
-//!
-//! # How a registration is held
-//!
-//! An element is observed while the document's listener table has a
-//! `layoutchange` row on it, of any realm and any form —
-//! `__AddEventListener`, and `__AddEvent`'s `bindEvent`, `catchEvent`,
-//! `capture-bind`, `capture-catch` and `global-bindEvent`, string handler or
-//! worklet — which is web-core's
-//! `registerEventEnableStatusChangeHandler('layoutchange')`. On each change
-//! of that answer (`listenerOpened`, `listenerClosed`) the runtime adds or
-//! removes the element's [`LayoutEventRegistration::ResizeObservation`]:
-//! [`LayoutChangeObserver::observe`] or [`LayoutChangeObserver::unobserve`].
-//! The observer is created on the first observation and kept for the
-//! document's life.
-//!
-//! The handler, [`LayoutChangeHandler`], is bound to no node and only
-//! records which targets resized; the realm half runs after `terminus`'s loop,
-//! with the document released, as the exposure handler's does
-//! (`crate::main::exposure`). The record is taken in the same delivery
-//! entry, so no target outlives it.
+//! An `overlay` generates no box, so its shadow `#dialog`'s box is observed
+//! and the event is dispatched at the overlay, as web-core's
+//! `layoutChangeTarget` does.
 //!
 //! Nothing here holds a node per registration. A freed element leaves the
-//! observer through the primitive (`Document::free_node` drops its
-//! registration and its queued entries), and a realm that is forgotten
-//! (`forget_realm`) takes its rows with it without a `listenerClosed`: the
-//! delivery finds such an element with no `layoutchange` row and unobserves
-//! it there, dispatching nothing.
+//! observer through the primitive, and a forgotten realm takes its listener
+//! rows with it without a `listenerClosed`: the delivery finds such an
+//! element with no `layoutchange` row and unobserves it there. The handler
+//! only records which targets resized; the realm half runs after `terminus`'s
+//! loop with the document released, as the exposure handler's does.
 //!
-//! # `<text>` `layout`
+//! Turning the `<text>` report on lists nothing by itself: a listener filed
+//! after the paragraph laid out hears nothing until it is laid out again,
+//! which is native iOS's per-renderer latch (`LynxUIText.m:359-365`).
 //!
-//! A `text` element reports while the listener table has a `layout` row on
-//! it: on each change of that answer the runtime adds or removes the
-//! element's [`LayoutEventRegistration::TextLayoutReport`], turning `terminus`'s
-//! text layout report on or off, as for `layoutchange`. A `layout` row on any
-//! other element is ignored. After every commit the epilogue takes `terminus`'s report list and
-//! queues one component event per reporting paragraph a committing layout run
-//! recomputed ([`super::tree::ComponentEvent::TextLayout`]).
-//!
-//! Turning the report on lists nothing by itself: a listener filed after the
-//! paragraph laid out hears nothing until the paragraph is laid out again,
-//! which is native iOS's per-renderer latch (`LynxUIText.m:359-365`; the
-//! latch resets when the text renderer object changes, `:412-415`).
-//!
-//! # Cost
-//!
-//! A page with no `layoutchange` registration holds no observer, and `terminus`'s
-//! update answers at its first `is_empty` test. A page with no `layout`
-//! registration pays one `is_empty` test per commit for the report list.
+//! A page with no registration of either kind pays at most one `is_empty`
+//! test per commit.
 
 use std::cell::RefCell;
 use std::rc::Rc;

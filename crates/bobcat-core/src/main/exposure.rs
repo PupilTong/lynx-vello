@@ -1,179 +1,48 @@
 //! Lynx exposure (曝光): which elements a page registered for exposure are on
-//! screen, told to script as an element's `uiappear`/`uidisappear` and as its
-//! `bobcat:exposure` record event, out of which the realm's Lynx layer builds
-//! the global `exposure`/`disexposure` record lists.
+//! screen, told to script as `uiappear`/`uidisappear` and as the records the
+//! realm's Lynx layer builds the global `exposure`/`disexposure` lists from.
 //!
-//! Exposure is a Lynx-only extension (standards bucket 2): no W3C feature has
-//! its attributes, its events or its records. It lives here rather than in
-//! `terminus`: each registered element is a target of one of `terminus`'s
-//! intersection observers (`terminus::link::IntersectionEventHandler`), the W3C
-//! primitive with the target margin `terminus` adds beside the root margin, one
-//! observer per set of options the elements' attributes ask for, and this
-//! module turns what those observers deliver into exposure changes.
+//! Exposure is a Lynx-only extension (standards bucket 2). It lives here
+//! rather than in `terminus`: each registered element is a target of one of
+//! `terminus`'s W3C intersection observers, and this module turns what they
+//! deliver into exposure changes.
 //!
-//! # The rulings it is built on (user, 2026-10-11; the margin fold is the
-//! architect's decision of 2026-10-12)
+//! Rulings (user, 2026-10-11 unless dated; the margin fold is the architect's
+//! decision of 2026-10-12):
 //!
-//! **Geometry is the W3C primitive's, unchanged.** The root is the viewport,
-//! a target is clipped through every clipping ancestor on its chain, and an
-//! element is *visible* when it is intersecting and its intersection ratio —
-//! the share of it that is finally visible — is at least its
-//! `exposure-area`. That is neither web-core's root, the nearest scroll
-//! container (`ExposureServices.ts:152-164`), nor native's per-ancestor rect
-//! tests (`LynxUIExposure.m:367-432`, `UIExposure.java:339-387`). Because the
-//! primitive already clips through every ancestor, `enable-exposure-ui-clip`
-//! has nothing left to choose and is ignored.
+//! - **Geometry is the W3C primitive's, unchanged**: root the viewport, every clipping ancestor
+//!   applied, visible at an intersection ratio of at least `exposure-area` — neither web-core's
+//!   nearest scroll container nor native's per-ancestor rect tests. The primitive already clips
+//!   through every ancestor, so `enable-exposure-ui-clip` is ignored.
+//! - **Margins have their native meaning.** A ui margin and a positive screen margin grow the
+//!   element through the target margin, a negative screen margin shrinks the screen through the
+//!   root margin. The target margin is what lets a positive margin reach an element a scrollport
+//!   cuts off, as native's per-rect tests do; a root margin dilates only the viewport, after every
+//!   clip. Native's ui-margin switch is not read; a positive screen margin grows the element in
+//!   both of its states.
+//! - **`stopExposure`/`resumeExposure` are native's, for the elements the caller lists**
+//!   (2026-10-16, 2026-10-20). Which elements are a card's is its realm's knowledge, so a switch
+//!   names its elements and nothing here names a realm, a frame or a tree; one card's stop leaves
+//!   the others running. web-core's switch only gates its global records.
+//! - **There is no timer.** Changes go out in the page's intersection delivery entry: element
+//!   events first, then record events, so the realm sends one `exposure` list and then one
+//!   `disexposure` list, web-core's order. `lynx.setObserverFrameRate` has no rate to set.
+//! - **One delivery is grouped by option set** in observer creation order, rather than in global
+//!   arm order (2026-10-22).
 //!
-//! **Margins have their native meaning: a positive margin grows the
-//! element's own rect, a negative screen margin shrinks the screen.**
-//! Each observer has two margins, the root margin that dilates the viewport
-//! and the target margin that dilates the element's border box before any
-//! clip, and the element's margins are folded into them by one rule:
-//! - `exposure-ui-margin-*` lands on the target margin of its own side, either sign, and always
-//!   applies, as web-core's does. Native applies it only under an element's
-//!   `enable-exposure-ui-margin` or the page's `enableExposureUIMargin`
-//!   (`LynxBaseUI.java:1583-1591`); neither is read here. Native grows the element's rect by the
-//!   margin the same way (`LynxUIExposure.m:266-334` `frameOfUIInWindow:`,
-//!   `UIExposure.java:262-296` `getUIRect`).
-//! - A positive `exposure-screen-margin-*` lands on the target margin of the opposite side: growing
-//!   the screen down by `b` is growing the element up by `b`. That is native's logic without the
-//!   switch, in the same two functions.
-//! - A negative `exposure-screen-margin-*` lands on the root margin of its own side, shrinking the
-//!   screen there (`LynxUIExposure.m:336-366` `borderOfExposureScreen:`).
-//!
-//! The target margin is what lets a positive margin reach an element that a
-//! scrollport or a clipping page cuts off, as native's per-rect tests do:
-//! the primitive clips the grown rect, while a root margin dilates only the
-//! viewport, after every clip has cut the element. web-core folds every margin into
-//! one `rootMargin` of the nearest scroll container, with signs that cancel
-//! a ui margin rather than add it (`ExposureServices.ts:141-151`).
-//!
-//! **`stopExposure`/`resumeExposure` are native's** (`LynxUIExposure.m:538-569`,
-//! `UIExposure.java:478-505`), **for the elements the caller lists** (user
-//! rulings 2026-10-16 and 2026-10-20: per card, as both references keep one
-//! switch per card, web-core's `createNativeModules.ts:19-30` and native's
-//! `LynxExposureModule.java:22-47`). Which elements are a card's is its
-//! realm's knowledge — it filed their record listeners — so a switch names
-//! its elements, and each registration here carries one flag of its own,
-//! stopped or not; nothing here names a realm, a frame or a tree. Stopping an
-//! element stops detecting it, so it queues nothing and fires no `uiappear`;
-//! with `sendEvent` (its default) each listed element recorded as exposed
-//! gets one `disexposure` record and the record is cleared, without it
-//! nothing is sent and the record is kept. A stop with `sendEvent` sends what
-//! is recorded as exposed whatever an earlier stop did, as native's sends its
-//! exposed set on every call. Resuming observes each listed stopped element
-//! again, and whichever is visible then and not recorded as exposed is
-//! exposed again, `uiappear` included. An element listed by no switch is
-//! left alone, so one card's stop leaves the page and every other card
-//! running. web-core's switch only gates its global records and keeps
-//! observing (`ExposureServices.ts:278-302`).
-//!
-//! **There is no timer.** Native polls on a display link and web-core batches
-//! its records behind a 50 ms timeout (`ExposureServices.ts:246-275`). Here
-//! the changes are delivered by the page's intersection delivery entry,
-//! the one the epilogue posts after an update that queued entries
-//! (`docs/runtime-architecture.md`): first each `uiappear`/`uidisappear`, in
-//! the order the changes formed, then each record event, in the same order,
-//! followed by the records those listeners queued, all inside the one entry,
-//! so the realm's Lynx layer sends one `exposure` list and then one
-//! `disexposure` list, web-core's order.
-//! `lynx.setObserverFrameRate` has no rate to set.
-//!
-//! # Where the references differ, and what is chosen
-//!
-//! web-core is the default; each choice below is recorded as a deviation.
-//!
-//! - **Records exist only for an element whose `exposure-id` is present and non-empty**, as
-//!   native's are; web-core also sends one with a `null` id for an element that only has a
-//!   listener.
-//! - **An element is one record, whoever else has its id**: two elements with the same id and scene
-//!   are two records (web-core keys its sets by element).
-//! - **A freed element sends nothing**, as web-core's does: a record is an event dispatched at its
-//!   element, and a freed element is no target. Native reports one that was exposed on its next
-//!   pass. An element that is unlinked but alive leaves through the primitive: it is no longer
-//!   rendered, so its update reports it not intersecting, and its record is dispatched at it as at
-//!   any element.
-//! - **Teardown sends a record and no element event.** Unregistering an exposed element, or
-//!   changing its id, sends a `disexposure` record carrying the id it was exposed under and fires
-//!   no `uidisappear`, as web-core's `sendAppearEvent = false` does (`ExposureServices.ts:86-104`);
-//!   so does `stopExposure` with `sendEvent`. A resume that finds an element visible fires
-//!   `uiappear` as well as the record, as native does, because resuming is an ordinary update here.
-//! - **The primitive's edge cases stand**: a zero-area element that is intersecting has ratio 1, an
-//!   element that only touches an edge is intersecting, and `visibility: hidden` or `opacity: 0`
-//!   hides nothing from it — where native reports a zero-sized element hidden
-//!   (`LynxUIExposure.m:373-375`), needs strict overlap and walks `isVisible`. The user confirmed
-//!   the edge rule for the case it shows in (2026-10-13): the page of a pager that is not shown
-//!   starts exactly on the pager's edge, so it is exposed and never disexposed, where both
-//!   references leave it unexposed.
-//! - **Lengths**: `<n>px`, `<n>rpx` (1rpx is the viewport width over 750, stylo's rule), and a bare
-//!   number as px (`UnitUtils.java:59-86`). `<n>%` is of the rect the margin lands on, resolved by
-//!   the primitive at every update, top and bottom of its height, left and right of its width: a ui
-//!   margin's of the element's own size, native's `viewSize`; a positive screen margin's of the
-//!   element's size too, and a negative one's of the viewport. Native has no screen `%`. A
-//!   percentage and a length that land on one side together, a ui margin and the opposite positive
-//!   screen margin, are not one margin length; the length is kept and the percentage counts as 0.
-//!   Anything else is 0, as web-core's `convertLengthToPx` answers for what it cannot read. A
-//!   negative length is kept.
-//! - **Positive screen margins stay on the element with the ui switch on.** Native then puts every
-//!   screen margin on the screen rect, a positive one included (`borderOfExposureScreen:`), and the
-//!   element keeps only its ui margins. Here a positive screen margin grows the element in both
-//!   switch states. At `exposure-area` 0 the answer is the same, intersecting or not; above it the
-//!   ratio is over the grown element rather than the element. A root margin cannot reach past the
-//!   page's clip or a scroller's clip, which native's independent per-rect tests do reach, and the
-//!   user's 2026-10-11 ruling keeps the clip-through geometry.
-//! - **A margin that shrinks the element past its size**, a negative ui margin, leaves a zero-size
-//!   rect at the shifted origin, and the primitive's zero-area rule stands: intersecting, it has
-//!   ratio 1. Native says such an element is not in the window (`LynxUIExposure.m:315-317`,
-//!   `UIExposure.java:282-284`). The root margin's clamp is the same rule.
-//! - **`exposure-area`** is `parseFloat(value) / 100`, web-core's (`ExposureServices.ts:107-108`):
-//!   `"50%"` and `"50"` are both one half. It is clamped to `[0, 1]`, and what does not parse is 0.
-//! - **`exposure-scene`** is `""` when absent.
-//!
-//! # How a registration is held
+//! Deviations from web-core, the default (recorded as deviations): records
+//! exist only for a non-empty `exposure-id`, as native's do; two elements
+//! with one id are two records; teardown and a stop send a record and no
+//! element event; the primitive's edge cases stand — a touching or zero-area
+//! element is intersecting, which the user confirmed for an unshown pager
+//! page (2026-10-13), and `visibility`/`opacity` hide nothing from it.
 //!
 //! An element is registered while some realm has filed the exposure record
-//! listener on it — a `bobcat:exposure` row in the document's listener
-//! table, which the realm's Lynx layer files while the element has a
-//! non-empty `exposure-id` or a `uiappear`/`uidisappear` handler — and it
-//! hears its element events while the table also has a `uiappear` or
-//! `uidisappear` row on it. The host tells this module on each change of
-//! either answer, as the realm reports a registration
-//! (`listenerOpened`/`listenerClosed`); no attribute registers an element by
-//! itself. A registration is a target of the observer of its [`Options`] —
-//! root the viewport, one threshold, the element's `exposure-area`, and the
-//! root and target margins its margins fold into — which every element with
-//! the same options shares (a feed's cells usually all do), created by the
-//! first arm that asks for it and kept from then on. Its handler,
-//! [`ExposureHandler`], compares what the primitive reports for each target
-//! with what was last recorded and queues a [`ExposureChange`] where they
-//! differ. One threshold at the area is enough: the primitive queues an
-//! entry exactly when the pair (threshold index, intersecting) changes,
-//! which is exactly when "intersecting with a ratio of at least the area"
-//! can change.
-//!
-//! Every attribute change re-arms a registered element: it is taken out of
-//! its observer, entries already queued for it included
-//! (`Document::forget_intersection_target`), and observed again by the
-//! observer of the options its attributes ask for now. The first update after an observe
-//! always reports the element, so an element whose visibility did not move
-//! reports what was already recorded and queues nothing.
-//!
-//! A registration stays observed while it is stopped: the handler ignores
-//! what the primitive reports for a stopped element, and a resume re-arms
-//! it, so its first report after is judged against the record again.
-//!
-//! A freed element leaves its observer in the primitive, which tells the
-//! handler ([`IntersectionEventHandler::target_freed`]); that is how a freed
-//! element is noticed, and it only lets the registration go, whether or not
-//! it is stopped. The hook borrows the shared state and runs inside an
-//! element's free (`Document::drop_element`), so no borrow of the shared
-//! state is ever held across a `Document` call.
-//!
-//! One delivery hands each observer's entries to the handler in observer
-//! creation order, so within one delivery the changes of elements with one
-//! set of options come before those of the next set's, each set's in the
-//! order its elements were armed (user ruling, 2026-10-22: grouped by
-//! option set rather than in global arm order).
+//! listener on it; no attribute registers an element by itself. Every
+//! attribute change re-arms it; the first update after an observe always
+//! reports the element, so one whose visibility did not move queues nothing.
+//! The freed-target hook runs inside an element's free, so no borrow of the
+//! shared state is ever held across a `Document` call.
 
 use std::cell::RefCell;
 use std::collections::hash_map;

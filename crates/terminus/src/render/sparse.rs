@@ -1,46 +1,21 @@
 //! The rasterizer: a [`DisplayList`] replayed into a `vello_gpu::Scene` and
 //! rendered by sparse strips on `vello_gpu`'s wgpu backend.
-//! [`super::raster::Raster`] is its only caller.
 //!
-//! [`replay`] walks the list's items once per render and calls the scene's
-//! drawing API for each, with the transform, fill rule, paint and paint
-//! transform the item carries. This is the CPU half of a render: every path
-//! is flattened and turned into strips here, on the target or not, so its
-//! cost is the content's — which is why composition leaves out what cannot
-//! reach the target before the list gets here
-//! ([`crate::paint::compose::replay_ops`]).
-//! A fill of a rectangle takes `vello_gpu`'s rectangle fast path, which
-//! under an axis-aligned transform and clip records no strips at all. A
-//! plain clip is intersected into the strips of what it holds with no layer
-//! texture, a rectangle one by the same fast path, unless the list marked
-//! it isolated because a blend opens inside it ([`Item::PushClip`]). A glyph
-//! run is outlined by glifo through [`Glyphs`], with the outline cache the
-//! backend keeps across renders.
+//! The replay is the CPU half of a render: every path is flattened and
+//! turned into strips, on the target or not, so its cost is the content's,
+//! which is why composition leaves out what cannot reach the target before
+//! the list gets here. A plain clip is intersected into strips with no layer
+//! texture unless the list marked it isolated because a blend opens inside
+//! it.
 //!
-//! A texture paint (the `filter: blur()`, `backdrop-filter` and vector-image
-//! bakes, bound by [`SparseBackend::bind`]) is drawn as an external texture
-//! under its own id, sampled in place; a bitmap is uploaded once to a
-//! texture of its own, drawn the same way, and released once renders stop
-//! drawing it and no painter leases it ([`Bitmaps`], [`BitmapLeases`]). A
-//! platform frame — a frame of the embedder's own type — is uploaded the
-//! same way by its own writer ([`FrameWriter`]), in the painter's adoption
-//! rather than in a render ([`BitmapLeases::upload_frame`]). A PNG bitmap
-//! glyph glifo decodes (an `sbix` or `CBDT` color glyph) is drawn as such a
-//! bitmap, because `vello_gpu` draws no pixmap image ([`GlyphScene`]); its
-//! pixels are kept across renders under a hash of them ([`GlyphBitmaps`]),
-//! so a glyph drawn again is found in the bitmap table and not uploaded again.
-//! A color glyph (that bitmap, or a COLR glyph) draws in its own colors,
-//! whatever the run's paint and its alpha. A run recorded with
-//! [`ColorGlyphs::Mask`] (a `text-shadow` pass, a gradient `color`) draws
-//! each color glyph as its alpha filled with the run's paint instead
-//! ([`GlyphMask`]): the glyph is drawn into an isolated layer clipped to its
-//! area — the bitmap's rectangle, or the area glifo clips a COLR glyph to —
-//! and the run's paint is filled over that area under `SrcIn`.
+//! A PNG bitmap glyph (`sbix`, `CBDT`) is drawn as a bitmap because
+//! `vello_gpu` draws no pixmap image; its pixels are kept across renders
+//! under a hash of them, so a glyph drawn again is not uploaded again.
 //!
-//! Every target on a device renders through the one `vello_gpu` renderer
-//! of its [`SharedGpu`] ([`SharedRaster`]); each target's
-//! [`SparseBackend`] keeps its own scene, replay state and bound textures,
-//! so the replay runs on the target's thread without the renderer's lock.
+//! Every target renders through its device's one `vello_gpu` renderer, but
+//! each target's [`SparseBackend`] keeps its own scene, replay state and
+//! bound textures, so the replay runs on the target's thread without the
+//! renderer's lock.
 
 #![allow(
     clippy::cast_possible_truncation,

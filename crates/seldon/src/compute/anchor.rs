@@ -1,36 +1,23 @@
 //! css-anchor-position-1's anchor functions — `anchor()` (§3.2) and
-//! `anchor-size()` (§5.1) — resolved the way §3.2.1 and §5.1.1 resolve them,
-//! and the per-option geometry of an anchor-positioned box
-//! ([`AnchoredGeometry`]): its substituted values, its `position-area`
-//! region (§3.1, [`super::anchor_area`]), its self-alignment including
-//! `anchor-center` (§4) and what §3.3 and §6.6 need to know about it.
+//! `anchor-size()` (§5.1) — and the per-option geometry of an
+//! anchor-positioned box ([`AnchoredGeometry`]).
 //!
-//! The computed style keeps the functions — `AnchorFunction` and
-//! `AnchorSizeFunction` on their own, or `AnchorContainingCalcFunction` when
-//! they sit inside a math function — in the sizes, min/max sizes, insets and
-//! margins, and resolving them is layout's job. Both are *resolvable* only
-//! when the box is absolutely positioned and a target anchor element exists
-//! (for `anchor()`, also only in an inset on the axis of a physical side
-//! keyword); otherwise the fallback applies, and without one the declaration
-//! is invalid at computed-value time.
-//!
-//! Every resolver in [`super::util`] therefore handles the functions on its
-//! own, and handles them as unresolvable: a value that reaches a resolver still
-//! carrying a function is one no absolute pass substituted, so the box is not
-//! one the functions resolve for. The absolutely positioned path substitutes
-//! first ([`AnchoredGeometry::resolve`], called by the absolute pass), asking
-//! the host for each target's border box through
-//! [`LayoutTree::anchor_rect`].
+//! The computed style keeps the functions, and resolving them is layout's
+//! job. They are resolvable only for an absolutely positioned box with a
+//! target anchor; otherwise the fallback applies, and without one the
+//! declaration is invalid at computed-value time. Every resolver in
+//! [`super::util`] therefore handles them as unresolvable: a value that
+//! reaches a resolver still carrying a function is one no absolute pass
+//! substituted, so the box is not one the functions resolve for.
 //!
 //! Invalid at computed-value time is approximated as the property's *initial*
-//! value — `auto` for sizes and insets, `none` for max sizes, `0` for margins
-//! — which is what it computes to for these non-inherited properties. The
+//! value, which is what it computes to for these non-inherited properties. The
 //! approximation is that it is decided at layout time, per box, rather than
 //! being visible in the computed value.
 //!
 //! Physical axes only: the fork disables `writing-mode`, so every box is
-//! `horizontal-tb` — the block axis is vertical, the inline axis horizontal —
-//! and only `direction` distinguishes inline-start from inline-end.
+//! `horizontal-tb` and only `direction` distinguishes inline-start from
+//! inline-end.
 
 use smallvec::SmallVec;
 use stylo::logical_geometry::{PhysicalAxis, PhysicalSide};

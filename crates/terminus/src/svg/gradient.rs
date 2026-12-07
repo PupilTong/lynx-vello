@@ -1,13 +1,5 @@
 //! A `linearGradient` or `radialGradient` element of a cascaded SVG subtree
-//! as the specification a brush is made from
-//! ([`GradientSpec`]).
-//!
-//! The attributes (`gradientUnits`, the coordinates, `spreadMethod`,
-//! `gradientTransform`) and the stops come from the first gradient along the
-//! `href` chain that has them, followed for at most [`MAX_CHAIN`] hops
-//! ([`spec`] reads the attributes). A stop's colour is its own computed
-//! `stop-color`, `currentcolor` resolved against the stop's own computed
-//! `color`, with its computed `stop-opacity` folded in.
+//! as the specification a brush is made from ([`GradientSpec`]).
 //!
 //! Each reference resolves the gradient anew, against the referencing
 //! element's viewport and the gradient's own font size, so two referencers

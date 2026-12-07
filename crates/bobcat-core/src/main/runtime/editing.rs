@@ -1,64 +1,37 @@
-//! The editing half of the main thread: `terminus::link::editing` wired to the realm
-//! and to the host (`docs/editable-text-design.md`, PR E2).
+//! The editing half of the main thread: `terminus::link::editing` wired to the
+//! realm and to the host (`docs/editable-text-design.md`).
 //!
-//! `terminus` computes every edit and reports the events it owes; it dispatches
-//! nothing. This module is where those events reach script and where the
-//! browser's default actions that edit run:
+//! `terminus` computes every edit and reports the events it owes; it
+//! dispatches nothing. This module is where those events reach script and
+//! where the browser's default actions that edit run.
 //!
-//! - **An editing command** — a host's [`LynxView::edit`](crate::LynxView::edit), a key's default
-//!   action, a pointer's caret placement — is [`MainThreadRuntime::apply_edit`]: `terminus`
-//!   prepares it, the events before the change are dispatched at the host, `terminus` commits it,
-//!   and the events after the change follow. No listener can stop it: no event is cancelable from
-//!   script (the 2026-08-17 ruling, `docs/tracking/deviations.md`).
-//! - **Focus events** are drained from `terminus` ([`terminus::link::Document::take_focus_events`])
-//!   by [`MainThreadRuntime::dispatch_focus_events`] right after the one operation here that moves
-//!   focus — a pointer press — so `focus` and `focusin` reach script before the events the rest of
-//!   the press dispatches, as a browser's focus update runs inside its `mousedown` default action.
-//!   `terminus` queues focus events only from [`terminus::link::Document::focus`] and
-//!   [`terminus::link::Document::blur`], and only this module calls them; the focus fixup rule (a
-//!   removed or no longer editable host) fires nothing.
-//! - **`selectionchange`** is two events of one name. The engine-only one at the host, after every
-//!   command [`MainThreadRuntime::apply_edit`] applied, reaches the text field component alone. The
-//!   W3C one is separate: `terminus` sets its flag whenever the document's selection changes
-//!   ([`terminus::link::Document::has_pending_selectionchange`]) — focus, blur, a command, a value
-//!   write — and the entry that delivers component events fires it at the document node
-//!   ([`MainThreadRuntime::dispatch_component_events`]), followed by the `text` component's Lynx
-//!   `selectionchange` derived from it.
-//! - **Key events** go to the focused element when there is one, and a `keydown` at a focused host
-//!   runs the keyboard's editing action ([`key_command`]).
-//! - **Pointer events** over an editing host place the caret. A mouse's primary press focuses the
-//!   host and places it ([`Command::SelectFromPoint`]), a second and third quick press select the
-//!   word and the line, and a drag with the button held extends the selection. A finger or a pen
-//!   does the same on the tap — the `click` — rather than the press, as touch browsers do, so a
-//!   scroll that begins on a host does not focus it; it never drags a selection.
-//! - **Pointer events over a selectable element** — one whose used `user-select` is not `none`, a
-//!   `<text text-selection>` under the UA sheet, which
-//!   [`terminus::link::Document::selectable_root_of`] finds — select its text without focusing it,
-//!   as a browser does: the same press, tap, count and drag start the document's selection there
-//!   ([`terminus::link::Document::begin_selection`]) and then run the same command, blurring a
-//!   focused host first. A press or a tap that is in no editing host and no selectable element
-//!   blurs the focused host and clears the selection. A finger's or a pen's long press selects
-//!   nothing: touch selection (a touch browser's long press with handles) is not built, the
-//!   supported platforms having no touch screen, and routing `longpress` on this account would make
-//!   the painter suppress every long hold's `tap` on the page (its gate is name-level).
-//! - **The painter routes those names by state.** It forwards an event only when its name is in the
-//!   published routed set, so the slot routes names there on editing accounts of its own (the
-//!   `Pointer`, `Focus` and `Drag` [`RouteAccount`]s; its `Active` and `Hover` accounts are
-//!   `pointer_state`'s), one more term of what the slot routes beside the listener table and the
-//!   components' observed names, published through the same path an observed name's change takes
-//!   (`DocumentSlot::change_names`): `pointerdown` and `click` from the page's first epilogue on —
-//!   `user-select` resolves to `text` at the page, so there is no document state that says nothing
-//!   can be selected, and a press outside everything is what blurs and clears — `keydown` while an
-//!   element is focused (both from the page's epilogue,
-//!   [`super::DocumentSlot::sync_editing_routes`]), and `pointermove`, `pointerup` and
-//!   `pointercancel` only while a mouse drag is held, opened by the press and closed when the drag
-//!   ends ([`MainThreadRuntime::set_pressed`]). An event routed only on that account calls no
-//!   listener — the kernel's dispatch builds no path for a name nothing hears — and
-//!   [`MainThreadRuntime::deliver_input_event`] runs the default action whenever the account routes
-//!   the name.
-//! - **[`TextInputState`](terminus::link::editing::TextInputState)** is compared after each
-//!   epilogue's commit and published to the host when it changed
-//!   ([`MainThreadRuntime::publish_text_input_state`]).
+//! No listener can stop an editing command: no event is cancelable from
+//! script (the 2026-08-17 ruling, `docs/tracking/deviations.md`).
+//!
+//! Focus events are drained right after a pointer press, the one operation
+//! here that moves focus, so `focus` and `focusin` reach script before the
+//! events the rest of the press dispatches, as a browser's focus update runs
+//! inside its `mousedown` default action.
+//!
+//! `selectionchange` is two events of one name: an engine-only one at the
+//! host for the text field component, and the W3C one at the document.
+//!
+//! A finger or a pen places the caret on the tap rather than the press, as
+//! touch browsers do, so a scroll that begins on a host does not focus it.
+//! A long press selects nothing: touch selection is not built, the supported
+//! platforms having no touch screen, and routing `longpress` on this account
+//! would make the painter suppress every long hold's `tap` on the page (its
+//! gate is name-level).
+//!
+//! The painter forwards an event only when its name is in the published
+//! routed set, so the slot routes the editing names on accounts of its own.
+//! `pointerdown` and `click` are routed from the page's first epilogue on:
+//! `user-select` resolves to `text` at the page, so there is no document
+//! state that says nothing can be selected, and a press outside everything is
+//! what blurs and clears. The move, up and cancel names are routed only while
+//! a mouse drag is held. An event routed only on that account calls no
+//! listener, since the kernel's dispatch builds no path for a name nothing
+//! hears.
 
 use std::sync::Arc;
 

@@ -1,96 +1,32 @@
-//! The `text` tag's attribute-to-CSS limits and defaults: what color a run wears,
-//! what may generate a box inside one, and whether a pointer can select it
-//! (`text-selection`, as `user-select`); and the `text` component, which
-//! answers three UI methods.
+//! The `text` tag's attribute-to-CSS limits and defaults, and the `text`
+//! component, which answers three UI methods and fires `selectionchange`.
 //!
-//! The other half of Lynx text — how a run reaches the engine and where it
-//! lays out — is [`super::raw_text`], which owns the `raw-text` generated-content rule and
-//! the rules that dissolve a carrier into the `text` it is written inside.
+//! The other half of Lynx text, how a run reaches the engine and where it
+//! lays out, is [`super::raw_text`].
 //!
-//! # UI methods
+//! The three UI methods come from the Lynx docs; web-core's `XText` has none
+//! of them. `getTextBoundingRect` answers per line, as iOS does.
 //!
-//! The Lynx docs give `text` three (`lynxjs.org/api/elements/built-in/text`,
-//! the typings in `lynx/js_libraries/types/types/common/element/text.d.ts:220-258`,
-//! `@since 2.18`); web-core's `XText` has none of them. All three are built:
+//! `text-selection` is a UA rule onto `user-select`, as web-core writes it,
+//! so a pointer selects that text without focusing it. Native parses the
+//! attribute as a boolean; web-core's selector is presence alone, so there
+//! `text-selection="false"` selects too. The boolean reading is kept.
 //!
-//! - `getTextBoundingRect({start, end})` ([`text_bounding_rect`]), over
-//!   [`terminus::link::Document::text_range_boxes`], with iOS's per-line answer
-//!   (`lynx/platform/darwin/ios/lynx/ui/text/LynxUIText.m:790-807`, `LynxTextView.m:205-235`).
-//! - `getSelectedText()` ([`selected_text`]): the selected text of the document's selection when it
-//!   lies in this element, `""` otherwise (`UIText.java:417-427`, `LynxUIText.m:809-812`).
-//! - `setTextSelection({startX, startY, endX, endY, ...})` ([`set_text_selection`]): selects the
-//!   text between two points of the element and answers its boxes and the two handle positions
-//!   (`docs/editable-text-design.md`, "Read-only text selection").
+//! Lynx's `selectionchange` follows web-core's detail and signature check,
+//! which native shares. It is derived from the W3C `selectionchange` and
+//! queued only while something listens, as web-core attaches its document
+//! listener only while the event is bound. Two differences from web-core: an
+//! `inline-text` inside an editing host never holds a boundary, because the
+//! host's value is its direct text children alone, so it reports the empty
+//! record; and in a selectable element an atomic inline box is not counted,
+//! as in web-core's `range.toString().length`, while native counts the
+//! placeholder character.
 //!
-//! # `text-selection`
-//!
-//! A UA rule, as web-core's `x-text.css:147-181` writes it: every `text`, `inline-text` and
-//! `inline-truncation` is `user-select: none`, and a `text` whose `text-selection` is present and
-//! not an ASCII case-insensitive `"false"` is `user-select: auto` with the text elements inside it,
-//! the parent's used value, which css-ui-4 resolves to `text` under an ordinary page
-//! ([`UA_RULES`]). `terminus` reads the used value off the computed style
-//! ([`terminus::link::Document::is_user_selectable`]), so a pointer selects that text without
-//! focusing it (`crate::main::runtime`'s editing module), and an author's own `user-select` on any
-//! element does the same. Native parses the attribute as a boolean (`UIText.java:256`,
-//! `LynxUIText.m:719`); web-core's selector is `[text-selection]`, presence alone, so there
-//! `text-selection="false"` selects too, and the boolean reading is kept.
-//!
-//! # Events
-//!
-//! `text` and `inline-text` fire Lynx's `selectionchange` (`bindselectionchange`)
-//! with the detail `{start, end, direction}`, web-core's
-//! (`lynx-stack/packages/web-platform/web-elements/src/elements/XText/XTextSelectionEvents.ts`,
-//! on both `XText` and `InlineText`; `inline-truncation` has none), which
-//! native Android (`AndroidText.java:482-490`) and iOS
-//! (`LynxTextView.m:319-328`) share:
-//!
-//! - `start` and `end` are the smaller and the larger of the document selection's two boundary
-//!   points, as offsets into the element's whole text content — every text node of its subtree, in
-//!   tree order, in UTF-16 units — and `direction` is `"forward"` when the anchor is at or before
-//!   the focus, `"backward"` otherwise.
-//! - A collapsed selection, one with either end outside the element, and no selection at all are
-//!   the empty record `{start: -1, end: -1, direction: "forward"}`.
-//! - It is derived from the W3C `selectionchange`: the runtime fires that one at the document node
-//!   and then calls [`report_selection_changes`], which queues this one at each `text` and
-//!   `inline-text` whose record changed, for the same entry to deliver after the W3C one. web-core
-//!   listens for the document's `selectionchange` in the same way.
-//! - Only while something listens for `selectionchange` on the element
-//!   ([`terminus::link::Document::would_reach_listener`]), as web-core attaches its document
-//!   listener only while the event is bound.
-//! - A record equal to the last one sent to the element is not sent again, and the empty record is
-//!   sent only to an element whose last record was not empty: web-core's signature check.
-//! - Not bubbling, composed ([`ComponentEvents::queue_detailed`]).
-//!
-//! The document's selection lies in a focused editing host or in a
-//! selectable element ([`terminus::link::Document::selection`]), and
-//! [`text_selection_in`] maps its two boundary points into an element's
-//! text content the way web-core's `range.selectNodeContents(root);
-//! range.setEnd(node, offset); range.toString().length` does:
-//!
-//! - In an editing host — a `text` with `contenteditable`, or an element inside one — the points
-//!   are offsets into the host's value, its direct text children. So a `text` around a host that is
-//!   a nested `inline-text` reports offsets that count the text before the host. There is one
-//!   difference from web-core: an `inline-text` *inside* the host never holds a boundary, because
-//!   the host's value is its direct text children alone, so it reports the empty record; a
-//!   browser's selection can enter that `inline-text`, and web-core fires offsets at it.
-//! - In a selectable element — a `text-selection` `text` selected by a pointer or by
-//!   `setTextSelection` — the points are source units of its paragraph, every text and generated
-//!   run counted and an atomic inline box counting one. The element's record counts its text
-//!   content, every run but no atom ([`terminus::link::Document::text_content_offset`], web-core's
-//!   `range.toString().length`; native counts the placeholder character,
-//!   `AndroidText.java:482-490`). A `text` or `inline-text` inside it reports when both points lie
-//!   within its own source range ([`terminus::link::Document::inline_source_range`]), as offsets
-//!   into its own content, and the empty record otherwise.
-//!
-//! The component holds no state and has no lifecycle callback; the last
-//! record sent to each element is the runtime's, in a table it passes to
-//! [`report_selection_changes`] ([`SelectionReports`]). Its definition, and
-//! the two behaviourless ones beside it for `inline-text` and
-//! `inline-truncation`, carry one fact besides those: the three tags are
-//! Lynx text elements ([`terminus::link::CustomElement::is_lynx_text`]), which is what
-//! lays each out as a Lynx paragraph or a run of one. `:defined` already
-//! matches every element in `terminus`, and the `raw-text` rules are selector rules
-//! on the tag name, which a definition does not touch.
+//! The component holds no state; the last record sent to each element is the
+//! runtime's, in a table it passes in. The definitions for `text`,
+//! `inline-text` and `inline-truncation` exist to mark the three as Lynx
+//! text elements, which is what lays each out as a Lynx paragraph or a run of
+//! one.
 
 pub(super) const UA_RULES: &str = r#"
 @property --lynx-text-maxline { syntax: "<integer>"; inherits: false; initial-value: -1; }

@@ -1,15 +1,9 @@
 //! `bobcat` command-line runner — an embedder of [`bobcat_core::LynxView`].
 //!
-//! The CLI owns exactly the embedder's share: argument parsing, local
-//! `file:///` input bytes, OS initialization (the macOS window and its event
-//! loop, the debugger-like command prompt), device metrics, input relay, the
-//! draw target, and PNG output. The pipeline — tree, commits, style, layout,
-//! paint, frame scheduling, the script and render threads — is the engine's;
-//! every CLI event handler is a relay into it.
-//!
-//! It uses `bobcat-resources` for the decoded input and everything that input
-//! names — files beside it, data URLs, HTTP resources, and images — including
-//! the embedder-owned caches and image decoding that feed painter turns.
+//! The CLI owns exactly the embedder's share: argument parsing, input bytes,
+//! OS initialization, device metrics, input relay, the draw target, and PNG
+//! output. The pipeline is the engine's; every CLI event handler is a relay
+//! into it.
 
 // The workspace-wide `unsafe_code = "warn"` says a block may exist; this says
 // it must explain itself. Crate-local rather than workspace-wide because `terminus`

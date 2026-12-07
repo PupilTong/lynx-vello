@@ -1,15 +1,13 @@
 //! Scrolling from where an embedder stands: a wheel moves the pixels.
 //!
-//! Two laws, both invisible from outside without a GPU. Inside the encode
-//! window a scroll is pure composition — the frame the boot committed is
-//! recomposed at the new offset and nothing recommits. Past half the
-//! window's headroom the main thread, adopting the posted offset, recommits
-//! with the window re-centered, and the offscreen tick — a synchronization
-//! point by design — waits for its own frame post, which rides behind the
-//! scroll's marker, so the capture after a deep scroll shows the recommitted
-//! frame at its published offsets. Either way the same pixels move the same
-//! way; which path produced them is the engine's business, asserted directly
-//! by `bobcat_core::paint::event_loop_tests`.
+//! A scroll either recomposes the committed frame at the new offset or,
+//! past half the encode window's headroom, makes the main thread recommit
+//! with the window re-centered. The tests assert that the same pixels move
+//! the same way either way; which path produced them is the engine's
+//! business, asserted directly by `bobcat_core::paint::event_loop_tests`.
+//! The offscreen tick waits for its own frame post, which rides behind the
+//! scroll's marker, so the capture after a deep scroll shows the
+//! recommitted frame at its published offsets.
 
 mod support;
 

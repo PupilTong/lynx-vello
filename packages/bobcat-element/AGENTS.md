@@ -76,7 +76,8 @@ host modules' contracts and is the authoritative list of what
 `src/canvas-host.d.ts` is the contract an embedder's native-module ES module
 (`lynx:<name>`) is written against, beside the built-in modules: the
 `BobcatCanvasNative` interface, `CanvasErrorName` and the canvas exports of
-`bobcat-internal:host`, with the member contract in its header. A change to a
+`bobcat-internal:host`; the member contract is in
+`crates/bobcat-core/docs/canvas.md`. A change to a
 canvas member's name, parameters or answer changes what embedder modules are
 written against: update `canvas-host.d.ts` and the member list in
 `crates/bobcat-core/docs/canvas.md` in the same change. A test in
@@ -119,7 +120,18 @@ container copy, and datasets merge typed keys in the MTS handle, each entry
 also written to the node as its `data-<key>` attribute (web-core's
 `__AddDataset` text: no attribute for a falsy value, JSON for an object), so
 `[data-<key>]` selectors match it in queries and stylesheets while readback
-answers the typed value. BTS
+answers the typed value. Script (`__SetID` and `__SetAttribute`) is the sole
+writer of `id` on elements — no Rust or UA component mutates an element's `id`
+behind `bobcat-element`'s back — so each handle caches `id` locally (`null` on
+handles created in the realm, lazily populated from the host once on
+pre-existing host-wrapped handles such as a frame's page root), and `__GetID`,
+`__GetAttributeByName(el, "id")`, selector-query `id` fields, and event target
+descriptors read that cache without crossing to the host. Script (`__SetDataset`,
+`__AddDataset`, and `__SetAttribute` for `data-*` attributes) is likewise the
+sole writer of `data-*` attributes on elements — no Rust or UA component writes
+`data-*` attributes behind `bobcat-element`'s back — so `datasetVersion === 0`
+fast-paths `datasetOf` to `{}` without scanning attributes or calling
+`__GetDataset`. BTS
 `lynx.createSelectorQuery()` builds `NodesRef` tasks carrying selection tokens
 over the existing Worker messages; MTS resolves those through the document's
 selector engine, including the query root, and returns fields/path data, while

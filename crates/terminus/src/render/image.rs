@@ -1,128 +1,41 @@
 //! Image identity and the seam the compose path reads pixels through.
 //!
 //! Nothing on the document's thread holds decoded pixels, and nothing this
-//! crate publishes carries them either. The split is:
+//! crate publishes carries them. The embedder's resource system owns bytes,
+//! decoding, residency and eviction; this crate only names images and asks
+//! for them.
 //!
-//! - [`ImageRegistry`] lives on the document. It is a name table keyed by the raw source string the
-//!   page wrote, holding each image's load state and its own intrinsic dimensions. No
-//!   [`ImageData`], no [`Blob`](crate::peniko::Blob), no store — and no identity to mint, because
-//!   nothing per-image is stored behind a name.
-//! - [`FrameImages`] is the pixel seam. A committed frame's image draws name a source, and whoever
-//!   composes that frame asks the store what each draws as.
+//! Composition holds `&mut DisplayList` and an open clip stack; it can
+//! neither suspend nor leave a layer unbalanced. So every question the
+//! painter asks a store is one call that never blocks: when neither the
+//! store's pixels nor an upload exist, the frame draws nothing for the
+//! source and the painter tells the store the source is wanted.
 //!
-//! Producing those pixels is not this crate's business at all: the embedder's
-//! resource system owns bytes, decoding, residency and eviction, and this
-//! crate only ever names images and asks for them.
-//!
-//! # Nothing on the painter's thread waits for pixels
-//!
-//! Composition holds `&mut DisplayList` and an open clip stack; it can neither
-//! suspend nor leave a layer unbalanced. So every question the painter asks a
-//! store is one non-suspending call, and none of them may block: the painter
-//! never decodes and never waits for a decode or for I/O.
-//!
-//! The painter asks what a source draws as ([`FrameImages::describe`]): the
-//! bitmap's [`ImageDescriptor`], with its pixels when the store holds them. A
-//! store that dropped the pixels answers the descriptor alone. When the
-//! rasterizer holds no upload of that bitmap either, the frame **draws
-//! nothing** for the source, and the painter tells the store the source is
-//! wanted ([`FrameImages::want`]). The store restores it off the painter's
-//! thread and wakes its host the way a finished load does; the painter asks
-//! again at its next adoption, and the next frame it composes draws it.
-//!
-//! A picture one element owns ([`PictureKey::Id`]) is asked about the same
-//! way, and answers a generation that changes exactly when its pixels do; its
-//! frames are not lent but taken out of the slot its producer publishes into
-//! ([`FrameImages::take_frame`], `render::picture`), and written into the
-//! picture's own texture.
-//!
-//! What a store lends or hands over is a [`PictureFrame`]: CPU pixels, or a
-//! frame of the embedder's own type ([`FrameImages::PlatformFrame`]) that
-//! writes itself into a texture the painter created
-//! ([`FrameWriter`](crate::render::picture::FrameWriter)). The painter writes
-//! a lent platform frame at once and releases it, since nothing but its
-//! upload can draw it.
-//!
-//! The document never learns of any of this. There is no way to report that
-//! an image stopped being resident or came back, so a document's image state
-//! can never regress from loaded back to pending, and its natural size,
-//! layout and `load`/`error` events do not move.
-//!
-//! # One copy of a bitmap
+//! The document never learns of residency, so its image state never
+//! regresses from loaded to pending, and its natural size, layout and
+//! `load`/`error` events do not move.
 //!
 //! The rasterizer keys its upload of a bitmap on its descriptor alone, one
-//! upload for every draw of a source whatever its sampler, so once it holds
-//! that upload the painter tells the store ([`FrameImages::release`]) and the
-//! store may drop its copy. A store that keeps every bitmap it answers is
-//! never asked for one it dropped, and is correct with an empty
-//! [`FrameImages::want`].
+//! upload for every draw whatever its sampler, so once it holds the upload
+//! the store may drop its copy.
 //!
-//! # What the engine will not draw
+//! No texture can be longer than [`MAX_RENDERABLE_DIMENSION`], and creating
+//! one is a wgpu validation error, so [`is_renderable`] refuses such a
+//! bitmap before it reaches the rasterizer. It tests the pixels the store
+//! answers, never the intrinsic size, which is a CSS input and is not
+//! bounded: an image draw divides by the real bitmap dimensions at encode
+//! time, so an image decoded smaller than its reported size still lays out
+//! at its true size and ratio and draws correctly.
 //!
-//! The rasterizer uploads a bitmap into a texture of its own, and no texture
-//! can be longer than the device's `max_texture_dimension_2d`, which is
-//! [`MAX_RENDERABLE_DIMENSION`] on every device this crate creates. Creating
-//! a longer one is a wgpu validation error, not a draw that degrades.
+//! An SVG document is not pixels: the host parses it with the engine's own
+//! parser and the document records it into a [`VectorImage`], which is
+//! never an image draw, so no bitmap budget applies.
 //!
-//! So [`is_renderable`] refuses such a bitmap before it reaches the
-//! rasterizer. It is
-//! tested against the pixels [`FrameImages::describe`] actually answers, and
-//! never against an image's intrinsic size: **the intrinsic size is a CSS
-//! input and is not bounded at all**. A host may report a 12000x6000 image
-//! and decode it to 6000x3000; that lays out at its true size and ratio and
-//! draws correctly, because an image draw carries its anchor and extent
-//! unmultiplied and divides by the real bitmap dimensions at encode time.
-//!
-//! # The URL image service
-//!
-//! The document offers what it knows of a URL to whoever embeds it
-//! ([`Document::request_image`](crate::tree::document::Document::request_image),
-//! [`Document::image_status`](crate::tree::document::Document::image_status)
-//! and the settled sources
-//! [`Document::apply_image_events`](crate::tree::document::Document::apply_image_events)
-//! answers): asked for once, then pending, loaded with its natural size as a
-//! bitmap or as a vector document, or failed, and never moving again once
-//! settled. Nothing here names an element: an element that presents an
-//! image, and which of several it presents, is its embedder's, which puts
-//! the picture on the replaced box itself
-//! ([`Document::set_picture`](crate::tree::document::Document::set_picture)).
-//!
-//! # Vector images
-//!
-//! An SVG document is not pixels, and the engine draws it itself. The host
-//! that fetched it parses it, on whatever thread it decodes bitmaps on,
-//! with the engine's own parser, reached from outside this crate only
-//! through [`ImageEvent::parse_document`]: the result is a
-//! [`VectorDocument`], the parsed markup and its natural size, which the
-//! host reports through [`ImageReports::parsed_document`] and which travels
-//! to the document thread inside [`ImageEvent::ParsedDocument`]. A document
-//! that does not parse is reported with [`ImageReports::failed`]. Applying a
-//! parsed document builds it as an isolated document cascaded by stylo,
-//! records it, shapes its text with the document's own `TextContext` and
-//! paints the recording's plan into one display list, on the document
-//! thread, into a [`VectorImage`] (`crate::svg::image`, the
-//! function the document hands [`ImageRegistry::apply`]); the registry keeps
-//! that in the loaded entry. A vector image is never an image
-//! draw: [`FrameImages`] is never asked for it, and no bitmap budget applies.
-//!
-//! # Documents the page hands over
-//!
-//! A document need not be fetched. The Lynx `<svg content>` hands the
-//! document its markup directly
-//! ([`Document::insert_image_document`](crate::tree::document::Document::insert_image_document)),
-//! and the registry files it under a *synthetic source*:
-//! [`SYNTHETIC_SOURCE_PREFIX`] followed by the 32 hex digits of a 128-bit
-//! hash of the bytes (SipHash-1-3 with the zero key, [`synthetic_source`]).
-//! Identical markup is therefore one entry, one parse, one scene and one
-//! raster texture however many elements draw it. An unknown synthetic source
-//! is created `Pending` and its bytes queued as a *document request*
-//! ([`ImageRegistry::take_document_requests`]), which the embedder hands to
-//! the host with the bytes: the host parses them exactly as it parses a
-//! fetched document and reports the result for that source. A known one
-//! binds and settles at once. No walk and no bind ever asks the host to
-//! fetch a synthetic source, and its entry is forgotten when the last
-//! replaced box presenting it lets go ([`ImageRegistry::unbind`]): the one
-//! removal the registry makes, a host source still never regressing.
+//! Markup a page hands over directly (the Lynx `<svg content>`) is filed
+//! under a synthetic source made from a hash of the bytes, so identical
+//! markup is one entry, one parse, one scene and one raster texture however
+//! many elements draw it. Its entry is forgotten when the last replaced box
+//! presenting it lets go: the one removal the registry makes.
 
 use std::cell::{Cell, RefCell};
 use std::convert::Infallible;

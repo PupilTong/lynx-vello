@@ -1,205 +1,50 @@
-//! The `<markdown>` / `<x-markdown>` tags, web-core's `x-markdown`
-//! (`lynx-stack/packages/web-platform/web-elements/src/elements/XMarkdown/`):
-//! an element that renders its `content` attribute as Markdown in its UA
-//! shadow tree, with `link`, `imageTap` and `parseEnd` events and UI methods
-//! that read the rendered text.
+//! The `<markdown>` / `<x-markdown>` tags, web-core's `x-markdown`: an
+//! element that renders its `content` attribute as Markdown in its UA shadow
+//! tree, with `link`, `imageTap` and `parseEnd` events and UI methods that
+//! read the rendered text.
 //!
-//! A Lynx-only component with no W3C equivalent, so `AGENTS.md`'s standards
-//! policy puts it in the second bucket: this module implements what web-core
-//! does with it, and native where web-core has nothing.
+//! A Lynx-only component, so the standards policy puts it in the second
+//! bucket: this module implements what web-core does with it, and native
+//! where web-core has nothing. Native registers `markdown` and web-core
+//! `x-markdown`, and a compiled card writes the JSX tag verbatim, so both are
+//! defined.
 //!
-//! # Two tag names, one component
+//! The shadow tree uses the HTML names markdown-it writes, so `markdown-style`
+//! selectors match them, and the `markdown-style` sheet comes after the
+//! template's so an author rule wins on equal specificity, as in web-core.
+//! Paragraphs are the standard CSS inline formatting context, as in a
+//! browser, never a Lynx `<text>` paragraph, so they inherit the host's
+//! colour. The sheet approximates what web-core gets from the browser where
+//! this engine lacks it: blocks are column flex boxes, so margins do not
+//! collapse; list markers are glyph elements, with no `::marker`; tables are
+//! grids, with no `display: table`; an image shares its line with text
+//! beside it, since block-in-inline is not built.
 //!
-//! Native registers `markdown` (`lynx_xelement/markdown/LynxUIMarkdown.m`,
-//! the typings' `<markdown>`, `types/common/element/markdown.d.ts`) and
-//! web-core `x-markdown` (`XMarkdown.ts`, `@Component('x-markdown', ...)`).
-//! A compiled card writes the JSX tag verbatim here, so both are defined
-//! ([`define`]), as [`super::overlay`] defines its two.
+//! Rendering is synchronous, inside the attribute callback: web-core renders
+//! from a microtask only because its parser loads lazily. Each render
+//! reconciles against the previous parse and keeps the elements of the
+//! unchanged leading blocks, which is what web-core's incremental append buys,
+//! without its cut at the last line break and its flush timer.
 //!
-//! # What is built
+//! All three events are dispatched at the host not bubbling and composed
+//! (ruled 2026-10-14), following native's custom events. web-core's
+//! `bubbles: true` is not followed: its event names are ones no `ReactLynx`
+//! handler hears, so its flags are unobservable. A paragraph is one box here,
+//! so a tap on link text finds its anchor through the text index at the tap
+//! point. `tap` is observed per instance, so a page with no markdown and no
+//! tap listener pays nothing for the component's definition. The UI methods
+//! answer the typings' shapes where web-core answers the bare value, and
+//! `getContent`'s `end` is web-core's inclusive one
+//! (`docs/tracking/deviations.md`).
 //!
-//! [`parse`] turns `content` (and `content-range`) into an owned tree of
-//! blocks and inlines, replicating markdown-it, web-core's raw-HTML policy
-//! and `DOMPurify` as data; [`style`] turns `markdown-style` into the text of a
-//! stylesheet. This module builds the shadow tree from them ([`build`]),
-//! counts its rendered text ([`rendered`]), and answers the UI methods
-//! ([`methods`]).
+//! Per-element state goes when the host is freed, not when it is
+//! disconnected: a removed element can come back with its shadow tree.
 //!
-//! ## The shadow tree
-//!
-//! web-core's template (`htmlTemplates.ts:280-364`): two style elements and
-//! `<div id="markdown-root" part="root" class="markdown-body">`, which the
-//! rendered HTML replaces the children of. Here [`Markdown::constructed`]
-//! attaches an open shadow root, adds two shadow stylesheets — [`SHADOW_RULES`],
-//! the template's `<style>`, first, and the `markdown-style` sheet second, so
-//! an author's `markdown-style` rule wins on equal specificity as it does in
-//! web-core — and creates the root `div`.
-//!
-//! The rendered blocks are the root's children, by the HTML names
-//! markdown-it writes (`h1`-`h6`, `p`, `blockquote`, `ul`/`ol`/`li`,
-//! `pre > code`, `hr`, `table > thead/tbody > tr > th/td`, and inline
-//! `strong`, `em`, `s`, `code`, `a[href][title]`, `span[class]`, `br`), so
-//! [`style`]'s selectors match them; text is real DOM text nodes. An image is
-//! the engine's `image` element with `src` and `auto-size`, where web-core's
-//! tree has an `<img>`; an inline view is web-core's
-//! `span.md-inline-view > slot[name=<id>]`, and the host's light child with
-//! that `slot` renders in the line. [`build`] lists the two element kinds of
-//! the engine's own (a line holder and a list marker).
-//!
-//! ## The shadow sheet
-//!
-//! [`SHADOW_RULES`] is web-core's template `<style>` and `x-markdown.css`,
-//! translated to this engine's boxes, plus the browser UA defaults web-core
-//! gets for free (heading sizes, bold, italic, the list indent), each rule
-//! with its source. In outline:
-//!
-//! - **Paragraphs** are the standard CSS inline formatting context, as in a browser, and never a
-//!   Lynx `<text>` paragraph. A block-level text holder (`p`, `h1`-`h6`, `th`, `td`, `pre > code`,
-//!   the line holder, the list marker) is `display: block`, a block container whose content is one
-//!   inline formatting context; a phrasing element (`a`, `strong`, `em`, `s`, `code`, `span`, `br`)
-//!   is `display: inline`, an inline box with the full inline box model inside it, and a flex
-//!   parent blockifies one written straight into a container into a block container of its own; an
-//!   image, and a slotted inline view, is an atomic inline. Those two values parse only in an
-//!   engine sheet, which [`SHADOW_RULES`] is; `markdown-style` is an author sheet, so a `display`
-//!   there other than `block` or `inline` still applies, as before.
-//! - **Blocks.** `#markdown-root`, `blockquote`, `ul`, `ol`, `li` and `pre` are column flex boxes,
-//!   the block containers a browser makes them. Flex items' margins do not collapse, so the gap
-//!   between a paragraph (`margin-bottom: 0.75em`) and a heading after it (`margin-top: 0.8em`) is
-//!   their sum here where a browser takes the larger.
-//! - **Colour.** The paragraphs are not `text`, so `text`'s `color: initial` does not reach them:
-//!   they inherit the host's colour, as web-core's `.markdown-body { color: inherit }` does.
-//! - **Lists** have no `display: list-item` or `::marker` here. Each `li` holds a marker element,
-//!   `•`, `◦` or `▪` by how many lists enclose its list (the browser's `disc`, `circle` and
-//!   `square`) or `N.` from the list's `start`, absolutely positioned at the item's start edge in
-//!   the list's 40px padding, as an outside marker sits. An approximation of the browser's markers:
-//!   a glyph rather than a drawn disc, its gap a padding.
-//! - **Tables** have no `display: table` in seldon. A `table` is a grid of `N` `auto` columns
-//!   (written out, seldon having no `repeat()`), shrink-wrapped, with the browser's 2px
-//!   `border-spacing` as gap and padding; `thead`, `tbody` and `tr` are `display: contents`, so the
-//!   cells are its grid items, placed row by row; `th` is bold and centred, a column's alignment an
-//!   inline `text-align` on its cells, as markdown-it's `style` attribute. An approximation: rows
-//!   do not size as table rows do across a cell that spans more than its column's share.
-//! - **`pre`** is web-core's `overflow: auto`, written `overflow-x: scroll; overflow-y: hidden`
-//!   (this engine has no `auto`), and its code is HTML's `pre`: `white-space-collapse: preserve`
-//!   keeps every space, tab (to 8-column stops) and line break, and `text-wrap-mode: nowrap` keeps
-//!   each line whole, so the paragraph sizes to its longest line and `pre` scrolls it.
-//! - **Images** are atomic inlines in the line, sized from their bitmap by `auto-size` (whose UA
-//!   rule already caps the width at 100%) where web-core makes an `<img>` `display: block`: an
-//!   image with text beside it in one paragraph shares that text's line (block-in-inline is not
-//!   built, `docs/tracking/deviations.md`).
-//! - **`br`** is an inline box that generates its line break (`content: "\A"` with breaks
-//!   preserved); the `"\n"` text node markdown-it writes after it then collapses at the start of
-//!   the next line.
-//!
-//! The host's own box is `x-markdown.css`: [`UA_RULES`] make both tags a
-//! column flex box that stretches the root and inherits `color`; they keep
-//! the box block every container tag gets ([`super::ua_sheet`]), a border box
-//! that clips, where web-core's host is in no such block.
-//!
-//! ## Rendering
-//!
-//! Synchronously, inside the attribute callback that changed what is
-//! rendered (`content` or `content-range`): web-core renders from a microtask
-//! only because its parser loads lazily. Every render parses the content
-//! again and reconciles against the previous parse: the shadow children of
-//! the longest equal prefix of top-level blocks stay, the rest are removed
-//! and the blocks from the first that differs are built anew. Content
-//! streamed by appending therefore keeps the elements of every block it did
-//! not change, which is what web-core's incremental append buys
-//! (`#appendIncrementally`, `XMarkdownAttributes.ts:759-782`) without its
-//! cut at the last line break and its flush timer: here the block a partial
-//! line belongs to is rebuilt on each append, and markup an append completes
-//! (a closing `**`) restyles what came before it, as a full render does.
-//! Empty `content` empties the root.
-//!
-//! Each render of non-empty content queues `parseEnd` at the host with
-//! `{id}`, the `content-id` attribute (`#dispatchParseEnd`,
-//! `XMarkdownAttributes.ts:993-1001`), not bubbling and composed (see Events).
-//! web-core skips it for an append that ends with a line break and for empty
-//! content.
-//!
-//! ## Events
-//!
-//! A `tap` at the shadow content — the non-composed one the runtime fires at
-//! the hit node, heard at the shadow root's step in the bubble pass with that
-//! node as the target; the composed `tap` of the one dispatch, which reaches
-//! the host as itself, is ignored — becomes web-core's click handling
-//! (`#handleClick`, `XMarkdownAttributes.ts:620-651`):
-//!
-//! - **`link`** `{url, content, contentId}`, the anchor's `href`, its text and the `content-id`:
-//!   when the hit node is inside an `a` (web-core's `closest('a')`), or when the tap lands on a
-//!   character of a paragraph that an `a` holds. A paragraph is one box here, its runs none, so the
-//!   second is how a tap on link text finds its anchor: the tap point in the paragraph's content
-//!   box, [`terminus::link::Document::text_index_at_point`], and the innermost `a` whose
-//!   [`terminus::link::Document::inline_source_range`] holds that unit.
-//! - **`imageTap`** `{url, contentId}`, the image's `src`: when the hit node is an image not inside
-//!   a link.
-//!
-//! A tap on anything else queues nothing.
-//!
-//! All three events (`parseEnd` too) are dispatched at the host not bubbling
-//! and composed (ruled 2026-10-14, [`super::ComponentEvent::Detailed`]):
-//! native fires them as custom events that do not bubble
-//! (`lynx/core/renderer/events/touch_event_handler.cc:388-403`,
-//! `lynx/core/event/custom_event.h:17-23`), so only the element's own
-//! `bindEvent` hears one. web-core's `bubbles: true, composed: true` is not
-//! followed: its events are named `bindlink`, `bindimageTap` and
-//! `bindparseEnd`, so no `ReactLynx` handler hears them there and the flags are
-//! unobservable (`docs/tracking/deviations.md`).
-//!
-//! `tap` is routed per instance: the painter forwards taps to the main
-//! thread only while some element observing `tap` is alive
-//! ([`terminus::link::Document::take_observed_name_changes`]), so a page with no markdown
-//! and no tap listener pays nothing for the component's definition.
-//!
-//! ## UI methods
-//!
-//! [`Markdown::invoke`], each in [`methods`]: `getContent`, `getImages`,
-//! `getParseResult`, `getTextBoundingRect` and `getCharIndexByPoint`.
-//! `getImages` and `getParseResult` answer the typings' shapes (`{images}`,
-//! `{id, result}`) where web-core answers the bare value; `getContent`'s
-//! `end` is web-core's inclusive one, not native's exclusive one; the
-//! offsets are web-core's rendered-text offsets, which [`rendered`] counts
-//! with markdown-it's line breaks between block tags (`docs/tracking/deviations.md`).
-//!
-//! Not built, answering code 3 as the `text` component's unbuilt methods do
-//! (the kind has no method of the name):
-//!
-//! - `pauseAnimation` and `resumeAnimation`: the typewriter animation is deferred, to be built over
-//!   the document's component timers (`Autoplays`, PR #408), as a follow-up.
-//! - `getSelectedText` and `setTextSelection`: there is no text selection model.
-//!
-//! ## State
-//!
-//! Per element, the component keeps the parse its shadow tree was built
-//! from, the elements each top-level block built, the `content-range` in
-//! force (an invalid value keeps the previous one, `_handleContentRange`,
-//! `XMarkdownAttributes.ts:1255-1282`) and the line breaks [`build`] recorded
-//! — keyed by the host's [`NodeId`], which `terminus` never reissues. The entry
-//! goes when the host is freed ([`terminus::link::CustomElement::freed`]), not when it
-//! is disconnected: a removed element can come back with its shadow tree.
-//!
-//! # Deferred
-//!
-//! Not implemented, each for the reason given:
-//!
-//! - The typewriter animation — `animation-type`, `animation-velocity`, `animation-paused`,
-//!   `initial-animation-step`, `content-complete`, `typewriter-dynamic-height`,
-//!   `typewriter-height-transition-duration`, `animation-frame-rate`, `markdown-style`'s
-//!   `typewriterCursor`, and the `drawStart`, `drawEnd` and `animationStep` events: over the
-//!   document's component timers (`Autoplays`, PR #408), as a follow-up.
-//! - Truncation — `text-maxline`, the `overflow` event and `markdown-style`'s `truncation` marker:
-//!   a clamp across many paragraphs, which the per-paragraph `text-maxline` cannot express.
-//! - `markdown-effect` (web-core's text mask): no counterpart for `background-clip: text` here.
-//! - Selection — `text-selection`, `enable-selection`, `selectionchange`, selection colours and
-//!   handles: none of the attributes is read. The paragraphs select by the document's own rule
-//!   (`user-select` resolves to `text` at the page, as in a browser; `crate::main::runtime`'s
-//!   editing module), one paragraph at a time, with no event at the host.
-//! - `childrenexpose` and `exposure-tags`: native-only exposure of rendered children.
-//! - `allow-break-around-punctuation`, `image-downsampling`, `text-mark-attachments` and
-//!   `markdown-max-height`: native-only attributes web-core does not read.
-//!
-//! [`NodeId`]: terminus::link::NodeId
+//! Deferred: the typewriter animation and its methods (a follow-up over the
+//! document's component timers); truncation (a clamp across many paragraphs,
+//! which per-paragraph `text-maxline` cannot express); `markdown-effect` (no
+//! `background-clip: text`); selection attributes and methods (no selection
+//! model); and native-only attributes web-core does not read.
 
 mod build;
 #[cfg(all(test, not(target_arch = "wasm32")))]

@@ -1,113 +1,42 @@
 //! The CSS animation and transition driver.
 //!
 //! Stylo already owns everything about an animation except its timeline:
-//! `@keyframes` resolution, per-property interpolation, and the
-//! `Animations`/`Transitions` cascade origins all live in
-//! [`stylo::servo::animation`], and a normal style flush starts and cancels
-//! animations for free through `MatchMethods::process_animations`. What Stylo
-//! does not do is keep the resulting [`DocumentAnimationSet`] across flushes,
-//! advance its state machine, or re-cascade the elements it moved. That is
-//! this module.
+//! `@keyframes` resolution, interpolation and the animation cascade origins,
+//! and a normal style flush starts and cancels animations. What Stylo does
+//! not do is keep the [`DocumentAnimationSet`] across flushes, advance its
+//! state machine, or re-cascade the elements it moved. That is this module.
 //!
-//! The tick needs nothing but `&mut Document`. In the Bobcat runtime the
-//! document's owner thread runs it — the Lynx main thread once the script
-//! starts, on the per-frame frame post that carries the presenting
-//! side's clock reading — so advancing an animation costs no script and no
-//! DOM mutation; starting and stopping an animation rides the style flush
-//! the same thread already runs. Elements whose animated
-//! properties do not affect geometry never reach layout either, because the
-//! harvest only calls `invalidate_layout` for damage that
-//! [`StyleDamage::needs_relayout`] reports.
+//! The tick needs nothing but `&mut Document`, so advancing an animation
+//! costs no script and no DOM mutation. This crate owns no clock: `now` is a
+//! parameter, and the presenting side is free to stop ticking. A host that
+//! does not sync the clock before a flush reads whatever time the last tick
+//! left behind, which can be arbitrarily far in the past. So a created
+//! animation is not anchored by its flush: as Web Animations resolves a
+//! pending start time at the first frame after creation, the first tick to
+//! see a `Pending` animation shifts its start forward by the interval that
+//! tick advanced, once.
 //!
-//! This crate owns no clock (see [`crate::input`]): `now` is a parameter. The
-//! timeline therefore only moves in [`Document::advance_animations`] and
-//! [`Document::sync_animation_clock`], and the presenting side is free to
-//! stop ticking — an idle page sends no frame, and an animation an exported
-//! curve already covers is sampled on the painting side instead. The Bobcat
-//! runtime syncs the clock to the painter's at the start of every job, so a
-//! flush reads the painter's latest instant; a host that does not reads
-//! whatever time the last tick left behind, which can be arbitrarily far in
-//! the past.
+//! An `opacity` or `transform` animation makes its element behave as if
+//! `will-change` named the property (web-animations-1). That is recorded as
+//! node bits so the paint build and layout read a bit, never the map.
 //!
-//! So a created animation is not anchored to the timeline by its flush. Web
-//! Animations resolves a pending animation's start time at the first frame
-//! after it was created, and that is what the driver does: the first tick to
-//! see a `Pending` animation or transition moves its `started_at`/`start_time`
-//! forward by the interval that tick advanced the timeline over, which lands it
-//! at that frame's reading. Both fields already carry the delay, so the shift
-//! preserves a positive delay as well as the head start of a negative one, and
-//! it also lands the start time Stylo computes when a paused animation resumes.
-//! An animation shifted once is recorded as anchored and never shifted again,
-//! however many frames its delay keeps it `Pending` for.
+//! Scroll-driven animations take no clock; the driver only records which
+//! elements hold one, for [`crate::style::timeline`] to bind.
 //!
-//! # Side effects of animation
+//! Frozen animations, css-contain-2 §4: animations on an element in skipped
+//! contents do not advance. The skipping box itself is not skipped. Freezing
+//! uses the same start-time shift as anchoring, so progress does not move,
+//! and frozen sets are not sampled, so a page whose only animations are
+//! frozen owes no frames. A reveal is noticed between two ticks, possibly
+//! after a long interval the host never ticked, and the engine has no reading
+//! for its instant; carrying that whole interval is the only rule that
+//! survives it, so an animation resumes at the first tick after the reveal.
 //!
-//! While an `opacity` or `transform` animation or transition is current or
-//! in effect, web-animations-1 has its element behave as if `will-change`
-//! named the property: a stacking context either way, a group and Backdrop
-//! Root for `opacity`, the absolute and fixed containing block for
-//! `transform`. [`Document::sync_animation_state`] records that as the node's
-//! `animates` bits, so the paint build and layout read a bit, never the map,
-//! and none of it depends on whether a curve exports. A transform bit that
-//! flips relayouts the element's positioned descendants.
-//!
-//! # Scroll-driven animations
-//!
-//! An animation on a scroll or view progress timeline takes no clock at all:
-//! stylo never iterates, ends or ticks it, and cascades the progress
-//! [`crate::style::timeline`] writes from its scroll container's offset. The
-//! driver only records which elements hold one, for that module to bind.
-//!
-//! # Frozen animations: css-contain-2 §4
-//!
-//! > While an element is skipped, CSS transitions and animations on the
-//! > element do not update: *"New animations are not created even if
-//! > newly-applied style would start one. Existing animations do not advance
-//! > in their timeline. Running animations on the element do not end."*
-//! >
-//! > When an element stops being skipped, animations and transitions are
-//! > sampled and then resume advancing on their timelines as normal from that
-//! > point.
-//! >
-//! > — [css-contain-2 §4](https://drafts.csswg.org/css-contain-2/#content-visibility)
-//!
-//! An element "is skipped" when it is part of some ancestor's *skipped
-//! contents* — "the flat tree descendants of the element", so the box that
-//! skips is itself **not** skipped and its own animations run as normal. That
-//! is [`Document::in_skipped_subtree`], one flat-ancestor walk per element
-//! that owns animation state, asking `crate::layout::skips_contents` — the
-//! same predicate layout and the paint build ask, so `content-visibility:
-//! hidden` and a non-relevant `content-visibility: auto` box freeze by the
-//! same rule they skip by.
-//!
-//! Freezing is the anchoring arithmetic above, applied to an animation that
-//! is already running: a tick that finds an element frozen moves every one of
-//! its start times forward by the interval it advanced the timeline over, so
-//! `now - started_at` — the animation's progress — does not move, and nothing
-//! is promoted, iterated, ended or re-cascaded. Nothing samples a frozen
-//! element either: [`Document::has_active_animations`] and the committed
-//! frame's animation flags ignore frozen sets, so a page whose only
-//! animations are frozen leaves the painter's `owes_frame` false and the host
-//! stops ticking entirely.
-//!
-//! Which is why the carry is decided by [`AnimationDriver::carried`] — the
-//! elements frozen *when the last tick ended* — as well as by the freeze as
-//! of this tick. A reveal is noticed between two ticks, by a style flush or
-//! by the relevance pass inside `Document::render`, and the engine has no
-//! reading for the instant it happened; the interval containing it may even
-//! be an arbitrarily long stretch the host never ticked at all, precisely
-//! because a frozen page owes no frames. Carrying that whole interval is the
-//! only rule that survives it, so an animation resumes at **the first tick
-//! after the reveal** rather than at the reveal itself.
-//!
-//! One deviation from the list above: *new animations are not created*. This
-//! engine cannot honor that, because skipping contents does not skip style —
-//! Stylo's `process_animations` runs in the ordinary flush and creates the
-//! animation or transition the new style names, whatever box is above it. So
-//! a keyframe animation or a transition that starts inside a skipped subtree
-//! is created and then immediately frozen at its own start, and plays from
-//! zero when the subtree reveals. Recorded in `docs/style-assumptions.md`
-//! §19.
+//! Deviation: "new animations are not created" while skipped is not honoured,
+//! because skipping contents does not skip style and Stylo's
+//! `process_animations` runs in the ordinary flush. Such an animation is
+//! created and immediately frozen at its start, and plays from zero on
+//! reveal. Recorded in `docs/style-assumptions.md` §19.
 
 use rustc_hash::FxHashSet;
 use stylo::context::{SharedStyleContext, StyleSystemOptions};
@@ -549,7 +478,7 @@ impl<T: Sync> Document<T> {
         let mut tick = self.recascade_animated_elements(root);
         tick.relayout |= self.sync_animation_state();
         tick.needs_next_frame = self.animations().is_active();
-        if tick.restyled > 0 || moved || (was_active && !tick.needs_next_frame) {
+        if moved || (was_active && !tick.needs_next_frame) {
             self.note_visual_mutation();
         }
         tick
@@ -684,9 +613,6 @@ impl<T: Sync> Document<T> {
     fn recascade_cancelled_animations(&mut self, cancelled: &[NodeId]) -> bool {
         let root = self.hint_animated_elements(cancelled);
         let tick = self.recascade_animated_elements(root);
-        if tick.restyled > 0 {
-            self.note_visual_mutation();
-        }
         tick.relayout
     }
 
@@ -888,6 +814,7 @@ impl<T: Sync> Document<T> {
                     let harvested = StyleDamage::from_style_change(
                         damage.unwrap_or_default(),
                         refresh.paragraph_limits_changed,
+                        refresh.paint_only,
                     );
                     (
                         harvested,
@@ -924,6 +851,9 @@ impl<T: Sync> Document<T> {
             if refresh.changed {
                 self.mark_paragraph_dirty(current);
             }
+            if refresh.changed && !refresh.paint_only {
+                self.record_harvested_visual_dirty(false);
+            }
             let Some(damage) = harvested else {
                 continue;
             };
@@ -935,6 +865,10 @@ impl<T: Sync> Document<T> {
             if damage.needs_relayout() && !boxless {
                 tick.relayout = true;
                 self.invalidate_layout(current);
+            } else {
+                self.record_harvested_visual_dirty(
+                    !svg && refresh.paint_only && damage.is_paint_only(),
+                );
             }
         }
         for id in containing_blocks {

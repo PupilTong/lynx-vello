@@ -4,114 +4,42 @@
 //! those steps read.
 //!
 //! The rulings this primitive is built on:
-//! - **Transforms are included**, as browsers include them: a box moved out of the viewport by a
-//!   `transform` is not intersecting. This is deliberately not [`Document::bounding_client_rect`],
-//!   which stays transform-free (Lynx's own engine-side conversion).
+//! - **Transforms are included**, as browsers include them. This is deliberately not
+//!   [`Document::bounding_client_rect`], which stays transform-free (Lynx's own engine-side
+//!   conversion).
 //! - **Intersection is Chromium's**: edge-inclusive at every clipping ancestor on the target's
 //!   containing-block chain and at the root, not the spec's literal "target rect against root
 //!   bounds".
-//! - **`rootMargin` percentages** resolve top/bottom against the undilated root rect's height and
-//!   left/right against its width, as Chromium, `WebKit` and Gecko do (WPT `root-margin.html`),
-//!   where the spec's sentence says width for all four.
-//! - **A target margin beside the root margin**, a Lynx-motivated extension: it dilates every
-//!   target's border box in the target's own space, before its transform and before any clip, and
-//!   the entry's rects and ratio are over the dilated rect. Lynx native's exposure grows the
-//!   element's own rect and tests it against each scroll container, which reaches an element a
-//!   scrollport or a clipping page has cut; a root margin, applied after every clip, cannot. The
-//!   spec has no `targetMargin`. Its `scrollMargin` is not the same thing: it dilates scroll
-//!   containers' clip rects only, so a non-scrolling `overflow: clip` ancestor such as the page
+//! - **`rootMargin` percentages** resolve top/bottom against the root's height, as Chromium,
+//!   `WebKit` and Gecko do (WPT `root-margin.html`), where the spec's sentence says width for all
+//!   four.
+//! - **A target margin beside the root margin**, a Lynx-motivated extension (the `geometry`
+//!   submodule gives the reason). The spec's `scrollMargin` is not the same thing: it dilates
+//!   scroll containers' clips only, so a non-scrolling `overflow: clip` ancestor such as the page
 //!   still cuts, and it keeps the undilated ratio basis where native's ratio is over the grown
-//!   rect. It has no JavaScript surface; the MTS binding, once it exists, passes the zero target
-//!   margin.
-//! - **Rust only.** No JavaScript surface exists yet. A W3C-shaped MTS constructor and a
-//!   Lynx-shaped `lynx.createIntersectionObserver` are adapters over this primitive, not part of
-//!   it.
-//! - **A handler per observer, as a trait object.** Every observer carries a `Box<dyn
-//!   IntersectionEventHandler<T>>`, and `terminus` runs §3.2.5's whole notify loop, call included.
-//!   `dyn` is the user's ruling (2026-10-10), chosen for simplicity: one trait object per observer,
-//!   so one document holds observers of any number of handler types — an engine component's
-//!   [`ElementHandler`] beside a realm binding's — and no host type is threaded through
+//!   rect.
+//! - **Rust only.** A W3C-shaped MTS constructor and a Lynx-shaped
+//!   `lynx.createIntersectionObserver` are adapters over this primitive, not part of it.
+//! - **A handler per observer, as a trait object**, the user's ruling (2026-10-10), chosen for
+//!   simplicity: one document holds observers of any number of handler types, an engine component's
+//!   [`ElementHandler`] beside a realm binding's, and no host type is threaded through
 //!   `Document<T>`. The cost is one `Box` per observer and one indirect call per delivery.
 //!
-//! # Geometry
+//! A realm's observer cannot call the realm from inside the notify loop,
+//! because the realm is not the document's to lend: its handler queues the
+//! entries on a queue of the host's, drained after the loop returns.
 //!
-//! [`Document::root_geometry`] and [`Document::intersection_geometry_in`]
-//! compute what the update steps need of one target against one root — its
-//! bounding box, the root intersection rectangle, the intersection rectangle
-//! and whether the two intersect — from the last completed layout and the
-//! live scroll offsets, with no pass run. The `geometry` submodule's doc is
-//! the algorithm and every choice it makes.
+//! The observer list never leaves the document while a handler runs, so a
+//! handler may mutate the tree and create, disconnect or drop any observer,
+//! its own included: each observer is looked up again by id when its turn
+//! comes.
 //!
-//! # Observers and their handlers
-//!
-//! An observer is created with [`Document::create_intersection_observer`]
-//! for one handler and one [`IntersectionObserverInit`] — one root (the
-//! viewport, or an element), one root margin, one target margin and a
-//! sorted threshold list — and named by an [`IntersectionObserverId`]
-//! that is never reissued. What it observes is a list of targets in observe
-//! order, each with the spec's previous threshold index and intersecting
-//! state; what it has to say is a queue of [`IntersectionObserverEntry`]
-//! records. [`Document::intersection_observer`] reads it back as an
-//! [`IntersectionObserver`].
-//!
-//! The handler decides who hears the queue and how long the observer lives:
-//! - [`ElementHandler`] is an engine component's: it calls the element's
-//!   [`CustomElement::intersections_changed`] in its own `[CEReactions]` scope, and it is [bound
-//!   to](IntersectionEventHandler::bound_to) the element, so the observer goes when the element is
-//!   freed.
-//! - A realm's observer — the MTS `IntersectionObserver` binding's, once it exists — cannot call
-//!   the realm from inside this loop, because the realm is not the document's to lend. Its handler
-//!   queues `(observer, entries)` on a queue of the host's, and the host drains that queue into the
-//!   realm after the loop returns. Bound to no node, it lives until
-//!   [`Document::drop_intersection_observer`].
-//!
-//! # The update and the delivery
-//!
-//! [`Document::update_intersection_observations`] is §3.2.10 for every
-//! observer in creation order: one [`RootGeometry`] per observer, one
-//! [`IntersectionGeometry`] per target, and an entry queued wherever the
-//! pair (threshold index, intersecting) moved. It invokes nothing.
-//! [`Document::notify_intersection_observers`] is §3.2.5, the whole loop:
-//! the host calls it from a task of its own, and each observer with entries
-//! queued, in creation order, has its queue handed to its handler. The list
-//! never leaves the document while a handler runs, so a handler may mutate
-//! the tree and create, observe through, disconnect or drop any observer,
-//! its own included; each observer is looked up again by id when its turn
-//! comes, and its handler is out of it only while its own notification
-//! runs. A loop run from inside a notification skips the observer whose
-//! handler is out and leaves its new entries queued for the next loop.
-//!
-//! The update runs only when something could have moved an observation. A
-//! **stale bit** is set by every render that built a frame (viewport and
-//! device-pixel-ratio changes, mutations, animation ticks — anything that
-//! moves layout goes through one), by every scroll that moved an offset —
-//! whether or not it commits anything, because a scroll inside the encode
-//! window does not — by every observe, and by an element root's free. Only
-//! an update that ran clears it, and none runs before the first render: a
-//! document that has never committed a frame has no geometry to read.
-//!
-//! # Node lifetime
-//!
-//! `Document::free_node` — the one place an id retires — tells the
-//! registry: observers whose handler is bound to the node are dropped,
-//! handler and all (one whose notification is running loses its handler
-//! when that returns), the node leaves every target list, queued entries
-//! naming it are dropped (so every entry handed out names a live node), the
-//! handler of each observer it left hears of it
-//! ([`IntersectionEventHandler::target_freed`]), and
-//! a root that was the node turns `Freed`, whose targets report one leave
-//! entry and then nothing. A node that is unlinked but alive stays observed:
-//! the unlink dirties layout, the render that follows sets the stale bit,
-//! and the target, no longer rendered, reports leaving.
-//!
-//! # Cost
-//!
-//! A document with no observers pays one `is_empty` test per freed node and
-//! one `bool` store per render and per moved scroll; an update with nothing
-//! stale is two tests. An observer costs one `Box` for its handler, and a
-//! delivery one indirect call.
-//!
-//! [`CustomElement::intersections_changed`]: crate::tree::custom::CustomElement::intersections_changed
+//! The update runs only when a stale bit is set. A scroll that moved an
+//! offset sets it whether or not it commits anything, because a scroll inside
+//! the encode window commits nothing. No update runs before the first render:
+//! a document that has never committed a frame has no geometry to read.
+//! Freeing a node drops queued entries naming it, so every entry handed out
+//! names a live node.
 
 mod geometry;
 

@@ -3,70 +3,34 @@
 //! an image pipeline makes between a request and a frame's draw, with none
 //! of its IO.
 //!
-//! [`Residency`] is synchronous and runs nothing. The host asks it what a
-//! request means ([`Residency::request`]), starts the load it is told to
-//! start, feeds every completion back ([`Residency::loaded`],
-//! [`Residency::parsed`], [`Residency::failed`], [`Residency::refined`], …)
-//! and tells the waiters each completion hands back. A frame asks what it
-//! can draw for a source ([`Residency::describe`]), which never starts a
-//! decode the frame waits for, and answers in one of three ways:
+//! [`Residency`] is synchronous and runs nothing: the host asks it what a
+//! request, a describe or a want means, does the IO it is told to do, and
+//! feeds every completion back. A describe never starts a decode the frame
+//! waits for. When the tier no longer holds a bitmap, the answer is the
+//! descriptor of the bitmap last inserted for the source, which is enough
+//! for a rasterizer that still holds an upload of it to draw it. A restore
+//! that fails leaves the source with nothing to draw, and nothing retries
+//! it.
 //!
-//! - the resident bitmap is about the right size, and is returned;
-//! - the resident bitmap is far larger (or smaller, with more to give) than the draw, and is
-//!   returned with a [`Refinement`] at the drawn size for the host to start off its thread; the
-//!   refined bitmap replaces it when [`Residency::refined`] is called;
-//! - the tier no longer holds the bitmap — released or evicted — and the answer is the
-//!   [`ImageDescriptor`] of the bitmap last inserted for the source: enough for a rasterizer that
-//!   still holds an upload of that bitmap to draw it.
-//!
-//! A caller whose rasterizer holds the upload a frame needs of a source
-//! tells the tier so ([`Residency::release`]), and the tier drops its copy,
-//! pinned or not. A caller whose rasterizer holds no upload either says the
-//! source is wanted ([`Residency::want`]), and is answered with the
-//! [`Refinement`] that restores it — the encoded bytes when the entry kept
-//! them, the URL to read them back from otherwise — which the host runs off
-//! the frame's thread, like any refinement, and answers with
-//! [`Residency::refined`] or [`Residency::refine_failed`]. Until then the
-//! frame draws nothing for the source. A restore that fails leaves the
-//! source with nothing to draw: it is described as unavailable from then
-//! on, and nothing retries it.
-//!
-//! `W` is whoever waits for a source: the engine's per-view report handle.
 //! The residency stores waiters and hands them back; it never calls them.
 //!
-//! `F` is the decoder's platform frame type ([`crate::image::PictureFrame`]),
-//! [`Infallible`] for a decoder that answers CPU pixels only. A platform
-//! frame is held, released, evicted and restored exactly as CPU pixels are:
-//! the tier holds it until the caller's rasterizer holds its upload, then
-//! drops it — which is what lets the platform free it — keeps the
-//! descriptor minted for it, and decodes the source again when it is wanted.
-//! Its bytes are counted from its size, four a pixel.
+//! A platform frame is held, released, evicted and restored exactly as CPU
+//! pixels are: the tier drops it once the caller's rasterizer holds its
+//! upload, which is what lets the platform free it.
 //!
-//! # Entries
+//! Documents are never retained. A document a page wrote itself files no
+//! entry at all, so two requests for one source are two parses and two
+//! answers. A fetched document leaves a marker that holds nothing and keeps
+//! the source known; a later request for it fetches and parses it again.
 //!
-//! A document a page wrote itself arrives as a document request
-//! ([`Residency::request_document`]) and **files no entry at all**, before,
-//! during or after its parse: two requests for one source are two parses and
-//! two answers, and each request leaves the in-flight list when a parse of
-//! its source completes. A fetched document leaves `Entry::Parsed`, a
-//! marker that holds nothing and keeps the source known; a later request for
-//! it fetches and parses it again. Documents are never retained: nothing of
-//! one enters the bitmap tier, [`Residency::describe`] answers
-//! [`Described::Unavailable`] for it, and no refinement and no restore can
-//! start for it.
+//! An entry's state never regresses: one that failed stays failed, and one
+//! that loaded as a bitmap stays loaded whatever the bitmap tier holds for
+//! it. The parsed marker is the one entry a later request starts over. A
+//! completion for an entry that is not in the state it completes is
+//! ignored.
 //!
-//! The document's state never regresses, and a bitmap's does not here: an
-//! entry that failed stays failed, and one that loaded as a bitmap stays
-//! loaded whatever the bitmap tier holds for it. The parsed marker is the
-//! one entry a later request starts over. A completion for an entry that is
-//! not in the state it completes is ignored.
-//!
-//! # Working sets
-//!
-//! Each view says which sources its frame draws ([`Residency::retain`]), and
-//! the bitmap tier pins the union of every view's set: one view's frame
-//! never unpins another's. A view that goes away says so
-//! ([`Residency::release_view`]), and its set stops counting.
+//! The bitmap tier pins the union of every view's drawn set, so one view's
+//! frame never unpins another's.
 
 use std::convert::Infallible;
 use std::sync::Arc;

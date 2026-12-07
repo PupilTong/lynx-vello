@@ -1,66 +1,31 @@
 //! A realm's `require`: the two host members Node's algorithm is written
 //! over, and the request `lynx.requireModuleAsync` makes ahead of the second.
 //!
-//! Not the main thread's and not a worker's — *a realm's*, like
-//! [`crate::timers`]. Both kinds get all three members, and both loaders
-//! reach the same [`SourceRequest::Module`] the ESM loader does.
+//! The algorithm itself is [`crate::esm::REQUIRE_MODULE_SPECIFIER`], a source
+//! module like every other built-in; what is here is what it cannot do in
+//! JavaScript. A `require` resolves through the normalizer an `import`
+//! resolves through, so both name the same module by the same URL. A loaded
+//! source never becomes a JavaScript value: it is handed back compiled, and
+//! the compile names the response URL.
 //!
-//! The algorithm itself — the cache, the `module` object, cycles, eviction,
-//! `require.resolve` — is not here. It is
-//! [`crate::esm::REQUIRE_MODULE_SPECIFIER`], a source module in
-//! `packages/bobcat-element`, like every other built-in.
-//! What is here is the three things it cannot do in JavaScript:
+//! URLs are resolved against the view's base URL before they are requested,
+//! so a rooted or relative section URL a realm builds reaches the fetcher
+//! absolute. A `lynx:` URL is never requested, so a `require` of one, or of
+//! a module that imports one, works only once an `import` has loaded it into
+//! the realm.
 //!
-//! - `resolveModuleUrl(base, specifier)`, the normalizer an `import` resolves through, so a
-//!   `require` and an `import` name the same module by the same URL.
-//! - `loadModuleSync(url, parameters)`, which asks the host for that URL and answers with the
-//!   source compiled — as the wrapper function of a `CommonJS` file, the parsed value of a JSON
-//!   one, or the namespace of an ES module, linked and evaluated. The text never becomes a
-//!   JavaScript value, and the compile names the response URL.
-//! - `requestModule(url)`, which asks the host for that URL and answers the id of the
-//!   [`crate::future`] that settles when the source has arrived. Nothing waits, and a number is all
-//!   that crosses.
+//! A requested source is not a value either: the future lends it to
+//! `loadModuleSync` for its delivery alone, so a load of the URL it was
+//! requested by asks the host for nothing and waits for nothing.
 //!
-//! The URL is resolved against the view's
-//! [`ViewSources::base_url`](crate::ViewSources::base_url) by URL rules before
-//! it is requested, in every realm of the view, so a rooted or relative
-//! section URL a realm builds reaches the fetcher absolute. A URL that does
-//! not resolve throws as a failed load does. An absolute URL — which is what
-//! `require` and every import hand over, already normalized — resolves to
-//! itself. A `lynx:` URL, a native module's ES module, is never requested:
-//! it throws here, so a `require` of one, or of a module that imports one,
-//! works only once an `import` has loaded it into the realm. `requestModule`
-//! refuses one every time, and an engine name too, which the realm's own
-//! loader refuses before the synchronous load gets here.
-//!
-//! A requested source is never a value either. It is what the future settles
-//! to, and [`crate::future::deliver`] lends it to `loadModuleSync` for the
-//! delivery alone: a load of the URL it was requested by takes it, asks the
-//! host for nothing and waits for nothing. Every other load asks the host. A
-//! request that fails rejects with the text `loadModuleSync` throws for the
-//! same failure, `cannot load '<url>': <reason>`.
-//!
-//! An ES module is linked *inline*: every `import` in it, and in what it
-//! imports, reaches this same closure as a [`SourceRequest::Module`] of its
-//! own and parks its own job, recursively, while the module that imports it
-//! is being compiled. Nothing is nested in the thread's sense — each load has
-//! returned before the compile that starts the next one — so the waits are
-//! one after another, and what a job of this thread sees is one long one. A
-//! requested source is no exception: what it imports, unless the realm has it
-//! already, is loaded this way while the delivery's job waits.
-//!
-//! The wait is `adoptStyleSheet`'s, and so is what it costs: it parks the
-//! *job* this `require` runs in. Every task of this engine thread goes on
-//! running — the channel reads, the lifecycle signals, the routing that
-//! answers this very request — and no other job runs, so no promise job of
-//! this realm's and no entry of a sibling realm's interleaves with the load.
-//!
-//! The wait's other arm is the requesting realm's end signal, which a task
-//! is what cancels. For a view's MTS realm that is the embedder's release,
-//! written from its own thread; for a Worker it is the in-band `Terminate`
-//! the message consumer reads during the wait, which ends the worker and
-//! cancels the token its own source requests carry. A requested source is
-//! awaited by a task of the realm's owner instead, which ends with the realm.
+//! An ES module is linked inline: each `import` in it parks its own job
+//! while the importing module is being compiled. Each load has returned
+//! before the compile that starts the next, so the waits are one after
+//! another, and a job of this thread sees one long wait. The wait is
+//! `adoptStyleSheet`'s: it parks the job this `require` runs in, every task
+//! of this engine thread goes on running, and no other job runs, so no
+//! promise job of this realm's and no entry of a sibling realm's interleaves
+//! with the load. The wait also ends on the requesting realm's end signal.
 
 use std::rc::Rc;
 

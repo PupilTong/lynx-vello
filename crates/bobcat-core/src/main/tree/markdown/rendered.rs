@@ -2,17 +2,11 @@
 //! `root.textContent`, which its `getParseResult`, `getTextBoundingRect` and
 //! `getCharIndexByPoint` count offsets in, and the paragraphs that show it.
 //!
-//! The text is every text node under `#markdown-root` in tree order, plus the
-//! `"\n"` text nodes web-core's tree holds between block tags, which are not
-//! nodes here and are counted from [`super::build::Newlines`]. A list item's
-//! marker is skipped: it is the browser's `::marker`, no node there. Offsets
-//! are UTF-16 code units, JavaScript string indices.
-//!
-//! A paragraph's own offsets are its source units
-//! ([`terminus::link::Document::text_range_boxes`]): the same text nodes, plus one unit
-//! for each atomic inline (an image, a slotted inline view) and the generated
-//! line break of a `br`, none of which renders text. [`Paragraph`] maps one
-//! to the other.
+//! web-core's tree holds `"\n"` text nodes between block tags that are not
+//! nodes here, so they are counted from [`super::build::Newlines`]; a list
+//! marker is skipped, as the browser's `::marker` is no node. A paragraph's
+//! own offsets also count atomic inlines and generated line breaks, which
+//! render no text, so [`Paragraph`] maps one to the other.
 
 use rustc_hash::FxHashMap;
 use terminus::link::NodeId;

@@ -3,8 +3,8 @@
 
 use std::borrow::Cow;
 use std::fmt;
-use std::sync::Arc as StdArc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::{Arc as StdArc, LazyLock};
 
 #[cfg(feature = "layout-test-utils")]
 use seldon::compute::LeafMetrics;
@@ -29,6 +29,44 @@ use crate::tree::shadow::{ShadowLinks, ShadowRootData, ShadowRootMode};
 
 pub(crate) const SNAPSHOT_PRESENT: u8 = 1 << 0;
 pub(crate) const SNAPSHOT_HANDLED: u8 = 1 << 1;
+
+pub(crate) const MAX_INTERNED_ATTR_BYTES: usize = 64;
+
+pub(crate) static CLASS: LazyLock<LocalName> = LazyLock::new(|| LocalName::from("class"));
+pub(crate) static STYLE: LazyLock<LocalName> = LazyLock::new(|| LocalName::from("style"));
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum AttrText {
+    Interned(Atom),
+    Owned(Box<str>),
+}
+
+impl AttrText {
+    pub(crate) fn from_str(s: &str) -> Self {
+        if s.len() <= MAX_INTERNED_ATTR_BYTES && !s.as_bytes().iter().any(u8::is_ascii_whitespace) {
+            Self::Interned(Atom::from(s))
+        } else {
+            Self::Owned(Box::from(s))
+        }
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        match self {
+            Self::Interned(atom) => atom.as_ref(),
+            Self::Owned(text) => text,
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.as_str().is_empty()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Attribute {
+    pub(crate) local_name: LocalName,
+    pub(crate) value: AttrText,
+}
 
 pub(crate) const ANIMATES_OPACITY: u8 = 1 << 0;
 pub(crate) const ANIMATES_TRANSFORM: u8 = 1 << 1;
@@ -141,7 +179,7 @@ pub struct Node<T> {
     pub(crate) local_name: Option<LocalName>,
     pub(crate) classes: SmallVec<[Atom; 2]>,
     pub(crate) id_attribute: Option<Atom>,
-    pub(crate) attrs: Vec<(LocalName, String)>,
+    pub(crate) attrs: Vec<Attribute>,
     pub(crate) element_state: ElementState,
 
     pub(crate) custom_definition: Option<DefinitionId>,
@@ -170,6 +208,7 @@ pub(crate) struct StyleRefresh {
     pub(crate) paragraph_limits_changed: bool,
     pub(crate) containing_block_changed: bool,
     pub(crate) box_tree_changed: bool,
+    pub(crate) paint_only: bool,
     pub(crate) first: bool,
 }
 
@@ -179,6 +218,7 @@ impl StyleRefresh {
         paragraph_limits_changed: false,
         containing_block_changed: false,
         box_tree_changed: false,
+        paint_only: true,
         first: false,
     };
 }
@@ -578,35 +618,38 @@ impl<T> Node<T> {
     pub fn attribute(&self, name: &str) -> Option<Cow<'_, str>> {
         self.attrs
             .iter()
-            .find(|(candidate, _)| AsRef::<str>::as_ref(&candidate.0) == name)
-            .map(|(name, stored)| self.attribute_text(name, stored))
+            .find(|attr| AsRef::<str>::as_ref(&attr.local_name.0) == name)
+            .map(|attr| self.attribute_text(&attr.local_name, attr.value.as_str()))
+    }
+
+    #[inline]
+    pub(crate) fn find_attr(&self, name: &LocalName) -> Option<&AttrText> {
+        self.attrs
+            .iter()
+            .find(|attr| attr.local_name == *name)
+            .map(|attr| &attr.value)
     }
 
     pub(crate) fn attr_local_name(&self, name: &LocalName) -> Option<Cow<'_, str>> {
-        self.attrs
-            .iter()
-            .find(|(candidate, _)| candidate == name)
-            .map(|(name, stored)| self.attribute_text(name, stored))
+        self.find_attr(name)
+            .map(|value| self.attribute_text(name, value.as_str()))
     }
 
     pub(crate) fn plain_attr(&self, name: &LocalName) -> Option<&str> {
         debug_assert!(
-            !matches!(name.0.as_ref(), "style" | "class"),
+            *name != *STYLE && *name != *CLASS,
             "`{}` text can be derived; read it with `attr_local_name`",
             name.0
         );
-        self.attrs
-            .iter()
-            .find_map(|(candidate, value)| (candidate == name).then_some(value.as_str()))
+        self.find_attr(name).map(AttrText::as_str)
     }
 
     pub(crate) fn attribute_text<'a>(&'a self, name: &LocalName, stored: &'a str) -> Cow<'a, str> {
         if !stored.is_empty() {
             return Cow::Borrowed(stored);
         }
-        match name.0.as_ref() {
-            "style" => self
-                .parsed_inline_style
+        if *name == *STYLE {
+            self.parsed_inline_style
                 .as_ref()
                 .map_or(Cow::Borrowed(stored), |block| {
                     let guard = self.document_lock().read();
@@ -616,51 +659,49 @@ impl<T> Node<T> {
                         .to_css(&mut css)
                         .expect("serializing a declaration block into a String cannot fail");
                     Cow::Owned(css)
-                }),
-            "class" if !self.classes.is_empty() => {
-                let mut text = String::new();
-                for (index, class) in self.classes.iter().enumerate() {
-                    if index > 0 {
-                        text.push(' ');
-                    }
-                    text.push_str(class);
+                })
+        } else if *name == *CLASS && !self.classes.is_empty() {
+            let mut text = String::new();
+            for (index, class) in self.classes.iter().enumerate() {
+                if index > 0 {
+                    text.push(' ');
                 }
-                Cow::Owned(text)
+                text.push_str(class);
             }
-            _ => Cow::Borrowed(stored),
+            Cow::Owned(text)
+        } else {
+            Cow::Borrowed(stored)
         }
     }
 
-    pub(crate) fn set_attr_local_name(&mut self, name: LocalName, value: String) {
-        if let Some((_, current)) = self
-            .attrs
-            .iter_mut()
-            .find(|(candidate, _)| *candidate == name)
-        {
-            *current = value;
+    pub(crate) fn set_attr_local_name(&mut self, name: LocalName, value: AttrText) {
+        if let Some(attr) = self.attrs.iter_mut().find(|attr| attr.local_name == name) {
+            attr.value = value;
         } else {
-            self.attrs.push((name, value));
+            self.attrs.push(Attribute {
+                local_name: name,
+                value,
+            });
         }
     }
 
     pub(crate) fn remove_attr_local_name(&mut self, name: &LocalName) {
-        if let Some(index) = self
-            .attrs
-            .iter()
-            .position(|(candidate, _)| candidate == name)
-        {
+        if let Some(index) = self.attrs.iter().position(|attr| attr.local_name == *name) {
             self.attrs.remove(index);
         }
     }
 
     pub fn attributes(&self) -> impl ExactSizeIterator<Item = (&str, Cow<'_, str>)> {
-        self.attrs
-            .iter()
-            .map(|(name, stored)| (name.0.as_ref(), self.attribute_text(name, stored)))
+        self.attrs.iter().map(|attr| {
+            (
+                attr.local_name.0.as_ref(),
+                self.attribute_text(&attr.local_name, attr.value.as_str()),
+            )
+        })
     }
 
     pub fn attribute_names(&self) -> impl ExactSizeIterator<Item = &str> {
-        self.attrs.iter().map(|(name, _)| name.0.as_ref())
+        self.attrs.iter().map(|attr| attr.local_name.0.as_ref())
     }
 
     #[must_use]
@@ -684,7 +725,7 @@ impl<T> Node<T> {
             ("local_name", size_of::<Option<LocalName>>(), true),
             ("classes", size_of::<SmallVec<[Atom; 2]>>(), true),
             ("id_attribute", size_of::<Option<Atom>>(), true),
-            ("attrs", size_of::<Vec<(LocalName, String)>>(), true),
+            ("attrs", size_of::<Vec<Attribute>>(), true),
             ("element_state", size_of::<ElementState>(), true),
             ("custom_definition", size_of::<Option<DefinitionId>>(), true),
             ("flags", size_of::<NodeFlags>(), false),
@@ -783,12 +824,23 @@ impl<T> Node<T> {
                 if Arc::ptr_eq(old, new) {
                     StyleRefresh::UNCHANGED
                 } else {
+                    let paragraph_limits_changed =
+                        crate::layout::paragraph_limits_changed(old, new);
+                    let inline_truncation_changed =
+                        crate::layout::inline_truncation_changed(old, new);
+                    let paint_only = crate::style::damage::is_paint_only_change(
+                        old,
+                        new,
+                        paragraph_limits_changed,
+                        inline_truncation_changed,
+                    );
                     StyleRefresh {
                         changed: true,
-                        paragraph_limits_changed: crate::layout::paragraph_limits_changed(old, new),
+                        paragraph_limits_changed,
                         containing_block_changed: false,
                         box_tree_changed: *old.get_display() != *new.get_display()
                             || old.get_counters().content != new.get_counters().content,
+                        paint_only,
                         first: false,
                     }
                 }
@@ -798,6 +850,7 @@ impl<T> Node<T> {
                 paragraph_limits_changed: false,
                 containing_block_changed: false,
                 box_tree_changed: true,
+                paint_only: false,
                 first: old.is_none(),
             },
         };
@@ -1279,6 +1332,70 @@ mod tests {
             "document-owned layout and boxed document-only state must reduce the primary arena \
              stride"
         );
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn attribute_storage_stays_inline_without_inflating_node_stride() {
+        assert_eq!(std::mem::size_of::<AttrText>(), 16);
+        assert_eq!(std::mem::size_of::<Attribute>(), 24);
+        assert_eq!(std::mem::size_of::<Vec<Attribute>>(), 24);
+        assert_eq!(
+            std::mem::size_of::<Node<()>>(),
+            if cfg!(debug_assertions) { 232 } else { 224 }
+        );
+
+        let mut document = Document::<()>::new(crate::tree::document::tests::device(), "page", ());
+        let el = document.create_element("view", ());
+        assert_eq!(document.get(el).unwrap().attrs, Vec::new());
+
+        document.set_attribute(el, "data-scope", "42");
+        assert!(matches!(
+            document
+                .get(el)
+                .unwrap()
+                .find_attr(&LocalName::from("data-scope")),
+            Some(AttrText::Interned(_))
+        ));
+        assert_eq!(
+            document.get(el).unwrap().attribute("data-scope").as_deref(),
+            Some("42")
+        );
+
+        let boundary = "a".repeat(MAX_INTERNED_ATTR_BYTES);
+        document.set_attribute(el, "data-scope", &boundary);
+        assert!(matches!(
+            document
+                .get(el)
+                .unwrap()
+                .find_attr(&LocalName::from("data-scope")),
+            Some(AttrText::Interned(_))
+        ));
+
+        document.set_attribute(el, "data-prose", "a run of text");
+        assert!(matches!(
+            document.get(el).unwrap().find_attr(&LocalName::from("data-prose")),
+            Some(AttrText::Owned(text)) if text.as_ref() == "a run of text"
+        ));
+
+        let long_text = "x".repeat(MAX_INTERNED_ATTR_BYTES + 1);
+        document.set_attribute(el, "data-long", &long_text);
+        assert!(matches!(
+            document.get(el).unwrap().find_attr(&LocalName::from("data-long")),
+            Some(AttrText::Owned(text)) if text.as_ref() == long_text
+        ));
+
+        document.set_attribute(el, "style", "color:red");
+        assert!(matches!(
+            document.get(el).unwrap().find_attr(&STYLE),
+            Some(AttrText::Owned(text)) if text.as_ref() == "color:red"
+        ));
+
+        document.remove_attribute(el, "style");
+        document.remove_attribute(el, "data-long");
+        document.remove_attribute(el, "data-prose");
+        document.remove_attribute(el, "data-scope");
+        assert_eq!(document.get(el).unwrap().attrs, Vec::new());
     }
 
     #[cfg(target_pointer_width = "64")]

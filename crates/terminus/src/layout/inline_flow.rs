@@ -1,74 +1,27 @@
 //! A block container: one element, its inline-level content laid out as a
 //! CSS inline formatting context.
 //!
-//! The `(block, flow)` display ([`DisplayMode::BlockFlow`]) is a block
-//! container: `display: block`, or an `inline` element no inline formatting
-//! context around it took in. css-display-3 §2.7 blockifies an `inline`
-//! child of a flex, grid, grid-lanes or linear container (the fork's
-//! `Display::is_item_container`). A relative container is not one of them,
-//! so an `inline` child of one keeps `inline`, is no inline box (its box
-//! parent is not a block container), and lays its own content out here.
-//! The `lynx` grammar parses `block` and `inline` only in the engine's own
-//! sheets; the producers are the anonymous block box CSS wraps around loose
-//! text in a flex, grid, grid-lanes, linear or relative container (CSS 2.2
-//! §9.2.1.1, css-flexbox-1 §4, css-grid-1 §6) and the HTML content the engine
-//! builds. Its content is laid out by [`seldon::text::inline`].
+//! An `inline` child of a relative container is not blockified (only flex,
+//! grid, grid-lanes and linear containers are item containers), so it is no
+//! inline box and lays its own content out here. The `lynx` grammar parses
+//! `block` and `inline` only in the engine's own sheets; the producers are
+//! the anonymous block box CSS wraps around loose text (CSS 2.2 §9.2.1.1) and
+//! the HTML content the engine builds.
 //!
-//! # The content walk
-//!
-//! By computed display, over the block's children in flat tree order:
-//!
-//! | node | role |
-//! |---|---|
-//! | text node | a run, carrying its flat parent's style |
-//! | `contents` with a string `content` list | one run of the generated text, in its own style |
-//! | `contents` without one | walked through: its children are the block's |
-//! | `inline`, not replaced | an inline box ([`is_inline_box`]): its string `content` list, else its children, between its two boundaries |
-//! | `none` | not content: hidden |
-//! | `absolute`, `fixed` | not content: an out-of-flow box, placed from where it is in the content |
-//! | anything else | one atomic inline box, laid out by its own display |
-//!
-//! The last row covers an inline-level replaced element and every
-//! block-level box — `block`, `flex`, `grid`, `grid-lanes`, `linear`,
-//! `relative`, a Lynx text element. CSS 2.2 §9.2.1.1 splits an inline box
-//! around a block-level box inside it; that is not implemented, and such a
-//! box is an atomic inline here (`docs/tracking/deviations.md`).
-//!
-//! An out-of-flow box is no content: it takes nothing from the line and
-//! white space collapses across it. Its static position (CSS 2.2 §10.3.7,
-//! §10.6.4) is its place in the content, where the content after it begins
-//! on its line (`InlineFlow::static_position`). The block lays it out when
-//! the block, or an inline box of its content, is its containing block, and
-//! otherwise records that position for the containing block above, which
-//! lays it out (`layout::hoisted`); the shared commit pass does both for
-//! either paragraph kind (`paragraph::place_and_hide`).
+//! CSS 2.2 §9.2.1.1 splits an inline box around a block-level box inside it;
+//! that is not implemented, and such a box is an atomic inline here
+//! (`docs/tracking/deviations.md`).
 //!
 //! The runs reach the paragraph through the same pieces the Lynx block uses
-//! (`crate::layout::paragraph`), and an atom is placed as a Lynx atom is
-//! (`crate::layout::text_block`): by its margin box, at the place the
-//! paragraph gave it. What differs is the walk, the parameters — CSS
-//! properties only — the inline boxes, and three things about an atom, each
-//! CSS's where a Lynx paragraph follows native Lynx:
+//! (`crate::layout::paragraph`). Where a Lynx paragraph follows native Lynx,
+//! an atom here follows CSS: an auto width shrinks to fit the line width
+//! (CSS 2.2 §10.3.9) instead of being measured once at max-content, it reads
+//! its own `vertical-align` instead of sitting on the baseline, and
+//! `position: relative` moves it (CSS 2.2 §9.4.3) instead of being ignored.
 //!
-//! - its width: an auto width shrinks to fit the width the line is laid out at (CSS 2.2 §10.3.9,
-//!   [`size_atoms`]), where a Lynx atom is measured once at max-content;
-//! - its `vertical-align`, read from its own style (`alignment-baseline` and `baseline-shift`, the
-//!   longhands the fork parses `vertical-align` into), where a Lynx atom sits on the baseline;
-//! - `position: relative`, which moves it from its place on the line (CSS 2.2 §9.4.3), where a Lynx
-//!   paragraph ignores the insets.
-//!
-//! # Inline boxes outside layout
-//!
-//! An inline box generates no layout box: its slot is hidden, or, when an
-//! atom or an out-of-flow box sits inside it, written empty at the block's
-//! border-box origin so the rounding walk reaches that box (as a Lynx
-//! paragraph's consumed scopes are). Its geometry is the
-//! paragraph's fragments ([`seldon::text::inline::InlineFragment`]), which
-//! the painter draws its background and border from, the hit test answers
-//! it from, and `Document::bounding_client_rect` unions. The paint-order
-//! build emits no record of its own for it ([`is_inline_box`]), and it clips
-//! nothing: `overflow` and paint containment do not apply to a non-atomic
-//! inline box (css-overflow-3, css-contain-2 §3.3).
+//! An inline box generates no layout box; its geometry is the paragraph's
+//! fragments. It clips nothing, since `overflow` and paint containment do not
+//! apply to a non-atomic inline box (css-overflow-3, css-contain-2 §3.3).
 
 use std::borrow::Cow;
 use std::hash::Hasher;

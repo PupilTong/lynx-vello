@@ -4,119 +4,40 @@
 //! css-grid-1 §6 lay out the text children of a flex or grid container — the
 //! rule css-grid-3's `grid-lanes` items follow, and the one the Lynx `linear`
 //! and `relative` modes take too, having none of their own: each contiguous
-//! sequence of it is wrapped in an anonymous block container, which is then
-//! one item like any element child, and a sequence holding nothing but white
-//! space renders nothing at all. The block container is the internal
-//! `(block, flow)` display, which lays its text out as a CSS inline
-//! formatting context ([`crate::layout::inline_flow`]) — not as the Lynx
+//! sequence of it is wrapped in an anonymous block container, and a sequence
+//! holding nothing but white space renders nothing at all. The container
+//! lays its text out as a CSS inline formatting context, not as the Lynx
 //! paragraph a Lynx text element lays out, whose Lynx semantics a CSS
 //! anonymous box does not have.
 //!
-//! # Sources and sequences
+//! Each box is an element node in the arenas, as a `::backdrop` is
+//! ([`crate::tree::top_layer`]), that is never in any child list, so no style
+//! traversal, selector match or DOM walk reaches it, and no script handle
+//! names it. Its parent link leads to the container, so every walk up from
+//! the box reaches the container though the container does not list it. Its
+//! children are the sources, whose own parent stays their DOM parent, which
+//! keeps a run's style the style of the element the text is in. Its style is
+//! built rather than cascaded ([`Document::anonymous_block_style`]): no rule
+//! can select an anonymous box.
 //!
-//! Text reaches an item container from two kinds of node, its **sources**:
+//! Layout reads children through an override that puts each box where its
+//! first source was, so no source reaches an item algorithm, and a text node
+//! never lays out as an empty item that takes a `gap` and a grid cell.
 //!
-//! - a text node;
-//! - a `display: contents` element whose `content` list replaces its children — how a carrier
-//!   element supplies its text as generated content rather than as a child.
-//!
-//! A **sequence** is a run of sources with no box between them. Adjacency is
-//! the box tree's: a `display: contents` element is transparent, so the
-//! sources inside it join the sequence around it; a `display: none` element
-//! generates nothing and so ends nothing; every element that generates a box
-//! — in flow or out of it — ends the sequence before it. Whether a sequence
-//! renders is css-flexbox-1 §4's test: whether any source holds a character
-//! other than white space (space, tab, line feed, carriage return).
-//!
-//! # The anonymous node
-//!
-//! Each rendering sequence is boxed by a node in the arenas, as a
-//! `::backdrop` is ([`crate::tree::top_layer`]): an element node no embedder
-//! created, with no payload, marked by its node's anonymous flag, and never
-//! in any child list, so no style traversal, selector match or DOM walk
-//! reaches it, and no script handle names it. Two links make it a box, and neither is mirrored:
-//!
-//! - Its `parent` leads to the container: the container itself, or the shadow root of a container
-//!   that hosts one — the parent whose flat-tree parent is the container either way. Every walk up
-//!   from the box — layout invalidation, `box_parent`, the containing-block lookups — reaches the
-//!   container, though the container does not list it.
-//! - Its `children` are the sources, in tree order. The inline formatting context's content walk
-//!   reads them as any block container's children, though each source's parent is still its DOM
-//!   parent — which is what keeps a run's style the style of the element the text is in
-//!   (`TextRunView`).
-//!
-//! Its style is the one CSS 2.2 §9.2.1.1 gives an anonymous box: every
-//! inherited property from the container, the initial value of every other
-//! property, and the block container display. It is built rather than
-//! cascaded ([`Document::anonymous_block_style`]): no rule can select an
-//! anonymous box.
-//!
-//! # Layout children
-//!
-//! Layout reads a node's children through `LayoutTree::children`, and a node
-//! whose flat children include a source answers an override instead: the
-//! same children with every source removed and each box inserted where its
-//! first source was. The override sits on the node whose flat children hold
-//! the source — the container, or a `display: contents` element inside it —
-//! so a transparent box is still walked exactly as before, and a box lands at
-//! the level of its first source, which the flattening walk then places at
-//! the sequence's position. No source reaches an item algorithm, so a text
-//! node never lays out as an empty item that takes a `gap` and a grid cell.
-//!
-//! # When the boxes are re-derived
-//!
-//! After the style flush and after each animation tick: the derivation reads
-//! `display` and `content`, which only a flush computes, and the box style
-//! inherits from the container's. Mutations record a node, and
-//! [`Document::rebuild_anonymous_boxes`] re-derives the boxes of every item
-//! container the records resolve to:
-//!
-//! - a node's child list or slot assignment changed (the node);
-//! - a source's text data changed (the text node);
-//! - an element was styled for the first or the last time, or its `display` or `content` changed
-//!   (the element and its flat parent: the text on both sides of it may group differently);
-//! - an element that is a container, an overridden node or a source was restyled at all (the
-//!   element: the box style may have moved with it).
-//!
-//! Every styled item container with a source has a derivation, so while no
-//! container has one, only a mutation that can give a container its first
-//! source records:
-//!
-//! - a text node, or a styled `display: contents` element, inserted under a node that may hold
-//!   loose text — not a styled paragraph, replaced element or `display: none` box;
-//! - an element styled for the first time, or with a new `display` or `content`, that holds loose
-//!   text itself, or that is a `display: contents` element passing text or generated content up to
-//!   such a node.
-//!
-//! A removal records nothing then: it can neither split nor end a sequence.
-//!
-//! A record resolves to the nearest item container at or above it, through
-//! box-less ancestors, when the boxes are re-derived rather than when it is
-//! made, because only then is every style it reads current. A derivation
+//! The boxes are re-derived after the style flush and after each animation
+//! tick, because the derivation reads `display` and `content`, which only a
+//! flush computes, and the box style inherits from the container's. A
+//! mutation's record resolves to its item container then rather than when it
+//! is made, because only then is every style it reads current. A derivation
 //! reuses the container's boxes in order, so a box keeps its node, and its
 //! cached layout where nothing it holds moved.
 //!
-//! # Hit testing
+//! A hit on an anonymous box targets its container: an event's path starts
+//! at an element the embedder knows.
 //!
-//! A hit on an anonymous box targets its container
-//! ([`Document::hit_target`]): an event's path starts at an element the
-//! embedder knows. A paragraph is hit as a whole here — a hit on a Lynx text
-//! element's paragraph targets the element, not the run under the point — so
-//! the container is the element that owns every run the box shows.
-//!
-//! # Cost
-//!
-//! A document whose text is all in paragraphs records nothing: per mutation
-//! it pays an emptiness test and, for an inserted text node or a box-shape
-//! restyle, a look at one style, plus for a restyled item container one pass
-//! over its flat children. Every document pays one flag test per
-//! `LayoutTree::children` call (a node's `may_override_children`; only a node
-//! that holds loose text looks its override up) and one emptiness test per
-//! freed node. Once a container has sources, the document pays one push per
-//! child-list change and box-shape restyle, and per edit of a source; after a
-//! flush that recorded anything, one walk up per record and, for each
-//! container the records resolve to, one pass over its flat children — which
-//! ends there unless one is a text node or a `display: contents` element.
+//! A document whose text is all in paragraphs records nothing: it pays an
+//! emptiness test per mutation and one flag test per `LayoutTree::children`
+//! call.
 
 use std::sync::LazyLock;
 
@@ -623,7 +544,7 @@ impl<T: Sync> Document<T> {
             self.invalidate_layout(container);
         }
         if relayout || placed.restyled {
-            self.note_visual_mutation();
+            self.record_harvested_visual_dirty(!relayout && placed.paint_only);
         }
         relayout
     }
@@ -656,6 +577,7 @@ impl<T: Sync> Document<T> {
             owners: Vec::with_capacity(sequences.len()),
             relayout: moved,
             restyled: false,
+            paint_only: true,
         };
         for sequence in sequences {
             if !sequence.renders {
@@ -674,18 +596,28 @@ impl<T: Sync> Document<T> {
             if regrouped {
                 node.children.clone_from(&sequence.sources);
             }
-            let damage = match node.layout_computed_style_arc() {
-                None => Some(true),
-                Some(old) if Arc::ptr_eq(old, &style) => None,
-                Some(old) => StyleDamage::from_style_change(
-                    ServoRestyleDamage::compute_style_difference::<&Node<T>>(old, &style).damage,
-                    false,
-                )
-                .map(StyleDamage::needs_relayout),
+            let (damage, paint_only) = match node.layout_computed_style_arc() {
+                None => (Some(true), false),
+                Some(old) if Arc::ptr_eq(old, &style) => (None, true),
+                Some(old) => {
+                    let paint_only =
+                        crate::style::damage::is_paint_only_change(old, &style, false, false);
+                    let damage = StyleDamage::from_style_change(
+                        ServoRestyleDamage::compute_style_difference::<&Node<T>>(old, &style)
+                            .damage,
+                        false,
+                        paint_only,
+                    );
+                    (
+                        damage.map(StyleDamage::needs_relayout),
+                        damage.is_some_and(StyleDamage::is_paint_only),
+                    )
+                }
             };
             if damage.is_some() {
                 node.replace_pseudo_style(style.clone());
                 placed.restyled = true;
+                placed.paint_only &= paint_only;
             }
             if damage.is_some() || moved || regrouped {
                 self.layout_state_mut().mark_text_dirty(anonymous_box);
@@ -713,6 +645,7 @@ struct Placed {
     owners: Vec<Option<NodeId>>,
     relayout: bool,
     restyled: bool,
+    paint_only: bool,
 }
 
 fn overrides<T>(

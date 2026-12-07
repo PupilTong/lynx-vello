@@ -229,7 +229,18 @@ and so does every realm registered on the path, a card's own
 one that kept it from script). `skipped` is the event's W3C member and the
 Lynx `detail` is `{}`. `bubbles = true` is a recorded choice where the spec is
 silent (Chromium bubbles, WebKit and Gecko do not); `composed = false`; nothing
-cancelable. The painting
+cancelable.
+
+A commit that stops at `terminus`'s relevance pass cap leaves relevance owed,
+and `MainThreadRuntime::begin_frame` resumes it only once that entry has taken
+the queued changes. Until the list's listener has built the cells it revealed,
+those placeholders are empty and lay out at 0px, so a resumed determination
+would reveal every placeholder below them and build the whole list. Whether a
+frame tick or the entry reached the main thread first depended on thread
+timing; the `basic-element-list-estimated-main-axis-size-px` card failed on CI
+whenever the tick arrived first. The entry's own commit continues the
+determination after the build, and a later tick resumes whatever is still
+owed. The painting
 side routes against the *name* set, and the painter is told whether a name
 is routed only when the name's document-wide registration count crosses
 zero — its first registration anywhere added and its last removed — which

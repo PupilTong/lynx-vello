@@ -1,14 +1,9 @@
 //! The `@font-face` loader seam, driven end to end through a real view.
 //!
-//! What the pieces are: `terminus` reports the rules a mounted sheet declared
-//! ([`terminus::link::Document::take_font_face_requests`]), the page's epilogue spawns
-//! one task per rule, each task asks the host for
-//! [`SourceRequest::Font`](crate::resource::SourceRequest::Font) in author
-//! order, and the first answer is registered under the declared family. These
-//! tests are about the joins between them, so they measure text: the vendored
-//! Ahem face's glyphs are solid em squares, so a run shaped with it is exactly
-//! its glyph count times its font size and nothing else in a test process
-//! produces that number.
+//! These tests are about the joins between `terminus`, the page's epilogue
+//! and the host, so they measure text: the vendored Ahem face's glyphs are
+//! solid em squares, so a run shaped with it is exactly its glyph count times
+//! its font size and nothing else in a test process produces that number.
 
 use std::time::{Duration, Instant};
 

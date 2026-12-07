@@ -1,14 +1,12 @@
 //! `NativeModules.ExplorerModule`, the host module the Lynx Explorer homepage
 //! (`packages/explorer-homepage`, `packages/explorer-lib`) calls, for the
-//! GitHub Pages demo. Compiled into the browser build with the
-//! `explorer-module` feature, and into this crate's native tests.
+//! GitHub Pages demo.
 //!
 //! The module runs inside `LynxView::pump` on the Render Worker, which has no
 //! `document`, no `localStorage` and no template loader of the page's. So
 //! [`ExplorerModule::invoke`] reads and checks each call's arguments here and
 //! hands the page, through an [`ExplorerPage`], only what the page alone can
-//! do: open a template, store a preference, and show a status text. The
-//! methods that only log, log on the Render Worker's console.
+//! do.
 //!
 //! No method answers its caller: none of the Explorer's calls passes a
 //! function argument, and `readFromLocalStorage` and `getSettingInfo` exist so

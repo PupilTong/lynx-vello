@@ -1,40 +1,21 @@
 //! An outermost `svg` element's recording as items of the paint order.
 //!
-//! The element is a leaf box (`crate::svg::root`); its descendants have no
-//! box and no item of their own in the stacking walk. After the element's
-//! own box item, [`plan_root`] appends what its recording
-//! (`crate::svg::present`) draws, in the recording's order, which is
-//! document order and SVG's paint order: no `z-index` and no stacking
-//! context applies below the root.
+//! The element is a leaf box; its descendants have no box and no item of
+//! their own in the stacking walk. What its recording draws is appended after
+//! the element's own box item in the recording's order, which is document
+//! order and SVG's paint order: no `z-index` and no stacking context applies
+//! below the root.
 //!
-//! - Each path and text item becomes one [`PaintItem`] of kind [`PaintItemKind::Svg`], whose node
-//!   is the element it was recorded from. Its world matrix is the root's border-box world, then the
-//!   map from the recording's viewport onto the border box ([`RootPlacement::map`]), then the
-//!   item's absolute transform, then the origin of its ink rectangle ([`crate::svg::ink_extent`]),
-//!   whose size is the item's: culling and group bounds read `matrix × size`, so they hold the
-//!   item's strokes and text. It is not hit-testable, and takes the root's space and scroll slot.
-//! - Each layer push and its matching pop become one [`RenderLayer`] of kind [`LayerKind::Svg`]
-//!   around the contiguous run of items between them, nested in the layers open around it, the
-//!   root's own group included. Its matrix places its shape's bounding box as an item's places its
-//!   ink rectangle.
-//! - Every item and layer is clipped to what the recording is clipped to as an image of the root's
-//!   natural size: the content box's shape and the destination rectangle
-//!   ([`RootPlacement::clips`]), one or two [`ClipNode`]s inside the root's own clip chain, in the
-//!   root box's space.
-//! - Each element the recording marks as animating `transform` or `opacity` ([`Animated`]) asks for
-//!   an animation slot as a CSS box that is a stacking context does ([`allocate_animation_slot`]):
-//!   its curve exported, its track folded by the matrix builder its recorded transform came from
-//!   ([`context_matrix`]) onto the root's world, the placement map and its parent's absolute
-//!   transform, and its ink extent standing for a box's size. With a slot, the items and layers of
-//!   its subtree take an animation space inside the one around them, so spaces nest as the elements
-//!   do, and its recorded compositing layer is the layer the curve's opacity drives
-//!   (`paint::walker`, `open_svg_scope`). A refusal leaves its items where they were, and the
-//!   element animates through main-thread ticks.
+//! An item's size is its ink rectangle's, so culling and group bounds, which
+//! read `matrix × size`, hold the item's strokes and text. Every item and
+//! layer is clipped to what the recording is clipped to as an image of the
+//! root's natural size. An element the recording marks as animating
+//! `transform` or `opacity` asks for an animation slot as a CSS box that is a
+//! stacking context does; a refusal leaves its items where they were, and the
+//! element animates through main-thread ticks.
 //!
-//! An SVG image is planned by the same function ([`plan_recording`]), from
-//! [`Document::plan_svg_image`]: the recording its isolated document filed
-//! for its root, under the identity map and world, with no root box item
-//! before the items and no clip, space, scroll slot or animation slot. The
+//! An SVG image is planned by the same function ([`plan_recording`]) with no
+//! root box item and no clip, space, scroll slot or animation slot: the
 //! image's root is not a CSS box, and nothing lays it out.
 
 use euclid::default::{Point2D, Size2D, Transform3D};
@@ -111,6 +92,7 @@ impl<T: Sync> Document<T> {
     pub(crate) fn plan_svg_image(&mut self, root: NodeId) -> PaintOrder {
         let mut order = PaintOrder::empty();
         order.commit_id = self.next_commit_id();
+        self.note_paint_order_built();
         if let Some(recording) = self.svg_recording(root) {
             let PaintOrder {
                 items,
