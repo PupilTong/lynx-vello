@@ -153,23 +153,7 @@ impl<T> LayoutTree for TreeArenas<T> {
         state: &Self::State,
         node: NodeSlot,
     ) -> SmallVec<[HoistedChild<NodeSlot>; 2]> {
-        if let Some((cached_node, revision, children)) = state
-            .hoisted_cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            && *cached_node == node
-            && *revision == state.hoisted_revision
-        {
-            return children.clone();
-        }
-        let children = hoisted::children_of(self, state, node);
-        *state
-            .hoisted_cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) =
-            Some((node, state.hoisted_revision, children.clone()));
-        children
+        hoisted::children_of(self, state, node)
     }
 
     fn reads_definiteness(&self, node: NodeSlot) -> bool {

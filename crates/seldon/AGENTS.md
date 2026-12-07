@@ -38,11 +38,11 @@ root/leaf/cache/positioned/rounding machinery, CSS Flexbox Level 1, numeric CSS
 Grid Level 2 (excluding subgrid/named areas), CSS Grid Level 3
 `display: grid-lanes` on that Grid machinery, id-constrained Starlight Relative
 Layout Level 1, and Lynx's `display: linear` algorithm and `linear-*`
-style/source protocol are live. `HoistedPass` caches `hoisted_children` across
-its loop and interleaved `before`/`inside`/`rest` calls while
-`LayoutTree::hoisted_revision` returns an unchanged monotonic `Some(rev)` token
-from the host (when `None`, `HoistedPass` falls back to re-checking once per
-batch). `LayoutOutput` carries a box's first and
+style/source protocol are live. `HoistedPass` reads `hoisted_children` once per
+batch and again only when `LayoutTree::hoisted_revision` changes, which a host
+does when laying a box out registers a box to the block or removes one; the
+value is never compared across passes, and a host answering `None` has the
+list read again after every box. `LayoutOutput` carries a box's first and
 last baselines; flexbox and grid align items by either (`baseline`, and
 `last baseline` by the user's ruling of 2026-10-16), Linear exports a first
 baseline only and Relative none, and the fork's `lynx` grammar parses

@@ -550,12 +550,6 @@ pub(crate) struct NodeLayoutState {
 
 const NO_ENTRY: u32 = u32::MAX;
 
-type HoistedCacheEntry = (
-    NodeId,
-    u64,
-    SmallVec<[seldon::tree::HoistedChild<NodeId>; 2]>,
-);
-
 pub(crate) struct DocumentLayoutState {
     index: Vec<u32>,
     entries: Vec<NodeLayoutState>,
@@ -579,7 +573,6 @@ pub(crate) struct DocumentLayoutState {
     pub(crate) anchor_buckets: AnchorBuckets,
     pub(crate) hoisted_to: FxHashMap<NodeId, SmallVec<[NodeId; 2]>>,
     pub(crate) hoisted_revision: u64,
-    pub(crate) hoisted_cache: std::sync::Mutex<Option<HoistedCacheEntry>>,
     pub(crate) in_rounding_tail: bool,
     pub(crate) text_layout_reporters: FxHashSet<NodeId>,
     pub(crate) text_layout_reports: Vec<NodeId>,
@@ -623,7 +616,6 @@ impl DocumentLayoutState {
             anchor_buckets: AnchorBuckets::default(),
             hoisted_to: FxHashMap::default(),
             hoisted_revision: 0,
-            hoisted_cache: std::sync::Mutex::new(None),
             in_rounding_tail: false,
             text_layout_reporters: FxHashSet::default(),
             text_layout_reports: Vec::new(),
@@ -717,13 +709,7 @@ impl DocumentLayoutState {
             self.anchored.remove(&slot);
         }
         self.register_hoisted(slot, None);
-        if self.hoisted_to.remove(&slot).is_some() {
-            self.hoisted_revision = self.hoisted_revision.wrapping_add(1);
-            *self
-                .hoisted_cache
-                .get_mut()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-        }
+        self.hoisted_to.remove(&slot);
         if !self.text_layout_reporters.is_empty() {
             self.text_layout_reporters.remove(&slot);
             self.text_layout_reports.retain(|node| *node != slot);
@@ -757,10 +743,6 @@ impl DocumentLayoutState {
             self.hoisted_to.entry(block).or_default().push(node);
         }
         self.hoisted_revision = self.hoisted_revision.wrapping_add(1);
-        *self
-            .hoisted_cache
-            .get_mut()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
     #[inline]
@@ -819,7 +801,6 @@ impl DocumentLayoutState {
             anchor_buckets: _,
             hoisted_to: _,
             hoisted_revision: _,
-            hoisted_cache: _,
             in_rounding_tail: _,
             text_layout_reporters: _,
             text_layout_reports: _,
@@ -886,7 +867,6 @@ impl DocumentLayoutState {
             anchor_buckets: _,
             hoisted_to: _,
             hoisted_revision: _,
-            hoisted_cache: _,
             in_rounding_tail: _,
             text_layout_reporters: _,
             text_layout_reports: _,

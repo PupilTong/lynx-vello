@@ -532,72 +532,32 @@ impl HoistedPass {
         to: usize,
         block: &impl Fn(T::NodeId, &AbsoluteContainingBlock) -> AbsoluteContainingBlock,
     ) {
-        let containing_block = self.containing_block;
-        let border = self.border;
-        let mut cached: Option<smallvec::SmallVec<[crate::tree::HoistedChild<T::NodeId>; 2]>> =
-            None;
-        let mut cached_revision: Option<u64> = None;
+        let mut revision = tree.hoisted_revision(state, node);
+        let mut hoisted = tree.hoisted_children(state, node);
         let mut done = 0;
         loop {
-            let revision = tree.hoisted_revision(state, node);
-            let hoisted = match (revision, &cached, cached_revision) {
-                (Some(rev), Some(list), Some(cached_rev)) if rev == cached_rev => list,
-                _ => {
-                    cached_revision = revision;
-                    cached.insert(tree.hoisted_children(state, node))
-                }
+            let Some(child) = hoisted
+                .iter()
+                .filter(|child| (from..to).contains(&child.via))
+                .nth(done)
+                .copied()
+            else {
+                return;
             };
-            let len = hoisted.len();
-            let mut idx = 0;
-            let skip = done;
-            let mut skipped = 0;
-            while idx < len {
-                let child = hoisted[idx];
-                idx += 1;
-                if !(from..to).contains(&child.via) {
-                    continue;
-                }
-                if skipped < skip {
-                    skipped += 1;
-                    continue;
-                }
-                lay_out_hoisted(
-                    tree,
-                    state,
-                    node,
-                    child.node,
-                    &block(child.node, &containing_block),
-                    border,
-                );
-                done += 1;
-                if let (Some(expected), Some(actual)) =
-                    (cached_revision, tree.hoisted_revision(state, node))
-                    && expected != actual
-                {
-                    break;
-                }
+            lay_out_hoisted(
+                tree,
+                state,
+                node,
+                child.node,
+                &block(child.node, &self.containing_block),
+                self.border,
+            );
+            done += 1;
+            let current = tree.hoisted_revision(state, node);
+            if current.is_none() || current != revision {
+                revision = current;
+                hoisted = tree.hoisted_children(state, node);
             }
-            if idx < len {
-                continue;
-            }
-            if let (Some(expected), Some(actual)) =
-                (cached_revision, tree.hoisted_revision(state, node))
-                && expected != actual
-            {
-                continue;
-            }
-            if cached_revision.is_none() && done > 0 {
-                let fresh = tree.hoisted_children(state, node);
-                let total = fresh
-                    .iter()
-                    .filter(|child| (from..to).contains(&child.via))
-                    .count();
-                cached = Some(fresh);
-                if total > done {
-                    continue;
-                }
-            }
-            return;
         }
     }
 }
@@ -2474,7 +2434,7 @@ mod tests {
         let mut pass = HoistedPass::new(Size::new(100.0, 100.0), Edges::ZERO, false, None);
         pass.rest(&tree, &mut state, 0);
         assert_eq!(*tree.laid_out_order.borrow(), vec![1, 2, 3, 4]);
-        assert_eq!(tree.hoisted_calls.get(), 2);
+        assert_eq!(tree.hoisted_calls.get(), 5);
     }
 
     #[test]
