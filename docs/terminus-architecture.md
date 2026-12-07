@@ -289,6 +289,23 @@ document. That keeps the `SharedRwLock`, the base URL, and stylo's own rule
 types inside the crate while letting the layer above skip the sheet, at-rule,
 and declaration-block parsers.
 
+Element attributes (`Node::attrs`) are stored in `Vec<Attribute>` (`24` bytes
+inline on `Node`, preserving `Node` stride) where each `Attribute` pairs a
+`LocalName` with `AttrText`: `Interned(Atom)` or `Owned(Box<str>)`.
+`AttrText::from_str` interns non-`style` attribute values into `Atom` only when
+`len <= MAX_INTERNED_ATTR_BYTES` (64 bytes) and the value contains no ASCII
+whitespace (`<= 7`-byte tokens pack inline in `Atom`), while values with
+whitespace, values over 64 bytes, and non-empty `style` attributes
+(`set_inline_style`) stay `AttrText::Owned(Box<str>)` so prose, inline CSS,
+and long payloads never pollute the process-wide `string_cache` atom table.
+`TElement::each_attr_name` yields `&LocalName` directly with no re-interning,
+`Element::attr_matches` matches exact case-sensitive `[attr="val"]` selectors by
+`Atom` word equality for `AttrText::Interned` (falling back to `&str`
+comparison for `AttrText::Owned` and `attribute_text` for lazily serialized
+`class`/`style` entries), and invalidation snapshots (`build_snapshot`) emit
+`AttrValue::Atom` handles for interned values, `AttrValue::String` for owned
+values, `TokenList` for `part`, and empty `TokenList` for `class=""`.
+
 A document's style traversal runs on the workers `Document::set_style_pool`
 gives it and on no others: one `StylePool` per document, moved in rather than
 shared, which lets two documents restyle at the same time with nothing
