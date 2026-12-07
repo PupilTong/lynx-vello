@@ -1192,7 +1192,15 @@ marginless crop — renders an entry that `reads_canvas` over the canvas colour
 `prepare` is given and every other over transparent black, and skips the
 whole gaussian at σ = 0, which only a colour-only `backdrop-filter` reaches. It still knows nothing about nodes, computed styles, layout or paint
 order — the frame hands it device-pixel geometry and an opaque op range — and
-nothing else in `render` names a frame at all. `Headless::new` reports `NoAdapter`; every GPU-backed test
+nothing else in `render` names a frame at all. `FilterTextures` caches each internal plane's `@group(0)` `(texture, sampler)`
+bind groups (`clamp` and `mirror`) and packs every pass's `Params` into one
+dynamic-offset `@group(1)` buffer upload per baked group; each baked blur group
+submits its own command encoder before the next group writes uniform staging at
+offset 0. It immediately releases all banks and the uniform buffer on frames
+with zero filter groups, releases surplus banks when the active group count
+shrinks, and drops intermediate scratch planes (`target`, `levels`, `pong`) while
+keeping the cached `output` texture for any active bank that did not re-bake on
+the current frame. `Headless::new` reports `NoAdapter`; every GPU-backed test
 treats that as a hard failure, including in CI.
 
 ## Top layer and `::backdrop`

@@ -36,7 +36,8 @@ struct Params {
 
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var source_sampler: sampler;
-@group(0) @binding(2) var<uniform> params: Params;
+
+@group(1) @binding(0) var<uniform> params: Params;
 
 // One oversized triangle covering the whole clip volume, so no vertex buffer
 // and no index buffer exist anywhere in this module.
