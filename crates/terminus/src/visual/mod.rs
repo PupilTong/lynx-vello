@@ -42,9 +42,11 @@
 //! - `content-visibility: auto` boxes moved into or out of the region by a reveal are re-determined
 //!   by the next commit, not this one: not re-asking a box within a commit is what bounds the pass
 //!   loop. Browsers have the same one-update lag.
-//! - No incremental visual order: every visual mutation rebuilds the whole order, and invalidation
-//!   is one dirty bit ([`Document::needs_render`]). `StyleDamage`'s repaint and stacking classes
-//!   are what a tiered scheme would key on; nothing on this path reads them today.
+//! - No incremental patching of the visual order: a change to anything the order caches (structure,
+//!   layout, scroll windows, relevance, a property it reads) rebuilds it whole. A change that only
+//!   repaints reuses the retained order and records the display list again.
+//!   `style::damage::is_paint_only_change` decides which, and answers "rebuild" for every property
+//!   it does not list.
 
 pub(crate) mod anchored;
 mod build;
@@ -90,7 +92,7 @@ use crate::paint::display_list::DisplayList;
 use crate::render::image::{DocumentRequest, FrameImages, ImageEvent, ImageStatus};
 use crate::scroll::initial_target::InitialTarget;
 use crate::scroll::{AutoScrollRequest, SnapAxis, SnapPoint};
-use crate::tree::document::{Document, NodeId};
+use crate::tree::document::{Document, NodeId, VisualDirty};
 
 #[derive(Debug)]
 pub(crate) struct PaintOrder {
@@ -751,6 +753,7 @@ impl<T: Sync> Document<T> {
         let (mut frame, scratch) = build::build(self, scratch, buffers);
         self.painter.get_mut().restore_build_scratch(scratch);
         frame.bind_scroll_timelines(&mut self.animations_mut().timelines.painted);
+        self.note_paint_order_built();
         frame
     }
 
@@ -805,21 +808,54 @@ impl<T: Sync> Document<T> {
             self.layout();
         }
         self.record_last_successful_options();
-        let commit_id = self.next_commit_id();
-        let frame_build_start = self.commit_timer.close();
-        let frame = self.build_frame_with_relevance();
-        self.retain_scroll_requests(|node| frame.slot_of(node).is_some());
-        let (animations_active, needs_main_ticks) = self.refresh_animation_activity(Some(&frame));
+        debug_assert!(
+            self.visual_dirty_level() != VisualDirty::PendingStyle,
+            "render reached frame selection with an unharvested style mutation"
+        );
         let viewport = self.viewport_size();
         let device_pixel_ratio = self.device_pixel_ratio();
+        let order_commit_id = self.paint_order_commit_id();
+        let reused = (self.visual_dirty_level() == VisualDirty::Paint)
+            .then(|| {
+                let candidate = self
+                    .painter
+                    .get_mut()
+                    .frame()
+                    .filter(|prev| {
+                        prev.order.commit_id() == order_commit_id
+                            && prev.viewport() == viewport
+                            && prev.device_pixel_ratio().to_bits() == device_pixel_ratio.to_bits()
+                    })
+                    .map(|prev| Arc::clone(&prev.order))?;
+                let scroll_matches = candidate.slots().iter().all(|slot| {
+                    let current = self.scroll_offset(slot.node);
+                    slot.offset.x.to_bits() == current.x.to_bits()
+                        && slot.offset.y.to_bits() == current.y.to_bits()
+                });
+                scroll_matches.then_some(candidate)
+            })
+            .flatten();
+        let commit_id = self.next_commit_id();
+        let frame_build_start = self.commit_timer.close();
+        let frame = if let Some(reused) = reused {
+            reused
+        } else {
+            let built = Arc::new(self.build_frame_with_relevance());
+            self.retain_scroll_requests(|node| built.slot_of(node).is_some());
+            built
+        };
+        let (animations_active, needs_main_ticks) = self.refresh_animation_activity(Some(&frame));
         let needs_main_ticks = needs_main_ticks || self.arenas().relevance_owed();
         self.painter.borrow_mut().paint(
             self,
             frame,
-            animations_active,
-            needs_main_ticks,
-            viewport,
-            device_pixel_ratio,
+            crate::paint::painter::CommitMeta {
+                commit_id,
+                animations_active,
+                needs_main_ticks,
+                viewport,
+                device_pixel_ratio,
+            },
         );
         if let Some(start) = frame_build_start {
             self.commit_timer.finish(commit_id, start);
@@ -973,7 +1009,7 @@ impl<T> Document<T> {
                 continue;
             };
             settled.push((Arc::clone(source), status));
-            self.note_visual_mutation();
+            self.note_paint_mutation();
         }
         settled
     }

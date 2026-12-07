@@ -92,6 +92,7 @@ impl<T: Sync> Document<T> {
     pub(crate) fn plan_svg_image(&mut self, root: NodeId) -> PaintOrder {
         let mut order = PaintOrder::empty();
         order.commit_id = self.next_commit_id();
+        self.note_paint_order_built();
         if let Some(recording) = self.svg_recording(root) {
             let PaintOrder {
                 items,

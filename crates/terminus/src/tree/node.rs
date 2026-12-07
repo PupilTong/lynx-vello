@@ -208,6 +208,7 @@ pub(crate) struct StyleRefresh {
     pub(crate) paragraph_limits_changed: bool,
     pub(crate) containing_block_changed: bool,
     pub(crate) box_tree_changed: bool,
+    pub(crate) paint_only: bool,
     pub(crate) first: bool,
 }
 
@@ -217,6 +218,7 @@ impl StyleRefresh {
         paragraph_limits_changed: false,
         containing_block_changed: false,
         box_tree_changed: false,
+        paint_only: true,
         first: false,
     };
 }
@@ -822,12 +824,23 @@ impl<T> Node<T> {
                 if Arc::ptr_eq(old, new) {
                     StyleRefresh::UNCHANGED
                 } else {
+                    let paragraph_limits_changed =
+                        crate::layout::paragraph_limits_changed(old, new);
+                    let inline_truncation_changed =
+                        crate::layout::inline_truncation_changed(old, new);
+                    let paint_only = crate::style::damage::is_paint_only_change(
+                        old,
+                        new,
+                        paragraph_limits_changed,
+                        inline_truncation_changed,
+                    );
                     StyleRefresh {
                         changed: true,
-                        paragraph_limits_changed: crate::layout::paragraph_limits_changed(old, new),
+                        paragraph_limits_changed,
                         containing_block_changed: false,
                         box_tree_changed: *old.get_display() != *new.get_display()
                             || old.get_counters().content != new.get_counters().content,
+                        paint_only,
                         first: false,
                     }
                 }
@@ -837,6 +850,7 @@ impl<T> Node<T> {
                 paragraph_limits_changed: false,
                 containing_block_changed: false,
                 box_tree_changed: true,
+                paint_only: false,
                 first: old.is_none(),
             },
         };

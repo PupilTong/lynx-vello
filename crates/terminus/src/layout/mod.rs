@@ -31,7 +31,7 @@ use stylo::servo_arc::Arc;
 pub(crate) use self::style::{
     DisplayMode, StyleView, box_parent, converts_tail_color, display_mode,
     establishes_absolute_containing_block, establishes_fixed_containing_block, generates_no_box,
-    paragraph_limits_changed, reads_percentage_basis, skips_contents,
+    inline_truncation_changed, paragraph_limits_changed, reads_percentage_basis, skips_contents,
 };
 use crate::clock::ClockInstant;
 use crate::render::image::ImageStatus;
@@ -118,6 +118,7 @@ impl<T: Sync> Document<T> {
         self.arenas_mut().publish_committed_boxes(resized);
         self.clear_relayout_roots();
         self.mark_layout_complete(viewport, scale);
+        self.note_visual_mutation();
         self.resizes.note_layout();
     }
 
@@ -264,7 +265,7 @@ impl<T> Document<T> {
             self.invalidate_layout(id);
         }
         if was_replaced == is_replaced {
-            self.note_visual_mutation();
+            self.note_paint_mutation();
         } else {
             self.invalidate_layout(id);
         }

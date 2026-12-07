@@ -265,7 +265,7 @@ impl<T: Sync> Document<T> {
                     .isolated
                     .image(&mut self.layout_state_mut().text_context);
                 self.images.replace_vector(source, image);
-                self.note_visual_mutation();
+                self.note_paint_mutation();
                 tick.restyled += moved.restyled;
             }
             let runs = animated.isolated.runs();

@@ -2136,3 +2136,61 @@ fn the_used_user_select_decides_and_a_freed_root_ends_its_session() {
     assert_eq!(doc.selection_host(), None, "freed");
     assert!(took_selectionchange(&mut doc));
 }
+
+#[test]
+fn focus_and_unfocus_mark_full_visual_mutation() {
+    use std::sync::Arc;
+
+    use crate::tree::document::VisualDirty;
+
+    let mut doc = document();
+    let page = doc.document_element().id();
+    let host_a = doc.create_element("view", ());
+    doc.set_attribute(host_a, "contenteditable", "");
+    doc.append_child(page, host_a);
+    let host_b = doc.create_element("view", ());
+    doc.set_attribute(host_b, "contenteditable", "");
+    doc.append_child(page, host_b);
+
+    let initial = doc.commit();
+    assert_eq!(doc.visual_dirty_level(), VisualDirty::Clean);
+
+    assert!(doc.focus(host_a));
+    assert_eq!(doc.visual_dirty_level(), VisualDirty::Full);
+    let focused_a = doc.commit();
+    assert!(!Arc::ptr_eq(&initial.order, &focused_a.order));
+    assert_eq!(doc.visual_dirty_level(), VisualDirty::Clean);
+
+    assert!(doc.focus(host_b));
+    assert_eq!(doc.visual_dirty_level(), VisualDirty::Full);
+    let focused_b = doc.commit();
+    assert!(!Arc::ptr_eq(&focused_a.order, &focused_b.order));
+    assert_eq!(doc.visual_dirty_level(), VisualDirty::Clean);
+
+    assert!(doc.blur());
+    assert_eq!(doc.visual_dirty_level(), VisualDirty::Full);
+    let blurred = doc.commit();
+    assert!(!Arc::ptr_eq(&focused_b.order, &blurred.order));
+    assert_eq!(doc.visual_dirty_level(), VisualDirty::Clean);
+
+    doc.add_stylesheet(
+        "[contenteditable]:focus { background-color: rgb(25, 90, 180); }",
+        StylesheetOrigin::Author,
+    );
+    let styled_base = doc.commit();
+    assert_eq!(doc.visual_dirty_level(), VisualDirty::Clean);
+
+    assert!(doc.focus(host_a));
+    assert_eq!(doc.visual_dirty_level(), VisualDirty::Full);
+    doc.layout();
+    assert_eq!(doc.visual_dirty_level(), VisualDirty::Full);
+    let styled_focused = doc.commit();
+    assert!(!Arc::ptr_eq(&styled_base.order, &styled_focused.order));
+
+    assert!(doc.blur());
+    assert_eq!(doc.visual_dirty_level(), VisualDirty::Full);
+    doc.layout();
+    assert_eq!(doc.visual_dirty_level(), VisualDirty::Full);
+    let styled_blurred = doc.commit();
+    assert!(!Arc::ptr_eq(&styled_focused.order, &styled_blurred.order));
+}

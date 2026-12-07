@@ -937,15 +937,38 @@ rendered at instead of collapsing to its estimate.
 
 `Document<T>` owns one private concrete `Painter`
 (`crates/terminus/src/paint/painter.rs`), including its reusable walk scratch, its
-retained `DisplayList`, and the `Arc<CommittedFrame>` it retains. `render`
-privately builds `PaintOrder` and invokes that painter only for a dirty scene;
-it records which private visual epoch its scene represents, so
+retained `DisplayList`, and the `Arc<CommittedFrame>` it retains. Visual
+invalidation uses a four-state `VisualDirty` lattice (`Clean`, `PendingStyle`,
+`Paint`, `Full`): structural DOM, layout, scroll, focus/blur, relevance, SVG, and
+`PaintOrder`-cached style mutations mark `Full` (rebuilding `Arc<PaintOrder>`);
+pure paint updates (`color`, `background-*`, `outline-*`, image
+arrivals, editing caret/selection changes, devtools highlights) mark `Paint`
+without leaving `PendingStyle` or `Full`; and style-invalidating setters
+(`ensure_snapshot`, `update_element_state`, inline-style setters, attribute
+writes) upgrade `Clean | Paint -> PendingStyle` while keeping `Full` as `Full`.
+The four harvest sites (`harvest_style_damage`, `harvest_animation_damage`,
+`apply_anonymous_boxes`, `restyle_backdrops`) resolve `PendingStyle` through
+`Document::record_harvested_visual_dirty`: `StyleDamage::from_style_change`
+never downgrades Stylo's `RELAYOUT`, `RECALCULATE_OVERFLOW`, or
+`REBUILD_STACKING_CONTEXT` damage to `REPAINT`, keeps `REPAINT` only when
+`!paragraph_limits_changed && is_paint_only_change(...)`, and upgrades any
+`REPAINT` with `!is_paint_only_change(...)` (`opacity`, `filter`,
+`backdrop-filter`, `mix-blend-mode`, `pointer-events`, `visibility`,
+`inherited-svg`, etc.) to `REBUILD_STACKING_CONTEXT` (`Full`).
+`flush_styles_with_damage_sink` also resolves any remaining `PendingStyle` (for
+example from unmatched or detached setters), and `render` asserts
+`self.visual_dirty != VisualDirty::PendingStyle` before frame selection. On
+`VisualDirty::Paint`, `render` reuses the retained `Arc<PaintOrder>` when its
+`paint_order_commit_id`, viewport, device pixel ratio, and every `ScrollSlot`
+offset still match, skipping `build_frame_with_relevance` and invoking
+`FramePainter::paint` under a new `commit_id` (checking `paint_order_commit_id`
+in `assert_visually_fresh` so stale `PaintOrder`s still fail closed).
 `render`/`needs_render` own retained-scene scheduling without publishing that
-epoch. `commit` publishes the same retained `Arc`, whose tables answer hit
-tests and scroll-chain walks with no document; `committed_frame` hands it back,
-and `scene` lends a guarded shared borrow. There is no renderer type parameter,
-`DocumentRenderer` trait, `with_renderer`, public Painter, public visual epoch,
-or public paint-order constructor.
+epoch. `commit` publishes the same retained `Arc`, whose tables answer hit tests
+and scroll-chain walks with no document; `committed_frame` hands it back, and
+`scene` lends a guarded shared borrow. There is no renderer type parameter,
+`DocumentRenderer` trait, `with_renderer`, public Painter, public visual epoch, or
+public paint-order constructor.
 
 **The frame is baked unscrolled** and carried split — per-space scene fragments
 plus a compose program — so a consumer composes at its own current offsets per

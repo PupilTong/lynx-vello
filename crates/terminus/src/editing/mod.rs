@@ -312,7 +312,7 @@ impl<T> Document<T> {
         }
         self.editing.session = Some(Session::selectable(root));
         self.editing.selectionchange_pending = true;
-        self.note_visual_mutation();
+        self.note_paint_mutation();
         true
     }
 
@@ -332,7 +332,7 @@ impl<T> Document<T> {
     fn end_session(&mut self) {
         self.editing.session = None;
         self.editing.selectionchange_pending = true;
-        self.note_visual_mutation();
+        self.note_paint_mutation();
     }
 
     pub(crate) fn session_text(&self, session: &Session) -> String {

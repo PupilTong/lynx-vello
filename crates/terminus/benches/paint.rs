@@ -535,6 +535,23 @@ fn frame_background_flip(bencher: divan::Bencher<'_, '_>) {
     });
 }
 
+#[divan::bench(args = ["paint_only", "full_rebuild"])]
+fn frame_paint_only_background(bencher: divan::Bencher<'_, '_>, mode: &str) {
+    let full_rebuild = match mode {
+        "paint_only" => false,
+        "full_rebuild" => true,
+        other => panic!("unexpected mode: {other}"),
+    };
+    let page = list_page(512);
+    let row = page.visible_row;
+    bench_frames(bencher, page.dom, Staleness::Repaints, move |dom, phase| {
+        dom.set_inline_style_property(row, "background-color", flip_color(phase));
+        if full_rebuild {
+            dom.note_scroll_windows_stale();
+        }
+    });
+}
+
 #[divan::bench]
 fn frame_transform_flip(bencher: divan::Bencher<'_, '_>) {
     let (page, card) = card_page(CARDS);
