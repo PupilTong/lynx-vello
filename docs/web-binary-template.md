@@ -145,9 +145,12 @@ sort in `flattened_style_info.rs`). Both drive scoping: each style rule of a
 fragment is repeated once per fragment that imports it, transitively and
 itself included, with `:where([l-css-id="N"])` on the subject compound for
 every importer `N` other than 0 (`style_info_decoder.rs:193-221`). This
-engine's `crates/bobcat-source/src/lower_style.rs` does the same, except that
-a rule whose importers include 0 keeps only its unchanged selector: the
-guarded copies web-core adds beside it match a subset of the same elements.
+engine's `crates/bobcat-source/src/lower_style.rs` preserves the same
+matching and cascade order in compact form: a rule whose importers include 0
+keeps only its unchanged selector (the guarded copies web-core adds beside it
+match a subset of the same elements), and any other scoped rule emits each
+selector once with a single `:where([l-css-id="1"],[l-css-id="2"],...)` guard
+listing all transitive importers in ascending id order.
 
 ### CustomSectionsStyleInfo: the CSS custom sections, rkyv-serialized
 
