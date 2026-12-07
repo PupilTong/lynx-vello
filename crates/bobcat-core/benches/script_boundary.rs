@@ -25,6 +25,8 @@ use std::sync::Arc;
 
 use bobcat_core::bench_support::ScriptHarness;
 
+use crate::steps::harness_with_step;
+
 const ROWS: usize = 200;
 
 fn snapshot_source(rows: usize) -> String {
@@ -59,15 +61,6 @@ fn snapshot_source(rows: usize) -> String {
         }};
         "
     )
-}
-
-fn harness_with_step(source: &str, step_module: &str) -> ScriptHarness {
-    let mut harness = ScriptHarness::new();
-    harness.boot(source);
-    harness.evaluate("setTimeout(() => {}, 0);");
-    harness.run_due_timers();
-    harness.evaluate(&format!("{step_module}\nsetTimeout(step, 0);\n"));
-    harness
 }
 
 #[divan::bench]
