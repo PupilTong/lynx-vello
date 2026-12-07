@@ -1830,7 +1830,9 @@ impl MainThreadRuntime {
         slot.timeline_milliseconds = now * 1000.0;
         let document = slot.document_mut();
         let _ = document.advance_animations(now);
-        document.resume_relevance();
+        if !document.has_pending_content_visibility_changes() {
+            document.resume_relevance();
+        }
     }
 
     pub(crate) fn vsync(
