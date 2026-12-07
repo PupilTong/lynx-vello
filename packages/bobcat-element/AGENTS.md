@@ -141,6 +141,17 @@ for a canvas already transferred (`crates/bobcat-core/docs/canvas.md`,
 Rust's Worker transport. See `docs/node-query-runtime.md` for the supported
 fields, callback semantics and remaining boundaries.
 
+The package also owns the `<list>` lazy-cell protocol
+(`update-list-info` / `__UpdateListCallbacks`): `insertAction` writes
+`<list-item l-list-placeholder>` nodes carrying platform info and marks the
+list `l-lazy-cells` so UA CSS (`tree/list.rs`) keys placeholder sizing and
+`overflow-anchor: none` on `[l-list-placeholder]` rather than `:empty`,
+preventing empty built `<list-item />` cells from snapping back to `100cqh`
+or their estimate. On `contentvisibilityautostatechange`, revealed placeholders
+(`skipped: false`) build their cells through `componentAtIndex` and
+`fillAround` (and `buildCell` strips `l-list-placeholder`), detaching the
+listener once all placeholders are built (`countPlaceholders === 0`).
+
 The package also owns the event half: a handle is an `EventTarget`, its
 listeners are closures filed on the handle itself under a realm-local symbol,
 and `__AddEventListener` / `__RemoveEventListener` keep the standard's
