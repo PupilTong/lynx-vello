@@ -9,14 +9,19 @@
 //! startup.
 //!
 //! Only the "easy" interface is used, one blocking transfer per call, on a
-//! thread of the fetcher's blocking pool. The byte-tier lookup, the
-//! transfer and the cache write are one synchronous transaction on that
-//! thread.
+//! thread of the fetcher's blocking pool. Idle easy handles are pooled (up to
+//! [`MAX_IDLE_HANDLES`], LIFO) and reset with `curl_easy_reset` before reuse,
+//! with `CURLOPT_MAXCONNECTS` set to `2` so at most 16 idle sockets are
+//! retained across the pool while preserving live keep-alive connections, TLS
+//! session IDs, and DNS entries across sequential requests. The byte-tier
+//! lookup, the transfer and the cache write are one synchronous transaction on
+//! that thread.
 //!
 //! The streaming GET an `EventSource` reads sends each body chunk through a
 //! bounded channel, so a slow reader holds the transfer. libcurl calls the
 //! progress callback at least once a second, which is where the transfer
-//! notices that its reader is gone or that no head arrived in time.
+//! notices that its reader is gone or that no head arrived in time. Its easy
+//! handle stays outside the pool: it lives as long as its stream does.
 
 #![expect(
     unsafe_code,
@@ -26,7 +31,7 @@
 
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -107,6 +112,7 @@ pub struct HttpResponse {
 
 type Handle = *mut c_void;
 type EasyInit = unsafe extern "C" fn() -> Handle;
+type EasyReset = unsafe extern "C" fn(Handle);
 type EasyCleanup = unsafe extern "C" fn(Handle);
 type EasySetopt = unsafe extern "C" fn(Handle, c_int, ...) -> c_int;
 type EasyPerform = unsafe extern "C" fn(Handle) -> c_int;
@@ -119,13 +125,91 @@ type SlistFreeAll = unsafe extern "C" fn(*mut c_void);
 type DataCallback = unsafe extern "C" fn(*mut c_char, usize, usize, *mut c_void) -> usize;
 type ProgressCallback = unsafe extern "C" fn(*mut c_void, i64, i64, i64, i64) -> c_int;
 
+const MAX_IDLE_HANDLES: usize = 8;
+
+struct EasyHandle(Handle);
+
+// SAFETY: A libcurl easy handle is not bound to the thread that created it;
+// libcurl permits transferring an idle handle across threads provided only one
+// thread touches it at a time and `curl_easy_reset` has cleared all
+// caller-borrowed pointers before it enters the pool.
+unsafe impl Send for EasyHandle {}
+
+struct HandlePool {
+    handles: Mutex<Vec<EasyHandle>>,
+    easy_cleanup: EasyCleanup,
+}
+
+impl HandlePool {
+    fn new(easy_cleanup: EasyCleanup) -> Self {
+        Self {
+            handles: Mutex::new(Vec::new()),
+            easy_cleanup,
+        }
+    }
+
+    fn checkout(&self) -> Option<Handle> {
+        let mut handles = self.handles.lock().unwrap_or_else(PoisonError::into_inner);
+        handles.pop().map(|handle| handle.0)
+    }
+
+    /// # Safety
+    ///
+    /// `handle` must be an owned, non-null easy handle with no transfer in
+    /// progress and with `curl_easy_reset` already called so zero caller-owned
+    /// pointers remain attached.
+    unsafe fn checkin(&self, handle: Handle) {
+        let overflow = {
+            let mut handles = self.handles.lock().unwrap_or_else(PoisonError::into_inner);
+            if handles.len() < MAX_IDLE_HANDLES {
+                handles.push(EasyHandle(handle));
+                None
+            } else {
+                Some(handle)
+            }
+        };
+        if let Some(handle) = overflow {
+            // SAFETY: `handle` was not stored in the pool, so this caller
+            // retains exclusive ownership and cleans it up once.
+            unsafe { (self.easy_cleanup)(handle) };
+        }
+    }
+
+    #[cfg(test)]
+    fn idle_len(&self) -> usize {
+        self.handles
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
+    }
+}
+
+impl Drop for HandlePool {
+    fn drop(&mut self) {
+        let handles = std::mem::take(
+            self.handles
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        for handle in handles {
+            // SAFETY: `HandlePool` owns every idle handle in `handles`, and on
+            // `Inner` the `pool` field precedes `_library` so `easy_cleanup`
+            // remains mapped until every pooled handle is freed.
+            unsafe { (self.easy_cleanup)(handle.0) };
+        }
+    }
+}
+
 struct Inner {
     symbols: Symbols,
+    pool: HandlePool,
     _library: Library,
 }
 
+#[derive(Clone, Copy)]
 struct Symbols {
     easy_init: EasyInit,
+    easy_reset: EasyReset,
     easy_cleanup: EasyCleanup,
     easy_setopt: EasySetopt,
     easy_perform: EasyPerform,
@@ -147,7 +231,9 @@ const CURLOPT_WRITEFUNCTION: c_int = 20011;
 const CURLOPT_HEADERFUNCTION: c_int = 20079;
 const CURLOPT_FOLLOWLOCATION: c_int = 52;
 const CURLOPT_MAXREDIRS: c_int = 68;
+const CURLOPT_MAXCONNECTS: c_int = 71;
 const CURLOPT_NOSIGNAL: c_int = 99;
+const MAX_CONNECTS_PER_HANDLE: c_long = 2;
 const CURLOPT_NOPROGRESS: c_int = 43;
 const CURLOPT_XFERINFODATA: c_int = 10057;
 const CURLOPT_XFERINFOFUNCTION: c_int = 20219;
@@ -247,6 +333,7 @@ impl Curl {
         }
         let symbols = Symbols {
             easy_init: symbol!(b"curl_easy_init\0"),
+            easy_reset: symbol!(b"curl_easy_reset\0"),
             easy_cleanup: symbol!(b"curl_easy_cleanup\0"),
             easy_setopt: symbol!(b"curl_easy_setopt\0"),
             easy_perform: symbol!(b"curl_easy_perform\0"),
@@ -266,9 +353,11 @@ impl Curl {
                 "curl_global_init failed with code {code}"
             )));
         }
+        let pool = HandlePool::new(symbols.easy_cleanup);
         Ok(Self {
             inner: Arc::new(Inner {
                 symbols,
+                pool,
                 _library: library,
             }),
         })
@@ -285,16 +374,21 @@ impl Curl {
 
     pub fn get(&self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
         let symbols = &self.inner.symbols;
-        // SAFETY: plain constructor call; a null return is checked below.
-        let handle = unsafe { (symbols.easy_init)() };
-        if handle.is_null() {
-            return Err(TransportError::Curl {
-                code: -1,
-                message: "curl_easy_init returned null".to_owned(),
-            });
-        }
-        let guard = HandleGuard {
-            handle,
+        let handle = if let Some(handle) = self.inner.pool.checkout() {
+            handle
+        } else {
+            // SAFETY: plain constructor call; a null return is checked below.
+            let handle = unsafe { (symbols.easy_init)() };
+            if handle.is_null() {
+                return Err(TransportError::Curl {
+                    code: -1,
+                    message: "curl_easy_init returned null".to_owned(),
+                });
+            }
+            handle
+        };
+        let mut guard = HandleGuard {
+            handle: Some(handle),
             symbols,
             header_list: std::ptr::null_mut(),
         };
@@ -305,7 +399,6 @@ impl Curl {
             overflowed: false,
         };
         let mut error_buffer = [0_u8; CURL_ERROR_SIZE];
-        let mut guard = guard;
         let strings = Self::configure(
             &mut guard,
             request,
@@ -337,7 +430,7 @@ impl Curl {
         let mut effective_url: *const c_char = std::ptr::null();
         // SAFETY: `getinfo` writes exactly one value of the documented type
         // through each out-pointer; the effective URL points into the
-        // handle and is copied before the guard frees it.
+        // handle and is copied before `recycle` resets it.
         unsafe {
             let getinfo = symbols.easy_getinfo;
             getinfo(handle, CURLINFO_RESPONSE_CODE, &raw mut response_code);
@@ -359,7 +452,7 @@ impl Curl {
                 code: -1,
                 message: format!("libcurl reported an impossible status {response_code}"),
             })?;
-        drop(guard);
+        guard.recycle(&self.inner.pool);
         let Transfer {
             collector, body, ..
         } = transfer;
@@ -383,7 +476,7 @@ impl Curl {
             return;
         }
         let mut guard = HandleGuard {
-            handle,
+            handle: Some(handle),
             symbols,
             header_list: std::ptr::null_mut(),
         };
@@ -480,7 +573,7 @@ impl Curl {
         error_buffer: &mut [u8; CURL_ERROR_SIZE],
     ) -> Result<Vec<CString>, TransportError> {
         let symbols = guard.symbols;
-        let handle = guard.handle;
+        let handle = guard.handle();
         let url = c_string(&request.url)?;
         let user_agent = c_string(&request.user_agent)?;
         let accept_encoding = c_string("")?;
@@ -511,6 +604,7 @@ impl Curl {
                 CURLOPT_MAXREDIRS,
                 c_long::from(request.max_redirects),
             );
+            setopt(handle, CURLOPT_MAXCONNECTS, MAX_CONNECTS_PER_HANDLE);
             setopt(handle, CURLOPT_NOSIGNAL, 1 as c_long);
             if callbacks.total_timeout {
                 setopt(handle, CURLOPT_TIMEOUT_MS, millis(request.timeout));
@@ -544,6 +638,11 @@ impl Curl {
             .to_string_lossy()
             .into_owned()
     }
+
+    #[cfg(test)]
+    fn idle_handles(&self) -> usize {
+        self.inner.pool.idle_len()
+    }
 }
 
 pub(crate) type Raw<T> = T;
@@ -566,19 +665,44 @@ fn millis(duration: Duration) -> c_long {
 }
 
 struct HandleGuard<'a> {
-    handle: Handle,
+    handle: Option<Handle>,
     symbols: &'a Symbols,
     header_list: *mut c_void,
 }
 
+impl HandleGuard<'_> {
+    fn handle(&self) -> Handle {
+        self.handle.expect("handle is live while guard is active")
+    }
+
+    fn recycle(mut self, pool: &HandlePool) {
+        let Some(handle) = self.handle.take() else {
+            return;
+        };
+        // SAFETY: `handle` is live and idle (no transfer is running), so
+        // `easy_reset` clears all per-request options and caller-borrowed
+        // pointers while preserving live connections, DNS cache, and TLS
+        // session IDs. `slist_free_all` then frees the detached header list.
+        unsafe {
+            (self.symbols.easy_reset)(handle);
+            if !self.header_list.is_null() {
+                (self.symbols.slist_free_all)(self.header_list);
+                self.header_list = std::ptr::null_mut();
+            }
+            pool.checkin(handle);
+        }
+    }
+}
+
 impl Drop for HandleGuard<'_> {
     fn drop(&mut self) {
-        // SAFETY: the handle was returned by `easy_init` and is cleaned up
-        // exactly once, after which nothing references it; the header list
-        // is either null or the head `slist_append` returned, and the handle
-        // that referenced it is already gone.
+        // SAFETY: if `handle` was not recycled, this guard owns it and cleans
+        // it up once; the header list is either null or owned by this guard and
+        // freed after the handle that referenced it is gone or reset.
         unsafe {
-            (self.symbols.easy_cleanup)(self.handle);
+            if let Some(handle) = self.handle.take() {
+                (self.symbols.easy_cleanup)(handle);
+            }
             if !self.header_list.is_null() {
                 (self.symbols.slist_free_all)(self.header_list);
             }
@@ -1025,6 +1149,12 @@ mod tests {
         let _ = reader.read_to_end(&mut sink);
     }
 
+    static POOL_LOCK: Mutex<()> = Mutex::new(());
+
+    fn lock_pool() -> std::sync::MutexGuard<'static, ()> {
+        POOL_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn curl() -> Curl {
         Curl::load().expect("this platform's libcurl loads")
     }
@@ -1037,6 +1167,7 @@ mod tests {
 
     #[test]
     fn a_plain_get_returns_status_headers_and_body() {
+        let _lock = lock_pool();
         let base = serve();
         let response = curl()
             .get(&HttpRequest::new(format!("{base}/ok")))
@@ -1050,6 +1181,7 @@ mod tests {
 
     #[test]
     fn redirects_are_followed_and_only_the_final_headers_survive() {
+        let _lock = lock_pool();
         let base = serve();
         let response = curl()
             .get(&HttpRequest::new(format!("{base}/redirect")))
@@ -1070,6 +1202,7 @@ mod tests {
 
     #[test]
     fn a_404_is_a_response_and_request_headers_reach_the_server() {
+        let _lock = lock_pool();
         let base = serve();
         let response = curl()
             .get(&HttpRequest::new(format!("{base}/missing")))
@@ -1092,6 +1225,7 @@ mod tests {
 
     #[test]
     fn a_body_past_the_limit_aborts_the_transfer() {
+        let _lock = lock_pool();
         let base = serve();
         let mut request = HttpRequest::new(format!("{base}/big"));
         request.max_body = 1000;
@@ -1216,6 +1350,16 @@ mod tests {
 
     #[test]
     fn dropping_a_stream_ends_its_transfer() {
+        let _lock = lock_pool();
+        let client = curl();
+        if client.idle_handles() == MAX_IDLE_HANDLES {
+            drop(HandleGuard {
+                handle: client.inner.pool.checkout(),
+                symbols: &client.inner.symbols,
+                header_list: std::ptr::null_mut(),
+            });
+        }
+        let idle_before = client.idle_handles();
         let (url, writes, closed) = held_server();
         drop(writes);
         let streamed = stream(url);
@@ -1226,6 +1370,7 @@ mod tests {
             .recv_timeout(Duration::from_secs(5))
             .expect("the server sees the connection close");
         thread.join().unwrap();
+        assert_eq!(client.idle_handles(), idle_before);
     }
 
     #[test]
@@ -1243,6 +1388,7 @@ mod tests {
 
     #[test]
     fn unsupported_schemes_and_dead_hosts_are_precise_errors() {
+        let _lock = lock_pool();
         assert!(matches!(
             curl().get(&HttpRequest::new("ftp://127.0.0.1:1/x")),
             Err(TransportError::InvalidRequest(_) | TransportError::Curl { .. })
@@ -1253,5 +1399,287 @@ mod tests {
             curl().get(&request),
             Err(TransportError::Connect(_) | TransportError::Timeout)
         ));
+    }
+
+    fn pool_test_server(
+        burst_count: usize,
+    ) -> (
+        String,
+        Arc<std::sync::atomic::AtomicUsize>,
+        Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        use std::sync::Barrier;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let address = listener.local_addr().expect("address");
+        let saw_stale_header = Arc::new(AtomicUsize::new(0));
+        let barrier = Arc::new(Barrier::new(burst_count));
+        let gate_active = Arc::new(AtomicBool::new(false));
+        let server_stale = Arc::clone(&saw_stale_header);
+        let server_barrier = Arc::clone(&barrier);
+        let server_gate = Arc::clone(&gate_active);
+
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let stale = Arc::clone(&server_stale);
+                let barrier = Arc::clone(&server_barrier);
+                let gate = Arc::clone(&server_gate);
+                std::thread::spawn(move || {
+                    let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+                    let mut request_line = String::new();
+                    if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    let path = request_line
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or("/")
+                        .to_owned();
+                    let mut headers = Vec::new();
+                    loop {
+                        let mut line = String::new();
+                        reader.read_line(&mut line).expect("header");
+                        if line.trim().is_empty() {
+                            break;
+                        }
+                        headers.push(line.trim().to_ascii_lowercase());
+                    }
+                    if path == "/plain"
+                        && headers.iter().any(|header| header.starts_with("x-stale:"))
+                    {
+                        stale.fetch_add(1, Ordering::SeqCst);
+                    }
+                    if gate.load(Ordering::SeqCst) {
+                        barrier.wait();
+                    }
+                    let response = if path == "/big" {
+                        let body = vec![b'x'; 20_000];
+                        let mut out = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        )
+                        .into_bytes();
+                        out.extend_from_slice(&body);
+                        out
+                    } else {
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                            .to_vec()
+                    };
+                    let _ = stream.write_all(&response);
+                    let _ = stream.flush();
+                });
+            }
+        });
+
+        (format!("http://{address}"), saw_stale_header, gate_active)
+    }
+
+    #[test]
+    fn pooled_handles_are_reused_reset_and_bounded() {
+        use std::sync::atomic::Ordering;
+
+        let _lock = lock_pool();
+        let burst_count = MAX_IDLE_HANDLES + 1;
+        let (base, saw_stale_header, gate_active) = pool_test_server(burst_count);
+        let client = curl();
+        let before = client.idle_handles();
+
+        let mut with_header = HttpRequest::new(format!("{base}/with-header"));
+        with_header
+            .headers
+            .push(("X-Stale".to_owned(), "secret".to_owned()));
+        assert_eq!(client.get(&with_header).expect("first").body, b"ok");
+        let after_first = client.idle_handles();
+        assert_eq!(after_first, before.max(1));
+
+        assert_eq!(
+            client
+                .get(&HttpRequest::new(format!("{base}/plain")))
+                .expect("second")
+                .body,
+            b"ok"
+        );
+        assert_eq!(saw_stale_header.load(Ordering::SeqCst), 0);
+        assert_eq!(client.idle_handles(), after_first);
+
+        let mut capped = HttpRequest::new(format!("{base}/big"));
+        capped.max_body = 100;
+        assert!(matches!(
+            client.get(&capped),
+            Err(TransportError::TooLarge { limit: 100 })
+        ));
+        assert_eq!(client.idle_handles(), after_first - 1);
+
+        gate_active.store(true, Ordering::SeqCst);
+        let handles: Vec<_> = (0..burst_count)
+            .map(|i| {
+                let client = client.clone();
+                let url = format!("{base}/concurrent-{i}");
+                std::thread::spawn(move || client.get(&HttpRequest::new(url)).expect("concurrent"))
+            })
+            .collect();
+        for handle in handles {
+            assert_eq!(handle.join().expect("join").body, b"ok");
+        }
+        assert_eq!(client.idle_handles(), MAX_IDLE_HANDLES);
+    }
+
+    #[test]
+    fn sequential_requests_reuse_keep_alive_tcp_connection() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let _lock = lock_pool();
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let address = listener.local_addr().expect("address");
+        let accepted_connections = Arc::new(AtomicUsize::new(0));
+        let requests_served = Arc::new(AtomicUsize::new(0));
+        let server_connections = Arc::clone(&accepted_connections);
+        let server_requests = Arc::clone(&requests_served);
+
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                server_connections.fetch_add(1, Ordering::SeqCst);
+                let requests = Arc::clone(&server_requests);
+                std::thread::spawn(move || {
+                    let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+                    loop {
+                        let mut request_line = String::new();
+                        match reader.read_line(&mut request_line) {
+                            Ok(0) | Err(_) => break,
+                            Ok(_) => {}
+                        }
+                        let path = request_line
+                            .split_whitespace()
+                            .nth(1)
+                            .unwrap_or("/")
+                            .to_owned();
+                        loop {
+                            let mut line = String::new();
+                            if reader.read_line(&mut line).unwrap_or(0) == 0
+                                || line.trim().is_empty()
+                            {
+                                break;
+                            }
+                        }
+                        requests.fetch_add(1, Ordering::SeqCst);
+                        let response = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{}",
+                            path.len(),
+                            path
+                        );
+                        if stream.write_all(response.as_bytes()).is_err() || stream.flush().is_err()
+                        {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+
+        let base = format!("http://{address}");
+        let client = curl();
+        let before = client.idle_handles();
+        for index in 0..5 {
+            let path = format!("/item-{index}");
+            let response = client
+                .get(&HttpRequest::new(format!("{base}{path}")))
+                .expect("keep-alive request");
+            assert_eq!(response.status, StatusCode::OK);
+            assert_eq!(response.body, path.as_bytes());
+        }
+        assert_eq!(requests_served.load(Ordering::SeqCst), 5);
+        assert_eq!(
+            accepted_connections.load(Ordering::SeqCst),
+            1,
+            "pooled easy handle must keep the TCP connection alive across requests"
+        );
+        assert_eq!(client.idle_handles(), before.max(1));
+    }
+
+    #[test]
+    fn handle_pool_recycles_resets_and_caps_real_easy_handles() {
+        let _lock = lock_pool();
+        let client = curl();
+        let symbols = &client.inner.symbols;
+        let pool = &client.inner.pool;
+        while let Some(handle) = pool.checkout() {
+            // SAFETY: `checkout` transfers exclusive ownership of an idle easy
+            // handle, which we clean up once to start from an empty pool.
+            unsafe { (symbols.easy_cleanup)(handle) };
+        }
+        assert_eq!(pool.idle_len(), 0);
+        assert!(pool.checkout().is_none());
+
+        let mut handles = Vec::with_capacity(MAX_IDLE_HANDLES + 1);
+        for _ in 0..=MAX_IDLE_HANDLES {
+            // SAFETY: `easy_init` allocates an independent easy handle and
+            // `easy_setopt` receives a NUL-terminated static URL and a `c_long`
+            // for `CURLOPT_MAXCONNECTS`.
+            let handle = unsafe {
+                let handle = (symbols.easy_init)();
+                assert!(!handle.is_null());
+                let url = c"https://example.invalid/asset";
+                assert_eq!(
+                    (symbols.easy_setopt)(handle, CURLOPT_URL, url.as_ptr()),
+                    CURLE_OK
+                );
+                assert_eq!(
+                    (symbols.easy_setopt)(handle, CURLOPT_MAXCONNECTS, MAX_CONNECTS_PER_HANDLE),
+                    CURLE_OK
+                );
+                handle
+            };
+            handles.push(handle);
+        }
+
+        let first = handles.remove(0);
+        HandleGuard {
+            handle: Some(first),
+            symbols,
+            header_list: std::ptr::null_mut(),
+        }
+        .recycle(pool);
+        assert_eq!(pool.idle_len(), 1);
+
+        let popped = pool.checkout().expect("recycled handle available");
+        assert_eq!(popped, first);
+        assert_eq!(pool.idle_len(), 0);
+
+        HandleGuard {
+            handle: Some(popped),
+            symbols,
+            header_list: std::ptr::null_mut(),
+        }
+        .recycle(pool);
+        for handle in handles {
+            HandleGuard {
+                handle: Some(handle),
+                symbols,
+                header_list: std::ptr::null_mut(),
+            }
+            .recycle(pool);
+        }
+        assert_eq!(pool.idle_len(), MAX_IDLE_HANDLES);
+
+        let pool_client = client.clone();
+        std::thread::spawn(move || {
+            let sent = pool_client
+                .inner
+                .pool
+                .checkout()
+                .expect("pooled handle from main thread");
+            HandleGuard {
+                handle: Some(sent),
+                symbols: &pool_client.inner.symbols,
+                header_list: std::ptr::null_mut(),
+            }
+            .recycle(&pool_client.inner.pool);
+        })
+        .join()
+        .expect("worker checks out and returns handle");
+        assert_eq!(client.idle_handles(), MAX_IDLE_HANDLES);
     }
 }
