@@ -393,7 +393,7 @@ async fn an_installed_container_answers_the_module_requests_it_registered() {
     else {
         panic!("the section the installer registered answers a module request");
     };
-    assert_eq!(source, "export default 1;");
+    assert_eq!(&*source, "export default 1;");
     assert_eq!(url, "app:///lazy-bundle/child.bundle/x.js");
     assert_eq!(
         installer
@@ -547,7 +547,7 @@ async fn a_script_that_starts_with_bmp_magic_decodes_with_replacement() {
         .await
         .unwrap()
     {
-        LoadedSource::Module { source, .. } => assert_eq!(source, "BMap.x = '\u{FFFD}';"),
+        LoadedSource::Module { source, .. } => assert_eq!(&*source, "BMap.x = '\u{FFFD}';"),
         source => panic!("expected a module, got {source:?}"),
     }
 }
@@ -653,7 +653,7 @@ async fn a_load_under_a_container_being_registered_waits_for_it() {
     let Ok(LoadedSource::Module { source, .. }) = result(module).await else {
         panic!("the held load answers what the install registered");
     };
-    assert_eq!(source, "export default 2;");
+    assert_eq!(&*source, "export default 2;");
     let Ok(LoadedSource::ModuleBytecode { module, url }) = result(bytecode).await else {
         panic!("the held load answers the module bytecode the install registered");
     };
@@ -841,7 +841,7 @@ mod code_cache {
             .await
             .unwrap()
         {
-            LoadedSource::Module { source, .. } => assert_eq!(source, text),
+            LoadedSource::Module { source, .. } => assert_eq!(&*source, text),
             source => panic!("expected a script, got {source:?}"),
         }
     }
@@ -989,17 +989,49 @@ mod code_cache {
         #[derive(Clone)]
         struct MemAsyncStore {
             entries: Arc<Mutex<HashMap<String, (Meta, Bytes)>>>,
+            list_open: watch::Sender<bool>,
             puts_open: watch::Sender<bool>,
             puts: Arc<AtomicUsize>,
         }
 
         impl MemAsyncStore {
-            fn new() -> Self {
+            fn with_list_open(list_open: bool) -> Self {
                 Self {
                     entries: Arc::default(),
+                    list_open: watch::Sender::new(list_open),
                     puts_open: watch::Sender::new(true),
                     puts: Arc::default(),
                 }
+            }
+
+            fn new() -> Self {
+                Self::with_list_open(true)
+            }
+
+            fn new_gated() -> Self {
+                Self::with_list_open(false)
+            }
+
+            fn plant(&self, key: ArtifactKey, artifact: &[u8]) {
+                let engine = bobcat_core::script_engine_id();
+                let entry = vant::artifact::encode(engine, key, artifact);
+                let key_name = name(key);
+                self.entries.lock().unwrap().insert(
+                    key_name.clone(),
+                    (
+                        Meta {
+                            key: key_name,
+                            len: entry.len() as u64,
+                            last_used: SystemTime::now(),
+                            record: serde_json::json!({
+                                "engine": format!("{:016x}", engine.0),
+                                "source": format!("{:032x}", key.source.0),
+                                "variant": format!("{:016x}", key.variant.0),
+                            }),
+                        },
+                        Bytes::from(entry),
+                    ),
+                );
             }
 
             fn holds(&self, name: &str) -> bool {
@@ -1009,14 +1041,19 @@ mod code_cache {
 
         impl AsyncStore for MemAsyncStore {
             fn scan(&self) -> impl Future<Output = Result<Vec<Meta>, StoreError>> + Send {
-                let metas = self
-                    .entries
-                    .lock()
-                    .unwrap()
-                    .values()
-                    .map(|(meta, _)| meta.clone())
-                    .collect();
-                std::future::ready(Ok(metas))
+                let store = self.clone();
+                let mut open = self.list_open.subscribe();
+                async move {
+                    let _ = open.wait_for(|open| *open).await;
+                    let metas = store
+                        .entries
+                        .lock()
+                        .unwrap()
+                        .values()
+                        .map(|(meta, _)| meta.clone())
+                        .collect();
+                    Ok(metas)
+                }
             }
 
             fn get(
@@ -1121,7 +1158,7 @@ mod code_cache {
                 LoadSink::Source(Destination::Cache(sender)),
             );
             match result(response).await.unwrap() {
-                LoadedSource::Module { source, .. } => assert_eq!(source, text),
+                LoadedSource::Module { source, .. } => assert_eq!(&*source, text),
                 source => panic!("expected a script, got {source:?}"),
             }
         }
@@ -1170,6 +1207,127 @@ mod code_cache {
                 global.get(engine, key).as_deref(),
                 Some(&b"compiled"[..]),
                 "the preload ran before the completion was delivered"
+            );
+            global.remove(engine, key);
+        }
+
+        #[tokio::test]
+        async fn registered_text_admits_async_code_cache_artifact_without_fetch() {
+            let _flushes = FLUSHES.lock().await;
+            let store = MemAsyncStore::new();
+            let text: Arc<str> = Arc::from(script_text("async-store-registered-text"));
+            let key = key_of(&text, "async-text");
+            let engine = bobcat_core::script_engine_id();
+            let global = Artifacts::global();
+            {
+                let resources = async_resources(&store);
+                let url = resources
+                    .register_text(
+                        "app:///page/async-text.js",
+                        Arc::clone(&text),
+                        Some("text/javascript"),
+                    )
+                    .unwrap();
+                let handle = resources.executor.handle();
+                match fast_answer(&resources, &url, SourceKind::Script) {
+                    Some(FastAnswer::Immediate(answer)) => {
+                        let LoadedSource::Module { source, .. } = answer.unwrap() else {
+                            panic!("expected Module");
+                        };
+                        assert!(Arc::ptr_eq(&source, &text));
+                    }
+                    Some(FastAnswer::Preload { url, answer, plan }) => {
+                        let delivered =
+                            preload_registered(&resources.shared, &handle, &url, answer, plan)
+                                .await
+                                .unwrap();
+                        let LoadedSource::Module { source, .. } = delivered else {
+                            panic!("expected Module");
+                        };
+                        assert!(Arc::ptr_eq(&source, &text));
+                    }
+                    None => {
+                        panic!("registered text should answer immediately or schedule preload");
+                    }
+                }
+
+                global.insert(engine, key, Bytes::from_static(b"compiled-async"));
+                flush_code_cache(&resources);
+                flush_ended(&resources).await;
+                assert!(store.holds(&name(key)));
+            }
+            global.remove(engine, key);
+
+            let resources = async_resources(&store);
+            resources
+                .shared
+                .set_fetch_hook(Arc::new(|url| panic!("unexpected fetch_job for {url}")));
+            let url = resources
+                .register_text(
+                    "app:///page/async-text.js",
+                    Arc::clone(&text),
+                    Some("text/javascript"),
+                )
+                .unwrap();
+            let handle = resources.executor.handle();
+            let answer = match fast_answer(&resources, &url, SourceKind::Script) {
+                Some(FastAnswer::Preload { url, answer, plan }) => {
+                    preload_registered(&resources.shared, &handle, &url, answer, plan)
+                        .await
+                        .unwrap()
+                }
+                other => panic!("expected Preload for warm async store, got {other:?}"),
+            };
+            let LoadedSource::Module { source, .. } = answer else {
+                panic!("expected Module");
+            };
+            assert!(Arc::ptr_eq(&source, &text));
+            assert_eq!(
+                global.get(engine, key).as_deref(),
+                Some(&b"compiled-async"[..])
+            );
+            global.remove(engine, key);
+        }
+
+        #[tokio::test]
+        async fn registered_text_schedules_preload_while_async_store_open_is_in_flight() {
+            let _flushes = FLUSHES.lock().await;
+            let store = MemAsyncStore::new_gated();
+            let text: Arc<str> = Arc::from(script_text("async-store-gated-open"));
+            let key = key_of(&text, "async-gated");
+            let engine = bobcat_core::script_engine_id();
+            let global = Artifacts::global();
+            global.remove(engine, key);
+            store.plant(key, b"compiled-gated");
+
+            let resources = async_resources(&store);
+            resources
+                .shared
+                .set_fetch_hook(Arc::new(|url| panic!("unexpected fetch_job for {url}")));
+            let url = resources
+                .register_text(
+                    "app:///page/gated.js",
+                    Arc::clone(&text),
+                    Some("text/javascript"),
+                )
+                .unwrap();
+            let handle = resources.executor.handle();
+            let Some(FastAnswer::Preload { url, answer, plan }) =
+                fast_answer(&resources, &url, SourceKind::Script)
+            else {
+                panic!("gated async store open must schedule preload");
+            };
+            store.list_open.send_replace(true);
+            let delivered = preload_registered(&resources.shared, &handle, &url, answer, plan)
+                .await
+                .unwrap();
+            let LoadedSource::Module { source, .. } = delivered else {
+                panic!("expected Module");
+            };
+            assert!(Arc::ptr_eq(&source, &text));
+            assert_eq!(
+                global.get(engine, key).as_deref(),
+                Some(&b"compiled-gated"[..])
             );
             global.remove(engine, key);
         }
@@ -1304,7 +1462,279 @@ async fn a_later_registration_replaces_module_bytecode_and_is_replaced_by_it() {
     else {
         panic!("the text replaced the bytecode");
     };
-    assert_eq!(source, "export default 'text';");
+    assert_eq!(&*source, "export default 'text';");
+}
+
+mod registered_text {
+    use super::*;
+
+    #[test]
+    fn registered_text_script_answers_synchronously_without_copy_or_fetch() {
+        let resources = resources();
+        resources
+            .shared
+            .set_fetch_hook(Arc::new(|url| panic!("unexpected fetch_job for {url}")));
+        let text: Arc<str> = Arc::from("export default 42;");
+        let url = resources
+            .register_text(
+                "app:///page/fast.js",
+                Arc::clone(&text),
+                Some("text/javascript; charset=utf-8"),
+            )
+            .unwrap();
+
+        let Some(FastAnswer::Immediate(Ok(LoadedSource::Module {
+            source,
+            url: answered,
+        }))) = fast_answer(&resources, &url, SourceKind::Script)
+        else {
+            panic!("expected synchronous Immediate answer for Registered::Text script");
+        };
+        assert!(Arc::ptr_eq(&source, &text));
+        assert_eq!(answered, url.as_str());
+    }
+
+    #[tokio::test]
+    async fn registered_text_stylesheet_answers_synchronously_and_invalidates_style_cache() {
+        let resources = resources();
+        let reads = Arc::new(AtomicUsize::new(0));
+        resources.shared.set_fetch_hook(Arc::new({
+            let reads = Arc::clone(&reads);
+            move |_| {
+                reads.fetch_add(1, Ordering::SeqCst);
+            }
+        }));
+
+        let url = resources
+            .register("app:///page/style.css", ".old {}", Some("text/css"))
+            .unwrap();
+        assert_eq!(SuperText::read(&resources, &url).await, ".old {}");
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+        assert!(resources.style_cache.borrow().contains_key(&url));
+
+        resources
+            .register_text(url.as_str(), ".new {}", Some("text/css; charset=utf-8"))
+            .unwrap();
+        assert!(
+            !resources.style_cache.borrow().contains_key(&url),
+            "register_text must invalidate stale style_cache entry"
+        );
+
+        preload(&resources, SourceRequest::StyleSheet(url.to_string()));
+        assert!(
+            !resources.style_cache.borrow().contains_key(&url),
+            "Registered::Text stylesheet needs no style_cache task"
+        );
+
+        let Some(FastAnswer::Immediate(Ok(LoadedSource::StyleSheet(StyleSheetSource::Text(css))))) =
+            fast_answer(&resources, &url, SourceKind::StyleSheet)
+        else {
+            panic!("expected synchronous Immediate stylesheet answer for Registered::Text");
+        };
+        assert_eq!(css, ".new {}");
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+    }
+
+    struct SuperText;
+    impl SuperText {
+        async fn read(resources: &Resources, url: &Url) -> String {
+            text(cached_style(resources, url.clone())).await
+        }
+    }
+
+    #[tokio::test]
+    async fn registered_text_waits_for_background_install_hold_without_fetch_hop() {
+        let resources = resources();
+        resources
+            .shared
+            .set_fetch_hook(Arc::new(|url| panic!("unexpected fetch_job for {url}")));
+        let container = Url::parse("app:///page/card.web.bundle").unwrap();
+        let script_url = Url::parse("app:///page/card.web.bundle/root.js").unwrap();
+        resources
+            .register_text(script_url.as_str(), "export default 'stale';", None)
+            .unwrap();
+
+        let (release, released) = mpsc::channel::<()>();
+        let replacement: Arc<str> = Arc::from("export default 'fresh';");
+        let replacement_for_install = Arc::clone(&replacement);
+        resources.register_in_background(&container, move |registrar| {
+            released.recv().unwrap();
+            registrar
+                .register_text(
+                    "app:///page/card.web.bundle/root.js",
+                    replacement_for_install,
+                    Some("text/javascript; charset=utf-8"),
+                )
+                .unwrap();
+            Ok(())
+        });
+
+        assert!(
+            fast_answer(&resources, &script_url, SourceKind::Script).is_none(),
+            "in-flight install must suppress fast_answer even when an older entry exists"
+        );
+
+        let mut held = load(&resources, script_url.as_str(), SourceKind::Script);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), held.changed())
+                .await
+                .is_err(),
+            "load waits while background install runs"
+        );
+
+        release.send(()).unwrap();
+        let Ok(LoadedSource::Module { source, url }) = result(held).await else {
+            panic!("expected Module after install release");
+        };
+        assert!(Arc::ptr_eq(&source, &replacement));
+        assert_eq!(url, script_url.as_str());
+    }
+
+    #[tokio::test]
+    async fn registered_text_skips_fetch_and_preloads_code_cache_when_warm() {
+        use vant::artifact::{
+            ArtifactCache, ArtifactConfig, ArtifactKey, Artifacts, SourceDigest, Variant,
+        };
+
+        static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _guard = LOCK.lock().await;
+
+        let dir = std::env::temp_dir().join(format!(
+            "bobcat-resources-text-code-cache-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let text: Arc<str> = Arc::from(format!(
+            "globalThis.text_code_cache = true;\n{}",
+            "// padding\n".repeat(128)
+        ));
+        assert!(text.len() >= bobcat_core::MIN_CACHED_SOURCE_BYTES);
+        let key = ArtifactKey {
+            source: SourceDigest::of(text.as_bytes()),
+            variant: Variant::of(&[b"test", b"text-fast"]),
+        };
+        let engine = bobcat_core::script_engine_id();
+
+        let open_disk = || {
+            let config = crate::DiskCacheConfig {
+                dir: dir.clone(),
+                budget_bytes: 1 << 20,
+                code_budget_bytes: 1 << 20,
+            };
+            let (platform, notes) = crate::NativePlatform::new(Some(&config));
+            Resources::with_platform(
+                ResourcesConfig {
+                    base_url: Some(Url::parse("app:///page/main.js").unwrap()),
+                    log_to_stderr: false,
+                    ..ResourcesConfig::default()
+                },
+                platform,
+                notes,
+                || {},
+            )
+        };
+
+        let cold = open_disk();
+        cold.shared
+            .set_fetch_hook(Arc::new(|url| panic!("unexpected fetch_job for {url}")));
+        let script_url = cold
+            .register_text(
+                "app:///page/cold.js",
+                Arc::clone(&text),
+                Some("text/javascript"),
+            )
+            .unwrap();
+        assert!(matches!(
+            fast_answer(&cold, &script_url, SourceKind::Script),
+            Some(FastAnswer::Immediate(Ok(LoadedSource::Module { .. })))
+        ));
+
+        {
+            let memory = Arc::new(Artifacts::new(1 << 20));
+            memory.insert(engine, key, bytes::Bytes::from_static(b"compiled-text"));
+            let cache = ArtifactCache::open(
+                memory,
+                crate::FsStore::open(dir.join("code")).unwrap(),
+                engine,
+                ArtifactConfig::default(),
+                std::time::SystemTime::now(),
+            );
+            assert_eq!(cache.flush(std::time::SystemTime::now()), 1);
+        }
+        Artifacts::global().remove(engine, key);
+
+        let warm = open_disk();
+        warm.shared
+            .set_fetch_hook(Arc::new(|url| panic!("unexpected fetch_job for {url}")));
+        warm.register_text(
+            script_url.as_str(),
+            Arc::clone(&text),
+            Some("text/javascript"),
+        )
+        .unwrap();
+        let Some(FastAnswer::Preload { url, answer, plan }) =
+            fast_answer(&warm, &script_url, SourceKind::Script)
+        else {
+            panic!("expected FastAnswer::Preload when warm artifact is absent from memory");
+        };
+        let handle = warm.executor.handle();
+        let preloaded = preload_registered(&warm.shared, &handle, &url, answer, plan)
+            .await
+            .expect("preload succeeds");
+        let LoadedSource::Module { source, .. } = preloaded else {
+            panic!("expected Module");
+        };
+        assert!(Arc::ptr_eq(&source, &text));
+        assert_eq!(
+            Artifacts::global().get(engine, key).as_deref(),
+            Some(&b"compiled-text"[..])
+        );
+
+        assert!(matches!(
+            fast_answer(&warm, &script_url, SourceKind::Script),
+            Some(FastAnswer::Immediate(Ok(LoadedSource::Module { .. })))
+        ));
+
+        Artifacts::global().remove(engine, key);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn registered_text_still_answers_plain_fetch_requests() {
+        let installer = Arc::new(ScriptInstaller {
+            installed: Mutex::new(Vec::new()),
+        });
+        let resources = installing(Arc::clone(&installer));
+        let text: Arc<str> = Arc::from("export default 99;");
+        resources
+            .register_text(
+                "app:///lazy-bundle/child.bundle",
+                Arc::clone(&text),
+                Some("text/javascript"),
+            )
+            .unwrap();
+
+        assert!(matches!(
+            result(load(
+                &resources,
+                "app:///lazy-bundle/child.bundle",
+                SourceKind::Fetch
+            ))
+            .await,
+            Ok(LoadedSource::Fetched(_))
+        ));
+        let Ok(LoadedSource::Module { source, .. }) = result(load(
+            &resources,
+            "app:///lazy-bundle/child.bundle/x.js",
+            SourceKind::Script,
+        ))
+        .await
+        else {
+            panic!("installer registered child script");
+        };
+        assert_eq!(&*source, "export default 99;");
+    }
 }
 
 mod style_retry {
@@ -1984,7 +2414,7 @@ async fn new_scope_isolates_in_flight_fetches() {
     else {
         panic!("replacement scope installs its own bundle");
     };
-    assert_eq!(source, "export default 2;");
+    assert_eq!(&*source, "export default 2;");
 
     release.send(()).unwrap();
     assert!(matches!(old.finish().await, Ok(LoadedSource::Fetched(_))));

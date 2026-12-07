@@ -158,7 +158,7 @@ impl ResourceFetcher for Files {
                     source.to_owned()
                 };
                 Ok(LoadedSource::Module {
-                    source,
+                    source: source.into(),
                     url: specifier.clone(),
                 })
             },

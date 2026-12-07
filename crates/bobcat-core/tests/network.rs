@@ -119,7 +119,7 @@ fn serve(request: &SourceRequest, completion: SourceCompletion) {
         },
         |source| {
             Ok(LoadedSource::Module {
-                source,
+                source: source.into(),
                 url: specifier.clone(),
             })
         },

@@ -104,7 +104,7 @@ pub enum StyleSheetSource {
 #[derive(Clone, Debug)]
 pub enum LoadedSource {
     StyleSheet(StyleSheetSource),
-    Module { source: String, url: String },
+    Module { source: Arc<str>, url: String },
     ModuleBytecode { module: ModuleBytecode, url: String },
     Font(terminus::link::FontBlob),
     Fetched(FetchOutcome),
@@ -212,7 +212,7 @@ mod completion_tests {
 
     fn source() -> LoadedSource {
         LoadedSource::Module {
-            source: String::new(),
+            source: Arc::from(""),
             url: "app:///main.js".into(),
         }
     }

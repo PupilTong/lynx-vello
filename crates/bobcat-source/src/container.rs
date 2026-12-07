@@ -372,7 +372,7 @@ impl ContainerSources {
         for registration in self.registrations() {
             match registration {
                 Registration::Script(url, source) => {
-                    sink.register(url.as_str(), script_bytes(source), Some(SCRIPT_MEDIA_TYPE))?;
+                    sink.register_text(url.as_str(), Arc::clone(source), Some(SCRIPT_MEDIA_TYPE))?;
                 }
                 Registration::ModuleBytecode(url, module) => {
                     sink.register_module_bytecode(url.as_str(), module.clone())?;
@@ -423,16 +423,6 @@ struct Parts<'t> {
     style_info: Option<PreparsedStyleSheet>,
     style_sheets: BTreeMap<String, Arc<PreparsedStyleSheet>>,
     module_bytecode: Vec<(&'t str, ModuleBytecode)>,
-}
-
-fn script_bytes(source: &Arc<str>) -> Bytes {
-    struct Text(Arc<str>);
-    impl AsRef<[u8]> for Text {
-        fn as_ref(&self) -> &[u8] {
-            self.0.as_bytes()
-        }
-    }
-    Bytes::from_owner(Text(Arc::clone(source)))
 }
 
 #[derive(Clone, PartialEq)]
@@ -913,7 +903,7 @@ mod tests {
     }
 
     #[test]
-    fn dual_registered_section_aliases_share_the_same_arc_and_registered_bytes() {
+    fn dual_registered_section_aliases_share_the_same_arc_and_registered_text() {
         fn script_arc<'a>(sources: &'a ContainerSources, at: &str) -> &'a Arc<str> {
             sources
                 .scripts()
@@ -966,14 +956,19 @@ mod tests {
             >::default());
             let registrar = Registrar::new(Arc::clone(&registry));
             sources.register_with(&registrar);
-            let registered_bytes = |at: &str| match registry.get(&url(at)) {
-                Some(vant::registry::Registered::Bytes { bytes, .. }) => bytes,
-                other => panic!("expected registered bytes at {at}, got {other:?}"),
+            let registered_text = |at: &str| match registry.get(&url(at)) {
+                Some(vant::registry::Registered::Text { text, .. }) => text,
+                other => panic!("expected registered text at {at}, got {other:?}"),
             };
-            assert_eq!(
-                registered_bytes(&plain_url).as_ptr(),
-                registered_bytes(&js_url).as_ptr(),
-                "registered Bytes must share the underlying Arc<str> buffer"
+            let plain_text = registered_text(&plain_url);
+            let js_text = registered_text(&js_url);
+            assert!(
+                Arc::ptr_eq(&plain_text, &js_text),
+                "registered Text must share one Arc<str> backing allocation"
+            );
+            assert!(
+                Arc::ptr_eq(&plain_text, plain_arc),
+                "registered Text must be the Arc<str> the container holds"
             );
         }
     }
@@ -1375,6 +1370,45 @@ mod tests {
                     "{name} flipped at {at}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn container_scripts_register_as_arc_str_text_without_copying() {
+        let container = url(BUNDLE);
+        let sources = ContainerSources::from_template(
+            &container,
+            &template(
+                &[("root", "renderPage();")],
+                &[("/app-service.js", "globalThis.x = 1;")],
+                serde_json::json!({}),
+            ),
+            BundleTarget::Web,
+            None,
+        )
+        .expect("template decodes");
+
+        let registry = Arc::new(vant::registry::Registry::<
+            PreparsedStyleSheet,
+            ModuleBytecode,
+        >::default());
+        let registrar = vant::registry::Registrar::new(Arc::clone(&registry));
+        sources.register_through(&registrar).expect("registers");
+
+        for (script_url, expected) in sources.scripts() {
+            let Some(vant::registry::Registered::Text { text, media_type }) =
+                registry.get(script_url)
+            else {
+                panic!("expected Registered::Text for {script_url}");
+            };
+            assert!(
+                Arc::ptr_eq(&text, expected),
+                "registration for {script_url} must share the decoded Arc<str>"
+            );
+            assert_eq!(
+                media_type.as_ref().map(vant::mime::MediaType::essence),
+                Some("text/javascript")
+            );
         }
     }
 }

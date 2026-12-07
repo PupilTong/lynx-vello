@@ -213,7 +213,7 @@ impl Pair {
 
     fn serve_module(&mut self, url: &str, source: &str) {
         self.request(url).complete(Ok(LoadedSource::Module {
-            source: source.to_owned(),
+            source: source.into(),
             url: url.to_owned(),
         }));
     }

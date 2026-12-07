@@ -407,6 +407,7 @@ struct Stored {
     generation: u64,
 }
 
+#[derive(Debug)]
 struct Read {
     key: ArtifactKey,
     name: String,
@@ -414,6 +415,7 @@ struct Read {
     generation: u64,
 }
 
+#[derive(Debug)]
 struct Touch {
     key: ArtifactKey,
     name: String,
@@ -426,10 +428,24 @@ struct Delete {
     name: String,
 }
 
-#[derive(Default)]
-struct PreloadPlan {
+#[derive(Debug)]
+pub struct PreloadPlan {
+    source: SourceDigest,
+    now: SystemTime,
     reads: Vec<Read>,
     touches: Vec<Touch>,
+}
+
+impl PreloadPlan {
+    #[must_use]
+    pub fn source(&self) -> SourceDigest {
+        self.source
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.reads.is_empty() && self.touches.is_empty()
+    }
 }
 
 impl Index {
@@ -527,7 +543,12 @@ impl Index {
         source: SourceDigest,
         now: SystemTime,
     ) -> PreloadPlan {
-        let mut plan = PreloadPlan::default();
+        let mut plan = PreloadPlan {
+            source,
+            now,
+            reads: Vec::new(),
+            touches: Vec::new(),
+        };
         let Some(variants) = self.sources.get(&source) else {
             return plan;
         };
@@ -745,10 +766,19 @@ impl<S: Store> ArtifactCache<S> {
         }
     }
 
-    pub fn preload(&self, source: SourceDigest, now: SystemTime) -> usize {
+    #[must_use]
+    pub fn plan_preload(&self, source: SourceDigest, now: SystemTime) -> Option<PreloadPlan> {
         let plan = self
             .index()
             .plan_preload(&self.memory, self.engine, source, now);
+        (!plan.is_empty()).then_some(plan)
+    }
+
+    pub fn run_preload(&self, plan: PreloadPlan) -> usize {
+        if plan.is_empty() {
+            return 0;
+        }
+        let now = plan.now;
         let mut touches = plan.touches;
         let mut admitted = 0;
         for read in plan.reads {
@@ -772,6 +802,11 @@ impl<S: Store> ArtifactCache<S> {
             }
         }
         admitted
+    }
+
+    pub fn preload(&self, source: SourceDigest, now: SystemTime) -> usize {
+        self.plan_preload(source, now)
+            .map_or(0, |plan| self.run_preload(plan))
     }
 
     pub fn flush(&self, now: SystemTime) -> usize {
@@ -952,10 +987,15 @@ impl<A: AsyncStore> AsyncArtifactCache<A> {
         }
     }
 
-    pub async fn preload(&self, source: SourceDigest, now: SystemTime) -> usize {
+    #[must_use]
+    pub fn plan_preload(&self, source: SourceDigest, now: SystemTime) -> Option<PreloadPlan> {
         let plan = self
             .index()
             .plan_preload(&self.memory, self.engine, source, now);
+        (!plan.is_empty()).then_some(plan)
+    }
+
+    pub async fn run_preload(&self, plan: PreloadPlan) -> usize {
         let mut touches = plan.touches;
         let mut admitted = 0;
         for read in plan.reads {
@@ -971,14 +1011,21 @@ impl<A: AsyncStore> AsyncArtifactCache<A> {
             if self.memory.admitted(self.engine, read.key, artifact) {
                 admitted += 1;
             }
-            touches.extend(self.index().mark_used(read.key, now));
+            touches.extend(self.index().mark_used(read.key, plan.now));
         }
         for touch in touches {
-            if self.store.touch(&touch.name, now).await.is_err() {
-                self.index().touch_failed(&touch, now);
+            if self.store.touch(&touch.name, plan.now).await.is_err() {
+                self.index().touch_failed(&touch, plan.now);
             }
         }
         admitted
+    }
+
+    pub async fn preload(&self, source: SourceDigest, now: SystemTime) -> usize {
+        match self.plan_preload(source, now) {
+            Some(plan) => self.run_preload(plan).await,
+            None => 0,
+        }
     }
 
     pub async fn flush(&self, now: SystemTime) -> usize {
@@ -1393,6 +1440,67 @@ mod tests {
         assert!(reopened.memory().contains(ENGINE, script));
         assert!(!reopened.memory().contains(ENGINE, other));
         assert_eq!(reopened.preload(SourceDigest::of(b"unknown"), at(1)), 0);
+    }
+
+    #[test]
+    fn plan_preload_reflects_stored_memory_and_touch_state() {
+        let store = MemStore::default();
+        let cache = open(&store, 1 << 20, at(0));
+        let key = key_of("a", "module");
+        assert!(cache.plan_preload(key.source, at(0)).is_none());
+
+        cache.memory().insert(ENGINE, key, bytes(b"code"));
+        assert_eq!(cache.flush(at(0)), 1);
+        assert!(
+            cache.plan_preload(key.source, at(1)).is_none(),
+            "already resident in memory and touch not due"
+        );
+        assert!(
+            cache
+                .plan_preload(key.source, at(24 * 3600 + 1))
+                .is_some_and(|plan| plan.source() == key.source && !plan.is_empty()),
+            "touch is due after 24 hours"
+        );
+
+        let reopened = open(&store, 1 << 20, at(1));
+        let plan = reopened
+            .plan_preload(key.source, at(1))
+            .expect("present on disk but absent from fresh memory tier");
+        assert_eq!(plan.source(), key.source);
+        assert!(
+            reopened
+                .plan_preload(SourceDigest::of(b"missing"), at(1))
+                .is_none()
+        );
+        assert_eq!(reopened.run_preload(plan), 1);
+        assert!(reopened.plan_preload(key.source, at(1)).is_none());
+    }
+
+    #[test]
+    fn repeated_plan_preload_hits_within_touch_window_refresh_last_used() {
+        let store = MemStore::default();
+        let budget = 2 * entry_len(4);
+        let cache = open(&store, budget, at(0));
+        let (hot, cold, newer) = (
+            key_of("hot", "m"),
+            key_of("cold", "m"),
+            key_of("newer", "m"),
+        );
+
+        cache.memory().insert(ENGINE, hot, bytes(b"hot!"));
+        assert_eq!(cache.flush(at(10)), 1);
+        cache.memory().insert(ENGINE, cold, bytes(b"cold"));
+        assert_eq!(cache.flush(at(20)), 1);
+
+        assert!(cache.plan_preload(hot.source, at(25)).is_none());
+        assert!(cache.plan_preload(hot.source, at(30)).is_none());
+
+        cache.memory().insert(ENGINE, newer, bytes(b"new!"));
+        assert_eq!(cache.flush(at(40)), 1);
+
+        assert!(store.holds(&store_key(ENGINE, hot)));
+        assert!(store.holds(&store_key(ENGINE, newer)));
+        assert!(!store.holds(&store_key(ENGINE, cold)));
     }
 
     #[test]

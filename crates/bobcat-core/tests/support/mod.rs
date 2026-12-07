@@ -248,7 +248,10 @@ impl FetcherDouble {
         Ok(if style_sheet {
             LoadedSource::StyleSheet(StyleSheetSource::Text(source))
         } else {
-            LoadedSource::Module { source, url }
+            LoadedSource::Module {
+                source: source.into(),
+                url,
+            }
         })
     }
 }

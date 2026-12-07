@@ -255,7 +255,7 @@ mod tests {
     fn required(url: &str, text: &str) -> quickjs::RequiredSource {
         quickjs::RequiredSource {
             url: url.to_owned(),
-            body: quickjs::RequiredBody::Text(text.to_owned()),
+            body: quickjs::RequiredBody::Text(Arc::from(text)),
             kind: quickjs::RequiredKind::CommonJs,
         }
     }

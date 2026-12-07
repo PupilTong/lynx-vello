@@ -83,19 +83,19 @@ impl ResourceFetcher for InlineFetcher {
     fn request_source(&self, request: SourceRequest, completion: SourceCompletion) {
         let answer = match request {
             SourceRequest::Module(url) if url == ENTRY => Ok(LoadedSource::Module {
-                source: self.entry.clone(),
+                source: self.entry.clone().into(),
                 url,
             }),
             SourceRequest::Module(url) if url == BACKGROUND_ENTRY => match &self.background {
                 Some(source) => Ok(LoadedSource::Module {
-                    source: source.clone(),
+                    source: source.clone().into(),
                     url,
                 }),
                 None => Err(missing(&url)),
             },
             SourceRequest::Module(url) if self.modules.contains_key(&url) => {
                 Ok(LoadedSource::Module {
-                    source: self.modules[&url].clone(),
+                    source: self.modules[&url].clone().into(),
                     url,
                 })
             }

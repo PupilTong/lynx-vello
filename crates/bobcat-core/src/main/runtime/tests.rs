@@ -8377,7 +8377,7 @@ fn requested_module(
 
 fn module_source(source: &str, url: &str) -> crate::resource::LoadedSource {
     crate::resource::LoadedSource::Module {
-        source: source.to_owned(),
+        source: source.into(),
         url: url.to_owned(),
     }
 }
