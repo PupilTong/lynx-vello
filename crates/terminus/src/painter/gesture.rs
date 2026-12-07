@@ -1,100 +1,48 @@
 //! The painting side's input router: one place that turns routed input into
-//! every decision the painter executes — which scroll the user-agent performs,
-//! which event is dispatched, and at which target node.
+//! every decision the painter executes — which scroll the user-agent
+//! performs, which event is dispatched, and at which target node.
 //!
-//! Routing (hit testing) stays in the committed frame
-//! ([`CommittedFrame::hit`](crate::visual::CommittedFrame::hit)); the propagation
-//! chain stays in the event module (`Document::event_steps`) — this layer
-//! decides the *type and target*, never the chain. The painter feeds each
-//! routed event in and executes the returned [`InputDecision`]s in order: a
-//! scroll decision drives the painter's own chain walk over the published
-//! slot table (`ScrollIntents::chain`, on
-//! [`drive_chain`](crate::scroll::drive_chain)), an emit decision is handed
-//! back to the painter's owner, which delivers it. That order is therefore
-//! the delivery order, which is how the layer guarantees a due hold gesture
-//! precedes the release that follows it and a press gesture follows its own
+//! Hit testing stays in the committed frame and the propagation chain in
+//! the event module; this layer decides the type and target, never the
+//! chain. The painter executes the returned decisions in order, and that
+//! order is the delivery order, which is how a due hold gesture precedes
+//! the release that follows it and a press gesture follows its own
 //! `pointerup`.
 //!
-//! # What lives here
+//! The document routes with `default_prevented` set so it performs no
+//! default action of its own, which leaves this router the one decision
+//! point for user-agent scrolling. A drag that scrolled ends with an
+//! [`InputDecision::ScrollEnd`] ahead of the release's own events, so the
+//! containers it moved settle onto their snap positions.
 //!
-//! - **Raw event naming.** A routed pointer phase becomes its W3C name
-//!   (`pointerdown`/`pointermove`/`pointerup`/`pointercancel`), a wheel becomes `wheel`, each
-//!   targeted at the routed node. The two gestures a [`GesturePolicy`] names — a press released
-//!   near where it went down ([`GesturePolicy::tap_event`]) and a hold
-//!   ([`GesturePolicy::long_press_event`]) — are *synthesized* from the sequence beside them.
-//! - **Compatibility mouse events** (Pointer Events Level 3 §11). A [`PointerKind::Mouse`]
-//!   pointer's down, move and up are followed at once by `mousedown`/`mousemove`/`mouseup` at the
-//!   same target with the same detail. Touch and pen produce none (a recorded deviation), and
-//!   neither does a cancel.
-//! - **`click`** (UI Events), for every pointer kind: the primary button of the primary pointer
-//!   pressed and released, with no movement slop, suppressed when the drag recognizer's scroll
-//!   consumed the sequence or the sequence was cancelled. The release emits one decision naming the
-//!   down's target and the release's, after the release's pointer, touch and mouse events and
-//!   before the press gesture; the owner targets it at their nearest common inclusive ancestor, and
-//!   decides `dblclick` from consecutive clicks. The press gesture keeps its own rules and fires
-//!   beside it.
-//! - **Key events.** A key phase becomes `keydown`/`keyup` (W3C UI Events), carrying the W3C
-//!   `key`/`code` strings, `repeat` and the modifiers. A key is never hit-tested: this side has no
-//!   focus, so it names the document element ([`NodeId::DOCUMENT_ELEMENT`]), and the thread that
-//!   holds the document's focused element delivers the key there when there is one.
-//! - **Touch events.** A pointer that [`produces_touch_events`] also produces the W3C touch name
-//!   for its phase (`touchstart`/`touchmove`/`touchend`/`touchcancel`), carrying the three lists
-//!   ([`TouchPoint`]) the standard gives one. Every finger is tracked from its down, and the node
-//!   its down routed to is that finger's target for the finger's whole life — the standard's
-//!   implicit capture, so a move that leaves the node still dispatches at it. Multi-touch is always
-//!   on.
-//! - **User-agent scrolling.** The drag recognizer (every pointer kind, a mouse included, latched
-//!   at the down on the nearest user-scrollable, [`GesturePolicy::drag_slop`] with the slop
-//!   subtracted from the first movement, per-pointer independent) and wheel scrolling (per-event
-//!   nearest scrollable filtered by the CSS-pixel delta's axes). The document routes with
-//!   `default_prevented` set so it performs no default action of its own, and this router is the
-//!   one decision point. The scroll *primitives* (`drive_chain`'s remainder chaining, the step
-//!   rule, the published chain links) stay in [`crate::scroll`]. A drag that scrolled ends with a
-//!   [`InputDecision::ScrollEnd`] at its release or cancel, ahead of the release's own events, so
-//!   the containers it moved settle onto their css-scroll-snap-1 positions (the executor's intents
-//!   own that; the router only marks the end).
-//! - **Gesture synthesis**, on the [`GesturePolicy`] the router was built with: the press gesture
-//!   fires at release, targeted at the down-routed node, unless the sequence travelled past the
-//!   radial [`GesturePolicy::tap_slop`], the drag recognizer's scroll consumed (reported back by
-//!   the executor through [`GestureRouter::note_scroll_consumed`], so a boundary drag that moves
-//!   nothing keeps its press gesture), a second pointer joined, or the hold gesture was delivered.
-//!   The hold gesture fires [`GesturePolicy::long_press_seconds`] into a hold that stayed within
-//!   [`GesturePolicy::long_press_move_slop`], gated on a listener existing anywhere
-//!   ([`RouterHost::has_listener`] — name-level, an approximation).
-//! - **The active pointer** (Selectors 4 §9.2 `:active`). The first pointer down with the primary
-//!   button that hit a node decides [`InputDecision::Active`] naming that node, after its down's
-//!   pointer, mouse and touch events; its release or cancel, or a scroll the executor reports it
-//!   consumed ([`GestureRouter::note_scroll_consumed`], which hands the change back), decides
-//!   `Active` with no node. Movement alone never ends it, as in a browser: native Lynx ends
-//!   `:active` past the tap slop (a recorded deviation). A second pointer starts nothing.
-//! - **Boundary changes** (Pointer Events Level 3 §4.2.1, §4.2.2, §4.2.8, §4.2.9 and §11). The
-//!   router keeps, per pointer, the node it is over, and decides one [`InputDecision::Boundary`]
-//!   naming the node left and the node entered whenever that changes. A pointer that hovers (a
-//!   mouse) is over its hit node: the change is decided at a down, move or up before that phase's
-//!   pointer event, and a cancel (the pointer leaving the view) leaves the node after
-//!   `pointercancel`. A pointer that does not hover (touch and pen, the grouping
-//!   [`produces_touch_events`] uses) enters its down's node before `pointerdown` and leaves it
-//!   after `pointerup` or `pointercancel`, and decides nothing while it moves, which is what
-//!   implicit pointer capture (§9.4) gives a browser. The node left is reported even when it has
-//!   been freed since: the document, which holds the tree, skips what no longer exists. Which
-//!   events one change dispatches at which nodes is the document's (`Document::boundary_events`);
-//!   its owner sends each change as one message.
+//! A key is never hit-tested: this side has no focus, so a key event names
+//! the document element, and the thread that holds the focused element
+//! delivers it there.
+//!
+//! A finger's target is the node its down routed to for its whole life,
+//! the standard's implicit capture. For the same reason a pointer that does
+//! not hover (touch, pen) enters its down's node before `pointerdown`,
+//! leaves it after `pointerup`, and decides no boundary change while it
+//! moves. A boundary change still names a node freed since: the document
+//! holds the tree and skips what no longer exists.
+//!
+//! Recorded deviations: touch and pen produce no compatibility mouse
+//! events; `:active` ends at release, cancel or a consumed scroll and never
+//! on movement alone, as in a browser, where native Lynx ends it past the
+//! tap slop; the hold gesture is gated on a listener of its name existing
+//! anywhere, an approximation.
 //!
 //! The router owns no clock and holds no document: time arrives as the
-//! painter's own frame-clock reading, and every document fact arrives through
-//! the borrowed [`RouterHost`] queries. That keeps the core a plain state
-//! machine a test can drive without an engine.
+//! painter's frame-clock reading and every document fact through the
+//! borrowed [`RouterHost`] queries, so the core is a plain state machine a
+//! test can drive without an engine.
 //!
-//! # What this module deliberately is not
-//!
-//! No fling or velocity (the scroll intents measure those), no per-element
-//! gesture detectors or arena relations — recorded follow-ups. No `auxclick`
-//! or `contextmenu` (deferred). A pointer that stays still while a scroll or
-//! a layout change moves another node under it decides no boundary change
-//! (Pointer Events Level 3 §4.1.4 asks for one): the router hears input
-//! only, so the change waits for the pointer's next event.
-//! Scroll *events* (`scroll`, `scrollend`) are the document's, decided from
-//! the offsets this side posts.
+//! Not built: fling and velocity (the scroll intents measure those),
+//! per-element gesture detectors, `auxclick` and `contextmenu`. A pointer
+//! that stays still while a scroll or a layout change moves another node
+//! under it decides no boundary change (Pointer Events Level 3 §4.1.4 asks
+//! for one): the router hears input only, so the change waits for the
+//! pointer's next event.
 
 use euclid::default::{Point2D, Vector2D};
 use smallvec::SmallVec;

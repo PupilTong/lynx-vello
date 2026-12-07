@@ -1,95 +1,26 @@
-//! Main-thread Lynx page policy: the `page` root tag, the UA
-//! cascade defaults, the components the engine defines, and view metrics.
-//! Everything else the runtime does goes
-//! straight to [`terminus::link::Document`] — element identity is the DOM [`NodeId`],
-//! which is also the element's Lynx `unique_id`: one number, issued by the
-//! DOM, never reissued after the element is freed. Script therefore cannot
-//! name a stranger by holding an id too long, only something that no longer
-//! exists. The private host boundary still validates script-provided IDs and
-//! mutation preconditions before entering `terminus`, returning misuse as a
-//! JavaScript error.
+//! Main-thread Lynx page policy: the `page` root tag, the UA cascade
+//! defaults, the components the engine defines, and view metrics. Everything
+//! else the runtime does goes straight to [`terminus::link::Document`].
 //!
-//! A Lynx tag is the document element's tag, with three exceptions: the
-//! Lynx `svg` is the document element `lynx-svg`, and the Lynx `input` and
-//! `textarea` are `x-input` and `x-textarea`, mapped at creation, at the tag
-//! read and in a `StyleInfo` type selector ([`tag_map`]).
+//! Element identity is the DOM [`NodeId`], which is also the element's Lynx
+//! `unique_id`: one number, issued by the DOM, never reissued after the
+//! element is freed. Script therefore cannot name a stranger by holding an id
+//! too long, only something that no longer exists.
 //!
 //! Each tag owns its UA rules and tests. Numeric text and list attributes
-//! flow through `attr()`; boolean flags use attribute selectors. Only `image`,
-//! `lynx-svg`, `video`, `blur_view`, `swiper`, `refresh_view`, `viewpager`,
-//! `scroll_container`, `list`, `scroll_coordinator`, `overlay`,
-//! `markdown`, `frame` and `text_field` need components: for image resources (a `lynx-svg`'s
-//! `content` as a document handed to the host as its bytes), the video element's picture, its
-//! `play` and `pause` UI methods and its `firstframe`, `ended` and `error` events ([`video`]), blur
-//! hints, the swiper's UA shadow tree, item count, `scrollTo` UI method and events, the
-//! refresh view's UA shadow tree, its header and footer slot assignment and
-//! its `finishRefresh`, `finishLoadMore` and `autoStartRefresh` UI methods
-//! and its events ([`refresh_view`]), the viewpager's `selectTab` UI method and events, the
-//! `scroll-view`'s `scrollTo`, `scrollBy` and `getScrollInfo` UI methods, the `list`'s
-//! `scrollToPosition`, `scrollBy`, `getScrollContainerInfo` and
-//! `getVisibleCells` UI methods ([`list`]), both scrollers'
-//! `scrolltoupper` and `scrolltolower` events, decided from the `scroll`
-//! they observe ([`scroll_container`]), the scroll coordinator's
-//! `setFoldExpanded` UI method ([`scroll_coordinator`]), the overlay's UA
-//! shadow tree, the top-layer membership of
-//! the `dialog` in it, and its `showoverlay` and `dismissoverlay` events
-//! ([`overlay`]), the markdown element's UA shadow tree rendered from its
-//! `content`, its `parseEnd`, `link` and `imageTap` events and its
-//! `getContent`, `getImages`, `getParseResult`, `getTextBoundingRect` and
-//! `getCharIndexByPoint` UI methods ([`markdown`]), and the frame's open
-//! shadow root with the nested page in it, and the
-//! `connected`/`disconnected` signals its card's lifecycle follows
-//! ([`frame`]), and the text fields' UA shadow tree around one editing
-//! host, their attributes, their `input`, `confirm`, `selection`, `focus`
-//! and `blur` events, queued like the markdown element's as
-//! [`ComponentEvent::Detailed`], and their UI methods ([`text_field`]). A
-//! component's UI methods are its
-//! [`terminus::link::CustomElement::invoke`], which the runtime's `callElementMethod`
-//! reaches through [`terminus::link::Document::invoke_element_method`]. The methods
-//! every element has whatever its kind, which `callElementMethod` runs when
-//! the kind has no method of the name, are [`base_methods`]'
-//! (`boundingClientRect`, `scrollIntoView`, `scrollTo` and `scrollBy`).
-//! `scroll_coordinator`'s layout needs no component: its ten tags are UA
-//! rules over anchor-sized absolute boxes, a sticky toolbar and
-//! `scroll-capture-y`, and the component on its two coordinator tags exists
-//! for `setFoldExpanded` alone. `overlay` has no UI method.
+//! flow through `attr()` and boolean flags use attribute selectors, so only a
+//! tag that needs resources, a shadow tree, events or UI methods gets a
+//! component.
 //!
-//! # HTML's elements
-//!
-//! HTML's `<dialog>` and the `popover` attribute's UA rules are
-//! `terminus`'s ([`terminus::link::html`]): [`new_document`] defines the `dialog`
-//! component with [`terminus::link::Document::define_html_elements`], and the UA
-//! sheet writes HTML's rules among the Lynx ones (`ua_sheet`, "HTML's rules
-//! under the Lynx tags'"). Both are W3C features, so `AGENTS.md`'s
-//! standards policy puts them in the first bucket: web-core runs in a
-//! browser, where a card that writes `<dialog>` gets the browser's
-//! `HTMLDialogElement` — web-elements' `x-overlay-ng` carries one in its
-//! shadow tree, opened with `showModal()` (`htmlTemplates.ts:136-172`), and
-//! so does this engine's ([`overlay`]) — and an element with a `popover`
-//! attribute is the browser's popover. Native Lynx has neither, and no top
-//! layer: its `<overlay>` is a zero-sized box whose content is reparented
-//! into a platform window.
-//!
-//! The dialog's `show`, `showModal`, `close` and `requestClose` are UI
-//! methods, reached through `invoke` / `__InvokeUIMethod`:
-//! `callElementMethod` in `main/runtime` asks
-//! [`terminus::link::Document::invoke_element_method`], which runs the component's
-//! [`terminus::link::CustomElement::invoke`]. Its `InvalidStateError`
-//! ([`terminus::link::html::dialog::InvalidState`]) is
-//! [`terminus::link::MethodError::InvalidState`], which the runtime answers as the
-//! UI-method status 7, native's `INVALID_STATE_ERROR`
-//! (`lynx/core/renderer/dom/lynx_get_ui_result.h:53-61`). web-core reports
-//! every method that throws as 4, `PARAM_INVALID`
-//! (`web-core/ts/client/mainthread/elementAPIs/createInvokeUIMethod.ts:12-44`);
-//! native's code is a ruled deviation from it (`docs/tracking/deviations.md`).
-//! The methods' `params` are not read: `returnValue` has no reader in Lynx
-//! JS, so `close(returnValue)` drops it. The dialog's `close` and `cancel`
-//! reach the document's [`ComponentEvents`], beside an image's `load` and
-//! `error`, through the queued-event sink [`new_document`] registers
-//! ([`terminus::link::event::QueuedEventSink`]), and the page delivers them from
-//! an entry of its own, non-bubbling, with a `{}` detail. The overlay's
-//! shadow dialog is driven through the same functions, as web-core drives
-//! its own through `showModal()` and `close()`.
+//! HTML's `<dialog>` and the `popover` attribute are `terminus`'s: they are
+//! W3C features, and web-core runs in a browser, where a card that writes
+//! them gets the browser's elements (web-elements' overlay carries a
+//! `<dialog>` in its shadow tree, and so does this engine's). Native Lynx has
+//! neither, and no top layer. A dialog method's `InvalidStateError` is
+//! answered as native's status 7, `INVALID_STATE_ERROR`, where web-core
+//! reports every throwing method as 4; native's code is a ruled deviation
+//! (`docs/tracking/deviations.md`). `close(returnValue)` drops its value,
+//! since `returnValue` has no reader in Lynx JS.
 //!
 //! [`NodeId`]: terminus::link::NodeId
 

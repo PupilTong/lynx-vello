@@ -1,36 +1,17 @@
 //! Opening a realm, on either engine thread, and driving it once it is open.
 //!
-//! Every realm is opened by [`open_realm`]: a view's MTS realm on
-//! `bobcat-main`, and the BTS and every plain `Worker` on `bobcat-workers`.
-//! Each gets the same core under `bobcat-internal:host` — `requestScriptFrame`,
-//! the timer pair, the `Future` members, `fetchResource` and `resolveUrl`, the
-//! two members `bobcat:module` is written over and `requestModule`, and the two
-//! `bobcat:diagnostics` is written over — installed here and nowhere else, and
-//! the TC39 `ShadowRealm` global,
-//! every `new ShadowRealm()` of which is a child realm furnished with that
-//! same core over tables of its own ([`child`]) and kept in the
-//! [`RealmCore`]'s list for the owner's epilogue to service.
+//! Every realm, a view's MTS realm and every worker realm alike, is opened
+//! by [`open_realm`] with the same core under `bobcat-internal:host`,
+//! installed here and nowhere else, and every `ShadowRealm` child gets that
+//! same core over tables of its own ([`child`]).
 //!
 //! What differs between realm kinds is the host modules installed after the
 //! core, and those are the caller's: [`open_realm`] takes them as a closure,
-//! and the ones its `ShadowRealm` children get beyond the core as a
-//! [`ChildHostModules`] (an MTS realm's document and `Worker` members,
-//! `None` for a worker).
-//! An MTS realm's are its document, style, startup and `Worker` members; a
-//! worker realm's are the members of `bobcat-internal:worker`. Both kinds
-//! also install `bobcat-internal:native-modules` through
-//! [`crate::native_module::install`], the same member in each. Nothing here
-//! names a kind or branches on one. The core is told three things about its
-//! realm: the key its display-frame demand is reported under — `None` for a
-//! view's MTS realm and the worker's own key for a worker realm — the
-//! [`ScriptSource`] its diagnostics name, and the [`Opener`] its fetches are
-//! timed as.
+//! so nothing here names a kind or branches on one.
 //!
-//! Once a realm is open, its owner — a view's page or a worker — drives it
-//! through [`owner`]: the tasks, the one job per entry, the epilogue with the
-//! module loads and future settles it spawns, the end and the release are
-//! written there once for both threads. What a failure in either kind of
-//! realm is reported as is [`policy`]'s: one table per realm kind.
+//! Once a realm is open its owner drives it through [`owner`], written once
+//! for both threads, and what a failure in either kind of realm is reported
+//! as is [`policy`]'s.
 
 pub(crate) mod child;
 pub(crate) mod owner;

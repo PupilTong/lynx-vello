@@ -508,9 +508,8 @@ group)` walks the subtree of an SVG `svg` element whose styles are flushed
 and answers a `svg::recording::Recording`: `Item`s in paint order, in viewport
 units, every transform absolute, every paint a brush, text unshaped. Each
 value is the element's computed style, so author rules, `style` elements
-and `style` attributes apply. `svg/record.rs`'s module docs list the
-elements and the drawing rules (groups, layers and clips, paint servers,
-text).
+and `style` attributes apply. `svg/record.rs` holds the elements and the
+drawing rules (groups, layers and clips, paint servers, text).
 
 - Properties: `fill`, `stroke`, their opacities, `fill-rule`, `clip-rule`, the stroke's width,
   caps, join, miter limit (at least one), dashes and offset, `paint-order` and `text-anchor` from
@@ -869,15 +868,18 @@ transform resolution (transform + transform-origin + parent perspective, always
 flattened — the fork has no authorable `preserve-3d`), and reverse-paint-order
 hit testing (`Document::elements_from_point{,s}` and input targeting, pure
 reads of the frame the last render retained, honoring `visibility`,
-`pointer-events`, border-radius, and inverse-matrix point mapping). It walks
+`pointer-events`, border-radius, overflow/`contain: paint` `ClipNode`s,
+CSS `clip-path` `ClipPathNode` chains per W3C CSS Masking 1 §6.1, and
+inverse-matrix point mapping). It walks
 the same flattened box-tree the layout host feeds the engine, so
 `display: contents` dissolves identically in paint and hit order. Group-effect
 stacking contexts (`opacity`, `filter`, `clip-path`, `mask`, plus the
 storage-only blend/isolation triggers) additionally surface as `RenderLayer`
 entries — preorder, parent-linked, each with the establishing element, its
 world transform/size, and the contiguous item range the group encloses — which
-is what the document-owned Painter composites; group effects still do not
-affect hit testing (recorded limit). Lynx-specific hit-test policy (hit-slop,
+is what the document-owned Painter composites; `clip-path` clips hit testing
+along its layer chain (`ClipPathNode`), while `opacity`, `filter`,
+`backdrop-filter`, and `mask` still do not affect hit testing (recorded limit). Lynx-specific hit-test policy (hit-slop,
 `user-interaction-enabled`, event-through) belongs to the future runtime-policy
 layer, never here.
 
@@ -1192,7 +1194,15 @@ marginless crop — renders an entry that `reads_canvas` over the canvas colour
 `prepare` is given and every other over transparent black, and skips the
 whole gaussian at σ = 0, which only a colour-only `backdrop-filter` reaches. It still knows nothing about nodes, computed styles, layout or paint
 order — the frame hands it device-pixel geometry and an opaque op range — and
-nothing else in `render` names a frame at all. `Headless::new` reports `NoAdapter`; every GPU-backed test
+nothing else in `render` names a frame at all. `FilterTextures` caches each internal plane's `@group(0)` `(texture, sampler)`
+bind groups (`clamp` and `mirror`) and packs every pass's `Params` into one
+dynamic-offset `@group(1)` buffer upload per baked group; each baked blur group
+submits its own command encoder before the next group writes uniform staging at
+offset 0. It immediately releases all banks and the uniform buffer on frames
+with zero filter groups, releases surplus banks when the active group count
+shrinks, and drops intermediate scratch planes (`target`, `levels`, `pong`) while
+keeping the cached `output` texture for any active bank that did not re-bake on
+the current frame. `Headless::new` reports `NoAdapter`; every GPU-backed test
 treats that as a hard failure, including in CI.
 
 ## Top layer and `::backdrop`
@@ -1655,7 +1665,7 @@ intersection observer task". `disconnect` unregisters the targets and keeps
 the queue, as `unobserve` does; `takeRecords` or the next delivery still
 hands those entries out.
 
-**Geometry** (`geometry.rs`, its module doc is the algorithm): the target's
+**Geometry** (`geometry.rs`): the target's
 border box, dilated by the observer's target margin in its own border-box
 space, is carried up the containing-block chain — the
 `ContainingBlockChain` iterator `bounding_client_rect` now folds too — as

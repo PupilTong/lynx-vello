@@ -6,12 +6,16 @@ root [AGENTS.md](../../../AGENTS.md) holds the mission, the standards and
 dependency policies, the workspace map, the toolchain and testing. Paths in
 backticks are relative to the repository root.
 
-The members that answer with a list encode it in the return string, since
-the boundary's value type carries no array: `attributeNames` and
-`getComputedStyleMap` as the length-prefixed record `setInlineStyles` accepts,
-the latter a flat name-then-value sequence; `childElementIds` and
-`queryElementIds` as comma-joined ids — neither of which needs a length
-prefix. `callElementMethod` answers a number when the method has no data:
+The members that answer with a string list encode it in the return string,
+since the boundary's value type carries no array: `attributeNames` and
+`getComputedStyleMap` as the `<utf16Length>:<text>` record `splitRecord` reads,
+the latter a flat name-then-value sequence. The members that pass or return
+`NodeId` lists — `childElementIds`, `queryElementIds`, `replaceElements`,
+`setCssIds`, and `switchExposure` — use packed native-endian `f64` values inside
+a zero-copy adopted `ArrayBuffer` (`Float64Array` on the JavaScript side)
+rather than comma-joined decimal strings. Multi-element `__SetCSSId` calls
+coalesce into `setCssIds`, and `__CreateRawText` crosses in one `createRawText`
+call. `callElementMethod` answers a number when the method has no data:
 the status code, `0` for a success, `3` for no such method, `4` for params
 it refused, `7` for a state that refused it (a dialog's
 `InvalidStateError`), `8` for an operation that failed; a method with data,
@@ -108,9 +112,10 @@ steps below (`docs/tracking/dom-events.md`, "The synthetic dispatch entry").
 
 `__SetInlineStyles` keeps the whole-value policy in JavaScript: a string is one
 `style` attribute write, a record crosses in a single `setInlineStyles` call as
-a length-prefixed payload — `<utf16Length>:<text>` fields, name then value, in
-enumeration order — from which the host builds one declaration block from
-empty, so a value may contain any character, `;` included, without escaping.
+alternating property name and value string arguments in enumeration order (with
+zero UTF-16 length framing or `char::len_utf16` scanning in Rust) — from which
+the host builds one declaration block from empty, so a value may contain any
+character, `;` included, without escaping.
 Ordinary camelCase keys are hyphenated; case-sensitive `--*` custom property
 names pass through unchanged. The host operation implements the name/value
 subset of CSSOM `style.setProperty` (no priority argument, so an embedded
@@ -123,24 +128,27 @@ are read by `__SetAttribute(list, "update-list-info", …)`, the one name that i
 a list command rather than an attribute. That member is the list *data*
 protocol: the batch is serviced in a microtask — the callbacks a card files
 immediately after writing the operations are therefore the ones that serve it
-— every `insertAction` position gets a placeholder `list-item` carrying the
-entry's platform info (`item-key`, `estimated-main-axis-size-px`, `full-span`,
-the sticky pair), and every `removeAction` child is removed, a built cell
-handed to `enqueueComponent` first, the i-th removal taking the child at
-`position - i`. A placeholder becomes its cell only when it stops skipping:
-the list listens for `contentvisibilityautostatechange` while it holds
-placeholders, and its listener calls `componentAtIndex` with the
-placeholder's current index and swaps the cell in, then builds the run of
+— every `insertAction` position gets a placeholder `list-item` carrying
+`l-list-placeholder` and the entry's platform info (`item-key`,
+`estimated-main-axis-size-px`, `full-span`, the sticky pair), and every
+`removeAction` child is removed, a built cell handed to `enqueueComponent`
+first, the i-th removal taking the child at `position - i`. A placeholder
+becomes its cell only when it stops skipping: the list listens for
+`contentvisibilityautostatechange` while it holds placeholders, and its listener
+calls `componentAtIndex` with the placeholder's current index and swaps the
+cell in (stripping `l-list-placeholder` if present), then builds the run of
 placeholders after and before it that the relevance region covers, counted at
 a built sibling's size from the host's `scrollRelevanceSpan` (`fillAround`).
-The first placeholder batch
-writes `l-lazy-cells` onto the list, under which the UA sheet keeps the size
-estimate for placeholders alone and makes them no scroll anchor (user ruling 2026-10-27,
-native's lazy `componentAtIndex` rather than web-core's build-everything;
-recorded in `docs/tracking/deviations.md`). A batch reads the list's children
-once and keeps that copy in step with its own edits, so it is linear in the
-list's length. `updateAction` is ignored and `componentAtIndexes` is filed and
-never called, as in web-core. Cell *recycling* — a pool, a window,
+The first placeholder batch writes `l-lazy-cells` onto the list, under which
+the UA sheet keeps the size estimate and `overflow-anchor: none` for
+`[l-list-placeholder]` elements alone while built `:not([l-list-placeholder])`
+cells — including empty `<list-item />` cells — carry
+`contain-intrinsic-size: none auto none` (user ruling 2026-10-27, native's lazy
+`componentAtIndex` rather than web-core's build-everything; recorded in
+`docs/tracking/deviations.md`). A batch reads the list's children once and
+keeps that copy in step with its own edits, so it is linear in the list's
+length. `updateAction` is ignored and `componentAtIndexes` is filed and never
+called, as in web-core. Cell *recycling* — a pool, a window,
 `enableReuseNotification` — remains part of the unimplemented list surface.
 
 `__SetCSSId` writes web-core's `l-css-id` attribute on each element (a
@@ -163,4 +171,8 @@ every element under the page, whose css id is 0). `docs/style-assumptions.md`
 **element** children are unlinked and go on as detached roots, each held by its
 own handle, while what no handle could ever name goes with it — host-owned text
 nodes and a host's shadow tree in full. Generated `raw-text` content has no DOM
-node.
+node. Ordinary element removals below `HIGH_WATERMARK_REMOVALS` (2048) defer
+`JS_RunGC` to a group-wide coalesced idle/post-publish `JobKind::GarbageCollect`
+job (`DeferredGc`, driven inside `group_task`) after frame publication so `Painter`
+renders in parallel without commit stalls; only batches crossing
+`HIGH_WATERMARK_REMOVALS` collect synchronously as a safety ceiling.

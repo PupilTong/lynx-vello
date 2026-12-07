@@ -4,51 +4,24 @@
 //! ([`crate::tree::top_layer`]).
 //!
 //! A subset of the browser's capability, and nothing that behaves
-//! differently from it:
+//! differently from it. Showing an Auto or Hint popover is refused rather
+//! than shown as a Manual one, because their stacks, light dismiss and close
+//! requests are not implemented. `beforetoggle` and `toggle` are the
+//! embedder's to fire: `terminus` dispatches no script event. The focusing
+//! steps and focus restoration are absent, and so are popover sources and
+//! triggers (`popovertarget`, `command`), because no source is ever passed. A
+//! hidden popover leaves the top layer at once, which is what a browser does
+//! for every popover whose `overlay` is not transitioned, the only kind this
+//! engine can express. The document's showing-popover flag and hiding
+//! nesting count are absent: they only refuse a show or a hide started from a
+//! `beforetoggle` listener, and with no event fired in between none can
+//! start.
 //!
-//! - **The attribute.** An enumerated attribute, read ASCII case-insensitively: `auto` and the
-//!   empty string are the Auto state, `manual` Manual, `hint` Hint, any other value Manual (the
-//!   invalid value default), and no attribute the No Popover state ([`PopoverState`]).
-//! - **The visibility state** is [`ElementState::POPOVER_OPEN`]: set exactly while the element is
-//!   *showing*, which is what `:popover-open` matches. Only this module writes it;
-//!   [`Document::add_element_state`] refuses it.
-//! - **Show and hide.** [`Document::show_popover`] and [`Document::hide_popover`] are HTML's *show
-//!   popover* and *hide popover* algorithms with a null source, throwing: the same validity checks,
-//!   the same errors, and the same silent return for a popover already in the asked-for state. A
-//!   shown popover is a top-layer entry that does not block the document.
-//! - **Attribute changes and removal.** Changing a showing popover's attribute to a value in
-//!   another state, removing it included, hides it; removing a showing popover from the document
-//!   hides it, with no events, as HTML's removing steps do — so it comes back hidden.
-//!
-//! What is absent, and why its absence changes nothing a browser would show:
-//!
-//! - **Showing an Auto or Hint popover** is refused with [`PopoverError::AutoOrHintNotImplemented`]
-//!   rather than shown as a Manual one: their stacks, light dismiss and close requests are not
-//!   implemented. Hiding is never refused for this reason, because nothing can be showing in those
-//!   states.
-//! - **`beforetoggle` and `toggle`** are the embedder's to fire around these calls: `terminus`
-//!   dispatches no script event. An embedder that shows a popover only inside a UA shadow tree,
-//!   where neither event — both not composed — can reach a listener, and exposes no popover method
-//!   to script, fires neither.
-//! - **The popover focusing steps and focus restoration**: the engine has no focus.
-//! - **Popover sources and triggers** (`popovertarget`, `command`), and with them the implicit
-//!   anchor element: no source is ever passed.
-//! - **The `overlay` property and pending removals**: a hidden popover leaves the top layer at
-//!   once, which is what a browser does for every popover whose `overlay` is not transitioned — the
-//!   only kind this engine can express.
-//! - **The document's *showing popover* flag and *hiding popover nesting count*** only refuse a
-//!   show or a hide started from a `beforetoggle` listener; with no event fired in between, none
-//!   can start.
-//!
-//! # Where the spec's text and the browsers differ
-//!
-//! HTML's attribute change steps run *hide popover*, whose first check
-//! reads the attribute's state *after* the change, so removing the
-//! attribute from a showing popover would throw `NotSupportedError` there
-//! and leave it showing. Chromium (`HTMLElement::UpdatePopoverAttribute`,
-//! `IsPopoverReady`) and Gecko (`AfterSetPopoverAttr`,
-//! `CheckPopoverValidity`) check the state they had stored, which is the
-//! old one, and hide it. This module hides it, as they do.
+//! HTML's attribute change steps would leave a showing popover showing when
+//! its attribute is removed, because *hide popover* reads the state after the
+//! change and throws. Chromium (`HTMLElement::UpdatePopoverAttribute`) and
+//! Gecko (`AfterSetPopoverAttr`) check the state they had stored, which is
+//! the old one, and hide it. This module hides it, as they do.
 
 use stylo_dom::ElementState;
 

@@ -3,93 +3,41 @@
 //! passes.
 //!
 //! `seldon` resolves every anchor function, `position-area`,
-//! `anchor-center` and the fallback loop; it asks this module three things
-//! through [`LayoutTree`](seldon::tree::LayoutTree) —
-//! [`target anchor element`](target_anchor) and its rectangle
-//! (`anchor_rect`), the [`default anchor`](default_anchor) (§2.4), and whether
-//! a named anchor [scrolls with](scrolls_with_default) the default one (§3.3)
-//! — and hands back one [`AnchorOutcome`] per committed anchor-positioned
-//! box. css-position-4's scrollable containing block is not asked: the
-//! scroll container's own algorithm computes it and hands it to its absolute
-//! pass. The trait impl lives in `host.rs`; everything it
-//! calls is here.
+//! `anchor-center` and the fallback loop; this module only answers its
+//! queries through [`LayoutTree`](seldon::tree::LayoutTree) and keeps the
+//! outcomes.
 //!
-//! # Storage, and why each piece exists
+//! [`AnchorRegistry`] is style-derived and lives in [`TreeArenas`] rather
+//! than in [`DocumentLayoutState`] because
+//! `LayoutTree::position_option_style` has no state parameter: the option
+//! style has to be lent out of the tree arenas, like the base style. It holds
+//! entries only for elements that declare an anchor name, an anchor scope or
+//! `position-try-fallbacks`, so it scales with declared names, never with the
+//! page.
 //!
-//! Two places, split by who reads them:
+//! The settle loop. Every containing block lays its absolutely positioned
+//! boxes out after its in-flow content, in tree order, so the layout order
+//! places every acceptable anchor before the box that reads it. A reader's
+//! relayout root is never deeper than its anchor's (§2.3 makes the anchor a
+//! descendant of the reader's containing block), so a run reads stale
+//! geometry only where the reader was served from the cache while an anchor
+//! under a deeper root moved. [`Document::settle_anchors`] re-checks each
+//! read after every run and invalidates the boxes whose answers moved. Within
+//! one `layout()` each anchor-positioned box earns that extra run at most
+//! once, the bound `WebKit` puts on its layout-dependency loop, so the runs
+//! are bounded by the number of distinct stale boxes. A box that goes stale
+//! twice in one `layout()` (two anchors whose moves surface in different
+//! runs) is invalidated and earns no run: it is laid out one commit late,
+//! never left on an unverified read. A page without anchor-positioned boxes
+//! pays one `is_empty` test.
 //!
-//! - [`AnchorRegistry`], in [`TreeArenas`]: the **name index** (who declares which `anchor-name`,
-//!   who declares an `anchor-scope`), a **generation** per name (bumped when an element declaring
-//!   it is restyled or freed; a document-wide epoch for `anchor-scope` changes and relevance flips)
-//!   and each element's **position options** (§6.1, cascaded at the flush harvest, with the
-//!   animation-free base style §6.5.1 compares). It is style-derived and maintained by the harvest,
-//!   and it lives beside the tree rather than in [`DocumentLayoutState`] because
-//!   `LayoutTree::position_option_style` has no state parameter: the option style has to be lent
-//!   out of the tree arenas, exactly like the base style. Entries exist only for elements that
-//!   declare an anchor name, an anchor scope or `position-try-fallbacks`, so it scales with
-//!   declared names, never with the page.
-//! - [`AnchoredBox`], one entry per anchor-positioned box in [`DocumentLayoutState::anchored`]: the
-//!   last [`AnchorOutcome`], the anchor queries its last committing pass read ([`AnchorRead`], each
-//!   with the generation it was answered at), its [`RememberedScroll`] (§3.3) and its last
-//!   successful position option (§6.5.1.1). A box gets an entry the first time `seldon` reports it
-//!   and loses it when it stops being anchor-positioned, stops generating a box, or is freed. The
-//!   painter (scroll compensation, `position-visibility`) reads the outcome and the remembered
-//!   offsets from here.
-//! - [`AnchorBuckets`], in [`DocumentLayoutState::anchor_buckets`]: each scoped name's definers
-//!   partitioned by their nearest `anchor-scope`, rebuilt when the name's generation moves, so a
-//!   lookup under `anchor-scope` examines only the definers that can be in scope.
-//!
-//! One transient buffer, [`DocumentLayoutState::anchor_pending`], carries the
-//! reads of the box being laid out until `seldon` reports its outcome; it is
-//! empty between passes.
-//!
-//! # The settle loop
-//!
-//! Every containing block lays its absolutely positioned boxes out after its
-//! in-flow content, in tree order — the ones escaping static wrappers into it
-//! included (`layout::hoisted`) — so the layout order places every acceptable
-//! anchor before the box that reads it. A reader's relayout root is never
-//! deeper than its anchor's: the reader's containing block lies inside the
-//! reader's own `contain: size layout` root, and §2.3 makes the anchor a
-//! descendant of that containing block. So a run reads stale geometry only
-//! where the reader was served from the cache while an anchor under a deeper
-//! root moved: an anchor deeper in a sibling's subtree relaid in place, or
-//! behind a `contain: strict` boundary that stopped the dirty walk. After
-//! every run [`Document::settle_anchors`] re-checks each read — the
-//! rectangle of the target found, when the name's registry generation is
-//! unchanged and the target keeps its box; the whole lookup otherwise — and
-//! invalidates the boxes whose answers moved.
-//!
-//! Each such reader costs one more run, and within one `layout()` each
-//! anchor-positioned box earns that run at most once — the bound `WebKit` puts
-//! on its layout-dependency loop (`LayoutDependencyUpdateContext`'s
-//! `invalidatedAnchorPositioned` set). The runs are therefore bounded by the
-//! number of distinct boxes whose reads went stale, with no constant: every
-//! run that is owed was earned by a box not invalidated before. §2.3's
-//! dependencies are acyclic, but a box can still go stale twice in one
-//! `layout()`: when it reads two anchors whose moves surface in different
-//! runs, the ends of two chains with different numbers of cache-served hops.
-//! Such a repeat is invalidated like any other move and earns no run, so
-//! the document stays dirty and the next `layout()` or `render()` lays the
-//! box out — one commit late, never left on an unverified read. A page
-//! without anchor-positioned boxes pays one `is_empty` test.
-//!
-//! # What is modelled of §2.3
-//!
-//! Exact: loosely matched tree-scoped names (a reference matches a name
-//! declared in its own tree or a shadow-including ancestor tree), strictly
-//! matched `anchor-scope` in both directions (the anchor's nearest scope
-//! must contain the query box; the query box's nearest scope must contain
-//! the anchor), "nearest ancestor, else last in tree order", and
-//! acceptability through the containing-block chain. Approximated: "tree
-//! order" is the flat tree's; the top layer exists (`tree::top_layer`) but
-//! §2.3's top-layer clause is not implemented — an element's place in the
-//! layer does not enter acceptability, only its containing block does; the
-//! initial containing block and the viewport are the same
-//! containing block (so a `fixed` box can anchor to anything in flow); the
-//! skipped-contents clause is subsumed by the committed-layout check (an
-//! element in skipped contents has none, and a positioned box in the same
-//! skipped contents is not laid out either).
+//! Approximations of §2.3: "tree order" is the flat tree's; the top-layer
+//! clause is not implemented (an element's place in the top layer does not
+//! enter acceptability, only its containing block does); the initial
+//! containing block and the viewport are the same containing block, so a
+//! `fixed` box can anchor to anything in flow; the skipped-contents clause is
+//! subsumed by the committed-layout check, since an element in skipped
+//! contents has no committed layout.
 
 use std::cell::RefCell;
 

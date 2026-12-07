@@ -1,70 +1,24 @@
 //! The image pipeline's IO: the jobs that fetch, preprocess, decode and
 //! parse, and the completions they feed back.
 //!
-//! What is known about every source, who waits for it, the decoded-bitmap
-//! tier and its pins, and when a frame's describe refines or a want restores
-//! are not decided here: they are [`vant::image::residency::Residency`]'s,
-//! held as the engine's [`ImageResidency`], which also sends every report.
-//! This module asks it what a request, a describe or a want means and does
-//! the IO it is told to do.
+//! The decisions (what is known about every source, who waits for it, the
+//! decoded-bitmap tier and its pins, when a describe refines or a want
+//! restores) are [`vant::image::residency::Residency`]'s, held as the
+//! engine's [`ImageResidency`]. This module asks it what a request, a
+//! describe or a want means and does the IO it is told to do.
 //!
-//! A request resolves the source, then a job — one task on the fetcher's own
-//! runtime natively, a local task in the browser — fetches the bytes and runs
-//! them through the preprocessing pipeline on a blocking thread, takes a
-//! decode permit, and decodes them with the platform decoder at a bounded
-//! size on a blocking thread. Its completion lands in a channel the painter
-//! drains in its next turn, which is when the load is reported and the bitmap
-//! enters the memory tier. From then on the frame describes the source with
-//! the size it draws it at, and three things can happen:
-//!
-//! - the resident bitmap is about the right size, and is returned;
-//! - the resident bitmap is far larger (or smaller, with more to give) than the draw, and is
-//!   returned while a refinement job at the drawn size runs off the painter's thread and replaces
-//!   it — the downsampling the size hint exists for;
-//! - the bitmap was released or evicted, and its descriptor is returned without pixels.
-//!
-//! In the last case a painter whose rasterizer holds no upload of the bitmap
-//! draws nothing for it and says it is wanted ([`want`]). The restore is a
-//! refinement job like any other — off the painter's thread, under a decode
-//! permit, from the encoded bytes kept in memory when nothing else holds
-//! them, read back from the byte tier or the file when something does — and
-//! its completion lands in the same channel and wakes the host the same way
-//! a load's does. Nothing on the painter's thread decodes or waits for I/O,
-//! and the document is never told: the source stays loaded throughout.
-//!
-//! # Animated images
-//!
-//! A load of a container that may animate also asks the decoder what its
-//! frames are, in the same blocking closure under the same permit. One with
-//! more than one frame keeps its encoded bytes and gets a playhead
-//! ([`crate::animation`]); from then on a describe of it answers the frame
-//! its playhead is on, and the frames ahead of it, its timer and its
-//! restores are jobs started here like any other.
-//!
-//! # SVG documents
+//! Nothing on the painter's thread decodes or waits for I/O. Loads,
+//! refinements at the drawn size and restores of a released bitmap are all
+//! jobs off that thread under a decode permit, and their completions land in
+//! a channel the painter drains in its next turn. The document is never told
+//! of a release or a restore: the source stays loaded throughout.
 //!
 //! An SVG document is parsed here, where a bitmap would be decoded, with the
-//! engine's own parser ([`ImageEvent::parse_document`]). When preprocessing
-//! says the bytes are [`ImageFormat::Svg`], the job hands them to the parser
-//! instead of the platform decoder: natively under a decode permit, in a
-//! closure of its own on the blocking pool; in the browser inside the load's
-//! local task on the Render Worker, whose executor has no permits. The
-//! browser's `createImageBitmap` never sees an SVG, so every target parses
-//! the same bytes the same way.
-//!
-//! A document the page wrote itself (the Lynx `<svg content>`) arrives as a
-//! document request instead ([`request_document`]): its bytes and kind under
-//! a synthetic source the engine named, with nothing to fetch, parsed by the
-//! same job half, natively under a permit of its own.
-//!
-//! Either is reported through [`ImageReports::parsed_document`], or through
-//! [`ImageReports::failed`] when it does not parse. **Documents are parsed
-//! and reported, never retained** (the residency's module docs say what that
-//! means for its entries): nothing enters the memory tier or
-//! [`Resources::memory_used_bytes`],
-//! [`FrameImages::describe`](bobcat_core::FrameImages::describe) answers
-//! `None` (the engine draws the document itself and never asks), and no
-//! refinement and no restore can start for it.
+//! engine's own parser. The browser's `createImageBitmap` never sees an SVG,
+//! so every target parses the same bytes the same way. **Documents are
+//! parsed and reported, never retained**: the engine draws the document
+//! itself, so nothing of one enters the memory tier and no refinement and
+//! no restore can start for it.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -653,8 +607,7 @@ async fn load<P: Platform>(
         let bytes = encoded.clone();
         crate::executor::blocking(handle, "decode", move || {
             let _permit = permit;
-            let bitmap = shared.decode_job(&bytes, format, header, bound)?;
-            Ok::<_, crate::decode::DecodeError>((bitmap, shared.frames_job(&bytes, format, header)))
+            shared.decode_and_frames_job(&bytes, format, header, bound)
         })
         .await?
         .map_err(|error| error.to_string())?

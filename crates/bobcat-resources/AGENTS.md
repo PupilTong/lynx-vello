@@ -168,14 +168,17 @@ decoded again, off the painter's thread, only when a frame wants it
 — and fetched bytes in `vant::byte_cache::ByteCache`
 over the platform's `Store` (`FsStore`: `<fnv64>.bin` beside `<fnv64>.json`
 holding the key, length, last use and the HTTP record, temp-and-rename
-writes, strays and broken halves swept at open) with RFC 9111 freshness,
+writes, strays and broken halves swept at open, and `quota` returning `None`
+without walking the directory so opening a tier performs a single `scan`) with RFC 9111 freshness,
 `ETag`/`Last-Modified` revalidation, and the fetch cache modes mapped from
 `CachePolicy`. A `Fetch` whose `owns_http_cache` is true — the browser's —
 gets no byte tier in front of it; its HTTP cache plays that role, and
 nothing it holds can be read back synchronously, so the image pipeline keeps
 the encoded bytes of what it cannot restore. Stylesheet responses, including
-pending loads and failures, are shared by resolved URL within a resource
-scope. Preload hints populate that same cache; registration changes
+pending loads and terminal (`RetryAdvice::Never`) failures, are shared by
+resolved URL within a resource scope; retryable (`!RetryAdvice::Never`)
+failures satisfy any joined waiters on that attempt and are replaced on the next
+lookup. Preload hints populate that same cache; registration changes
 invalidate the affected URLs.
 
 **The code cache's Store side.** The engine reads and fills the process-wide
@@ -316,10 +319,15 @@ with `enable_time`), the Render Worker's `setTimeout` in the browser
 host; a frame due before it is decoded arms no timer, and its decode's
 completion wakes the host. A frame decode that fails stops the playhead and
 is noted. `ImageIO` answers every frame, from a source kept open per playing
-animation (`decode/imageio.rs`, `Opened`: at most sixteen, keyed on the
-`Bytes` allocation, closed by `ImageDecoder::forget_frames` when the store's
-playhead stops), because a GIF frame decoded from a fresh source costs time in
-proportion to its index; the browser's `ImageDecoder` keeps one open per
+animation (`decode/imageio.rs`, `Opened`: at most sixteen entries and 16 MiB
+encoded bytes, keyed on the `Bytes` allocation, backed by zero-copy
+`CFDataCreateWithBytesNoCopy` with a custom `CFAllocator` whose `deallocate`
+callback drops a `Box<Bytes>` clone when CoreFoundation's retain count hits
+zero; `decode` skips `Opened` and copies `&[u8]` with `CFDataCreate`, while
+`decode_and_frames` decodes zero-copy from `Bytes` and seeds `Opened` only for
+animated containers so `frames` and `decode_frame` share one `CGImageSource`,
+and closed by `ImageDecoder::forget_frames` when the store's playhead stops), because a GIF
+frame decoded from a fresh source costs time in proportion to its index; the browser's `ImageDecoder` keeps one open per
 animation the same way (`bobcat-wasm`), and decodes every frame once when
 asked for the frames, since `WebCodecs` states a frame's duration only on the
 decoded frame. gdk-pixbuf answers one frame, explicitly, and so does a

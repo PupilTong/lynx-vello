@@ -1,39 +1,17 @@
 //! Debugger reflection over a realm's values, behind the `devtools` feature.
 //!
-//! `Context::object_class`, `own_properties`, `own_property`, `prototype` and
-//! `describe` run no JavaScript for any input. A `Proxy` (revoked or not, a
-//! callable one included) is recognised by its class ID before anything reads
-//! it, and those reads answer `Reflected::Proxy` without reading it. The class
-//! IDs are read once per runtime, at the first of these calls, from objects
-//! made in a new realm on the runtime that no code has run in.
+//! The reflection calls run no JavaScript for any input, so a debugger can
+//! inspect a value without side effects. A `Proxy` (revoked or not, a callable
+//! one included) is recognised by its class ID before anything reads it, and
+//! is answered as a proxy without being read. The class IDs are read from
+//! objects made in a new realm that no code has run in. Classification is by
+//! class ID, so a subclass instance is its base class and a prototype's
+//! `constructor` changes nothing. A promise's result is read from its internal
+//! slot, which neither handles a rejection nor reports one.
 //!
-//! - `object_class`: `None` for a primitive. In order: `Proxy`, `Array`, `Error`, `Promise`, then
-//!   `TypedArray`, `Map`, `Set`, `Date` and `RegExp` by class ID (so a subclass instance is its
-//!   base class, and a prototype's `constructor` changes nothing), then `Function` and `Object`. A
-//!   promise's result is read from its internal slot, which neither handles a rejection nor reports
-//!   one. A typed array's `length` is its element count, 0 when its buffer is detached or it is out
-//!   of bounds.
-//! - `own_properties`: every own key, string keys (array indices first, in order) and then symbol
-//!   keys, enumerable or not, with its flags and its value or its getter and setter; no getter is
-//!   called. A string key with ill-formed UTF-16 is converted lossily; a symbol key carries its
-//!   description, empty for a symbol made without one (`QuickJS`'s public API does not tell
-//!   `Symbol()` from `Symbol("")`). Fails for a primitive and for a module namespace binding that
-//!   is not initialized yet. `OwnKeys::NonIndexed` leaves out the array-index keys without reading
-//!   them: the key table lists them first, so it is walked from its end and stops at the first one.
-//! - `own_property`: the same for one key named by a string, `None` when the object has no such own
-//!   property.
-//! - `prototype`: `None` for a null prototype.
-//! - `describe`: `JS_PrintValue`'s text, under `DescribeLimits` (0 is no limit; a depth of 0 is
-//!   `QuickJS`'s own maximum); a symbol is `Symbol(description)`, as browsers write it.
-//!
-//! `json_stringify` (the intrinsic `JSON.stringify`, not the realm's `JSON`
-//! binding; `None` when the value has no JSON text), `json_parse` and
-//! `function_with_values` run JavaScript. A value host function's `Fn`
-//! handler is handed its realm, through which it can call a function
-//! `Value` (`Context::call`), and its arguments as `Value`s; it is
-//! re-entrant, so a call it makes may call the same function again. The
-//! function holds its realm weakly, so it makes no reference cycle with it,
-//! and a call made from another realm of the runtime throws.
+//! `json_stringify`, `json_parse` and `function_with_values` do run
+//! JavaScript. A value host function holds its realm weakly, so it makes no
+//! reference cycle with it.
 
 use std::ffi::{c_char, c_int, c_void};
 use std::ptr::{self, NonNull};

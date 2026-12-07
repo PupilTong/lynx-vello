@@ -37,7 +37,7 @@ and the `__BobcatBeginFrame` a vsync calls in any realm that asked for one),
 `src/system-info.ts` as `bobcat:system-info` (`createSystemInfo`, where the
 three runtime constants of `SystemInfo` are written), `src/record.ts` as
 `bobcat:record` (`splitRecord`, the one reader of the `<utf16Length>:<text>`
-records the host answers with: the Element PAPI's attribute and style
+records the host answers with: the Element PAPI's attribute and computed-style
 answers, and the native module table the BTS is posted in `initialize`),
 `src/native-modules.ts` as `bobcat:native-modules` (the native module
 transport every realm kind links: `callNativeModule` over
@@ -76,7 +76,8 @@ host modules' contracts and is the authoritative list of what
 `src/canvas-host.d.ts` is the contract an embedder's native-module ES module
 (`lynx:<name>`) is written against, beside the built-in modules: the
 `BobcatCanvasNative` interface, `CanvasErrorName` and the canvas exports of
-`bobcat-internal:host`, with the member contract in its header. A change to a
+`bobcat-internal:host`; the member contract is in
+`crates/bobcat-core/docs/canvas.md`. A change to a
 canvas member's name, parameters or answer changes what embedder modules are
 written against: update `canvas-host.d.ts` and the member list in
 `crates/bobcat-core/docs/canvas.md` in the same change. A test in
@@ -141,6 +142,17 @@ for a canvas already transferred (`crates/bobcat-core/docs/canvas.md`,
 Rust's Worker transport. See `docs/node-query-runtime.md` for the supported
 fields, callback semantics and remaining boundaries.
 
+The package also owns the `<list>` lazy-cell protocol
+(`update-list-info` / `__UpdateListCallbacks`): `insertAction` writes
+`<list-item l-list-placeholder>` nodes carrying platform info and marks the
+list `l-lazy-cells` so UA CSS (`tree/list.rs`) keys placeholder sizing and
+`overflow-anchor: none` on `[l-list-placeholder]` rather than `:empty`,
+preventing empty built `<list-item />` cells from snapping back to `100cqh`
+or their estimate. On `contentvisibilityautostatechange`, revealed placeholders
+(`skipped: false`) build their cells through `componentAtIndex` and
+`fillAround` (and `buildCell` strips `l-list-placeholder`), detaching the
+listener once all placeholders are built (`countPlaceholders === 0`).
+
 The package also owns the event half: a handle is an `EventTarget`, its
 listeners are closures filed on the handle itself under a realm-local symbol,
 and `__AddEventListener` / `__RemoveEventListener` keep the standard's
@@ -169,10 +181,15 @@ with a `FinalizationRegistry` whose cleanup calls the imported native
 `dropElement`, which frees that element and nothing else; cleanup runs as a
 pending job at the host's job checkpoints, and never at realm teardown, which
 preserves the last committed tree. A collection comes from QuickJS's allocation
-pressure, or from the runtime itself: every `REMOVALS_PER_COLLECTION` removals,
-the batch that crosses the count ends with one, so the handles an unmount left
-behind are finalized — including any caught in a cycle, which reference
-counting cannot free — without waiting for allocation to reach the threshold.
+pressure, or from the runtime itself: ordinary removals below
+`HIGH_WATERMARK_REMOVALS` (2048) schedule a coalesced deferred collection on
+`bobcat-main` (`DeferredGc`, `JobKind::GarbageCollect`) after frame publication
+and an idle slack window (debounced across active `begin_frame`/`vsync` bursts
+up to `SOFT_WATERMARK_REMOVALS` or `DEFERRED_COLLECTION_MAX_AGE`), while
+crossing `HIGH_WATERMARK_REMOVALS` in one batch triggers an immediate
+synchronous safety collection — so the handles an unmount left behind are
+finalized (including any caught in a cycle, which reference counting cannot
+free) without stalling normal list updates on the critical frame path.
 
 **The handle is the one thing that holds its element**, and the handle above it
 is what keeps it alive while its element is on screen: every handle carries an

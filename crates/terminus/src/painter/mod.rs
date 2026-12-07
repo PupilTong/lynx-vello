@@ -1,26 +1,15 @@
 //! The presenting painter: input routing, scrolling, composition, and one
 //! draw target, over the frames a document commits.
 //!
-//! A [`Painter`] is built on the thread that will draw, and everything it
-//! owns — a surface, a scene buffer, a gesture arena — is touched from that
-//! thread alone. It is `!Send` by construction, which is what makes the
-//! constructing thread the painting thread for its whole life.
-//!
-//! It knows nothing of how frames reach it or where what it decides goes.
-//! Its owner adopts each committed frame into it with the pixels that frame
-//! draws ([`Painter::adopt`]), hands it the host's input, and delivers the
-//! events and pointer state changes it decides ([`Emission`]) and the scroll offsets it posts
-//! ([`Painter::drain_changed`]) to whatever runs the document. What the
-//! painter keeps between those calls is what the screen shows: the live
-//! scroll offsets ([`ScrollIntents`]), the gesture in progress
-//! ([`GestureRouter`]), the frame clock, and what its target was last
-//! rendered from.
+//! A [`Painter`] is `!Send` by construction, which makes the thread that
+//! builds it the painting thread for its whole life; everything it owns is
+//! touched from that thread alone. It knows nothing of how frames reach it
+//! or where what it decides goes: its owner adopts frames into it, hands
+//! it input, and delivers what it decides.
 //!
 //! The frame is baked unscrolled, as fragments plus a compose program, and
 //! the painter composes it flat at its own offsets, so a scroll recomposes
-//! and re-hit-tests without a commit. A frame carrying `filter: blur()`
-//! groups or `backdrop-filter` elements bakes them offscreen first
-//! ([`crate::render::blur`]).
+//! and re-hit-tests without a commit.
 
 mod gesture;
 mod graphics;
@@ -1202,19 +1191,15 @@ fn compose_and_render(
     } else {
         vectors.clear();
     }
-    if frame.filter_groups().is_empty() {
-        filtered.clear();
-    } else {
-        output.prepare_filters(
-            frame,
-            images,
-            vectors,
-            &|slot| intents.offset_for(slot.node),
-            intents.generation,
-            animation_now,
-            filtered,
-        )?;
-    }
+    output.prepare_filters(
+        frame,
+        images,
+        vectors,
+        &|slot| intents.offset_for(slot.node),
+        intents.generation,
+        animation_now,
+        filtered,
+    )?;
     let scene = if intents.offsets.is_empty()
         && animation_now.is_none()
         && let Some(scene) = frame.scene()

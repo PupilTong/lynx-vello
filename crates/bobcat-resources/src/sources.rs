@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use bobcat_core::performance::Instant;
 use bobcat_core::resource::{
-    FetchOutcome, LoadedSource, ResourceErrorKind, ResourceErrorPhase, SourceCompletion,
-    SourceRequest, StyleSheetSource,
+    FetchOutcome, LoadedSource, ResourceErrorKind, ResourceErrorPhase, RetryAdvice,
+    SourceCompletion, SourceRequest, StyleSheetSource,
 };
 use bobcat_core::{FontBlob, LynxViewError};
 use http::HeaderMap;
@@ -20,6 +20,13 @@ type SourceResult = Result<LoadedSource, LynxViewError>;
 type CachedStyle = watch::Receiver<Option<SourceResult>>;
 
 pub(crate) type StyleCache = FxHashMap<Url, CachedStyle>;
+
+fn is_retryable_error(result: &SourceResult) -> bool {
+    matches!(
+        result,
+        Err(LynxViewError::Resource(error)) if !matches!(error.retry, RetryAdvice::Never)
+    )
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SourceKind {
@@ -80,7 +87,10 @@ pub(crate) fn preload<P: Platform>(resources: &Resources<P>, request: SourceRequ
 fn cached_style<P: Platform>(resources: &Resources<P>, url: Url) -> CachedStyle {
     let mut cache = resources.style_cache.borrow_mut();
     if let Some(response) = cache.get(&url) {
-        return response.clone();
+        let retryable = response.borrow().as_ref().is_some_and(is_retryable_error);
+        if !retryable {
+            return response.clone();
+        }
     }
     let (sender, response) = watch::channel(None);
     cache.insert(url.clone(), response.clone());

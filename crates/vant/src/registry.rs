@@ -2,21 +2,16 @@
 //! a URL of its choosing ahead of every other transport.
 //!
 //! This is what lets one fetcher replace the in-memory ones the embedders
-//! carried: a CLI registers the scripts and stylesheet it decoded out of a
-//! bundle under `bobcat-memory://` URLs, a browser host registers the bytes
-//! its own `fetch` produced under their response URLs, and a test registers
-//! a PNG. A registered URL resolves and fetches like any other, with any
-//! scheme at all and bypasses the transport cache. A decoded stylesheet response
-//! may be cached by the source loader; registration changes invalidate it.
+//! carried: a CLI registers what it decoded out of a bundle, a browser host
+//! the bytes its own `fetch` produced, a test a PNG. A registered URL may
+//! have any scheme at all and bypasses the transport cache. A decoded
+//! stylesheet response may be cached by the source loader; registration
+//! changes invalidate it.
 //!
-//! `S` throughout is the host's parsed-stylesheet type: this crate names no
-//! style type, so a registered stylesheet is whatever the host parsed. `M`
-//! is the host's module bytecode type: this crate names no script engine
-//! either, never reads a registered module, and hands it back as the host
-//! registered it. A module answers only a module source request.
-//! [`Register`] is what a registration is written through, and
-//! [`RegisterInBackground`] a host that can also run one off the calling
-//! thread; a source parser writes through these and names no fetcher.
+//! `S` is the host's parsed-stylesheet type and `M` its module bytecode
+//! type: this crate names no style type and no script engine, never reads a
+//! registered module, and hands it back as the host registered it. A source
+//! parser writes registrations through [`Register`] and names no fetcher.
 
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

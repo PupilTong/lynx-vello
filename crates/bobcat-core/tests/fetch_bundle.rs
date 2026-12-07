@@ -3,13 +3,12 @@
 //! then loading its sections by URL.
 //!
 //! The fetcher double stands in for a host that installs containers: core's
-//! request is a **plain fetch** — [`SourceRequest::Fetch`], which answers
-//! [`LoadedSource::Fetched`] and nothing else — and it is the *fetcher* that
-//! decides the bytes were a container, so the section URLs the realm derives
-//! from that URL are ordinary module and stylesheet requests afterwards.
-//! That is exactly the contract `bobcat-resources`' `ContainerInstaller`
-//! implements. The double also answers a `fetch_probe`, which is how a
-//! repeat fetch settles in the realm's own job.
+//! request is a plain fetch, and it is the fetcher that decides the bytes
+//! were a container, so the section URLs the realm derives are ordinary
+//! module and stylesheet requests afterwards. That is the contract
+//! `bobcat-resources`' `ContainerInstaller` implements. The double also
+//! answers a `fetch_probe`, which is how a repeat fetch settles in the
+//! realm's own job.
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};

@@ -1,23 +1,21 @@
 //! Lynx views and the groups they share a thread with: the embedder's
 //! handles, and the vocabulary of the one thread boundary they cross.
 //!
-//! A view has two owners. The embedder's own thread — whichever one created
-//! the [`LynxGroup`] — holds the view: it owns the host's resource system,
-//! services it, and drains lifecycle events, all inside the calls the
-//! embedder makes. The Lynx main thread owns each document and each script
-//! realm, and belongs to the group rather than to any one view.
+//! A view has two owners. The embedder's own thread holds the view and
+//! services the host's resource system inside the calls the embedder makes.
+//! The Lynx main thread owns each document and each script realm, and
+//! belongs to the group rather than to any one view.
 //!
-//! Pixels are a third party. A [`Painter`](crate::Painter) is built
-//! separately, on the same embedder thread, and observes a view's frames for
-//! as long as it is attached to it; a view can outlive its painter and a
-//! painter can outlive its view. The sibling `paint` and `main` modules hold
-//! those two, and this one holds the handles that join them.
+//! Pixels are a third party: a [`Painter`](crate::Painter) is built
+//! separately and observes a view's frames while attached to it, so a view
+//! can outlive its painter and a painter can outlive its view.
 
 use std::cell::RefCell;
 use std::fmt;
 use std::num::NonZeroUsize;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use terminus::link::clock::alignment_channel;
 pub(crate) use terminus::link::painter::Viewport;
@@ -32,7 +30,7 @@ use crate::link::{Published, ScrollMailbox, SourceAnswer, ToMain, ViewNotice, Vi
 #[cfg(target_arch = "wasm32")]
 pub use crate::main::configure_wasm_workers;
 use crate::main::tree::PageConfig;
-use crate::main::{GroupLink, spawn_group};
+use crate::main::{GroupLink, GroupStylePool, build_shared_style_pool, spawn_group};
 use crate::native_module::{NativeModule, NativeModuleTable};
 use crate::performance::{
     EntryTypes, ExtraTiming, JsBlockingConfig, LongTaskConfig, MemoryConfig, MonitorTask,
@@ -293,6 +291,23 @@ impl ViewSources {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct SharedStylePool {
+    pool: Option<Arc<StylePool>>,
+}
+
+impl SharedStylePool {
+    pub fn new(style_threads: StyleThreads) -> Result<Self, LynxViewError> {
+        let pool = build_shared_style_pool(style_threads.resolve())?;
+        Ok(Self { pool })
+    }
+
+    #[must_use]
+    pub fn thread_count(&self) -> usize {
+        self.pool.as_deref().map_or(0, StylePool::thread_count)
+    }
+}
+
 pub struct LynxGroup {
     inner: Rc<GroupInner>,
 }
@@ -301,7 +316,6 @@ struct GroupInner {
     attach: mpsc::UnboundedSender<GroupCommand>,
     #[expect(dead_code, reason = "held to wait for bobcat-main on drop")]
     home: ThreadJoin,
-    #[expect(dead_code, reason = "held to end and wait for bobcat-workers on drop")]
     workers: WorkerHome,
 }
 
@@ -315,6 +329,24 @@ impl LynxGroup {
     pub async fn new<R: EventRequester>(
         event_requester: Arc<R>,
         style_threads: StyleThreads,
+    ) -> Result<Self, LynxViewError> {
+        Self::spawn(event_requester, GroupStylePool::PerGroup(style_threads)).await
+    }
+
+    pub async fn with_style_pool<R: EventRequester>(
+        event_requester: Arc<R>,
+        style_pool: &SharedStylePool,
+    ) -> Result<Self, LynxViewError> {
+        Self::spawn(
+            event_requester,
+            GroupStylePool::Shared(style_pool.pool.clone()),
+        )
+        .await
+    }
+
+    async fn spawn<R: EventRequester>(
+        event_requester: Arc<R>,
+        style_pool: GroupStylePool,
     ) -> Result<Self, LynxViewError> {
         #[cfg(target_arch = "wasm32")]
         let alarm_clock = crate::alarm::start()?;
@@ -331,7 +363,7 @@ impl LynxGroup {
         let (ready, started) = oneshot::channel();
         let (main_clock, main_clock_end) = alignment_channel();
         let home = spawn_group(
-            style_threads,
+            style_pool,
             GroupLink {
                 attach: attachments,
                 requester: event_requester,
@@ -363,6 +395,39 @@ impl LynxGroup {
             }
             .into()),
         }
+    }
+
+    pub async fn wait_idle(&self) -> bool {
+        if self.inner.workers.trapped().load(Ordering::Acquire) {
+            return false;
+        }
+        let (main_done, main_wait) = oneshot::channel();
+        if self
+            .inner
+            .attach
+            .send(GroupCommand::WaitIdle(main_done))
+            .is_err()
+        {
+            return false;
+        }
+        if !matches!(main_wait.await, Ok(true)) {
+            return false;
+        }
+        if self.inner.workers.trapped().load(Ordering::Acquire) {
+            return false;
+        }
+        let (workers_done, workers_wait) = oneshot::channel();
+        if self
+            .inner
+            .workers
+            .commands()
+            .send(crate::background::WorkerCommand::WaitIdle(workers_done))
+            .is_err()
+        {
+            return false;
+        }
+        matches!(workers_wait.await, Ok(true))
+            && !self.inner.workers.trapped().load(Ordering::Acquire)
     }
 
     pub fn preload_text(&self, locale: &str, scripts: &[&str]) -> Result<(), LynxViewError> {
@@ -974,6 +1039,7 @@ impl<F: ResourceFetcher + 'static> LynxView<F> {
 
 pub(crate) enum GroupCommand {
     Attach(Box<ViewAttachment>),
+    WaitIdle(oneshot::Sender<bool>),
 }
 
 pub(crate) struct ViewAttachment {

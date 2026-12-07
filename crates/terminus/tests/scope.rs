@@ -1,89 +1,32 @@
 //! css-cascade-6 §2.5 scoped styles (`@scope`) and css-nesting "Nesting
-//! @scope" through a real document: scoping roots and limits, proximity in
-//! the cascade, `:scope` and `&`, nested declarations, `@scope` nested in
-//! style and group rules, shadow trees, restyle invalidation and the style
-//! sharing cache. Matching, proximity, invalidation and sharing are stylo's;
-//! the one `terminus` addition is the implicit root of a shadow tree's sheet
-//! (`style::engine::ShadowStyleSheet`).
+//! @scope" through a real document. Matching, proximity, invalidation and
+//! sharing are stylo's; the one `terminus` addition is the implicit root of a
+//! shadow tree's sheet (`style::engine::ShadowStyleSheet`).
 //!
 //! Every case is a web-platform-tests port from `css/css-cascade/`, named
-//! `wpt_<file-stem>_<case>` with the WPT case title above it. A WPT
-//! `<template>` is spelled in the small markup dialect [`build`] reads: a
-//! `<style>` becomes a document stylesheet, or a shadow stylesheet inside a
-//! `<template shadowrootmode=open>`, and `getComputedStyle` is a computed
-//! value read after a flush.
+//! `wpt_<file-stem>_<case>`, each saying what changed.
 //!
-//! **Implicit roots.** A document stylesheet here has no owner node, so its
-//! implicit `@scope` root is the document element (stylo's
-//! `ImplicitScopeRoot::DocumentElement`, Gecko's resolution for a sheet
-//! without one); a shadow tree's sheet resolves to the shadow host, as a
-//! constructed sheet adopted by a shadow root does in a browser. A WPT case
-//! whose implicit root is the parent of an owner `<style>` element is
-//! restated against the document element where its point survives, and says
-//! what changed; otherwise it is listed below.
+//! Implicit roots. A document stylesheet here has no owner node, so its
+//! implicit `@scope` root is the document element (Gecko's resolution for a
+//! sheet without one); a shadow tree's sheet resolves to the shadow host, as
+//! a constructed sheet adopted by a shadow root does in a browser. A WPT case
+//! whose implicit root is an owner `<style>`'s parent is restated against the
+//! document element or a shadow host where its point survives.
 //!
-//! **Ported in full:** `scope-evaluation.html`, `scope-proximity.html`,
-//! `scope-specificity.html`, `scope-shadow.html`, `scope-layer.html`,
-//! `scope-media.html`, `scope-supports.html`,
-//! `scope-featureless.html`, `scope-name-defining-rules.html`,
-//! `scope-hover.html`, `scope-focus.html`,
-//! `scope-declaration-list-crash.html`, `scope-inner-pseudo-scope-crash.html`
-//! and `scope-implicit-crash-print.html` (no panic), except the cases below.
+//! `scope-deep.html` exceeds cssparser's 75-block nesting limit, so its
+//! innermost rule is dropped at parse time; that is Firefox's result, and
+//! the port pins it.
 //!
-//! **Ported in part, and the cases left out:**
-//!
-//! - `scope-deep.html`: its 90 nested rules pass cssparser's 75-block nesting limit, so the
-//!   innermost rule is dropped at parse time and the span stays black — Firefox 157's result;
-//!   Chrome 155 and Safari 27 pass. The port pins both that and the deepest sheet that parses
-//!   whole.
-//! - `scope-evaluation.html`: "Nested scopes, `:has(:scope ...)` in inner from-selector", "Nested
-//!   scopes, inner scoping root must be in the outer scope" and "Scope root with `:has()`" —
-//!   `:has()` is behind `layout.css.has-selector.enabled` (false) in the fork, so those preludes do
-//!   not parse.
-//! - `scope-declarations.html`: the computed cases; "Scoped declarations apply to implicit scoping
-//!   root" is restated against the document element. The `CSSNestedDeclarations` cases are CSSOM
-//!   and live in the fork's `style/tests/lynx_scope.rs`.
-//! - `scope-nesting.html`: the computed cases. Left out: the three `insertRule` cases and the three
-//!   `selectorText` cases (CSSOM mutation APIs this engine does not carry).
-//! - `scope-implicit.html`: restated against the document element. "@scope without prelude
-//!   implicitly scopes to parent of owner node" keeps its inner half; "Proximity of multiple
-//!   implicit @scope" becomes three document sheets with one shared root, so order of appearance
-//!   decides; the two "sandwiched" cases are inverted (the document element is never inside an
-//!   explicit scope) and gain a shadow-tree port where the outcome matches the WPT one.
-//! - `scope-shadow-sharing.html` (a reftest): the inner owner `<style>` is dropped; the two hosts'
-//!   shared-sheet outcome is asserted on computed values.
-//! - `scope-ua-shadow-host.html` (a reftest): the `<input>` UA shadow root is an element with an
-//!   attached shadow root.
-//! - `scope-invalidation.html`: every DOM-mutation case. Left out: the four `:has()` cases (gated,
-//!   as above), the two `:nth-child(… of S)` cases (`layout.css.nth-child-of.enabled` is false in
-//!   the fork), the three `selectorText` cases (CSSOM), and "Sandwiched deep implicit scope root,
-//!   :scope in subject" (its implicit root is an owner `<style>`'s parent inside `.a`).
-//! - `scope-style-sharing-001.html`: tests 9 and 10 (`:has()`); tests 5 and 6 (implicit root = an
-//!   owner `<style>`'s parent) are restated with that element as a shadow host whose shadow sheet
-//!   holds the rule.
-//! - `scope-style-sharing-002.html`: tests 9 and 10 (`:has()`); tests 5 and 6 (the implicit root is
-//!   the parent of the element under test, which a shadow sheet cannot style); tests 7 and 8
-//!   restated with a shadow host as above.
-//!
-//! **Not ported, and why:** `at-scope-parsing.html`,
-//! `at-scope-relative-syntax.html`, `scope-cssom.html`,
-//! `scope-visited-cssom.html` and `scope-rule-attr-with-colons.html` (CSSOM;
-//! the parsing halves are in the fork's `lynx_scope.rs`); `scope-container.html`
-//! (`@container` is not supported); `scope-starting-style.html`
-//! (`@starting-style` is behind a false pref); `scope-part.html` (`::part()`
-//! across `@scope` is out of this change); `scope-pseudo-element.html`
-//! (`::before`/`::after` boxes are deferred, `docs/style-assumptions.md`);
-//! `scope-visited.html` (no link history, `:visited` never matches);
-//! `scope-overlapping-has.html` and `scope-has-crash.html` (`:has()` is
-//! gated); the `scope-import-*.html` files (`@import` needs a stylesheet
-//! loader `terminus` does not have); `scope-implicit-00{1..6}-print.html`,
-//! `scope-implicit-external.html`, `scope-implicit-remove-sheet.html` and
-//! `scope-implicit-sibling-mutations.html` (owner `<style>`/`<link>` nodes,
-//! sheet removal, print media); and `scope-implicit-constructed-document.html`,
-//! which expects a document-adopted sheet's implicit root to be the
-//! *document node* (`:scope` matches nothing, the root element is in scope)
-//! — no engine ships that yet (Chrome 155 and Safari 27 match nothing,
-//! Gecko and this engine use the document element).
+//! Not ported, and why: `:has()`, `:nth-child(… of S)` and
+//! `@starting-style` are behind false prefs in the fork; CSSOM cases
+//! (`insertRule`, `selectorText`, parsing files) are not carried here, and the
+//! parsing halves are in the fork's `lynx_scope.rs`; `@container`, `@import`,
+//! `::part()` and `::before`/`::after` boxes are unsupported or deferred;
+//! `:visited` never matches; owner `<style>`/`<link>` nodes, sheet removal
+//! and print media do not exist here.
+//! `scope-implicit-constructed-document.html` expects a document-adopted
+//! sheet's implicit root to be the document node, which no engine ships yet;
+//! Gecko and this engine use the document element.
 
 mod common;
 

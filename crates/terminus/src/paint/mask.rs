@@ -1,18 +1,10 @@
 //! `mask-image` painting for the walker's alpha-mask sandwich
 //! (css-masking-1).
 //!
-//! The walker isolates the group, calls [`paint`] to draw the mask pattern
-//! first, then pushes a `Compose::SrcIn` layer for the content — on pop the
-//! content keeps the mask's alpha (`mask-mode` resolves to alpha for CSS
-//! images/gradients under `match-source`).
-//!
-//! Spec sketch:
-//! - Resolve each `mask-image` layer exactly like a background layer (origin from `mask-origin`,
-//!   position/size/repeat/clip from the `mask-*` longhands in the SVG style struct), reusing
-//!   `background`'s pattern machinery ([`background::paint_pattern_layer`]). Recorded v1 limit:
-//!   paint the **first** non-`None` layer only (multi-layer `mask-composite`
-//!   add/subtract/intersect/exclude needs nested compositing — follow-up).
-//! - Geometry resolves against the establishing element's boxes (`fragment`), in layer-local space.
+//! A mask layer resolves exactly like a background layer, so it reuses
+//! `background`'s pattern code. Recorded v1 limit: only the first
+//! non-`None` layer paints, because `mask-composite` across layers needs
+//! nested compositing.
 
 use stylo::computed_values::mask_origin::single_value::T as MaskOrigin;
 use stylo::properties::ComputedValues;

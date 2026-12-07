@@ -1,32 +1,22 @@
 //! The painter's window presentation stack.
 //!
-//! Built on the thread that owns the window, because creating a surface from
-//! a window handle is a main-thread-only call on macOS — and that is the same
-//! thread that draws, so it is never handed anywhere: every acquire, render
-//! and present happens on the thread that built the painter. Rendering into the
-//! retained target texture and presenting it are separate steps: the target is
-//! re-rendered only when a new scene was produced, while surface
-//! invalidation and re-exposure re-present the retained target with a blit
-//! alone.
+//! Built on the thread that owns the window, because creating a surface
+//! from a window handle is a main-thread-only call on macOS; that thread
+//! also draws, so the stack is never handed anywhere. Rendering into the
+//! retained target and presenting it are separate steps, so surface
+//! invalidation and re-exposure re-present the target with a blit alone.
 //!
-//! A frame is three calls in order: [`WindowGraphics::acquire`], then
-//! [`WindowGraphics::render_to_target`] if a new scene was produced, then
-//! [`WindowGraphics::present`]. Acquiring first is deliberate. On
-//! `PresentMode::AutoVsync` the swap chain hands over an image only once one
-//! is free, so `acquire` is where a frame's back-pressure lands, and every
-//! swap-chain image in flight is another display refresh between the wait and
-//! the scan-out. Doing the wait up front puts the whole frame — the clock
-//! reading included — on the near side of that pipeline, so what is sampled
-//! is the frame being produced for the next refresh, not one produced a
-//! pipeline-depth earlier.
+//! A frame acquires its swap-chain image first. On `PresentMode::AutoVsync`
+//! the swap chain hands over an image only once one is free, so acquiring
+//! is where back-pressure lands; waiting up front puts the whole frame, the
+//! clock reading included, on the near side of that pipeline, so what is
+//! sampled is the frame being produced for the next refresh.
 //!
-//! The surface is created on the instance of the process's
-//! [`SharedGpu`] and drawn with its device and renderer, so a window renders
-//! on the features and limits a headless target does and compiles no shader
-//! another target already has; the surface, the retained target and the
-//! bake caches are the window's own. A window whose surface the shared
-//! adapter cannot present to gets a stack of its own
-//! ([`SharedGpu::for_surface`]).
+//! The surface is created on the instance of the process's [`SharedGpu`]
+//! and drawn with its device and renderer, so a window renders on the
+//! features and limits a headless target does and compiles no shader
+//! another target already has. A window whose surface the shared adapter
+//! cannot present to gets a stack of its own.
 
 use std::sync::Arc;
 

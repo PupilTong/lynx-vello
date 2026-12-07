@@ -2,47 +2,24 @@
 //! when a marked subtree's content was first painted, and each presented
 //! frame that grew the region it has painted.
 //!
-//! A **root** is an element the embedder marks
-//! ([`Document::set_container_timing`], the draft's `containertiming`
-//! attribute); an element marked ignored
-//! ([`Document::set_container_timing_ignored`], `containertimingignore`) cuts
-//! itself and its subtree out of every root above it. The paint walk
-//! attributes each contentful paint — a text run with a glyph that is not
-//! white space, or an image or vector draw, outside any `::backdrop` and any
-//! `opacity: 0` group no animation fades, as Paint Timing counts content —
-//! to its roots: its box (the item's box under the matrix it is painted
-//! with), cut by its clip chain and the viewport at the committed scroll
-//! offsets, in CSS px of the viewport. The committed frame carries those rects
-//! ([`crate::visual::frame::CommittedFrame`]), and the presenting painter,
-//! after presenting a frame, adds them to each root's painted region and
-//! reports every root whose region grew as one [`ContainerPaint`]
-//! (`Painter::take_container_paints`).
+//! The paint walk attributes each contentful paint, counted as Paint Timing
+//! counts content, to its roots; the committed frame carries those rects, and
+//! the presenting painter grows each root's region after presenting a frame.
 //!
-//! # Which roots a paint counts toward
+//! The root chain is the shadow-including one: a shadow tree paints inside
+//! its host's roots, and a slotted node counts toward its light-tree
+//! ancestors (`docs/tracking/deviations.md`, the one deviation from the
+//! draft).
 //!
-//! The draft's: the nearest root on the painted node's ancestor chain, and
-//! from it the next root out, and so on, until a root that is itself marked
-//! ignored, or an ignored element, ends the chain. The chain is the
-//! shadow-including one, so a shadow tree paints inside its host's roots
-//! with `last_painted` retargeted to the host in the root's tree, and a
-//! slotted node counts toward its light-tree ancestors
-//! (`docs/tracking/deviations.md`, the one deviation from the draft).
+//! With no root in the document the walk tests one `bool` per painted item
+//! and nothing else. Under a root, only a contentful item whose node carries
+//! `SelfOrAncestorHasContainerTiming` (Blink's name for the node bit) walks
+//! its ancestors.
 //!
-//! # Cost
-//!
-//! The document counts its roots. The walk copies "any root?" into its
-//! scratch once, and with none tests that one `bool` per painted item and
-//! nothing else; tree insertions test the same count. Under a root, a
-//! contentful item whose node carries `SelfOrAncestorHasContainerTiming`
-//! (Blink's name for the node bit) walks its ancestors, and the frame's
-//! build maps its rects once.
-//!
-//! # When recording stops
-//!
-//! At the first scroll or input the window dispatches; the embedder decides
-//! which inputs those are and calls [`Document::stop_container_timing`],
-//! which unmarks every root. A root marked after that is recorded again
-//! from an empty region (the draft leaves re-enabling undefined).
+//! Recording stops at the first scroll or input the window dispatches; the
+//! embedder decides which inputs those are. A root marked after that is
+//! recorded again from an empty region (the draft leaves re-enabling
+//! undefined).
 
 use euclid::default::Rect as PublicRect;
 use rustc_hash::FxHashMap;

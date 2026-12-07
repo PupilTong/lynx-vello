@@ -1,89 +1,33 @@
-//! Animated pictures: the frames of each animated source, decoded once and
-//! a bounded window ahead of the playheads that play them; one playhead per
-//! source shared by every draw of its URL in every view of the scope; and a
-//! playhead of its own for each `Id` picture an element asked to play the
-//! source ([`PlaybackRequest`](bobcat_core::PlaybackRequest)).
+//! Animated pictures: the frames of each animated source, decoded a bounded
+//! window ahead of the playheads that play them, with one playhead per source
+//! shared by every draw of its URL and one of its own for each `Id` picture
+//! an element asked to play the source.
 //!
-//! The playback policy is `vant`'s ([`vant::image::animation`]): the
-//! timeline with its 100 ms rule, the playhead that advances only while
-//! drawn and never skips a frame, the loop count, and the four controls.
-//! What is here is the store around it, on the painter's thread: which
-//! frames are held, which decode next, when the host has to take a turn,
-//! and what an `Id` picture's slot is handed.
+//! The playback policy is `vant`'s ([`vant::image::animation`]). This is the
+//! store around it, on the painter's thread: which frames are held, which
+//! decode next, and when the host has to take a turn.
 //!
-//! # Frames
+//! Frame 0 is the source's bitmap in the residency, handled exactly as a
+//! still image's. Every other frame is decoded by index from the encoded
+//! bytes, which an animated source always keeps, as a job off the painter's
+//! thread like a refinement. When no playhead of a source is drawn any more
+//! the decoder is told (`ImageDecoder::forget_frames`), so a decoder that
+//! keeps an animation open between frames can close it.
 //!
-//! Frame 0 is the source's bitmap in the residency, exactly as a still
-//! image's is: decoded by the load, refined to the drawn size, released once
-//! the rasterizer holds its upload, restored when wanted. Every other frame
-//! is decoded by index, at frame 0's decoded size, from the encoded bytes,
-//! which an animated source always keeps. A frame decode is a job like a
-//! refinement: off the painter's thread, under a decode permit, one in
-//! flight per source at a time, in playing order, and its completion wakes
-//! the host. When no playhead of a source is drawn any more the decoder is
-//! told it is asked no more frames of those bytes for now
-//! (`ImageDecoder::forget_frames`), so a decoder that keeps an animation open
-//! between frames can close it.
+//! Only the frames inside a drawn playhead's window of [`AHEAD`] frames are
+//! held, so the bytes an animation costs are bounded by its drawn playheads'
+//! windows at frame 0's decoded size. Like the pinned bitmaps of a drawn
+//! frame, they do not count against the residency's budget. An animation of
+//! at most `AHEAD + 1` frames is held whole while it is drawn and is decoded
+//! once.
 //!
-//! # Playheads
+//! A playhead runs only while its picture is drawn. A frame that is due but
+//! not decoded yet is waited for, and its decode's completion is what wakes
+//! the host then.
 //!
-//! A source's URL picture has one playhead, under the count its file states
-//! ([`PlayPolicy::stated`]); its draws describe it by URL and are lent the
-//! frame shown. An `Id` picture playing the source has a playhead of its own
-//! under the policy its owner asked for, which the owner's controls drive
-//! ([`Animations::control`]); the store publishes the frame that playhead
-//! shows into the picture's slot ([`PictureSlot::publish`]) once per
-//! change of it, and the painter takes it into the picture's own texture.
-//! Every loop such a playhead completes is reported to the view that asked
-//! for the playback, as [`PlaybackReport::LoopComplete`], and the final loop
-//! of a finite count as [`PlaybackReport::FinalLoopComplete`] after it.
-//!
-//! # What is held, and for how long
-//!
-//! While a source is drawn its store holds, for each drawn playhead, the
-//! frame it plays from and the [`AHEAD`] frames after it, decoded in playing
-//! order; a frame no drawn playhead's window includes is dropped at once.
-//! The URL playhead's window also holds the frame it shows, until the painter
-//! says the rasterizer holds its upload ([`Animations::release`]); an `Id`
-//! picture's holds the frame it shows until that frame is published, since
-//! the slot then holds it. An animation of at most `AHEAD + 1` frames is the
-//! exception: all of its frames are in every window, so they are held for
-//! as long as it is drawn and decoded once, and the URL picture's uploads
-//! are found again on every loop. A source no playhead draws
-//! holds nothing beyond frame 0 in the residency; its playheads keep their
-//! places. So the decoded bytes an animation costs are bounded by its drawn
-//! playheads' windows at frame 0's decoded size, and none of them count
-//! against the residency's budget, as the pinned bitmaps of a drawn frame do
-//! not either.
-//!
-//! On the GPU each frame of the URL picture is a bitmap of its own, uploaded
-//! and leased as any bitmap is: a painter leases the upload of the frame it
-//! draws and lets go of the previous frame's when the frame changes, so a
-//! frame no target has drawn recently is released under the rasterizer's
-//! budget. A frame decoded again is a new bitmap, uploaded again. An `Id`
-//! picture has one texture, which each frame published rewrites.
-//!
-//! # Time
-//!
-//! A playhead runs while its picture is drawn: from the first describe of
-//! it, until a drawn set no view's frame includes it in
-//! ([`Animations::retain`]). Each describe advances the playhead to the
-//! present, at most one frame, onto a frame that is held; and while it runs,
-//! the store arms a timer on its own executor at the instant the next frame
-//! is due, which wakes the host the way a finished load does. The next
-//! adoption describes the picture again, and the frame moves. A frame that is
-//! due but not decoded yet is waited for: its decode's completion is what
-//! wakes the host then, and the timer is not armed for an instant already
-//! past.
-//!
-//! # Platform frames
-//!
-//! `F` is the platform decoder's frame type. A frame is CPU pixels or one of
-//! the decoder's own ([`PictureFrame`]), named by the descriptor its decode
-//! was given ([`DecodedImage::into_frame`]); everything above holds for
-//! either, and a platform frame's bytes are counted from its size. Dropping
-//! the store's copy is what lets the platform free one: the browser's closes
-//! its `ImageBitmap` when its last copy goes.
+//! Dropping the store's copy of a platform frame ([`PictureFrame`]) is what
+//! lets the platform free it: the browser's closes its `ImageBitmap` when its
+//! last copy goes.
 
 use std::sync::Arc;
 use std::time::Duration;

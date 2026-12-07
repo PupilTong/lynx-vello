@@ -1,163 +1,56 @@
 //! One view on `bobcat-main`: the page every task of that view acts on, and
 //! the one boundary each of them enters JavaScript through.
 //!
-//! # Tasks wait; jobs run JavaScript
+//! Tasks wait; jobs run JavaScript. `bobcat-main` is one engine thread of
+//! [`crate::jobs`], whose module doc is the model: nothing here runs
+//! JavaScript, touches this view's document or borrows the group's
+//! `ScriptRuntime` from inside a task.
 //!
-//! `bobcat-main` is one engine thread of [`crate::jobs`], whose module doc is
-//! the model: nothing here runs JavaScript, touches this view's document or
-//! borrows the group's `ScriptRuntime` from inside a task.
+//! A view is not one task with a wait for everything. It is a set of tasks,
+//! one per thing that can be waited for, and tokio polls, parks and wakes
+//! them. Nothing is spawned per input: an ordered stream stays serial because
+//! one task consumes it — a consumer, not a scheduler.
 //!
-//! # One task per wait
+//! Every task reaches the realm through [`owner::enter`], the driver a view
+//! shares with every worker, so what an operation leaves owing is settled by
+//! one epilogue in one place. Before the operation the document's animation
+//! clock moves to the painter's, so whatever it restyles computes from the
+//! current instant. [`Page::open_realm`] is the *first* job of every view,
+//! queued before any task is spawned, so a command that arrived before the
+//! realm existed is a job queued behind it rather than something a task has
+//! to answer on its own.
 //!
-//! A view is not one task with a wait for everything. It is a set of tasks on
-//! the thread's `LocalSet`, one per thing that can be waited for, and tokio is
-//! what polls, parks and wakes them:
+//! Jobs are one FIFO for the whole thread and each is synchronous, so entries
+//! never interleave, and a burst of commands is one entry, one commit and one
+//! acknowledgement. A posted frame is applied only after every command the
+//! seat sent before the post (its [`FramePost::fence`]), so the events a
+//! painter pass dispatched and the host's own updates run before the frame an
+//! acknowledgement implies. A [`ToMain::ModuleCallback`] and a
+//! [`ToMain::CanvasResized`] are not sent through that sender, so a frame
+//! post does not wait for one sent before it.
 //!
-//! - the owner, [`serve_view`], which builds the page, spawns the rest, and then has exactly one
-//!   wait of its own — the view's [`Lifetime`], which is the end or the next task of the view to
-//!   finish;
-//! - [`consume_commands`], the one ordered consumer of the command stream;
-//! - [`consume_metrics`], which settles the page once per change of the painter's metrics, so a
-//!   resize with no JavaScript behind it still commits;
-//! - one [`load_entry`] for its MTS entry, entering the realm when its answer arrives;
-//! - one [`owner::load_module`] per resource load an import produced, and one
-//!   [`owner::settle_future`] per host-backed `Future` a `.then` asked this realm to settle, each
-//!   spawned by the driver's epilogue;
-//! - one [`load_font_face`] per `@font-face` rule a mounted sheet declared;
-//! - [`consume_worker_events`], the one ordered consumer of this view's workers;
-//! - [`serve_clock`], which owns this realm's one pinned sleep and watches the runtime-wide
-//!   checkpoint generation for a sibling's entry into JavaScript.
-//!
-//! Nothing is spawned per input. An ordered stream stays serial because one
-//! task consumes it with `while let Some(x) = rx.recv().await` — a consumer,
-//! not a scheduler.
-//!
-//! # One boundary into JavaScript
-//!
-//! Every one of those tasks reaches the realm through [`owner::enter`], the
-//! driver a view shares with every worker, which queues one job and answers
-//! with what it returned. The job runs one synchronous operation and then the
-//! driver's epilogue, which settles what that operation left owing: due
-//! timers, the commit, the boot report, the frame-post acknowledgement, the
-//! module requests and future settles the entry produced, the `@font-face`
-//! loads, the next timer deadline. Before the operation it moves the
-//! document's animation clock to the painter's, so whatever the operation
-//! restyles computes from the current instant. [`Settles::settle`] is the
-//! epilogue alone, for a wake that carries no operation of its own.
-//! [`Page::open_realm`] is a job too, and the one before the realm exists
-//! that does not go through `enter`, because the realm it would enter does
-//! not exist until it returns. After the end, the disposal exchange the page
-//! runs as its `before_release` hook and the release of its realm in
-//! [`owner::run_owner`] are [`owner::after_end`] jobs, which run past the
-//! latch and the epilogue.
-//!
-//! The epilogue's steps, and their order, are the driver's
-//! ([`crate::realm::owner`]). What the driver is told about a page is the
-//! page's [`RealmOwner`] impl: where the realm, the runtime and the host are,
-//! that its reports are engine events, the epilogue steps only a page has —
-//! the commit and the deliveries it posts, `ScriptFinished`, the frame-post
-//! acknowledgement, the `@font-face` loads — and the three things only a page
-//! owes — the animation clock moved to the painter's before an entry's
-//! operation, the acknowledgement of a pending frame post at the end, and the
-//! JavaScript disposal before the release.
-//!
-//! What a failure is reported as, and whether it ends the view, is the MTS
-//! table in [`policy`], read by the scene the failure happened in: every
-//! report here goes through [`policy::report`], except the disposal's, which
-//! is the table's Disposal row, and the Open failures [`load_entry`] meets —
-//! an entry the fetcher could not load, one it answered with something other
-//! than a script or from a URL that is not absolute, and naming the entry —
-//! which are each already a `LynxViewError` and are sent as `StartupFailed`
-//! as they are, through [`owner::terminal`].
-//!
-//! Nothing of this view's is served outside a job. [`Page::open_realm`] is the
-//! *first* job of every view, queued before any of those tasks is spawned, so
-//! a command that arrived before the realm existed is a job queued behind it
-//! rather than something a task has to answer on its own.
-//!
-//! # Ordering
-//!
-//! Jobs are one FIFO for the whole thread and each of them is synchronous, so
-//! entries never interleave: each stream is consumed in order by its one
-//! consumer, and a burst of commands is one entry, one commit and one
-//! acknowledgement. A [`ToMain::Posted`] marker in a burst adopts the
-//! painter's scroll offsets where it stands, and the frame the painter
-//! posted is applied once, after the last command of the first burst that
-//! has applied every command the seat's
-//! [`CommandSender`](crate::link::CommandSender) sent before the post (its
-//! [`FramePost::fence`]), so the events a painter pass dispatched and the
-//! host's own updates run before the frame an acknowledgement implies. A
-//! [`ToMain::ModuleCallback`] is not sent through that sender, and neither
-//! the sender nor this page counts it, so a frame post does not wait for one
-//! sent before it; nor is a [`ToMain::CanvasResized`]. Module completions, timer wakes and a
-//! sibling's checkpoint are independent tasks and may queue an entry between any two bursts.
-//!
-//! # The end
-//!
-//! One [`Lifetime`] per view carries the tasks, the token that ends them and
-//! the latch this thread reads. The token is the embedder's: `LynxView::drop`
-//! and a fatal `pump` event cancel it, [`serve_view`]'s drop guard cancels it
-//! on every exit. Worker tokens are independent: after ordinary view tasks
-//! stop, MTS completes JS disposal over the same Worker inbox before releasing
-//! its realm. What ended a view is not recorded anywhere, because nothing reads it:
-//! what the embedder was told is whatever was reported before the end, and a
-//! release is the token having been cancelled from outside.
-//!
-//! Between an embedder-side cancel and the owner's turn a task may still queue
-//! one entry, because only this thread writes the latch. A command queued
-//! behind a release lands in exactly that window — its wake is served before
-//! the owner's — so the discard cannot rest on the owner running first:
-//! [`consume_commands`] reads the token at the wake boundary, and the burst's
-//! own job reads it again as it starts, because the top loop runs queued jobs
-//! back to back and the owner may not have mirrored the cancel yet. A burst
+//! What ended a view is not recorded, because nothing reads it. Between an
+//! embedder-side cancel and the owner's turn a task may still queue one
+//! entry, because only this thread writes the latch, so the discard cannot
+//! rest on the owner running first: [`consume_commands`] reads the token at
+//! the wake boundary and the burst's job reads it again as it starts. A burst
 //! already inside its entry when the cancel lands finishes, the way
-//! synchronous JavaScript already executing does.
-//!
-//! # Borrows
+//! synchronous JavaScript already executing does. Worker tokens are
+//! independent: MTS completes JS disposal over the Worker inbox before
+//! releasing its realm.
 //!
 //! No `RefCell` borrow and no borrow of the shared script runtime is ever held
-//! across an `.await`, and none is ever taken by a task. A job holds the
-//! shared runtime and this page's realm for its whole length, its own
-//! synchronous wait included; [`crate::jobs`] is what makes that safe. The
-//! document's ingredients are held by the realm from the moment it opens, and
-//! the first job of the view is what spends them.
-//!
-//! # Waits
-//!
-//! After this module every `select!` in this crate is one of six kinds, and
-//! each is a wait rather than a dispatcher:
-//!
-//! - **the top loop's turn** — one per engine thread, inside
-//!   [`JsThread::run`](crate::jobs::JsThread), waiting on its `main` task finishing versus a job
-//!   having been pushed;
-//! - **thread lifetime** — `group_task` and `serve_workers`, each waiting on attach versus join;
-//! - **an object's lifetime** — one [`Lifetime::serve`] per view and per worker, waiting on the end
-//!   versus the next task of that object to finish;
-//! - **a realm's clock** — one [`serve_clock`] per live realm, a view's and a worker's alike,
-//!   waiting on its deadline, the re-arm that moves it, and a sibling's checkpoint;
-//! - **a worker's message consumer** — one `consume_messages` per worker, waiting on what is
-//!   posted, termination included, versus the worker's root module finishing until it has;
-//! - **the painter's metrics** — one [`consume_metrics`] per view, waiting on the end versus the
-//!   next value the view's seat publishes.
-//!
-//! How many there are is the group's shape rather than a constant: one of the
-//! first two kinds per engine thread, one of the third and one of the sixth
-//! per live view, one of the third per live worker, one of the fourth per
-//! live realm, one of the fifth per live worker.
-//! `link.rs`'s `block_on_deadline` is a hand-rolled poll loop rather than a
-//! select, and the only one left. The synchronous host members are a wait of
-//! their own shape — this view's token against the answer — parked on inside
-//! a job through [`JsThread::wait`](crate::jobs::JsThread): stylesheet
-//! adoption, [`crate::future`]'s `waitFuture`, which adds an optional
-//! deadline behind the token, and `__FlushElementTree`, which waits for each
-//! listed author sheet not answered yet and then, before a painter has bound,
-//! on that same metrics watch. Those two waits inside boot's own flush are
-//! the only things boot waits on.
+//! across an `.await`, and none is ever taken by a task; a job holds them for
+//! its whole length, its own synchronous wait included, which [`crate::jobs`]
+//! makes safe. Every `select!` in this crate is a wait rather than a
+//! dispatcher.
 
 use std::cell::{Cell, RefCell};
 use std::future::poll_fn;
-use std::rc::Rc;
+use std::pin::pin;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
+use std::time::Duration;
 
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
@@ -167,7 +60,9 @@ use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
 use super::quickjs::{ScriptRuntime, SharedRuntime};
-use super::runtime::{Deliveries, DocumentIngredients, MainThreadRuntime, RealmStartup};
+use super::runtime::{
+    Deliveries, DocumentIngredients, MainThreadRuntime, RealmStartup, SOFT_WATERMARK_REMOVALS,
+};
 use super::{AttachedView, GroupContext};
 use crate::background::WorkerEvent;
 use crate::clock::ClockInstant;
@@ -198,6 +93,7 @@ pub(super) struct Page {
     applied: Cell<u64>,
     pending_begin_frame: Cell<Option<u64>>,
     boot_reported: Cell<bool>,
+    frame_activity: Cell<bool>,
     content_visibility_posted: Cell<bool>,
     intersections_posted: Cell<bool>,
     resizes_posted: Cell<bool>,
@@ -230,6 +126,7 @@ impl Page {
             applied: Cell::new(0),
             pending_begin_frame: Cell::new(None),
             boot_reported: Cell::new(false),
+            frame_activity: Cell::new(false),
             content_visibility_posted: Cell::new(false),
             intersections_posted: Cell::new(false),
             resizes_posted: Cell::new(false),
@@ -346,6 +243,7 @@ impl Page {
                 page.frame_due.set(None);
                 let pending = page.pending_begin_frame.get().unwrap_or(0);
                 page.pending_begin_frame.set(Some(frame.seq.max(pending)));
+                page.frame_activity.set(true);
                 runtime.begin_frame(frame.now);
             }
         })
@@ -399,6 +297,7 @@ impl Page {
             ToMain::DeviceSize(device) => runtime.set_device_size(device),
             ToMain::RegisterFallbackFont(font) => runtime.register_fallback_font(font),
             ToMain::Vsync(milliseconds) => {
+                self.frame_activity.set(true);
                 if let Err(error) = runtime.vsync(js, milliseconds) {
                     policy::report(self, Scene::Frame, error.into_script_error());
                 }
@@ -709,13 +608,27 @@ impl RealmOwner for Page {
         runtime.entry_module_name().ok()
     }
 
-    fn after_settles(page: &Rc<Self>, runtime: &mut MainThreadRuntime) {
+    fn after_settles(page: &Rc<Self>, runtime: &mut MainThreadRuntime, js: &ScriptRuntime) {
         for request in runtime.take_font_face_requests() {
             owner::spawn(page, load_font_face(Rc::clone(page), request));
         }
+        runtime.sync_gc_epoch(js);
+        let pending = runtime.pending_removals();
+        let frame_busy = page.frame_activity.replace(false)
+            || page.frame_due.get().is_some()
+            || page.pending_begin_frame.get().is_some()
+            || runtime.has_active_frame_work();
+        page.context.gc.update(
+            page,
+            pending,
+            js.gc_epoch(),
+            frame_busy,
+            page.context.gc.now(),
+        );
     }
 
     fn on_end(&self) {
+        self.context.gc.remove_page(self);
         let due = self.frame_due.take().map(|frame| frame.seq);
         if let Some(seq) = self.pending_begin_frame.take().max(due) {
             self.outbox.begin_frame_serviced(seq);
@@ -729,6 +642,12 @@ impl RealmOwner for Page {
         {
             page.send(policy::main_thread_disposal().event_for(error.into_script_error()));
         }
+        owner::after_end(page, |realm, js| {
+            if let Some(runtime) = realm.as_deref_mut() {
+                let _ = runtime.collect_garbage(js);
+            }
+        })
+        .await;
     }
 }
 
@@ -947,6 +866,233 @@ async fn request_source(
     request: SourceRequest,
 ) -> Result<LoadedSource, LynxViewError> {
     owner::await_source(outbox.request_source(request)).await
+}
+
+pub(super) const DEFERRED_COLLECTION_DELAY: Duration = Duration::from_millis(32);
+pub(super) const DEFERRED_COLLECTION_MAX_AGE: Duration = Duration::from_millis(250);
+
+struct PendingPage {
+    page: Weak<Page>,
+    removals: u32,
+    epoch: u64,
+}
+
+struct DeferredGcState {
+    pages: Vec<PendingPage>,
+    first_pending_at: Option<ClockInstant>,
+}
+
+pub(super) struct DeferredGc {
+    state: RefCell<DeferredGcState>,
+    deadline: watch::Sender<Option<ClockInstant>>,
+    #[cfg(test)]
+    test_clock: Cell<Option<ClockInstant>>,
+}
+
+impl DeferredGc {
+    pub(super) fn new() -> Self {
+        Self {
+            state: RefCell::new(DeferredGcState {
+                pages: Vec::new(),
+                first_pending_at: None,
+            }),
+            deadline: watch::channel(None).0,
+            #[cfg(test)]
+            test_clock: Cell::new(None),
+        }
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(clippy::unused_self, reason = "test builds read test_clock")
+    )]
+    fn now(&self) -> ClockInstant {
+        #[cfg(test)]
+        if let Some(now) = self.test_clock.get() {
+            return now;
+        }
+        ClockInstant::now()
+    }
+
+    fn set_deadline(&self, next: Option<ClockInstant>) {
+        self.deadline.send_if_modified(|armed| {
+            if *armed == next {
+                return false;
+            }
+            *armed = next;
+            true
+        });
+    }
+
+    fn update(
+        &self,
+        page: &Rc<Page>,
+        removals: u32,
+        epoch: u64,
+        frame_busy: bool,
+        now: ClockInstant,
+    ) {
+        let mut state = self.state.borrow_mut();
+        state.pages.retain(|entry| {
+            entry.epoch == epoch && entry.page.upgrade().is_some_and(|p| !p.ended())
+        });
+        let mut pending_changed = false;
+        if let Some(index) = state
+            .pages
+            .iter()
+            .position(|entry| std::ptr::eq(entry.page.as_ptr(), Rc::as_ptr(page)))
+        {
+            if removals == 0 {
+                state.pages.swap_remove(index);
+            } else {
+                if state.pages[index].removals != removals {
+                    pending_changed = true;
+                }
+                state.pages[index].removals = removals;
+            }
+        } else if removals > 0 {
+            state.pages.push(PendingPage {
+                page: Rc::downgrade(page),
+                removals,
+                epoch,
+            });
+            pending_changed = true;
+        }
+        let total_pending = state
+            .pages
+            .iter()
+            .fold(0u32, |total, entry| total.saturating_add(entry.removals));
+        if total_pending == 0 {
+            state.first_pending_at = None;
+            self.set_deadline(None);
+            return;
+        }
+        let first = *state.first_pending_at.get_or_insert(now);
+        let max_deadline = first + DEFERRED_COLLECTION_MAX_AGE;
+        if total_pending >= SOFT_WATERMARK_REMOVALS || now >= max_deadline {
+            self.set_deadline(Some(now));
+        } else if pending_changed || frame_busy || self.deadline.borrow().is_none() {
+            let next = (now + DEFERRED_COLLECTION_DELAY).min(max_deadline);
+            self.set_deadline(Some(next));
+        }
+    }
+
+    fn remove_page(&self, page: &Page) {
+        let mut state = self.state.borrow_mut();
+        state.pages.retain(|entry| {
+            !std::ptr::eq(entry.page.as_ptr(), page) && entry.page.strong_count() > 0
+        });
+        if state.pages.is_empty() {
+            state.first_pending_at = None;
+            self.set_deadline(None);
+        }
+    }
+
+    fn take_target(&self) -> Option<(Rc<Page>, u64)> {
+        let mut state = self.state.borrow_mut();
+        state
+            .pages
+            .retain(|entry| entry.page.upgrade().is_some_and(|p| !p.ended()));
+        let target = state
+            .pages
+            .iter()
+            .find_map(|entry| entry.page.upgrade().map(|page| (page, entry.epoch)));
+        if target.is_none() {
+            state.first_pending_at = None;
+        }
+        self.set_deadline(None);
+        target
+    }
+
+    fn rearm_if_pending(&self) {
+        let mut state = self.state.borrow_mut();
+        state
+            .pages
+            .retain(|entry| entry.page.upgrade().is_some_and(|p| !p.ended()));
+        if state.pages.is_empty() {
+            state.first_pending_at = None;
+            self.set_deadline(None);
+        } else {
+            self.set_deadline(Some(self.now()));
+        }
+    }
+
+    pub(super) async fn wait_due(&self) -> (Rc<Page>, u64) {
+        let mut deadlines = self.deadline.subscribe();
+        let mut armed: Option<ClockInstant> = None;
+        let mut sleep = pin!(crate::clock::sleep_until(ClockInstant::now()));
+        loop {
+            let deadline = *deadlines.borrow_and_update();
+            if deadline != armed {
+                if let Some(deadline) = deadline {
+                    sleep.set(crate::clock::sleep_until(deadline));
+                }
+                armed = deadline;
+            }
+            tokio::select! {
+                () = &mut sleep, if armed.is_some() => {
+                    armed = None;
+                    if let Some(target) = self.take_target() {
+                        return target;
+                    }
+                }
+                changed = deadlines.changed() => {
+                    if changed.is_err() {
+                        std::future::pending::<()>().await;
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) async fn run_due(&self, page: Rc<Page>, expected_epoch: u64) {
+        let report_page = Rc::downgrade(&page);
+        let ran = owner::enter(&page, JobKind::GarbageCollect, move |runtime, js| {
+            runtime.sync_gc_epoch(js);
+            if js.gc_epoch() == expected_epoch
+                && let Err(error) = runtime.collect_garbage(js)
+                && let Some(page) = report_page.upgrade()
+            {
+                policy::report(&page, Scene::HostCall, error.into_script_error());
+            }
+        });
+        drop(page);
+        if ran.await.is_none() {
+            self.rearm_if_pending();
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn pause_clock(&self, now: ClockInstant) {
+        self.test_clock.set(Some(now));
+    }
+
+    #[cfg(test)]
+    pub(super) fn advance_clock(&self, delta: Duration) -> ClockInstant {
+        let next = self.now() + delta;
+        self.test_clock.set(Some(next));
+        next
+    }
+
+    #[cfg(test)]
+    pub(super) fn armed_deadline(&self) -> Option<ClockInstant> {
+        *self.deadline.borrow()
+    }
+
+    #[cfg(test)]
+    pub(super) async fn step_if_due(&self) -> bool {
+        let Some(deadline) = *self.deadline.borrow() else {
+            return false;
+        };
+        if self.now() < deadline {
+            return false;
+        }
+        let Some((page, expected_epoch)) = self.take_target() else {
+            return false;
+        };
+        self.run_due(page, expected_epoch).await;
+        true
+    }
 }
 
 #[cfg(test)]

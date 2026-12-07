@@ -1,11 +1,9 @@
 //! The display's own clock, for the window this embedder owns.
 //!
-//! `CVDisplayLink` calls back once per refresh of one display, on a thread of
-//! its own. All this does with that callback is post one wakeup into the run
-//! loop: the view lives on the main thread and nothing here may touch it. The
-//! turn that wakeup opens is where the frame is actually drawn, which is why
-//! the callback carries no timestamp — the engine reads its own clock when it
-//! composes.
+//! The callback only posts one wakeup into the run loop: the view lives on
+//! the main thread and nothing here may touch it. The turn that wakeup opens
+//! is where the frame is actually drawn, which is why the callback carries no
+//! timestamp — the engine reads its own clock when it composes.
 //!
 //! It runs only while [`bobcat_core::LynxView::owes_frame`] holds. An idle
 //! window would otherwise be woken sixty times a second to decide it has

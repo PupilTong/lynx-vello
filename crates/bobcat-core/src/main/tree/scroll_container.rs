@@ -1,149 +1,39 @@
 //! The `scroll-view` tag: a main-thread scroll container, and the component
-//! that answers four of its UI methods.
+//! that answers four of its UI methods and fires its threshold events.
 //!
-//! The UA sheet carries the container itself: which axis scrolls, which one
-//! clips, and which way the subtree stacks ([`UA_RULES`]). Its container
-//! defaults (border box, the configured display mode) ride the same rule as
-//! `view`'s, in [`super::ua_sheet`]. The component ([`ScrollView`]) adds
-//! four of the methods Lynx documents for the tag
-//! (lynxjs.org/api/elements/built-in/scroll-view), which the runtime's
-//! `callElementMethod` reaches through
-//! [`terminus::link::Document::invoke_element_method`]: `scrollTo` ([`scroll_to`]),
-//! `scrollBy` ([`scroll_by`]), `autoScroll` ([`auto_scroll`]) and
-//! `getScrollInfo` ([`scroll_info`]). It also fires the two threshold
-//! events, `scrolltoupper` and `scrolltolower`, from the `scroll` it
-//! observes at the element ([`ScrollEdges`], below); what neither the sheet
-//! nor this module covers is recorded in `docs/tracking/deviations.md`.
+//! The UA sheet carries the container itself. `list` is the other Lynx
+//! scroller; its axis rules live with the rest of that tag's policy in
+//! [`super::list`], one module per tag, and it shares this module's method
+//! and threshold-event code.
 //!
-//! `list` is the other Lynx scroller and carries the same axis rules, written
-//! against its own attribute spellings. They live with the rest of that tag's
-//! policy in [`super::list`], one module per tag, as do its own methods,
-//! which share this module's `scrollBy` ([`scroll_by`]) and `autoScroll`
-//! ([`auto_scroll`]) whole, its offset reader ([`offset_px`]), its cell
-//! geometry ([`rect_in_scroller`]) and its threshold events
-//! ([`ScrollEdges`]).
+//! A method moves the scrolling axis alone and keeps the other axis's
+//! offset; native writes 0 there, which is the same offset on a scroller
+//! whose cross axis never moves. Right-to-left is not handled: native mirrors
+//! an indexed x target, web-core does not. Each method reads the last
+//! completed layout and never flushes, as every UI method does here.
 //!
-//! # The references
+//! `scrolltoupper` and `scrolltolower` follow native's rule: each fires on
+//! entering its zone, decided on a `scroll` the element itself fired and on
+//! nothing else. web-core's intersection observers also fire when a layout
+//! change or the first render moves a sentinel into the scrollport, which
+//! these never do. Whether each zone holds the offset is recorded at every
+//! `scroll` whether or not anything listens, so a listener added while the
+//! container stands in a zone hears nothing until it leaves and comes back.
 //!
-//! - iOS `lynx/platform/darwin/ios/lynx/ui/scroll_view/LynxUIScroller.m`: `scrollBy`, `scrollTo`,
-//!   `getScrollInfo`, `takeContentScreenshot` and `autoScroll` at `:1219-1360`,
-//!   `clampScrollToPosition` at `:1078-1118`.
-//! - Android `lynx/platform/android/lynx_android/src/main/java/com/lynx/tasm/behavior/ui/scroll/`
-//!   `UIScrollView.java`: `autoScroll` at `:746-749`, `getScrollInfo` at `:922-931`, `scrollBy` and
-//!   `scrollTo` at `:960-1050`; `AndroidScrollView.java:142-235` is the auto-scroll itself.
-//! - Harmony `lynx/platform/harmony/lynx_harmony/src/main/cpp/ui/ui_scroll.cc`: the method switch
-//!   at `:64-155`, `InvokeScrollTo` and `InvokeGetScrollInfo` at `:750-799`; the auto-scroll both
-//!   its tags share is `ui/utils/auto_scroller.cc`.
-//! - web-core `lynx-stack/packages/web-platform/web-elements/src/elements/ScrollView/`
-//!   `ScrollView.ts`: the `scrollTo` overload (`:32-83`) and `autoScroll` (`:84-112`). It has no
-//!   `scrollBy` of its own, so `HTMLElement.scrollBy` answers one, and no `getScrollInfo`, so that
-//!   name is code 3 there
-//!   (`web-core/ts/client/mainthread/elementAPIs/createInvokeUIMethod.ts:29-34`).
+//! `initial-scroll-to-index` is three UA rules and no component code, the
+//! [`super::viewpager`] recipe over `scroll-initial-target`. CSS has no way
+//! to ask the initial target for `inline: start` without adding snapping or
+//! changing the snapport, so on a horizontal view a narrower child lands as
+//! `inline: nearest` places it, where web-core puts its start edge at the
+//! start (recorded in `docs/tracking/deviations.md`). A later change scrolls
+//! to the new child, as web-core and Android do; iOS and Harmony honour the
+//! attribute once. A nested view carrying the attribute tests its own index,
+//! not its parent's, for its own target: one inherited property cannot hold
+//! both numbers. `scroll-to-index`, which re-scrolls on every write and is no
+//! initial target, is not built.
 //!
-//! # The scrolling axis
-//!
-//! Every method works on the axis the UA rules give the tag: x when the
-//! element has the `scroll-x` attribute or `scroll-orientation="horizontal"`,
-//! else y ([`is_horizontal`]), which is iOS's `_enableScrollY` and Harmony's
-//! `IsHorizontal()`. A method moves that axis alone and keeps the other
-//! axis's offset; native writes 0 there, which is the same offset on a
-//! scroller whose cross axis never moves. web-core writes the one value to
-//! both axes and lets the browser clamp the cross axis. Right-to-left is not
-//! handled: native mirrors an indexed x target (iOS `:1282-1284`, Android
-//! `:1028-1032`), web-core does not.
-//!
-//! Each method reads the last completed layout and never flushes, as every
-//! UI method does here.
-//!
-//! # The threshold events
-//!
-//! `scrolltoupper` fires when a `scroll` leaves the element within
-//! `upper-threshold` px of its start edge on the scrolling axis, having
-//! been outside that zone at the previous `scroll` (or at none);
-//! `scrolltolower` the same within `lower-threshold` px of its end edge.
-//! That is native's rule, `updateScrollPosition` in iOS
-//! `LynxUIScrollViewInternal.m:87-109` and Android
-//! `LynxUIScrollViewInternal.java:90-109`: `offset <= upper` is the upper
-//! zone, `offset >= max_offset - lower` the lower one, both edges start
-//! outside their zone, and each event fires on entering its zone only — so
-//! the first `scroll` that leaves a container still at its start fires a
-//! `scrolltoupper`. Both thresholds are read at each `scroll` as web-core's
-//! `parseInt(value)` px reads them (`ScrollViewEvents.ts:95-107`;
-//! [`threshold_px`]); a missing, unreadable or negative one is 0.
-//!
-//! The events are decided on a `scroll` the element itself fired and on
-//! nothing else, as native decides them: web-core's intersection observers
-//! also fire when a layout change or the first render moves a sentinel into
-//! the scrollport, which these never do. Geometry is the last completed
-//! layout's ([`terminus::link::Document::scroll_box`]), read when the `scroll` is
-//! delivered. Each event is queued only when a listener on the element
-//! registered for its name ([`terminus::link::Document::has_listener`]), at the
-//! element as the runtime queues a kernel `scroll` — not bubbling, not
-//! composed — so its `detail` is the same scroll metrics, read at its own
-//! delivery, with the change in offset since the element's previous
-//! `scroll` as `deltaX`/`deltaY`. Whether each edge's zone holds the
-//! offset is recorded at every `scroll` whether or not anything listens,
-//! so a listener added while the container stands in a zone hears nothing
-//! until the container leaves the zone and comes back. A `display: none`
-//! element, or one that is no scroll container, decides nothing
-//! ([`rendered_scroll_box`]).
-//!
-//! The same table records two more zones, [`Zones`]'s `upper_edge` and
-//! `lower_edge`, behind `scrolltoupperedge` and `scrolltoloweredge`. Only a
-//! `list` sets them ([`super::list`]); a `scroll-view` leaves both false and
-//! fires neither.
-//!
-//! # The initial child
-//!
-//! `initial-scroll-to-index` names the child the view starts scrolled to:
-//! web-core scrolls `children.item(index)` to the scrollport's start,
-//! `scrollTop = child.offsetTop`, or `scrollLeft = child.offsetLeft` under
-//! `scroll-x` (`ScrollAttributes.ts:64-81`). Android, iOS and Harmony read
-//! the same name (`UIScrollView.java:699-707`, `AbsLynxUIScroller.m:35`,
-//! `ui_scroll.h:33-34`) and also put the child's origin at the start
-//! (`LynxUIScroller.m:577-589`, `ui_scroll.cc:297-304`).
-//!
-//! Three UA rules and no component code, the [`super::viewpager`] recipe
-//! (`docs/style-assumptions.md` §27): a view with the attribute sets the
-//! registered, inherited `<integer>` `--scroll-view-initial-index` from
-//! `attr(initial-scroll-to-index type(<integer>), -1)`, and each of its
-//! element children is its `scroll-initial-target` exactly when that number
-//! equals the child's `sibling-index() - 1`. css-scroll-snap-2's initial
-//! target does the rest (`crates/terminus/src/scroll/initial_target.rs`):
-//! the first layout with a target scrolls the view to it, instantly, in the
-//! same commit, and the frame carries the position to the painter as an
-//! instant scroll request.
-//!
-//! - **Alignment.** The target is placed as `scrollIntoView` places it with `block: start` and
-//!   `inline: nearest` (css-scroll-snap-2 §3.1.1). On a vertical view the child's top meets the
-//!   scrollport's top, web-core's position. On a horizontal view the x axis is the inline axis: a
-//!   child as wide as the scrollport or wider lands at its start, but a narrower child already
-//!   inside the scrollport moves nothing and one past its end lands with its end edge at the
-//!   scrollport's end, where web-core puts its start edge at the scrollport's start. CSS has no way
-//!   to ask the initial target for `inline: start` without adding snapping or changing the
-//!   snapport, so this gap is recorded in `docs/tracking/deviations.md`.
-//! - **The index** counts the view's element children, web-core's `children.item`, whether or not
-//!   they render. An index that is negative, past the last child or no integer (`"abc"`, `"1.5"`,
-//!   `""`) names no child: the view starts at 0. web-core's `parseFloat` makes `"1.5"` child 1.
-//! - **A later change** names a new target, which is honoured once, so the view scrolls to the new
-//!   child, instantly. web-core does the same, its handler running on every change of the
-//!   attribute, and so does Android outside a list (`UIScrollView.java:653-667`); iOS
-//!   (`LynxUIScroller.m:591-614`) and Harmony (`ui_scroll.cc:298-299`) honour the attribute once. A
-//!   commit that leaves the target where it was moves nothing, so a user who scrolled away stays,
-//!   and removing the attribute moves nothing.
-//! - **Nesting.** Only a view that carries the attribute sets the property, and only its children
-//!   are tested against it, so a nested view without the attribute keeps the outer view's index for
-//!   its own target and gives its children none. A nested view that is the direct child of a view
-//!   and carries the attribute itself tests its own index, not its parent's, for its own target:
-//!   one inherited property cannot hold both numbers.
-//! - `scroll-to-index`, which web-core binds to the same handler, re-scrolls on every write and is
-//!   no initial target; it is not built.
-//!
-//! # Not built
-//!
-//! `takeContentScreenshot` stays unanswered (code 3): it needs a pixel
-//! readback of the scroller's whole content from the painter, which does not
-//! exist.
+//! Not built: `takeContentScreenshot` (code 3), which needs a pixel readback
+//! of the scroller's whole content from the painter, which does not exist.
 
 use std::cell::RefCell;
 

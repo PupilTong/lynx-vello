@@ -2,48 +2,22 @@
 //! player ([`PlaybackRequest::Open`](bobcat_core::PlaybackRequest)), each
 //! with its player, its slot, and what it reports.
 //!
-//! The player is the platform's ([`vant::media::Media`], an associated type
-//! of the [`Platform`]): `AVFoundation` on macOS ([`avfoundation`]), the
-//! browser's `HTMLVideoElement` in `bobcat-wasm`, none on Linux, whose
-//! every open fails ([`vant::media::NoMedia`]). It owns the clock, its audio
-//! is the master, and it hands each new frame to the picture's [`Output`]
-//! on whatever thread it produces frames on. The output publishes the frame
-//! into the picture's slot ([`PictureSlot::publish`]) and wakes the host
-//! when the slot says a wake is owed; the painter takes it at its next
-//! adoption. Nothing on the painter's thread decodes or waits.
+//! The player is the platform's ([`vant::media::Media`]). It owns the clock,
+//! its audio is the master, and it hands each new frame over on whatever
+//! thread it produces frames on, so nothing on the painter's thread decodes
+//! or waits.
 //!
-//! # Drawn and not drawn
+//! While a picture is not drawn its player keeps playing (its audio goes on,
+//! and it ends when it ends), but its frames are not published. The newest
+//! frame handed over is kept, so a picture drawn again whose texture the
+//! painter let go of can be published that frame again, paused or not.
 //!
-//! A picture is drawn from the first describe of it until no view's drawn
-//! set ([`FrameImages::retain`](bobcat_core::FrameImages::retain)) includes
-//! it, as an animated picture's playhead is. While it is not drawn its
-//! player keeps playing — its audio goes on, and it ends when it ends — but
-//! its frames are not published: the output tells the player it wants none
-//! ([`MediaSink::wants_frames`]) and keeps one handed over anyway — the
-//! frame a video stops on always is — without publishing it. The
-//! newest frame handed over is kept, so a picture drawn again whose texture
-//! the painter let go of is published that frame again when the painter
-//! wants it ([`FrameImages::want`](bobcat_core::FrameImages::want)), paused
-//! or not.
+//! A source the platform's player cannot read itself ([`Media::reads`]) is
+//! fetched by this crate first and handed over as its bytes, which is what
+//! lets a card's own videos play: no platform player reads this crate's
+//! registry.
 //!
-//! # Sources
-//!
-//! A source is resolved as an image's is. A URL the platform's player reads
-//! itself ([`Media::reads`]: `http` and `https` in the browser, `file` on
-//! macOS) is handed over as one. Any other — a registered resource, a
-//! `data:` URL, an `http` video on macOS — is fetched by this crate first
-//! and handed over as its bytes ([`MediaSource::Bytes`]), which is what lets
-//! a card's own videos play: no platform player reads this crate's
-//! registry. Commands that arrive while the bytes are fetched are
-//! applied to the player once it is open.
-//!
-//! # Reports
-//!
-//! The player's three reports ([`MediaEvent`]) are kept by the output and
-//! drained in the host's turn ([`MediaPictures::service`]) into the view
-//! that opened the picture, as [`PlaybackReport::Media`], with the image
-//! reports. An open that fails at once is reported in the same turn, and a
-//! `play` of a picture whose player failed reports that failure again, as
+//! A `play` of a picture whose player failed reports that failure again, as
 //! iOS's player does (`LynxVideoView.m:201-209`).
 
 #[cfg(target_os = "macos")]

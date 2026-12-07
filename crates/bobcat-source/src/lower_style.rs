@@ -6,57 +6,34 @@
 //! contributes its selector list and its declarations, and the engine parses
 //! only those — never a re-serialized sheet.
 //!
-//! # Fragments and `css_id` scoping
+//! Fragments are emitted imported before importing, so an importing
+//! fragment's own rules win ties against the ones it imports; that is the
+//! order web-core's TypeScript decoder used and what the C++ engine's
+//! `ImportOtherFragment` means.
 //!
-//! A `StyleInfo` keeps one CSS fragment per `css_id`. The compiler puts every
-//! rule outside an `@cssId` block into fragment 0 and makes each scoped
-//! fragment `@import "0"` (lynx-stack
-//! `packages/tools/css-serializer/src/css/debundle.ts:64-146`). Fragments are
-//! emitted in **reverse-topological order**, imported before importing, so
-//! an importing fragment's own rules win ties against the ones it imports;
-//! that is the order web-core's TypeScript decoder used and what the C++
-//! engine's `ImportOtherFragment` means.
+//! Each style rule is scoped the way web-core's decoder scopes it, with a
+//! `:where([l-css-id="N"])` copy per importing fragment. All copies stay in
+//! the rule's one selector list and `:where()` has zero specificity, so
+//! scoping moves no rule in the cascade and changes no specificity. Only the
+//! subject element's id is tested, as in web-core.
 //!
-//! Each style rule is then scoped the way web-core's decoder scopes it (rule 6
-//! of `style_info_decoder.rs:69-275`, over the `imported_by` sets of
-//! `flattened_style_info.rs:21-98`, both under lynx-stack
-//! `packages/web-platform/web-core/src/template/template_sections/style_info/`):
-//! every selector is repeated once per fragment that imports the rule's
-//! fragment, itself included, and the copy for fragment `N` carries
-//! `:where([l-css-id="N"])` at the end of its subject compound, so it matches
-//! only an element the Element PAPI's `__SetCSSId` marked with that id. All
-//! copies stay in the rule's one selector list, so scoping moves no rule in
-//! the cascade and, `:where()` being zero-specificity, changes no specificity
-//! either. Only the subject element's id is tested: the ancestors a
-//! combinator reaches are not guarded, as in web-core.
+//! One deliberate deviation in the text, not the matching: where fragment 0
+//! is among a rule's importers, web-core emits the unchanged selector *and*
+//! guarded copies; each guarded copy matches a subset of what the unchanged
+//! one matches, at the same specificity and cascade position, so only the
+//! unchanged selector is emitted here. Nothing reads the selector text back,
+//! so dropping the copies changes no computed style.
 //!
-//! One deliberate deviation in the text, not the matching: when fragment 0 is
-//! among a rule's importers — every rule of fragment 0 itself, since each
-//! scoped fragment imports it — web-core emits the unchanged selector *and*
-//! one guarded copy per other importer. Each guarded copy matches a subset of
-//! what the unchanged one matches, at the same specificity and cascade
-//! position, so only the unchanged selector is emitted here. Nothing reads
-//! the selector text back, so dropping the copies changes no computed style.
+//! Nothing here reads `enableRemoveCSSScope`; web-core does not either.
+//! `@keyframes` and `@font-face` stay global, as web-core emits them verbatim.
 //!
-//! Nothing here reads `enableRemoveCSSScope`; web-core does not either. A
-//! bundle built with it carries only fragment 0, whose rules then lower
-//! unchanged, and its script never calls `__SetCSSId`. `@keyframes` and
-//! `@font-face` stay global, as web-core emits them verbatim.
-//!
-//! web-core's tag map is applied to three tags only: a `Type` component
-//! `svg` is written as the document tag `lynx-svg`, `input` as `x-input` and
-//! `textarea` as `x-textarea` ([`write_component`] over
-//! `bobcat_core::document_tag`), as web-core's decoder writes `x-svg`,
-//! `x-input` and `x-textarea`. web-core's other selector rewrites are absent,
-//! because nothing here needs them: every other Lynx tag name is this DOM's
-//! real element name (no `view` → `x-view` mapping), the `page` element really
-//! is the document
-//! element (so `:root` matches natively), and there is no entry-name
-//! `:not([l-e-name])` guard. That guard separates a lazy bundle's own
-//! `StyleInfo` from its host card's; here a lazy bundle's CSS is its `CSS`
-//! custom section, adopted page-wide through `__LoadStyleSheet` and
-//! `__AdoptStyleSheet`, and its `StyleInfo` is never adopted
-//! (`docs/tracking/deviations.md`).
+//! web-core's tag map is applied to `svg`, `input` and `textarea` only. Its
+//! other selector rewrites are absent because nothing here needs them: every
+//! other Lynx tag name is this DOM's real element name, the `page` element
+//! really is the document element (so `:root` matches natively), and there is
+//! no entry-name `:not([l-e-name])` guard, because a lazy bundle's CSS is its
+//! `CSS` custom section, adopted page-wide, and its `StyleInfo` is never
+//! adopted (`docs/tracking/deviations.md`).
 
 use std::borrow::Cow;
 use std::cmp::Reverse;

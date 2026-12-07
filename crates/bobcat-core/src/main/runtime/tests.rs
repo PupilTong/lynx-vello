@@ -1472,30 +1472,49 @@ fn a_style_record_value_cannot_inject_a_second_declaration() {
 }
 
 #[test]
-fn a_malformed_style_record_is_a_boundary_error_rather_than_a_guess() {
-    for payload in ["4:ab", "notalength:x0:", "3:ab", "2:ab", "1:\u{1F980}x0:"] {
-        assert!(
-            split_style_record("bobcat.setInlineStyles", payload).is_err(),
-            "{payload:?}"
-        );
-    }
+fn a_malformed_style_pair_list_is_a_boundary_error_rather_than_a_guess() {
+    assert!(
+        style_declarations_from_args("bobcat.setInlineStyles", &[HostArgument::String("width")])
+            .is_err()
+    );
+    assert!(
+        style_declarations_from_args(
+            "bobcat.setInlineStyles",
+            &[HostArgument::Number(1.0), HostArgument::String("10px")],
+        )
+        .is_err()
+    );
+    assert!(
+        style_declarations_from_args(
+            "bobcat.setInlineStyles",
+            &[HostArgument::String("width"), HostArgument::Number(10.0)],
+        )
+        .is_err()
+    );
 }
 
 #[test]
-fn a_style_record_splits_on_lengths_rather_than_delimiters() {
-    let payload = "5:width4:10px11:font-family9:a;b:c 3:x";
+fn style_declarations_read_borrowed_pairs_without_delimiters() {
+    let args = [
+        HostArgument::String("width"),
+        HostArgument::String("10px"),
+        HostArgument::String("font-family"),
+        HostArgument::String("a;b:c \u{1F980}\0x"),
+        HostArgument::String("--empty"),
+        HostArgument::String(""),
+    ];
     assert_eq!(
-        split_style_record("bobcat.setInlineStyles", payload).expect("well-formed")[..],
-        [("width", "10px"), ("font-family", "a;b:c 3:x")]
+        style_declarations_from_args("bobcat.setInlineStyles", &args).expect("well-formed")[..],
+        [
+            ("width", "10px"),
+            ("font-family", "a;b:c \u{1F980}\0x"),
+            ("--empty", ""),
+        ]
     );
     assert!(
-        split_style_record("bobcat.setInlineStyles", "")
+        style_declarations_from_args("bobcat.setInlineStyles", &[])
             .expect("an empty record")
             .is_empty()
-    );
-    assert_eq!(
-        split_style_record("bobcat.setInlineStyles", "7:--empty0:").expect("empty value")[..],
-        [("--empty", "")]
     );
 }
 
@@ -7599,7 +7618,7 @@ fn a_listener_capturing_its_own_element_does_not_keep_it_alive() {
 }
 
 #[test]
-fn enough_removals_end_a_batch_with_a_collection() {
+fn ordinary_removals_do_not_stall_synchronously_until_high_watermark() {
     let (mut js_runtime, mut runtime, elements) = runtime();
     runtime
         .run_main_thread_script(
@@ -7621,20 +7640,41 @@ fn enough_removals_end_a_batch_with_a_collection() {
         )
         .expect("main-thread script");
 
-    let below = REMOVALS_PER_COLLECTION - 1;
+    let epoch_before = js_runtime.gc_epoch();
     runtime
         .evaluate_module(
             &mut js_runtime,
-            &format!("globalThis.churn({below});"),
+            "globalThis.churn(200);",
+            "app:///normal-batch.js",
+            "churning",
+        )
+        .expect("churn");
+    assert_eq!(
+        runtime.slot.borrow().removals,
+        200,
+        "200 removals stay pending for deferred collection instead of stalling synchronously"
+    );
+    assert_eq!(
+        js_runtime.gc_epoch(),
+        epoch_before,
+        "no synchronous JS_RunGC ran for a 200-element batch"
+    );
+
+    let remaining_below = HIGH_WATERMARK_REMOVALS - 200 - 1;
+    runtime
+        .evaluate_module(
+            &mut js_runtime,
+            &format!("globalThis.churn({remaining_below});"),
             "app:///below.js",
             "churning",
         )
         .expect("churn");
     assert_eq!(
         runtime.slot.borrow().removals,
-        below,
-        "below the count, no paced collection has run"
+        HIGH_WATERMARK_REMOVALS - 1,
+        "one below the high watermark, no synchronous safety collection has run"
     );
+    assert_eq!(js_runtime.gc_epoch(), epoch_before);
 
     runtime
         .evaluate_module(
@@ -7647,13 +7687,14 @@ fn enough_removals_end_a_batch_with_a_collection() {
     assert_eq!(
         runtime.slot.borrow().removals,
         0,
-        "crossing the count ran the collection and reset it"
+        "crossing the high watermark ran the safety collection and reset the count"
     );
+    assert_eq!(js_runtime.gc_epoch(), epoch_before + 1);
     let tree = elements.tree();
-    for id in 3..3 + u64::from(REMOVALS_PER_COLLECTION) {
+    for id in 3..3 + u64::from(HIGH_WATERMARK_REMOVALS) {
         assert!(
             tree.get(node_id(id)).is_none(),
-            "cell {id}: the batch that crossed the count collected and freed it"
+            "cell {id}: crossing the high watermark collected and freed it"
         );
     }
 }
@@ -7912,6 +7953,88 @@ fn update_list_info_builds_the_run_the_relevance_region_covers() {
         second < 2 * covered,
         "a run stops about where the region ends, not at the list's end: {second}"
     );
+}
+
+#[test]
+fn empty_hydrated_list_item_keeps_its_own_size_without_snapping_to_estimate() {
+    let (mut js_runtime, mut runtime, elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            r"
+                globalThis.renderPage = function () {
+                  const page = __CreatePage('card', 0);
+                  const list = __CreateList(0, null, null);
+                  __SetID(list, 'cells');
+                  __SetInlineStyles(list, 'width:100px;height:200px');
+                  __AppendElement(page, list);
+                  __SetAttribute(list, 'update-list-info', {
+                    insertAction: [
+                      { position: 0, 'item-key': 'sized-empty', 'estimated-main-axis-size-px': 80 },
+                      { position: 1, 'item-key': 'bare-empty', 'estimated-main-axis-size-px': 80 },
+                    ],
+                    removeAction: [],
+                  });
+                  __UpdateListCallbacks(
+                    list,
+                    (element, _id, index) => {
+                      const cell = __CreateElement('list-item', 0);
+                      if (index === 0) {
+                        __SetInlineStyles(cell, 'height:12px');
+                      }
+                      __AppendElement(element, cell);
+                      return __GetElementUniqueID(cell);
+                    },
+                    () => undefined,
+                    null,
+                  );
+                };
+                ",
+            "app:///empty-cells.js",
+        )
+        .expect("empty cell script");
+
+    for _ in 0..3 {
+        runtime.commit_if_dirty();
+        assert!(
+            runtime
+                .dispatch_content_visibility_changes(&mut js_runtime)
+                .is_empty()
+        );
+    }
+    runtime.commit_if_dirty();
+
+    let tree = elements.tree();
+    let list = tree
+        .document_element()
+        .children()
+        .find(|node| node.attribute("id").as_deref() == Some("cells"))
+        .expect("the list element");
+    let cells: Vec<_> = list.children().collect();
+    assert_eq!(cells.len(), 2);
+    for (index, expected_height) in [(0, 12.0), (1, 0.0)] {
+        let cell = cells[index];
+        assert!(
+            cell.attribute("l-list-placeholder").is_none(),
+            "hydrated cell {index} must not carry placeholder marker"
+        );
+        assert!(cell.children().next().is_none(), "cell {index} is empty");
+        assert_eq!(
+            tree.computed_style_text(cell.id(), "contain-intrinsic-height", false)
+                .as_deref(),
+            Some("auto none"),
+            "empty hydrated cell {index} must not snap back to estimate or 100cqh"
+        );
+        let height = tree
+            .rounded_layout(cell.id())
+            .expect("cell laid out")
+            .size
+            .height;
+        assert!(
+            (height - expected_height).abs() < 0.1,
+            "cell {index} height {height} != {expected_height}"
+        );
+    }
 }
 
 #[test]
@@ -8515,7 +8638,7 @@ fn a_frame_realm_declares_the_page_members() {
         .unwrap();
 }
 
-const MTS_HOST_MEMBERS: [&str; 63] = [
+const MTS_HOST_MEMBERS: [&str; 66] = [
     "adoptStyleSheet",
     "attributeNames",
     "bindPipelineTimingFlag",
@@ -8528,6 +8651,7 @@ const MTS_HOST_MEMBERS: [&str; 63] = [
     "createDocument",
     "createElement",
     "createPage",
+    "createRawText",
     "createWorker",
     "dispatchEvent",
     "dropElement",
@@ -8557,6 +8681,7 @@ const MTS_HOST_MEMBERS: [&str; 63] = [
     "removeAttribute",
     "removeElement",
     "replaceElement",
+    "replaceElements",
     "reportScriptError",
     "requestModule",
     "requestScriptFrame",
@@ -8566,6 +8691,7 @@ const MTS_HOST_MEMBERS: [&str; 63] = [
     "scrollRelevanceSpan",
     "sendWorkerMessage",
     "setAttribute",
+    "setCssIds",
     "setInlineStyleProperty",
     "setInlineStyles",
     "setTimer",
@@ -8708,37 +8834,22 @@ fn the_listener_members_register_exposure_and_switch_exposure_switches_detection
         listenerOpened(view, 'uiappear', 5);
         listenerOpened(view, 'uidisappear', 2);
     ");
-    assert_eq!(
-        exposure_observer(&elements, view),
-        Some(first),
-        "new kinds and the element events are no change of whether the element is registered",
+    assert_eq!(exposure_observer(&elements, view), Some(first));
+    run(r"
+        listenerClosed(view, 'uidisappear');
+        if (switchExposure(0, 1, new ArrayBuffer(0)) !== 0) throw Error('an empty list stops nothing');
+        if (switchExposure(1, 0, new Float64Array([view]).buffer) !== 0) throw Error('a resume queues nothing');
+    ");
+    assert_eq!(exposure_observer(&elements, view), Some(first));
+    run(
+        "if (switchExposure(0, 1, new Float64Array([view]).buffer) !== 0) throw Error('nothing was exposed');",
     );
-    run("listenerClosed(view, 'uidisappear');");
-    run("if (switchExposure(0, 1, '') !== 0) throw Error('an empty list stops nothing');");
-    run("if (switchExposure(1, 0, String(view)) !== 0) throw Error('a resume queues nothing');");
-    assert_eq!(
-        exposure_observer(&elements, view),
-        Some(first),
-        "resuming an element that is running leaves it alone"
-    );
-    run("if (switchExposure(0, 1, String(view)) !== 0) throw Error('nothing was exposed');");
-    assert_eq!(
-        exposure_observer(&elements, view),
-        Some(first),
-        "stopping keeps the observer, whose reports are ignored"
-    );
-    run("switchExposure(1, 0, `${view}`);");
+    assert_eq!(exposure_observer(&elements, view), Some(first));
+    run("switchExposure(1, 0, new Float64Array([view]).buffer);");
     let resumed = exposure_observer(&elements, view).expect("resuming observes it again");
-    assert_eq!(
-        resumed, first,
-        "on the observer of its options, which every element asking for them shares"
-    );
+    assert_eq!(resumed, first);
     run("listenerClosed(view, 'uiappear');");
-    assert_eq!(
-        exposure_observer(&elements, view),
-        Some(resumed),
-        "the element events going leave the registration"
-    );
+    assert_eq!(exposure_observer(&elements, view), Some(resumed));
     run("listenerClosed(view, 'bobcat:exposure');");
     assert_eq!(exposure_observer(&elements, view), None);
 
@@ -8746,11 +8857,11 @@ fn the_listener_members_register_exposure_and_switch_exposure_switches_detection
         for (const [call, expected] of [
           [() => listenerOpened(view, 'uiappear', 0), 'listenerOpened expects the kinds 1 to 7 for argument 2'],
           [() => listenerOpened(view, 'uiappear', 8), 'listenerOpened expects the kinds 1 to 7 for argument 2'],
-          [() => switchExposure(1, 2, ''), 'switchExposure expects 0 or 1 for argument 1'],
-          [() => switchExposure(1, 1), 'switchExposure expects comma-joined node ids for argument 2'],
-          [() => switchExposure(1, 1, view), 'switchExposure expects comma-joined node ids for argument 2'],
-          [() => switchExposure(1, 1, `${view},`), 'switchExposure expects comma-joined node ids for argument 2'],
-          [() => switchExposure(1, 1, '-1'), 'switchExposure expects comma-joined node ids for argument 2'],
+          [() => switchExposure(1, 2, new ArrayBuffer(0)), 'switchExposure expects 0 or 1 for argument 1'],
+          [() => switchExposure(1, 1), 'switchExposure expects an ArrayBuffer of 8-byte node ids for argument 2'],
+          [() => switchExposure(1, 1, view), 'switchExposure expects an ArrayBuffer of 8-byte node ids for argument 2'],
+          [() => switchExposure(1, 1, new ArrayBuffer(4)), 'switchExposure expects an ArrayBuffer of 8-byte node ids for argument 2'],
+          [() => switchExposure(1, 1, new Float64Array([-1]).buffer), 'switchExposure expects a non-negative integer node id for argument 2'],
           [() => listenerOpened(-1, 'uiappear', 1), 'listenerOpened'],
           [() => listenerClosed(view, 3), 'listenerClosed'],
         ]) {
@@ -9034,7 +9145,9 @@ fn a_stop_and_an_id_change_send_records_and_no_element_event() {
     run_exposure_script(
         &mut js,
         &mut runtime,
-        &format!("if (switchExposure(0, 1, '{ids}') !== 2) throw Error('two records are owed');"),
+        &format!(
+            "if (switchExposure(0, 1, new Float64Array([{ids}]).buffer) !== 2) throw Error('two records are owed');"
+        ),
     );
     notify_exposure(&mut js, &mut runtime);
     assert_eq!(
@@ -9051,7 +9164,7 @@ fn a_stop_and_an_id_change_send_records_and_no_element_event() {
     run_exposure_script(
         &mut js,
         &mut runtime,
-        &format!("switchExposure(1, 0, '{ids}');"),
+        &format!("switchExposure(1, 0, new Float64Array([{ids}]).buffer);"),
     );
     deliver_exposure(&mut js, &mut runtime);
     frame_lines(&mut js, &mut runtime);
@@ -12786,4 +12899,224 @@ fn the_painter_names_route_pointer_state_only_for_a_rule_or_a_boundary_listener(
     assert_eq!(routed(&mut names), [false, true], "listened for itself");
     step("__RemoveEventListener(page, 'pointerover', globalThis.listener, {});");
     assert_eq!(routed(&mut names), [false, false]);
+}
+
+#[test]
+fn set_css_ids_batches_and_validates_all_ids_before_mutating() {
+    let (mut js_runtime, mut runtime, elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            r"
+                import { setCssIds } from 'bobcat-internal:host';
+                globalThis.renderPage = function () {
+                  const page = __CreatePage('card', 0);
+                  const a = __CreateView(0);
+                  const b = __CreateView(0);
+                  __AppendElement(page, a);
+                  __AppendElement(page, b);
+                  __SetCSSId([a, b], 7);
+                  const idA = __GetElementUniqueID(a);
+                  const idB = __GetElementUniqueID(b);
+                  for (const [call, expected] of [
+                    [() => setCssIds('not-bytes', 1), 'expects an ArrayBuffer'],
+                    [() => setCssIds(new ArrayBuffer(4), 1), 'ArrayBuffer of 8-byte node ids'],
+                    [() => setCssIds(new Float64Array([idA, 999999]).buffer, 9), 'stale element id'],
+                    [() => setCssIds(new Float64Array([idA, -1]).buffer, 9), 'non-negative integer node id'],
+                    [() => setCssIds(new Float64Array([idA, idB]).buffer, 1.5), '32-bit integer cssId'],
+                  ]) {
+                    let message;
+                    try { call(); } catch (err) { message = String(err?.message ?? err); }
+                    if (!message || !message.includes(expected)) {
+                      throw new Error(`expected '${expected}', got '${message}'`);
+                    }
+                  }
+                  if (__GetAttributeByName(a, 'l-css-id') !== '7' || __GetAttributeByName(b, 'l-css-id') !== '7') {
+                    throw new Error('failed setCssIds mutated earlier element');
+                  }
+                  __SetCSSId([a, b], 0);
+                };
+                ",
+            "app:///set-css-ids.js",
+        )
+        .expect("setCssIds test script");
+
+    let tree = elements.tree();
+    let a = tree.get(node_id(3)).expect("view a");
+    let b = tree.get(node_id(4)).expect("view b");
+    assert_eq!(a.attribute("l-css-id"), None);
+    assert_eq!(b.attribute("l-css-id"), None);
+}
+
+#[test]
+fn create_raw_text_and_replace_elements_work_in_single_host_calls() {
+    let (mut js_runtime, mut runtime, elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            r"
+                import { createRawText } from 'bobcat-internal:host';
+                globalThis.renderPage = function () {
+                  const page = __CreatePage('card', 0);
+                  let threw = false;
+                  try { createRawText(42); } catch { threw = true; }
+                  if (!threw) throw new Error('non-string createRawText must throw');
+                  const raw = __CreateRawText('hello');
+                  const a = __CreateView(0);
+                  const b = __CreateView(0);
+                  const c = __CreateView(0);
+                  __ReplaceElements(page, [a, b]);
+                  __ReplaceElements(page, [raw, c], [a, b]);
+                  const children = __GetChildren(page);
+                  if (children.length !== 2 || children[0] !== raw || children[1] !== c) {
+                    throw new Error('unexpected children after __ReplaceElements');
+                  }
+                };
+                ",
+            "app:///coalesced-calls.js",
+        )
+        .expect("coalesced host calls");
+
+    let tree = elements.tree();
+    let raw = tree
+        .get(node_id(3))
+        .expect("raw-text is node 3 (no leaked node)");
+    assert_eq!(raw.tag_name(), Some("raw-text"));
+    assert_eq!(raw.attribute("text").as_deref(), Some("hello"));
+    let children: Vec<_> = tree
+        .document_element()
+        .children()
+        .map(terminus::link::Node::id)
+        .collect();
+    assert_eq!(children, [node_id(3), node_id(6)]);
+}
+
+#[test]
+fn replace_elements_is_atomic_on_validation_failure_and_ignores_parent_with_old_children() {
+    let (mut js_runtime, mut runtime, elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            r"
+                globalThis.renderPage = function () {
+                  const page = __CreatePage('card', 0);
+                  const outer = __CreateView(0);
+                  const parent = __CreateView(0);
+                  const otherParent = __CreateView(0);
+                  const oldA = __CreateView(0);
+                  const oldB = __CreateView(0);
+                  const newA = __CreateView(0);
+                  const newB = __CreateView(0);
+                  __AppendElement(page, outer);
+                  __AppendElement(outer, parent);
+                  __AppendElement(page, otherParent);
+                  __AppendElement(parent, oldA);
+                  __AppendElement(parent, oldB);
+                  __AppendElement(otherParent, newA);
+
+                  let threw = false;
+                  try {
+                    __ReplaceElements(parent, [newA, newB, outer], [oldA, oldB]);
+                  } catch {
+                    threw = true;
+                  }
+                  if (!threw) throw new Error('expected cycle error');
+
+                  threw = false;
+                  try {
+                    __ReplaceElements(parent, [newA, newB, {}], [oldA, oldB]);
+                  } catch {
+                    threw = true;
+                  }
+                  if (!threw) throw new Error('expected foreign-handle error');
+
+                  threw = false;
+                  try {
+                    __ReplaceElements(parent, [newA, newB], [oldA, oldA]);
+                  } catch {
+                    threw = true;
+                  }
+                  if (!threw) throw new Error('expected duplicate old id error');
+
+                  const parentChildren = __GetChildren(parent);
+                  const otherChildren = __GetChildren(otherParent);
+                  if (parentChildren.length !== 2 || parentChildren[0] !== oldA || parentChildren[1] !== oldB) {
+                    throw new Error('partial mutation under parent');
+                  }
+                  if (otherChildren.length !== 1 || otherChildren[0] !== newA) {
+                    throw new Error('partial mutation under otherParent');
+                  }
+
+                  __ReplaceElements(null, [newA, newB], [oldA, oldB]);
+                  const afterNullParent = __GetChildren(parent);
+                  if (afterNullParent.length !== 2 || afterNullParent[0] !== newA || afterNullParent[1] !== newB) {
+                    throw new Error('expected non-handle parent with oldChildren to succeed');
+                  }
+                  if (__GetChildren(otherParent).length !== 0) {
+                    throw new Error('expected newA to be adopted under parent');
+                  }
+
+                  const detached = __CreateView(0);
+                  const replacement = __CreateView(0);
+                  __ReplaceElements({}, [replacement], [detached]);
+                  const afterDetached = __GetChildren(parent);
+                  if (afterDetached.length !== 2 || afterDetached[0] !== newA || afterDetached[1] !== newB) {
+                    throw new Error('detached oldChildren[0] should be a no-op');
+                  }
+                };
+                ",
+            "app:///replace-elements-atomic.js",
+        )
+        .expect("atomic replaceElements script");
+
+    let tree = elements.tree();
+    let parent = tree.get(node_id(4)).expect("parent");
+    let parent_children: Vec<_> = parent.children().map(terminus::link::Node::id).collect();
+    assert_eq!(parent_children, [node_id(8), node_id(9)]);
+    let other_parent = tree.get(node_id(5)).expect("otherParent");
+    assert!(other_parent.children().next().is_none());
+}
+
+#[test]
+fn child_element_ids_and_query_element_ids_return_packed_f64_buffers() {
+    let (mut js_runtime, mut runtime, _elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            r"
+                import { childElementIds, queryElementIds } from 'bobcat-internal:host';
+                globalThis.renderPage = function () {
+                  const page = __CreatePage('card', 0);
+                  const a = __CreateView(0);
+                  const b = __CreateView(0);
+                  __SetClasses(a, 'hit');
+                  __SetClasses(b, 'hit');
+                  __AppendElement(page, a);
+                  __AppendElement(page, b);
+                  const pageId = __GetElementUniqueID(page);
+                  const childBuf = childElementIds(pageId);
+                  if (!(childBuf instanceof ArrayBuffer) || childBuf.byteLength !== 16) {
+                    throw new Error('unexpected childElementIds buffer: ' + childBuf?.byteLength);
+                  }
+                  const childIds = new Float64Array(childBuf);
+                  if (childIds[0] !== __GetElementUniqueID(a) || childIds[1] !== __GetElementUniqueID(b)) {
+                    throw new Error('unexpected childIds: ' + Array.from(childIds));
+                  }
+                  const emptyBuf = childElementIds(__GetElementUniqueID(a));
+                  if (!(emptyBuf instanceof ArrayBuffer) || emptyBuf.byteLength !== 0) {
+                    throw new Error('expected empty ArrayBuffer');
+                  }
+                  const qBuf = queryElementIds(pageId, '.hit', 0, 0);
+                  if (!(qBuf instanceof ArrayBuffer) || qBuf.byteLength !== 16) {
+                    throw new Error('unexpected queryElementIds buffer');
+                  }
+                  const qIds = new Float64Array(qBuf);
+                  if (qIds[0] !== __GetElementUniqueID(a) || qIds[1] !== __GetElementUniqueID(b)) {
+                    throw new Error('unexpected qIds');
+                  }
+                };
+                ",
+            "app:///binary-ids.js",
+        )
+        .expect("binary id buffers");
 }

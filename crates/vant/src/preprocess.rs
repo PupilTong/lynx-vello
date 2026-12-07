@@ -1,17 +1,11 @@
 //! The MIME-keyed preprocessing pipeline: what happens to fetched bytes
 //! between the transport and the engine.
 //!
-//! Every resource goes through the same three steps. Its media type is
-//! settled by [`mime::sniff`], from the label it came with, the extension of
-//! its URL, or its own bytes, under the [`SniffContext`] the caller loads it
-//! as: only in the image context do image bytes override a specific label.
-//! That type classifies it. The class then picks
-//! the treatment: text is transcoded to UTF-8 with its BOM removed, so the
-//! fetcher's strict UTF-8 validation of a script or stylesheet only ever sees
-//! what a browser's decoder would have produced; JSON is text that must also
-//! parse; an image is container-sniffed and its header probed for the size
-//! layout wants, while its pixels stay encoded for the platform decoder;
-//! everything else passes through untouched.
+//! Text is transcoded to UTF-8 with its BOM removed, so the fetcher's strict
+//! UTF-8 validation of a script or stylesheet only ever sees what a
+//! browser's decoder would have produced. An image's header is probed for
+//! the size layout wants, while its pixels stay encoded for the platform
+//! decoder.
 
 use std::borrow::Cow;
 use std::sync::Arc;

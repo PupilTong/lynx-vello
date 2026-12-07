@@ -32,27 +32,39 @@ interface BobcatNative {
   createPage(): number;
   /** Creates a detached element and returns its `NodeId`. */
   createElement(tag: string): number;
+  /**
+   * Creates a detached `raw-text` element with its initial `text` attribute
+   * in one call, validating `text` before allocating the node.
+   */
+  createRawText(text: string): number;
   setAttribute(nodeId: number, name: string, value: string): void;
   /**
-   * Replaces the whole inline declaration block from one record payload: a
-   * flat sequence of `<utf16Length>:<text>` fields, name then value, two per
-   * declaration. An empty payload leaves an empty `style` attribute.
+   * Sets (`cssId !== 0`) or removes (`cssId === 0`) the `l-css-id` attribute
+   * on every element in `idsBuffer` (packed native-endian `f64` node ids),
+   * validating all ids before applying any mutation.
    */
-  setInlineStyles(nodeId: number, record: string): void;
+  setCssIds(idsBuffer: ArrayBuffer, cssId: number): void;
+  /**
+   * Replaces the whole inline declaration block from alternating property
+   * name and value strings. Passing no pairs leaves an empty `style`
+   * attribute.
+   */
+  setInlineStyles(nodeId: number, ...declarations: string[]): void;
   setInlineStyleProperty(nodeId: number, name: string, value: string): void;
   supportsStyleProperty(name: string): boolean;
   /**
-   * The `NodeId`s matching `selector` under `root`, joined by commas, or the
-   * empty string for no match. `includeRoot` picks the scope: `1` is Lynx's
-   * SelectorQuery, which considers `root` itself first, `0` is
-   * `Element.querySelector`'s, which does not.
+   * The `NodeId`s matching `selector` under `root`, packed as native-endian
+   * `f64` values in an `ArrayBuffer` (empty buffer for no match).
+   * `includeRoot` picks the scope: `1` is Lynx's SelectorQuery, which
+   * considers `root` itself first, `0` is `Element.querySelector`'s, which
+   * does not.
    */
   queryElementIds(
     root: number,
     selector: string,
     firstOnly: 0 | 1,
     includeRoot: 0 | 1,
-  ): string;
+  ): ArrayBuffer;
   removeAttribute(nodeId: number, name: string): void;
   /** The attribute's value, or null when the element does not carry it. */
   getAttribute(nodeId: number, name: string): string | null;
@@ -244,13 +256,12 @@ interface BobcatNative {
     resolved: 0 | 1,
   ): string;
   /**
-   * The `NodeId`s of the element's element children, in tree order, joined by
-   * commas — no length prefix, because a decimal id cannot contain the
-   * separator. Empty when the element has no element children. Child *nodes*
-   * that are not elements, such as the text node a `raw-text` reflects, are
-   * not in it.
+   * The `NodeId`s of the element's element children, in tree order, packed as
+   * native-endian `f64` values in an `ArrayBuffer`. Empty when the element
+   * has no element children. Child *nodes* that are not elements, such as the
+   * text node a `raw-text` reflects, are not in it.
    */
-  childElementIds(nodeId: number): string;
+  childElementIds(nodeId: number): ArrayBuffer;
   /** The parent's `NodeId`, or null for a detached element. */
   parentNode(nodeId: number): number | null;
   /**
@@ -287,6 +298,20 @@ interface BobcatNative {
    * its handle.
    */
   replaceElement(newElement: number, oldElement: number): void;
+  /**
+   * Coalesced `ChildNode.replaceWith`: without `oldIds`, validates `parent` and
+   * all `newIds`, appends all `newIds` under `parent`, and returns `parent`;
+   * with `oldIds`, ignores `parent`, validates all `oldIds` (unique,
+   * removable) and `newIds` before mutating, detaches `oldIds[1..]`, inserts
+   * `newIds` before `oldIds[0]` under its actual parent, detaches `oldIds[0]`,
+   * and returns that parent (or `null` if `oldIds[0]` was detached). Both id
+   * lists are packed native-endian `f64`s.
+   */
+  replaceElements(
+    parent: number,
+    newIds: ArrayBuffer,
+    oldIds: ArrayBuffer,
+  ): number | null;
   /** Exchanges two distinct attached elements, in or across parents. */
   swapElement(childA: number, childB: number): void;
   /**
@@ -373,8 +398,8 @@ interface BobcatNative {
   /**
    * `lynx.stopExposure({sendEvent})` (`on` `0`) and `lynx.resumeExposure()`
    * (`on` `1`), as native runs them for one card: for the elements `ids`
-   * names — comma-joined node ids, as `childElementIds` answers a list, `""`
-   * for none — which are the ones the calling realm registered: only it
+   * names — packed native-endian `f64` node ids in an `ArrayBuffer`, empty
+   * buffer for none — which are the ones the calling realm registered: only it
    * knows which elements are its own. The host keeps one stopped mark per
    * element. Stopping marks each listed element stopped, and its detection
    * stops; with `sendEvent` `1` each of them that is exposed is sent one
@@ -382,16 +407,15 @@ interface BobcatNative {
    * and the exposed record is kept. Resuming clears the mark of each listed
    * stopped element and detects it again, and one that is visible and not
    * recorded as exposed is exposed again; a listed element that is running
-   * is left alone. An element no switch lists is untouched, and an id that
-   * names no registered element is skipped. `sendEvent` is read by a stop
-   * alone.
+   * is left alone. An element no switch lists is untouched. `sendEvent` is
+   * read by a stop alone.
    *
    * Answers how many records it queued, which the next intersection
    * delivery entry dispatches at their elements as `bobcat:exposure`
    * events: one per listed element exposed under an `exposure-id`, for a
    * stop with `sendEvent` `1`; `0` for anything else.
    */
-  switchExposure(on: 0 | 1, sendEvent: 0 | 1, ids: string): number;
+  switchExposure(on: 0 | 1, sendEvent: 0 | 1, ids: ArrayBuffer): number;
   /**
    * Arms one timer `delayMilliseconds` from now — repeating until cleared
    * when `repeats` — and returns the id it is armed under. The delay goes
@@ -522,7 +546,9 @@ declare module "bobcat-internal:host" {
   export const createDocument: BobcatNative["createDocument"];
   export const createPage: BobcatNative["createPage"];
   export const createElement: BobcatNative["createElement"];
+  export const createRawText: BobcatNative["createRawText"];
   export const setAttribute: BobcatNative["setAttribute"];
+  export const setCssIds: BobcatNative["setCssIds"];
   export const setInlineStyles: BobcatNative["setInlineStyles"];
   export const queryElementIds: BobcatNative["queryElementIds"];
   export const supportsStyleProperty: BobcatNative["supportsStyleProperty"];
@@ -540,6 +566,7 @@ declare module "bobcat-internal:host" {
   export const insertBefore: BobcatNative["insertBefore"];
   export const removeElement: BobcatNative["removeElement"];
   export const replaceElement: BobcatNative["replaceElement"];
+  export const replaceElements: BobcatNative["replaceElements"];
   export const swapElement: BobcatNative["swapElement"];
   export const dropElement: BobcatNative["dropElement"];
   export const flushElementTree: BobcatNative["flushElementTree"];

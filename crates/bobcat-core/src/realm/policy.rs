@@ -1,85 +1,34 @@
 //! What a failure in a realm is reported as: one table per realm kind, read by
 //! where the failure happened.
 //!
-//! Every failure the engine reports while it drives a realm is looked up here
-//! — by the view's page for its MTS realm, and by a worker for its own, the
-//! BTS's included — and nowhere else decides it. A table is a pure function
-//! from a [`Scene`] to a [`Row`]: the event the failure becomes, whether
-//! reporting it ends the owner, and the context its message is prefixed
-//! with. [`report`] reads the owner's row and reports through it: through
-//! [`owner::terminal`] for a row that ends the owner, straight to where the
-//! owner's reports go otherwise.
+//! Every failure the engine reports while it drives a realm is looked up here,
+//! and nowhere else decides it. A table is a pure function from a [`Scene`]
+//! to a [`Row`].
 //!
-//! Two rows are not scenes. The Panic row of each table is a function of its
-//! own, so [`report`] cannot be called with it: [`owner::trapped`] reports a
-//! panic through it, behind the lifetime's panic latch, and so do the
-//! thread-level reports an owner's own task cannot make — `finish_view` and
-//! the panic hook on `bobcat-main`, `finish_worker_task`, `report_thread_trap`
-//! and the panic hook on `bobcat-workers`. The Disposal row is the MTS
-//! table's alone, given by [`main_thread_disposal`], so nothing that takes a
-//! [`Scene`] can produce it.
+//! Two rows are not scenes, so nothing that takes a [`Scene`] can produce
+//! them. The Panic row is reported behind the lifetime's panic latch, also by
+//! the thread-level reports an owner's own task cannot make. The Disposal row
+//! is the MTS table's alone; disposal runs after the view has ended, so the
+//! row does not end it.
 //!
-//! # Where each row comes from
+//! The Open failures `load_entry` meets are not reported through [`report`]:
+//! each is already a `LynxViewError`, handed to `StartupFailed` as it is.
 //!
-//! - [`Scene::Open`]: the realm, the MTS entry, or the engine's own startup code could not be made
-//!   ready. MTS: `Page::open_realm` (a runtime that was never built, the realm's construction,
-//!   boot's own module), the entry's failed or non-script answer, an answer from a URL that is not
-//!   absolute, and naming the entry in `load_entry`, and a rejection of boot's own module seen by
-//!   the epilogue — boot's own `__FlushElementTree` failing on a listed sheet included. Worker: a
-//!   runtime that was never built or a realm that could not be opened, in `Worker::boot`. Each
-//!   caller names what failed — the epilogue by the owner's `BOOT_REJECTION` context — so neither
-//!   row adds a context. The Open failures `load_entry` meets are not reported through [`report`]:
-//!   an entry the fetcher could not load, one it answered with something other than a script or
-//!   from a URL that is not absolute, and naming the entry are each already a `LynxViewError` — the
-//!   first the fetcher's own — which `load_entry` hands to `StartupFailed` as it is, through
-//!   [`owner::terminal`], where the row takes a script's error and converts it.
-//! - [`Scene::Boot`]: startup code failed where the owner itself ran it. MTS: the entry's
-//!   evaluation, a module it imports included, as `load_entry` completes it. Worker: the load of
-//!   the root module in `Worker::boot`, which is where a root that is an engine name is loaded or
-//!   refused.
-//! - [`Scene::Module`]: completing a module a load was waiting for, in the driver's `load_module`.
-//!   On a worker that includes its own script when the host was asked for it: a script that could
-//!   not be loaded, and one that throws as it is evaluated.
-//! - [`Scene::Future`]: handing a future its outcome, in the driver's `settle_future`.
-//! - [`Scene::Timer`]: a timer callback, run by the driver's epilogue.
-//! - [`Scene::Listener`]: an event delivered to the realm. MTS: an input event, a batch of
-//!   component events, and what a worker said, in `consume_worker_events`. Worker: a posted
-//!   message.
-//! - [`Scene::Frame`]: the realm's animation-frame callbacks, on the painter's vsync.
-//! - [`Scene::HostCall`]: a call the host made into the realm. MTS: a page update, and a native
-//!   module's answer to a call the realm made. Worker: a native module's answer.
-//! - `Scene::Devtools`, with the `devtools` feature only: what a devtools request's script left
-//!   behind, returned by the realm checkpoint after it, in `serve_devtools` for the page and in
-//!   `deliver_devtools` for a worker.
-//! - [`Scene::ShadowRealm`]: a rejection a `ShadowRealm` child of the realm left unhandled, which
-//!   the epilogue reads once it has serviced the children — and one the realm itself left beside
-//!   them, read in the same step for a realm that has children, because a child's timer or module
-//!   load can run the parent's code outside any entry of the parent's own. A child's timer
-//!   callback, module load and future settle are reported under Timer, Module and Future, as the
-//!   owner's own are.
-//! - The Disposal row, MTS only: the JavaScript disposal the page runs after the view has ended and
-//!   before its realm is released. The view has already ended, so the row does not end it.
-//! - The Panic row: the engine panicked while it served the owner.
+//! [`Scene::ShadowRealm`] also covers a rejection the realm itself left
+//! beside its children, because a child's timer or module load can run the
+//! parent's code outside any entry of the parent's own.
 //!
 //! The epilogue reports the rejection of a realm's root module on the MTS
-//! alone, as Open — the page's `BOOT_REJECTION` — because the two root
-//! modules are different code. The MTS boot module is the engine's: it
-//! catches what the entry's evaluation throws, and the runtime's
-//! `processData` and render hooks catch what those throw, so what rejects it
-//! is `bobcat:runtime`, the document's construction, connecting the BTS, or
-//! boot's own flush. A worker's root module is the module at its URL, and a
-//! worker's `BOOT_REJECTION` is `None`: only the host holds that load's
-//! promise, so the checkpoint that ends the entry the load settled in
-//! reports the rejection under that entry's row — Boot for the boot job,
-//! Module for the completion of the script or of a module it imports, Timer
-//! for a timer — or drops it with the other leftovers of the one failure that
-//! entry reported, and the epilogue reads the load only to learn that it has
-//! settled. For the BTS that module is `bobcat:bts`, which imports nothing of
-//! the app's as it is evaluated: the BTS entry is imported later, outside the
-//! root module. In the MTS table Boot is the app's startup code throwing. In
-//! the worker table Boot is what the boot job's own load of the root module
-//! returned, and a fetched script's failure is Module. In both, Open is
-//! something the engine could not make ready.
+//! alone, as Open, because the two root modules are different code. The MTS
+//! boot module is the engine's: it catches what the entry's evaluation
+//! throws, and the runtime's `processData` and render hooks catch what those
+//! throw, so what rejects it is the engine's own startup. A worker's root
+//! module is the module at its URL, and only the host holds that load's
+//! promise, so the checkpoint that ends the entry the load settled in reports
+//! the rejection under that entry's row. In the MTS table Boot is the app's
+//! startup code throwing; in the worker table Boot is what the boot job's own
+//! load of the root module returned, and a fetched script's failure is
+//! Module. In both, Open is something the engine could not make ready.
 //!
 //! A listed stylesheet has no row of its own. It is settled by the first
 //! `__FlushElementTree`: boot's own, whose failure rejects boot and is

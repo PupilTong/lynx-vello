@@ -1,14 +1,9 @@
-//! Golden screenshot comparison for **box rendering** — backgrounds, borders,
+//! Golden screenshot comparison for box rendering — backgrounds, borders,
 //! radii and nested flex geometry — over the full test pipeline:
 //! inline-styled fragment → `terminus` → headless GPU.
 //!
-//! Per-topic siblings own the rest: `tests/text_screenshots.rs` and
-//! `tests/web_text_screenshots.rs` for text, `tests/blur_screenshots.rs` for
-//! `filter: blur()`. All of them write into the same crate-level
-//! `tests/screenshots` golden tree, each under its own subdirectory. Capture,
-//! comparison and golden management belong to `prime-radiant` — these files only
-//! supply the documents. Refresh with:
-//! `PRIME_RADIANT_UPDATE_SNAPSHOTS=1 cargo test -p terminus --test screenshots`.
+//! Capture, comparison and golden management belong to `prime-radiant`; this
+//! file and its per-topic siblings only supply the documents.
 
 #[path = "support/html.rs"]
 mod html;

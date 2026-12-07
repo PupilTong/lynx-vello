@@ -2,65 +2,29 @@
 //! [`crate::future`]'s first producer; `lynx.fetchBundle` is written over it
 //! in `bundle-fetch.ts`.
 //!
-//! Not the main thread's and not a worker's — *a realm's*, like
-//! [`crate::timers`] and [`crate::require`]. Both kinds get the member.
+//! Everything about the bytes is the fetcher's own business, and nothing
+//! about it comes back: the member answers the id of the [`FutureTable`]
+//! entry the fetch's outcome settles, and the wait and the settle are
+//! [`crate::future`]'s, so nothing here parks, spawns or delivers.
 //!
-//! # What is not here
+//! A URL this view's fetcher has already fetched answers `true` in the same
+//! call, and no request is made. A Promise resolved in a later job is not
+//! what a repeat fetch is to a card: native and web-core both answer one in
+//! the same task, and `ReactLynx`'s `rLynxPrepareLazyBundleMTS` is written to
+//! that, since its `loadScript('main-thread')` has to have run before the
+//! `callLepusMethod` reply reaches the background thread. Core still keeps
+//! no cache: what has been fetched is the fetcher's knowledge, asked for
+//! through a probe the view handed over, and a host that gave none never
+//! answers `true`.
 //!
-//! Everything about the bytes. [`SourceRequest::Fetch`] asks the host to
-//! fetch a URL and keep it, exactly as an image source is fetched; what the
-//! fetcher makes of what it got — a cache entry, a Lynx container whose
-//! sections it registers — is the fetcher's own business, and nothing about
-//! it comes back. What this member answers is a number: the id of the
-//! [`FutureTable`] entry the fetch's outcome settles.
+//! A realm that builds other URLs out of the one it fetched, such as a
+//! `<frame>`'s card, resolves it once with `resolveUrl`, so what it fetches
+//! and what it builds name one absolute URL.
 //!
-//! The wait and the asynchronous settle are [`crate::future`]'s too, so
-//! nothing here parks, spawns or delivers.
-//!
-//! # The one synchronous answer
-//!
-//! A URL this view's fetcher has **already fetched** answers `true` in the
-//! same call, and no request is made. That is the whole of what
-//! [`ResourceFetcher::fetch_probe`](crate::resource::ResourceFetcher::fetch_probe)
-//! buys, and the realm needs it: a Promise resolved in a later job is not
-//! what a repeat fetch is to a card. Native answers one out of
-//! `TemplateAssembler::FindTemplateBundle` and web-core out of its promise
-//! cache, both **in the same task**, and `ReactLynx`'s
-//! `rLynxPrepareLazyBundleMTS` is written to exactly that — its
-//! `loadScript('main-thread')` has to have run before the `callLepusMethod`
-//! reply reaches the background thread.
-//!
-//! Core still keeps no cache. What has been fetched is the *fetcher's*
-//! knowledge, asked for through a `Send + Sync` probe the view handed over at
-//! construction, and a host that gave none simply never answers `true`.
-//!
-//! # The URL a fetch names
-//!
-//! `resolveUrl(url)` answers `url` resolved against the view's
-//! [`ViewSources::base_url`](crate::ViewSources::base_url) by URL rules — the
-//! resolution a synchronous load makes before it asks the host, and the one
-//! the view's fetcher makes of a URL it is handed. A realm that goes on to
-//! build other URLs out of the one it fetched — a `<frame>`'s card, whose
-//! sections, background thread and workers all hang under the card's URL —
-//! resolves it once, so what it fetches and what it builds name one
-//! absolute URL. It requests nothing.
-//!
-//! # The `resource.lazyBundle` entry
-//!
-//! A fetch the realm names a lazy bundle load — `fetchResource(url, true)`,
-//! which `lynx.fetchBundle` makes and a `<frame>`'s fetch of its card does
-//! not, since native's frame load (`LazyBundleLoader::LoadFrameBundle`,
-//! `kFrame`) reports no such entry — is timed while someone observes
-//! `resource` — the Rust embedder through
-//! [`EntryTypes::RESOURCE`](crate::performance::EntryTypes::RESOURCE), or a
-//! BTS observer of `resource` — when it makes a request: the
-//! call's instant is its `requireStart`, the request asks the fetcher for its
-//! own readings ([`SourceRequest::Fetch::timed`]), and the outcome's delivery
-//! to the realm completes one Lynx `LazyBundleEntry`, opened by the realm
-//! that called ([`LazyBundleEntry::from_fetch`]). A URL already fetched,
-//! answered `true` at once, is native's cached load, which reports nothing.
-//! While nobody observes, a fetch reads one relaxed atomic for it and takes
-//! no instant.
+//! A lazy bundle fetch is timed as a `resource.lazyBundle` entry only while
+//! someone observes `resource`. A `<frame>`'s fetch of its card reports
+//! none, since native's frame load reports none, and a URL already fetched
+//! is native's cached load, which reports nothing.
 
 use std::rc::Rc;
 use std::sync::Arc;

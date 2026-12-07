@@ -4,21 +4,16 @@
 //! Incremental painting is only admissible if the list it produces is the
 //! list a full rebuild would have produced. That claim is checkable without
 //! a GPU, because a list holds drawing semantics rather than a bit stream:
-//! two lists that record the same items in the same order — equal shapes
-//! (paths element by element), transforms, fill rules, paints, clip
-//! isolation, layer blends and alphas, and glyph runs with their fonts,
-//! sizes, glyphs and variation coordinates — rasterize to the same pixels.
+//! two lists that record the same items in the same order rasterize to the
+//! same pixels.
 //!
-//! Every paint is compared by value: a gradient by its kind, stops and
-//! extend; an image by its pixels' handle (`peniko::Blob` compares by id,
-//! so two draws resolving to different decoded images differ) and its
-//! sampler. Floats compare with `==`, so `0.0` and `-0.0` are the same and
-//! a `NaN` is never equal to itself.
+//! An image compares by its pixels' handle (`peniko::Blob` compares by id),
+//! so two draws resolving to different decoded images differ. Floats
+//! compare with `==`, so `0.0` and `-0.0` are the same and a `NaN` is never
+//! equal to itself.
 //!
-//! The complete observer is the GPU: `prime_radiant::capture_scene_sized` on
-//! both lists with an `assert_eq!` on the two pixel buffers.
-//! `tests/gpu_pixels.rs` does that byte-exact pixel comparison for the atlas
-//! isolation case.
+//! The complete observer is the GPU: `tests/gpu_pixels.rs` compares the
+//! pixels of both lists byte for byte for the atlas isolation case.
 
 use crate::paint::display_list::DisplayList;
 

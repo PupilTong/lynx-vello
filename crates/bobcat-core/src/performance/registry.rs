@@ -2,70 +2,25 @@
 //! writes its marks into, and the one place a record is completed and
 //! handed to whoever observes it.
 //!
-//! Shared as an `Arc` by the view's main-thread realms, its workers, its
-//! painter seat and the [`crate::LynxView`]. Each writer takes its
-//! instant before the lock and holds the lock for one insert or one field
-//! write; the painter's per-present check, the flush's "is anything waiting"
-//! check and the pump's "did anything complete" check are each one atomic
-//! read that takes no lock when the answer is no.
+//! Each writer takes its instant before the lock and holds the lock for one
+//! insert or one field write, and the painter's per-present check, the
+//! flush's and the pump's checks are each one atomic read that takes no
+//! lock when the answer is no.
 //!
 //! A record's life is Lynx's `TimingHandlerNg`'s, cut where this engine's
-//! threads are:
+//! threads are: opened, bound by the flush that commits it (a flush is the
+//! only binding point), presented by the painter, and completed for a fixed
+//! set of audiences, each of which takes it once. A load also waits for its
+//! BTS's entry to have loaded, Lynx's `loadBackgroundEnd` readiness, so the
+//! BTS's observers exist by the time its entry is reported. A record no
+//! audience wants is freed at once, and a `paint` record is not made at all
+//! when nobody asked for it.
 //!
-//! 1. **Opened** by a `_onPipelineStart` (BTS or MTS), a native update that carries a
-//!    `__lynx_timing_flag`, a reload, or a realm's load.
-//! 2. **Bound** by the flush that commits it: the flush's commit id and a copy of its
-//!    [`CommitTiming`]. A flush is the only binding point.
-//! 3. **Presented** by the painter once a frame whose commit covers the binding has been presented;
-//!    a load also waits for its BTS's entry to have loaded (Lynx's `loadBackgroundEnd` readiness),
-//!    so the BTS's observers exist by the time its entry is reported.
-//! 4. **Completed**: its audiences are fixed — the Rust embedder when it subscribed to the record's
-//!    types, the BTS worker of the realm that opened it when that worker observes — and each takes
-//!    it once. A record no audience wants is freed at once.
+//! The painting side's timing work stays off when nothing needs it, behind
+//! switches that are each one relaxed atomic read.
 //!
-//! A `paint` record (Paint Timing's `first-paint`, `first-contentful-paint`)
-//! skips the first three: it is completed when the painter first reports the
-//! mark, for the Rust embedder when it subscribed to [`EntryTypes::PAINT`]
-//! and for each BTS worker whose observers asked for `paint`, and is not
-//! made at all when nobody did.
-//!
-//! The registry also answers the two switches that keep the painting side's
-//! timing work off when nothing needs it, each a relaxed atomic read:
-//! [`PipelineRegistry::wants_content_detection`], the document's contentful
-//! test, and [`PipelineRegistry::wants_presentation_timing`], the painter's
-//! presentation records.
-//!
-//! Beside the records sits one delivery path for every entry made whole
-//! where it is produced, a monitor's among them
-//! ([`PipelineRegistry::deliver`]): one queue for the Rust embedder and one
-//! per worker, each bounded by [`MAX_RECORDS`], which the takes append to
-//! the records' entries in the order they were made. And the two monitors'
-//! switches, each one relaxed atomic, and the JS blocking monitor's state.
-//!
-//! The memory monitor's readings land here too
-//! ([`PipelineRegistry::note_memory`]): each category's latest one, and the
-//! `memory` entries reported from them through the same delivery path, for
-//! the Rust embedder alone.
-//!
-//! So do the `resource.lazyBundle` entries a realm's `fetchResource`
-//! completes ([`PipelineRegistry::note_lazy_bundle`]), made only while the
-//! Rust embedder observes [`EntryTypes::RESOURCE`] or a BTS observer asked
-//! for `resource` ([`PipelineRegistry::times_resources`], one relaxed load
-//! per fetch).
-//!
-//! And the `<frame>` cards' loads: each nested card's completed load record
-//! is owed to that card's realm as Lynx's `loadmetrics` component event
-//! ([`PipelineRegistry::take_frame_loads`]), whoever observes.
-//!
-//! And Container Timing's `container` entries
-//! ([`PipelineRegistry::note_container_paints`]): the identifier each
-//! `containertiming` attribute names its root by, and an entry per report
-//! the painter takes, through the same delivery path, for the Rust embedder
-//! alone. And the stop: the painter facade asks for it once, at the view's
-//! first pointer down, wheel or key down
-//! ([`PipelineRegistry::request_container_stop`]), and the main thread's
-//! next commit ends every root ([`PipelineRegistry::take_container_stop`]).
-//! A scroll by script stops nothing.
+//! Container Timing's roots stop at the view's first pointer down, wheel or
+//! key down; a scroll by script stops nothing.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};

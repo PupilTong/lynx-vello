@@ -1,20 +1,4 @@
-//! The capabilities an embedder provides: a transport ([`Fetch`]),
-//! persistent bytes ([`Store`], or [`AsyncStore`] for the artifact tier of a
-//! host whose storage answers asynchronously), platform pixels
-//! ([`ImageDecoder`]), a video player ([`Media`](crate::media::Media)) and
-//! WebSocket connections ([`Sockets`](crate::socket::Sockets)), bundled as
-//! one [`Platform`].
-//!
-//! Besides whole responses, a [`Fetch`] may answer a streaming GET
-//! ([`Fetch::open_stream`]), which an `EventSource` reads. Its future
-//! resolves when the header block of the final response has been received,
-//! redirects followed up to `Request::max_redirects`, before any body byte,
-//! with a [`ResponseHead`] and a [`ByteStream`] of the body. `Request::timeout`
-//! bounds the time to that head and not the body, and `Request::max_body`
-//! does not apply. [`ByteStream::chunk`] answers `None` at the end of the
-//! body, and dropping the stream aborts the transfer. A transport without
-//! streaming names [`NoStream`] and keeps the default `open_stream`, which
-//! fails with `UnsupportedOperation`.
+//! The capabilities an embedder provides, bundled as one [`Platform`].
 //!
 //! They are shaped after the web platform's Fetch and Cache APIs. [`Store`]
 //! adds what this engine needs and the Cache API lacks: synchronous storage,
@@ -187,6 +171,9 @@ pub trait Store: Threaded {
         None
     }
     fn estimate(&self) -> Estimate;
+    fn quota(&self) -> Option<u64> {
+        self.estimate().quota
+    }
     fn volatility(&self) -> Volatility;
 }
 
@@ -227,6 +214,10 @@ impl Store for NoStore {
     }
 
     fn estimate(&self) -> Estimate {
+        match *self {}
+    }
+
+    fn quota(&self) -> Option<u64> {
         match *self {}
     }
 
@@ -313,6 +304,24 @@ pub trait ImageDecoder: Threaded {
         header: Option<ImageHeader>,
         max: (u32, u32),
     ) -> Result<Bitmap, DecodeError>;
+
+    fn decode_and_frames_blocking(
+        &self,
+        bytes: &Bytes,
+        format: ImageFormat,
+        header: Option<ImageHeader>,
+        max: (u32, u32),
+    ) -> Result<(Bitmap, Option<ImageFrames>), DecodeError> {
+        let bitmap = self.decode_blocking(bytes, format, header, max)?;
+        let frames = if format.may_animate() {
+            self.frames_blocking(bytes, format, header)
+                .ok()
+                .filter(ImageFrames::is_animated)
+        } else {
+            None
+        };
+        Ok((bitmap, frames))
+    }
 
     fn decode(
         &self,

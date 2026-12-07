@@ -1,56 +1,27 @@
 //! The inline formatting context of a CSS block container.
 //!
-//! A block container (CSS 2.2 §9.2.1, css-display-3 `block flow`) lays its
-//! inline-level content out in line boxes (CSS 2.2 §9.4.2). That content is
-//! text runs, non-atomic inline boxes around them (§9.2.2), and atomic inline
-//! boxes, so the paragraph is the core's ([`crate::text::paragraph`]) with CSS
-//! semantics on top, and nothing the Lynx `<text>` block adds is
-//! representable: no line or length limit, no truncation, no custom
-//! truncation content.
+//! A block container (CSS 2.2 §9.2.1) lays its inline-level content out in
+//! line boxes (CSS 2.2 §9.4.2). The paragraph is the core's
+//! ([`crate::text::paragraph`]) with CSS semantics on top, and nothing the
+//! Lynx `<text>` block adds is representable: no line or length limit, no
+//! truncation, no custom truncation content.
 //!
-//! What this module does that the core leaves to its consumer:
+//! Parley takes its line-break override once per paragraph, so a paragraph
+//! with any `word-break: break-all` run is analysed without it
+//! (`docs/tracking/deviations.md`).
 //!
-//! - **White space** is css-text-3 §4.1 in full, including §4.1.2 rule 1 at the start of the
-//!   paragraph: a collapsible sequence there is removed. It collapses across inline box boundaries
-//!   as across none (§4.1.1).
-//! - **Line breaking** reads each run's own `text-wrap-mode`, `word-break` and `overflow-wrap`.
-//!   Parley takes its line-break override once per paragraph, so a paragraph with any `break-all`
-//!   run is analysed without it (`docs/tracking/deviations.md`).
-//! - **`text-indent`** honours its `each-line` and `hanging` keywords and counts toward the
-//!   min-content and max-content widths.
-//! - **Line boxes** follow CSS 2.2 §10.8.1, as parley 0.13 builds them: every line starts with the
-//!   root inline box's strut — the container's first available font at its `line-height`, parley's
-//!   style 0 — and every run on it adds its own half-leading box around the shared baseline; with
-//!   `line-height: normal` a run shaped in a fallback font adds that font's box too.
-//! - **Inline boxes** ([`InlineFlowItem::Open`]) are the full inline box model of CSS 2.2 §10.3.1
-//!   and §10.6.1 with `box-decoration-break: slice`: the inline-start margin, border and padding
-//!   are advance on the line before the box's first content and the inline-end ones after its last,
-//!   never a soft wrap opportunity of their own (`edge`); vertical margins do nothing, and vertical
-//!   padding and border are painted without changing the line box. A box with no content still
-//!   takes part in the line when an inline-axis margin, border or padding of it is nonzero
-//!   (§9.4.2). Each box reports one fragment per line it is on ([`InlineFragment`]): its content
-//!   area — its own font's ascent and descent — grown by its vertical padding and border, from its
-//!   first to its last content on that line plus the edges it owns there.
-//! - **Atomic inline boxes** ([`InlineFlowItem::Atom`]) are placed by their margin box and
-//!   `vertical-align` as the core places a Lynx atom (`crate::text::paragraph::position`); the host
-//!   lays each out by its own display and writes the size in ([`InlineFlow::set_atom_size`]). The
-//!   size may move with the width the host lays a line out at — CSS shrinks an auto-width atom to
-//!   fit it — so a commit records the sizes it used and [`InlineFlow::restore_committed`] writes
-//!   them back.
-//! - **Direction** is the container's `direction`, handed to parley as the bidi paragraph level
-//!   (UAX #9 P3 overridden, as css-writing-modes-3 §2.1 takes it from the block): `text-align:
-//!   start` and the side trailing whitespace hangs on follow it, and a mixed line orders its runs
-//!   by it.
-//! - **Sizing** reports the CSS intrinsic widths, and for a definite available width the
-//!   fit-content size `min(max-content, max(min-content, available))` (css-sizing-3) rather than
-//!   the widest broken line.
+//! An atom's size may move with the width the host lays a line out at — CSS
+//! shrinks an auto-width atom to fit it — so a commit records the sizes it
+//! used and [`InlineFlow::restore_committed`] writes them back.
+//!
+//! `direction` is handed to parley as the bidi paragraph level, overriding
+//! UAX #9 P3, because css-writing-modes-3 §2.1 takes it from the block.
 //!
 //! `text-overflow` is not applied: it takes effect only on a block whose
-//! `overflow` is not `visible` (css-overflow-3 `text-overflow`), and the
-//! producers of this context — the anonymous block box around loose text,
-//! and the block containers of HTML content the engine builds — compute
-//! `overflow: visible` or are unreachable by author CSS. A block container
-//! that clipped would apply it per overflowing line box, after the break.
+//! `overflow` is not `visible`, and the producers of this context — the
+//! anonymous block box around loose text, and the block containers of HTML
+//! content the engine builds — compute `overflow: visible` or are unreachable
+//! by author CSS.
 //!
 //! Not implemented, recorded in `docs/tracking/deviations.md`: block-in-inline
 //! splitting (a block-level box among inline content is an atomic inline

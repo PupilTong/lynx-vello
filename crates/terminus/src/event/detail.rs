@@ -2,19 +2,14 @@
 //! of payload, shared by every layer that names an event.
 //!
 //! [`EventDetail`] is the one description of an event's payload in the
-//! engine. The runtime's input router fills one in when it decides an event,
-//! the host carries it across the thread boundary unchanged, an engine
-//! component reads it on the Rust walk ([`ElementEvent::detail`]), and the
-//! script boundary encodes it into the numbers and strings a realm builds its
-//! event object out of. No layer has a second model of it.
+//! engine: the input router fills it in, the host carries it across the
+//! thread boundary unchanged, an engine component reads it, and the script
+//! boundary encodes it. No layer has a second model of it.
 //!
-//! One variant per *shape*, never per event name: `pointerdown`, `click` and
-//! a Lynx `tap` all carry a [`EventDetail::Pointer`], and a consumer that
-//! needs to know which of them it is reads the event's type. A shape a new
-//! event needs is a new variant, and the enum is `#[non_exhaustive]` so a
-//! consumer outside this crate keeps compiling when one arrives.
-//!
-//! [`ElementEvent::detail`]: super::ElementEvent::detail
+//! One variant per *shape*, never per event name: a consumer that needs to
+//! know which event it is reads the event's type. The enum is
+//! `#[non_exhaustive]` so a consumer outside this crate keeps compiling when
+//! a new shape arrives.
 
 use std::sync::Arc;
 

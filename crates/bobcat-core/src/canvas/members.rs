@@ -1,16 +1,11 @@
-//! The canvas members of `bobcat-internal:host`: one member per Canvas 2D
-//! method or attribute, numbers, strings, booleans and a bare `ArrayBuffer`
-//! in, the same out. The engine's built-in modules and an embedder's
-//! native-module ES module (`lynx:<name>`) call them directly; no realm has a
-//! JavaScript class over them.
+//! The canvas members of `bobcat-internal:host`, one per Canvas 2D method or
+//! attribute, taking and returning only numbers, strings, booleans and a bare
+//! `ArrayBuffer`; no realm has a JavaScript class over them.
 //!
-//! A member converts nothing: it takes the numbers, strings and booleans it
-//! is given. A value of the wrong type, or an id naming nothing of the kind
-//! the member takes, is the caller's bug: the member throws the bridge's
-//! `InternalError`, its message starting with the member's full name. A call
-//! that fails as the HTML Standard says answers the exception's name as a
-//! string (`"IndexSizeError"`, `"TypeError"`, …) and throws nothing;
-//! `packages/bobcat-element/src/canvas-host.d.ts` lists each member's answer.
+//! A member converts nothing. A value of the wrong type, or an id naming
+//! nothing of the member's kind, is the caller's bug and throws; a call that
+//! fails as the HTML Standard says answers the exception's name as a string
+//! and throws nothing.
 
 use std::rc::{Rc, Weak};
 

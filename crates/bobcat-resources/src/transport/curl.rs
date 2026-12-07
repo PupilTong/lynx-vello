@@ -1,12 +1,12 @@
 //! HTTP(S) through the platform's own libcurl, loaded at runtime.
 //!
-//! macOS ships `libcurl.4.dylib` and every desktop Linux ships
-//! `libcurl.so.4`, and both carry the platform's TLS stack, proxy settings
-//! and certificate trust. Using them through `dlopen` gives this crate a
-//! real HTTP client with no HTTP or TLS code of its own and no build-time
-//! link — the `linux-cli` CI job, which installs no curl headers, still
-//! compiles it — and a host without the library gets a precise
-//! [`TransportError::Unavailable`] instead of a load failure at startup.
+//! macOS and every desktop Linux ship libcurl, and it carries the platform's
+//! TLS stack, proxy settings and certificate trust. Using it through
+//! `dlopen` gives this crate a real HTTP client with no HTTP or TLS code of
+//! its own and no build-time link — the `linux-cli` CI job, which installs
+//! no curl headers, still compiles it — and a host without the library gets
+//! a precise [`TransportError::Unavailable`] instead of a load failure at
+//! startup.
 //!
 //! Only the "easy" interface is used, one blocking transfer per call, on a
 //! thread of the fetcher's blocking pool. Idle easy handles are pooled (up to
@@ -17,16 +17,11 @@
 //! lookup, the transfer and the cache write are one synchronous transaction on
 //! that thread.
 //!
-//! [`Curl::stream`] is the streaming GET an `EventSource` reads: one transfer
-//! on a thread of its own using an unpooled easy handle (`curl_easy_cleanup`
-//! on completion or abort), with no total timeout and no body limit. The head
-//! is handed over when the header block of the final response ends (1xx
-//! blocks, the blocks of redirects libcurl follows and a proxy's CONNECT
-//! answer are skipped), before any body byte, with `CURLINFO_EFFECTIVE_URL`;
-//! each body chunk then goes through a bounded channel with `blocking_send`,
-//! so a slow reader holds the transfer. The progress callback, which libcurl
-//! calls at least once a second, ends the transfer when the reader is gone,
-//! and when no head arrived within the request's timeout.
+//! The streaming GET an `EventSource` reads sends each body chunk through a
+//! bounded channel, so a slow reader holds the transfer. libcurl calls the
+//! progress callback at least once a second, which is where the transfer
+//! notices that its reader is gone or that no head arrived in time. Its easy
+//! handle stays outside the pool: it lives as long as its stream does.
 
 #![expect(
     unsafe_code,

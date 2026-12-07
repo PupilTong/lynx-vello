@@ -3,7 +3,7 @@ import initWasm, {
   deliverMediaEvent,
   deliverMediaFrame,
 } from '../pkg/bobcat_wasm.js'
-import { monitorFrameRate } from './frame-rate.ts'
+import { createFrameRateTracker, type FrameRateTracker } from './frame-rate.ts'
 import type {
   EditCommand,
   ExplorerMessage,
@@ -28,7 +28,7 @@ let initialized = false
 let scriptCompletion: Promise<void> | undefined
 let engineEventGeneration = 0
 let requestQueue: Promise<void> = Promise.resolve()
-let stopFrameRate: (() => void) | undefined
+let frameRateTracker: FrameRateTracker | undefined
 // Whether the page asked for performance entries. When it did not, no view
 // observes anything and no `setExtraTiming` is sent either.
 let observePerformance = false
@@ -72,9 +72,14 @@ function postResponse(request: number, ok: boolean, error?: unknown): void {
   }
 }
 
+function stopFrameRate(): void {
+  frameRateTracker?.stop()
+  frameRateTracker = undefined
+}
+
 function reportFatal(error: unknown): void {
   running = false
-  stopFrameRate?.()
+  stopFrameRate()
   self.postMessage({
     type: 'bobcat-error',
     message: errorMessage(error),
@@ -88,12 +93,12 @@ function reportFatal(error: unknown): void {
 // is not.
 const FRAME_INTERVAL_MS = 16
 
-function nextDisplayFrame(): Promise<void> {
+function nextDisplayFrame(): Promise<number> {
   return new Promise((resolve) => {
     if (typeof self.requestAnimationFrame === 'function') {
-      self.requestAnimationFrame(() => resolve())
+      self.requestAnimationFrame(resolve)
     } else {
-      setTimeout(resolve, FRAME_INTERVAL_MS)
+      setTimeout(() => resolve(performance.now()), FRAME_INTERVAL_MS)
     }
   })
 }
@@ -106,13 +111,13 @@ function nextDisplayFrame(): Promise<void> {
 // display's rate, and the engine names no interval for it. A realm timer is
 // not this loop's to wait out either: the engine waits its own out and arms
 // this signal when the round it ran commits.
-async function nextEngineWakeup(): Promise<boolean> {
+async function nextEngineWakeup(): Promise<number | undefined> {
   if (renderer!.owesFrame()) {
-    await nextDisplayFrame()
-    return true
+    return await nextDisplayFrame()
   }
+  frameRateTracker?.markIdle()
   await renderer!.waitForEngineEvent()
-  return false
+  return undefined
 }
 
 // One Explorer message, built by the engine's `ExplorerModule` on this
@@ -207,11 +212,7 @@ async function initialize(message: InitMessage): Promise<void> {
       self.postMessage({ type: 'bobcat-frame-rate', fps } satisfies RenderWorkerMessage)
     }
     if (typeof self.requestAnimationFrame === 'function') {
-      stopFrameRate = monitorFrameRate(
-        (callback) => self.requestAnimationFrame(callback),
-        (id) => self.cancelAnimationFrame(id),
-        report,
-      )
+      frameRateTracker = createFrameRateTracker(report)
     } else {
       report(null)
     }
@@ -314,8 +315,11 @@ async function readBoundedBytes(
 
 async function waitForScriptCompletion(): Promise<void> {
   while (running && renderer !== undefined && !renderer.pump()) {
-    const vsync = await nextEngineWakeup()
-    if (vsync && running) renderer?.vsync()
+    const vsyncTimestamp = await nextEngineWakeup()
+    if (vsyncTimestamp !== undefined && running && renderer !== undefined) {
+      renderer.vsync()
+      frameRateTracker?.recordFrame(vsyncTimestamp)
+    }
   }
   if (!running || renderer === undefined) {
     throw new Error('Bobcat was disposed before the script completed')
@@ -328,9 +332,12 @@ async function servePage(generation: number): Promise<void> {
   const isCurrent = () =>
     running && renderer !== undefined && generation === engineEventGeneration
   while (isCurrent()) {
-    const vsync = await nextEngineWakeup()
+    const vsyncTimestamp = await nextEngineWakeup()
     if (isCurrent()) {
-      if (vsync) renderer!.vsync()
+      if (vsyncTimestamp !== undefined) {
+        renderer!.vsync()
+        frameRateTracker?.recordFrame(vsyncTimestamp)
+      }
       renderer!.pump()
     }
   }
@@ -539,7 +546,7 @@ async function dispatchRequest(message: RequestMessage): Promise<void> {
       break
     case 'dispose':
       running = false
-      stopFrameRate?.()
+      stopFrameRate()
       await renderer.dispose()
       renderer.free()
       renderer = undefined

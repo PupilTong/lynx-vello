@@ -1,30 +1,17 @@
 //! The network connections of a view: `ResourceFetcher::connection` over
 //! the platform's `Sockets` and `Fetch::open_stream`.
 //!
-//! Each [`ViewResources`](crate::ViewResources) owns a [`Table`] from
-//! `ConnectionId` to what keeps one connection running: the platform's socket
-//! handle, or the sender whose drop ends an event stream's task. It is
-//! touched only on the embedder's thread, only by
-//! [`request`]: an open inserts, `Release` removes, and removing drops the
-//! socket (the connection ends without a closing handshake) or ends the
-//! task. `SendSocket` and `CloseSocket` for an id not in the table are
-//! ignored, and so is a `Release` for one. Dropping the view's fetcher drops
-//! the table and every connection in it.
+//! Each view owns a table of what keeps each of its connections running,
+//! touched only on the embedder's thread. Removing an entry drops it and so
+//! ends the connection (a socket without a closing handshake), which is why
+//! dropping the view's fetcher ends every connection it had.
 //!
-//! A socket is opened with `Sockets::open`, natively inside the executor's
-//! runtime context so the adapter can spawn on it. An event stream is one
-//! task on the resource system's executor (a local task in the browser),
-//! generic over the platform's `Fetch`: it runs HTML §9.2's connection loop
-//! with `vant::event_stream` and the `HttpSettings` the system was built
-//! with. A network error before the head reestablishes the connection,
-//! unless it is [`futile`]: an invalid URL or request, an unsupported scheme
-//! or operation (a transport without streaming), or a transport unavailable
-//! at open (no libcurl). A response `judge` refuses fails the stream with no
-//! reconnection. The end of the body, or an error reading it, reestablishes
-//! it: `reconnecting`, a wait of the parser's reconnection time with no
-//! backoff (Chromium's behaviour), then a new request carrying
-//! `Last-Event-ID`. The wait is tokio's timer natively and the Render
-//! Worker's `setTimeout` in the browser.
+//! A socket is opened inside the executor's runtime context so the adapter
+//! can spawn on it. An event stream runs HTML §9.2's connection loop with
+//! `vant::event_stream`. A network error reestablishes the connection unless
+//! it is [`futile`], one that a new attempt would meet again. The wait
+//! before reconnecting is the parser's reconnection time with no backoff,
+//! Chromium's behaviour.
 
 use std::cell::RefCell;
 use std::future::{Future, poll_fn};

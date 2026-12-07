@@ -1,15 +1,9 @@
 //! The device-free half of a canvas surface's render and the device side
-//! that finishes it ([`super::super::canvas`]): the rasterizer's pieces
-//! only a canvas uses, beside the bitmap table they read.
+//! that finishes it: the rasterizer's pieces only a canvas uses, beside the
+//! bitmap table they read.
 //!
-//! A canvas surface splits a render in two: the replay runs with no device
-//! ([`encode`]) on the thread that draws the canvas, drawing each bitmap
-//! under a texture id reserved for the scene, and the GPU half
-//! ([`Submitter::submit`]) resolves those bitmaps through the bitmap table
-//! and renders, on the thread that holds the device — the same thread
-//! natively, the Render Worker on wasm32. The encode holds no lock; the
-//! submit takes the bitmap table's lock per bitmap and then the renderer's,
-//! never both together ([`SharedRaster`]).
+//! The encode holds no lock; the submit takes the bitmap table's lock per
+//! bitmap and then the renderer's, never both together.
 
 #![allow(
     clippy::cast_possible_truncation,

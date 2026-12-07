@@ -1,41 +1,17 @@
 //! Lynx text-block layout benchmarks tracked by CodSpeed/Divan.
 //!
-//! Every scenario is lifted from the reference test suites so the workloads
-//! measure content shapes the engine actually faces:
+//! Every scenario is lifted from the reference test suites (lynx-stack's
+//! `x-text` fixtures and web-core-e2e text cards, and the paragraph
+//! benchmarks the native repo vendors, since Lynx itself ships no text
+//! benchmarks), so the workloads measure content shapes the engine actually
+//! faces. The cold, re-break and resize tiers of the retained [`TextBlock`]
+//! are measured separately because they cost different amounts.
 //!
-//! - `lynx-stack/packages/web-platform/web-elements/tests/fixtures/x-text/` (`text-maxline-basic`,
-//!   `text-maxline-with-inline-view-and-custom- truncation`, `truncation-first-element-is-image`,
-//!   `inline-truncation-with-inline-image`, `text-maxlength`,
-//!   `text-maxline-with-custom-truncation-innertext-change`);
-//! - `lynx-stack/packages/web-platform/web-core-e2e/tests/reactlynx/`
-//!   (`basic-element-text-word-break`, `basic-element-text-maxline`);
-//! - the per-node throughput content of `tests/fixtures/performance/x-text-large.html`;
-//! - the paragraph benchmarks the native repo vendors (Lynx itself ships no text benchmarks; its
-//!   Textra engine is an external binary):
-//!   `lynx/clay/third_party/txt/benchmarks/paragraph_benchmarks.cc` (`ShortLayout`, `LongLayout`,
-//!   `JustifyLayout`, `ManyStylesLayout`, `RepeatLayoutParagraph`'s 300→600 relayout) and the
-//!   upstream unit scenarios `ChineseParagraph` (no-space CJK + justify + letter-spacing) and the
-//!   `InlinePlaceholder` family (the stand-in for Lynx inline-image/inline-view).
-//!
-//! Three cost tiers of the retained [`TextBlock`] are measured separately:
-//! `cold` pays flatten + normalize + shape + break; `rebreak` re-breaks the
-//! retained layout at an alternating width (plus, when a cut exists, the
-//! bounded display re-shape); `resize` drives the Lynx measure/align round
-//! trip through `set_box_size`.
-//!
-//! Every benchmark above shapes over a context with no system fonts and only
-//! Ahem registered. `cold_label_view_context`,
-//! `cold_plain_paragraph_view_context` and `cold_cjk_announcement_view_context`
-//! repeat `cold_label`, `cold_plain_paragraph` and `cold_cjk_announcement` with
-//! the same specs and batch sizes over the context a view stages
-//! (`stage_text_context` in `crates/bobcat-core/src/view/lib.rs`):
-//! `TextContext::new()` with the system collection, Ahem registered, then
-//! `set_locale("en-US")`. With system fonts and no fallback fonts registered,
-//! `set_locale` turns on fallback on a miss, so every shaping in these three
-//! also runs the coverage scan `TextContext::cover`. Their numbers depend on
-//! the fonts installed on the host (the system collection, and for the CJK
-//! case the platform's fallback font for Han), so they compare only within
-//! one runner.
+//! Most benchmarks shape over a context with only Ahem registered. The
+//! `*_view_context` ones repeat three of them over the context a view stages,
+//! with the system collection and fallback on a miss, so they also measure
+//! the coverage scan. Their numbers depend on the fonts installed on the host,
+//! so they compare only within one runner.
 
 use core::num::NonZeroU32;
 
@@ -51,10 +27,6 @@ use stylo::values::computed::font::{
 };
 
 const AHEM: &[u8] = include_bytes!("../tests/fixtures/Ahem.ttf");
-
-fn main() {
-    divan::main();
-}
 
 enum ItemSpec {
     Run {

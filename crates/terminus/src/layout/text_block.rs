@@ -1,31 +1,16 @@
 //! A Lynx text element: one element, one flattened paragraph.
 //!
-//! A text block swallows its subtree. The element that establishes it owns the
-//! shaped paragraph; every text node and nested text scope inside it is
-//! *content* rather than a box, and generates none. That is the whole
-//! difference from the path this replaces, where each text node was its own
-//! leaf and sibling runs could not share a line.
+//! A text block swallows its subtree: every text node and nested text scope
+//! inside it is content of one shaped paragraph rather than a box, so sibling
+//! runs can share a line.
 //!
-//! # Classifying a child
-//!
-//! By the child's kind and computed display ([`crate::layout::style::display_mode`]),
-//! never by tag name. `crates/terminus` must not contain Lynx element vocabulary,
-//! and it does not need to: the host defines the Lynx text tags as Lynx text
-//! elements ([`crate::tree::custom::CustomElement::is_lynx_text`]), and the Lynx UA sheet
-//! encodes the rest of the structure as display values, so the rules below
-//! reproduce it without naming `text`, `wrapper`, `raw-text` or `view`. The
-//! rows are checked in order.
-//!
-//! | child | role |
-//! |---|---|
-//! | (text node) | a run, carrying its innermost element ancestor's style |
-//! | `display: none` | skipped, and hidden |
-//! | `display: contents` | transparent: recurse, contributing no scope of its own |
-//! | a Lynx text element | a nested scope: recurse, its runs carry *its* style |
-//! | anything else | exactly one atomic inline box, never recursed into |
-//!
-//! The last row is what makes an inline `<view>` atomic: its inner text can
-//! never join this paragraph, because the walk does not descend through a box.
+//! Children are classified by kind and computed display, never by tag name:
+//! `crates/terminus` must not contain Lynx element vocabulary, and does not
+//! need to, because the host marks Lynx text elements
+//! ([`crate::tree::custom::CustomElement::is_lynx_text`]) and the Lynx UA
+//! sheet encodes the rest as display values. Any other box child is one
+//! atomic inline box, never recursed into, which is what keeps an inline
+//! `<view>`'s inner text out of this paragraph.
 
 use std::borrow::Cow;
 

@@ -1,22 +1,14 @@
 //! Image decoding, done entirely by the platform.
 //!
-//! This crate contains no codec and links no decoding library. macOS decodes
-//! through `ImageIO` and Linux through the desktop's gdk-pixbuf loaded at
-//! runtime — each the same decoder the platform's own image views use, with
-//! the same format coverage, and each able to downsample *during* decode so a
-//! 4000px photo shown at 200px never materialises at full size. Together they
-//! are this crate's [`vant::ImageDecoder`], [`NativeDecoder`]; the browser's
-//! decoder is `bobcat-wasm`'s. The shape every one answers in, [`Bitmap`],
-//! and the one sizing rule they share live in `vant::image`.
+//! This crate contains no codec and links no decoding library. Each platform
+//! decodes with the decoder its own image views use, with the same format
+//! coverage, and each can downsample *during* decode so a 4000px photo shown
+//! at 200px never materialises at full size. The browser's decoder is
+//! `bobcat-wasm`'s.
 //!
-//! # Animated images
-//!
-//! What an animated GIF, APNG or WebP plays as is the decoder's answer
-//! ([`frames`]). `ImageIO` answers every frame, decoded by index
-//! ([`decode_frame`]). gdk-pixbuf answers one frame, for now: its animation
+//! gdk-pixbuf answers one frame of an animated image, for now: its animation
 //! interface steps a frame iterator by wall-clock time and has no decode by
-//! index, so a file there is drawn as its first frame, which is what its
-//! ordinary decode produces.
+//! index.
 
 pub use vant::image::animation::ImageFrames;
 pub use vant::image::{Bitmap, DecodeError, target_size};
@@ -47,6 +39,16 @@ impl vant::ImageDecoder for NativeDecoder {
         max: (u32, u32),
     ) -> Result<Bitmap, DecodeError> {
         decode(bytes, header, max)
+    }
+
+    fn decode_and_frames_blocking(
+        &self,
+        bytes: &bytes::Bytes,
+        format: ImageFormat,
+        header: Option<ImageHeader>,
+        max: (u32, u32),
+    ) -> Result<(Bitmap, Option<ImageFrames>), DecodeError> {
+        decode_and_frames(bytes, format, header, max)
     }
 
     fn available(&self) -> Result<(), DecodeError> {
@@ -98,6 +100,29 @@ pub fn decode(
         Err(DecodeError::Unavailable(
             "no platform decoder is wired for this operating system".to_owned(),
         ))
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn decode_and_frames(
+    bytes: &bytes::Bytes,
+    format: ImageFormat,
+    header: Option<ImageHeader>,
+    max: (u32, u32),
+) -> Result<(Bitmap, Option<ImageFrames>), DecodeError> {
+    #[cfg(target_os = "macos")]
+    {
+        imageio::decode_and_frames(bytes, format, header, max)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let bitmap = decode(bytes, header, max)?;
+        let frames = if format.may_animate() {
+            frames(bytes).ok().filter(ImageFrames::is_animated)
+        } else {
+            None
+        };
+        Ok((bitmap, frames))
     }
 }
 

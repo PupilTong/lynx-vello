@@ -166,8 +166,7 @@ Subsystems:
   (`transform-box` honoured; references through one id map over the root's
   light subtree; gradients per reference, `svg/gradient.rs`; group effects
   `svg/layers.rs`; attribute-only values `svg/attributes.rs`; `xml:space`
-  `svg/text.rs`); its module docs list the elements, values and drawing
-  rules. `svg/image.rs`: SVG images (see "Vector images" below).
+  `svg/text.rs`). `svg/image.rs`: SVG images (see "Vector images" below).
   `svg/present.rs`: an outermost `svg` element draws its recorded subtree
   as paint items of the ordinary visual order, painted into the frame's
   display list by the ordinary walk; it makes no vector draw and no
@@ -252,7 +251,9 @@ Subsystems:
   `TextBlock::lines`). The host side (listener gate, component event, detail)
   is not built yet.
 - `visual/` — stacking contexts, CSS2 Appendix E paint order, transforms,
-  `RenderLayer` group effects, reverse-paint-order hit testing, and
+  `RenderLayer` group effects, CSS `clip-path` hit-test containment
+  (`ClipPathNode` chains indexed alongside overflow `clip` via 4-byte
+  `OptIndex` on `PaintItem`), reverse-paint-order hit testing, and
   `content-visibility: auto` relevance determination (`relevance.rs`), which
   runs inside `render` between the paint-order build and the walk.
 - `paint/` — the document-owned private `FramePainter`, walker, fragment painters
@@ -373,7 +374,14 @@ Subsystems:
   table, while still naming no node, style, layout or paint-order type. A
   `backdrop-filter` bake at the document's root renders over the canvas
   colour its caller composites over, which `FilterTextures::prepare` and
-  `Headless::prepare_filters` therefore take. `render::canvas` is a canvas
+  `Headless::prepare_filters` therefore take; `FilterTextures` caches `@group(0)`
+  `(texture, sampler)` bind groups per plane (`Plane`), packs each group's pass
+  parameters into one `@group(1)` dynamic-offset uniform buffer (`DynamicUniforms`)
+  with a single `queue.write_buffer` at offset 0 before submitting that group's
+  command encoder, immediately releases all banks and the uniform buffer on
+  zero-group frames and surplus banks when the group count shrinks, and drops
+  intermediate scratch planes (`target`, `levels`, `pong`, keeping `output`)
+  for any active bank that did not re-bake on the current frame. `render::canvas` is a canvas
   bitmap as a GPU texture (`Surface`, `SurfaceImage`, for `html::canvas`'s 2D
   context):
   display lists replayed onto it (with load, with a clear, or into its
@@ -708,7 +716,9 @@ Rulings and limits to know before touching it:
 - Stylo's per-element style data and its traversal/invalidation flags live
   inline on `Node` (bench-defended 2026-08-03: no traversal regression, a
   measurably faster no-op-commit fast path).
-- One `StylePool` per document through `Document::set_style_pool`;
+- One `StylePool` per document through `Document::set_style_pool` (local `Rc`)
+  or `Document::set_shared_style_pool` (shared `Arc` for detached worker pools
+  reused across sequential `bobcat-main` threads);
   `MAX_STYLE_THREADS` is six, a ceiling rather than a tuning knob.
 - Confirm the vendored fork tip with `git -C vendor/stylo rev-parse --short
   HEAD` rather than trusting a written one.

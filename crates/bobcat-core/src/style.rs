@@ -1,21 +1,17 @@
 //! The pre-parsed author-stylesheet contract and its lowering into the
 //! document's cascade.
 //!
-//! A `.web.bundle` ships CSS that a build step already tokenized: selector
-//! components and per-declaration value tokens, not stylesheet text. Decoding
-//! that container is embedder work ([`crate::resource::ResourceFetcher`]
-//! answers a stylesheet request with either form), so this module owns the
-//! engine-side vocabulary an embedder lowers into — [`PreparsedStyleSheet`] —
-//! and the conversion from it into the document's rules.
+//! A `.web.bundle` ships CSS that a build step already tokenized. Decoding
+//! that container is embedder work, so this module owns the engine-side
+//! vocabulary an embedder lowers into, [`PreparsedStyleSheet`], and the
+//! conversion from it into the document's rules.
 //!
 //! The conversion never produces stylesheet text. Each rule contributes one
-//! selector-list parse and one value parse per declaration, which is the floor:
-//! the wire format keeps attribute selectors (`[type="submit"]`) and functional
-//! pseudo-classes (`:nth-child(4n+1)`) as raw text rather than decomposing
-//! them, and stylo builds specified values only through its value parsers.
-//! Everything above that — sheet tokenization, at-rule and declaration-block
-//! parsing, and property-name resolution for the shorthand-expanding
-//! properties — is skipped.
+//! selector-list parse and one value parse per declaration, which is the
+//! floor: the wire format keeps attribute selectors and functional
+//! pseudo-classes as raw text rather than decomposing them, and stylo builds
+//! specified values only through its value parsers. Sheet tokenization and
+//! at-rule and declaration-block parsing are skipped.
 
 use std::borrow::Cow;
 

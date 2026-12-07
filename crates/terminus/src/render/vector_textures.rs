@@ -2,69 +2,28 @@
 //! `(image, device width, device height)`, baked with the frame's own
 //! rasterizer and drawn as a bitmap.
 //!
-//! A commit records a vector image (an SVG document) as a
-//! [`VectorDraw`]: the document's scene, its identity, and the device
-//! geometry of one draw. Nothing in it is a GPU resource, so the frame stays
-//! device-free and `Send + Sync`. [`VectorTextures`] is where the device
-//! side lives: one per [`Raster`], owned beside it and
-//! [`super::blur::FilterTextures`], persisting across
-//! frames and documents, and asked once per rendered frame for the table of
-//! textures the compose program indexes by draw
-//! ([`crate::visual::CommittedFrame::compose_into`]'s `vectors`).
+//! A commit records a vector draw with no GPU resource in it, so the frame
+//! stays device-free and `Send + Sync`; this cache is the device side.
 //!
-//! # Key and size
+//! The image key is process-unique and its scene immutable, so a key names
+//! one picture for the life of the process, which is why this cache, unlike
+//! the filter bakes keyed by commit id, has no `forget`. Every draw of one
+//! image at one device size shares one texture. A compose-time scale (an
+//! exported `transform` curve) samples the committed size's texture, the
+//! documented cost.
 //!
-//! The key is `(VectorImage::key, width, height)`. The image key is
-//! process-unique and the scene behind it immutable, so a key names one
-//! picture for the life of the process and no document change can alias
-//! it — which is why this cache, unlike the filter bakes keyed by commit id,
-//! has no `forget`. The size is [`VectorDraw::device_size`]: the draw's
-//! extent under the per-axis scale of its committed transform, rounded up,
-//! clamped to [`crate::render::image::MAX_RENDERABLE_DIMENSION`] per axis (the longest texture
-//! side the device is created with). Every draw of one image at one device size — every tile
-//! of a repeated background, every element showing the same icon at the same
-//! size — shares one texture; a draw at another size is another texture. A
-//! compose-time scale (an exported `transform` curve) samples the committed
-//! size's texture, the documented cost.
+//! A texture clamped to the longest renderable side holds the same picture
+//! squeezed, and the draw's stretch restores it. The texture is one texel
+//! longer than its picture on each axis the device allows, its last column
+//! and row repeated: `vello_gpu` clamps the sample position half a texel
+//! short of the last texel's centre, which would blend the last two columns
+//! of a bilinear draw where clamp-to-edge reads the last one.
 //!
-//! # The bake
-//!
-//! A miss renders the scene with [`Raster::render_to_texture`]
-//! into a fresh `Rgba8Unorm` texture of the key's size, over transparent,
-//! under the map that places the image's viewport in the draw's unclamped
-//! device extent by its `preserveAspectRatio`
-//! ([`crate::paint::compose::aspect_transform`]: `none` stretches per axis;
-//! `meet` and `slice` scale uniformly and align) and then scales that
-//! extent per axis onto the texture ([`VectorDraw::placement`]), so a
-//! clamped texture holds the same picture squeezed and the draw's stretch
-//! restores it. The texture is bound under a fresh [`Texture`] id through
-//! [`Raster::bind_texture`], holding the premultiplied colour the rasterizer
-//! writes. The compose program then draws it as it draws a bitmap, with the
-//! brush scale `extent / size`.
-//!
-//! The texture is one texel longer than the key's size on each axis the
-//! device allows, its last column and row repeated there ([`repeat_edge`]):
-//! `vello_gpu` pads an image by clamping the sample
-//! position half a texel short of the last texel's centre before it filters,
-//! which blends the last two columns of a bilinear draw half and half where
-//! clamp-to-edge reads the last one, and the repeated texels move that clamp
-//! to the picture's own edge (`render::sparse::Bitmaps` has the whole
-//! account). The [`Texture`] keeps
-//! the key's size as its picture size, so the brush scale is unchanged, and
-//! names the longer texture behind it.
-//!
-//! # Budget, pinning and eviction
-//!
-//! The resident textures are bounded by [`MAX_VECTOR_TEXTURE_BYTES`] —
-//! 64 MiB natively, 32 MiB on wasm32; a constant, not a setting. The entries
-//! the frame being prepared draws are **pinned** for that prepare. Once its
-//! misses are baked, the unpinned entries are evicted least-recently-used
-//! first until the total is back under the budget, each eviction
-//! unbinding the texture and so dropping it. A single draw
-//! whose texture alone would exceed the budget gets none and encodes
-//! nothing. A frame whose own draws together exceed the budget keeps them
-//! all for that frame: the bound is on what is retained *across* frames,
-//! and what one frame draws is what its own culling admitted.
+//! The budget bounds what is retained across frames, not what one frame
+//! draws: the frame being prepared pins its entries, and a frame whose own
+//! draws exceed the budget keeps them all for that frame, since its own
+//! culling admitted them. A single draw whose texture alone would exceed
+//! the budget gets none and encodes nothing.
 
 use rustc_hash::FxHashMap;
 

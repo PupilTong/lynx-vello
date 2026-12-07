@@ -1,20 +1,10 @@
 //! The one rasterizer a target renders every scene through: its frames and
 //! every bake.
 //!
-//! The paint and compose layers build a [`DisplayList`]; [`Raster`] turns
-//! it into pixels with `vello_gpu`'s sparse strips over its wgpu backend
-//! ([`super::sparse`]): the list's items are replayed into a
-//! `vello_gpu::Scene` per render, and the bake textures are bound by handle
-//! and sampled in place as external textures.
-//!
-//! It answers two calls — render a list into a texture view, and bind or
-//! unbind the texture a [`Texture`] names — so the targets
-//! ([`super::gpu::Headless`], the painter's window) and the bakes
-//! ([`super::blur`], [`super::vector_textures`]) are written once.
-//!
-//! Each target has one; every one on a device draws through the
-//! renderer and the bitmaps of that device's [`SharedGpu`], and keeps its
-//! own scene and bound textures.
+//! It answers two calls, render a list into a texture view and bind or
+//! unbind a texture, so the targets and the bakes are written once. Every
+//! one on a device draws through that device's [`SharedGpu`] renderer and
+//! bitmaps, and keeps its own scene and bound textures.
 
 use std::sync::Arc;
 

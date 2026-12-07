@@ -1,25 +1,13 @@
 //! Node lifecycle benchmarks: what inserting, removing and freeing cost.
 //!
-//! A node is kept allocated by the one owner outside the tree that names it —
-//! in Bobcat, its script handle. A removal only unlinks; a `Document::drop_element`
-//! frees exactly the node it names, unlinking its element children into detached
-//! roots for their own owners, so unmounting an N-node subtree is N drops in
-//! whatever order the collector delivers the handle deaths. The numbers that
-//! matter:
-//!
-//! * `remove_subtree` — the hot path: detaching a subtree frees nothing and touches nothing under
-//!   its root. Paired against re-attaching it, so the tree is the same shape every iteration.
-//! * `drop_*` — the same detached subtree freed one node at a time, in the two orders a finalizer
-//!   can deliver: leaves first, so every drop finds its node still linked to a live parent, or root
-//!   first, so each drop unlinks the children it is about to orphan. `drop_subtree` of the same
-//!   subtree — one walk, no per-node unlink — is the floor both are measured against, and the
-//!   difference between them is what the handle-per-node model costs.
-//! * `drop_element_one_node` — a single leaf freed: what one finalizer pays.
-//! * `insert_*` and `move_last_to_front` — one child-list change under a parent with 256 or 4096
-//!   children, at the positions a list update produces: after the last child (loading more), before
-//!   the first (a new item at the top), in the middle (a keyed insert), and an existing child moved
-//!   from the end to the front (a keyed reorder). Each inserted node is removed again in the same
-//!   iteration, so the list keeps its width.
+//! A node is kept allocated by the one owner outside the tree that names it
+//! (in Bobcat, its script handle), so unmounting an N-node subtree is N drops
+//! in whatever order the collector delivers the handle deaths. The drop cases
+//! therefore free one node at a time in both orders a finalizer can deliver,
+//! against a one-walk subtree drop as the floor; the difference is what the
+//! handle-per-node model costs. Insert cases sit at the positions a list
+//! update produces, and remove each inserted node again in the same
+//! iteration so the list keeps its width.
 
 use divan::black_box;
 use divan::counter::ItemsCount;
@@ -36,10 +24,6 @@ use stylo::values::computed::{CSSPixelLength, Length};
 use stylo::values::specified::font::{FONT_MEDIUM_PX, QueryFontMetricsFlags};
 use stylo_traits::{CSSPixel, DevicePixel};
 use terminus::link::{Document, Node, NodeId, StylesheetOrigin};
-
-fn main() {
-    divan::main();
-}
 
 #[derive(Debug)]
 struct BenchFontMetricsProvider;

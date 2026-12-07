@@ -1,47 +1,42 @@
 //! The worker threads one thread's style traversals run on.
 //!
 //! A pool belongs to exactly one thread, and that is the whole point of it.
-//! Stylo's bloom filter and style-sharing cache do not own their buffers: each
-//! takes an `AtomicRefMut` on a leaked, per-OS-thread `AtomicRefCell`
-//! (`StyleBloom::new` borrows `BLOOM_KEY`, `StyleSharingCache` borrows
-//! `SHARING_CACHE_KEY`), so a second live instance on one thread panics on the
-//! borrow. Both sit in a `ThreadLocalStyleContext`, and those contexts live in
-//! the `ScopedTLS` that `driver::traverse_dom` owns for the whole call — so
-//! every worker a traversal touched keeps its two buffers borrowed until that
-//! traversal returns, not until it finishes a chunk. A rayon worker waiting on
-//! its own scope runs any job it can find, including a chunk belonging to a
-//! different traversal; on a shared pool that chunk builds a second
-//! `ThreadLocalStyleContext` on a thread that already holds the borrows.
+//! Stylo's bloom filter and style-sharing cache borrow a leaked per-OS-thread
+//! `AtomicRefCell`, and a traversal keeps every worker's borrows until it
+//! returns. A rayon worker waiting on its own scope runs any job it finds, so
+//! on a shared pool a chunk of a second traversal can build a second context
+//! on a thread already holding the borrows, and panic.
 //!
-//! Disjoint thread sets are what make that unrepresentable rather than
-//! guarded. A pool never leaves the thread that built it — a document holds it
-//! behind an `Rc`, and rayon's takeover below pins it there anyway — so the
-//! documents sharing a pool are exactly the documents flushing on one thread,
-//! and that thread cannot drive two traversals at once: it is inside the first
-//! one. No two threads share a worker, which is what lets two views restyle at
-//! the same time.
+//! Disjoint thread sets make that unrepresentable rather than guarded. A pool
+//! never leaves the thread that built it, so the documents sharing a pool are
+//! exactly those flushing on one thread, which cannot drive two traversals at
+//! once. No two threads share a worker, which is what lets two views restyle
+//! at the same time.
 //!
-//! The thread that flushes *is* a member, and index zero of its own pool.
-//! [`StylePool::with_spawn_handler`] therefore has to be called on that
-//! thread: rayon's `use_current_thread` takes it over in place, Stylo sees
-//! `current_thread_index() == Some(0)` and runs the root closure inline, and
-//! the workers spill out of it only when a level is wider than the traversal's
-//! work unit. That is what Stylo's own global pool did, and what Gecko relies
-//! on, so a lone document restyles on exactly the threads and with exactly the
-//! parallelism it did before these pools became per-thread.
+//! The flushing thread is index zero of its own pool, taken over in place by
+//! rayon's `use_current_thread`, so Stylo runs the root inline and spills to
+//! workers only when a level is wide. That is what Stylo's own global pool
+//! did, and what Gecko relies on, so a lone document restyles with the same
+//! parallelism as before pools became per-thread.
 //!
-//! It is not free. Rayon leaks the `WorkerThread` it hands the calling thread
-//! and the `Registry` behind it — measured at about 25 KB for a six-thread
-//! pool, once per pool ever built, with the managed workers still exiting
-//! normally on drop — and a thread that has taken over one pool can never take
-//! over another, for the whole of its life. Both are affordable only because a
-//! pool is built once on a `bobcat-main` that is created fresh and dies with
-//! the views it carries. A pool built twice on one thread is a bug this cannot
-//! express: rayon refuses it, and [`StylePoolError::ThreadAlreadyPooled`] says
-//! so — which is why the pool is the thread's rather than any one document's.
+//! It is not free. Rayon leaks the takeover's `WorkerThread` and `Registry`
+//! (about 25 KB for a six-thread pool, once per pool), and a thread that has
+//! taken over one pool can never take over another. Both are affordable only
+//! because a pool is built once on a `bobcat-main` that is created fresh and
+//! dies with its views. Rayon refuses a second pool on one thread, which is
+//! why the pool is the thread's rather than any one document's.
+//!
+//! A host whose `bobcat-main` thread is replaced across navigations (such as
+//! `bobcat-wasm`) builds a detached pool instead, without
+//! `use_current_thread`, so no calling thread is permanently bound and the
+//! pool can serve successive `bobcat-main` threads. Because an old group's
+//! asynchronous teardown can overlap a new group's first traversal, each pool
+//! carries a traversal lock so two traversals never run on its workers at
+//! once.
 
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::{fmt, io};
 
 use stylo::parallel::STYLE_THREAD_STACK_SIZE_KB;
@@ -106,6 +101,7 @@ impl StyleWorker {
 #[derive(Debug)]
 pub struct StylePool {
     pool: rayon::ThreadPool,
+    traversal_lock: Mutex<()>,
 }
 
 impl StylePool {
@@ -122,20 +118,34 @@ impl StylePool {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub fn with_threads(threads: NonZeroUsize) -> Result<Self, StylePoolError> {
-        Self::with_spawn_handler(threads, |worker| {
-            let mut builder = std::thread::Builder::new();
-            if let Some(name) = worker.name() {
-                builder = builder.name(name.to_owned());
-            }
-            if let Some(stack_size) = worker.stack_size() {
-                builder = builder.stack_size(stack_size);
-            }
-            builder.spawn(move || worker.run()).map(|_| ())
-        })
+        Self::with_spawn_handler(threads, spawn_os_thread)
     }
 
-    pub fn with_spawn_handler<S>(
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn worker_pool(threads: NonZeroUsize) -> Result<Self, StylePoolError> {
+        Self::worker_pool_with_spawn_handler(threads, spawn_os_thread)
+    }
+
+    pub fn with_spawn_handler<S>(threads: NonZeroUsize, spawn: S) -> Result<Self, StylePoolError>
+    where
+        S: FnMut(StyleWorker) -> io::Result<()>,
+    {
+        Self::build_pool(threads, true, spawn)
+    }
+
+    pub fn worker_pool_with_spawn_handler<S>(
         threads: NonZeroUsize,
+        spawn: S,
+    ) -> Result<Self, StylePoolError>
+    where
+        S: FnMut(StyleWorker) -> io::Result<()>,
+    {
+        Self::build_pool(threads, false, spawn)
+    }
+
+    fn build_pool<S>(
+        threads: NonZeroUsize,
+        use_current_thread: bool,
         mut spawn: S,
     ) -> Result<Self, StylePoolError>
     where
@@ -146,25 +156,29 @@ impl StylePool {
             return Err(StylePoolError::TooManyThreads(threads));
         }
         let id = NEXT_STYLE_POOL.fetch_add(1, Ordering::Relaxed);
-        let pool = rayon::ThreadPoolBuilder::new()
-            .use_current_thread()
+        let mut builder = rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
             .thread_name(move |index| format!("StyleThread#{id}.{index}"))
             .start_handler(|_| thread_state::initialize_layout_worker_thread())
             .stack_size(STYLE_THREAD_STACK_SIZE_KB * 1024)
-            .spawn_handler(move |thread| spawn(StyleWorker(thread)))
-            .build()
-            .map_err(|error| {
-                if error
-                    .to_string()
-                    .contains("already part of another thread pool")
-                {
-                    StylePoolError::ThreadAlreadyPooled
-                } else {
-                    StylePoolError::Spawn(error.to_string())
-                }
-            })?;
-        Ok(Self { pool })
+            .spawn_handler(move |thread| spawn(StyleWorker(thread)));
+        if use_current_thread {
+            builder = builder.use_current_thread();
+        }
+        let pool = builder.build().map_err(|error| {
+            if error
+                .to_string()
+                .contains("already part of another thread pool")
+            {
+                StylePoolError::ThreadAlreadyPooled
+            } else {
+                StylePoolError::Spawn(error.to_string())
+            }
+        })?;
+        Ok(Self {
+            pool,
+            traversal_lock: Mutex::new(()),
+        })
     }
 
     #[must_use]
@@ -172,7 +186,25 @@ impl StylePool {
         self.pool.current_num_threads()
     }
 
+    pub(crate) fn lock_traversal(&self) -> MutexGuard<'_, ()> {
+        self.traversal_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub(crate) const fn rayon(&self) -> &rayon::ThreadPool {
         &self.pool
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn spawn_os_thread(worker: StyleWorker) -> io::Result<()> {
+    let mut builder = std::thread::Builder::new();
+    if let Some(name) = worker.name() {
+        builder = builder.name(name.to_owned());
+    }
+    if let Some(stack_size) = worker.stack_size() {
+        builder = builder.stack_size(stack_size);
+    }
+    builder.spawn(move || worker.run()).map(|_| ())
 }

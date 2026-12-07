@@ -13,8 +13,8 @@ type and depends only on `bytes`, `http`, `url`, `serde_json`, `thiserror`,
 - **The embedder capability traits**, modelled on the web platform's Fetch and
   Cache APIs: `Fetch` (a transport: `fetch_blocking` answering `None` where the
   host cannot block, async `fetch`, `owns_http_cache`, `map_file`), `Store`
-  (synchronous persistent bytes with `Meta`, `estimate`, `touch`, `volatility`
-  — `Durable`, `PurgedWhenIdle`, `EvictableAnytime` — and `map_body`),
+  (synchronous persistent bytes with `Meta`, `estimate`, `quota`, `touch`,
+  `volatility` — `Durable`, `PurgedWhenIdle`, `EvictableAnytime` — and `map_body`),
   `AsyncStore` (the subset of `Store` the artifact tier uses, modelled on the
   web Cache API, every call but `volatility` a future that is `MaybeSend`),
   `ImageDecoder`, `media::Media` and `socket::Sockets` (below), and
@@ -115,9 +115,14 @@ type and depends only on `bytes`, `http`, `url`, `serde_json`, `thiserror`,
 - **The tiers**: `memory::MemoryCache` (LRU by stamp under a byte budget with a
   pinned working set), `byte_cache::ByteCache<S: Store>` (the HTTP byte tier:
   RFC 9111 `plan` over a stored response, index rebuilt from `Store::scan` and
-  treated as a hint, LRU by `last_used`, budget `min(configured, quota)`,
-  `touch` rate-limited to once per 24 h per entry, an entry larger than the
-  budget refused), and `http` (`StoredResponse`, freshness, revalidation
+  treated as a hint, budget `min(configured, Store::quota)` so `open` needs no
+  separate usage scan, LRU by `last_used`, `touch` rate-limited to once per
+  24 h per entry, an entry larger than the budget refused, and every `Store` IO
+  call run with the index mutex released using non-blocking `writing`/`deleting`
+  sets and entry generations (optimistic reads with post-read `still_current`
+  generation and `meta.record` verification, non-blocking concurrent `store`, and
+  bounded one-pass `clear`)), and `http`
+  (`StoredResponse`, freshness, revalidation
   headers, the JSON record a `Store` keeps beside a body).
 - **The derived-artifact tier** (`artifact`, the code cache's storage; the
   crate never names QuickJS): `Artifacts`, the process-wide memory tier
@@ -127,10 +132,10 @@ type and depends only on `bytes`, `http`, `url`, `serde_json`, `thiserror`,
   puts behind it — `preload(SourceDigest)` admits every stored variant of a
   source before its text is delivered, `flush` writes what was inserted
   since. Two drivers share the tier's IO-free decisions (one index type
-  whose methods answer the IO to do and take its result):
-  `ArtifactCache<S: Store>` runs the IO under the index lock, and
-  `AsyncArtifactCache<A: AsyncStore>` awaits it with the lock released, its
-  docs stating the rule each overlap of calls follows (two preloads of one
+  whose methods answer the IO to do and take its result): both
+  `ArtifactCache<S: Store>` and `AsyncArtifactCache<A: AsyncStore>` release
+  the index lock across every `Store`/`AsyncStore` IO call (and across
+  encoding/decoding), following the same overlap rules (two preloads of one
   source both read; a key whose put or delete is in flight is not written
   again; a read that fails deletes only the indexing it was issued for). A key is a `SourceDigest` (128-bit
   SipHash-1-3 of the text) and a `Variant` (what the derivation bakes in
@@ -205,8 +210,12 @@ type and depends only on `bytes`, `http`, `url`, `serde_json`, `thiserror`,
   finite count the last frame stays. `steps` is the picture's generation.
   `Step::loops_done` is what a step owes a control surface's loop events: a
   completed loop, and whether it was the final one.
-  `ImageDecoder` answers frames through `frames_blocking`/`frames` and
-  `decode_frame_blocking`/`decode_frame`, whose defaults answer one frame;
+  `ImageDecoder` answers frames through `frames_blocking`/`frames`,
+  `decode_frame_blocking`/`decode_frame` (whose defaults answer one frame),
+  and `decode_and_frames_blocking` (whose default calls `decode_blocking` and
+  `frames_blocking` when `format.may_animate()`, and which decoders such as
+  `NativeDecoder` override to decode frame 0 and inspect animation metadata
+  from one container handle);
   its blocking decodes answer CPU pixels (`Bitmap`) and its asynchronous ones
   a `DecodedImage<Self::Frame>` — a `Bitmap` or a `PlatformBitmap` of the
   decoder's own frame type (`ImageDecoder::Frame`, `Threaded`; `Infallible`

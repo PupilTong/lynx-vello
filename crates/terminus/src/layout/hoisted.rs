@@ -6,30 +6,19 @@
 //! css-position-3 lays such a box out with its containing block, after that
 //! block's in-flow content and in tree order with its other out-of-flow
 //! boxes; css-anchor-position-1 §2.3's acceptable anchors are exactly what
-//! that order has placed before a box. `seldon` does it in the containing
-//! block's own absolute pass, from the boxes this module reports
-//! ([`LayoutTree::hoisted_children`](seldon::tree::LayoutTree::hoisted_children)):
+//! that order has placed before a box. So `seldon` lays them out in the
+//! containing block's own absolute pass, from the boxes this module lists.
 //!
-//! - **Registration** happens where the parent records the static position (`set_static_position`),
-//!   which every committing run of that parent does: [`DocumentLayoutState::register_hoisted`]
-//!   lists the box under the element that generates its containing block. A box whose containing
-//!   block is the initial one is listed under none; the run's tail places it, after everything
-//!   else, which is where the initial containing block's own out-of-flow phase falls.
-//! - **Reads** re-derive each listed box's containing block and skip any box that no longer escapes
-//!   to the one asking, or that sits under a box that lays none of its children out (`display:
-//!   none`, replaced content, a paragraph that swallows its children). A listing can therefore go
-//!   stale without misplacing anything.
-//! - **Moves** are the one change that reaches no parent: a subtree inserted elsewhere keeps its
-//!   caches, so the parents inside it never record again. [`Document::invalidate_hoisted_under`]
-//!   lays every listed box inside a moved subtree out again, which re-registers it.
-//! - **In-place relayout** of a subtree whose hoisted box escapes it reaches no containing block
-//!   above it. The rounding tail places those boxes ([`places_late`]), with the same function the
-//!   containing block's pass would have used, so a box comes out the same either way. The boxes
-//!   that function cannot reproduce — one with a default anchor whose containing block is a scroll
-//!   container, laid out against css-position-4's scrollable containing block, and one naming a
-//!   grid line whose containing block is a grid container, laid out in the grid area, both of which
-//!   only the container's own pass computes — make the relayout fall back to the whole-tree pass
-//!   instead ([`escapes_past_late_placement`]).
+//! Reads re-derive each listed box's containing block and skip any box that
+//! no longer escapes to the one asking, so a listing can go stale without
+//! misplacing anything. A moved subtree keeps its caches and its parents
+//! never record again, so moves re-lay the listed boxes inside it out
+//! explicitly. In-place relayout of a subtree whose hoisted box escapes it
+//! reaches no containing block above it, so the rounding tail places those
+//! boxes with the same function the containing block's pass uses; the boxes
+//! only the container's own pass can place (a default anchor under a scroll
+//! container, a grid line under a grid container) fall back to the
+//! whole-tree pass instead.
 
 use rustc_hash::FxHashSet;
 use seldon::geometry::Point;

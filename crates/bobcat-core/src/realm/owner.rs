@@ -1,70 +1,29 @@
 //! Driving a realm once it is open: the one driver a view's page on
 //! `bobcat-main` and a worker on `bobcat-workers` both run.
 //!
-//! Each of the two owns one realm and drives it the same way. Its tasks are
-//! spawned under a guard that ends it if one of them unwinds; each task
-//! reaches the realm through one job at a time, which runs one synchronous
-//! operation and then the epilogue; one latch ends it, and one report says
-//! why; and the owner's own task waits for that end, reclaims the tasks and
-//! releases the realm. [`RealmOwner`] is what each of the two supplies —
-//! where its runtime, its realm, its host and its [`Lifetime`] are, where
-//! what it reports goes, which of the tables in [`policy`] its failures are
-//! read from, and what its role adds to an entry, to the epilogue, to the end
-//! and to the release — and the functions here are the rest, written once.
+//! Each of the two owns one realm and drives it the same way, so the driver
+//! is written once. [`RealmOwner`] is what each supplies; what only one role
+//! has is a hook of it, run at a fixed place, and empty for a role that does
+//! not need it. The order of the epilogue's steps is the contract, and
+//! [`epilogue`] lists it.
 //!
-//! # Entries
-//!
-//! [`enter`] is the one way into an owner's realm: it queues one job and
-//! answers with what the operation returned. [`enter_now`] is that job's
-//! body: [`RealmOwner::before_operation`], which is what the owner's role
-//! does at the start of every entry, then the operation, then the epilogue.
 //! The job that opens a realm cannot go through [`enter`], because the realm
-//! does not exist until that job stores it, and runs [`enter_now`] inline once
-//! it has, for the realm's first epilogue. [`after_end`] is the job for what
-//! runs against a realm after the end, past the latch and the epilogue.
+//! does not exist until that job stores it; it runs [`enter_now`] inline
+//! once it has, for the realm's first epilogue.
 //!
-//! # The epilogue
+//! Module requests and future settles wait for their answer in a task,
+//! outside any job, and then enter the realm to hand it over. A realm's
+//! `ShadowRealm` children have no entries of their own, because their code
+//! runs inside the owner's, so the epilogue services them beside the realm.
+//! A request for `lynx:<name>` never reaches the host: it is completed from
+//! the bytecode the view's outbox carries.
 //!
-//! Every entry ends in [`epilogue`], one function for both kinds of owner,
-//! which settles what the entry left owing. The steps both kinds have are
-//! written there; what only one role has is a hook of [`RealmOwner`]'s, run at
-//! a fixed place among them, and a hook a role does not need is empty. The
-//! order of the steps is the contract, and [`epilogue`] lists it.
-//!
-//! The module requests an entry left waiting — its imports, and a worker's
-//! load of its root module — and the futures it asked to settle are each a
-//! task the epilogue spawns — [`load_module`] and [`settle_future`] — which
-//! waits for its answer outside any job and then enters the realm to hand it
-//! over. A realm's `ShadowRealm` children ([`super::child`]) have no entries
-//! of their own: their code runs inside the owner's, and the epilogue
-//! services them beside the realm — their timers, their module requests and
-//! future settles ([`load_child_module`], [`settle_child_future`]), what they
-//! left unhandled, and their release. [`module_answer`] is the one reading of
-//! a module request's answer, for those loads and for the entry a role
-//! completes itself. A request for a native module's ES module, `lynx:<name>`,
-//! never reaches the host: [`load_native_esm`] completes it from the bytecode
-//! the view's outbox carries, or fails it naming the specifier, and a
-//! `ShadowRealm` child's is failed the same way.
-//!
-//! # The end
-//!
-//! [`end`] sets the latch, once, and runs what the owner's role owes an end.
-//! [`terminal`] reports why an owner is over and ends it: a view's
-//! `StartupFailed`, a worker's `Failed`, or the `Closed` of a worker that
-//! closed itself. [`trapped`] reports a panic and ends the owner. Each report
-//! goes through a latch of its own on the lifetime, so one end is one report
-//! and a panic after it is still reported.
-//!
-//! A panic that unwinds an owner's own task — `serve_view` or `serve_worker` —
-//! or a whole engine thread is not reported here: the `Rc` of the owner that
-//! task held is dropped with it, so the report is the thread's, read from the
-//! thread's own table of who to tell. The event it sends is built by the
-//! same Panic row [`trapped`] reports through.
-//!
-//! Every failure the driver itself meets — a timer callback, a module load, a
-//! future's settle, and the root module's rejection where the owner's
-//! [`RealmOwner::BOOT_REJECTION`] names a scene — is reported through
-//! [`policy::report`], under the [`Scene`] it happened in.
+//! Each report goes through a latch of its own on the lifetime, so one end
+//! is one report and a panic after it is still reported. A panic that
+//! unwinds an owner's own task or a whole engine thread is not reported
+//! here: the `Rc` of the owner that task held is dropped with it, so the
+//! report is the thread's, built from the same Panic row [`trapped`]
+//! reports through.
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -132,7 +91,7 @@ pub(crate) trait RealmOwner: Sized + 'static {
         None
     }
 
-    fn after_settles(_owner: &Rc<Self>, _realm: &mut Self::Realm) {}
+    fn after_settles(_owner: &Rc<Self>, _realm: &mut Self::Realm, _js: &ScriptRuntime) {}
 
     fn next_deadline(realm: &mut Self::Realm) -> Option<ClockInstant> {
         Self::core(realm).timers.next_deadline()
@@ -298,7 +257,7 @@ fn epilogue<O: RealmOwner>(owner: &Rc<O>, realm: &mut O::Realm, js: &mut ScriptR
     if lifetime.ended() {
         return;
     }
-    O::after_settles(owner, realm);
+    O::after_settles(owner, realm, js);
     children.release_unneeded();
     let deadline = match (O::next_deadline(realm), children.next_deadline()) {
         (Some(own), Some(child)) => Some(own.min(child)),

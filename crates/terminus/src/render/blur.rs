@@ -150,6 +150,13 @@ const MAX_LEVELS: u32 = 12;
 
 const MAX_TAPS: usize = 4;
 
+const INITIAL_UNIFORM_SLOTS: usize = 16;
+
+fn aligned_uniform_stride(min_alignment: u32) -> u32 {
+    let align = min_alignment.max(4);
+    (PARAMS_SIZE as u32).div_ceil(align) * align
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 struct Params {
     texel: [f32; 2],
@@ -286,11 +293,130 @@ fn level_size(width: u32, height: u32, level: u32) -> (u32, u32) {
     (w, h)
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
     Copy,
     Resample,
     Gaussian,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PlaneRef {
+    Target,
+    Level(usize),
+    Pong,
+    Output,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PlannedPass {
+    stage: Stage,
+    source: PlaneRef,
+    target: PlaneRef,
+    params: Params,
+}
+
+#[derive(Default)]
+struct UniformLayout {
+    stride: u32,
+    capacity_slots: usize,
+    staging: Vec<u8>,
+}
+
+impl UniformLayout {
+    fn set_alignment(&mut self, min_alignment: u32) {
+        let stride = aligned_uniform_stride(min_alignment);
+        if self.stride != stride {
+            self.stride = stride;
+            self.capacity_slots = 0;
+        }
+    }
+
+    fn prepare(&mut self, passes: &[PlannedPass]) -> Option<usize> {
+        let count = passes.len();
+        if count == 0 {
+            self.staging.clear();
+            return None;
+        }
+        let stride = self.stride as usize;
+        debug_assert!(stride >= PARAMS_SIZE as usize);
+        self.staging.resize(count * stride, 0);
+        for (index, pass) in passes.iter().enumerate() {
+            let start = index * stride;
+            self.staging[start..start + PARAMS_SIZE as usize].copy_from_slice(&pass.params.bytes());
+        }
+        if count > self.capacity_slots {
+            let new_slots = count.next_power_of_two().max(INITIAL_UNIFORM_SLOTS);
+            self.capacity_slots = new_slots;
+            Some(new_slots)
+        } else {
+            None
+        }
+    }
+
+    fn reset(&mut self) {
+        self.capacity_slots = 0;
+        self.staging.clear();
+    }
+}
+
+#[derive(Default)]
+struct DynamicUniforms {
+    layout: UniformLayout,
+    gpu: Option<(wgpu::Buffer, wgpu::BindGroup)>,
+}
+
+impl DynamicUniforms {
+    fn upload(
+        &mut self,
+        gpu: &SharedGpu,
+        params_layout: &wgpu::BindGroupLayout,
+        passes: &[PlannedPass],
+    ) -> Option<(&wgpu::BindGroup, u32)> {
+        if passes.is_empty() {
+            return None;
+        }
+        self.layout
+            .set_alignment(gpu.device.limits().min_uniform_buffer_offset_alignment);
+        let grown = self.layout.prepare(passes);
+        if grown.is_some() || self.gpu.is_none() {
+            let slots = grown.unwrap_or_else(|| {
+                let needed = passes.len().next_power_of_two().max(INITIAL_UNIFORM_SLOTS);
+                self.layout.capacity_slots = needed;
+                needed
+            });
+            let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("dom filter params"),
+                size: slots as u64 * u64::from(self.layout.stride),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("dom filter params"),
+                layout: params_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &buffer,
+                        offset: 0,
+                        size: std::num::NonZeroU64::new(PARAMS_SIZE),
+                    }),
+                }],
+            });
+            self.gpu = Some((buffer, bind_group));
+        }
+        let (buffer, bind_group) = self
+            .gpu
+            .as_ref()
+            .expect("the dynamic uniform buffer was just ensured");
+        gpu.queue.write_buffer(buffer, 0, &self.layout.staging);
+        Some((bind_group, self.layout.stride))
+    }
+
+    fn release(&mut self) {
+        self.gpu = None;
+        self.layout.reset();
+    }
 }
 
 struct Plane {
@@ -298,6 +424,7 @@ struct Plane {
     height: u32,
     texture: wgpu::Texture,
     view: wgpu::TextureView,
+    bind_groups: [Option<wgpu::BindGroup>; 2],
 }
 
 impl Plane {
@@ -328,14 +455,28 @@ impl Plane {
             height: height.max(1),
             texture,
             view,
+            bind_groups: [None, None],
         }
+    }
+
+    fn ensure_bind_group(&mut self, device: &wgpu::Device, pipelines: &Pipelines, mirror: bool) {
+        let slot = &mut self.bind_groups[usize::from(mirror)];
+        if slot.is_none() {
+            *slot = Some(pipelines.create_source_bind_group(device, &self.view, mirror));
+        }
+    }
+
+    fn bind_group(&self, mirror: bool) -> &wgpu::BindGroup {
+        self.bind_groups[usize::from(mirror)]
+            .as_ref()
+            .expect("the source bind group was ensured before recording passes")
     }
 }
 
 struct Bank {
     width: u32,
     height: u32,
-    target: Plane,
+    target: Option<Plane>,
     levels: Vec<Plane>,
     pong: Option<Plane>,
     output: Plane,
@@ -360,12 +501,25 @@ impl Bank {
         Self {
             width: output.width,
             height: output.height,
-            target,
+            target: Some(target),
             levels: Vec::new(),
             pong: None,
             output,
             handle,
         }
+    }
+
+    fn ensure_target(&mut self, device: &wgpu::Device) -> &wgpu::TextureView {
+        let target = self.target.get_or_insert_with(|| {
+            Plane::new(
+                device,
+                "dom filter bake",
+                self.width,
+                self.height,
+                BAKE_USAGE,
+            )
+        });
+        &target.view
     }
 
     fn ensure_levels(&mut self, device: &wgpu::Device, deepest: u32) {
@@ -394,10 +548,47 @@ impl Bank {
             LEVEL_USAGE,
         ));
     }
+
+    fn plane(&self, plane: PlaneRef) -> &Plane {
+        match plane {
+            PlaneRef::Target => self
+                .target
+                .as_ref()
+                .expect("the bake target plane was ensured before running the chain"),
+            PlaneRef::Level(index) => &self.levels[index],
+            PlaneRef::Pong => self
+                .pong
+                .as_ref()
+                .expect("the pong plane was ensured before running the chain"),
+            PlaneRef::Output => &self.output,
+        }
+    }
+
+    fn plane_mut(&mut self, plane: PlaneRef) -> &mut Plane {
+        match plane {
+            PlaneRef::Target => self
+                .target
+                .as_mut()
+                .expect("the bake target plane was ensured before running the chain"),
+            PlaneRef::Level(index) => &mut self.levels[index],
+            PlaneRef::Pong => self
+                .pong
+                .as_mut()
+                .expect("the pong plane was ensured before running the chain"),
+            PlaneRef::Output => &mut self.output,
+        }
+    }
+
+    fn release_scratch(&mut self) {
+        self.target = None;
+        self.levels.clear();
+        self.pong = None;
+    }
 }
 
 struct Pipelines {
-    layout: wgpu::BindGroupLayout,
+    source_layout: wgpu::BindGroupLayout,
+    params_layout: wgpu::BindGroupLayout,
     copy: wgpu::RenderPipeline,
     resample: wgpu::RenderPipeline,
     gaussian: wgpu::RenderPipeline,
@@ -411,8 +602,8 @@ impl Pipelines {
             label: Some("dom filter blur"),
             source: wgpu::ShaderSource::Wgsl(include_str!("blur.wgsl").into()),
         });
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("dom filter blur"),
+        let source_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("dom filter source"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
@@ -430,21 +621,24 @@ impl Pipelines {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: std::num::NonZeroU64::new(PARAMS_SIZE),
-                    },
-                    count: None,
-                },
             ],
+        });
+        let params_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("dom filter params"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: std::num::NonZeroU64::new(PARAMS_SIZE),
+                },
+                count: None,
+            }],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("dom filter blur"),
-            bind_group_layouts: &[Some(&layout)],
+            bind_group_layouts: &[Some(&source_layout), Some(&params_layout)],
             immediate_size: 0,
         });
         let build = |label: &str, entry: &str| {
@@ -490,7 +684,8 @@ impl Pipelines {
             })
         };
         Self {
-            layout,
+            source_layout,
+            params_layout,
             copy,
             resample,
             gaussian,
@@ -510,64 +705,65 @@ impl Pipelines {
     fn sampler(&self, mirror: bool) -> &wgpu::Sampler {
         if mirror { &self.mirror } else { &self.clamp }
     }
+
+    fn create_source_bind_group(
+        &self,
+        device: &wgpu::Device,
+        view: &wgpu::TextureView,
+        mirror: bool,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("dom filter source"),
+            layout: &self.source_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(self.sampler(mirror)),
+                },
+            ],
+        })
+    }
 }
 
-struct Passes<'a> {
+struct ChainContext<'a> {
     gpu: &'a SharedGpu,
     pipelines: &'a Pipelines,
-    uniforms: &'a mut Vec<wgpu::Buffer>,
-    next: usize,
-    mirror: bool,
-    encoder: wgpu::CommandEncoder,
+    uniforms: &'a mut DynamicUniforms,
+    planned: &'a mut Vec<PlannedPass>,
 }
 
-impl Passes<'_> {
-    fn run(
-        &mut self,
-        stage: Stage,
-        source: &wgpu::TextureView,
-        target: &wgpu::TextureView,
-        params: &Params,
-    ) {
-        if self.next == self.uniforms.len() {
-            self.uniforms
-                .push(self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("dom filter params"),
-                    size: PARAMS_SIZE,
-                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                }));
-        }
-        let uniform = &self.uniforms[self.next];
-        self.next += 1;
-        self.gpu.queue.write_buffer(uniform, 0, &params.bytes());
-        let bind_group = self
-            .gpu
-            .device
-            .create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("dom filter pass"),
-                layout: &self.pipelines.layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(source),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(
-                            self.pipelines.sampler(self.mirror),
-                        ),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: uniform.as_entire_binding(),
-                    },
-                ],
-            });
-        let mut pass = self.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+fn submit_chain(ctx: &mut ChainContext<'_>, bank: &mut Bank, plan: &Decimation, mirror: bool) {
+    let ChainContext {
+        gpu,
+        pipelines,
+        uniforms,
+        planned,
+    } = ctx;
+    plan_chain(bank.width, bank.height, plan, planned);
+    for pass in planned.iter() {
+        bank.plane_mut(pass.source)
+            .ensure_bind_group(&gpu.device, pipelines, mirror);
+    }
+    let Some((uniform_bg, stride)) = uniforms.upload(gpu, &pipelines.params_layout, planned) else {
+        return;
+    };
+    let mut encoder = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("dom filter blur"),
+        });
+    for (index, pass_plan) in planned.iter().enumerate() {
+        let source_bg = bank.plane(pass_plan.source).bind_group(mirror);
+        let target_view = &bank.plane(pass_plan.target).view;
+        let offset = (index as u32) * stride;
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("dom filter pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target,
+                view: target_view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -580,21 +776,20 @@ impl Passes<'_> {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_pipeline(self.pipelines.pipeline(stage));
-        pass.set_bind_group(0, &bind_group, &[]);
+        pass.set_pipeline(pipelines.pipeline(pass_plan.stage));
+        pass.set_bind_group(0, source_bg, &[]);
+        pass.set_bind_group(1, uniform_bg, &[offset]);
         pass.draw(0..3, 0..1);
     }
-
-    fn submit(self) {
-        self.gpu.submit([self.encoder.finish()]);
-    }
+    gpu.submit([encoder.finish()]);
 }
 
 #[derive(Default)]
 pub(crate) struct FilterTextures {
     pipelines: Option<Pipelines>,
     banks: Vec<Option<Bank>>,
-    uniforms: Vec<wgpu::Buffer>,
+    uniforms: DynamicUniforms,
+    planned: Vec<PlannedPass>,
     bake: DisplayList,
     images: Vec<Option<Texture>>,
     admitted: Vec<bool>,
@@ -638,6 +833,11 @@ impl FilterTextures {
         let groups = frame.filter_groups();
         let commit = frame.commit_id();
         self.adopt_canvas(canvas);
+        if groups.is_empty() {
+            self.clear(raster);
+            self.commit = Some(commit);
+            return Ok(&self.images);
+        }
         let readings = Readings {
             scroll_generation,
             animation_now,
@@ -647,6 +847,17 @@ impl FilterTextures {
         self.pictures_now
             .extend(groups.iter().map(|group| picture_reading(group, images)));
         if self.mark_due(commit, groups, readings) {
+            for ((slot, &due), &admitted) in
+                self.banks.iter_mut().zip(&self.due).zip(&self.admitted)
+            {
+                if !admitted {
+                    if let Some(bank) = slot.take() {
+                        raster.bind_texture(&bank.handle, None);
+                    }
+                } else if !due && let Some(bank) = slot.as_mut() {
+                    bank.release_scratch();
+                }
+            }
             if !self.due.contains(&true) {
                 return Ok(&self.images);
             }
@@ -665,16 +876,17 @@ impl FilterTextures {
             self.images.clear();
             self.images.resize(groups.len(), None);
             self.plan(groups);
+            for (slot, &admitted) in self.banks.iter_mut().zip(&self.admitted) {
+                if !admitted && let Some(bank) = slot.take() {
+                    raster.bind_texture(&bank.handle, None);
+                }
+            }
         }
         self.commit = None;
         self.readings.clear();
         self.readings
             .extend(groups.iter().map(|group| reading(group, readings)));
         self.pictures.clone_from(&self.pictures_now);
-        if groups.is_empty() {
-            self.commit = Some(commit);
-            return Ok(&self.images);
-        }
         if self.pipelines.is_none() {
             self.pipelines = Some(Pipelines::new(&gpu.device));
         }
@@ -694,6 +906,21 @@ impl FilterTextures {
 
     pub(crate) fn forget(&mut self) {
         self.commit = None;
+    }
+
+    fn clear(&mut self, raster: &mut Raster) {
+        for bank in self.banks.drain(..).flatten() {
+            raster.bind_texture(&bank.handle, None);
+        }
+        self.images.clear();
+        self.admitted.clear();
+        self.order.clear();
+        self.readings.clear();
+        self.pictures.clear();
+        self.pictures_now.clear();
+        self.due.clear();
+        self.commit = None;
+        self.uniforms.release();
     }
 
     fn adopt_canvas(&mut self, canvas: Color) {
@@ -774,6 +1001,7 @@ impl FilterTextures {
             pipelines,
             banks,
             uniforms,
+            planned,
             bake,
             images: filtered,
             admitted,
@@ -809,27 +1037,35 @@ impl FilterTextures {
             } else {
                 Color::TRANSPARENT
             };
-            raster.render_to_texture(bake, &bank.target.view, width, height, base)?;
+            let target_view = bank.ensure_target(device);
+            raster.render_to_texture(bake, target_view, width, height, base)?;
 
             let plan = decimate(f64::from(group.sigma), width, height);
-            bank.ensure_levels(device, plan.levels);
-            if plan.levels > 0 {
+            if plan.levels == 0 && plan.sigma <= 0.0 {
+                bank.levels.clear();
+                bank.pong = None;
+            } else if plan.levels == 0 {
+                bank.ensure_levels(device, 0);
+                bank.levels.truncate(1);
+                bank.pong = None;
+            } else {
+                bank.ensure_levels(device, plan.levels);
+                bank.levels.truncate(plan.levels as usize + 1);
                 let (deep_w, deep_h) = level_size(width, height, plan.levels);
                 bank.ensure_pong(device, deep_w, deep_h);
             }
 
-            let mut passes = Passes {
-                gpu,
-                pipelines,
-                uniforms,
-                next: 0,
-                mirror: group.is_backdrop(),
-                encoder: device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("dom filter blur"),
-                }),
-            };
-            run_chain(&mut passes, bank, &plan);
-            passes.submit();
+            submit_chain(
+                &mut ChainContext {
+                    gpu,
+                    pipelines,
+                    uniforms,
+                    planned,
+                },
+                bank,
+                &plan,
+                group.is_backdrop(),
+            );
 
             filtered[index] = Some(bank.handle);
         }
@@ -878,73 +1114,68 @@ fn picture_reading(group: &crate::paint::compose::FilterGroup, images: &[Option<
     hasher.finish() | 1
 }
 
-fn run_chain(passes: &mut Passes<'_>, bank: &Bank, plan: &Decimation) {
+fn plan_chain(width: u32, height: u32, plan: &Decimation, out: &mut Vec<PlannedPass>) {
+    out.clear();
+    let width = width.max(1);
+    let height = height.max(1);
     if plan.levels == 0 && plan.sigma <= 0.0 {
-        passes.run(
-            Stage::Copy,
-            &bank.target.view,
-            &bank.output.view,
-            &Params::plain(bank.width, bank.height),
-        );
+        out.push(PlannedPass {
+            stage: Stage::Copy,
+            source: PlaneRef::Target,
+            target: PlaneRef::Output,
+            params: Params::plain(width, height),
+        });
         return;
     }
-    let levels = &bank.levels;
-    let full = &levels[0];
-    passes.run(
-        Stage::Copy,
-        &bank.target.view,
-        &full.view,
-        &Params::plain(bank.width, bank.height),
-    );
+    out.push(PlannedPass {
+        stage: Stage::Copy,
+        source: PlaneRef::Target,
+        target: PlaneRef::Level(0),
+        params: Params::plain(width, height),
+    });
+    let mut source_size = (width, height);
     for level in 1..=plan.levels as usize {
-        let source = &levels[level - 1];
-        passes.run(
-            Stage::Resample,
-            &source.view,
-            &levels[level].view,
-            &Params::plain(source.width, source.height).with_ratio(2.0),
-        );
+        out.push(PlannedPass {
+            stage: Stage::Resample,
+            source: PlaneRef::Level(level - 1),
+            target: PlaneRef::Level(level),
+            params: Params::plain(source_size.0, source_size.1).with_ratio(2.0),
+        });
+        source_size = (source_size.0.div_ceil(2), source_size.1.div_ceil(2));
     }
-    let deepest = &levels[plan.levels as usize];
+    let deepest = plan.levels as usize;
     let kernel = kernel(plan.sigma);
     let (pong, vertical_target) = if plan.levels == 0 {
-        (&bank.target, &bank.output)
+        (PlaneRef::Target, PlaneRef::Output)
     } else {
-        let pong = bank
-            .pong
-            .as_ref()
-            .expect("a decimated bake ensures its pong before running the chain");
-        debug_assert!(
-            pong.width == deepest.width && pong.height == deepest.height,
-            "the pong is ensured at the deepest level's size",
-        );
-        (pong, deepest)
+        (PlaneRef::Pong, PlaneRef::Level(deepest))
     };
-    passes.run(
-        Stage::Gaussian,
-        &deepest.view,
-        &pong.view,
-        &Params::plain(deepest.width, deepest.height).with_kernel(&kernel, false),
-    );
-    passes.run(
-        Stage::Gaussian,
-        &pong.view,
-        &vertical_target.view,
-        &Params::plain(pong.width, pong.height).with_kernel(&kernel, true),
-    );
-    for level in (1..=plan.levels as usize).rev() {
-        let source = &levels[level];
+    out.push(PlannedPass {
+        stage: Stage::Gaussian,
+        source: PlaneRef::Level(deepest),
+        target: pong,
+        params: Params::plain(source_size.0, source_size.1).with_kernel(&kernel, false),
+    });
+    out.push(PlannedPass {
+        stage: Stage::Gaussian,
+        source: pong,
+        target: vertical_target,
+        params: Params::plain(source_size.0, source_size.1).with_kernel(&kernel, true),
+    });
+    let mut current_size = source_size;
+    for level in (1..=deepest).rev() {
         let target = if level == 1 {
-            &bank.output
+            PlaneRef::Output
         } else {
-            &levels[level - 1]
+            PlaneRef::Level(level - 1)
         };
-        passes.run(
-            Stage::Resample,
-            &source.view,
-            &target.view,
-            &Params::plain(source.width, source.height).with_ratio(0.5),
-        );
+        out.push(PlannedPass {
+            stage: Stage::Resample,
+            source: PlaneRef::Level(level),
+            target,
+            params: Params::plain(current_size.0, current_size.1).with_ratio(0.5),
+        });
+        current_size = level_size(width, height, (level - 1) as u32);
     }
 }
 
@@ -971,8 +1202,9 @@ fn ensure_bank<'bank>(
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::{
-        DECIMATE_ABOVE, FilterTextures, MAX_FILTER_DIMENSION, MAX_LEVELS, MAX_TAPS, Params,
-        Readings, decimate, kernel, level_size, reading,
+        DECIMATE_ABOVE, FilterTextures, INITIAL_UNIFORM_SLOTS, MAX_FILTER_DIMENSION, MAX_LEVELS,
+        MAX_TAPS, PARAMS_SIZE, Params, PlaneRef, PlannedPass, Readings, Stage, UniformLayout,
+        aligned_uniform_stride, decimate, kernel, level_size, plan_chain, reading,
     };
     use crate::render::image::ImageDescriptor;
 
@@ -1376,5 +1608,314 @@ mod tests {
             super::picture_reading(&group, &written(&third)),
             "a picture's new frame is a new reading"
         );
+    }
+
+    #[test]
+    fn uniform_stride_aligns_params_to_device_limits() {
+        for min_alignment in [1_u32, 4, 16, 32, 64, 128, 256, 512] {
+            let stride = aligned_uniform_stride(min_alignment);
+            assert!(
+                u64::from(stride) >= PARAMS_SIZE,
+                "stride {stride} for alignment {min_alignment} must cover PARAMS_SIZE"
+            );
+            assert_eq!(
+                stride % min_alignment.max(4),
+                0,
+                "stride {stride} must be a multiple of alignment {min_alignment}"
+            );
+        }
+    }
+
+    #[test]
+    fn uniform_layout_grows_in_powers_of_two_and_packs_each_pass() {
+        let mut layout = UniformLayout::default();
+        layout.set_alignment(256);
+        assert_eq!(layout.stride, 256);
+        assert_eq!(layout.prepare(&[]), None);
+        assert_eq!(layout.staging.len(), 0);
+
+        let pass = |ratio: f32| PlannedPass {
+            stage: Stage::Resample,
+            source: PlaneRef::Level(0),
+            target: PlaneRef::Level(1),
+            params: Params::plain(8, 16).with_ratio(ratio),
+        };
+        let three: Vec<_> = (0..3).map(|i| pass((i + 1) as f32)).collect();
+        assert_eq!(layout.prepare(&three), Some(INITIAL_UNIFORM_SLOTS));
+        assert_eq!(layout.capacity_slots, INITIAL_UNIFORM_SLOTS);
+        assert_eq!(layout.staging.len(), 3 * 256);
+        for (index, planned) in three.iter().enumerate() {
+            let start = index * 256;
+            assert_eq!(
+                &layout.staging[start..start + PARAMS_SIZE as usize],
+                &planned.params.bytes()
+            );
+        }
+
+        let twelve: Vec<_> = (0..12).map(|i| pass((i + 1) as f32)).collect();
+        assert_eq!(layout.prepare(&twelve), None, "fits within 16 slots");
+        assert_eq!(layout.staging.len(), 12 * 256);
+
+        let seventeen: Vec<_> = (0..17).map(|i| pass((i + 1) as f32)).collect();
+        assert_eq!(layout.prepare(&seventeen), Some(32));
+        assert_eq!(layout.capacity_slots, 32);
+        assert_eq!(layout.staging.len(), 17 * 256);
+        let last_start = 16 * 256;
+        assert_eq!(
+            &layout.staging[last_start..last_start + PARAMS_SIZE as usize],
+            &seventeen[16].params.bytes()
+        );
+
+        layout.reset();
+        assert_eq!(layout.capacity_slots, 0);
+        assert_eq!(layout.staging.len(), 0);
+    }
+
+    #[test]
+    fn plan_chain_covers_zero_sigma_inline_and_decimated_paths() {
+        let mut passes = Vec::new();
+
+        let zero = decimate(0.0, 128, 128);
+        plan_chain(128, 128, &zero, &mut passes);
+        assert_eq!(passes.len(), 1);
+        assert_eq!(passes[0].stage, Stage::Copy);
+        assert_eq!(passes[0].source, PlaneRef::Target);
+        assert_eq!(passes[0].target, PlaneRef::Output);
+
+        let small = decimate(1.0, 128, 128);
+        assert_eq!(small.levels, 0);
+        plan_chain(128, 128, &small, &mut passes);
+        assert_eq!(passes.len(), 3);
+        assert_eq!(
+            (passes[0].stage, passes[0].source, passes[0].target),
+            (Stage::Copy, PlaneRef::Target, PlaneRef::Level(0))
+        );
+        assert_eq!(
+            (passes[1].stage, passes[1].source, passes[1].target),
+            (Stage::Gaussian, PlaneRef::Level(0), PlaneRef::Target)
+        );
+        assert_eq!(
+            (passes[2].stage, passes[2].source, passes[2].target),
+            (Stage::Gaussian, PlaneRef::Target, PlaneRef::Output)
+        );
+
+        let large = decimate(24.0, 256, 256);
+        assert!(large.levels > 0);
+        plan_chain(256, 256, &large, &mut passes);
+        let l = large.levels as usize;
+        assert_eq!(passes.len(), 1 + l + 2 + l);
+        assert_eq!(
+            (passes[0].stage, passes[0].source, passes[0].target),
+            (Stage::Copy, PlaneRef::Target, PlaneRef::Level(0))
+        );
+        assert_eq!(
+            (
+                passes[l + 1].stage,
+                passes[l + 1].source,
+                passes[l + 1].target
+            ),
+            (Stage::Gaussian, PlaneRef::Level(l), PlaneRef::Pong)
+        );
+        assert_eq!(
+            (
+                passes[l + 2].stage,
+                passes[l + 2].source,
+                passes[l + 2].target
+            ),
+            (Stage::Gaussian, PlaneRef::Pong, PlaneRef::Level(l))
+        );
+        let last = passes.last().unwrap();
+        assert_eq!(
+            (last.stage, last.source, last.target),
+            (Stage::Resample, PlaneRef::Level(1), PlaneRef::Output)
+        );
+    }
+
+    #[test]
+    fn filter_textures_release_scratch_on_cache_hit_and_shrink_on_smaller_sigma() {
+        use crate::peniko::Color;
+        use crate::render::gpu::Headless;
+        use crate::render::raster::Raster;
+        use crate::test_common::Doc;
+
+        let headless = Headless::new().expect("a usable GPU adapter is mandatory");
+        let gpu = headless.gpu().clone();
+        let mut raster = Raster::new(&gpu);
+        let mut filters = FilterTextures::default();
+
+        let mut doc = Doc::with_css(
+            "page { display: flex; position: relative; width: 400px; height: 400px; }
+             .box { display: flex; width: 128px; height: 128px; background-color: #0d9488; }",
+        );
+        let root = doc.root;
+        let box_node = doc.el(root, "view.box");
+
+        doc.dom.set_inline_style(box_node, "filter: blur(24px)");
+        let big_frame = doc.dom.commit();
+        let handle = filters
+            .prepare(
+                &mut raster,
+                &gpu,
+                &big_frame,
+                &[],
+                &[],
+                &|_| None,
+                0,
+                None,
+                Color::WHITE,
+            )
+            .expect("prepare big blur")[0]
+            .expect("baked handle");
+        assert_eq!(filters.banks.len(), 1);
+        let bank = filters.banks[0].as_ref().expect("bank allocated");
+        assert!(bank.target.is_some());
+        assert!(bank.levels.len() > 1);
+        assert!(bank.pong.is_some());
+        assert!(filters.uniforms.gpu.is_some());
+
+        let cached_handle = filters
+            .prepare(
+                &mut raster,
+                &gpu,
+                &big_frame,
+                &[],
+                &[],
+                &|_| None,
+                0,
+                None,
+                Color::WHITE,
+            )
+            .expect("cache hit")[0]
+            .expect("cached output handle stays valid");
+        assert_eq!(cached_handle, handle);
+        let bank = filters.banks[0].as_ref().expect("bank stays resident");
+        assert!(bank.target.is_none());
+        assert_eq!(bank.levels.len(), 0);
+        assert!(bank.pong.is_none());
+
+        doc.dom.set_inline_style(box_node, "filter: blur(1px)");
+        let small_frame = doc.dom.commit();
+        let _ = filters
+            .prepare(
+                &mut raster,
+                &gpu,
+                &small_frame,
+                &[],
+                &[],
+                &|_| None,
+                0,
+                None,
+                Color::WHITE,
+            )
+            .expect("prepare small blur");
+        let bank = filters.banks[0].as_ref().expect("bank stays resident");
+        assert_eq!(bank.levels.len(), 1);
+        assert!(bank.pong.is_none());
+    }
+
+    #[test]
+    fn filter_textures_clear_on_empty_and_keep_cached_output_on_partial_rebake() {
+        use crate::peniko::Color;
+        use crate::render::gpu::Headless;
+        use crate::render::raster::Raster;
+        use crate::test_common::Doc;
+
+        let headless = Headless::new().expect("a usable GPU adapter is mandatory");
+        let gpu = headless.gpu().clone();
+        let mut raster = Raster::new(&gpu);
+        let mut filters = FilterTextures::default();
+
+        let mut doc = Doc::with_css(
+            "page { display: flex; position: relative; width: 400px; height: 400px; }
+             .box { display: flex; width: 128px; height: 128px; background-color: #0d9488;
+                    filter: blur(4px); }
+             .pulse { display: flex; width: 64px; height: 64px; filter: blur(4px); }
+             .inner { display: flex; width: 32px; height: 32px; background-color: #ef4444;
+                      animation: fade 1s linear infinite; }
+             @keyframes fade { from { opacity: 0.2; } to { opacity: 1.0; } }",
+        );
+        let root = doc.root;
+        let box_node = doc.el(root, "view.box");
+        let pulse = doc.el(root, "view.pulse");
+        let _ = doc.el(pulse, "view.inner");
+        doc.dom.render();
+        doc.dom.advance_animations(0.0);
+        doc.dom.advance_animations(0.25);
+        doc.dom.render();
+        let two_frame = doc.dom.committed_frame().expect("two filter groups");
+        assert_eq!(two_frame.filter_groups().len(), 2);
+        let _ = filters
+            .prepare(
+                &mut raster,
+                &gpu,
+                &two_frame,
+                &[],
+                &[],
+                &|_| None,
+                0,
+                Some(0.25),
+                Color::WHITE,
+            )
+            .expect("prepare two groups");
+        assert_eq!(filters.banks.len(), 2);
+
+        let _ = filters
+            .prepare(
+                &mut raster,
+                &gpu,
+                &two_frame,
+                &[],
+                &[],
+                &|_| None,
+                0,
+                Some(0.5),
+                Color::WHITE,
+            )
+            .expect("partial re-bake");
+        let static_bank = filters.banks[0].as_ref().expect("static bank kept");
+        let animating_bank = filters.banks[1].as_ref().expect("animating bank kept");
+        assert!(static_bank.target.is_none());
+        assert_eq!(static_bank.levels.len(), 0);
+        assert!(static_bank.pong.is_none());
+        assert!(animating_bank.target.is_some());
+        assert!(!animating_bank.levels.is_empty());
+
+        doc.dom.set_inline_style(pulse, "filter: none");
+        let one_frame = doc.dom.commit();
+        assert_eq!(one_frame.filter_groups().len(), 1);
+        let _ = filters
+            .prepare(
+                &mut raster,
+                &gpu,
+                &one_frame,
+                &[],
+                &[],
+                &|_| None,
+                0,
+                None,
+                Color::WHITE,
+            )
+            .expect("prepare shrunk group list");
+        assert_eq!(filters.banks.len(), 1);
+
+        doc.dom.set_inline_style(box_node, "filter: none");
+        let zero_frame = doc.dom.commit();
+        assert_eq!(zero_frame.filter_groups().len(), 0);
+        let empty = filters
+            .prepare(
+                &mut raster,
+                &gpu,
+                &zero_frame,
+                &[],
+                &[],
+                &|_| None,
+                0,
+                None,
+                Color::WHITE,
+            )
+            .expect("prepare zero groups");
+        assert_eq!(empty, []);
+        assert_eq!(filters.banks.len(), 0);
+        assert!(filters.uniforms.gpu.is_none());
     }
 }

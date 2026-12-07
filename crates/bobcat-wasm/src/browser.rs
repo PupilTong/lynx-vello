@@ -1,18 +1,12 @@
 //! Shared-memory browser composition exported through `wasm-bindgen`.
 //!
-//! Lynx performance entries reach the page only when it asks for them. The
-//! facade sets `observePerformance` in the init message when the page passed
-//! `onPerformanceEntry`; the Render Worker then hands
-//! [`BobcatRenderer::create`] a callback, and each view this renderer builds
-//! is told to [`LynxView::observe_performance`] every entry type. Without the
-//! callback no view is asked, and the engine assembles nothing. Each
-//! [`EngineEvent::Performance`] that [`BobcatRenderer::pump`] drains is
-//! written here, on the Render Worker, as the JSON object Lynx native's
-//! `onPerformanceEvent` hands a host
-//! ([`PerformanceEntry::write_lynx_json`]), and crosses as one string; the
-//! facade parses it. The host's own marks around a view (Lynx's
-//! `setExtraTiming`) come back the other way through
-//! [`BobcatRenderer::set_extra_timing`] as Unix milliseconds.
+//! Lynx performance entries reach the page only when it asks for them: the
+//! facade sets `observePerformance` only when the page passed
+//! `onPerformanceEntry`, and without it no view is asked to observe, so the
+//! engine assembles nothing. Each entry is written on the Render Worker as
+//! the JSON object Lynx native's `onPerformanceEvent` hands a host
+//! ([`PerformanceEntry::write_lynx_json`]) and crosses as one string that the
+//! facade parses.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -27,8 +21,8 @@ use bobcat_core::input::{InputEvent, KeyPhase, Modifiers, Point2D, PointerKind, 
 use bobcat_core::performance::{EntryTypes, ExtraTiming, PerformanceEntry, TimeOrigin};
 use bobcat_core::{
     DeviceSize, DrawTarget, EngineEvent, EventRequester, FontBlob, FrameSize, LynxGroup, LynxView,
-    NativeModule, PageConfig, Painter, ScreenMetrics, StyleThreads, ViewSources, WindowTarget,
-    configure_wasm_workers,
+    NativeModule, PageConfig, Painter, ScreenMetrics, SharedStylePool, StyleThreads, ViewSources,
+    WindowTarget, configure_wasm_workers,
 };
 use bobcat_resources::{Resources, ResourcesConfig, ViewResources};
 use bobcat_source::{PageSource, ZipSource, register_lynx_xml_response};
@@ -151,6 +145,7 @@ pub struct BobcatRenderer {
     fallback_fonts: Vec<FontBlob>,
     locale: String,
     style_threads: StyleThreads,
+    style_pool: Option<SharedStylePool>,
     #[cfg(feature = "explorer-module")]
     on_explorer: js_sys::Function,
     on_text_input: js_sys::Function,
@@ -279,6 +274,7 @@ impl BobcatRenderer {
                 fallback_fonts: Vec::new(),
                 locale: DEFAULT_LOCALE.to_owned(),
                 style_threads,
+                style_pool: None,
                 #[cfg(feature = "explorer-module")]
                 on_explorer,
                 on_text_input,
@@ -740,6 +736,7 @@ impl BobcatRenderer {
         }
         drop(self.view.take());
         drop(self.group.take());
+        drop(self.style_pool.take());
         drop(self.painter.take());
         self.page_resources = None;
         self.boot_urls.clear();
@@ -793,7 +790,13 @@ impl BobcatRenderer {
         }
         let next_resources = self.resources.new_scope();
         let resources = mem::replace(&mut self.resources, next_resources);
-        let group = LynxGroup::new(self.events.clone(), self.style_threads)
+        let style_pool = match &self.style_pool {
+            Some(pool) => pool,
+            None => self
+                .style_pool
+                .insert(SharedStylePool::new(self.style_threads).map_err(js_error)?),
+        };
+        let group = LynxGroup::with_style_pool(self.events.clone(), style_pool)
             .await
             .map_err(js_error)?;
         let boot_urls: Vec<_> = std::iter::once(sources.entry.clone())

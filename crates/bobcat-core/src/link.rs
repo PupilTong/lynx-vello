@@ -2,40 +2,28 @@
 //! observes without asking, and the token that ends everything on it.
 //!
 //! A view owns its channels end to end. Nothing here is addressed, because
-//! there is nobody else on the wire: the embedder's thread holds one sending
-//! end and one receiving end per view, and the task serving that view on
-//! `bobcat-main` holds the other two. A sibling's traffic is not on this path
+//! there is nobody else on the wire: a sibling's traffic is not on this path
 //! at all, so no message names its view and no receiver has to defer one.
 //!
 //! The two directions are deliberately different shapes. Commands are a FIFO,
 //! because the order two of them arrive in is what they mean. What comes back
 //! is split: lifecycle events and resource asks are a FIFO for the same
 //! reason, while the frame, the listener names and the newest serviced
-//! frame post are *observed state* — a painter wants the latest and never
-//! the ones it slept through, which is what [`Published`] on a watch is.
+//! frame post are observed state: a painter wants the latest and never the
+//! ones it slept through, which is what [`Published`] on a watch is.
 //!
-//! The painter's own state crosses the same way in the other direction. Its
-//! scroll offsets and its frame requests are posted into the view's
-//! [`ScrollMailbox`], which keeps the latest per scroll container and one
-//! coalesced frame post; one payload-free [`ToMain::Posted`] marker in the
-//! command FIFO says there is something to take, and at most one is ever
-//! queued. So a main thread inside a long job accumulates nothing, and the
+//! The painter's scroll offsets and frame requests go into the view's
+//! [`ScrollMailbox`], which keeps the latest per scroll container, with at
+//! most one payload-free [`ToMain::Posted`] marker queued in the command
+//! FIFO. So a main thread inside a long job accumulates nothing, and the
 //! painter never waits for it. A frame post is fenced by the count of
-//! commands sent before it ([`CommandSender`]), so main applies it behind
-//! them wherever the marker stands. The painter's clock rides beside them,
-//! read lock-free at the start of every job.
+//! commands sent before it, so main applies it behind them wherever the
+//! marker stands.
 //!
-//! A pointer state change the painter decides crosses as one command per
-//! change: [`ToMain::Active`] for the pressed node and [`ToMain::Boundary`]
-//! for a pointer's change of node, each sent only while the published name
-//! set holds its representative name ([`ACTIVE_ROUTE`], which names no event,
-//! and [`BOUNDARY_ROUTE`]).
-//!
-//! The painter's device metrics are observed state too, and
-//! [`ViewSeat::metrics`] is the watch that carries them. They are not a
-//! command: a flush before any painter has bound parks the job it runs in,
-//! and no other job runs while one is parked, so a command carrying them
-//! would never be read.
+//! The painter's device metrics are observed state too, not a command: a
+//! flush before any painter has bound parks the job it runs in, and no other
+//! job runs while one is parked, so a command carrying them would never be
+//! read.
 
 use std::cell::{Cell, RefCell};
 use std::collections::hash_map::Entry;

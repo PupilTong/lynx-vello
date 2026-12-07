@@ -8,18 +8,12 @@
 //! the initial `display`, which generates no box tree below the root; these
 //! cases give every level a real formatting context.
 
-#[path = "support/mod.rs"]
-mod support;
-
 use divan::counter::ItemsCount;
 use seldon::geometry::Size;
-use support::LayoutFixture;
+
+use crate::support::LayoutFixture;
 
 const DEPTH: usize = 256;
-
-fn main() {
-    divan::main();
-}
 
 fn bench_chain(bencher: divan::Bencher<'_, '_>, display: &'static str) {
     bencher

@@ -4,28 +4,14 @@
 //!
 //! An `HTMLVideoElement` exists only where a `Document` does, so the player
 //! has two halves. This one, in the Render Worker, holds each open video's
-//! sink and posts the facade every instruction (`bobcat-media`: open, play,
-//! pause, loop, muted, close; `js/protocol.d.ts`). The facade's half
-//! (`js/media.ts`) owns a detached `<video>` per video, takes each frame it
-//! presents with `requestVideoFrameCallback`, makes a `VideoFrame` of it and
-//! transfers that here (`bobcat-media-frame`), and posts what the element
-//! reports (`bobcat-media-event`): its first frame (`loadeddata`, with
-//! `videoWidth`, `videoHeight` and `duration`), its end (`ended`, which a
-//! looping element never fires) and a failure (`error`, or a `play()` the
-//! browser rejected, such as an unmuted play outside a user gesture, which
-//! is reported as it is rather than worked around). The Render Worker's
-//! script hands both to [`deliver_media_frame`] and [`deliver_media_event`],
-//! which find the video's sink by its number.
+//! sink and posts the facade every instruction; the facade's half
+//! (`js/media.ts`) owns a detached `<video>` per video and transfers each
+//! frame it presents here as a `VideoFrame`.
 //!
-//! A frame becomes a [`BrowserFrame`] of the `VideoFrame`, written with
-//! `copyExternalImageToTexture` and closed when its last copy goes. The
-//! element's own clock paces the frames: the browser plays its audio and
-//! presents each frame against it, and the frame callback runs as it does.
-//! A frame that arrives for a video nobody draws is closed at once by the
-//! sink, which keeps only the newest.
-//!
-//! The player reads `http` and `https` URLs itself; anything else is handed
-//! over as its bytes, which the facade plays from a `blob:` URL.
+//! The element's own clock paces the frames: the browser plays its audio and
+//! presents each frame against it. A `play()` the browser rejected, such as
+//! an unmuted play outside a user gesture, is reported as it is rather than
+//! worked around.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;

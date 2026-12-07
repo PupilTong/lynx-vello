@@ -1,14 +1,11 @@
 //! What the browser's decoder answers for an image's frames, from what
 //! `WebCodecs`' `ImageDecoder` says of them: the pure half of
-//! `platform::decode`, which the native test build checks too.
+//! `platform::decode`, kept apart so the native test build checks it too.
 //!
-//! An `ImageTrack` states its `repetitionCount` — how many times the
-//! animation repeats after its first play, `Infinity` for forever — and each
-//! frame's `VideoFrame` its `duration` in microseconds, or `null` when the
-//! file states none (`WebCodecs`, "Image Decoding"). `vant` counts plays rather
-//! than repetitions ([`Loops`]), so a count of `n` is `n + 1` plays, and a
-//! frame with no stated duration is a delay of zero, which a playhead shows
-//! for 100 ms as every browser does.
+//! `WebCodecs` states repetitions after the first play, while `vant` counts
+//! plays ([`Loops`]), so a count of `n` is `n + 1` plays. A frame with no
+//! stated duration is a delay of zero, which a playhead shows for 100 ms as
+//! every browser does.
 
 use std::time::Duration;
 

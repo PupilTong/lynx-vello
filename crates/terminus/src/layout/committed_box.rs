@@ -2,139 +2,47 @@
 //! the end of the last layout that committed it, and the two CSS features
 //! that read it back.
 //!
-//! Both features ask the same question of layout — what was this box's inner
-//! size the last time it was laid out for real — and both are answered from
-//! one slot-keyed table, recorded once per committing run:
-//!
-//! * the **last remembered size** ([css-sizing-4 §5.2.1](https://drafts.csswg.org/css-sizing-4/#last-remembered)),
-//!   what an `auto` `contain-intrinsic-size` answers with once the box starts skipping its
-//!   contents;
-//! * the **size query container** ([css-contain-3 §2.1](https://drafts.csswg.org/css-contain-3/#container-type)),
-//!   the box `cqw` and `cqh` resolve against.
-//!
-//! They differ only in what they keep, which is why [`CommittedBox`] has two
-//! fields and not one: the remembered half freezes while a box is
+//! The last remembered size (css-sizing-4 §5.2.1) and the size query
+//! container (css-contain-3 §2.1) ask layout the same question, so both are
+//! answered from one table. [`CommittedBox`] has two fields because they keep
+//! different things: the remembered half freezes while a box is
 //! size-contained and is removed when the `auto` keyword goes away, while the
-//! container half is simply whatever the last commit produced, per axis the
-//! container's `container-type` supplies.
+//! container half is whatever the last commit produced.
 //!
-//! # The two readers
+//! The table lives on [`TreeArenas`](crate::tree::TreeArenas) because both
+//! readers reach it through `&Node` (a Stylo `TElement` and a [`StyleView`]),
+//! and neither can reach `LayoutSlot` or `NodeLayoutState`.
 //!
-//! The remembered half is read through [`contain_intrinsic_width`] /
-//! [`contain_intrinsic_height`], which a [`StyleView`] hands to `seldon` in
-//! place of the computed value. `seldon` needs none of this vocabulary: its
-//! `contain_intrinsic_length` already reads `AutoLength(l)` as `l` and
-//! `AutoNone` as no explicit size, so answering `Length(remembered)` is the
-//! whole substitution. The container half is read by Stylo, whose
-//! `container_relative_to_computed_value` asks
-//! `Context::get_container_size_query()`, which walks up from the element's
-//! *parent* and, at the first ancestor whose `container-type` is a size
-//! container type, calls
-//! [`TElement::query_container_size`](stylo::dom::TElement::query_container_size).
+//! The record is made in the commit's own layout run, one step earlier than a
+//! browser, which observes after the layout that produced the size: here the
+//! commit that laid a box out is the one that remembers it.
 //!
-//! Both readers reach the table through `&Node`, which is all a
-//! [`TElement`](stylo::dom::TElement) and all a [`StyleView`] are — the
-//! structural reason this table lives on
-//! [`TreeArenas`](crate::tree::TreeArenas) beside the `content-visibility:
-//! auto` relevance table, rather than in
-//! [`LayoutSlot`](seldon::tree::LayoutSlot) or `NodeLayoutState`, neither of
-//! which a style view can reach.
+//! A `container-type: size` box gets `contain: size` in both axes, so its
+//! content box depends only on its own style and layout input.
+//! [`container_estimate`] predicts it at the entry of the committing run, so
+//! a changed size is published and the subtree is laid out once at the size
+//! it will keep, instead of laying the whole document out at a container size
+//! about to change. The post-layout loop in `Document::layout` still handles
+//! what the estimate cannot predict (`inline-size` containers, whose block
+//! axis comes from contents, and Lynx text elements, which implement no size
+//! containment); that is why a wrong prediction is a `debug_assert` and not a
+//! correctness question.
 //!
-//! # What is recorded, and when
+//! Records are staged in `pending` and published once per pass by
+//! [`CommittedBoxTable::apply`], which has the exclusive `&mut TreeArenas`.
+//! The container half is read from the style traversal on the style pool's
+//! worker threads, where a `RefCell` borrow flag would race, so the published
+//! half is a plain `Vec`. Deferring the remembered half too is sound because
+//! no read in a pass can observe a record made earlier in that pass:
+//! [`axis_value`] looks up only boxes that skip their contents, which are
+//! size-contained and so take [`record`]'s frozen branch, and containment and
+//! skipping do not change during a pass.
 //!
-//! The **content box** in unrounded CSS px (`size - padding - border`): "the
-//! current inner dimensions of its principal box" in one spec and "the query
-//! container's content box" in the other are the same box. Device rounding
-//! happens afterwards, in the rounding tail, and is a property of the frame
-//! rather than of the element.
-//!
-//! **The recording moment is the commit's own layout run** — [`record`],
-//! called from the layout host after an algorithm's committing run, on a
-//! cache miss. That is the same box and the same numbers a resize
-//! observation reads ([`crate::visual::resize`] gathers after that layout and
-//! delivers from a posted entry after the frame), one step earlier than a
-//! browser delivers them: a browser observes after the layout
-//! that produced the size, so a same-frame change that starts the box skipping
-//! still uses the previous frame's value, while here the commit that laid the
-//! box out is the one that remembers it. Gecko likewise re-resolves container
-//! query styles after layout, in `UpdateContainerQueryStyles`; the loop in
-//! [`Document::layout`](crate::tree::document::Document::layout) is this engine's version of
-//! that, driven by the ids [`CommittedBoxTable::apply`] collects.
-//!
-//! # The interleave, and why the container half rarely waits for that loop
-//!
-//! A `container-type: size` box is the one recording that does not have to
-//! wait for its own contents, because css-contain-3 §2.1 gives it `contain:
-//! size`: *both* of its axes are laid out as if it had no contents, so its
-//! content box is a function of its own style and its layout input alone.
-//! [`container_estimate`] is that function, and the layout host calls it at
-//! the **entry** of such a box's committing run, before one child style has
-//! been read. When it disagrees with what is published, the run records the
-//! new size and lays no contents out
-//! ([`DeferredContainer`](crate::tree::document::DeferredContainer)):
-//! `layout::host::run_layout` publishes it, restyles the `cqw`/`cqh` readers
-//! under the box, and relays the subtree once, at the size it will keep. What
-//! the post-layout loop existed to fix — a whole document laid out at a
-//! container size that was about to change — therefore does not happen for
-//! that shape at all.
-//!
-//! The loop is still there, and still owns everything the estimate cannot
-//! predict: a `container-type: inline-size` box, whose block axis really is
-//! its contents' (there is nothing to publish before them), and a Lynx text
-//! element, whose paragraph algorithm implements no size containment.
-//! A prediction that disagreed with its algorithm would land there too, which
-//! is what makes it a `debug_assert` rather than a correctness question — see
-//! [`debug_assert_estimate_agrees`].
-//!
-//! # Publication, and why staging both halves is sound
-//!
-//! The published half is a plain `Vec` that only an exclusively borrowed
-//! `&mut TreeArenas` ever writes, because the container half is read **from
-//! the style traversal**, which runs on the style pool's worker threads: a
-//! `RefCell` read concurrently from several of them races on its borrow flag.
-//! Recording then needs somewhere to put a box while layout holds the arenas
-//! *shared*, which is what `pending` is — [`CommittedBoxTable::apply`] moves
-//! the pass's records across afterwards, from
-//! [`Document::layout`](crate::tree::document::Document::layout), which has the exclusive
-//! borrow, once per layout pass.
-//!
-//! The remembered half is read only from layout, which is single-threaded, so
-//! it could have been published at record time. It is not, and need not be,
-//! because **no read in a pass can observe a record made earlier in that same
-//! pass**:
-//!
-//! * [`axis_value`] looks the table up only for a box that `has_auto` *and* is currently skipping
-//!   its contents. A skipping box has `Contain::SIZE` — which is `INLINE_SIZE | BLOCK_SIZE` — so
-//!   [`record`]'s frozen branch is the one it takes, and a frozen box's record is what is already
-//!   published. The one write a skipping box can make is the removal, and a box with no `auto`
-//!   keyword left never reaches the lookup.
-//! * The lookup [`record`] itself does, for a frozen or partly contained axis, carries the
-//!   published value forward. Containment, `container-type` and skipping are all pure functions of
-//!   computed style and of the relevance table, none of which move during a layout pass, so every
-//!   commit of one box in one pass takes the same branch and reads the same published value; the
-//!   last record replayed still decides what is published, exactly as it would have with an
-//!   immediate write.
-//!
-//! The interleave adds one publication *inside* a run, which neither argument
-//! covers and neither needs to: the records it publishes are its own deferrals
-//! — whose remembered half is carried across unchanged, by
-//! [`note_container_estimate`] — plus whatever the boxes laid out before them
-//! staged. Both of those are records a later read in the same run could
-//! already have observed under the rules above, and both of the reads above
-//! are reads a *skipping* box makes of a frozen record, which no branch in a
-//! run can change.
-//!
-//! Across passes there is nothing to prove: `apply` runs after every
-//! `run_layout`, so pass *n + 1* reads what pass *n* recorded.
-//!
-//! # csswg-drafts#8407
-//!
-//! [An element with `content-visibility: auto`](https://github.com/w3c/csswg-drafts/issues/8407)
-//! behaves as if its `contain-intrinsic-*` values carried `auto`. The fork
-//! owns the mapping (`ContainIntrinsicSize::add_auto_if_needed`) but applies
-//! it in `StyleAdjuster::adjust_for_contain_intrinsic_size`, which is
-//! `#[cfg(feature = "gecko")]` and so never runs in this build — the fold is
-//! therefore this module's, on the computed value, on the way into layout.
+//! csswg-drafts#8407: an element with `content-visibility: auto` behaves as
+//! if its `contain-intrinsic-*` values carried `auto`. The fork applies that
+//! in `StyleAdjuster::adjust_for_contain_intrinsic_size`, which is
+//! `#[cfg(feature = "gecko")]` and never runs in this build, so this module
+//! folds it in on the way into layout.
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};

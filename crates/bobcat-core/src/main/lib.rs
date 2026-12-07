@@ -1,16 +1,12 @@
 //! Lynx main-thread ownership: the group's thread, and the views on it.
 //!
-//! The embedder's own thread starts this owner from `LynxGroup::new` and keeps
-//! every painter itself. This thread builds the script runtime and the style
-//! pool the group shares, and then adopts each view onto a task set of its
-//! own: [`page`] is where a view's boot, its command stream, its workers, its
-//! timers and the one boundary into JavaScript live.
+//! The embedder's own thread starts this owner and keeps every painter
+//! itself. This thread builds the script runtime and the style pool the group
+//! shares, and adopts each view onto a task set of its own.
 //!
 //! `bobcat-workers` is not this thread's. The group starts it beside this one
-//! and joins it after it; what arrives here is one sender and the flag that
-//! thread sets when it traps, and the three messages a realm sends on it —
-//! start a context, post to one, stop one — are the whole of what this
-//! thread does to it.
+//! and joins it after it; what this thread holds of it is one sender and the
+//! flag that thread sets when it traps.
 //!
 //! Tasks rather than one state machine for all of them. A view waiting for its
 //! entry parks on its own channels, so nothing it is waiting for can hold up a
@@ -20,9 +16,8 @@
 //! which is how a view learns that a sibling's entry into JavaScript may have
 //! finished its own imports.
 //!
-//! This thread is one engine thread of [`crate::jobs`], and [`group_task`] is
-//! the `main` future of its loop — a task like any other, so a view can attach
-//! and a finished one be joined while a sibling view's job is parked on a
+//! The group's own loop is a task like any other, so a view can attach and a
+//! finished one be joined while a sibling view's job is parked on a
 //! synchronous stylesheet.
 
 mod exposure;
@@ -79,10 +74,16 @@ pub(crate) struct GroupLink {
 
 struct GroupContext {
     js: SharedRuntime,
-    style_pool: Option<Rc<StylePool>>,
+    style_pool: Option<Arc<StylePool>>,
     requester: Arc<dyn EventRequester>,
     workers: WorkerFactory,
     thread: JsThreadHandle,
+    gc: Rc<page::DeferredGc>,
+}
+
+pub(crate) enum GroupStylePool {
+    PerGroup(StyleThreads),
+    Shared(Option<Arc<StylePool>>),
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -109,12 +110,12 @@ pub fn configure_wasm_workers(worker_script_url: String) -> Result<(), EngineErr
 }
 
 pub(crate) fn spawn_group(
-    style_threads: StyleThreads,
+    style_pool: GroupStylePool,
     link: GroupLink,
 ) -> Result<ThreadJoin, EngineError> {
     let thread = ThreadBuilder::new()
         .name("bobcat-main".to_owned())
-        .spawn(move || run_group(style_threads, link))
+        .spawn(move || run_group(style_pool, link))
         .map_err(|error| EngineError::Thread {
             name: "script",
             message: error.to_string(),
@@ -122,7 +123,7 @@ pub(crate) fn spawn_group(
     Ok(ThreadJoin::new(thread))
 }
 
-fn run_group(style_threads: StyleThreads, link: GroupLink) {
+fn run_group(style_pool: GroupStylePool, link: GroupLink) {
     let GroupLink {
         attach,
         requester,
@@ -136,12 +137,15 @@ fn run_group(style_threads: StyleThreads, link: GroupLink) {
     crate::threads::install_script_panic_hook();
 
     let js_runtime = build_main_runtime();
-    let style_pool = match build_style_pool(style_threads.resolve()) {
-        Ok(pool) => pool.map(Rc::new),
-        Err(error) => {
-            let _ = ready.send(Err(error));
-            return;
-        }
+    let style_pool = match style_pool {
+        GroupStylePool::PerGroup(threads) => match build_style_pool(threads.resolve(), true) {
+            Ok(pool) => pool.map(Arc::new),
+            Err(error) => {
+                let _ = ready.send(Err(error));
+                return;
+            }
+        },
+        GroupStylePool::Shared(pool) => pool,
     };
     if ready.send(Ok(())).is_err() {
         return;
@@ -154,6 +158,7 @@ fn run_group(style_threads: StyleThreads, link: GroupLink) {
         requester,
         workers: WorkerFactory::new(workers, workers_trapped),
         thread: thread.handle(),
+        gc: Rc::new(page::DeferredGc::new()),
     });
     thread.run(group_task(context, attach));
     drop(thread);
@@ -162,6 +167,7 @@ fn run_group(style_threads: StyleThreads, link: GroupLink) {
 async fn group_task(context: Rc<GroupContext>, mut attach: mpsc::UnboundedReceiver<GroupCommand>) {
     let mut views = JoinSet::new();
     let mut outboxes: FxHashMap<task::Id, ViewOutbox> = FxHashMap::default();
+    let mut idle_waiters: Vec<oneshot::Sender<bool>> = Vec::new();
     loop {
         tokio::select! {
             command = attach.recv() => match command {
@@ -207,10 +213,25 @@ async fn group_task(context: Rc<GroupContext>, mut attach: mpsc::UnboundedReceiv
                     ));
                     outboxes.insert(handle.id(), outbox);
                 }
+                Some(GroupCommand::WaitIdle(reply)) => {
+                    if views.is_empty() {
+                        let _ = reply.send(true);
+                    } else {
+                        idle_waiters.push(reply);
+                    }
+                }
                 None => break,
             },
             Some(finished) = views.join_next_with_id(), if !views.is_empty() => {
                 finish_view(&context, finished, &mut outboxes);
+                if views.is_empty() && !idle_waiters.is_empty() {
+                    for waiter in idle_waiters.drain(..) {
+                        let _ = waiter.send(true);
+                    }
+                }
+            }
+            (page, expected_epoch) = context.gc.wait_due() => {
+                context.gc.run_due(page, expected_epoch).await;
             }
         }
     }
@@ -253,23 +274,43 @@ struct AttachedView {
     cancel: CancellationToken,
 }
 
-fn build_style_pool(threads: Option<NonZeroUsize>) -> Result<Option<StylePool>, EngineError> {
+pub(crate) fn build_shared_style_pool(
+    threads: Option<NonZeroUsize>,
+) -> Result<Option<Arc<StylePool>>, EngineError> {
+    build_style_pool(threads, false).map(|pool| pool.map(Arc::new))
+}
+
+fn build_style_pool(
+    threads: Option<NonZeroUsize>,
+    use_current_thread: bool,
+) -> Result<Option<StylePool>, EngineError> {
     let Some(threads) = threads else {
         return Ok(None);
     };
     #[cfg(target_arch = "wasm32")]
-    let pool = StylePool::with_spawn_handler(threads, |worker| {
-        let mut builder = wasm_thread::Builder::new();
-        if let Some(name) = worker.name() {
-            builder = builder.name(name.to_owned());
+    let pool = {
+        let spawn = |worker: terminus::link::StyleWorker| {
+            let mut builder = wasm_thread::Builder::new();
+            if let Some(name) = worker.name() {
+                builder = builder.name(name.to_owned());
+            }
+            if let Some(stack_size) = worker.stack_size() {
+                builder = builder.stack_size(stack_size);
+            }
+            builder.spawn(move || worker.run()).map(|_| ())
+        };
+        if use_current_thread {
+            StylePool::with_spawn_handler(threads, spawn)
+        } else {
+            StylePool::worker_pool_with_spawn_handler(threads, spawn)
         }
-        if let Some(stack_size) = worker.stack_size() {
-            builder = builder.stack_size(stack_size);
-        }
-        builder.spawn(move || worker.run()).map(|_| ())
-    });
+    };
     #[cfg(not(target_arch = "wasm32"))]
-    let pool = StylePool::with_threads(threads);
+    let pool = if use_current_thread {
+        StylePool::with_threads(threads)
+    } else {
+        StylePool::worker_pool(threads)
+    };
     pool.map(Some).map_err(|error| EngineError::Thread {
         name: "style pool",
         message: error.to_string(),

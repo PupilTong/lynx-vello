@@ -1,189 +1,49 @@
-//! `x-input` and `x-textarea` — web-core's element names
-//! (`web-elements/src/elements/XInput/XInput.ts`, `XTextarea/XTextarea.ts`) —
-//! and the `x-input-ng`/`x-textarea-ng` aliases web-core maps to them
-//! (`web-core/ts/constants.ts:105,107`), as Lynx elements over
-//! `terminus::link::editing` (`docs/editable-text-design.md`, E5).
+//! `x-input` and `x-textarea`, web-core's element names, as Lynx elements
+//! over `terminus::link::editing` (`docs/editable-text-design.md`, E5).
 //!
-//! **The Lynx tags `input` and `textarea` are these fields** (user ruling
+//! The Lynx tags `input` and `textarea` are these fields (user ruling
 //! 2026-11-26, reversing the ruling of 2026-10-19 that kept both as HTML
-//! names). They are mapped to the document tags `x-input` and `x-textarea`,
-//! as web-core's tag map maps them (`constants.ts:104,106`), so a page's
-//! `__CreateElement('input')` or `__CreateElement('textarea')` builds the
-//! field. The mapping is [`super::tag_map`]'s; the document tags `input` and
-//! `textarea` themselves define no field, and HTML's own form controls are
-//! not built. Native Lynx registers its fields under the same names
-//! (`LynxUIInputAutoRegistry.m`, `LynxUITextAreaAutoRegistry.m`).
+//! names), as web-core's tag map maps them and as native Lynx registers its
+//! fields. HTML's own form controls are not built.
 //!
 //! A Lynx-only component with no W3C equivalent, so `AGENTS.md`'s standards
-//! policy puts it in the second bucket; web-core's structure and behaviour
-//! are the ones followed (`web-elements/src/elements/XInput/*`,
-//! `XTextarea/*`), as web-core wraps a real `<input>` or `<textarea>`, except
-//! for `maxlines`, which web-core does not read and native Lynx enforces.
+//! policy puts it in the second bucket and web-core's structure and behaviour
+//! are followed, except for `maxlines`, which web-core does not read and
+//! native Lynx enforces.
 //!
-//! # The structure
+//! `x-input`'s editor is a block with a standard inline formatting context,
+//! as a browser's `<input>`; no Lynx text semantics reach it. `x-textarea`'s
+//! editor is a Lynx `<text>`, so its Lynx paragraph lays out the lines, which
+//! is what `maxlines` counts against. The placeholder is the host's
+//! `::placeholder` pseudo-element, so an author's `::placeholder` rule
+//! reaches it; css-pseudo-4 restricts what may be declared on it, which is
+//! why its layout is in the UA sheet, where the restriction does not apply.
 //!
-//! [`TextField::constructed`] attaches a UA shadow tree of two elements:
+//! The host is the field's box. web-core's host is `display: contents` and
+//! its inner `<input>` inherits the box properties through `::part()` rules;
+//! here the host keeps them and the editor fills its content box, which
+//! draws the same field without copying a dozen properties into the shadow
+//! tree. An author's `min-height`/`max-height` on the host therefore outranks
+//! the attributes of those names, where in web-core only the attribute
+//! reaches the inner box: an accepted difference.
 //!
-//! - `#input` (`#textarea` on a textarea), `part` of the same name: the **editor**, a
-//!   `contenteditable="plaintext-only"` element — one `terminus` editing host. Its `enterkeyhint`,
-//!   `inputmode` and `type` carry what `confirm-type` and `type` say into
-//!   [`terminus::link::editing::TextInputState`]. The two kinds lay the value out in different
-//!   paragraphs:
-//!   - `x-input`'s editor is a `div` the engine's shadow sheet makes `display: block`, so its own
-//!     standard inline formatting context lays out the one line, as a browser's `<input>` does. No
-//!     Lynx text semantics reach it.
-//!   - `x-textarea`'s editor is a Lynx `<text>` (the tag [`super::text`] defines as a Lynx text
-//!     element), so its Lynx paragraph lays out the lines: verbatim white space, Lynx's `text-*`
-//!     properties, the empty last line after a trailing line break, and the line count `maxlines`
-//!     is enforced against. Its `color` is inherited from the field (`text`'s UA `color: initial`
-//!     is overridden by the shadow sheet, as web-core's inner `<textarea>` inherits it).
-//! - `#placeholder`, `part="placeholder"`: an absolutely positioned box over the host's content box
-//!   holding one block with the `placeholder` text (for both kinds: it is not edited), shown by the
-//!   shadow sheet only while the editor is `:empty` (`.editor:empty ~ #placeholder`), so no
-//!   component code decides when it shows. The block is the field's **`::placeholder`**: it carries
-//!   `pseudo="-webkit-input-placeholder"` ([`terminus::link::PLACEHOLDER_PSEUDO_ID`], Blink's name
-//!   for the element behind `::placeholder` in its own UA shadow trees), which makes it the host's
-//!   `::placeholder` pseudo-element to `terminus` — an author's `.hint::placeholder { color: red }`
-//!   reaches it, over the attribute-driven defaults the box carries (an outer context's normal
-//!   declaration wins, CSS Scoping §3.3). css-pseudo-4 §4.2 restricts what an author declares on
-//!   `::placeholder` to the `::first-line` properties, `opacity`, `text-align`, `text-overflow` and
-//!   the white-space properties, which Stylo enforces on every author declaration for the block,
-//!   the shadow sheet's included; so the block's layout — `display: block`, `flex: 1 1 auto`,
-//!   `min-width: 0`, `overflow: clip`, its `white-space` — is in [`UA_RULES`] as
-//!   `x-input::placeholder` rules, where the restriction does not apply.
+//! An empty editor keeps one line, also while `disabled` or `readonly`, so
+//! an unsized field is one line tall, as native measures a field.
 //!
-//! **The host is the field's box.** web-core's host is `display: contents` and its inner
-//! `<input>` inherits `width`, `height`, `border`, `padding`, `background` and the rest through
-//! `::part(input)` rules (`x-input.css`); here the host keeps those properties itself and the
-//! editor fills its content box, which draws the same field without copying a dozen properties
-//! into the shadow tree. A press anywhere in the host — its padding, above or below a
-//! vertically centred line — focuses the editor ([`focus_delegate`], HTML's `delegatesFocus`
-//! for this one component).
+//! `terminus` runs an edit and the component cannot cancel it, so the
+//! filters, `maxlength` and `maxlines` correct the value afterwards, as
+//! web-core corrects its `<input>`'s in its `input` listener. Only what the
+//! edit inserted is taken back, so a value already over a limit is not cut
+//! by a deletion, and a script's write is never cut. `maxlines` keeps the
+//! value visible and editable: it is not `text-maxline` truncation.
 //!
-//! **One line when empty.** An empty editor lays out one empty line of its strut, so an
-//! unsized field is one line tall, as native measures a field at its editor's height
-//! (`LynxUIBaseInputShadowNode.kt`). An editing host has that line in `terminus`; the editor
-//! keeps it while `disabled` or `readonly` make it `contenteditable="false"`, because
-//! [`TextField::build`] gives it [`terminus::link::Document::set_has_line_if_empty`], as Blink's
-//! text control inner editor carries the same bit in its UA style.
-//!
-//! **Single line.** An `x-input`'s editor is `white-space: pre`: every character kept and no
-//! wrapping; an `x-textarea`'s is `pre-wrap`, which a Lynx paragraph reads as "wrap" (it keeps
-//! white space verbatim whatever the value). Both come from the shadow sheet, which outranks
-//! the UA editing-host rule's `pre-wrap` default. The input's value never
-//! contains a line break: an `input` that inserted one is followed by the component removing
-//! every `\n` and `\r` from the value, as HTML's value sanitization strips them from an
-//! `<input>`, and Enter (`insertLineBreak`) becomes `confirm`. Text wider than the field is
-//! clipped at the editor's box; the field does not scroll to follow the caret.
-//!
-//! # Attributes
-//!
-//! | Attribute | Effect |
-//! |---|---|
-//! | `value` | the value, cut to `maxlength` UTF-16 units when that attribute is present (web-core's `_handleValue`); nothing when equal to the current value; the caret at the end, kept for the next focus when not focused |
-//! | `placeholder` | the placeholder's text |
-//! | `placeholder-color`, `-font-size`, `-font-weight`, `-font-family` | UA `attr()` declarations on the host, read by `#placeholder` (web-core's `--placeholder-*` properties, grey and `normal` by default) and inherited by its `::placeholder` block, where an author's `::placeholder` rule overrides them |
-//! | `type` | `text`, `number`, `digit`, `password`, `tel`, `email`: the editor's `type` (`password` or `text`) and `inputmode` (web-core's `_handleType`); a `password` editor shows a disc per character (`-webkit-text-security: disc` in the shadow sheet); `number` also keeps digits and the last `.` only |
-//! | `maxlength` | UTF-16 units, 140 when absent (web-core's default); see below |
-//! | `confirm-type` | the editor's `enterkeyhint`, `send` when absent |
-//! | `disabled`, `readonly` | present and not `"false"`: the editor is `contenteditable="false"`, so it cannot be focused or edited; an empty field stays one line tall (below) |
-//! | `input-filter` | a pattern whose every match is removed from the value after each edit (web-core's `replace(new RegExp(filter, 'g'), '')`) |
-//! | `send-composing-input` | present and not `"false"`: `input` fires during a composition too |
-//! | `confirm-enter` | `x-textarea` only: Enter fires `confirm` after its line break |
-//! | `maxlines` | `x-textarea` only: a positive whole number of lines the value may lay out in; see below |
-//! | `min-height`, `max-height` | `x-textarea` only: a `<length>` (`rpx` included) clamping the host's box, from UA `attr()` declarations (below) |
-//!
-//! `min-height` and `max-height` are web-core's `bindToStyle` of the two
-//! attributes onto its inner `<textarea>`'s inline style
-//! (`XTextareaAttributes.ts`). The host is the field's box here, so the UA
-//! sheet clamps the host's own box: `x-textarea[min-height] { min-height:
-//! attr(min-height type(<length>), 0px) }` and the same for `max-height`
-//! with `none`, typed `attr()` used directly in the property (`UA_RULES`).
-//! A value that is no `<length>` takes that fallback, the value the field
-//! has without the attribute. An author's own `min-height`/`max-height` on the host
-//! outranks the attribute (author beats UA), whereas in web-core only the
-//! attribute reaches the inner box: an accepted difference.
-//!
-//! # Edits: filters and `maxlength` after the fact
-//!
-//! `terminus` runs the edit and the component cannot cancel it: its handler is the
-//! Rust walk of the standard `input` the editor dispatches, after the commit.
-//! So the component corrects the value afterwards, as web-core corrects its
-//! `<input>`'s in its `input` listener, and writes the result back with
-//! [`terminus::link::Document::set_host_value`] with the caret moved by what was
-//! removed before it. Outside a composition, after each `input` and at
-//! `compositionend`, in this order: line breaks (`x-input`), `maxlength`,
-//! the `number` filter, `input-filter`, `maxlines` (`x-textarea`).
-//! `maxlength` is the browser's insertion rule applied afterwards: a value
-//! longer than the limit loses the excess from the end of what was just
-//! inserted (the units before the caret, at most the inserted text's
-//! length, never half a surrogate pair), so a value already over the limit
-//! is not cut by a deletion or a lowered limit.
-//!
-//! `maxlines` is native Lynx's textarea rule (`LynxUITextArea.kt`'s
-//! `maxLinesFilter` keeps the longest prefix of an insertion that lays out
-//! in the limit; `LynxUITextArea.m` trims to it): after the edit the value
-//! is written and laid out, and when the editor's Lynx paragraph has more
-//! lines than the limit ([`terminus::link::Document::paragraph_line_count`]) the
-//! longest prefix of what the edit inserted that fits is kept — found by
-//! bisection over its characters, one layout pass per probe, so never half
-//! a surrogate pair — and the caret is placed after it. Lines are the
-//! paragraph's laid-out lines: wrapped lines count, and so does the empty
-//! line after a trailing line break, which the Lynx paragraph shows. Only
-//! what the edit inserted is taken back, so a value already over the limit
-//! is not cut by a deletion, and a script's write is never cut. The value
-//! stays visible and editable throughout: this is not `text-maxline`
-//! truncation, which would hide the lines past the limit.
-//!
-//! # Events
-//!
-//! The editor's standard events are dispatched **non-composed**
-//! (`MainThreadRuntime::apply_edit`, `dispatch_focus_events`: an editing
-//! host inside a UA shadow tree), so they stay in the shadow tree and only
-//! this component hears them, at its shadow root
-//! ([`terminus::link::CustomElement::handle_event`]) — web-core stops its inner `<input>`'s
-//! `input` at its `#form` the same way. The component re-fires them at the
-//! host in web-core's shape, under the Lynx names (`bindinput` listens for
-//! `input`; web-core's DOM names `lynxinput`/`lynxfocus`/`lynxblur` exist
-//! only to step around the browser's own events), non-bubbling, on
-//! [`ComponentEvents`]:
-//!
-//! - `input` `{value, textLength, cursor, isComposing, selectionStart, selectionEnd}` after an edit
-//!   that changed the value since the last one reported; during a composition only with
-//!   `send-composing-input`, and otherwise once at `compositionend`.
-//! - `confirm` `{value}`: Enter in an `x-input` (its line break is removed, and no `input` fires);
-//!   Enter in an `x-textarea` with `confirm-enter`, after its `input`.
-//! - `selection` `{selectionStart, selectionEnd}`: a change of the selection that changed no value
-//!   and leaves text selected (a browser's `select`), from a pointer, a key or the
-//!   `setSelectionRange`/`select` methods. The runtime tells the component after every applied
-//!   command with the engine-only `selectionchange` at the editor. The W3C `selectionchange` script
-//!   hears is separate: the runtime fires it at the document node when the document's selection
-//!   changed ([`super::SELECTION_CHANGE`]), and this component does not hear it.
-//! - `focus` and `blur` `{value}`.
-//!
-//! The last reported value and selection are kept for the focused editor
-//! alone ([`Reported`]): one field is edited at a time, so there is no
-//! per-element table.
-//!
-//! # Methods
-//!
-//! `focus`, `blur`, `controlKeyBoard`, `setValue({value, index})`,
-//! `getValue()`, `setSelectionRange({selectionStart, selectionEnd})`,
-//! `select()`, `addText({text})`, `sendDelEvent({action, length})` and
-//! `setInputFilter({pattern})`, web-core's set (`XInput.ts`,
-//! `XTextarea.ts`) plus the typings' `getValue` members. A method that
-//! focuses or blurs leaves its focus events queued in `terminus`; the page
-//! dispatches them from an entry of its own.
+//! The editor's events are dispatched non-composed, so only this component
+//! hears them, and it re-fires them at the host in web-core's shape under
+//! the Lynx names. The last reported value and selection are kept for the
+//! focused editor alone: one field is edited at a time.
 //!
 //! A field keeps its selection while it is not focused, as a browser's
-//! `<input>` keeps `selectionStart`/`selectionEnd` across a blur
-//! ([`terminus::link::Document::host_selection`]): `focus` restores the selection the
-//! editor had when it lost focus, or the caret a script's value write
-//! (`value`, `setValue`, `addText`, `sendDelEvent`) placed since, and only
-//! a field never focused nor written gets a caret at the end of its value,
-//! where a browser's fresh `<input>` reports its selection. `getValue`,
-//! `addText` and `sendDelEvent` on a field that is not focused read that
-//! kept selection.
+//! `<input>` keeps `selectionStart`/`selectionEnd` across a blur.
 
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};

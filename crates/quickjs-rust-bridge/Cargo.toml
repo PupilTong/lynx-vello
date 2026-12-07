@@ -8,6 +8,7 @@ repository.workspace = true
 rust-version.workspace = true
 publish = false
 links = "quickjs"
+autobenches = false
 
 [lib]
 # Only `benches/` holds benchmarks: keep `cargo build --benches` from compiling
@@ -40,11 +41,7 @@ web-time = { workspace = true }
 divan = { workspace = true }
 
 [[bench]]
-name = "host_calls"
-harness = false
-
-[[bench]]
-name = "js_execution"
+name = "quickjs_benches"
 harness = false
 
 [build-dependencies]

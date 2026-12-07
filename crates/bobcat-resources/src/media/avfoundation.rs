@@ -1,5 +1,4 @@
-//! macOS: `AVFoundation`, reading a video with `AVAssetReader` (its video
-//! track asked for BGRA, each frame handed over as CPU pixels) and timing it
+//! macOS: `AVFoundation`, reading a video with `AVAssetReader` and timing it
 //! with an `AVSampleBufferRenderSynchronizer`, whose clock an
 //! `AVSampleBufferAudioRenderer` playing the audio track drives.
 //!
@@ -8,53 +7,31 @@
 //! An `AVPlayerItem` loads, and an `AVPlayer` advances, only while the
 //! process's main run loop runs: on a thread of its own the item stays at
 //! `AVPlayerItemStatusUnknown` and the player's time at zero, whatever that
-//! thread does with its own run loop, and both move as soon as the main
-//! run loop is run (verified on macOS 26). An embedder's main thread is its
-//! own — a test harness, a server or a command-line host runs none — so
-//! the player is built from the parts that run on any thread: a reader that
-//! decodes on the calling thread, and a synchronizer and an audio renderer
-//! that run on their own.
+//! thread does with its own run loop (verified on macOS 26). An embedder's
+//! main thread is its own — a test harness, a server or a command-line host
+//! runs none — so the player is built from the parts that run on any thread:
+//! a reader that decodes on the calling thread, and a synchronizer and an
+//! audio renderer that run on their own.
 //!
-//! # The clock
+//! # Other decisions
 //!
-//! The synchronizer owns it. A video with an audio track has an audio
-//! renderer added to it, so the synchronizer's time follows the audio
-//! device, and audio is the master; a video without one runs on the
-//! synchronizer's own clock. Each video frame is handed over when the
-//! synchronizer's time reaches its presentation time; a frame whose time
-//! passed before it was shown is replaced by the newest one due, so frames
-//! are dropped rather than the video falling behind its audio.
+//! Audio is the master clock when there is an audio track. A frame whose
+//! time passed before it was shown is replaced by the newest one due, so
+//! frames are dropped rather than the video falling behind its audio.
 //!
-//! # The thread
+//! The frame a video stops on (a pause, the end, a failure) is handed over
+//! whether the sink wants frames or not, so a picture drawn again after its
+//! video stopped shows where it stopped.
 //!
-//! Each open video is driven by a thread of its own (`bobcat-video`), which
-//! every message to it is sent from. It waits for a command from the
-//! [`AvPlayer`] handle, at most until the next frame is due, at most
-//! [`PLAYING_POLL`] while playing and [`PAUSED_POLL`] while paused, and then
-//! hands over the frame due, keeps the audio renderer fed, and notices the
-//! end: [`MediaEvent::Ended`], or a new reader from the start when it
-//! loops. The first frame is handed over and reported
-//! ([`MediaEvent::FirstFrame`], the frame's size and the asset's duration)
-//! as soon as the video opens, paused; later frames are converted only when
-//! the sink wants them, except the one the video stops on (a pause, the end,
-//! a failure), which is handed over wanted or not, so a picture drawn again
-//! after its video stopped shows where it stopped.
+//! Bytes are written to a temporary file named for their type, because
+//! `AVFoundation` reads a file by its extension. The video thread writes
+//! it, so the caller does not wait on the disk, and a write that fails
+//! arrives as [`MediaEvent::Failed`]. An `http` video is fetched by the
+//! resource system first, since an asset reader is not meant for a network
+//! source.
 //!
-//! Bytes ([`MediaSource::Bytes`]) are assigned a temporary file path named for
-//! their type on open without touching disk, then created (`create_new`) and
-//! written on the `bobcat-video` worker thread so the caller never blocks on
-//! disk IO; staging failures arrive asynchronously as [`MediaEvent::Failed`],
-//! and an RAII guard removes any created file when the worker thread exits.
-//! The player reads `file` URLs itself and nothing else ([`AvMedia::reads`]):
-//! an `http` video is fetched by the resource system first, since an asset
-//! reader is not meant for a network source.
-//!
-//! Dropping the [`AvPlayer`] tells the thread to stop; it lets go of every
-//! object as it leaves, without the dropping thread waiting for it.
-//!
-//! Messages go through `objc2`'s `msg_send!`; the C entry points of
-//! `CoreFoundation`, `CoreMedia` and `CoreVideo` are declared here, as `ImageIO`'s
-//! are in `decode/imageio.rs`.
+//! Dropping the [`AvPlayer`] tells the thread to stop without the dropping
+//! thread waiting for it.
 
 #![expect(
     unsafe_code,

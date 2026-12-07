@@ -1,118 +1,49 @@
 //! Custom elements: the per-local-name definition set, the element state
 //! machine, and the reaction queue that runs the lifecycle callbacks.
 //!
-//! A definition here is one handler per local name, not one constructed object
-//! per element: this crate has no script realm to hold instances in, so every
-//! callback names its element by [`NodeId`] and per-element state belongs to
-//! the layer that owns the payload `T`.
+//! A definition here is one handler per local name, not one constructed
+//! object per element: this crate has no script realm to hold instances in,
+//! so every callback names its element by [`NodeId`] and per-element state
+//! belongs to the layer that owns the payload `T`.
 //!
-//! Reactions are **queued, never called inline**, and drained at the end of the
-//! public mutation that raised them — HTML's `[CEReactions]` boundary. Both
-//! halves matter. Queuing is what keeps author code out of the middle of a DOM
-//! algorithm: [`Document::insert_before`] detaches unconditionally before it
-//! relinks, so a callback dispatched from inside that detach could observe one
-//! node in two parents' child lists. Draining before returning is what keeps
-//! this crate's contract uniform — slot assignment resolves inside the mutation
-//! that changed it, so nothing else here may leave work for a later "please
-//! resolve" call either.
+//! Reactions are queued, never called inline, and drained at the end of the
+//! public mutation that raised them — HTML's `[CEReactions]` boundary.
+//! Queuing keeps author code out of the middle of a DOM algorithm:
+//! [`Document::insert_before`] detaches before it relinks, so a callback run
+//! inside that detach could see one node in two parents' child lists.
+//! Draining before returning keeps the contract uniform: nothing here leaves
+//! work for a later "please resolve" call.
 //!
-//! # Scope: user-agent components, not script-defined elements
+//! Definitions are installed by the engine's own components, not by
+//! application script, so a definition always precedes every element with its
+//! tag. That removes the standard's upgrade half and the `undefined` state:
+//! [`Document::define`] panics on a definition that would arrive too late,
+//! and `:defined` matches every element. The reaction queue stays, because a
+//! lifecycle callback mutates the tree while its handler lives inside the
+//! [`Document`] being mutated. Restoring script-defined elements later is
+//! additive.
 //!
-//! Definitions here are installed by the layer above — the engine's own
-//! components — not by application script, and that single fact removes the
-//! standard's entire *upgrade* half. Upgrade exists because a script can define
-//! a tag at any moment, so an element may outlive its own definitionlessness; a
-//! definition compiled into the engine always precedes every element with its
-//! tag. [`Document::define`] therefore **requires** that, and panics rather
-//! than accepting a definition that would arrive too late to reach anything.
+//! Deliberate differences from the standard:
 //!
-//! What that removes: the `undefined` state and with it every `:defined`
-//! transition, *upgrade an element*, *try to upgrade*, the `define`-time
-//! document sweep, the replay of attributes an element already carried, and the
-//! *valid custom element name* predicate — whose only job was deciding whether
-//! a definitionless element counted as `undefined`.
+//! - Reactions run in the order they were enqueued, not grouped per element (user ruling,
+//!   2026-10-22).
+//! - A no-op `add_class`/`remove_class` raises no `attributeChangedCallback`, where a browser fires
+//!   one with `old == new`.
+//! - `disconnected_callback` receives `&Document`: it runs while the removed subtree is unlinked
+//!   but still allocated, and a mutation from inside it could re-attach that subtree, link a child
+//!   to a node about to die, or free a node its caller holds. A shared reference makes those
+//!   unrepresentable.
+//! - `slotchange` fires at this drain boundary, not at a microtask checkpoint, because this crate
+//!   owns no checkpoint.
+//! - A callback may not free a node its caller is still holding: freeing retires the id
+//!   permanently, so the caller would return a dead id.
 //!
-//! What it does **not** remove, and what a reader coming from a browser
-//! implementation will expect to be simpler than it is: the reaction queue and
-//! its drain boundary. Those exist because a lifecycle callback mutates the
-//! tree while its handler lives inside the [`Document`] being mutated, and that
-//! is true of an engine-authored handler exactly as it is of a script one.
-//!
-//! Restoring script-defined elements later is additive: it needs the
-//! `undefined` state, an upgrade reaction, and a sweep in `define`. Neither the
-//! trait nor the dispatch contract has to move.
-//!
-//! # Recorded limits
-//!
-//! - **`adoptedCallback` is unreachable, not unimplemented.** There is no `adoptNode` and no second
-//!   document: [`Document::new`] builds a private style engine per document and every
-//!   [`Node`](crate::tree::node::Node) holds a backpointer to *its* arena set, so a node cannot
-//!   change documents.
-//! - **`connectedMoveCallback` has no move primitive.** `insert_before` detaches unconditionally,
-//!   so every move is disconnect-then-connect — which is exactly the fallback the standard
-//!   synthesizes for a definition that does not implement one.
-//! - **Reactions run in the order they were enqueued, not grouped per element** (user ruling,
-//!   2026-10-22). The standard gives each element its own reaction queue and, at a drain, empties
-//!   one element's queue before the next element's, a nested drain included. Here one queue holds
-//!   every pending reaction with its element, and a scope runs its tail of it in order. The two
-//!   differ where one scope queues reactions for two elements interleaved: moving a connected
-//!   subtree holding `A` and `B` runs `A` disconnected, `B` disconnected, `A` connected, `B`
-//!   connected, where the standard runs `A`'s two, then `B`'s. They also differ where a callback
-//!   mutates an element whose reaction is still pending in the enclosing scope: the callback's own
-//!   scope runs the new reaction first (an inserted visible overlay's shadow dialog hears `open`
-//!   change before it hears it is connected), and if the callback freed that element, its pending
-//!   reaction then runs nothing.
-//! - **Customized built-ins are absent.** The registry is keyed by local name alone, so there is no
-//!   `extends`, no `is` value, and no second name to store; *look up a custom element definition*
-//!   collapses to its autonomous arm.
-//! - **Scoped registries are absent.** One registry per [`Document`], which is what *look up a
-//!   custom element registry* returns for every node in a single-document engine.
-//! - **`whenDefined`/`get`/`getName`/`upgrade(root)` are absent.** The first needs promises and an
-//!   event loop this crate does not own; the rest are diagnostics, and with no upgrade at all
-//!   `upgrade(root)` has nothing to do.
-//! - **The `failed` state and the construction-stack machinery are absent.** All of it exists to
-//!   police a JavaScript constructor that can throw, skip `super()`, or return a different object.
-//!   [`CustomElement::constructed`] returns `()` on an already-allocated node; a panic is a caller
-//!   bug that leaves the document unspecified, the same contract a panicking style flush already
-//!   has. `Constructing` is kept, because it is not about failure — it is the window in which the
-//!   constructor's own mutations enqueue nothing.
-//! - **`:defined` matches every element, always.** With no `undefined` state there is nothing for
-//!   it to distinguish, so the bit is seeded at element creation and never moves. The selector is
-//!   still answered rather than ignored, so a stylesheet using it gets the right answer for this
-//!   scope; `:not(:defined)` simply never matches, which is what makes the FOUC idiom a
-//!   script-defined-elements feature.
-//! - **A no-op `add_class`/`remove_class` reports nothing.** `DOMTokenList`'s update steps re-set
-//!   the attribute even when the token set is unchanged, so a browser fires
-//!   `attributeChangedCallback` with `old == new` for `classList.add` of a token that is already
-//!   there. Both methods early-return here before any reaction is raised, which is the divergence —
-//!   deliberate, and asserted by a test.
-//! - **`disconnected_callback` receives a shared [`Document`], not a mutable one.** It is the one
-//!   callback that runs with a free already committed: the removal that raised it drains while the
-//!   subtree is unlinked but still allocated, then frees those slots the moment the drain returns.
-//!   A mutation from inside it could re-attach the subtree being freed, link a child to a node
-//!   about to die, or free the node its caller is still holding — three hazards a mutable handle
-//!   would force every removal to detect and refuse at run time. `&Document` makes them
-//!   unrepresentable instead, and costs a teardown handler nothing it needs: its own element, its
-//!   subtree, its attributes, and its computed style are all still readable. The other three
-//!   callbacks keep `&mut Document`; none of them runs with a free pending.
-//! - **`slotchange` fires at this drain boundary, not at a microtask checkpoint.** The standard
-//!   collects every slot whose assigned nodes changed in a *signal slots* set and fires
-//!   `slotchange` at each one from the mutation-observer microtask (DOM §4.2.2.5, "notify mutation
-//!   observers"). This crate owns no checkpoint, so the set is fired where the reactions drain
-//!   instead: once the outermost mutation's reactions have run, in signal order, each slot once,
-//!   through [`Document::dispatch_element_event`] — after the free, for a removal that frees. A
-//!   slot signalled while the set is being fired is fired after it, as the next checkpoint would.
-//! - **A callback may detach any node, but may not free one its caller is still holding.**
-//!   [`Document::create_element`] and the constructor call pin the id they will still be naming
-//!   once the drain returns, and [`Document::drop_element`]/[`Document::drop_subtree`] refuse to
-//!   free a pinned node. Not a convenience limit: freeing retires the id permanently, so without
-//!   the pin a callback that frees the node under construction hands its caller a dead id — an
-//!   element the mutation is about to link into the tree and return, that already resolves to
-//!   nothing.
-//! - **A panicking callback leaves the document unspecified but not wedged.** The depth token
-//!   balances its counter on the unwinding path and records that the frame was abandoned, so the
-//!   next mutation discards the leftovers silently rather than blaming itself, while a scope in
-//!   this crate that simply forgot to drain still trips the debug assertion.
+//! Absent: `adoptedCallback` (there is no second document),
+//! `connectedMoveCallback` (every move is disconnect then connect, the
+//! standard's own fallback), customized built-ins, scoped registries,
+//! `whenDefined` (it needs promises and an event loop this crate does not
+//! own), and the `failed` state, which polices a JavaScript constructor that
+//! can throw.
 
 use std::cell::Cell;
 use std::num::NonZeroU32;

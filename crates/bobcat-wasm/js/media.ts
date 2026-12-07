@@ -2,20 +2,16 @@
 // `<video>` per video the engine opened, whose frames go to the Render
 // Worker as `VideoFrame`s. An `HTMLVideoElement` exists only where a
 // `Document` does, so this half lives beside the facade; the Render Worker's
-// half (`src/platform/media.rs`) holds each video's picture and sends the
-// instructions this carries out.
+// half (`src/platform/media.rs`) holds each video's picture.
 //
-// - A frame is taken whenever the element presents one, with
-//   `requestVideoFrameCallback`, and the first one at `loadeddata`, so a
-//   paused video shows its first frame. `new VideoFrame(video)` copies
-//   nothing: it refers to the decoded frame, and the transfer hands it to the
-//   Render Worker, which closes it.
-// - The element's own clock paces the frames: the browser plays the audio and
-//   presents each frame against it.
-// - A `play()` the browser rejects — an unmuted play outside a user gesture,
-//   under the autoplay rules — is reported as the video's `error` as it is.
-//   Nothing works around it. An `AbortError`, a `play()` a `pause()` or a
-//   `close` interrupted, is no failure and is not reported.
+// The element's own clock paces the frames: the browser plays the audio and
+// presents each frame against it. `new VideoFrame(video)` refers to the
+// decoded frame rather than copying it.
+//
+// A `play()` the browser rejects under the autoplay rules is reported as the
+// video's `error` as it is; nothing works around it. An `AbortError` (a
+// `play()` that a `pause()` or a `close` interrupted) is no failure and is
+// not reported.
 
 import type {
   FacadeMessage,

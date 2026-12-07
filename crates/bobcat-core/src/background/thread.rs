@@ -1,7 +1,7 @@
 //! `bobcat-workers`: the thread the group's worker realms live on.
 //!
 //! It owns one `QuickJS` runtime, a task set per live worker, and nothing
-//! else at all — no document, no style pool, no fetcher.
+//! else: no document, no style pool, no fetcher.
 //!
 //! It is one engine thread of [`crate::jobs`], the same shape `bobcat-main` is,
 //! which is what lets an in-band [`WorkerMessage::Terminate`] end a realm whose
@@ -9,44 +9,18 @@
 //!
 //! A worker takes the shape a view has on `bobcat-main`, for the same reason:
 //! each thing it can wait for is a task of its own, and tokio is what polls,
-//! parks and wakes them. An owner ([`serve_worker`]) waits only for the end;
-//! [`boot_worker`] opens the realm as the worker's first job, the way a view's
-//! realm opens as its first; [`consume_messages`], started beside that job,
-//! is the one ordered consumer of what is posted; one [`owner::load_module`]
-//! task per module the realm asked its host for, its own script among them,
-//! awaits that answer and completes it; [`serve_clock`] owns this realm's one
-//! pinned sleep and watches the runtime-wide checkpoint generation, because the
-//! job queue every worker realm here drains is the runtime's and a sibling's
-//! entry can finish this realm's jobs. Every one of them reaches the realm
-//! through [`owner::enter`], the driver a worker shares with every view, which
-//! queues one job: it runs one synchronous operation and then the driver's
-//! epilogue, which settles what it left owing — the timers that came due, a
-//! `close()` it may have called, the root module finishing, the module
-//! requests and futures it left waiting, the next deadline, and the checkpoint
-//! generation as of that entry. What a worker adds to that epilogue is its
-//! [`RealmOwner`] impl. What a failure in a worker's realm is reported as —
-//! `Errored`, or a `Failed` that ends the worker — is the worker table in
-//! [`policy`], read by the scene the failure happened in, and every report
-//! here goes through [`policy::report`]; a panic is that table's Panic row,
-//! whether the worker's own owner saw it or the thread did.
+//! parks and wakes them. Every task reaches the realm through
+//! [`owner::enter`], the driver a worker shares with every view. Each worker
+//! realm's [`serve_clock`] also watches the runtime-wide checkpoint
+//! generation, because the job queue every worker realm here drains is the
+//! runtime's and a sibling's entry can finish this realm's jobs. Every
+//! failure report goes through [`policy::report`], so a worker's failure is
+//! classified by the same table whether its owner or the thread saw it.
 //!
-//! A worker's tasks, the token that ends them and the latch this thread reads
-//! are one [`Lifetime`], the same helper a view on `bobcat-main` is built
-//! from. Its token belongs to this worker; the MTS object's termination or
-//! collection sends `Terminate`, while releasing the MTS realm closes its
-//! channel. There is no app-specific destruction path on this thread.
-//!
-//! The `select!`s on this thread are of five kinds, and none of them
-//! dispatches anything:
-//!
-//! - the top loop's own turn, waiting on its `main` task finishing versus a job having been pushed;
-//! - [`serve_workers`], which is that `main` task, waiting on attach versus join;
-//! - each [`serve_worker`], waiting on its worker's [`Lifetime`]: the end, versus the next task of
-//!   that worker to finish;
-//! - each [`consume_messages`]' wait on what is posted, versus the realm's root module finishing
-//!   until it has — one task's wait rather than a scheduler;
-//! - one [`serve_clock`] per live worker realm, waiting on its deadline, the re-arm that moves it,
-//!   and a sibling's checkpoint.
+//! There is no app-specific destruction path on this thread: the MTS
+//! object's termination or collection sends `Terminate`, and releasing the
+//! MTS realm closes the worker's channel. None of the `select!`s on this
+//! thread dispatches anything.
 
 use std::cell::{Cell, RefCell};
 use std::panic::AssertUnwindSafe;
@@ -56,7 +30,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use quickjs_rust_bridge::{HostArgument, HostValue};
 use rustc_hash::FxHashMap;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{self, JoinError, JoinSet};
 use tokio_util::sync::CancellationToken;
 
@@ -125,6 +99,7 @@ fn serve(
             commands,
             thread.handle(),
             Rc::clone(&reporters),
+            Arc::clone(trapped),
         ));
     }));
     if let Err(payload) = served {
@@ -141,8 +116,10 @@ async fn serve_workers(
     mut commands: mpsc::UnboundedReceiver<WorkerCommand>,
     thread: JsThreadHandle,
     reporters: Reporters,
+    trapped: Arc<AtomicBool>,
 ) {
     let mut workers = JoinSet::new();
+    let mut idle_waiters: Vec<oneshot::Sender<bool>> = Vec::new();
     loop {
         tokio::select! {
             command = commands.recv() => match command {
@@ -157,12 +134,25 @@ async fn serve_workers(
                     );
                     reporters.borrow_mut().insert(handle.id(), reporter);
                 }
+                Some(WorkerCommand::WaitIdle(reply)) => {
+                    if workers.is_empty() {
+                        let _ = reply.send(!trapped.load(Ordering::Acquire));
+                    } else {
+                        idle_waiters.push(reply);
+                    }
+                }
                 #[cfg(test)]
                 Some(WorkerCommand::Panic) => panic!("the test asked the worker thread to trap"),
                 None => break,
             },
             Some(finished) = workers.join_next_with_id(), if !workers.is_empty() => {
                 finish_worker_task(&js, &thread, finished, &reporters);
+                if workers.is_empty() && !idle_waiters.is_empty() {
+                    let healthy = !trapped.load(Ordering::Acquire);
+                    for waiter in idle_waiters.drain(..) {
+                        let _ = waiter.send(healthy);
+                    }
+                }
             }
         }
     }
@@ -827,6 +817,7 @@ mod tests {
                 receiver,
                 thread.clone(),
                 Rc::default(),
+                Arc::default(),
             ));
             let (messages, incoming) = mpsc::unbounded_channel();
             let (events, _events) = mpsc::unbounded_channel();
@@ -879,6 +870,7 @@ mod tests {
                 receiver,
                 thread.clone(),
                 Rc::default(),
+                Arc::default(),
             ));
             let (_messages, incoming) = mpsc::unbounded_channel();
             let (events, mut reported) = mpsc::unbounded_channel();

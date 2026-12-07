@@ -94,12 +94,16 @@ sole `*__main-thread` as one. A page's view names `<U>/root.js` as its entry,
 sheet and `U` as its `ViewSources::card_url`; a fetched container's StyleInfo
 is registered, never asked for by a lazy component, and adopted only by a
 `<frame src>` boot into the frame's shadow root. Scripts are collected per URL: one text at
-one URL deduplicates, two texts — or a sheet URL a script also reaches — is
+one URL deduplicates, identical wrapped texts across dual-registered URLs
+(`P/n` and `P/n.js`, whether from `custom_sections` + `manifest` or bare-name
+manifest aliasing) share one `Arc<str>` allocation in `Scripts::interned`, two
+texts — or a sheet URL a script also reaches — is
 `SourceError::ConflictingSection`, and a URL that cannot be a base is
 `SourceError::OpaqueContainerUrl`. The native decoder files each custom
 source section `n` as both `custom_sections[n]` and manifest `/n`, so its
 body is at `P/n.js` and at `P/n`: two modules, evaluated twice if a card asks
-by both. Re-registering `U` with new bytes replaces what the new container
+by both, sharing the same `Arc<str>` and registered `Bytes` backing buffer.
+Re-registering `U` with new bytes replaces what the new container
 names and leaves any URL only the old one had. A page's non-root Lepus chunk
 named `main-thread` or `*__main-thread` takes the section shape, an ES module,
 so `__LoadLepusChunk` on it evaluates it and reports a `TypeError`, or a

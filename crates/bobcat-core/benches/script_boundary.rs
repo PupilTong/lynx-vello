@@ -7,27 +7,16 @@
 //! ReactLynx-shaped operation, not a microbenchmark of a member.
 //!
 //! Each case boots its own realm outside the timed region, so what is timed is
-//! the operation and not `QuickJS` startup or the PAPI's own evaluation.
-//!
-//! The update cases define their step as a module-level function `step` in one
-//! untimed module evaluation, which also arms `setTimeout(step, 0)`. Before
-//! that, the setup fires one empty timer, so the realm has already resolved the
-//! `__BobcatRunTimer` export once, as a running view has. The timed
-//! region is `ScriptHarness::run_due_timers`, the entry a view's realm task
-//! fires due timers through: it takes the due timer from the schedule, calls
-//! the `__BobcatRunTimer` export, which looks the callback up in the realm's
-//! timer table and calls it, and runs the batch epilogue every realm entry
-//! runs. No step compiles or links a module inside the timed region.
-//! `call_empty_step` times the same entry with a step that does nothing, so
-//! the entry's own cost can be read beside the others.
+//! the operation and not `QuickJS` startup or the PAPI's own evaluation. An
+//! update case defines its step and resolves the timer export before timing,
+//! so no step compiles or links a module inside the timed region, and times
+//! the entry a view's realm fires due timers through. `call_empty_step` times
+//! that entry with a step that does nothing, so the entry's own cost can be
+//! read beside the others.
 
 use std::sync::Arc;
 
 use bobcat_core::bench_support::ScriptHarness;
-
-fn main() {
-    divan::main();
-}
 
 const ROWS: usize = 200;
 

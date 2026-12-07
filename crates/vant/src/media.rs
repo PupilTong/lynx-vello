@@ -1,24 +1,15 @@
 //! The media capability: a platform's own player, which opens a video for
 //! one picture and publishes its frames.
 //!
-//! The engine has no video decoder of its own. A [`Media`] opens a source
-//! with the platform's player (`AVFoundation` natively on macOS, an
-//! `HTMLVideoElement` in the browser) and answers a [`MediaPlayer`] that
-//! takes the four commands an element sends it. What the player produces
-//! goes to a [`MediaSink`] the caller handed it: each new frame, which the
-//! sink publishes into the picture's slot, and the three things a player
-//! reports ([`MediaEvent`]): its first frame with the video's natural size,
-//! the end of playback, and a failure.
+//! The engine has no video decoder of its own, so playback is the
+//! platform's player.
 //!
 //! The player owns the clock. Its audio is the master, and a frame is
 //! handed over when the player says it is due; nothing on the painter's
-//! thread decodes or waits. A sink that says it wants no frames
-//! ([`MediaSink::wants_frames`], a picture no view draws) may be handed
-//! none while the player keeps playing, but is handed the frame the video
-//! stops on (a pause, the end), so the picture shows it when drawn again.
-//!
-//! A platform with no player names [`NoMedia`], whose every open fails with
-//! [`MediaErrorKind::Unsupported`].
+//! thread decodes or waits. A sink that says it wants no frames (a picture
+//! no view draws) may be handed none while the player keeps playing, but is
+//! handed the frame the video stops on, so the picture shows it when drawn
+//! again.
 
 use std::time::Duration;
 

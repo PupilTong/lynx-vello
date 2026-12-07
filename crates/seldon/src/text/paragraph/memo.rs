@@ -1,13 +1,11 @@
 //! The break memo: which constraints a retained paragraph has already
 //! answered, and which one its committed lines were broken at.
 //!
-//! A container asks one paragraph several constraints per pass —
-//! max-content, min-content, a trial width, the used width — and only the
-//! committed one is what paint reads. [`BreakMemo`] keeps the last
-//! [`MEASURED_BREAKS`] answers so a repeated question is answered without
-//! re-entering parley, and records the committed constraint so a probe that
-//! moved the retained layout can be undone. The consumer owns the layout and
-//! the result; this owns only the bookkeeping, so every paragraph consumer
+//! A container asks one paragraph several constraints per pass, and only the
+//! committed one is what paint reads. The memo answers a repeated question
+//! without re-entering parley and records the committed constraint so a probe
+//! that moved the retained layout can be undone. The consumer owns the layout
+//! and the result; this owns only the bookkeeping, so every paragraph consumer
 //! runs the same probe/commit protocol over it.
 
 use crate::geometry::Size;

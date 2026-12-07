@@ -2,158 +2,49 @@
 //! the IME composition over a host's committed paragraph, and the commands a
 //! keyboard, a pointer and a platform input method apply to it.
 //!
-//! `docs/editable-text-design.md` is the design; this module is its first
-//! part (PR E1). The browser standard is the model throughout: HTML's
-//! `contenteditable`, its focus update steps, the Selection/caret model, and
-//! the event sequences of UI Events and Input Events Level 2. `terminus`
-//! dispatches nothing ([`crate::event`]), so every event a change owes is
-//! *reported* — focus changes through [`Document::take_focus_events`], edit
-//! events in the [`EditOutcome`] of the command that caused them — for the
-//! embedder to dispatch.
+//! `docs/editable-text-design.md` is the design. The browser standard is the
+//! model throughout: HTML's `contenteditable`, its focus update steps, the
+//! Selection/caret model, and the event sequences of UI Events and Input
+//! Events Level 2. `terminus` dispatches nothing ([`crate::event`]), so every
+//! event a change owes is reported for the embedder to dispatch.
 //!
-//! # Editing host
+//! Editing does not decide how the host is laid out: its text is edited in
+//! whichever paragraph its element kind and `display` give it (`paragraph`).
+//! The embedder's UA sheet only defaults the host's `white-space` to
+//! `pre-wrap`, so typed spaces and line breaks show.
 //!
-//! An element whose `contenteditable` attribute is present and is not
-//! `"false"` (ASCII case-insensitive) is an editing host
-//! ([`Document::is_editing_host`]). `"true"`, `""` and `"plaintext-only"` all
-//! mean plain-text editing here. Its **value** is the concatenation of its
-//! direct text-node children, in content-walk order.
-//!
-//! Editing does not decide how the host is laid out: the host keeps the
-//! layout its element kind and its `display` give it, and its text is
-//! edited in whichever paragraph that is (`paragraph`): a Lynx text
-//! element's own Lynx paragraph, a block container's own inline formatting
-//! context, or — for a flex, grid, linear or relative host such as a
-//! `view` — the inline formatting context of the anonymous block box around
-//! its loose text. The embedder's UA sheet only defaults the host's
-//! `white-space` to `pre-wrap`, so typed spaces and line breaks show; an
-//! author may override it, and a `display: none` host simply cannot be
-//! focused.
-//!
-//! The first edit that changes the value normalizes the host to exactly one
-//! text node: the first text child takes the whole new value and the others
-//! are removed from the host (unlinked, not freed: whoever minted them still
-//! owns them), or a text node is created when the host has none.
-//!
-//! A host with an element child is **read-only** here: every command that
-//! would change its value is refused ([`EditOutcome::applied`] is `false`).
-//! Rich-text editing of nested elements is deferred (the design's
-//! "Deferred" list).
-//!
-//! # Focus
-//!
-//! A document has at most one focused element ([`Document::focused`]). Only
-//! connected editing hosts that are being rendered are focusable.
-//! [`Document::focus`] and [`Document::blur`] run HTML's focus update steps
-//! in their simplest form and queue `blur`, `focusout`, `focus`, `focusin`
-//! ([`FocusEvent`]) in that order; the focused element matches `:focus`
-//! (`ElementState::FOCUS`). When the focused element leaves the document,
-//! stops being an editing host or stops being rendered (`display: none` on
-//! it or an ancestor), focus is dropped with no event, as HTML's focus
-//! fixup rule does.
+//! A host with an element child is read-only: rich-text editing of nested
+//! elements is deferred (the design's "Deferred" list). The first edit that
+//! changes the value normalizes the host to one text node; the text nodes it
+//! removes are unlinked, not freed, because whoever minted them owns them.
 //!
 //! A host keeps its selection while it is not focused, as a browser's text
-//! control keeps `selectionStart`/`selectionEnd` across a blur: losing focus,
-//! with or without events, retains the session's selection as value offsets,
-//! [`Document::set_host_value`] on a host that is not focused replaces it, and
-//! the next [`Document::focus`] restores it, clamped to the value as it is
-//! then. A host that was never focused nor written has none, and focusing it
-//! places a collapsed caret at the start, as HTML's `contenteditable` focus
-//! does. [`Document::host_selection`] reads either form. A host that stops
-//! being an editing host keeps its retained selection, as a read-only
-//! control keeps its own; freeing the host drops it.
+//! control keeps `selectionStart`/`selectionEnd` across a blur. That retained
+//! selection is not the document's selection.
 //!
-//! # The document's selection
-//!
-//! The Selection API gives a document one selection. Here it is the one
-//! session the document holds, and the element that session is in is the
-//! **selection host** ([`Document::selection_host`]): the focused editing
-//! host, or a **selectable element** selected without focus. An element is
-//! selectable when the used value of its `user-select` is not `none`
-//! (css-ui-4 "Content Selection", [`Document::is_user_selectable`]) and it
-//! establishes a committed paragraph; [`Document::selectable_root_of`]
-//! finds the one a node is in. [`Document::begin_selection`] starts a session
-//! in one — after blurring a focused editing host, with that host's focus
-//! events, as a browser's press on content that cannot be focused blurs the
-//! focused element — and [`Document::clear_selection`] ends it; focusing an
-//! editing host replaces it. With no session the document has no selection
-//! (a browser's `rangeCount` 0), and [`Document::selection`] answers `None`.
-//! This is a simplification of the standard: a browser keeps the document's
-//! ranges after a script's `blur()` and lets a selection cross elements,
-//! while here a session ending — a blur, focus moving to another host, the
-//! fixup rule — ends the document's selection too, and a selection stays in
-//! one paragraph. A host's own retained selection
-//! ([`Document::host_selection`]) is a text control's
-//! `selectionStart`/`selectionEnd`, a different thing, and is not the
-//! document's.
-//!
-//! The session's **selection text** is what its offsets index: a focused
-//! host's value, or, for a selectable element, the source text of its
-//! paragraph — every run of its flattened content in order, DOM text and
-//! generated `content` alike, with one U+FFFC per atomic inline box (an
-//! inline `image` or `view`) — so its UTF-16 units are exactly the
-//! paragraph's source units. That text is rebuilt on demand by the flatten
-//! walk layout runs, never stored, so a selectable element costs nothing
-//! while it is not selected. A selectable element is read only: the pointer
-//! and movement commands work over its paragraph, nested scopes and atoms
-//! included, and every command that would change a value or compose text is
-//! refused. Its session ends, with the flag set and no event, when the
-//! element leaves the document, computes `user-select: none`, stops being
-//! rendered or loses its paragraph, and when it is freed.
-//!
-//! [`Document::selection`] reports the two boundary points apart, as UTF-16
-//! offsets into the selection text: `anchor` where the selection was
-//! started, `focus` where it was extended to, so `focus < anchor` is a
-//! backward selection.
+//! The document's one selection is one session in one element: the focused
+//! editing host, or a selectable element selected without focus. This
+//! simplifies the standard: a browser keeps the document's ranges after a
+//! script's `blur()` and lets a selection cross elements, while here a
+//! session ending ends the document's selection too, and a selection stays in
+//! one paragraph. A selectable element's selection text is rebuilt on demand
+//! by the flatten walk layout runs, never stored, so a selectable element
+//! costs nothing while it is not selected.
 //!
 //! Every change of the document's selection sets one flag, the Selection
-//! API's "has scheduled selectionchange event" (HTML keeps the same flag on
-//! each document and text control): a session starting ([`Document::focus`],
-//! [`Document::begin_selection`]) or ending (a blur,
-//! [`Document::clear_selection`], the fixup rule), an applied command that
-//! changed the value or left a selection other than the one held
-//! ([`Document::commit_editing`]), and a value write to the focused host that
-//! changed the value or the selection ([`Document::set_host_value`]). A
-//! layout pass that places a pending selection in the new paragraph changes
-//! no offsets and sets nothing. The flag is a single bit, so any number of
-//! changes before the embedder takes it ([`Document::take_selectionchange`])
-//! owe one `selectionchange`, which the embedder fires at the document node
-//! (not bubbling, not cancelable), as the standard queues one task per set
-//! flag. `terminus` dispatches nothing.
+//! API's "has scheduled selectionchange event", so any number of changes
+//! before the embedder takes it owe one `selectionchange`, as the standard
+//! queues one task per set flag.
 //!
-//! # Selection and composition
-//!
-//! The selection is a parley [`Selection`] over the selection host's
-//! committed paragraph, refreshed after every layout pass
-//! ([`Selection::refresh`]). A
-//! command that changes the value cannot address the new text in the old
-//! layout, so it leaves the selection as byte offsets into the new value
-//! until the next layout pass places it in the new paragraph. The
-//! composition is a byte range into the value, kept beside the selection.
-//!
-//! The paragraph's bytes are not the value's: white space the paragraph
-//! collapses, an inline box's edges and a truncation tail all move them.
-//! Every conversion goes through the paragraph's source map, whose source
-//! units are the value's UTF-16 units (`paragraph`). Where the layout does
-//! not show part of the value — past a `text-maxline`/`text-maxlength` cut —
-//! a command that must measure there is refused. A paragraph that is not
-//! built from the value alone (generated `content`, an element child) leaves
-//! only `SetSelection` and `SelectAll`, which work on value offsets alone.
-//! A host that establishes its own paragraph (a Lynx text element, a block
-//! container) always has one: with no content, that paragraph lays out one
-//! empty line of the host's strut, so the host is one line tall and its
-//! caret sits on that line, as an HTML text control is never shorter than
-//! one line. A text control's editor keeps that line when editing is turned
-//! off and it is no longer a host: its component marks it
-//! ([`Document::set_has_line_if_empty`]), as Blink's inner editor's UA style
-//! does; every other empty paragraph lays out no line. A host with no paragraph — a flex, grid,
-//! linear or relative host that is empty, or holds only white space it does not render — is
-//! edited on value offsets alone, a cluster being one code point there.
-//!
-//! Commands that read the layout — pointer placement, caret movement,
-//! cluster and word deletion — run a layout pass first
-//! ([`Document::layout`]), as an editor must before it measures. Commands
-//! that work on offsets alone do not.
+//! A command that changes the value cannot address the new text in the old
+//! layout, so it leaves the selection as offsets into the new value until the
+//! next layout pass places it. The paragraph's bytes are not the value's, so
+//! every conversion goes through the paragraph's source map, and a command
+//! that must measure where the layout does not show the value (past a
+//! truncation cut) is refused. An empty host paragraph lays out one line of
+//! the host's strut, as an HTML text control is never shorter than one line.
+//! Commands that read the layout run a layout pass first, as an editor must
+//! before it measures.
 
 mod command;
 mod input_state;

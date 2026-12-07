@@ -27,10 +27,6 @@ use stylo::values::specified::font::{FONT_MEDIUM_PX, QueryFontMetricsFlags};
 use stylo_traits::{CSSPixel, DevicePixel};
 use terminus::link::{Document, NodeId, ShadowRootMode, StylesheetOrigin};
 
-fn main() {
-    divan::main();
-}
-
 #[derive(Debug)]
 struct BenchFontMetricsProvider;
 

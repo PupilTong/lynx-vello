@@ -1,18 +1,12 @@
 //! Cut computation for `text-maxline` / `text-maxlength` truncation.
 //!
 //! The algorithm is the web reference implementation's slow path
-//! (`XTextTruncation.ts`), verified against its source: the maxline candidate
-//! is backed off — three units for the dots, fewer on a short line, or by the
-//! freed width the inline-truncation content needs — while the maxlength
-//! candidate is never backed off; the final cut is the minimum of the two,
-//! and the dot count decided by the maxline branch applies to whichever
-//! candidate wins, as it does on the web. Truncation content shows only on
-//! maxline overflow, and its presence suppresses the dots marker for every
-//! cut. All cut arithmetic runs against the line's *visible* end — trailing
-//! collapsed whitespace neither counts toward the back-off nor toward the
-//! freed width, matching the web's rect-derived line ranges. Retreat works at
-//! cluster granularity rather than the web's raw UTF-16 stepping, so a cut
-//! never splits a surrogate pair or grapheme — a recorded deviation.
+//! (`XTextTruncation.ts`), verified against its source, including how the
+//! maxline and maxlength candidates combine and which marker shows. All cut
+//! arithmetic runs against the line's *visible* end, matching the web's
+//! rect-derived line ranges. Retreat works at cluster granularity rather than
+//! the web's raw UTF-16 stepping, so a cut never splits a surrogate pair or
+//! grapheme — a recorded deviation.
 
 use parley::Layout;
 

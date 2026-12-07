@@ -4,37 +4,16 @@
 //! All four are `&self` reads, so every case shares one committed document and
 //! times nothing but the query.
 //!
-//! Four of the groups are **paired A/B**, because each one prices something
-//! `src/style/query.rs` records as deliberately absent, and a lone number would
-//! not say whether the absence is what made it slow:
+//! Most groups are paired A/B, because each prices something
+//! `src/style/query.rs` records as deliberately absent (the id map, the
+//! subtree bloom filter), and a lone number would not say whether the absence
+//! is what made it slow: the gap between the two sides is what the index
+//! would buy. The descendant pair shares its rightmost compound, which the
+//! bloom filter is built from, so it isolates the ancestor walk instead.
 //!
-//! - `query_selector_id_{first,last}` — **no id map.** Both resolve a unique `#id` through
-//!   `QueryFirst`. The first is the first row in tree order and the second is the last, so one
-//!   exits on the first element it visits and the other walks every row. With
-//!   [`TDocument::elements_with_id`](stylo::dom::TDocument::elements_with_id) implemented both
-//!   would be a hash lookup, so the gap between the two — and how it grows with the row argument —
-//!   is exactly what that index would buy.
-//! - `query_selector_all_class_{present,absent}` — **no subtree bloom filter.** Both are a bare
-//!   `.class`, the shape `query_selector_single_query` filters through
-//!   [`bloom_may_have_hash`](stylo::dom::TElement::bloom_may_have_hash). One class is on a quarter
-//!   of the rows, the other is on nothing, and both pay the same full walk: the default
-//!   [`subtree_bloom_filter`](stylo::dom::TElement::subtree_bloom_filter) is `u64::MAX`, so the
-//!   check is always true and `RejectSkippingChildren` never fires. A populated filter would
-//!   collapse the absent side to a single rejected root, so that number is what it would save,
-//!   against a present-class control where the walk is required either way.
-//! - `query_selector_all_descendant_{hit,miss}` — the **ancestor walk**, which is a different thing
-//!   from the filter above. `.hot row` and `.absent row` share the rightmost `row`, and the filter
-//!   is built from the *rightmost* compound, so no bloom would separate these two; what differs is
-//!   only how far the ancestor walk climbs before it succeeds or gives up.
-//! - `query_selector_{first,all}_class` — `QueryFirst` against `QueryAll` on one selector and one
-//!   tree: the cost of an early exit against a full walk plus result collection.
-//!
-//! `matches_{simple,complex}` is the per-call floor — one element, no traversal
-//! — so it is dominated by the parse all four entry points repeat on every
-//! call; nothing here caches a parsed `SelectorList` the way Gecko's
-//! `nsINode::QuerySelector` does. The `query_selector_all_*` selector shapes
-//! are that same parse plus a full walk, so the difference is what the matcher
-//! costs per element.
+//! The `matches_*` cases are dominated by the selector parse, which every
+//! entry point repeats on every call; nothing here caches a parsed
+//! `SelectorList` the way Gecko's `nsINode::QuerySelector` does.
 
 use divan::black_box;
 use divan::counter::ItemsCount;
@@ -51,10 +30,6 @@ use stylo::values::computed::{CSSPixelLength, Length};
 use stylo::values::specified::font::{FONT_MEDIUM_PX, QueryFontMetricsFlags};
 use stylo_traits::{CSSPixel, DevicePixel};
 use terminus::link::{Document, NodeId, StylesheetOrigin};
-
-fn main() {
-    divan::main();
-}
 
 #[derive(Debug)]
 struct BenchFontMetricsProvider;

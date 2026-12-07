@@ -6,10 +6,8 @@
 //! the *post-collapse* string. This module owns both spaces and the mapping
 //! between them. The map is a segment list proportional to structure (runs,
 //! boxes, collapse events), never a second copy of the text: intra-segment
-//! queries re-decode the one normalized `String` the paragraph needs anyway.
-//! Every lookup is a binary search over the segments, and an intra-segment
-//! offset is either arithmetic, in an ASCII or a masked segment, or a decode
-//! of at most [`VERBATIM_DECODE`] bytes, the longest a segment with any other
+//! queries re-decode the one normalized `String` the paragraph needs
+//! anyway, and the decode is bounded by the longest segment a non-ASCII
 //! character grows.
 //!
 //! The collapse rules are css-text-3 §4.1's, with two additions: source-unit
@@ -17,38 +15,15 @@
 //! and resets the after-break state, the way parley's tree builder treats an
 //! inline box).
 //!
-//! `white-space-collapse` is per run. Under `preserve` nothing collapses:
-//! every space, tab and carriage return emits one byte and every segment
-//! break is a preserved break, so the only thing the mode changes is which
-//! source units survive — never how they are counted. A preserved tab is
-//! emitted as a space and listed in [`NormalizedBlock::tabs`]; its advance is
-//! the tab stop's business (`super::tab`), not the glyph's.
+//! `white-space-collapse` changes only which source units survive — never how
+//! they are counted. A preserved tab's advance is the tab stop's business
+//! (`super::tab`), not the glyph's. A run under `-webkit-text-security` is
+//! masked before any of that, so it opens no collapsible span and forces no
+//! break.
 //!
-//! A run under `-webkit-text-security` ([`TextRunItem::text_security`]) is
-//! masked before any of that: every source character, white space and
-//! newlines included, emits one mask character, so the run opens no
-//! collapsible span and forces no break. Its characters are a
-//! [`SegmentKind::Masked`] segment, whose offsets in both spaces are
-//! arithmetic: one mask of [`MASK_BYTES`] bytes per source character, and
-//! one or two units each.
-//!
-//! [`WhiteSpaceProcessing::Verbatim`] is the native Lynx `<text>`: no run's
-//! `white-space-collapse` is read, every run is processed as `preserve`, and
-//! with `first_line_only` everything after the first forced break is dropped
-//! from the text while its source units stay counted.
-//!
-//! Two hooks serve a consumer that marks places in its content and lays
-//! text of its own in there:
-//!
-//! - A marker ([`InlineItem::Marker`]) counts no source unit, emits no text, and leaves white space
-//!   collapsing as it would be without it. The normalizer reports where each one fell
-//!   ([`MarkerAt`]): the text length when it was met, and the collapsible white space sequence open
-//!   then, with whether that sequence kept its space ([`MarkerPlaces::space_kept`]). The report is
-//!   returned beside the block, not kept in it.
-//! - [`NormalizedBlock::splice`] inserts consumer text into the normalized text after the fact:
-//!   bytes with no source unit, each shaped in a style of its own, returned as [`InsertedSegment`]s
-//!   for the consumer to keep (`super::Additions::inserted`). Every offset a caller reads is
-//!   unchanged by them.
+//! Markers and spliced segments let a consumer mark places in its content and
+//! lay text of its own in there; neither counts a source unit, so every
+//! offset a caller reads is unchanged by them.
 
 use core::ops::Range;
 

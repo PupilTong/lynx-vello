@@ -1,20 +1,13 @@
 //! Matching-relevant mutation, with its style invalidation baked in.
 //!
-//! Element state is set through [`Document::add_element_state`] and its
-//! inverse, and a change restyles only when some rule of the style data that
-//! applies to the element selects on that state. The two pointer states are set
-//! by chain: [`Document::set_active_target`] and [`Document::set_hover_target`]
-//! give `ElementState::ACTIVE` (`HOVER`) to the target and to each of its
-//! flat-tree ancestor elements (Selectors 4 §9.1 and §9.2: an element matches
-//! when a flat-tree descendant of it does), record the chain they set, and
-//! clear the previous call's chain where it is not in the new one, so a node
-//! reparented since is cleared where it was set and a freed one is skipped. A
-//! document has one chain per state: the last call wins, whichever pointer
-//! made it. [`Document::depends_on_element_state`] answers whether any style
-//! data of the document, or of any shadow tree, selects on a state, without
-//! walking elements: the document's origins are asked directly, and each
-//! shadow tree's states are recorded after every change to its sheets and
-//! counted per state in the document ([`StateDependents`]).
+//! A state change restyles only when some rule that applies to the element
+//! selects on that state, and whether any style data selects on a state is
+//! answered without walking elements. The pointer states are set by chain to
+//! the target and its flat-tree ancestors (Selectors 4 §9.1 and §9.2: an
+//! element matches when a flat-tree descendant of it does). The previous
+//! chain is recorded and cleared where it was set, so a node reparented since
+//! is cleared correctly and a freed one is skipped. A document has one chain
+//! per state: the last call wins, whichever pointer made it.
 
 use std::borrow::Cow;
 use std::sync::LazyLock;
@@ -943,12 +936,17 @@ fn build_snapshot<T>(node: &Node<T>, style_text: bool) -> Snapshot {
         if matches!(name.0.as_ref(), "id" | "class") {
             continue;
         }
-        let value = if style_text || *name != *STYLE {
-            node.attribute_text(name, stored).into_owned()
+        let attr_value = if *name == *PART {
+            AttrValue::from_serialized_tokenlist(stored.clone())
         } else {
-            stored.clone()
+            let value = if style_text || *name != *STYLE {
+                node.attribute_text(name, stored).into_owned()
+            } else {
+                stored.clone()
+            };
+            AttrValue::String(value)
         };
-        attrs.push((attr_identifier(name.clone()), AttrValue::String(value)));
+        attrs.push((attr_identifier(name.clone()), attr_value));
     }
     let mut snapshot = Snapshot::new();
     snapshot.state = Some(node.element_state());
@@ -1481,5 +1479,34 @@ mod tests {
             !doc.dom.depends_on_element_state(ACTIVE),
             "its host freed, no shadow tree selects on it"
         );
+    }
+
+    #[test]
+    fn part_attribute_mutation_exercises_snapshot_is_part_invalidation() {
+        let mut doc = Doc::with_css(
+            "host::part(badge) { background-color: rgb(10, 20, 30) } \
+             host::part(badge):hover { color: rgb(255, 0, 0) }",
+        );
+        let root = doc.root;
+        let host = doc.el(root, "host");
+        let shadow = doc
+            .dom
+            .attach_shadow(host, crate::tree::shadow::ShadowRootMode::Open);
+        doc.dom.add_shadow_stylesheet(
+            shadow,
+            "view { color: rgb(0, 0, 255); background-color: rgb(0, 0, 0) }",
+        );
+        let child = doc.el(shadow, "view[part=badge]");
+        doc.dom
+            .add_element_state(child, stylo_dom::ElementState::HOVER);
+        doc.flush();
+        assert_eq!(doc.color(child), crate::test_common::rgb(255, 0, 0));
+        assert_eq!(doc.value(child, "background-color"), "rgb(10, 20, 30)");
+
+        doc.dom.set_attribute(child, "part", "other");
+        doc.dom
+            .remove_element_state(child, stylo_dom::ElementState::HOVER);
+        doc.flush();
+        assert_eq!(doc.color(child), crate::test_common::rgb(0, 0, 255));
     }
 }

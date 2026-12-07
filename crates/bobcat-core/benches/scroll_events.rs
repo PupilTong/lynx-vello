@@ -1,43 +1,23 @@
 //! One frame of scroll posts and the `scroll`/`scrollend` delivery they owe,
 //! `CodSpeed`-compatible.
 //!
-//! A page of `CONTAINERS` scroll containers, every one with a scroll range.
-//! Each case times one frame: the painter's posts adopted into the document,
-//! which queues the events each container owes, then the delivery of what was
-//! queued, as the page's epilogue posts it
-//! ([`ScriptHarness::scroll_frame`]). What varies is where the one listener is
-//! and which containers move.
-//!
 //! Whether a container's event is queued is decided by name over the whole
 //! document, not per container: once any registration of the name exists,
 //! or a live element whose component observes it, every container that
-//! moves queues its event, and the delivery dispatches each one — at a
-//! container with no registration on its path, that is the path built and
-//! walked through the components without a realm call. The `scroll-view`
-//! component observes `scroll` (its threshold events), so a page of
-//! `scroll-view`s queues even with no listener anywhere; the floor is
-//! therefore a page of `view`s with `overflow-y: scroll`, scroll containers
-//! that no component observes. So `scroll_nobody_listens` is the
-//! cost with nothing queued, `scroll_components_observe` the cost the
-//! `scroll-view` component adds to that with no listener at all, the two
-//! `*_one_listened_elsewhere` cases the cost of a frame's events dispatched
-//! to no realm (`scroll` while moving, `scrollend` at rest), and
-//! `scroll_the_listened_container` one event that does call the realm.
+//! moves queues its event. The `scroll-view` component observes `scroll`, so
+//! a page of `scroll-view`s queues even with no listener anywhere; the floor
+//! is therefore a page of `view`s with `overflow-y: scroll`, scroll
+//! containers that no component observes. The cases vary where the one
+//! listener is and which containers move.
 //!
 //! The realm boots once per case, outside the timed region. Every timed frame
-//! moves its containers: the posts alternate between two offsets.
-//!
-//! Every frame also commits, as the page's epilogue does after a post that
-//! moved a container: the adopted offsets leave the document needing a
-//! render, and the delivery waits for the commit. That commit is common to
-//! every case, and `scroll_nobody_listens` is little more than it and the
-//! adoption, so what a listener's placement adds is read against that case.
+//! moves its containers (the posts alternate between two offsets) and
+//! commits, as the page's epilogue does after a post that moved a container,
+//! because the delivery waits for the commit. That commit is common to every
+//! case, so what a listener's placement adds is read against
+//! `scroll_nobody_listens`.
 
 use bobcat_core::bench_support::{ScriptHarness, ScrollPost};
-
-fn main() {
-    divan::main();
-}
 
 const CONTAINERS: usize = 20;
 

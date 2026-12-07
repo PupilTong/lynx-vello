@@ -1,14 +1,11 @@
 //! Local-file adaptation around [`bobcat_source::PageSource`].
 //!
 //! `bobcat-source` owns container sniffing, decoding and `StyleInfo` lowering.
-//! This CLI remains the embedder: it reads the file, configures the shared
-//! reference resource system, registers the decoded in-memory sources, and
-//! chooses the cache and wakeup policy for the view it owns.
+//! This CLI remains the embedder: it reads the file and chooses the cache and
+//! wakeup policy for the view it owns.
 //!
-//! A `.web.bundle` is decoded while its view boots: loading reads only its
-//! section table ([`PageSource::defer`]), and the decode and registration run
-//! on the resource system's blocking pool from [`Program::resources`] on,
-//! while the group, the view and the painter are built.
+//! A `.web.bundle` is decoded while its view boots, on the resource system's
+//! blocking pool, while the group, the view and the painter are built.
 
 use bobcat_core::{DeviceSize, ScreenMetrics, ViewSources};
 use bobcat_resources::{DiskCacheConfig, NativePlatform, Resources, ResourcesConfig};

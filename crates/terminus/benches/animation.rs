@@ -1,30 +1,15 @@
 //! Animation frame benchmarks: what one frame of a running `@keyframes`
 //! animation costs, CPU-side only (no GPU dispatch).
 //!
-//! One iteration is one frame, so the reported time reads directly as per-frame
-//! cost. Four axes matter:
-//!
-//! - **How much of a main-thread frame is the animation.** `frame_*` advances the timeline and
-//!   produces the scene on the document's owner thread — the Lynx main thread — the path of every
-//!   animation the commit does not export as a composite curve, and of an exported one at its
-//!   boundaries. `tick_*` measures only `Document::advance_animations`; the gap between the two is
-//!   the scene rebuild. `frame_transform`, `frame_opacity` and `frame_width` run two frames before
-//!   timing, so the first timed rebuild reuses frame buffers already retired to the spare pools.
-//! - **What a production frame costs.** `frame_card_text_*` and `frame_shimmer_rows` run the frame
-//!   the painter runs: a main-thread tick only when the committed frame asks for one, then the
-//!   composition at the frame's instant. An exported curve makes that a composition and nothing
-//!   else: per composed curve, stylo's own `progress_at`/`sample_at` over the cloned animation
-//!   state into one value map the pass reuses, and for a transform one f32 world fold.
-//! - **How the animation scales.** The `args` are how many of the page's elements animate. A
-//!   frame's animation cost should be O(animating), not O(document), and a composed frame's cost
-//!   O(what can reach the screen).
-//! - **What a reflow costs.** `frame_transform` cannot move a box and never reaches layout;
-//!   `frame_width` does both. Their difference is the reflow the paint-only path avoids.
-//! - **What a scroll-driven frame costs.** `frame_scroll_driven_composite` composes a list whose
-//!   rows and header animate on scroll timelines at a moving offset, with no clock and no tick: per
-//!   composed curve, `iteration_progress` from the offset, then stylo's `sample_at`.
-//!   `frame_scroll_driven_main` is the path of a dependent that does not export: the adopted
-//!   offset, `Document::advance_scroll_timelines`, and the commit its restyle owes.
+//! One iteration is one frame, so the reported time reads directly as
+//! per-frame cost. The cases are arranged to separate the main-thread frame
+//! from the timeline tick, the production painter's frame (composition of
+//! exported curves) from the main-thread path, a paint-only animation from
+//! one that reflows, and clock-driven from scroll-driven frames. The `args`
+//! are how many elements animate, because a frame's animation cost should be
+//! O(animating), not O(document). Some cases run two frames before timing so
+//! the first timed rebuild reuses frame buffers already retired to the spare
+//! pools.
 
 use std::cell::{Cell, RefCell};
 
@@ -41,10 +26,6 @@ use stylo::values::computed::{CSSPixelLength, Length};
 use stylo::values::specified::font::{FONT_MEDIUM_PX, QueryFontMetricsFlags};
 use stylo_traits::{CSSPixel, DevicePixel};
 use terminus::link::{CommittedFrame, DisplayList, Document, FontBlob, StylesheetOrigin};
-
-fn main() {
-    divan::main();
-}
 
 const CARDS: usize = 120;
 

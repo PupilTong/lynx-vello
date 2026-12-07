@@ -1,15 +1,11 @@
 //! Custom-element benchmarks: what the lifecycle machinery costs a document
 //! that does not use it, and what it costs one that does.
 //!
-//! Paired A/B throughout, in three steps rather than two, because there are
-//! two separate costs to separate:
-//!
-//! * `_plain` — no definitions at all, so every hook takes its empty-registry branch. This is the
-//!   number that must not move: it is what every existing embedder pays for a feature it never
-//!   uses.
-//! * `_unmatched` — a definition exists, but for another tag. This measures the conservative
-//!   custom-subtree summary's negative fast path independently of callback dispatch.
-//! * `_defined` — the tag is defined, so elements are constructed and their callbacks run.
+//! Paired in three steps rather than two, because there are two costs to
+//! separate: no definitions at all (the number that must not move, since
+//! every embedder pays it for a feature it may never use), a definition for
+//! another tag (the negative fast path, apart from callback dispatch), and a
+//! defined tag whose callbacks run.
 
 use std::cell::RefCell;
 
@@ -28,10 +24,6 @@ use stylo::values::computed::{CSSPixelLength, Length};
 use stylo::values::specified::font::{FONT_MEDIUM_PX, QueryFontMetricsFlags};
 use stylo_traits::{CSSPixel, DevicePixel};
 use terminus::link::{CustomElement, Document, NodeId, StylesheetOrigin};
-
-fn main() {
-    divan::main();
-}
 
 #[derive(Debug)]
 struct BenchFontMetricsProvider;

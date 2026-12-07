@@ -1,50 +1,19 @@
-//! The shadow-tree elements one [`super::parse::Block`] renders as: the elements
-//! markdown-it's renderer writes for it, by their HTML names, as the browser
-//! builds them from that HTML under web-core
-//! (`XMarkdownAttributes.ts:743`, `root.innerHTML = sanitizeHtml(...)`).
+//! The shadow-tree elements one [`super::parse::Block`] renders as: the
+//! elements markdown-it's renderer writes for it, by their HTML names, as the
+//! browser builds them from that HTML under web-core.
 //!
-//! Two kinds of element are this engine's own and have no counterpart in
-//! web-core's tree:
+//! Two kinds of element are this engine's own: [`LINE_TAG`] holds inline
+//! content markdown-it writes with no element of its own, which a browser
+//! puts in an anonymous block, and [`MARKER_TAG`] is a list item's marker,
+//! the browser's `::marker` box. Neither is a node there, so no UI method
+//! reports either.
 //!
-//! - [`LINE_TAG`] holds inline content markdown-it writes straight into its container with no
-//!   element of its own — a tight list item's text, or an HTML block's content outside any `<p>`
-//!   ([`super::parse::Block::Inlines`]). A browser gives that text an anonymous block; a paragraph
-//!   here is an element, so the line is one.
-//! - [`MARKER_TAG`] is a list item's marker, the browser's `::marker` box, which is no node there
-//!   either.
-//!
-//! Neither is reported by any UI method: the rendered text skips the marker
-//! and sees through the line ([`super::rendered`]), and neither name matches
-//! a tag `getParseResult` is asked about.
-//!
-//! # The line breaks between block tags
-//!
-//! markdown-it writes `"\n"` after most block tags (`renderToken`,
-//! `markdown-it/lib/renderer.mjs`), and the browser keeps each as a text node,
-//! so they are part of the shadow root's `textContent` that `getParseResult`,
-//! `getTextBoundingRect` and `getCharIndexByPoint` count offsets in. They
-//! render as nothing, so they are not nodes here; each element records which
-//! of them markdown-it wrote around it ([`Newlines`]), and the rendered-text
-//! walk counts them where the browser's tree has them. `renderToken`'s rule,
-//! per token:
-//!
-//! - A block tag's close tag is followed by one, and so is a block tag with no close tag (`<hr>`).
-//!   [`AFTER_CLOSE`].
-//! - A block open tag is followed by one unless the next token is inline content (a paragraph's, a
-//!   heading's, a cell's), a hidden paragraph (a tight list item's text), or the same tag's close
-//!   (an empty item). [`AFTER_OPEN`].
-//! - A block open tag right after a hidden paragraph is preceded by one: a tight item's text before
-//!   a nested list. [`BEFORE_OPEN`].
-//!
-//! Fences and code blocks are written by their own rule, `<pre><code>…</code></pre>\n`, so a `pre`
-//! is [`AFTER_CLOSE`] only and never [`BEFORE_OPEN`]. A soft break is a `"\n"` text node and a hard
-//! break `<br>\n`; both are real text nodes here, inside their paragraph.
-//!
-//! An HTML block is written as it is: its content, kept and sanitized,
-//! ends with its last line's line break, which the browser keeps as a text
-//! node after the block's elements. [`super::parse`] keeps that text, and the
-//! white space between the block's `<p>`s, as
-//! [`super::parse::Block::HtmlSpace`], which is a text node here too.
+//! The `"\n"` text nodes markdown-it writes between block tags render as
+//! nothing, so they are not nodes here. They are still part of the
+//! `textContent` the UI methods count offsets in under web-core, so each
+//! element records which of them markdown-it wrote around it ([`Newlines`]),
+//! following `renderToken`'s rule, and the rendered-text walk counts them
+//! where the browser's tree has them.
 
 use rustc_hash::FxHashMap;
 use terminus::link::NodeId;

@@ -1,28 +1,17 @@
 //! The Lynx main-thread runtime over its owned `QuickJS` realm.
 //!
-//! # Who owns the document
+//! The realm owns the document: the boot module's first statement after its
+//! configuration literal constructs it out of the ingredients the view task
+//! staged, so every host member that follows has a document to work on, and
+//! the exported binding holds it for the realm's life. Nothing in the realm
+//! releases it. A card can reach the constructor too, and the ingredients
+//! are spent by then, so a second construction fails that card's boot.
 //!
-//! The realm does, and it says so: the boot module's first statement after its
-//! configuration literal is `export const document = new Document(config);`,
-//! and that constructor is what
-//! builds the document — out of the [`DocumentIngredients`] the view task
-//! staged before this realm was opened. No JavaScript in this realm runs
-//! ahead of that statement, so every host member that follows has a document
-//! to work on.
-//!
-//! The exported binding holds it for the realm's life. Nothing in the realm
-//! releases it: there is no release member, no registry, and no answer a tree
-//! member gives without a document. Because `bobcat-internal:host` resolves
-//! from any module in the realm a card can reach `createDocument` too, and
-//! the one refusal left in this area is what it gets: the ingredients are
-//! spent, so a second construction fails that card's boot.
-//!
-//! Release is the view's task ending. Dropping the `LynxView` closes the
-//! command channel, the task returns, and [`MainThreadRuntime`]'s fields drop
-//! in declaration order — every field that holds a handle of this realm first,
-//! which together are what frees it, and with it the host functions it held and
-//! their clones of this realm's [`DocumentSlot`]; then the runtime's own `slot`
-//! handle, which is when the `LynxDocument` drops. JavaScript goes first, then
+//! Release is the view's task ending. [`MainThreadRuntime`]'s fields drop in
+//! declaration order, and that order is load-bearing: every field holding a
+//! handle of this realm comes first, which frees the realm and the host
+//! functions' clones of its [`DocumentSlot`]; the runtime's own `slot` comes
+//! last, which is when the `LynxDocument` drops. JavaScript goes first, then
 //! the Rust object it named.
 
 use std::cell::{Cell, OnceCell, RefCell, RefMut};
@@ -694,13 +683,15 @@ enum Checkpoint<'a> {
 
 impl std::error::Error for MainThreadError {}
 
-const REMOVALS_PER_COLLECTION: u32 = 32;
+pub(crate) const HIGH_WATERMARK_REMOVALS: u32 = 2048;
+
+pub(crate) const SOFT_WATERMARK_REMOVALS: u32 = 512;
 
 pub(crate) struct DocumentIngredients {
     pub(crate) viewport: Viewport,
     pub(crate) config: PageConfig,
     pub(crate) text_context: terminus::link::TextContext,
-    pub(crate) style_pool: Option<Rc<StylePool>>,
+    pub(crate) style_pool: Option<Arc<StylePool>>,
 }
 
 #[cfg(test)]
@@ -791,6 +782,7 @@ struct DocumentSlot {
     layout_change: LayoutChangeObserver,
     text_selection_reports: SelectionReports,
     removals: u32,
+    removals_epoch: u64,
     route_accounts: u8,
     observed: FxHashSet<&'static str>,
     scrolling: SmallVec<[terminus::link::NodeId; 4]>,
@@ -841,6 +833,7 @@ impl DocumentSlot {
         sheets: Vec<StartupSource>,
         metrics: watch::Receiver<Option<Viewport>>,
         outbox: ViewOutbox,
+        gc_epoch: u64,
     ) -> Rc<RefCell<Self>> {
         Rc::new(RefCell::new(Self {
             ingredients: Some(ingredients),
@@ -859,6 +852,7 @@ impl DocumentSlot {
             layout_change: LayoutChangeObserver::default(),
             text_selection_reports: SelectionReports::default(),
             removals: 0,
+            removals_epoch: gc_epoch,
             route_accounts: 0,
             observed: FxHashSet::default(),
             scrolling: SmallVec::new(),
@@ -921,7 +915,7 @@ impl DocumentSlot {
             let mut document =
                 new_document(viewport, device, config, events, autoplays, images, videos);
             if let Some(pool) = style_pool {
-                document.set_style_pool(pool);
+                document.set_shared_style_pool(pool);
             }
             document.adopt_text_context(text_context);
             document
@@ -1474,8 +1468,16 @@ impl DocumentSlot {
         self.removals = self.removals.saturating_add(1);
     }
 
-    fn take_collection_due(&mut self) -> bool {
-        if self.removals < REMOVALS_PER_COLLECTION {
+    fn sync_gc_epoch(&mut self, epoch: u64) {
+        if self.removals_epoch != epoch {
+            self.removals = 0;
+            self.removals_epoch = epoch;
+        }
+    }
+
+    fn take_high_watermark_collection_due(&mut self, epoch: u64) -> bool {
+        self.sync_gc_epoch(epoch);
+        if self.removals < HIGH_WATERMARK_REMOVALS {
             return false;
         }
         self.removals = 0;
@@ -1535,7 +1537,14 @@ impl MainThreadRuntime {
     > {
         let config = ingredients.config;
         let sheets = std::mem::take(&mut startup.sheets);
-        let slot = DocumentSlot::new(ingredients, startup.device, sheets, metrics, outbox.clone());
+        let slot = DocumentSlot::new(
+            ingredients,
+            startup.device,
+            sheets,
+            metrics,
+            outbox.clone(),
+            js_runtime.gc_epoch(),
+        );
         let host = outbox.host_outbox(outbox.token().clone());
         let (view_workers, incoming) = workers.view(outbox.clone());
         let workers = view_workers.owner(None);
@@ -1819,7 +1828,8 @@ impl MainThreadRuntime {
         milliseconds: f64,
     ) -> Result<(), MainThreadError> {
         self.slot.borrow_mut().timeline_milliseconds = milliseconds;
-        self.core
+        let called = self
+            .core
             .engine
             .call_module_export(
                 js,
@@ -1827,7 +1837,9 @@ impl MainThreadRuntime {
                 &[HostArgument::Number(milliseconds)],
             )
             .map(|_| ())
-            .map_err(|error| MainThreadError::from_engine("delivering animation callbacks", error))
+            .map_err(|error| MainThreadError::from_engine("delivering animation callbacks", error));
+        let finished = self.finish_batch(js, called.is_ok());
+        called.and(finished)
     }
 
     pub(crate) fn deliver_module_callback(
@@ -2820,12 +2832,38 @@ await Promise.resolve().then(() => __FlushElementTree());
             .map_err(|error| MainThreadError::from_engine("disposing the MTS realm", error))
     }
 
-    fn collect_garbage(&mut self, js_runtime: &mut ScriptRuntime) -> Result<(), MainThreadError> {
-        self.slot.borrow_mut().removals = 0;
-        self.core
+    pub(crate) fn sync_gc_epoch(&mut self, js_runtime: &ScriptRuntime) {
+        self.slot.borrow_mut().sync_gc_epoch(js_runtime.gc_epoch());
+    }
+
+    pub(crate) fn pending_removals(&self) -> u32 {
+        self.slot.borrow().removals
+    }
+
+    pub(crate) fn has_active_frame_work(&self) -> bool {
+        let slot = self.slot.borrow();
+        let Some(document) = slot.document.as_ref() else {
+            return false;
+        };
+        document.has_active_animations()
+            || document
+                .committed_frame()
+                .is_some_and(|frame| frame.needs_main_ticks())
+    }
+
+    pub(crate) fn collect_garbage(
+        &mut self,
+        js_runtime: &mut ScriptRuntime,
+    ) -> Result<(), MainThreadError> {
+        let result = self
+            .core
             .engine
             .collect_garbage(js_runtime)
-            .map_err(|error| MainThreadError::from_engine("collecting garbage", error))
+            .map_err(|error| MainThreadError::from_engine("collecting garbage", error));
+        let mut slot = self.slot.borrow_mut();
+        slot.removals = 0;
+        slot.removals_epoch = js_runtime.gc_epoch();
+        result
     }
 
     fn finish_batch(
@@ -2833,7 +2871,11 @@ await Promise.resolve().then(() => __FlushElementTree());
         js_runtime: &mut ScriptRuntime,
         succeeded: bool,
     ) -> Result<(), MainThreadError> {
-        let due = succeeded && self.slot.borrow_mut().take_collection_due();
+        let due = {
+            let mut slot = self.slot.borrow_mut();
+            let epoch = js_runtime.gc_epoch();
+            succeeded && slot.take_high_watermark_collection_due(epoch)
+        };
         if due {
             self.collect_garbage(js_runtime)
         } else {
@@ -2995,6 +3037,11 @@ fn install_host_module(
             let tag = crate::main::tree::document_tag(tag);
             Ok(node_id_value(document.create_element(tag, ())))
         }
+        fn createRawText(text: string_argument) |document| {
+            let id = document.create_element(crate::main::tree::document_tag("raw-text"), ());
+            document.set_attribute(id, "text", text);
+            Ok(node_id_value(id))
+        }
         fn parentNode(node: node_id_argument) |document| {
             let parent = document.get(node).and_then(terminus::link::Node::parent_id);
             Ok(parent.map_or(HostValue::Null, node_id_value))
@@ -3015,39 +3062,7 @@ fn install_host_module(
         }
     }
 
-    let tree = Rc::clone(handle);
-    install(engine, "removeElement", 1, move |arguments| {
-        const NAME: &str = "bobcat-internal:host.removeElement";
-        let child = node_id_argument(NAME, arguments, 0)?;
-        let mut handle = borrow_slot(NAME, &tree)?;
-        let document = handle.document_mut();
-        validate_removable(document, NAME, child)?;
-        document.remove_element(child);
-        handle.note_removal();
-        Ok(HostValue::Undefined)
-    })?;
-
-    let tree = Rc::clone(handle);
-    install(engine, "replaceElement", 2, move |arguments| {
-        const NAME: &str = "bobcat-internal:host.replaceElement";
-        let new_element = node_id_argument(NAME, arguments, 0)?;
-        let old_element = node_id_argument(NAME, arguments, 1)?;
-        let mut handle = borrow_slot(NAME, &tree)?;
-        let document = handle.document_mut();
-        validate_removable(document, NAME, old_element)?;
-        validate_live_element(document, NAME, new_element)?;
-        if let Some(parent) = document
-            .get(old_element)
-            .and_then(terminus::link::Node::parent_id)
-        {
-            validate_insert(document, NAME, parent, new_element, Some(old_element))?;
-            document.insert_before(parent, new_element, Some(old_element));
-            document.remove_element(old_element);
-            handle.note_removal();
-        }
-        Ok(HostValue::Undefined)
-    })?;
-
+    install_tree_mutation_members(engine, handle)?;
     install_document_members(engine, handle)?;
     install_attribute_members(engine, handle)?;
     install_exposure_members(engine, handle)?;
@@ -3088,6 +3103,114 @@ fn install_host_module(
     })?;
 
     install_nested_page_members(engine, handle, key, retired)
+}
+
+fn install_tree_mutation_members(
+    engine: &mut ScriptEngine,
+    handle: &Rc<RefCell<DocumentSlot>>,
+) -> Result<(), MainThreadError> {
+    let tree = Rc::clone(handle);
+    install(engine, "removeElement", 1, move |arguments| {
+        const NAME: &str = "bobcat-internal:host.removeElement";
+        let child = node_id_argument(NAME, arguments, 0)?;
+        let mut handle = borrow_slot(NAME, &tree)?;
+        let document = handle.document_mut();
+        validate_removable(document, NAME, child)?;
+        document.remove_element(child);
+        handle.note_removal();
+        Ok(HostValue::Undefined)
+    })?;
+
+    let tree = Rc::clone(handle);
+    install(engine, "replaceElement", 2, move |arguments| {
+        const NAME: &str = "bobcat-internal:host.replaceElement";
+        let new_element = node_id_argument(NAME, arguments, 0)?;
+        let old_element = node_id_argument(NAME, arguments, 1)?;
+        let mut handle = borrow_slot(NAME, &tree)?;
+        let document = handle.document_mut();
+        validate_removable(document, NAME, old_element)?;
+        validate_live_element(document, NAME, new_element)?;
+        if let Some(parent) = document
+            .get(old_element)
+            .and_then(terminus::link::Node::parent_id)
+        {
+            validate_insert(document, NAME, parent, new_element, Some(old_element))?;
+            document.insert_before(parent, new_element, Some(old_element));
+            document.remove_element(old_element);
+            handle.note_removal();
+        }
+        Ok(HostValue::Undefined)
+    })?;
+
+    let tree = Rc::clone(handle);
+    install(engine, "replaceElements", 3, move |arguments| {
+        const NAME: &str = "bobcat-internal:host.replaceElements";
+        let new_ids = node_ids_argument(NAME, arguments, 1)?;
+        let old_ids = node_ids_argument(NAME, arguments, 2)?;
+        if old_ids.is_empty() {
+            let parent = node_id_argument(NAME, arguments, 0)?;
+            let mut handle = borrow_slot(NAME, &tree)?;
+            let document = handle.document_mut();
+            validate_live_element(document, NAME, parent)?;
+            for &child in &new_ids {
+                validate_live_element(document, NAME, child)?;
+                validate_insert(document, NAME, parent, child, None)?;
+            }
+            for child in new_ids {
+                document.insert_before(parent, child, None);
+            }
+            return Ok(node_id_value(parent));
+        }
+
+        let mut handle = borrow_slot(NAME, &tree)?;
+        let document = handle.document_mut();
+        let mut seen_old =
+            FxHashSet::with_capacity_and_hasher(old_ids.len(), rustc_hash::FxBuildHasher);
+        for &old in &old_ids {
+            validate_live_element(document, NAME, old)?;
+            validate_removable(document, NAME, old)?;
+            if !seen_old.insert(old) {
+                return Err(format!("{NAME} received duplicate old element id"));
+            }
+        }
+
+        let first = old_ids[0];
+        let actual_parent = document
+            .get(first)
+            .and_then(terminus::link::Node::parent_id);
+        let Some(actual_parent) = actual_parent else {
+            for &child in &new_ids {
+                validate_live_element(document, NAME, child)?;
+                validate_removable(document, NAME, child)?;
+            }
+            for &old in &old_ids[1..] {
+                document.remove_element(old);
+            }
+            for _ in &old_ids[1..] {
+                handle.note_removal();
+            }
+            return Ok(HostValue::Null);
+        };
+
+        validate_live_element(document, NAME, actual_parent)?;
+        for &child in &new_ids {
+            validate_live_element(document, NAME, child)?;
+            validate_insert(document, NAME, actual_parent, child, Some(first))?;
+        }
+        for &old in &old_ids[1..] {
+            document.remove_element(old);
+        }
+        for child in new_ids {
+            document.insert_before(actual_parent, child, Some(first));
+        }
+        document.remove_element(first);
+        for _ in 0..old_ids.len() {
+            handle.note_removal();
+        }
+        Ok(node_id_value(actual_parent))
+    })?;
+
+    Ok(())
 }
 
 fn install_nested_page_members(
@@ -3421,13 +3544,19 @@ fn install_attribute_members(
 ) -> Result<(), MainThreadError> {
     install_attribute_writes(engine, handle)?;
 
+    let tree = Rc::clone(handle);
+    install(engine, "setInlineStyles", 1, move |arguments| {
+        const NAME: &str = "bobcat-internal:host.setInlineStyles";
+        let node = node_id_argument(NAME, arguments, 0)?;
+        let declarations = style_declarations_from_args(NAME, &arguments[1..])?;
+        let mut handle = borrow_slot(NAME, &tree)?;
+        let document = handle.document_mut();
+        validate_live_element(document, NAME, node)?;
+        document.set_inline_style_declarations(node, declarations);
+        Ok(HostValue::Undefined)
+    })?;
+
     tree_members! { engine, handle;
-        fn setInlineStyles(node: node_id_argument, record: string_argument) |document| {
-            validate_live_element(document, NAME, node)?;
-            let declarations = split_style_record(NAME, record)?;
-            document.set_inline_style_declarations(node, declarations);
-            Ok(HostValue::Undefined)
-        }
         fn setInlineStyleProperty(
             node: node_id_argument,
             name: string_argument,
@@ -3457,7 +3586,7 @@ fn install_attribute_members(
                     ids.extend(document.query_selector_all(root, selector).map_err(|e| e.to_string())?);
                 }
             }
-            Ok(HostValue::String(ids.into_iter().map(|id| id.to_bits().to_string()).collect::<Vec<_>>().join(",")))
+            Ok(node_ids_bytes(ids))
         }
         fn getAttribute(node: node_id_argument, name: string_argument) |document| {
             let element = validate_live_element(document, NAME, node)?;
@@ -3490,15 +3619,12 @@ fn install_attribute_members(
         }
         fn childElementIds(node: node_id_argument) |document| {
             let element = validate_live_element(document, NAME, node)?;
-            let mut ids = String::new();
-            for child in element.children().filter(|child| child.is_element()) {
-                if !ids.is_empty() {
-                    ids.push(',');
-                }
-                write!(&mut ids, "{}", child.id().to_bits())
-                    .expect("writing to a String cannot fail");
-            }
-            Ok(HostValue::String(ids))
+            Ok(node_ids_bytes(
+                element
+                    .children()
+                    .filter(|child| child.is_element())
+                    .map(terminus::link::Node::id),
+            ))
         }
     }
 
@@ -3554,7 +3680,53 @@ fn install_attribute_writes(
         Ok(HostValue::Undefined)
     })?;
 
+    let tree = Rc::clone(handle);
+    install(engine, "setCssIds", 2, move |arguments| {
+        const NAME: &str = "bobcat-internal:host.setCssIds";
+        let nodes = node_ids_argument(NAME, arguments, 0)?;
+        let css_id = css_id_argument(NAME, arguments, 1)?;
+        let mut handle = borrow_slot(NAME, &tree)?;
+        let document = handle.document_mut();
+        for &node in &nodes {
+            validate_live_element(document, NAME, node)?;
+        }
+        if css_id != 0 {
+            let value = css_id.to_string();
+            for node in nodes {
+                document.set_attribute(node, "l-css-id", &value);
+            }
+        } else {
+            for node in nodes {
+                document.remove_attribute(node, "l-css-id");
+            }
+        }
+        Ok(HostValue::Undefined)
+    })?;
+
     Ok(())
+}
+
+fn css_id_argument(
+    function: &str,
+    arguments: &[HostArgument<'_>],
+    index: usize,
+) -> Result<i32, String> {
+    match argument(arguments, index) {
+        HostArgument::Number(value)
+            if value.is_finite()
+                && value.fract() == 0.0
+                && (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&value) =>
+        {
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "bounded to i32::MIN..=i32::MAX integer"
+            )]
+            Ok(value as i32)
+        }
+        _ => Err(format!(
+            "{function} expects a 32-bit integer cssId for argument {index}"
+        )),
+    }
 }
 
 fn install_exposure_members(
@@ -3578,41 +3750,25 @@ fn install_exposure_members(
     Ok(())
 }
 
-fn split_style_record<'a>(
+fn style_declarations_from_args<'a>(
     function: &str,
-    payload: &'a str,
+    arguments: &'a [HostArgument<'a>],
 ) -> Result<SmallVec<[(&'a str, &'a str); INLINE_DECLARATIONS]>, String> {
-    let mut declarations = SmallVec::new();
-    let mut rest = payload;
-    while !rest.is_empty() {
-        let (property, after_property) = take_record_field(function, rest)?;
-        let (value, after_value) = take_record_field(function, after_property)?;
-        declarations.push((property, value));
-        rest = after_value;
+    let (pairs, remainder) = arguments.as_chunks::<2>();
+    if !remainder.is_empty() {
+        return Err(format!("{function} expects property name/value pairs"));
+    }
+    let mut declarations = SmallVec::with_capacity(pairs.len());
+    for pair in pairs {
+        let HostArgument::String(name) = pair[0] else {
+            return Err(format!("{function} expects string property names"));
+        };
+        let HostArgument::String(value) = pair[1] else {
+            return Err(format!("{function} expects string property values"));
+        };
+        declarations.push((name, value));
     }
     Ok(declarations)
-}
-
-fn take_record_field<'a>(function: &str, rest: &'a str) -> Result<(&'a str, &'a str), String> {
-    let malformed = || format!("{function} received a malformed style record");
-    let separator = rest.find(':').ok_or_else(malformed)?;
-    let units: usize = rest[..separator].parse().map_err(|_| malformed())?;
-    let body = &rest[separator + 1..];
-
-    let mut counted = 0usize;
-    let mut end = 0usize;
-    for (offset, character) in body.char_indices() {
-        if counted == units {
-            end = offset;
-            break;
-        }
-        counted += character.len_utf16();
-        end = offset + character.len_utf8();
-    }
-    if counted != units {
-        return Err(malformed());
-    }
-    Ok((&body[..end], &body[end..]))
 }
 
 impl crate::canvas::CanvasDocument for RefCell<DocumentSlot> {
@@ -3777,11 +3933,35 @@ fn node_id_value(node: terminus::link::NodeId) -> HostValue {
     HostValue::Number(packed_node_id(node))
 }
 
+fn node_ids_bytes(ids: impl IntoIterator<Item = terminus::link::NodeId>) -> HostValue {
+    let iter = ids.into_iter();
+    let (lower, _) = iter.size_hint();
+    let mut bytes = Vec::with_capacity(lower.saturating_mul(8));
+    for id in iter {
+        bytes.extend_from_slice(&packed_node_id(id).to_ne_bytes());
+    }
+    HostValue::Bytes(bytes.into_boxed_slice())
+}
+
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     reason = "the bounds and integer checks above make the value a representable handle"
 )]
+fn parse_node_id_f64(
+    function: &str,
+    value: f64,
+    index: usize,
+) -> Result<terminus::link::NodeId, String> {
+    if !value.is_finite() || value < 0.0 || value.fract() != 0.0 || value >= MAX_EXACT_INTEGER {
+        return Err(format!(
+            "{function} expects a non-negative integer node id for argument {index}"
+        ));
+    }
+    terminus::link::NodeId::from_bits(value as u64)
+        .ok_or_else(|| format!("{function} got a number that is no element id: {value}"))
+}
+
 fn node_id_argument(
     function: &str,
     arguments: &[HostArgument<'_>],
@@ -3790,13 +3970,7 @@ fn node_id_argument(
     let HostArgument::Number(value) = argument(arguments, index) else {
         return Err(format!("{function} expects a number for argument {index}"));
     };
-    if !value.is_finite() || value < 0.0 || value.fract() != 0.0 || value >= MAX_EXACT_INTEGER {
-        return Err(format!(
-            "{function} expects a non-negative integer node id for argument {index}"
-        ));
-    }
-    terminus::link::NodeId::from_bits(value as u64)
-        .ok_or_else(|| format!("{function} got a number that is no element id: {value}"))
+    parse_node_id_f64(function, value, index)
 }
 
 fn optional_node_id_argument(
@@ -3815,21 +3989,21 @@ fn node_ids_argument(
     arguments: &[HostArgument<'_>],
     index: usize,
 ) -> Result<Vec<terminus::link::NodeId>, String> {
-    let malformed = || format!("{function} expects comma-joined node ids for argument {index}");
-    let HostArgument::String(ids) = argument(arguments, index) else {
+    let malformed =
+        || format!("{function} expects an ArrayBuffer of 8-byte node ids for argument {index}");
+    let HostArgument::Bytes(bytes) = argument(arguments, index) else {
         return Err(malformed());
     };
-    if ids.is_empty() {
-        return Ok(Vec::new());
+    let (chunks, remainder) = bytes.as_chunks::<8>();
+    if !remainder.is_empty() {
+        return Err(malformed());
     }
-    ids.split(',')
-        .map(|id| {
-            id.parse::<u64>()
-                .ok()
-                .and_then(terminus::link::NodeId::from_bits)
-                .ok_or_else(malformed)
-        })
-        .collect()
+    let mut ids = Vec::with_capacity(chunks.len());
+    for &chunk in chunks {
+        let value = f64::from_ne_bytes(chunk);
+        ids.push(parse_node_id_f64(function, value, index)?);
+    }
+    Ok(ids)
 }
 
 fn flag_argument(

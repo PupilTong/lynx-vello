@@ -2,17 +2,14 @@
 //! one offscreen painter.
 //!
 //! The clock is this embedder's substitute for an OS display loop — it
-//! relays ticks; whether a tick becomes GPU work is the painter's decision
-//! (a frame renders only when the document changed). Screenshots come back
-//! as pixels, and writing the PNG is this side's IO. Both halves live on this
-//! thread, the one that built them, so every one of those calls is the work
-//! itself rather than a request for it.
+//! relays ticks; whether a tick becomes GPU work is the painter's decision.
+//! Both halves live on this thread, the one that built them, so every call is
+//! the work itself rather than a request for it.
 //!
-//! A frame is three calls with a wait in the middle ([`frame`]): the painter
-//! posts it, this loop waits for the view to service it, the painter draws.
-//! The wait is this loop's own because the view may need this thread during
-//! it — a script parked on a stylesheet or a module is parked on an answer
-//! `LynxView::pump` gives — so the wait pumps on every wakeup.
+//! The wait between a frame's post and its draw is this loop's own because
+//! the view may need this thread during it — a script parked on a stylesheet
+//! or a module is parked on an answer `LynxView::pump` gives — so the wait
+//! pumps on every wakeup.
 
 use std::collections::VecDeque;
 use std::num::NonZeroU32;

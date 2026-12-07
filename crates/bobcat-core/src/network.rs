@@ -3,32 +3,14 @@
 //! [`ResourceFetcher`](crate::resource::ResourceFetcher) and the events the
 //! embedder answers with.
 //!
-//! A worker realm (the BTS or a plain `Worker`) declares the host module
-//! `bobcat-internal:network`, which [`install`] registers over the realm's
-//! [`Connections`] table. Each `new WebSocket(..)` or `new EventSource(..)`
-//! is one entry under a [`ConnectionId`]: the worker's key and a number the
-//! table counts up from one. Opening one checks its arguments with `vant`
-//! (`SocketRequest::new`, `validate_close`, the URL parser) against the
-//! view's base URL, and sends a [`ConnectionRequest`] as a `ViewNotice`;
-//! `LynxView::pump` hands it to `ResourceFetcher::connection` on the
-//! embedder's thread. A failure the standard names is answered to the realm
-//! as the `DOMException` name, never thrown.
-//!
-//! An open request carries [`SocketEvents`] or [`EventStreamEvents`]: what
-//! the connection produces is posted from whichever thread the embedder's
-//! adapter runs on into the worker's message queue as a
-//! `WorkerMessage::Connection`, the way a native-module callback is, and a
-//! job of the worker calls `bobcat:websocket`'s or `bobcat:event-source`'s
-//! export with primitive arguments. An event for a worker that is gone is
-//! discarded. Dropping either event type before its terminal call reports
+//! Arguments are checked with `vant` before a request leaves, and a failure
+//! the standard names is answered to the realm as the `DOMException` name,
+//! never thrown. Events are posted into the worker's message queue from
+//! whichever thread the embedder's adapter runs on, the way a native-module
+//! callback is. Dropping either event type before its terminal call reports
 //! that terminal call: a socket closes with 1006, not clean, and a stream
-//! fails.
-//!
-//! [`ConnectionRequest::Release`] says the realm is done with an id: the
-//! fetcher removes its entry and drops the connection. The realm sends it
-//! once per id, at the first of the job that delivers the id's terminal
-//! event, `EventSource.close()`, and the drop of the realm's table at
-//! teardown. After it, the realm ignores every event for the id.
+//! fails. The realm releases each id once, and ignores every event for the
+//! id after that.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

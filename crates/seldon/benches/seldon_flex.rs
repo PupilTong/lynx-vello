@@ -2,18 +2,12 @@
 
 #![allow(clippy::cast_precision_loss)]
 
-#[path = "support/mod.rs"]
-mod support;
-
 use divan::counter::ItemsCount;
 use seldon::geometry::Size;
-use support::LayoutFixture;
+
+use crate::support::LayoutFixture;
 
 const NODES: usize = 4_095;
-
-fn main() {
-    divan::main();
-}
 
 fn bench_case(bencher: divan::Bencher<'_, '_>, build: fn() -> LayoutFixture) {
     bencher

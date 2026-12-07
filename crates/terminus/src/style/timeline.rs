@@ -1,27 +1,13 @@
 //! Scroll-driven animations (scroll-animations-1): the main thread's half.
 //!
-//! A CSS animation whose `animation-timeline` is not `auto` is
-//! progress-driven (the fork's `Animation::is_progress_driven`): its effect
-//! is a pure function of one scroll container's offset along one axis.
 //! Stylo evaluates no timeline; it cascades `Animation::timeline_sample`,
-//! which this module writes.
+//! which this module writes from a scroll container's offset. A change
+//! re-cascades the element inside the same `layout()` call
+//! (scroll-animations-1 §5.1's stale-timelines pass), so the commit that
+//! creates an animation already shows it at its offset.
 //!
-//! - [`ProgressTiming`] and [`iteration_progress`] are that function: the animation's range, delay
-//!   and duration normalized into scroll-offset px once per commit, and web-animations-1's phase
-//!   and iteration arithmetic applied to an offset.
-//! - [`Document::resolve_timelines`] binds every progress-driven animation to its timeline after a
-//!   layout pass, writes its sample and places its range keyframes (`entry 0% { }`) against the
-//!   timeline's named ranges. A change re-cascades the element inside the same `layout()` call —
-//!   scroll-animations-1 §5.1's stale-timelines pass — so the commit that creates an animation
-//!   already shows it at its offset, with its keyframes in place.
-//! - [`Document::advance_scroll_timelines`] re-samples, between commits, the animations a moved
-//!   scroll container drives.
-//!
-//! Both sample the source's offset clamped to its scroll range `[0, max]`, as the painter's
-//! exported curves do. On an `overscroll-behavior: circular` axis the document's offset stands
-//! anywhere in the period `[0, P)`; a scroll progress timeline reads an offset past `max` at its
-//! representative nearer the range ([`ProgressKind`]), a view progress timeline reads it as it
-//! stands, unclamped.
+//! The offset is sampled clamped to its scroll range, as the painter's
+//! exported curves sample it.
 //!
 //! Where the specifications are silent or disagree this follows Blink;
 //! `docs/tracking/css-animation.md` lists each choice.

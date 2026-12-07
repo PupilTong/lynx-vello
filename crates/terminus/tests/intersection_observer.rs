@@ -3,13 +3,8 @@
 //! steps (§3.2.10), the "notify intersection observers" loop (§3.2.5) over
 //! boxed handlers, and node lifetime.
 //!
-//! Every handler here is a test struct implementing
-//! `IntersectionEventHandler<()>`, several types in one document: a
-//! [`Recorder`] that only logs, and handlers that log and then mutate the
-//! tree, drop an observer, create one, or run the loop again. Observers whose
-//! handler only logs are also read through `take_intersection_records`; an
-//! engine component's deliver through `ElementHandler` to a recording
-//! component.
+//! Handlers of several types share one document; besides logging, some
+//! mutate the tree, drop or create an observer, or run the loop again.
 
 #![allow(clippy::float_cmp)]
 

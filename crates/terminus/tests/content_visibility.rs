@@ -1,18 +1,14 @@
 //! `content-visibility: auto` relevance determination
 //! ([css-contain-2 §4.1](https://drafts.csswg.org/css-contain-2/#relevant-to-the-user)).
 //!
-//! Every case here goes through `Document::render`, never a bare `layout()`:
-//! relevance is determined by the *rendering update*, and an `auto` box no
-//! rendering update has reached skips its contents. The reveal happens inside
-//! the same commit, so one `render()` is always enough — no frame is ever
-//! published with a flip pending.
+//! Every case goes through `Document::render`, never a bare `layout()`:
+//! relevance is determined by the rendering update, and an `auto` box no
+//! rendering update has reached skips its contents. The reveal happens in the
+//! same commit, so one `render()` is always enough.
 //!
-//! Skipping is read two ways, and both matter. `text_block_size` is `None`
-//! for a label whose paragraph was never shaped (or whose shaped paragraph
-//! was thrown away when its row went back to skipping), which is the
-//! statement that skipping reaches all the way into the text engine rather
-//! than merely hiding a box. `rounded_layout` is the zero box for everything
-//! under a skipped row.
+//! Skipping is read two ways: an unshaped paragraph shows that skipping
+//! reaches into the text engine rather than merely hiding a box, and a zero
+//! rounded layout shows the boxes under a skipped row.
 
 #![allow(clippy::float_cmp, clippy::cast_precision_loss)]
 
@@ -1567,4 +1563,46 @@ fn a_top_layer_auto_box_is_relevant_wherever_it_is() {
     doc.dom.remove_from_top_layer(dialog);
     assert!(doc.dom.render());
     assert!(doc.dom.text_block_size(label).is_none(), "skips again");
+}
+
+#[test]
+fn a_focused_descendant_keeps_an_offscreen_auto_box_relevant() {
+    let mut doc = Doc::with_device(device(200.0, VIEWPORT_HEIGHT));
+    doc.define_lynx_text("text");
+    doc.add_css(
+        "page { display: flex; width: 200px; height: 100px; font-family: Ahem; }
+         .card { display: flex; position: absolute; left: 5000px; top: 0;
+                 width: 100px; content-visibility: auto;
+                 contain-intrinsic-size: 100px 20px; }
+         .editor { font-size: 20px; }",
+    );
+    assert_eq!(doc.dom.register_fonts(FontBlob::from_static(AHEM)), 1);
+    let root = doc.root;
+    let card = doc.el(root, "view.card");
+    let editor = doc.el(card, "view.editor");
+    doc.dom
+        .set_attribute(editor, "contenteditable", "plaintext-only");
+    let label = doc.el(card, "text.editor");
+    let run = doc.dom.create_text_node("x", ());
+    doc.dom.append_child(label, run);
+
+    assert!(doc.dom.render());
+    assert!(
+        doc.dom.text_block_size(label).is_none(),
+        "5000px right of a 200px viewport"
+    );
+
+    assert!(doc.dom.focus(editor));
+    assert!(doc.dom.render());
+    assert!(
+        doc.dom.text_block_size(label).is_some(),
+        "focused descendant keeps the offscreen box relevant per css-contain-2 §4.1"
+    );
+
+    assert!(doc.dom.blur());
+    assert!(doc.dom.render());
+    assert!(
+        doc.dom.text_block_size(label).is_none(),
+        "skips again after blur"
+    );
 }

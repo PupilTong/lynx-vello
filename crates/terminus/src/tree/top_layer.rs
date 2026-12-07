@@ -1,89 +1,40 @@
 //! The document's **top layer** (css-position-4 §3) and the `::backdrop`
 //! box each of its elements generates (§3.2).
 //!
-//! The layer is an ordered set of elements, generic rather than
-//! dialog-specific: the embedder decides what enters it and when
-//! ([`Document::add_to_top_layer`], [`Document::remove_from_top_layer`]),
-//! and marks each entry with whether it **blocks the document** — HTML's
-//! modal dialog, the topmost of which makes everything painted before its
-//! `::backdrop` inert to hit testing. This crate owns what membership does
-//! to rendering:
+//! The layer is generic rather than dialog-specific: the embedder decides
+//! what enters it and when, and marks each entry with whether it blocks the
+//! document, as HTML's modal dialog does. This crate owns what membership
+//! does to rendering: the containing block, paint order, inertness to hit
+//! testing, and relevance to the user.
 //!
-//! - **Containing block.** A top-layer element's containing block is the initial containing block,
-//!   whatever its ancestors (§3.1): the position lowering (`layout::style::resolve_position`)
-//!   answers `fixed` for it, so its parent records only a static position, and
-//!   [`crate::layout::anchors::containing_block_generator`] answers the initial containing block,
-//!   so the rounding tail places it against the viewport with a static position of zero. The
-//!   containing-block walk of its own descendants stops at it, so a `fixed` descendant escapes to
-//!   the viewport rather than to a transformed ancestor outside the layer.
-//! - **Paint order.** The paint-order build skips a top-layer element where its parent's collection
-//!   meets it, and after the root stacking context builds each entry in layer order as a stacking
-//!   context of its own — identity world, no clip chain, no space, no group layer — its
-//!   `::backdrop` first ([`crate::visual`]'s build).
-//! - **Inertness.** The build records the index of the first item of the topmost blocking entry as
-//!   the frame's inert floor; hit testing walks reverse paint order and stops there.
-//! - **Relevance.** A top-layer element is relevant to the user (css-contain-2 §4), beside the
-//!   geometric test.
+//! Each entry's `::backdrop` is a real element node in the arenas that is
+//! never linked under a parent, so no style traversal, selector query, child
+//! list or flat-tree walk reaches it and no script handle names it; the
+//! layout and paint tails name it from this table. Hit testing reports it as
+//! the originating element, so a pointer on the backdrop targets the dialog,
+//! as in a browser. Its style is Stylo's lazy pseudo-element cascade, stored
+//! only when Stylo's own damage computation finds it differs, so a flush that
+//! changed nothing the backdrop reads costs one cascade per entry and no
+//! layout. Animations and transitions on `::backdrop` do not run: the lazy
+//! cascade has no animation declarations.
 //!
-//! # The `::backdrop` node
+//! Stylo applies §3.1's computed-value fixups to a style whose
+//! `-servo-top-layer` is `auto`, a longhand the fork admits in a UA-origin
+//! sheet only, so the fixups run exactly when an embedder UA rule declares
+//! it. Membership is not derived from that declaration: the embedder decides
+//! what enters the layer, and an element can be in it with no such rule. So
+//! membership stays this crate's truth where it reads it, and for an element
+//! the UA rule reaches that only agrees with the computed value. Without the
+//! rule, a top-layer element whose `display` computes to `contents` does not
+//! render; with it, `contents` blockifies to `flex`, the `lynx` grammar's
+//! initial display, where a browser computes `block`.
 //!
-//! Each entry owns a real element node in the arenas, created by
-//! [`Document::add_to_top_layer`] and freed with the entry. It is never
-//! linked under a parent, so no style traversal, selector query, child
-//! list or flat-tree walk reaches it, and no script handle names it: it
-//! carries no payload, and its node's backdrop flag is what marks it.
-//! What makes it a box is that the layout and paint tails name it from this
-//! table. A paint item for it carries
-//! [`PaintItemKind::Backdrop`](crate::visual::PaintItemKind::Backdrop), which
-//! hit testing reports as the originating element — a pointer on the
-//! backdrop targets the dialog, as in a browser.
+//! On removal from the document, entries are dropped by a walk over the
+//! entries, which are few, never over the removed subtree. Removal is
+//! immediate: there is no `overlay` property and so no pending removal.
 //!
-//! Its style is Stylo's lazy pseudo-element cascade
-//! (`Stylist::lazily_compute_pseudo_element_style`) with the originating
-//! element's style as parent, recomputed for every entry after each style
-//! flush and animation tick that ran (and after an entry was added),
-//! compared with the previous one through Stylo's own damage computation,
-//! and stored only when it differs — so a flush that changed nothing the
-//! backdrop reads costs one cascade per entry and no layout. `::backdrop`
-//! rules of every origin take part. Animations and transitions on
-//! `::backdrop` itself are not run: the lazy cascade has no animation
-//! declarations.
-//!
-//! # §3.1's computed-value fixups
-//!
-//! Stylo applies them (`StyleAdjuster::adjust_for_top_layer`: a position
-//! other than `absolute`/`fixed` computes to `absolute`, `display: contents`
-//! to its block equivalent) to a style whose `-servo-top-layer` is `auto`.
-//! The fork's `lynx` build admits that longhand in a UA-origin sheet only
-//! (`LYNX_UA_LONGHANDS` in `properties/data.py`), so the fixups run for an
-//! element exactly when an embedder UA rule declares it — the `html` module's
-//! `dialog:modal`, `:popover-open` and `::backdrop` rules do, written into the embedder's UA sheet.
-//! Membership is not derived from that declaration and does not require it: the embedder decides
-//! what enters the layer, and an element can be in it with no such rule. So membership stays
-//! this crate's truth where it reads it — the position lowering answers
-//! `fixed`, and a top-layer element establishes the containing block of its
-//! absolutely positioned descendants whatever its computed position — and for
-//! an element the UA rule reaches that only agrees with the computed value.
-//! Without the rule, a top-layer element whose `display` computes to
-//! `contents` generates no box and so does not render. With it, the fixup
-//! blockifies `contents` to `flex`, the `lynx` grammar's initial display,
-//! where a browser computes `block`.
-//!
-//! # Removal
-//!
-//! HTML's removing steps take an element out of the top layer when it
-//! leaves the document. The one path every removal and move takes is
-//! `Document::unlink_from_parent`; after it unlinks a node it drops the
-//! entries whose element is no longer connected — a walk over the entries,
-//! which are few, never over the removed subtree. Removal is immediate:
-//! there is no `overlay` property and so no pending removal.
-//!
-//! # Cost
-//!
-//! A document with an empty top layer pays one `is_empty` test per lowered
-//! position, per containing-block lookup, per collected child in the paint
-//! build, per unlink, per flush and per layout run. No per-node field
-//! exists for any of it.
+//! A document with an empty top layer pays one `is_empty` test where
+//! membership is read; no per-node field exists for any of it.
 
 use stylo::selector_parser::PseudoElement;
 use stylo::servo::restyle_damage::ServoRestyleDamage;

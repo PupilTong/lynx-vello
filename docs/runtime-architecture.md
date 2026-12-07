@@ -1116,11 +1116,16 @@ deadline its end withdrew. A worker its creator terminated while a timer's
 callback was parked therefore does not report the `Closed` of a `close()` that
 callback made first.
 
-The engine forces a collection in two cases, and the epilogue has no
-collection step of its own. On the MTS realm, a batch of document operations
-that crossed `REMOVALS_PER_COLLECTION` removals ends with one, in the call that
-ran the batch — the timer batch of step 2 is one such call, and an event
-dispatch or a page update is another. And freeing any realm's QuickJS context,
+The engine forces a collection in two cases, and the epilogue schedules a
+deferred one when needed. On the MTS realm, only a batch whose uncollected
+removals reach `HIGH_WATERMARK_REMOVALS` (2048) runs a synchronous collection in
+`finish_batch` as a safety ceiling; ordinary batches below that threshold
+report their pending removals at the end of the epilogue (`after_settles`) to
+the group's coalesced `DeferredGc` scheduler, which runs `JobKind::GarbageCollect`
+during post-publish idle slack (`DEFERRED_COLLECTION_DELAY`, debounced across
+active `begin_frame`/`vsync` bursts up to `SOFT_WATERMARK_REMOVALS` or
+`DEFERRED_COLLECTION_MAX_AGE`) so `CommittedFrame` reaches `Painter` without
+stalling on `JS_RunGC`. And freeing any realm's QuickJS context,
 which releasing an MTS realm or any worker realm does — and so does the
 epilogue's release of a `ShadowRealm` child, the one collection an epilogue
 can cause — is followed by a
@@ -1853,8 +1858,8 @@ The document then lives exactly as long as the realm. The boot module's
 exported binding holds the object, nothing in the realm releases it, and there
 is no release member, no registry over the `Document`, and no answer a host
 member gives without a document. That is deliberately not the path elements
-take: cards genuinely unroot handles, and a collection every 32 removals frees
-what they named.
+take: cards genuinely unroot handles, and deferred idle / high-watermark
+collection frees what they named.
 
 Release is the view's task ending. Dropping the `LynxView` closes its command
 channel; the task reaps ordinary view work, awaits MTS JS disposal, then drops
@@ -2769,7 +2774,7 @@ panics there, so `crate::clock::sleep_until` is served instead by `alarm.rs`:
 one process-wide `bobcat-alarm` `wasm_thread` Worker holding a heap of
 deadlines and the wakers waiting on them, parked with `park_timeout`, which
 needs no clock the platform does not have. It is started by the first
-`LynxGroup::new`, on the embedder's thread and before the group's own two, for
+`LynxGroup` creation, on the embedder's thread and before the group's own two, for
 the same reason a group starts those eagerly — a card's first `setTimeout`
 must wait out its own delay rather than a Worker's cold start. Not by
 `bobcat-main`: a Worker does not start until the thread that created it
@@ -2782,11 +2787,11 @@ everywhere, `time` only under `cfg(not(target_arch = "wasm32"))`.
 On Wasm, `configure_wasm_workers(worker_script_url)` is the OS bootstrap
 seam. It configures the default `wasm_thread` worker script and nothing else;
 the core then uses that same target-specific spawn path for each group's Lynx
-main Worker, its worker-realm Worker, the alarm Worker, and that group's Stylo
+main Worker, its worker-realm Worker, the alarm Worker, and the Stylo
 Rayon Workers. Stylo pool creation
 belongs to the core, not the browser facade — the facade only says how many
-workers a group should get, as the `StyleThreads` argument to
-`LynxGroup::new`.
+workers to create, as the `StyleThreads` argument to `SharedStylePool::new`
+(or `LynxGroup::new`).
 
 Wasm and native follow the same ownership model: every `LynxGroup` spawns and
 owns one Lynx-main Worker and one worker-realm Worker — the Render Worker is
@@ -2809,23 +2814,15 @@ otherwise register its entry module a second time under a name the previous
 load already took. Replacement construction therefore cannot overlap the old
 view's teardown.
 
-Nothing about Stylo is process-wide any more. Each group's Lynx-main Worker
-builds one Rayon style pool as its first act of startup, before any view
-attaches, and the pool retires with the group. That Worker is index zero of
-the pool it builds, taken over in place by rayon's `use_current_thread` —
-which is why the pool can only be built there, why the configured count
-includes it, and why the pool has to be the group's: a second one on the same
-thread is refused outright, so every view the thread carries shares that one
-or has none. Stylo's global pool
-was built the same way and Gecko relies on it, so a lone view restyles on the
-same threads and with the same parallelism it did before these pools became
-per-view: the root closure runs inline on the script owner, and the managed
-members take over only where a level is wider than the traversal's work unit.
-The takeover is permanent — rayon leaks about 25 KB per pool and refuses a
-second pool on the same thread forever — which is affordable only because the
-Lynx-main Worker is created for one group and dies with it. Disjoint pools are
-what let two views on two threads restyle at once; the process-wide traversal
-mutex that serialized them is gone. `terminus::link::MAX_STYLE_THREADS` (six) is a hard
+Nothing about Stylo is process-wide any more. `LynxGroup::new` builds one Rayon
+style pool on `bobcat-main` as its first act of startup (taking over `bobcat-main`
+as index zero via rayon's `use_current_thread`), while `LynxGroup::with_style_pool`
+attaches to a caller-held `SharedStylePool` built without `use_current_thread`
+(used by `bobcat-wasm` so one set of style Workers is reused across sequential
+navigations). Each `StylePool` carries a per-pool traversal lock so sequential
+groups reusing a `SharedStylePool` cannot overlap during asynchronous
+teardown, while independent pools still restyle in parallel. The process-wide
+traversal mutex that serialized independent views is gone. `terminus::link::MAX_STYLE_THREADS` (six) is a hard
 ceiling, not a preference: Stylo indexes its per-traversal thread-local
 storage by Rayon thread index into an array that long, and counts its own six
 the same way.

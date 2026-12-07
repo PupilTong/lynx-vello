@@ -1,33 +1,14 @@
-//! The UI methods every element has, whatever its kind: the shared base set
-//! the runtime's `callElementMethod` falls back to when the element's own
-//! kind answers [`MethodOutcome::NotFound`] (user ruling 2026-10-09: the
-//! documented UI methods `boundingClientRect`, `scrollIntoView`,
-//! `scrollTo`/`scrollBy` and `focus`/`blur`).
+//! The UI methods every element has, whatever its kind: the base set the
+//! runtime's `callElementMethod` falls back to when the element's own kind
+//! answers [`MethodOutcome::NotFound`] (user ruling 2026-10-09).
 //!
-//! Built here: `boundingClientRect` ([`bounding_client_rect`]),
-//! `scrollIntoView` ([`scroll_into_view`]), CSSOM-View's
-//! `Element.scrollTo(options)` and `Element.scrollBy(options)`
-//! ([`scroll_with_options`]), and `focus`/`blur`. A kind's own method of the
-//! same name is asked first and wins, as a subclass method shadows the base's: a
-//! `scroll-view`'s `scrollTo` and `scrollBy` ([`super::scroll_container`])
-//! and an `x-swiper`'s `scrollTo` ([`super::swiper`]) answer for those
-//! elements, and the base `scrollTo`/`scrollBy` never see them. No kind
-//! answers `boundingClientRect`, and none may: it is the same method on
-//! every element, as web-core answers it ahead of the element
-//! (`web-core/ts/client/mainthread/elementAPIs/createInvokeUIMethod.ts:16-28`).
-//!
-//! `focus` runs `terminus`'s focus steps (`Document::focus`) and `blur`
-//! blurs the element when it is the focused one (`Document::blur`); both
-//! answer [`MethodOutcome::Done`] on every element, as web-core calls HTML's
-//! `focus()`/`blur()` on every element (`createInvokeUIMethod.ts:29-31`).
-//! Only a connected, rendered editing host (`contenteditable`) is
-//! focusable, so on any other element both are a successful no-op. A text
-//! field's own `focus`/`blur` ([`super::text_field`]) answer for that
-//! field, which focuses its editor. The focus events the steps queue in
-//! `terminus` are dispatched from the entry that delivers component events.
-//! `takeScreenshot`, which the Lynx docs list on every element, is
-//! [`MethodOutcome::NotFound`] (code 3): it needs a pixel readback from the
-//! painter, which does not exist.
+//! A kind's own method of the same name is asked first and wins, as a
+//! subclass method shadows the base's. No kind answers `boundingClientRect`,
+//! and none may: it is the same method on every element, as web-core answers
+//! it ahead of the element. `focus` and `blur` succeed on every element, as
+//! web-core calls HTML's `focus()`/`blur()` on every element; only a
+//! focusable editing host changes state. `takeScreenshot` is not built: it
+//! needs a pixel readback from the painter, which does not exist.
 
 use serde_json::{Map, Value};
 use terminus::link::scroll::{
