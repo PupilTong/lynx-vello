@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="560" viewBox="0 0 980 560">
+<defs><marker id="a555555" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#555555"/></marker><marker id="ac62828" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#c62828"/></marker></defs>
+<rect width="980" height="560" fill="#ffffff"/>
+<text x="20" y="32" font-family="sans-serif" font-size="18" font-weight="bold" fill="#222" text-anchor="start">Before: a source file header (main @ 00f2a0018)</text>
+<text x="20" y="54" font-family="sans-serif" font-size="13" font-weight="normal" fill="#444" text-anchor="start">293 .rs/.ts files with headers longer than 10 lines: 14,013 header lines in total, longest 353 (swiper.rs)</text>
+<rect x="20" y="75" width="460" height="465" rx="6" fill="#f7f7f7" stroke="#555" stroke-width="1.5"/>
+<text x="36" y="100" font-family="sans-serif" font-size="14" font-weight="bold" fill="#222" text-anchor="start">crates/**/*.rs, packages/**/*.ts</text>
+<rect x="36" y="112" width="428" height="330" rx="6" fill="#fff8e1" stroke="#999" stroke-width="1.5"/>
+<text x="50" y="134" font-family="monospace" font-size="13" font-weight="bold" fill="#222" text-anchor="start">//! header comment</text>
+<rect x="50" y="150" width="400" height="32" rx="6" fill="#e8f5e9" stroke="#2e7d32" stroke-width="1.2"/>
+<text x="62" y="171" font-family="sans-serif" font-size="13" font-weight="normal" fill="#222" text-anchor="start">goal of the file</text>
+<rect x="50" y="190" width="400" height="32" rx="6" fill="#e8f5e9" stroke="#2e7d32" stroke-width="1.2"/>
+<text x="62" y="211" font-family="sans-serif" font-size="13" font-weight="normal" fill="#222" text-anchor="start">design reasoning, user rulings, deviations</text>
+<rect x="50" y="230" width="400" height="32" rx="6" fill="#ffebee" stroke="#c62828" stroke-width="2" stroke-dasharray="6 3"/>
+<text x="62" y="251" font-family="sans-serif" font-size="13" font-weight="normal" fill="#222" text-anchor="start">inventories of types, functions, attributes, events</text>
+<rect x="50" y="270" width="400" height="32" rx="6" fill="#ffebee" stroke="#c62828" stroke-width="2" stroke-dasharray="6 3"/>
+<text x="62" y="291" font-family="sans-serif" font-size="13" font-weight="normal" fill="#222" text-anchor="start">walkthroughs of the algorithm / call order</text>
+<rect x="50" y="310" width="400" height="32" rx="6" fill="#ffebee" stroke="#c62828" stroke-width="2" stroke-dasharray="6 3"/>
+<text x="62" y="331" font-family="sans-serif" font-size="13" font-weight="normal" fill="#222" text-anchor="start">value tables, defaults, doctests</text>
+<rect x="50" y="350" width="400" height="32" rx="6" fill="#ffebee" stroke="#c62828" stroke-width="2" stroke-dasharray="6 3"/>
+<text x="62" y="371" font-family="sans-serif" font-size="13" font-weight="normal" fill="#222" text-anchor="start">source-line citations that only prove a fact</text>
+<rect x="50" y="390" width="400" height="32" rx="6" fill="#ffebee" stroke="#c62828" stroke-width="2" stroke-dasharray="6 3"/>
+<text x="62" y="411" font-family="sans-serif" font-size="13" font-weight="normal" fill="#222" text-anchor="start">history: earlier designs, PR numbers, renames</text>
+<rect x="36" y="452" width="428" height="74" rx="6" fill="#e3f2fd" stroke="#999" stroke-width="1.5"/>
+<text x="50" y="476" font-family="sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="start">code (items, item docs, inner comments)</text>
+<text x="50" y="498" font-family="sans-serif" font-size="12" font-weight="normal" fill="#444" text-anchor="start">repeats nothing above; is the source of truth</text>
+<rect x="560" y="90" width="400" height="250" rx="6" fill="#f7f7f7" stroke="#555" stroke-width="1.5"/>
+<text x="576" y="115" font-family="sans-serif" font-size="14" font-weight="bold" fill="#222" text-anchor="start">Markdown docs that point into headers</text>
+<rect x="576" y="132" width="368" height="36" rx="6" fill="#ffffff" stroke="#c62828" stroke-width="1.8" stroke-dasharray="6 3"/>
+<text x="588" y="147" font-family="monospace" font-size="12" font-weight="bold" fill="#222" text-anchor="start">crates/terminus/AGENTS.md</text>
+<text x="588" y="162" font-family="sans-serif" font-size="11" font-weight="normal" fill="#444" text-anchor="start">"its module docs list the elements…"</text>
+<line x1="576" y1="150" x2="456" y2="250" stroke="#c62828" stroke-width="1.8" marker-end="url(#ac62828)" stroke-dasharray="5 3"/>
+<rect x="576" y="173" width="368" height="36" rx="6" fill="#ffffff" stroke="#c62828" stroke-width="1.8" stroke-dasharray="6 3"/>
+<text x="588" y="188" font-family="monospace" font-size="12" font-weight="bold" fill="#222" text-anchor="start">docs/svg-dom-design.md</text>
+<text x="588" y="203" font-family="sans-serif" font-size="11" font-weight="normal" fill="#444" text-anchor="start">SVG element list → svg/record.rs header</text>
+<line x1="576" y1="191" x2="456" y2="250" stroke="#c62828" stroke-width="1.8" marker-end="url(#ac62828)" stroke-dasharray="5 3"/>
+<rect x="576" y="214" width="368" height="36" rx="6" fill="#ffffff" stroke="#c62828" stroke-width="1.8" stroke-dasharray="6 3"/>
+<text x="588" y="229" font-family="monospace" font-size="12" font-weight="bold" fill="#222" text-anchor="start">docs/terminus-architecture.md</text>
+<text x="588" y="244" font-family="sans-serif" font-size="11" font-weight="normal" fill="#444" text-anchor="start">svg/record.rs header, geometry.rs</text>
+<line x1="576" y1="232" x2="456" y2="250" stroke="#c62828" stroke-width="1.8" marker-end="url(#ac62828)" stroke-dasharray="5 3"/>
+<rect x="576" y="255" width="368" height="36" rx="6" fill="#ffffff" stroke="#c62828" stroke-width="1.8" stroke-dasharray="6 3"/>
+<text x="588" y="270" font-family="monospace" font-size="12" font-weight="bold" fill="#222" text-anchor="start">docs/tracking/deviations.md</text>
+<text x="588" y="285" font-family="sans-serif" font-size="11" font-weight="normal" fill="#444" text-anchor="start">"the paths the module documentation gives"</text>
+<line x1="576" y1="273" x2="456" y2="250" stroke="#c62828" stroke-width="1.8" marker-end="url(#ac62828)" stroke-dasharray="5 3"/>
+<rect x="576" y="296" width="368" height="36" rx="6" fill="#ffffff" stroke="#c62828" stroke-width="1.8" stroke-dasharray="6 3"/>
+<text x="588" y="311" font-family="monospace" font-size="12" font-weight="bold" fill="#222" text-anchor="start">packages/bobcat-element/AGENTS.md</text>
+<text x="588" y="326" font-family="sans-serif" font-size="11" font-weight="normal" fill="#444" text-anchor="start">"member contract in its header"</text>
+<line x1="576" y1="314" x2="456" y2="250" stroke="#c62828" stroke-width="1.8" marker-end="url(#ac62828)" stroke-dasharray="5 3"/>
+<rect x="560" y="370" width="400" height="170" rx="6" fill="#ffffff" stroke="#bbb" stroke-width="1.5"/>
+<text x="576" y="394" font-family="sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="start">Legend</text>
+<rect x="576" y="406" width="24" height="16" rx="3" fill="#ffebee" stroke="#c62828" stroke-width="2" stroke-dasharray="6 3"/>
+<text x="610" y="419" font-family="sans-serif" font-size="12" font-weight="normal" fill="#222" text-anchor="start">removed by this PR (facts the code already shows)</text>
+<rect x="576" y="432" width="24" height="16" rx="3" fill="#e8f5e9" stroke="#2e7d32" stroke-width="1.2"/>
+<text x="610" y="445" font-family="sans-serif" font-size="12" font-weight="normal" fill="#222" text-anchor="start">kept, shortened</text>
+<text x="576" y="478" font-family="sans-serif" font-size="12" font-weight="normal" fill="#c62828" text-anchor="start">Red dashed arrows: doc references that would dangle</text>
+<text x="576" y="496" font-family="sans-serif" font-size="12" font-weight="normal" fill="#c62828" text-anchor="start">once the header content is gone; fixed in this PR.</text>
+</svg>

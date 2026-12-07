@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="620" viewBox="0 0 980 620">
+<defs><marker id="a555555" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#555555"/></marker><marker id="ae67e00" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#e67e00"/></marker><marker id="a2e7d32" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#2e7d32"/></marker></defs>
+<rect width="980" height="620" fill="#ffffff"/>
+<text x="20" y="32" font-family="sans-serif" font-size="18" font-weight="bold" fill="#222" text-anchor="start">After: header = goal + why, at most 50 lines; code below it unchanged</text>
+<text x="20" y="54" font-family="sans-serif" font-size="13" font-weight="normal" fill="#444" text-anchor="start">Same 293 files: 5,964 header lines (-57%), longest 50. Shorter headers (≤ 10 lines) were not touched.</text>
+<rect x="20" y="75" width="460" height="300" rx="6" fill="#f7f7f7" stroke="#555" stroke-width="1.5"/>
+<text x="36" y="100" font-family="sans-serif" font-size="14" font-weight="bold" fill="#222" text-anchor="start">crates/**/*.rs, packages/**/*.ts</text>
+<rect x="36" y="112" width="428" height="160" rx="6" fill="#fff8e1" stroke="#999" stroke-width="1.5"/>
+<text x="50" y="134" font-family="monospace" font-size="13" font-weight="bold" fill="#222" text-anchor="start">//! header comment (≤ 50 lines, most 3–25)</text>
+<rect x="50" y="146" width="400" height="26" rx="6" fill="#e8f5e9" stroke="#2e7d32" stroke-width="1.2"/>
+<text x="62" y="164" font-family="sans-serif" font-size="12" font-weight="normal" fill="#222" text-anchor="start">goal in 1–3 sentences</text>
+<rect x="50" y="176" width="400" height="26" rx="6" fill="#e8f5e9" stroke="#2e7d32" stroke-width="1.2"/>
+<text x="62" y="194" font-family="sans-serif" font-size="12" font-weight="normal" fill="#222" text-anchor="start">why this design; user rulings with dates</text>
+<rect x="50" y="206" width="400" height="26" rx="6" fill="#e8f5e9" stroke="#2e7d32" stroke-width="1.2"/>
+<text x="62" y="224" font-family="sans-serif" font-size="12" font-weight="normal" fill="#222" text-anchor="start">deviations from native Lynx / web-core / W3C + reason</text>
+<rect x="50" y="236" width="400" height="26" rx="6" fill="#e8f5e9" stroke="#2e7d32" stroke-width="1.2"/>
+<text x="62" y="254" font-family="sans-serif" font-size="12" font-weight="normal" fill="#222" text-anchor="start">not built + reason; invariants a reader would miss</text>
+<rect x="36" y="284" width="428" height="78" rx="6" fill="#e3f2fd" stroke="#2e7d32" stroke-width="3"/>
+<text x="50" y="308" font-family="sans-serif" font-size="13" font-weight="bold" fill="#2e7d32" text-anchor="start">code: byte-identical to main</text>
+<text x="50" y="328" font-family="sans-serif" font-size="12" font-weight="normal" fill="#444" text-anchor="start">checked per file: everything after the header</text>
+<text x="50" y="346" font-family="sans-serif" font-size="12" font-weight="normal" fill="#444" text-anchor="start">equals origin/main (293/293)</text>
+<rect x="20" y="390" width="460" height="214" rx="6" fill="#fff3e0" stroke="#e67e00" stroke-width="2.5" stroke-dasharray="7 3"/>
+<text x="36" y="414" font-family="sans-serif" font-size="14" font-weight="bold" fill="#e67e00" text-anchor="start">Rebased on main: 6 headers re-merged by hand</text>
+<text x="36" y="436" font-family="monospace" font-size="12" font-weight="bold" fill="#222" text-anchor="start">main/page.rs</text>
+<text x="200" y="436" font-family="sans-serif" font-size="12" font-weight="normal" fill="#222" text-anchor="start">#595 GC wait: in a list now removed</text>
+<text x="36" y="462" font-family="monospace" font-size="12" font-weight="bold" fill="#222" text-anchor="start">tree/list.rs</text>
+<text x="200" y="462" font-family="sans-serif" font-size="12" font-weight="normal" fill="#222" text-anchor="start">#597 l-list-placeholder: 1 sentence</text>
+<text x="36" y="488" font-family="monospace" font-size="12" font-weight="bold" fill="#222" text-anchor="start">style/pool.rs</text>
+<text x="200" y="488" font-family="sans-serif" font-size="12" font-weight="normal" fill="#222" text-anchor="start">#601 detached worker pool: 1 paragraph</text>
+<text x="36" y="514" font-family="monospace" font-size="12" font-weight="bold" fill="#222" text-anchor="start">visual/mod.rs</text>
+<text x="200" y="514" font-family="sans-serif" font-size="12" font-weight="normal" fill="#222" text-anchor="start">#624 clip-path now clips hit testing</text>
+<text x="36" y="540" font-family="monospace" font-size="12" font-weight="bold" fill="#222" text-anchor="start">visual/relevance.rs</text>
+<text x="200" y="540" font-family="sans-serif" font-size="12" font-weight="normal" fill="#222" text-anchor="start">editing focus is a relevance clause</text>
+<text x="36" y="566" font-family="monospace" font-size="12" font-weight="bold" fill="#222" text-anchor="start">vant/artifact.rs</text>
+<text x="200" y="566" font-family="sans-serif" font-size="12" font-weight="normal" fill="#222" text-anchor="start">#611 index lock released across IO</text>
+<rect x="560" y="90" width="400" height="250" rx="6" fill="#f7f7f7" stroke="#555" stroke-width="1.5"/>
+<text x="576" y="115" font-family="sans-serif" font-size="14" font-weight="bold" fill="#222" text-anchor="start">Doc references, re-pointed</text>
+<rect x="576" y="132" width="368" height="36" rx="6" fill="#ffffff" stroke="#e67e00" stroke-width="1.8"/>
+<text x="588" y="147" font-family="monospace" font-size="12" font-weight="bold" fill="#222" text-anchor="start">terminus/AGENTS.md</text>
+<text x="588" y="162" font-family="sans-serif" font-size="11" font-weight="normal" fill="#444" text-anchor="start">clause about record.rs docs dropped</text>
+<rect x="576" y="173" width="368" height="36" rx="6" fill="#ffffff" stroke="#e67e00" stroke-width="1.8"/>
+<text x="588" y="188" font-family="monospace" font-size="12" font-weight="bold" fill="#222" text-anchor="start">docs/svg-dom-design.md</text>
+<text x="588" y="203" font-family="sans-serif" font-size="11" font-weight="normal" fill="#444" text-anchor="start">→ the code of svg/record.rs</text>
+<rect x="576" y="214" width="368" height="36" rx="6" fill="#ffffff" stroke="#e67e00" stroke-width="1.8"/>
+<text x="588" y="229" font-family="monospace" font-size="12" font-weight="bold" fill="#222" text-anchor="start">docs/terminus-architecture.md</text>
+<text x="588" y="244" font-family="sans-serif" font-size="11" font-weight="normal" fill="#444" text-anchor="start">→ svg/record.rs, geometry.rs code</text>
+<rect x="576" y="255" width="368" height="36" rx="6" fill="#ffffff" stroke="#e67e00" stroke-width="1.8"/>
+<text x="588" y="270" font-family="monospace" font-size="12" font-weight="bold" fill="#222" text-anchor="start">docs/tracking/deviations.md</text>
+<text x="588" y="285" font-family="sans-serif" font-size="11" font-weight="normal" fill="#444" text-anchor="start">→ four directories written out</text>
+<rect x="576" y="296" width="368" height="36" rx="6" fill="#ffffff" stroke="#e67e00" stroke-width="1.8"/>
+<text x="588" y="311" font-family="monospace" font-size="12" font-weight="bold" fill="#222" text-anchor="start">bobcat-element/AGENTS.md</text>
+<text x="588" y="326" font-family="sans-serif" font-size="11" font-weight="normal" fill="#444" text-anchor="start">→ crates/bobcat-core/docs/canvas.md</text>
+<rect x="560" y="355" width="400" height="249" rx="6" fill="#ffffff" stroke="#bbb" stroke-width="1.5"/>
+<text x="576" y="378" font-family="sans-serif" font-size="13" font-weight="bold" fill="#222" text-anchor="start">Header lines per crate (before → after)</text>
+<text x="690" y="404" font-family="sans-serif" font-size="11" font-weight="normal" fill="#222" text-anchor="end">terminus</text>
+<rect x="698" y="394" width="230.0" height="9" fill="#ef9a9a"/>
+<rect x="698" y="404" width="100.1" height="9" fill="#81c784"/>
+<text x="932.0" y="403" font-family="sans-serif" font-size="9" font-weight="normal" fill="#666" text-anchor="start">5677</text>
+<text x="802.1109741060419" y="413" font-family="sans-serif" font-size="9" font-weight="normal" fill="#666" text-anchor="start">2471</text>
+<text x="690" y="429" font-family="sans-serif" font-size="11" font-weight="normal" fill="#222" text-anchor="end">bobcat-core</text>
+<rect x="698" y="419" width="208.4" height="9" fill="#ef9a9a"/>
+<rect x="698" y="429" width="72.8" height="9" fill="#81c784"/>
+<text x="910.405848159239" y="428" font-family="sans-serif" font-size="9" font-weight="normal" fill="#666" text-anchor="start">5144</text>
+<text x="774.8042980447419" y="438" font-family="sans-serif" font-size="9" font-weight="normal" fill="#666" text-anchor="start">1797</text>
+<text x="690" y="454" font-family="sans-serif" font-size="11" font-weight="normal" fill="#222" text-anchor="end">seldon</text>
+<rect x="698" y="444" width="24.9" height="9" fill="#ef9a9a"/>
+<rect x="698" y="454" width="14.1" height="9" fill="#81c784"/>
+<text x="726.8758146908579" y="453" font-family="sans-serif" font-size="9" font-weight="normal" fill="#666" text-anchor="start">614</text>
+<text x="716.0584815923903" y="463" font-family="sans-serif" font-size="9" font-weight="normal" fill="#666" text-anchor="start">347</text>
+<text x="690" y="479" font-family="sans-serif" font-size="11" font-weight="normal" fill="#222" text-anchor="end">bobcat-resources</text>
+<rect x="698" y="469" width="23.5" height="9" fill="#ef9a9a"/>
+<rect x="698" y="479" width="11.6" height="9" fill="#81c784"/>
+<text x="725.4983265809407" y="478" font-family="sans-serif" font-size="9" font-weight="normal" fill="#666" text-anchor="start">580</text>
+<text x="713.6276202219482" y="488" font-family="sans-serif" font-size="9" font-weight="normal" fill="#666" text-anchor="start">287</text>
+<text x="690" y="504" font-family="sans-serif" font-size="11" font-weight="normal" fill="#222" text-anchor="end">bobcat-element</text>
+<rect x="698" y="494" width="20.9" height="9" fill="#ef9a9a"/>
+<rect x="698" y="504" width="10.4" height="9" fill="#81c784"/>
+<text x="722.9054077858024" y="503" font-family="sans-serif" font-size="9" font-weight="normal" fill="#666" text-anchor="start">516</text>
+<text x="712.3716751805531" y="513" font-family="sans-serif" font-size="9" font-weight="normal" fill="#666" text-anchor="start">256</text>
+<text x="690" y="529" font-family="sans-serif" font-size="11" font-weight="normal" fill="#222" text-anchor="end">bobcat-source</text>
+<rect x="698" y="519" width="18.7" height="9" fill="#ef9a9a"/>
+<rect x="698" y="529" width="8.6" height="9" fill="#81c784"/>
+<text x="720.7176325524044" y="528" font-family="sans-serif" font-size="9" font-weight="normal" fill="#666" text-anchor="start">462</text>
+<text x="710.6295578650696" y="538" font-family="sans-serif" font-size="9" font-weight="normal" fill="#666" text-anchor="start">213</text>
+<text x="690" y="554" font-family="sans-serif" font-size="11" font-weight="normal" fill="#222" text-anchor="end">vant</text>
+<rect x="698" y="544" width="17.7" height="9" fill="#ef9a9a"/>
+<rect x="698" y="554" width="9.4" height="9" fill="#81c784"/>
+<text x="719.7047736480536" y="553" font-family="sans-serif" font-size="9" font-weight="normal" fill="#666" text-anchor="start">437</text>
+<text x="711.3993306323763" y="563" font-family="sans-serif" font-size="9" font-weight="normal" fill="#666" text-anchor="start">232</text>
+<text x="690" y="579" font-family="sans-serif" font-size="11" font-weight="normal" fill="#222" text-anchor="end">other 5</text>
+<rect x="698" y="569" width="23.6" height="9" fill="#ef9a9a"/>
+<rect x="698" y="579" width="14.6" height="9" fill="#81c784"/>
+<text x="725.6198696494628" y="578" font-family="sans-serif" font-size="9" font-weight="normal" fill="#666" text-anchor="start">583</text>
+<text x="716.6256825788269" y="588" font-family="sans-serif" font-size="9" font-weight="normal" fill="#666" text-anchor="start">361</text>
+</svg>
