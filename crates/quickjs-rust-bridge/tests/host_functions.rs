@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use quickjs_rust_bridge::{
     CallOutcome, Context, EvalOptions, EvalSource, HostArgument, HostFunctionError, HostValue,
-    Runtime, RuntimeOptions, Value,
+    Runtime, RuntimeOptions, SourceType, Value,
 };
 
 fn realm() -> Context {
@@ -1176,4 +1176,313 @@ fn bytes_arguments_do_not_leak() {
         )
         .unwrap();
     assert_eq!(value.as_number(), Some(60000.0));
+}
+
+fn define_leaf(
+    realm: &mut Context,
+    name: &str,
+    arity: u32,
+    handler: impl FnMut(&[HostArgument<'_>]) -> Result<HostValue, HostFunctionError> + 'static,
+) {
+    let function = realm.function_leaf(name, arity, handler).unwrap();
+    let global = realm.global_object().unwrap();
+    realm.set_property(&global, name, &function).unwrap();
+}
+
+#[test]
+fn leaf_array_buffer_supports_empty_large_multiple_and_module_exports() {
+    let mut realm = realm();
+    let seen: SeenBytes = SeenBytes::default();
+    let sink = Rc::clone(&seen);
+    define_leaf(&mut realm, "leafMulti", 3, move |arguments| {
+        let mut total = 0usize;
+        for argument in arguments {
+            match argument {
+                HostArgument::Bytes(bytes) => {
+                    sink.borrow_mut().push(Some(bytes.to_vec()));
+                    total += bytes.len();
+                }
+                HostArgument::Number(_) => {}
+                _ => return Err(HostFunctionError::new("unexpected argument")),
+            }
+        }
+        #[allow(clippy::cast_precision_loss, reason = "test sizes fit f64")]
+        Ok(HostValue::Number(total as f64))
+    });
+
+    realm
+        .register_host_module_function_leaf("test:leaf", "sumBytes", 2, |arguments| {
+            let [HostArgument::Bytes(a), HostArgument::Bytes(b)] = arguments else {
+                return Err(HostFunctionError::new("expected two ArrayBuffers"));
+            };
+            let sum: u64 = a.iter().chain(b.iter()).map(|&byte| u64::from(byte)).sum();
+            #[allow(clippy::cast_precision_loss, reason = "small test sum")]
+            Ok(HostValue::Number(sum as f64))
+        })
+        .unwrap();
+
+    assert_eq!(
+        text(
+            &mut realm,
+            "(() => {
+                const empty = new ArrayBuffer(0);
+                const small = new Uint8Array([1, 2, 3]).buffer;
+                const large = new Uint8Array(128 * 1024).fill(5).buffer;
+                class Sub extends ArrayBuffer {}
+                const sub = new Sub(4);
+                new Uint8Array(sub).set([9, 8, 7, 6]);
+                return [
+                    leafMulti(empty, small, large),
+                    leafMulti(small, 7, small),
+                    leafMulti(sub),
+                ].join(':');
+            })()"
+        ),
+        format!("{}:6:4", 3 + 128 * 1024)
+    );
+
+    let borrowed = seen.borrow();
+    assert_eq!(borrowed[0].as_deref(), Some(&[][..]));
+    assert_eq!(borrowed[1].as_deref(), Some(&[1, 2, 3][..]));
+    assert_eq!(borrowed[2].as_ref().map(Vec::len), Some(128 * 1024));
+    assert_eq!(borrowed[3].as_deref(), Some(&[1, 2, 3][..]));
+    assert_eq!(borrowed[4].as_deref(), Some(&[1, 2, 3][..]));
+    assert_eq!(borrowed[5].as_deref(), Some(&[9, 8, 7, 6][..]));
+
+    realm
+        .evaluate(
+            EvalSource::new(
+                "import { sumBytes } from 'test:leaf';
+                 const a = new Uint8Array([10, 20]).buffer;
+                 const b = new Uint8Array([30, 40]).buffer;
+                 if (sumBytes(a, b) !== 100) throw new Error('sum mismatch');",
+            ),
+            EvalOptions {
+                source_type: SourceType::Module,
+                ..EvalOptions::default()
+            },
+        )
+        .unwrap();
+}
+
+#[test]
+fn leaf_array_buffer_borrows_without_copying_under_tight_memory_limit() {
+    let runtime = Runtime::with_options(RuntimeOptions {
+        memory_limit: Some(1536 * 1024),
+        ..RuntimeOptions::default()
+    })
+    .unwrap();
+    let mut realm = runtime.create_context().unwrap();
+
+    realm
+        .define_global_function("copyTake", 1, |arguments| {
+            let HostArgument::Bytes(bytes) = arguments[0] else {
+                return Err(HostFunctionError::new("expected bytes"));
+            };
+            Ok(HostValue::Number(f64::from(bytes[0])))
+        })
+        .unwrap();
+    define_leaf(&mut realm, "leafTake", 1, |arguments| {
+        let HostArgument::Bytes(bytes) = arguments[0] else {
+            return Err(HostFunctionError::new("expected bytes"));
+        };
+        #[allow(clippy::cast_precision_loss, reason = "test byte sum")]
+        let sum: f64 = bytes.iter().take(4).map(|&b| f64::from(b)).sum();
+        Ok(HostValue::Number(sum))
+    });
+
+    assert_eq!(
+        text(
+            &mut realm,
+            "(() => {
+                const big = new Uint8Array(1024 * 1024);
+                big[0] = 3; big[1] = 4; big[2] = 5; big[3] = 6;
+                const leafAnswer = leafTake(big.buffer);
+                let copyThrew = false;
+                try { copyTake(big.buffer); } catch (e) { copyThrew = true; }
+                return leafAnswer + ':' + copyThrew;
+            })()"
+        ),
+        "18:true"
+    );
+}
+
+#[test]
+fn leaf_rejects_detached_buffers_and_adversarial_second_arguments() {
+    let mut realm = realm();
+    let calls = Rc::new(Cell::new(0usize));
+    let count = Rc::clone(&calls);
+    define_leaf(&mut realm, "leafCheck", 3, move |_| {
+        count.set(count.get() + 1);
+        Ok(HostValue::Undefined)
+    });
+
+    assert_eq!(
+        text(
+            &mut realm,
+            "(() => {
+                const out = [];
+                const fixed = new ArrayBuffer(4);
+                fixed.transfer();
+                const resizable = new ArrayBuffer(4, { maxByteLength: 8 });
+                resizable.transfer();
+                const live = new Uint8Array([1, 2, 3, 4]).buffer;
+
+                const traps = [];
+                const proxy = new Proxy({}, {
+                    get() { traps.push('get'); live.transfer(); return 1; },
+                    ownKeys() { traps.push('ownKeys'); live.transfer(); return ['a']; },
+                });
+                const withValueOf = {
+                    valueOf() { traps.push('valueOf'); live.transfer(); return 1; }
+                };
+                const withGetter = {
+                    get prop() { traps.push('getter'); live.transfer(); return 1; }
+                };
+
+                for (const args of [
+                    [fixed],
+                    [resizable],
+                    [{ inner: fixed }],
+                    [fixed, () => {}],
+                    [() => {}, fixed],
+                    [live, fixed],
+                    [live, proxy],
+                    [live, withValueOf],
+                    [live, withGetter],
+                    [live, Symbol('x')],
+                ]) {
+                    try {
+                        leafCheck(...args);
+                        out.push('no-throw');
+                    } catch (e) {
+                        out.push(e instanceof Error ? `${e.name}:${e.message}` : String(e));
+                    }
+                }
+                out.push('detached=' + live.detached);
+                out.push('traps=' + traps.length);
+                return out.join('|');
+            })()"
+        ),
+        "TypeError:ArrayBuffer is detached|TypeError:ArrayBuffer is detached|TypeError:ArrayBuffer is detached|TypeError:ArrayBuffer is detached|TypeError:unsupported object class|TypeError:ArrayBuffer is detached|TypeError:unsupported object class|TypeError:unsupported object class|TypeError:only value properties are supported|InternalError:unsupported tag (-6)|detached=false|traps=0"
+    );
+    assert_eq!(calls.get(), 0, "no rejected leaf call may reach Rust");
+}
+
+#[test]
+fn leaf_reentrancy_guard_blocks_quickjs_reentry_and_keeps_realm_healthy() {
+    let mut realm = realm();
+    let reentry = Reentry::default();
+    let again = Rc::clone(&reentry);
+    define_leaf(&mut realm, "reenterUncaught", 1, move |arguments| {
+        let HostArgument::Bytes(_bytes) = arguments[0] else {
+            return Err(HostFunctionError::new("expected bytes"));
+        };
+        let _ = evaluate_again(&again, "globalThis.held.transfer();");
+        Ok(HostValue::Undefined)
+    });
+
+    let again_caught = Rc::clone(&reentry);
+    define_leaf(&mut realm, "reenterCaught", 1, move |arguments| {
+        let HostArgument::Bytes(bytes) = arguments[0] else {
+            return Err(HostFunctionError::new("expected bytes"));
+        };
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = evaluate_again(&again_caught, "globalThis.held.transfer();");
+        }));
+        assert!(
+            panicked.is_err(),
+            "re-entering QuickJS during a leaf call must panic"
+        );
+        #[allow(clippy::cast_precision_loss, reason = "small test length")]
+        Ok(HostValue::Number(bytes.len() as f64))
+    });
+
+    let realm = share(realm, &reentry);
+    assert_eq!(
+        shared_text(
+            &realm,
+            "(() => {
+                globalThis.held = new Uint8Array([1, 2, 3, 4]).buffer;
+                let uncaughtMsg = '';
+                try {
+                    reenterUncaught(globalThis.held);
+                } catch (e) {
+                    uncaughtMsg = e.message;
+                }
+                const lenAfter = reenterCaught(globalThis.held);
+                return [
+                    uncaughtMsg.includes('panicked'),
+                    globalThis.held.detached,
+                    lenAfter,
+                ].join(':');
+            })()"
+        ),
+        "true:false:4"
+    );
+}
+
+#[test]
+fn leaf_guard_blocks_value_and_runtime_entries_but_allows_drop() {
+    let runtime = Runtime::new().unwrap();
+    let mut realm = runtime.create_context().unwrap();
+    let reentry = Reentry::default();
+    let captured_value = realm.number(42.0).unwrap();
+    let drop_value = RefCell::new(Some(realm.number(99.0).unwrap()));
+    let drop_member = RefCell::new(Some(realm.member("prop").unwrap()));
+    let again = Rc::clone(&reentry);
+    let shared_runtime = Rc::new(runtime);
+    let captured_runtime = Rc::clone(&shared_runtime);
+
+    define_leaf(&mut realm, "probeGuard", 1, move |arguments| {
+        let HostArgument::Bytes(bytes) = arguments[0] else {
+            return Err(HostFunctionError::new("expected bytes"));
+        };
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _ = captured_value.kind();
+            }))
+            .is_err(),
+            "Value::kind must panic inside a leaf host call"
+        );
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _ = captured_value.as_number();
+            }))
+            .is_err(),
+            "Value::as_number must panic inside a leaf host call"
+        );
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _ = captured_runtime.has_pending_jobs();
+            }))
+            .is_err(),
+            "Runtime::has_pending_jobs must panic inside a leaf host call"
+        );
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _ = again
+                    .get()
+                    .unwrap()
+                    .upgrade()
+                    .unwrap()
+                    .is_referenced_across_realms();
+            }))
+            .is_err(),
+            "Context::is_referenced_across_realms must panic inside a leaf host call"
+        );
+        drop(drop_value.borrow_mut().take());
+        drop(drop_member.borrow_mut().take());
+        #[allow(clippy::cast_precision_loss, reason = "small test length")]
+        Ok(HostValue::Number(bytes.len() as f64))
+    });
+
+    let realm = share(realm, &reentry);
+    assert_eq!(
+        shared_text(
+            &realm,
+            "String(probeGuard(new Uint8Array([7, 8, 9]).buffer))"
+        ),
+        "3"
+    );
 }

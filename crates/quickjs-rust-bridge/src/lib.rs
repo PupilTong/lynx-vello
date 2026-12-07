@@ -88,6 +88,8 @@ mod implementation {
 
     const MAX_TRANSFER_MESSAGE_INDEX: u32 = 253;
 
+    const MAX_RETAINED_RETURN_BYTES: usize = 64 * 1024;
+
     #[cfg(target_pointer_width = "64")]
     const _: () =
         assert!(mem::size_of::<HostArgument<'static>>() == 24 && mem::size_of::<HostValue>() == 32);
@@ -556,6 +558,13 @@ mod implementation {
             ffi::HOST_ARG_BYTES => Ok(HostArgument::Bytes(if argument.text_len == 0 {
                 &[]
             } else {
+                // SAFETY: for regular/reentrant/transfer host functions, `text`
+                // points into a `js_malloc` copy owned by the C trampoline for
+                // the dispatch; for leaf host functions (`HostSlot::Leaf`),
+                // `text` borrows QuickJS's `JSArrayBuffer->data` directly,
+                // resolved in Pass 2 after all JS-touching argument checks and
+                // guarded by `HostTable::in_leaf_host_call` against any
+                // re-entry that could detach or reallocate the buffer.
                 unsafe { std::slice::from_raw_parts(argument.text, argument.text_len) }
             })),
             _ => Err(HostFunctionError::new(
@@ -566,6 +575,7 @@ mod implementation {
     }
 
     unsafe extern "C" fn host_release(opaque: *mut c_void, handler: *mut c_void) {
+        // SAFETY: `opaque` is `&*RuntimeInner::hosts`, valid for the runtime's life.
         let table = unsafe { &*opaque.cast::<HostTable>() };
         let _ = catch_unwind(AssertUnwindSafe(|| {
             table.note_released(handler.cast::<HostSlot>());
@@ -581,11 +591,24 @@ mod implementation {
         arguments: *const ffi::QjsHostArg,
         result: *mut ffi::QjsHostResult,
     ) -> i32 {
+        // SAFETY: `opaque` is `&*RuntimeInner::hosts` and `handler` is the live
+        // `HostSlot` owned by the JS function's `QjsHostOwner`.
         let table = unsafe { &*opaque.cast::<HostTable>() };
         let slot = unsafe { &*handler.cast::<HostSlot>() };
+        table.trim_return_bytes();
 
         let called = catch_unwind(AssertUnwindSafe(|| match slot {
             HostSlot::Exclusive(handler) => {
+                let values = read_host_arguments(argument_count, arguments)?;
+                let Ok(mut handler) = handler.try_borrow_mut() else {
+                    return Err(HostFunctionError::new(
+                        "this host function cannot be called while it is already running",
+                    ));
+                };
+                handler(&values)
+            }
+            HostSlot::Leaf(handler) => {
+                let _leaf_guard = table.enter_leaf();
                 let values = read_host_arguments(argument_count, arguments)?;
                 let Ok(mut handler) = handler.try_borrow_mut() else {
                     return Err(HostFunctionError::new(
@@ -603,14 +626,17 @@ mod implementation {
 
         match called {
             Ok(Ok(value)) => {
+                // SAFETY: `result` is the caller's out-parameter for this call.
                 table.write_result(value, unsafe { &mut *result });
                 0
             }
             Ok(Err(error)) => {
+                // SAFETY: `result` is the caller's out-parameter for this call.
                 table.write_failure(&error.message, unsafe { &mut *result });
                 1
             }
             Err(_) => {
+                // SAFETY: `result` is the caller's out-parameter for this call.
                 table.write_failure("the host function panicked", unsafe { &mut *result });
                 1
             }
@@ -988,22 +1014,47 @@ mod implementation {
 
     enum HostSlot {
         Exclusive(RefCell<HostHandler>),
+        Leaf(RefCell<HostHandler>),
         Reentrant(ReentrantHostHandler),
         #[cfg(feature = "devtools")]
         Values(devtools::ValueSlot),
     }
 
+    struct LeafCallGuard<'a>(&'a Cell<u32>);
+
+    impl Drop for LeafCallGuard<'_> {
+        fn drop(&mut self) {
+            self.0.set(self.0.get() - 1);
+        }
+    }
+
     struct HostTable {
         pending_release: RefCell<Vec<*mut HostSlot>>,
-        return_bytes: RefCell<Option<Vec<u8>>>,
+        return_bytes: RefCell<Vec<u8>>,
+        in_leaf_host_call: Cell<u32>,
     }
 
     impl HostTable {
         fn new() -> Self {
             Self {
                 pending_release: RefCell::new(Vec::new()),
-                return_bytes: RefCell::new(None),
+                return_bytes: RefCell::new(Vec::new()),
+                in_leaf_host_call: Cell::new(0),
             }
+        }
+
+        fn enter_leaf(&self) -> LeafCallGuard<'_> {
+            let depth = self.in_leaf_host_call.get();
+            self.in_leaf_host_call.set(depth + 1);
+            LeafCallGuard(&self.in_leaf_host_call)
+        }
+
+        fn assert_not_in_leaf_call(&self) {
+            assert_eq!(
+                self.in_leaf_host_call.get(),
+                0,
+                "cannot re-enter QuickJS while executing a leaf host function"
+            );
         }
 
         fn write_result(&self, value: HostValue, out: &mut ffi::QjsHostResult) {
@@ -1023,25 +1074,25 @@ mod implementation {
                 }
                 HostValue::String(text) => {
                     let mut parked = self.return_bytes.borrow_mut();
-                    let bytes = parked.insert(text.into_bytes());
+                    *parked = text.into_bytes();
                     out.kind = ffi::HOST_ARG_STRING;
-                    out.text = bytes.as_ptr();
-                    out.text_len = bytes.len();
+                    out.text = parked.as_ptr();
+                    out.text_len = parked.len();
                 }
                 HostValue::Structured(clone) => {
                     let mut parked = self.return_bytes.borrow_mut();
-                    let bytes = parked.insert(clone.bytes);
+                    *parked = clone.bytes;
                     out.kind = ffi::HOST_ARG_STRUCTURED;
-                    out.text = bytes.as_ptr();
-                    out.text_len = bytes.len();
+                    out.text = parked.as_ptr();
+                    out.text_len = parked.len();
                 }
                 HostValue::Transferred(clone) => {
                     let mut parked = self.return_bytes.borrow_mut();
-                    let bytes = parked.insert(clone.bytes.into_vec());
+                    *parked = clone.bytes.into_vec();
                     out.kind = ffi::HOST_ARG_TRANSFERRED;
                     out.number = f64::from(clone.slots);
-                    out.text = bytes.as_ptr();
-                    out.text_len = bytes.len();
+                    out.text = parked.as_ptr();
+                    out.text_len = parked.len();
                 }
                 HostValue::Bytes(bytes) => {
                     out.kind = ffi::HOST_ARG_BYTES_OWNED;
@@ -1052,14 +1103,24 @@ mod implementation {
         }
 
         fn write_failure(&self, message: &str, out: &mut ffi::QjsHostResult) {
-            let mut text: Vec<u8> = message.bytes().filter(|&byte| byte != 0).collect();
-            text.push(0);
             let mut parked = self.return_bytes.borrow_mut();
-            let bytes = parked.insert(text);
+            parked.clear();
+            parked.extend(message.bytes().filter(|&byte| byte != 0));
+            parked.push(0);
             out.kind = ffi::HOST_ARG_STRING;
             out.number = 0.0;
-            out.text = bytes.as_ptr();
-            out.text_len = bytes.len() - 1;
+            out.text = parked.as_ptr();
+            out.text_len = parked.len() - 1;
+        }
+
+        fn trim_return_bytes(&self) {
+            if let Ok(mut parked) = self.return_bytes.try_borrow_mut() {
+                if parked.capacity() > MAX_RETAINED_RETURN_BYTES {
+                    *parked = Vec::new();
+                } else {
+                    parked.clear();
+                }
+            }
         }
 
         fn note_released(&self, slot: *mut HostSlot) {
@@ -1086,25 +1147,84 @@ mod implementation {
         }
     }
 
+    mod raw_guard {
+        use std::ptr::NonNull;
+
+        use super::{HostTable, ffi};
+
+        pub(super) struct GuardedRuntime {
+            raw: NonNull<ffi::QjsRuntime>,
+        }
+
+        impl GuardedRuntime {
+            pub(super) const fn new(raw: NonNull<ffi::QjsRuntime>) -> Self {
+                Self { raw }
+            }
+
+            pub(super) fn rt(&self, hosts: &HostTable) -> NonNull<ffi::QjsRuntime> {
+                hosts.assert_not_in_leaf_call();
+                self.raw
+            }
+
+            pub(super) const fn raw_for_drop(&self) -> NonNull<ffi::QjsRuntime> {
+                self.raw
+            }
+        }
+
+        pub(super) struct GuardedContext {
+            raw: NonNull<ffi::QjsContext>,
+        }
+
+        impl GuardedContext {
+            pub(super) const fn new(raw: NonNull<ffi::QjsContext>) -> Self {
+                Self { raw }
+            }
+
+            pub(super) fn ctx(&self, hosts: &HostTable) -> NonNull<ffi::QjsContext> {
+                hosts.assert_not_in_leaf_call();
+                self.raw
+            }
+
+            pub(super) const fn raw_for_drop(&self) -> NonNull<ffi::QjsContext> {
+                self.raw
+            }
+
+            #[cfg(feature = "devtools")]
+            pub(super) const fn raw_in_host_dispatch(&self) -> NonNull<ffi::QjsContext> {
+                self.raw
+            }
+        }
+    }
+
     struct RuntimeInner {
-        raw: NonNull<ffi::QjsRuntime>,
+        raw: raw_guard::GuardedRuntime,
         interrupt: Rc<InterruptState>,
         hosts: Box<HostTable>,
         strip_source: bool,
     }
 
     impl RuntimeInner {
+        fn rt(&self) -> NonNull<ffi::QjsRuntime> {
+            self.raw.rt(&self.hosts)
+        }
+
+        fn raw_for_drop(&self) -> NonNull<ffi::QjsRuntime> {
+            self.raw.raw_for_drop()
+        }
+
         fn reclaim(&self) {
+            let _ = self.rt();
             self.hosts.reclaim();
         }
     }
 
     impl Drop for RuntimeInner {
         fn drop(&mut self) {
+            let raw = self.raw_for_drop().as_ptr();
             unsafe {
-                ffi::qjs_runtime_set_interrupt_handler(self.raw.as_ptr(), None, ptr::null_mut());
+                ffi::qjs_runtime_set_interrupt_handler(raw, None, ptr::null_mut());
                 self.interrupt.shared.active.store(0, Ordering::Release);
-                ffi::qjs_runtime_free(self.raw.as_ptr());
+                ffi::qjs_runtime_free(raw);
                 self.hosts.reclaim();
             }
         }
@@ -1183,7 +1303,7 @@ mod implementation {
                 );
                 Ok(Self {
                     inner: Rc::new(RuntimeInner {
-                        raw,
+                        raw: raw_guard::GuardedRuntime::new(raw),
                         interrupt,
                         hosts,
                         strip_source: options.strip_source,
@@ -1194,7 +1314,7 @@ mod implementation {
 
         pub fn create_context(&self) -> Result<Context, Error> {
             self.inner.reclaim();
-            let raw = NonNull::new(unsafe { ffi::qjs_context_new(self.inner.raw.as_ptr()) })
+            let raw = NonNull::new(unsafe { ffi::qjs_context_new(self.inner.rt().as_ptr()) })
                 .ok_or_else(|| {
                     Error::bridge(
                         ErrorKind::OutOfMemory,
@@ -1230,7 +1350,7 @@ mod implementation {
             })?;
             let status = unsafe {
                 ffi::qjs_runtime_add_module(
-                    self.inner.raw.as_ptr(),
+                    self.inner.rt().as_ptr(),
                     name.as_ptr(),
                     source.as_ptr(),
                     source.len(),
@@ -1280,7 +1400,7 @@ mod implementation {
             // bytecode is `'static`, and the runtime borrows it for its life.
             let status = unsafe {
                 ffi::qjs_runtime_add_module_bytecode(
-                    self.inner.raw.as_ptr(),
+                    self.inner.rt().as_ptr(),
                     name.as_ptr(),
                     bytecode.as_ptr(),
                     bytecode.len(),
@@ -1316,7 +1436,7 @@ mod implementation {
                 )
             })?;
             let status = unsafe {
-                ffi::qjs_runtime_reserve_module_prefix(self.inner.raw.as_ptr(), prefix.as_ptr())
+                ffi::qjs_runtime_reserve_module_prefix(self.inner.rt().as_ptr(), prefix.as_ptr())
             };
             if status == 0 {
                 Ok(())
@@ -1333,19 +1453,20 @@ mod implementation {
         pub fn memory_usage(&self) -> ffi::MemoryUsage {
             let mut usage = ffi::MemoryUsage::default();
             unsafe {
-                ffi::qjs_runtime_compute_memory_usage(self.inner.raw.as_ptr(), &raw mut usage);
+                ffi::qjs_runtime_compute_memory_usage(self.inner.rt().as_ptr(), &raw mut usage);
             }
             usage
         }
 
         pub fn run_gc(&mut self) {
-            unsafe { ffi::qjs_runtime_run_gc(self.inner.raw.as_ptr()) };
+            unsafe { ffi::qjs_runtime_run_gc(self.inner.rt().as_ptr()) };
             self.inner.reclaim();
+            self.inner.hosts.trim_return_bytes();
         }
 
         #[must_use]
         pub fn has_pending_jobs(&self) -> bool {
-            unsafe { ffi::qjs_has_pending_job(self.inner.raw.as_ptr()) != 0 }
+            unsafe { ffi::qjs_has_pending_job(self.inner.rt().as_ptr()) != 0 }
         }
 
         pub fn try_execute_pending_job(&mut self, realm: &Context) -> Result<bool, Error> {
@@ -1388,7 +1509,7 @@ mod implementation {
         fn try_execute_pending_job_inner(&mut self) -> Result<bool, Error> {
             let mut job_context = ptr::null_mut();
             let status = unsafe {
-                ffi::qjs_execute_pending_job(self.inner.raw.as_ptr(), &raw mut job_context)
+                ffi::qjs_execute_pending_job(self.inner.rt().as_ptr(), &raw mut job_context)
             };
             match status {
                 0 => Ok(false),
@@ -1415,8 +1536,8 @@ mod implementation {
             let mut reason = ptr::null_mut();
             let status = unsafe {
                 ffi::qjs_take_unhandled_rejection(
-                    self.inner.raw.as_ptr(),
-                    realm.inner.raw.as_ptr(),
+                    self.inner.rt().as_ptr(),
+                    realm.ctx().as_ptr(),
                     &raw mut context,
                     &raw mut reason,
                 )
@@ -1436,6 +1557,7 @@ mod implementation {
                 return Some(capture_exception(context, ErrorPhase::PendingJob));
             };
             Some(sanitize_exception(
+                context,
                 &RawValue::new(context, reason),
                 ErrorPhase::PendingJob,
                 false,
@@ -1615,7 +1737,7 @@ mod implementation {
     }
 
     struct ContextInner {
-        raw: NonNull<ffi::QjsContext>,
+        raw: raw_guard::GuardedContext,
         runtime: Rc<RuntimeInner>,
         module_normalizer: RefCell<Option<ModuleNormalizer>>,
         normalized_name: RefCell<CString>,
@@ -1623,6 +1745,21 @@ mod implementation {
         required: RefCell<ParkedRequire>,
         shadow_hook: RefCell<Option<Box<ShadowRealmHook>>>,
         shadow_error: RefCell<CString>,
+    }
+
+    impl ContextInner {
+        fn ctx(&self) -> NonNull<ffi::QjsContext> {
+            self.raw.ctx(&self.runtime.hosts)
+        }
+
+        fn raw_for_drop(&self) -> NonNull<ffi::QjsContext> {
+            self.raw.raw_for_drop()
+        }
+
+        #[cfg(feature = "devtools")]
+        fn raw_in_host_dispatch(&self) -> NonNull<ffi::QjsContext> {
+            self.raw.raw_in_host_dispatch()
+        }
     }
 
     type ShadowRealmHook = dyn FnMut(Context) -> Result<(), String>;
@@ -1842,8 +1979,8 @@ mod implementation {
 
     impl Drop for ContextInner {
         fn drop(&mut self) {
-            unsafe { ffi::qjs_context_free(self.raw.as_ptr()) };
-            self.runtime.reclaim();
+            unsafe { ffi::qjs_context_free(self.raw_for_drop().as_ptr()) };
+            self.runtime.hosts.reclaim();
         }
     }
 
@@ -1867,7 +2004,7 @@ mod implementation {
         fn adopt(raw: NonNull<ffi::QjsContext>, runtime: &Rc<RuntimeInner>) -> Self {
             Self {
                 inner: Rc::new(ContextInner {
-                    raw,
+                    raw: raw_guard::GuardedContext::new(raw),
                     runtime: Rc::clone(runtime),
                     module_normalizer: RefCell::new(None),
                     normalized_name: RefCell::new(CString::default()),
@@ -1883,8 +2020,8 @@ mod implementation {
             self.inner.runtime.reclaim();
         }
 
-        fn raw(&self) -> NonNull<ffi::QjsContext> {
-            self.inner.raw
+        fn ctx(&self) -> NonNull<ffi::QjsContext> {
+            self.inner.ctx()
         }
 
         fn begin(&self) -> ExecutionGuard {
@@ -1892,12 +2029,13 @@ mod implementation {
         }
 
         pub fn enable_module_loading(&mut self, normalize: ModuleNormalizer) {
+            let context = self.ctx();
             *self.inner.module_normalizer.borrow_mut() = Some(normalize);
             // SAFETY: the stable allocation outlives its C context; the shim
             // clears the context opaque before releasing any surviving jobs.
             unsafe {
                 ffi::qjs_context_enable_module_loading(
-                    self.raw().as_ptr(),
+                    context.as_ptr(),
                     normalize_module,
                     Rc::as_ptr(&self.inner).cast_mut().cast(),
                 );
@@ -1914,7 +2052,7 @@ mod implementation {
             // between the install and the hook being stored.
             let status = unsafe {
                 ffi::qjs_context_install_shadow_realm(
-                    self.raw().as_ptr(),
+                    self.ctx().as_ptr(),
                     shadow_realm_init,
                     Rc::as_ptr(&self.inner).cast_mut().cast(),
                 )
@@ -1929,14 +2067,14 @@ mod implementation {
                     ErrorPhase::CreateContext,
                     "a ShadowRealm constructor is already installed in this realm",
                 )),
-                _ => Err(capture_exception(self.raw(), ErrorPhase::CreateContext)),
+                _ => Err(capture_exception(self.ctx(), ErrorPhase::CreateContext)),
             }
         }
 
         #[must_use]
         pub fn is_referenced_across_realms(&self) -> bool {
             // SAFETY: a read of a count the shim keeps on this live context.
-            unsafe { ffi::qjs_context_shadow_holders(self.raw().as_ptr()) > 0 }
+            unsafe { ffi::qjs_context_shadow_holders(self.ctx().as_ptr()) > 0 }
         }
 
         #[must_use]
@@ -1944,7 +2082,7 @@ mod implementation {
             // SAFETY: C returns a borrowed, terminated name owned by this
             // context. Copy it before any further operation on the context.
             unsafe {
-                let name = ffi::qjs_context_take_module_request(self.raw().as_ptr());
+                let name = ffi::qjs_context_take_module_request(self.ctx().as_ptr());
                 (!name.is_null()).then(|| CStr::from_ptr(name).to_string_lossy().into_owned())
             }
         }
@@ -1971,7 +2109,7 @@ mod implementation {
             // SAFETY: all buffers live through the call, which copies them.
             let status = unsafe {
                 ffi::qjs_context_complete_module(
-                    self.raw().as_ptr(),
+                    self.ctx().as_ptr(),
                     name.as_ptr(),
                     url.as_ptr(),
                     text.as_ptr(),
@@ -1990,7 +2128,7 @@ mod implementation {
                     ErrorPhase::RegisterModule,
                     "module name is already registered",
                 )),
-                _ => Err(capture_exception(self.raw(), ErrorPhase::RegisterModule)),
+                _ => Err(capture_exception(self.ctx(), ErrorPhase::RegisterModule)),
             }
         }
 
@@ -2025,7 +2163,7 @@ mod implementation {
             // SAFETY: all buffers live through the call, which copies them.
             let status = unsafe {
                 ffi::qjs_context_complete_module_code(
-                    self.raw().as_ptr(),
+                    self.ctx().as_ptr(),
                     name.as_ptr(),
                     url.as_ptr(),
                     text.as_ptr(),
@@ -2050,10 +2188,10 @@ mod implementation {
 
         #[must_use]
         pub fn take_compiled(&self) -> Option<Compiled> {
+            let context = self.ctx();
             // SAFETY: the shim hands over one entry it no longer links to;
             // it is read here and freed below, in this same call.
-            let entry =
-                NonNull::new(unsafe { ffi::qjs_context_take_compiled(self.raw().as_ptr()) })?;
+            let entry = NonNull::new(unsafe { ffi::qjs_context_take_compiled(context.as_ptr()) })?;
             let compiled = unsafe {
                 let entry = entry.as_ref();
                 let text =
@@ -2073,7 +2211,7 @@ mod implementation {
                 }
             };
             // SAFETY: the entry is the one taken above, freed once.
-            unsafe { ffi::qjs_compiled_free(self.raw().as_ptr(), entry.as_ptr()) };
+            unsafe { ffi::qjs_compiled_free(context.as_ptr(), entry.as_ptr()) };
             Some(compiled)
         }
 
@@ -2095,12 +2233,13 @@ mod implementation {
             terminated.extend_from_slice(source.as_bytes());
             terminated.push(0);
             let mut length = 0usize;
+            let context = self.ctx();
             // SAFETY: the source and the name live through the call, which
             // copies what it keeps; the bytes come back `js_malloc`'d and are
             // copied out and freed below, in this same call.
             let bytes = unsafe {
                 ffi::qjs_context_compile_module_bytecode(
-                    self.raw().as_ptr(),
+                    context.as_ptr(),
                     terminated.as_ptr(),
                     source.len(),
                     name.as_ptr(),
@@ -2109,7 +2248,7 @@ mod implementation {
             };
             let Some(bytes) = NonNull::new(bytes) else {
                 return Err(capture_exception_with_syntax(
-                    self.raw(),
+                    context,
                     ErrorPhase::RegisterModule,
                     true,
                 ));
@@ -2117,7 +2256,7 @@ mod implementation {
             // SAFETY: `length` bytes were written at `bytes`, which nothing
             // else holds.
             let bytecode = unsafe { std::slice::from_raw_parts(bytes.as_ptr(), length) }.to_vec();
-            unsafe { ffi::qjs_bytecode_free(self.raw().as_ptr(), bytes.as_ptr()) };
+            unsafe { ffi::qjs_bytecode_free(context.as_ptr(), bytes.as_ptr()) };
             Ok(bytecode)
         }
 
@@ -2130,7 +2269,7 @@ mod implementation {
             let guard = self.begin();
             // SAFETY: continuations and their values belong to this context.
             unsafe {
-                ffi::qjs_context_resume_module_loads(self.raw().as_ptr());
+                ffi::qjs_context_resume_module_loads(self.ctx().as_ptr());
             }
             guard.finish(Ok(()), ErrorPhase::Evaluate)
         }
@@ -2147,7 +2286,7 @@ mod implementation {
             let guard = self.begin();
             // SAFETY: the name lives through the call, which copies it; a
             // module body the load evaluates runs under the guard.
-            let raw = unsafe { ffi::qjs_context_load_module(self.raw().as_ptr(), name.as_ptr()) };
+            let raw = unsafe { ffi::qjs_context_load_module(self.ctx().as_ptr(), name.as_ptr()) };
             let result = self.value_or_exception(raw, ErrorPhase::Evaluate);
             guard.finish(result, ErrorPhase::Evaluate)
         }
@@ -2190,6 +2329,22 @@ mod implementation {
             self.add_host_module_function(&names, function)
         }
 
+        pub fn register_host_module_function_leaf<F>(
+            &self,
+            module_name: &str,
+            export_name: &str,
+            arity: u32,
+            handler: F,
+        ) -> Result<(), Error>
+        where
+            F: FnMut(&[HostArgument<'_>]) -> Result<HostValue, HostFunctionError> + 'static,
+        {
+            self.reclaim();
+            let names = host_module_names(module_name, export_name)?;
+            let function = self.function_leaf(export_name, arity, handler);
+            self.add_host_module_function(&names, function)
+        }
+
         pub fn register_host_module_function_with_transfer<F>(
             &self,
             module_name: &str,
@@ -2220,7 +2375,7 @@ mod implementation {
                 // them.
                 let status = unsafe {
                     ffi::qjs_context_add_host_module_transfer_member(
-                        self.raw().as_ptr(),
+                        self.ctx().as_ptr(),
                         module_name_c.as_ptr(),
                         export_name_c.as_ptr(),
                         member,
@@ -2242,7 +2397,7 @@ mod implementation {
             })?;
             let status = unsafe {
                 ffi::qjs_context_add_host_module_export(
-                    self.raw().as_ptr(),
+                    self.ctx().as_ptr(),
                     module_name_c.as_ptr(),
                     export_name_c.as_ptr(),
                     function.inner.value.raw.as_ptr(),
@@ -2261,7 +2416,7 @@ mod implementation {
             // SAFETY: both names live through the call, which copies them.
             let status = unsafe {
                 ffi::qjs_context_add_host_module_shared_object(
-                    self.raw().as_ptr(),
+                    self.ctx().as_ptr(),
                     module_name_c.as_ptr(),
                     export_name_c.as_ptr(),
                 )
@@ -2300,7 +2455,7 @@ mod implementation {
             // clears the context opaque before releasing any surviving jobs.
             let status = unsafe {
                 ffi::qjs_context_register_synchronous_loader(
-                    self.raw().as_ptr(),
+                    self.ctx().as_ptr(),
                     module_name.as_ptr(),
                     export_name.as_ptr(),
                     require_load,
@@ -2329,7 +2484,7 @@ mod implementation {
                 )
             })?;
             let guard = self.begin();
-            let raw = unsafe { ffi::qjs_module_namespace(self.raw().as_ptr(), name.as_ptr()) };
+            let raw = unsafe { ffi::qjs_module_namespace(self.ctx().as_ptr(), name.as_ptr()) };
             let result = self.value_or_exception(raw, ErrorPhase::ConstructValue);
             guard.finish(result, ErrorPhase::ConstructValue)
         }
@@ -2340,16 +2495,17 @@ mod implementation {
             self.ensure_affinity(value, ErrorPhase::ConstructValue)?;
             let name = property_name(name)?;
             let guard = self.begin();
+            let context = self.ctx();
             let status = unsafe {
                 ffi::qjs_set_property(
-                    self.raw().as_ptr(),
+                    context.as_ptr(),
                     target.inner.value.raw.as_ptr(),
                     name.as_ptr(),
                     value.inner.value.raw.as_ptr(),
                 )
             };
             let result = if status < 0 {
-                Err(capture_exception(self.raw(), ErrorPhase::ConstructValue))
+                Err(capture_exception(context, ErrorPhase::ConstructValue))
             } else {
                 Ok(())
             };
@@ -2363,7 +2519,7 @@ mod implementation {
             let guard = self.begin();
             let raw = unsafe {
                 ffi::qjs_get_property(
-                    self.raw().as_ptr(),
+                    self.ctx().as_ptr(),
                     target.inner.value.raw.as_ptr(),
                     name.as_ptr(),
                 )
@@ -2421,6 +2577,18 @@ mod implementation {
             self.host_function(name, arity, None, HostSlot::Reentrant(Box::new(handler)))
         }
 
+        pub fn function_leaf<F>(&self, name: &str, arity: u32, handler: F) -> Result<Value, Error>
+        where
+            F: FnMut(&[HostArgument<'_>]) -> Result<HostValue, HostFunctionError> + 'static,
+        {
+            self.host_function(
+                name,
+                arity,
+                None,
+                HostSlot::Leaf(RefCell::new(Box::new(handler))),
+            )
+        }
+
         fn host_function(
             &self,
             name: &str,
@@ -2431,20 +2599,17 @@ mod implementation {
             self.reclaim();
             let name = property_name(name)?;
             let arity = i32::try_from(arity).map_err(int_conversion_error)?;
-            let transfer_at = match transfer_at {
-                Some(index) => i32::try_from(index).map_err(int_conversion_error)?,
-                None => -1,
-            };
-            #[cfg(feature = "devtools")]
-            let transfer_at = if matches!(slot, HostSlot::Values(_)) {
-                ffi::HOST_VALUES
-            } else {
-                transfer_at
+            let transfer_at = match (&slot, transfer_at) {
+                #[cfg(feature = "devtools")]
+                (HostSlot::Values(_), _) => ffi::HOST_VALUES,
+                (HostSlot::Leaf(_), _) => ffi::HOST_LEAF,
+                (_, Some(index)) => i32::try_from(index).map_err(int_conversion_error)?,
+                (_, None) => -1,
             };
             let slot = Box::into_raw(Box::new(slot));
             let raw = unsafe {
                 ffi::qjs_new_host_function(
-                    self.raw().as_ptr(),
+                    self.ctx().as_ptr(),
                     name.as_ptr(),
                     arity,
                     slot.cast(),
@@ -2627,9 +2792,10 @@ mod implementation {
 
             let mut failure_stage = 0;
             let guard = self.begin();
+            let context = self.ctx();
             let raw = unsafe {
                 ffi::qjs_eval(
-                    self.raw().as_ptr(),
+                    context.as_ptr(),
                     terminated.as_ptr(),
                     source_length,
                     source_name.as_ptr(),
@@ -2641,7 +2807,7 @@ mod implementation {
                 .map(|raw| Value::from_raw(Rc::clone(&self.inner), raw))
                 .ok_or_else(|| {
                     capture_exception_with_syntax(
-                        self.raw(),
+                        context,
                         ErrorPhase::Evaluate,
                         failure_stage == QJS_EVAL_FAILURE_COMPILE,
                     )
@@ -2653,20 +2819,22 @@ mod implementation {
             self.reclaim();
             self.ensure_affinity(promise, ErrorPhase::Evaluate)?;
             let guard = self.begin();
+            let context = self.ctx();
             let result = match unsafe {
-                ffi::qjs_value_promise_state(self.raw().as_ptr(), promise.inner.value.raw.as_ptr())
+                ffi::qjs_value_promise_state(context.as_ptr(), promise.inner.value.raw.as_ptr())
             } {
                 QJS_PROMISE_PENDING => Ok(None),
                 state @ (QJS_PROMISE_FULFILLED | QJS_PROMISE_REJECTED) => {
                     let raw = unsafe {
                         ffi::qjs_value_promise_result(
-                            self.raw().as_ptr(),
+                            context.as_ptr(),
                             promise.inner.value.raw.as_ptr(),
                         )
                     };
                     let value = self.value_or_exception(raw, ErrorPhase::Evaluate)?;
                     if state == QJS_PROMISE_REJECTED {
                         Err(sanitize_exception(
+                            context,
                             &value.inner.value,
                             ErrorPhase::Evaluate,
                             false,
@@ -2719,7 +2887,7 @@ mod implementation {
             let guard = self.begin();
             let raw = unsafe {
                 ffi::qjs_call(
-                    self.raw().as_ptr(),
+                    self.ctx().as_ptr(),
                     callable.inner.value.raw.as_ptr(),
                     this_value.map_or(ptr::null(), |value| value.inner.value.raw.as_ptr()),
                     arguments.len(),
@@ -2732,9 +2900,10 @@ mod implementation {
 
         pub fn member(&self, name: &str) -> Result<Member, Error> {
             self.reclaim();
-            let atom = unsafe { ffi::qjs_atom_new(self.raw().as_ptr(), name.as_ptr(), name.len()) };
+            let context = self.ctx();
+            let atom = unsafe { ffi::qjs_atom_new(context.as_ptr(), name.as_ptr(), name.len()) };
             if atom == JS_ATOM_NULL {
-                return Err(capture_exception(self.raw(), ErrorPhase::ConstructValue));
+                return Err(capture_exception(context, ErrorPhase::ConstructValue));
             }
             Ok(Member {
                 atom,
@@ -2772,10 +2941,11 @@ mod implementation {
             let described = slots.as_ptr().cast::<ffi::QjsHostArg>();
 
             let guard = self.begin();
+            let context = self.ctx();
             let mut raw = ptr::null_mut();
             let status = unsafe {
                 ffi::qjs_call_member(
-                    self.raw().as_ptr(),
+                    context.as_ptr(),
                     target.inner.value.raw.as_ptr(),
                     member.atom,
                     count,
@@ -2789,7 +2959,7 @@ mod implementation {
                     .value_or_exception(raw, ErrorPhase::Call)
                     .map(CallOutcome::Called),
                 1 => Ok(CallOutcome::MemberAbsent),
-                _ => Err(capture_exception(self.raw(), ErrorPhase::Call)),
+                _ => Err(capture_exception(context, ErrorPhase::Call)),
             };
             guard.finish(result, ErrorPhase::Call)
         }
@@ -2799,7 +2969,7 @@ mod implementation {
             phase: ErrorPhase,
             constructor: impl FnOnce(*mut ffi::QjsContext) -> *mut ffi::QjsValue,
         ) -> Result<Value, Error> {
-            let raw = constructor(self.raw().as_ptr());
+            let raw = constructor(self.ctx().as_ptr());
             self.value_or_exception(raw, phase)
         }
 
@@ -2810,7 +2980,7 @@ mod implementation {
         ) -> Result<Value, Error> {
             NonNull::new(raw)
                 .map(|raw| Value::from_raw(Rc::clone(&self.inner), raw))
-                .ok_or_else(|| capture_exception(self.raw(), phase))
+                .ok_or_else(|| capture_exception(self.ctx(), phase))
         }
 
         fn ensure_affinity(&self, value: &Value, phase: ErrorPhase) -> Result<(), Error> {
@@ -2839,7 +3009,7 @@ mod implementation {
 
     impl Drop for Member {
         fn drop(&mut self) {
-            unsafe { ffi::qjs_atom_free(self.owner.raw.as_ptr(), self.atom) }
+            unsafe { ffi::qjs_atom_free(self.owner.raw_for_drop().as_ptr(), self.atom) }
         }
     }
 
@@ -2850,23 +3020,26 @@ mod implementation {
     }
 
     struct RawValue {
-        context: NonNull<ffi::QjsContext>,
+        context: raw_guard::GuardedContext,
         raw: NonNull<ffi::QjsValue>,
     }
 
     impl Drop for RawValue {
         fn drop(&mut self) {
-            unsafe { ffi::qjs_value_free(self.context.as_ptr(), self.raw.as_ptr()) }
+            unsafe { ffi::qjs_value_free(self.context.raw_for_drop().as_ptr(), self.raw.as_ptr()) }
         }
     }
 
     impl RawValue {
         const fn new(context: NonNull<ffi::QjsContext>, raw: NonNull<ffi::QjsValue>) -> Self {
-            Self { context, raw }
+            Self {
+                context: raw_guard::GuardedContext::new(context),
+                raw,
+            }
         }
 
-        fn kind(&self) -> ValueKind {
-            match unsafe { ffi::qjs_value_kind(self.context.as_ptr(), self.raw.as_ptr()) } {
+        fn kind(&self, context: NonNull<ffi::QjsContext>) -> ValueKind {
+            match unsafe { ffi::qjs_value_kind(context.as_ptr(), self.raw.as_ptr()) } {
                 0 => ValueKind::Undefined,
                 1 => ValueKind::Null,
                 2 => ValueKind::Boolean,
@@ -2880,59 +3053,55 @@ mod implementation {
             }
         }
 
-        fn as_boolean(&self) -> Option<bool> {
-            if self.kind() != ValueKind::Boolean {
+        fn as_boolean(&self, context: NonNull<ffi::QjsContext>) -> Option<bool> {
+            if self.kind(context) != ValueKind::Boolean {
                 return None;
             }
             let mut result = 0;
             let status = unsafe {
-                ffi::qjs_value_get_boolean(
-                    self.context.as_ptr(),
-                    self.raw.as_ptr(),
-                    &raw mut result,
-                )
+                ffi::qjs_value_get_boolean(context.as_ptr(), self.raw.as_ptr(), &raw mut result)
             };
             (status == 0).then_some(result != 0)
         }
 
-        fn as_number(&self) -> Option<f64> {
-            if self.kind() != ValueKind::Number {
+        fn as_number(&self, context: NonNull<ffi::QjsContext>) -> Option<f64> {
+            if self.kind(context) != ValueKind::Number {
                 return None;
             }
             let mut result = 0.0;
             let status = unsafe {
-                ffi::qjs_value_get_number(self.context.as_ptr(), self.raw.as_ptr(), &raw mut result)
+                ffi::qjs_value_get_number(context.as_ptr(), self.raw.as_ptr(), &raw mut result)
             };
             (status == 0).then_some(result)
         }
 
-        fn to_utf16_coerced(&self) -> Result<Vec<u16>, Error> {
-            raw_to_utf16(self.context.as_ptr(), self.raw.as_ptr())
+        fn to_utf16_coerced(&self, context: NonNull<ffi::QjsContext>) -> Result<Vec<u16>, Error> {
+            raw_to_utf16(context.as_ptr(), self.raw.as_ptr())
         }
 
-        fn property(&self, name: &str) -> Option<Self> {
+        fn property(&self, context: NonNull<ffi::QjsContext>, name: &str) -> Option<Self> {
             let name = CString::new(name).ok()?;
             let raw = unsafe {
-                ffi::qjs_get_property(self.context.as_ptr(), self.raw.as_ptr(), name.as_ptr())
+                ffi::qjs_get_property(context.as_ptr(), self.raw.as_ptr(), name.as_ptr())
             };
             if let Some(raw) = NonNull::new(raw) {
-                Some(Self::new(self.context, raw))
+                Some(Self::new(context, raw))
             } else {
-                unsafe { ffi::qjs_discard_exception(self.context.as_ptr()) }
+                unsafe { ffi::qjs_discard_exception(context.as_ptr()) }
                 None
             }
         }
 
-        fn property_string(&self, name: &str) -> Option<String> {
-            let property = self.property(name)?;
-            if property.kind() != ValueKind::String {
+        fn property_string(&self, context: NonNull<ffi::QjsContext>, name: &str) -> Option<String> {
+            let property = self.property(context, name)?;
+            if property.kind(context) != ValueKind::String {
                 return None;
             }
-            String::from_utf16(&property.to_utf16_coerced().ok()?).ok()
+            String::from_utf16(&property.to_utf16_coerced(context).ok()?).ok()
         }
 
-        fn property_u32(&self, name: &str) -> Option<u32> {
-            let number = self.property(name)?.as_number()?;
+        fn property_u32(&self, context: NonNull<ffi::QjsContext>, name: &str) -> Option<u32> {
+            let number = self.property(context, name)?.as_number(context)?;
             if number.is_finite() && number >= 0.0 && number <= f64::from(u32::MAX) {
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                 Some(number as u32)
@@ -2963,9 +3132,10 @@ mod implementation {
 
     impl Value {
         fn from_raw(owner: Rc<ContextInner>, raw: NonNull<ffi::QjsValue>) -> Self {
+            let context = owner.ctx();
             Self {
                 inner: Rc::new(ValueInner {
-                    value: RawValue::new(owner.raw, raw),
+                    value: RawValue::new(context, raw),
                     owner,
                 }),
             }
@@ -2973,39 +3143,41 @@ mod implementation {
 
         #[must_use]
         pub fn kind(&self) -> ValueKind {
-            self.inner.value.kind()
+            self.inner.value.kind(self.inner.owner.ctx())
         }
 
         #[must_use]
         pub fn as_boolean(&self) -> Option<bool> {
-            self.inner.value.as_boolean()
+            self.inner.value.as_boolean(self.inner.owner.ctx())
         }
 
         #[must_use]
         pub fn as_number(&self) -> Option<f64> {
-            self.inner.value.as_number()
+            self.inner.value.as_number(self.inner.owner.ctx())
         }
 
         pub fn to_utf16(&self) -> Result<Vec<u16>, Error> {
-            if self.kind() != ValueKind::String {
+            let context = self.inner.owner.ctx();
+            if self.inner.value.kind(context) != ValueKind::String {
                 return Err(Error::bridge(
                     ErrorKind::TypeMismatch,
                     ErrorPhase::ConvertValue,
                     "value is not a String",
                 ));
             }
-            self.inner.value.to_utf16_coerced()
+            self.inner.value.to_utf16_coerced(context)
         }
 
         pub fn to_big_int_decimal(&self) -> Result<String, Error> {
-            if self.kind() != ValueKind::BigInt {
+            let context = self.inner.owner.ctx();
+            if self.inner.value.kind(context) != ValueKind::BigInt {
                 return Err(Error::bridge(
                     ErrorKind::TypeMismatch,
                     ErrorPhase::ConvertValue,
                     "value is not a BigInt",
                 ));
             }
-            let units = self.inner.value.to_utf16_coerced()?;
+            let units = self.inner.value.to_utf16_coerced(context)?;
             String::from_utf16(&units).map_err(|_| {
                 Error::bridge(
                     ErrorKind::Engine,
@@ -3033,23 +3205,29 @@ mod implementation {
                 "could not allocate a box for the QuickJS exception",
             );
         };
-        sanitize_exception(&RawValue::new(context, raw), phase, syntax_is_parse_error)
+        sanitize_exception(
+            context,
+            &RawValue::new(context, raw),
+            phase,
+            syntax_is_parse_error,
+        )
     }
 
     fn sanitize_exception(
+        context: NonNull<ffi::QjsContext>,
         exception: &RawValue,
         phase: ErrorPhase,
         syntax_is_parse_error: bool,
     ) -> Error {
-        let name = exception.property_string("name");
-        let property_message = exception.property_string("message");
-        let stack = exception.property_string("stack");
-        let source = exception.property_string("fileName");
-        let line = exception.property_u32("lineNumber");
-        let column = exception.property_u32("columnNumber");
-        let direct_message = if exception.kind() == ValueKind::String {
+        let name = exception.property_string(context, "name");
+        let property_message = exception.property_string(context, "message");
+        let stack = exception.property_string(context, "stack");
+        let source = exception.property_string(context, "fileName");
+        let line = exception.property_u32(context, "lineNumber");
+        let column = exception.property_u32(context, "columnNumber");
+        let direct_message = if exception.kind(context) == ValueKind::String {
             exception
-                .to_utf16_coerced()
+                .to_utf16_coerced(context)
                 .ok()
                 .map(|units| String::from_utf16_lossy(&units))
         } else {
@@ -8724,6 +8902,151 @@ mod implementation {
                 .unwrap_err()
                 .kind,
                 ErrorKind::InvalidInput
+            );
+        }
+    }
+
+    #[cfg(test)]
+    mod leaf_and_return_bytes_tests {
+        use super::*;
+
+        fn eval_module(realm: &Context, source: &str) {
+            realm
+                .evaluate(
+                    EvalSource::new(source),
+                    EvalOptions {
+                        source_type: SourceType::Module,
+                        ..EvalOptions::default()
+                    },
+                )
+                .unwrap();
+        }
+
+        fn return_bytes_capacity(realm: &Context) -> usize {
+            realm.inner.runtime.hosts.return_bytes.borrow().capacity()
+        }
+
+        #[test]
+        fn return_bytes_capacity_shrinks_after_large_returns_and_failures() {
+            let mut runtime = Runtime::new().unwrap();
+            let realm = runtime.create_context().unwrap();
+            let large_len = MAX_RETAINED_RETURN_BYTES * 4;
+
+            realm
+                .register_host_module_function_leaf("test:leaf", "bigString", 0, move |_| {
+                    Ok(HostValue::String("a".repeat(large_len)))
+                })
+                .unwrap();
+            realm
+                .register_host_module_function("test:leaf", "bigStructured", 1, |arguments| {
+                    Ok(arguments[0].to_value())
+                })
+                .unwrap();
+            realm
+                .register_host_module_function_leaf("test:leaf", "bigFail", 0, move |_| {
+                    Err(HostFunctionError::new("e".repeat(large_len)))
+                })
+                .unwrap();
+            realm
+                .register_host_module_function("test:leaf", "noop", 0, |_| Ok(HostValue::Undefined))
+                .unwrap();
+            realm
+                .register_host_module_function("test:leaf", "smallString", 0, |_| {
+                    Ok(HostValue::String("ok".to_owned()))
+                })
+                .unwrap();
+
+            eval_module(
+                &realm,
+                "import { bigString } from 'test:leaf'; globalThis.strLen = bigString().length;",
+            );
+            assert!(return_bytes_capacity(&realm) >= large_len);
+            eval_module(&realm, "import { noop } from 'test:leaf'; noop();");
+            assert!(
+                return_bytes_capacity(&realm) <= MAX_RETAINED_RETURN_BYTES,
+                "return_bytes capacity {} exceeded cap {} after subsequent host_dispatch",
+                return_bytes_capacity(&realm),
+                MAX_RETAINED_RETURN_BYTES
+            );
+
+            eval_module(
+                &realm,
+                "import { bigStructured } from 'test:leaf';
+                 globalThis.structLen = bigStructured({ bytes: new Uint8Array(262144) }).bytes.length;",
+            );
+            assert!(return_bytes_capacity(&realm) > MAX_RETAINED_RETURN_BYTES);
+            runtime.run_gc();
+            assert!(
+                return_bytes_capacity(&realm) <= MAX_RETAINED_RETURN_BYTES,
+                "return_bytes capacity {} exceeded cap {} after run_gc on bigStructured",
+                return_bytes_capacity(&realm),
+                MAX_RETAINED_RETURN_BYTES
+            );
+
+            eval_module(
+                &realm,
+                "import { bigFail } from 'test:leaf';
+                 globalThis.errLen = (() => { try { bigFail(); return 0; } catch (e) { return e.message.length; } })();",
+            );
+            assert!(return_bytes_capacity(&realm) >= large_len);
+            runtime.run_gc();
+            assert!(
+                return_bytes_capacity(&realm) <= MAX_RETAINED_RETURN_BYTES,
+                "return_bytes capacity {} exceeded cap {} after run_gc on bigFail",
+                return_bytes_capacity(&realm),
+                MAX_RETAINED_RETURN_BYTES
+            );
+
+            eval_module(
+                &realm,
+                "import { smallString } from 'test:leaf'; globalThis.small = smallString();",
+            );
+            assert!(return_bytes_capacity(&realm) <= MAX_RETAINED_RETURN_BYTES);
+
+            let check = realm
+                .evaluate(
+                    EvalSource::new(
+                        "[globalThis.strLen, globalThis.structLen, globalThis.errLen > 0, globalThis.small].join(':')",
+                    ),
+                    EvalOptions::default(),
+                )
+                .unwrap();
+            let units = check.to_utf16().unwrap();
+            assert_eq!(
+                String::from_utf16(&units).unwrap(),
+                format!("{large_len}:262144:true:ok")
+            );
+        }
+
+        #[test]
+        fn return_bytes_capacity_shrinks_after_large_transfer_return() {
+            let mut runtime = Runtime::new().unwrap();
+            let realm = runtime.create_context().unwrap();
+            realm
+                .register_host_module_transfer_members("test:xfer", "mark", "revive")
+                .unwrap();
+            realm
+                .register_host_module_function_with_transfer(
+                    "test:xfer",
+                    "echo",
+                    2,
+                    0,
+                    |arguments| Ok(arguments[0].to_value()),
+                )
+                .unwrap();
+
+            eval_module(
+                &realm,
+                "import { echo } from 'test:xfer';
+                 globalThis.echoed = echo({ payload: new Uint8Array(262144) }, []);",
+            );
+            assert!(return_bytes_capacity(&realm) > MAX_RETAINED_RETURN_BYTES);
+            runtime.run_gc();
+            assert!(
+                return_bytes_capacity(&realm) <= MAX_RETAINED_RETURN_BYTES,
+                "return_bytes capacity {} exceeded cap {} after run_gc",
+                return_bytes_capacity(&realm),
+                MAX_RETAINED_RETURN_BYTES
             );
         }
     }

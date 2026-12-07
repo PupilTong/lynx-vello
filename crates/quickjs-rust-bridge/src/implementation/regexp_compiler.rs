@@ -33,7 +33,7 @@ impl Runtime {
         self.inner.reclaim();
         // SAFETY: the runtime is live for the call; the shim answers a new
         // context it owns, or NULL.
-        let raw = NonNull::new(unsafe { ffi::qjs_context_new_bare(self.inner.raw.as_ptr()) })
+        let raw = NonNull::new(unsafe { ffi::qjs_context_new_bare(self.inner.rt().as_ptr()) })
             .ok_or_else(|| {
                 Error::bridge(
                     ErrorKind::OutOfMemory,
@@ -53,12 +53,13 @@ impl Context {
     ) -> Result<Vec<u8>, Error> {
         self.reclaim();
         let mut length = 0usize;
+        let context = self.ctx();
         // SAFETY: both inputs live through the call, which copies them into
         // engine strings; the bytes come back `js_malloc`'d and are copied
         // out and freed below, in this same call.
         let bytes = unsafe {
             ffi::qjs_context_compile_regexp(
-                self.raw().as_ptr(),
+                context.as_ptr(),
                 pattern.as_ptr(),
                 pattern.len(),
                 flags.as_ptr().cast(),
@@ -68,7 +69,7 @@ impl Context {
         };
         let Some(bytes) = NonNull::new(bytes) else {
             return Err(capture_exception_with_syntax(
-                self.raw(),
+                context,
                 ErrorPhase::ConstructValue,
                 true,
             ));
@@ -78,7 +79,7 @@ impl Context {
         let compiled = unsafe { std::slice::from_raw_parts(bytes.as_ptr(), length) }.to_vec();
         // SAFETY: the bytes are the ones the compile above returned, freed
         // once.
-        unsafe { ffi::qjs_bytecode_free(self.raw().as_ptr(), bytes.as_ptr()) };
+        unsafe { ffi::qjs_bytecode_free(context.as_ptr(), bytes.as_ptr()) };
         Ok(compiled)
     }
 }

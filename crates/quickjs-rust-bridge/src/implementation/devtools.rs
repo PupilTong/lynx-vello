@@ -120,7 +120,7 @@ impl ValueSlot {
         let realm = self
             .realm
             .upgrade()
-            .filter(|realm| realm.raw.as_ptr() == context);
+            .filter(|realm| realm.raw_in_host_dispatch().as_ptr() == context);
         let Some(realm) = realm else {
             if let Some(context) = NonNull::new(context) {
                 boxes.for_each(|raw| drop(RawValue::new(context, raw)));
@@ -163,12 +163,12 @@ impl Context {
     pub fn object_class(&self, value: &Value) -> Result<Option<ObjectClass>, Error> {
         self.reclaim();
         self.ensure_affinity(value, PHASE)?;
+        let context = self.ctx();
         let raw = value.inner.value.raw.as_ptr();
         let mut length = 0usize;
         // SAFETY: `value` is a live value of this realm; the out-parameter
         // is this frame's.
-        let class =
-            unsafe { ffi::qjs_devtools_classify(self.raw().as_ptr(), raw, &raw mut length) };
+        let class = unsafe { ffi::qjs_devtools_classify(context.as_ptr(), raw, &raw mut length) };
         Ok(Some(match class {
             ffi::CLASS_PRIMITIVE => return Ok(None),
             ffi::CLASS_PROXY => ObjectClass::Proxy,
@@ -184,13 +184,13 @@ impl Context {
             ffi::CLASS_PROMISE => {
                 // SAFETY: as above; the value is a promise.
                 let state =
-                    unsafe { ffi::qjs_value_promise_state(self.raw().as_ptr(), raw.cast_const()) };
+                    unsafe { ffi::qjs_value_promise_state(context.as_ptr(), raw.cast_const()) };
                 if state == QJS_PROMISE_PENDING {
                     ObjectClass::Promise(PromiseState::Pending)
                 } else {
                     // SAFETY: as above.
                     let result = unsafe {
-                        ffi::qjs_value_promise_result(self.raw().as_ptr(), raw.cast_const())
+                        ffi::qjs_value_promise_result(context.as_ptr(), raw.cast_const())
                     };
                     let result = self.value_or_exception(result, PHASE)?;
                     ObjectClass::Promise(if state == QJS_PROMISE_FULFILLED {
@@ -200,7 +200,7 @@ impl Context {
                     })
                 }
             }
-            _ => return Err(capture_exception(self.raw(), PHASE)),
+            _ => return Err(capture_exception(context, PHASE)),
         }))
     }
 
@@ -211,13 +211,14 @@ impl Context {
     ) -> Result<Reflected<Vec<OwnProperty>>, Error> {
         self.reclaim();
         self.ensure_object(object)?;
+        let context = self.ctx();
         let mut properties = ptr::null_mut();
         let mut count = 0usize;
         // SAFETY: `object` is a live object of this realm; the out-parameters
         // are this frame's.
         let status = unsafe {
             ffi::qjs_devtools_own_properties(
-                self.raw().as_ptr(),
+                context.as_ptr(),
                 object.inner.value.raw.as_ptr(),
                 c_int::from(keys == OwnKeys::NonIndexed),
                 &raw mut properties,
@@ -227,7 +228,7 @@ impl Context {
         match status {
             ffi::REFLECT_PROXY => return Ok(Reflected::Proxy),
             ffi::REFLECT_READ => {}
-            _ => return Err(capture_exception(self.raw(), PHASE)),
+            _ => return Err(capture_exception(context, PHASE)),
         }
         let adopted: Vec<AdoptedProperty> = if count == 0 {
             Vec::new()
@@ -263,11 +264,12 @@ impl Context {
             setter: ptr::null_mut(),
             flags: 0,
         };
+        let context = self.ctx();
         // SAFETY: `object` is a live object of this realm; `name` is
         // `name.len()` bytes; the out-parameter is this frame's.
         let status = unsafe {
             ffi::qjs_devtools_own_property(
-                self.raw().as_ptr(),
+                context.as_ptr(),
                 object.inner.value.raw.as_ptr(),
                 name.as_ptr().cast(),
                 name.len(),
@@ -279,19 +281,20 @@ impl Context {
             ffi::REFLECT_ABSENT => Ok(Reflected::Read(None)),
             ffi::REFLECT_READ => Self::own_property_of(self.adopt_property(&property))
                 .map(|p| Reflected::Read(Some(p))),
-            _ => Err(capture_exception(self.raw(), PHASE)),
+            _ => Err(capture_exception(context, PHASE)),
         }
     }
 
     pub fn prototype(&self, object: &Value) -> Result<Reflected<Option<Value>>, Error> {
         self.reclaim();
         self.ensure_object(object)?;
+        let context = self.ctx();
         let mut prototype = ptr::null_mut();
         // SAFETY: `object` is a live object of this realm; the out-parameter
         // is this frame's.
         let status = unsafe {
             ffi::qjs_devtools_prototype(
-                self.raw().as_ptr(),
+                context.as_ptr(),
                 object.inner.value.raw.as_ptr(),
                 &raw mut prototype,
             )
@@ -299,7 +302,7 @@ impl Context {
         match status {
             ffi::REFLECT_PROXY => Ok(Reflected::Proxy),
             ffi::REFLECT_READ => Ok(Reflected::Read(self.adopt_value(prototype))),
-            _ => Err(capture_exception(self.raw(), PHASE)),
+            _ => Err(capture_exception(context, PHASE)),
         }
     }
 
@@ -311,7 +314,7 @@ impl Context {
         // call, which is the only one that writes it.
         unsafe {
             ffi::qjs_devtools_describe(
-                self.raw().as_ptr(),
+                self.ctx().as_ptr(),
                 value.inner.value.raw.as_ptr(),
                 limits.depth,
                 limits.string_length,
@@ -329,7 +332,7 @@ impl Context {
         let guard = self.begin();
         // SAFETY: `value` is a live value of this realm.
         let raw = unsafe {
-            ffi::qjs_devtools_json_stringify(self.raw().as_ptr(), value.inner.value.raw.as_ptr())
+            ffi::qjs_devtools_json_stringify(self.ctx().as_ptr(), value.inner.value.raw.as_ptr())
         };
         let result = self.value_or_exception(raw, PHASE).and_then(|text| {
             if text.kind() == ValueKind::Undefined {
@@ -357,7 +360,7 @@ impl Context {
         // SAFETY: `terminated` is `text.len()` bytes followed by a NUL.
         let raw = unsafe {
             ffi::qjs_devtools_json_parse(
-                self.raw().as_ptr(),
+                self.ctx().as_ptr(),
                 terminated.as_ptr().cast(),
                 text.len(),
             )
@@ -416,13 +419,12 @@ impl Context {
 
     fn own_property_of(property: AdoptedProperty) -> Result<OwnProperty, Error> {
         let missing = || Error::bridge(ErrorKind::Engine, PHASE, "QuickJS left a property unread");
+        let name_value = property.name.ok_or_else(missing)?;
         let name = String::from_utf16_lossy(
-            &property
-                .name
-                .ok_or_else(missing)?
+            &name_value
                 .inner
                 .value
-                .to_utf16_coerced()?,
+                .to_utf16_coerced(name_value.inner.owner.ctx())?,
         );
         let flags = property.flags;
         Ok(OwnProperty {
