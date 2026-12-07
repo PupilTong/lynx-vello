@@ -481,7 +481,7 @@ impl PaintOrder {
                 });
             if !invisible && let Some(&Some(item)) = anchors.get(&anchor) {
                 let start = u32::try_from(self.anchor_clips.len()).expect("bounded by the frame");
-                let (mut clip, mut box_clip) = (self.items[item].clip, box_clip);
+                let (mut clip, mut box_clip) = (self.items[item].clip.get(), box_clip);
                 while clip != box_clip {
                     match clip {
                         Some(at) if clip > box_clip => {

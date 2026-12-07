@@ -51,9 +51,9 @@ use super::frame::MAX_MOVING_EXTENT_VIEWPORTS;
 use super::geometry::{inner_radii, resolve_corner_radii};
 use super::transform::{ContextMatrix, ParentPerspective, as_translation, same_bits};
 use super::{
-    AnimationSlot, AutoBox, ClipNode, CornerRadii, FrameBuffers, ItemTransform, LayerKind,
-    PaintItem, PaintItemKind, PaintOrder, RenderLayer, ScrollSlot, SnapSlot, SnapSlotAxis, Space,
-    SpaceKind, StickySlot, stacking, svg,
+    AnimationSlot, AutoBox, ClipNode, ClipPathNode, CornerRadii, FrameBuffers, ItemTransform,
+    LayerKind, OptIndex, PaintItem, PaintItemKind, PaintOrder, RenderLayer, ScrollSlot, SnapSlot,
+    SnapSlotAxis, Space, SpaceKind, StickySlot, stacking, svg,
 };
 use crate::layout::inline_flow::is_inline_box;
 use crate::layout::{
@@ -73,6 +73,7 @@ pub(crate) fn build<T: Sync>(
     scratch: BuildScratch,
     buffers: FrameBuffers,
 ) -> (PaintOrder, BuildScratch) {
+    buffers.assert_empty();
     let (tree, state) = document.visual_parts();
     let mut builder = Builder {
         document,
@@ -80,6 +81,7 @@ pub(crate) fn build<T: Sync>(
         state,
         items: buffers.items,
         clips: buffers.clips,
+        clip_paths: buffers.clip_paths,
         layers: buffers.layers,
         slots: buffers.slots,
         animations: buffers.animations,
@@ -91,25 +93,9 @@ pub(crate) fn build<T: Sync>(
         matrices: buffers.matrices,
         initial_targets: Vec::new(),
         current_layer: None,
+        current_clip_path: OptIndex::NONE,
         scratch,
     };
-    debug_assert!(
-        builder.items.is_empty()
-            && builder.clips.is_empty()
-            && builder.layers.is_empty()
-            && builder.slots.is_empty()
-            && builder.animations.is_empty()
-            && builder.stickies.is_empty()
-            && builder.spaces.is_empty()
-            && builder.anchored.is_empty()
-            && buffers.anchor_links.is_empty()
-            && buffers.anchor_clips.is_empty()
-            && buffers.anchored_order.is_empty()
-            && builder.auto_boxes.is_empty()
-            && builder.snap_points.is_empty()
-            && builder.matrices.is_empty(),
-        "a recycled frame is emptied before it is handed back to the builder",
-    );
     builder.scratch.assert_settled();
 
     let commit_id = document.commit_id();
@@ -134,6 +120,10 @@ pub(crate) fn build<T: Sync>(
     };
     builder.scratch.scroll_stickies.clear();
     builder.scratch.assert_settled();
+    debug_assert!(
+        builder.current_clip_path == OptIndex::NONE,
+        "the root context closed its clip-path"
+    );
 
     let mut slot_index = buffers.slot_index;
     debug_assert!(slot_index.is_empty(), "a recycled index is emptied");
@@ -152,6 +142,7 @@ pub(crate) fn build<T: Sync>(
     let mut order = PaintOrder {
         items: builder.items,
         clips: builder.clips,
+        clip_paths: builder.clip_paths,
         layers: builder.layers,
         slots: builder.slots,
         slot_index,
@@ -326,6 +317,7 @@ struct Builder<'doc, T> {
     state: &'doc DocumentLayoutState,
     items: Vec<PaintItem>,
     clips: Vec<ClipNode>,
+    clip_paths: Vec<ClipPathNode>,
     layers: Vec<RenderLayer>,
     slots: Vec<ScrollSlot>,
     animations: Vec<AnimationSlot>,
@@ -337,6 +329,7 @@ struct Builder<'doc, T> {
     matrices: Vec<Transform3D<f32>>,
     initial_targets: Vec<InitialTarget>,
     current_layer: Option<usize>,
+    current_clip_path: OptIndex,
     scratch: BuildScratch,
 }
 
@@ -641,6 +634,7 @@ impl<'doc, T: Sync> Builder<'doc, T> {
         if let Some(index) = own_animation {
             box_space = Some(self.push_space(box_space, SpaceKind::Animation(index)));
         }
+        let items_start = self.items.len();
         let layer = self.open_layer(
             root,
             values,
@@ -649,6 +643,7 @@ impl<'doc, T: Sync> Builder<'doc, T> {
             (box_space, seed.current.clip),
             self.node(root).animates_opacity(),
         );
+        let clip_path_state = self.open_clip_path(root, values, &world, size, box_space, layer);
 
         let own_slot = self.allocate_scroll_slot(
             root,
@@ -678,7 +673,8 @@ impl<'doc, T: Sync> Builder<'doc, T> {
                 node: root,
                 kind: PaintItemKind::ElementBox,
                 transform,
-                clip: seed.current.clip,
+                clip: OptIndex::from_option(seed.current.clip),
+                clip_path: self.current_clip_path,
                 size,
                 radii: resolve_corner_radii(values, size),
                 hit_testable,
@@ -705,6 +701,7 @@ impl<'doc, T: Sync> Builder<'doc, T> {
         let mode = style.display_mode();
         if mode == DisplayMode::Leaf || skips_contents(self.node(root), values) {
             self.close_layer(layer);
+            self.close_clip_path(clip_path_state, self.items.len() == items_start);
             return;
         }
         let mut inner_seed = seed;
@@ -756,11 +753,12 @@ impl<'doc, T: Sync> Builder<'doc, T> {
                 spaces,
                 animations,
                 current_layer,
+                current_clip_path,
                 scratch,
                 ..
             } = self;
             for record in &scratch.stream[stream_base..stream_end] {
-                push_record(items, matrices, record, &world);
+                push_record(items, matrices, record, &world, *current_clip_path);
                 if record.svg_root {
                     svg::plan_root(
                         *document,
@@ -786,6 +784,55 @@ impl<'doc, T: Sync> Builder<'doc, T> {
         self.scratch.members.truncate(member_base);
         self.scratch.stream.truncate(stream_base);
         self.close_layer(layer);
+        self.close_clip_path(clip_path_state, self.items.len() == items_start);
+    }
+
+    fn open_clip_path(
+        &mut self,
+        node: NodeId,
+        values: &ComputedValues,
+        world: &Transform3D<f32>,
+        size: Size2D<f32>,
+        space: Option<u32>,
+        layer: Option<usize>,
+    ) -> Option<(usize, OptIndex)> {
+        if values.get_svg().clip_path == stylo::values::computed::basic_shape::ClipPath::None {
+            return None;
+        }
+        let (transform, radii) = match layer {
+            Some(index) => (self.layers[index].transform, self.layers[index].radii),
+            None => (
+                intern(&mut self.matrices, *world),
+                resolve_corner_radii(values, size),
+            ),
+        };
+        let layout = self.rounded(node);
+        let (shape, fill) =
+            crate::paint::shape::clip_path_for_layout(values, size, &radii, layout)?;
+        let prev = self.current_clip_path;
+        let bounds = shape.bounding_box();
+        self.clip_paths.push(ClipPathNode {
+            parent: prev,
+            transform,
+            space,
+            bounds,
+            shape,
+            fill,
+        });
+        let index = self.clip_paths.len() - 1;
+        self.current_clip_path = OptIndex::from_index(index);
+        Some((index, prev))
+    }
+
+    fn close_clip_path(&mut self, opened: Option<(usize, OptIndex)>, empty: bool) {
+        let Some((index, prev)) = opened else {
+            return;
+        };
+        self.current_clip_path = prev;
+        if empty {
+            debug_assert_eq!(index, self.clip_paths.len() - 1);
+            self.clip_paths.pop();
+        }
     }
 
     fn open_layer(
@@ -932,7 +979,8 @@ impl<'doc, T: Sync> Builder<'doc, T> {
             node: root,
             kind: PaintItemKind::TextRun { element: root },
             transform,
-            clip: ctx.current.clip,
+            clip: OptIndex::from_option(ctx.current.clip),
+            clip_path: self.current_clip_path,
             size,
             radii: CornerRadii::ZERO,
             hit_testable,
@@ -952,7 +1000,8 @@ impl<'doc, T: Sync> Builder<'doc, T> {
                 node: fragment.node,
                 kind: fragment.kind,
                 transform,
-                clip: fragment.clip,
+                clip: OptIndex::from_option(fragment.clip),
+                clip_path: self.current_clip_path,
                 size: fragment.size,
                 radii: fragment.radii,
                 hit_testable: fragment.hit_testable,
@@ -1192,12 +1241,13 @@ impl<'doc, T: Sync> Builder<'doc, T> {
                     spaces,
                     animations,
                     current_layer,
+                    current_clip_path,
                     scratch,
                     ..
                 } = self;
                 let buffer = &mut scratch.pseudo_pool[stream as usize];
                 for record in buffer.iter() {
-                    push_record(items, matrices, record, world);
+                    push_record(items, matrices, record, world, *current_clip_path);
                     if record.svg_root {
                         svg::plan_root(
                             *document,
@@ -1288,12 +1338,14 @@ fn push_record(
     matrices: &mut Vec<Transform3D<f32>>,
     record: &ItemRecord,
     world: &Transform3D<f32>,
+    clip_path: OptIndex,
 ) {
     items.push(PaintItem {
         node: record.node,
         kind: record.kind,
         transform: intern(matrices, translated(world, record.offset)),
-        clip: record.clip,
+        clip: OptIndex::from_option(record.clip),
+        clip_path,
         size: record.size,
         radii: record.radii,
         hit_testable: record.hit_testable,

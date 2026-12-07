@@ -144,7 +144,7 @@ fn hoisted_scroll_content_keeps_its_scrollers_clip_and_space() {
         .iter()
         .find(|item| item.node == content)
         .expect("the content paints");
-    let clip = &frame.clips()[item.clip.expect("the content is clipped")];
+    let clip = &frame.clips()[item.clip.get().expect("the content is clipped")];
     assert_eq!(clip.node, scroller, "the scroller's scrollport cuts it");
     let space = item.space.expect("the content rides a space");
     assert!(
@@ -414,7 +414,7 @@ fn overflow_hidden_clips_paint_and_hits_of_in_flow_descendants() {
         .iter()
         .find(|item| item.node == big)
         .expect("clipped content still paints");
-    let clip = &paint.clips()[item.clip.expect("descendant carries the clip")];
+    let clip = &paint.clips()[item.clip.get().expect("descendant carries the clip")];
     assert_eq!(clip.node, clipper);
     assert_eq!(h.hit(25.0, 25.0), Some(big));
     assert_eq!(h.hit(100.0, 25.0), Some(root));
@@ -441,7 +441,11 @@ fn absolute_boxes_escape_clips_outside_their_containing_block_chain() {
     let paint = h.paint();
     for id in [escaper, static_child, abs_child] {
         let item = paint.items().iter().find(|item| item.node == id).unwrap();
-        assert_eq!(item.clip, None, "escaping box must not carry the clip");
+        assert_eq!(
+            item.clip.get(),
+            None,
+            "escaping box must not carry the clip"
+        );
     }
 }
 
@@ -465,7 +469,7 @@ fn absolute_boxes_are_clipped_by_their_own_containing_block() {
         .iter()
         .find(|item| item.node == out_of_bounds)
         .unwrap();
-    let clip = &paint.clips()[item.clip.expect("clipped by its containing block")];
+    let clip = &paint.clips()[item.clip.get().expect("clipped by its containing block")];
     assert_eq!(clip.node, clipping_block);
     assert_eq!(h.hit(10.0, 160.0), Some(root));
 }
@@ -741,7 +745,11 @@ fn fixed_position_escapes_static_clippers_to_the_viewport() {
     let fix = h.el(clipper, "view.fix");
     let paint = h.paint();
     let item = paint.items().iter().find(|item| item.node == fix).unwrap();
-    assert_eq!(item.clip, None, "no fixed-CB ancestor: every clip escaped");
+    assert_eq!(
+        item.clip.get(),
+        None,
+        "no fixed-CB ancestor: every clip escaped"
+    );
     assert_eq!(h.hit(110.0, 110.0), Some(fix));
     let _ = clipper;
 }
@@ -761,7 +769,7 @@ fn clip_chains_link_across_nested_clippers() {
     let big = h.el(inner, "view.big");
     let paint = h.paint();
     let item = paint.items().iter().find(|item| item.node == big).unwrap();
-    let inner_clip = &paint.clips()[item.clip.expect("clipped by inner")];
+    let inner_clip = &paint.clips()[item.clip.get().expect("clipped by inner")];
     assert_eq!(inner_clip.node, inner);
     let outer_clip = &paint.clips()[inner_clip.parent.expect("chained to outer")];
     assert_eq!(outer_clip.node, outer);
@@ -856,7 +864,7 @@ fn a_clipping_pseudo_inside_an_escaping_pseudo_starts_a_fresh_chain() {
         .iter()
         .find(|item| item.node == filler)
         .unwrap();
-    let clip = &paint.clips()[item.clip.expect("clipped by the escaping pseudo")];
+    let clip = &paint.clips()[item.clip.get().expect("clipped by the escaping pseudo")];
     assert_eq!(clip.node, escaper);
     assert_eq!(
         clip.parent, None,
@@ -937,7 +945,7 @@ fn text_runs_are_clipped_by_their_element() {
         .iter()
         .find(|item| item.kind == PaintItemKind::TextRun { element: clipper })
         .expect("the block paints one paragraph item");
-    let clip = &paint.clips()[item.clip.expect("text is clipped by its element")];
+    let clip = &paint.clips()[item.clip.get().expect("text is clipped by its element")];
     assert_eq!(clip.node, clipper);
     assert_eq!(h.hit(30.0, 10.0), Some(clipper));
     assert_eq!(h.hit(100.0, 10.0), Some(root));
@@ -962,7 +970,7 @@ fn text_runs_are_clipped_by_their_element_outside_a_stacking_context() {
         .iter()
         .find(|item| item.kind == PaintItemKind::TextRun { element: clipper })
         .expect("the block paints one paragraph item");
-    let clip = &paint.clips()[item.clip.expect("text is clipped by its element")];
+    let clip = &paint.clips()[item.clip.get().expect("text is clipped by its element")];
     assert_eq!(clip.node, clipper);
     assert_eq!(h.hit(30.0, 10.0), Some(clipper));
     assert_eq!(h.hit(100.0, 10.0), Some(root));
@@ -1160,7 +1168,7 @@ fn transform_and_overflow_are_inert_on_contents_elements() {
         .transform_point2d(Point2D::new(0.0, 0.0))
         .unwrap();
     assert_eq!((mapped.x, mapped.y), (0.0, 0.0));
-    assert_eq!(item.clip, None);
+    assert_eq!(item.clip.get(), None);
     assert_eq!(h.hit(150.0, 150.0), Some(big));
     let _ = wrap;
 }
@@ -1180,7 +1188,7 @@ fn fixed_child_of_contents_escapes_clips() {
     let fix = h.el(wrap, "view.fix");
     let paint = h.paint();
     let item = paint.items().iter().find(|item| item.node == fix).unwrap();
-    assert_eq!(item.clip, None);
+    assert_eq!(item.clip.get(), None);
     assert_eq!(h.hit(110.0, 110.0), Some(fix));
     let _ = clipper;
 }
@@ -1226,7 +1234,7 @@ fn absolute_child_of_contents_is_clipped_by_its_containing_block() {
     let abs = h.el(wrap, "view.abs");
     let paint = h.paint();
     let item = paint.items().iter().find(|item| item.node == abs).unwrap();
-    let clip = &paint.clips()[item.clip.expect("clipped by the containing block")];
+    let clip = &paint.clips()[item.clip.get().expect("clipped by the containing block")];
     assert_eq!(clip.node, clipper);
     assert_eq!(h.hit(110.0, 110.0), Some(root));
     let _ = wrap;
@@ -3332,7 +3340,7 @@ fn a_top_layer_element_escapes_its_ancestors_group_clip_and_transform() {
     let paint = h.paint();
     let index = element_index(&paint, dialog);
     let item = &paint.items()[index];
-    assert_eq!(item.clip, None, "no ancestor clip chain");
+    assert_eq!(item.clip.get(), None, "no ancestor clip chain");
     assert_eq!(item.space, None, "no ancestor space");
     assert_eq!(
         paint.matrix(item.transform),
@@ -3348,7 +3356,7 @@ fn a_top_layer_element_escapes_its_ancestors_group_clip_and_transform() {
     );
     let backdrop = &paint.items()[backdrop_index(&paint, dialog).expect("has a box")];
     assert_eq!(backdrop.size, euclid::default::Size2D::new(800.0, 600.0));
-    assert_eq!(backdrop.clip, None);
+    assert_eq!(backdrop.clip.get(), None);
 }
 
 #[test]
@@ -3571,5 +3579,181 @@ fn a_top_layer_element_ignores_its_ancestors_scroll_offset() {
             .bounding_client_rect(dialog)
             .map(|rect| (rect.origin.x, rect.origin.y)),
         Some((300.0, 100.0))
+    );
+}
+
+#[test]
+fn clip_path_circle_and_ellipse_clip_hit_testing() {
+    let mut h = Harness::new(&format!(
+        "{PAGE}
+         .circle {{ position: absolute; left: 0; top: 0; width: 100px; height: 100px;
+                    clip-path: circle(40px at 50px 50px); }}
+         .ellipse {{ position: absolute; left: 200px; top: 0; width: 100px; height: 100px;
+                     clip-path: ellipse(45px 20px at 50px 50px); }}"
+    ));
+    let root = h.root();
+    let circle = h.el(root, "view.circle");
+    let ellipse = h.el(root, "view.ellipse");
+
+    assert_eq!(h.hit(50.0, 50.0), Some(circle));
+    assert_eq!(h.hit(89.0, 50.0), Some(circle));
+    assert_eq!(h.hit(15.0, 15.0), Some(root));
+    assert_eq!(h.hit(95.0, 50.0), Some(root));
+
+    assert_eq!(h.hit(250.0, 50.0), Some(ellipse));
+    assert_eq!(h.hit(294.0, 50.0), Some(ellipse));
+    assert_eq!(h.hit(250.0, 20.0), Some(root));
+    assert_eq!(h.hit(250.0, 80.0), Some(root));
+}
+
+#[test]
+fn clip_path_inset_round_and_empty_inset_clip_hit_testing() {
+    let mut h = Harness::new(&format!(
+        "{PAGE}
+         .inset {{ position: absolute; left: 0; top: 0; width: 100px; height: 100px;
+                   clip-path: inset(10px round 20px); }}
+         .empty {{ position: absolute; left: 200px; top: 0; width: 100px; height: 100px;
+                   clip-path: inset(60%); }}"
+    ));
+    let root = h.root();
+    let inset = h.el(root, "view.inset");
+    let _empty = h.el(root, "view.empty");
+
+    assert_eq!(h.hit(50.0, 50.0), Some(inset));
+    assert_eq!(h.hit(50.0, 12.0), Some(inset));
+    assert_eq!(h.hit(5.0, 50.0), Some(root));
+    assert_eq!(h.hit(12.0, 12.0), Some(root));
+    assert_eq!(h.hit(250.0, 50.0), Some(root));
+}
+
+#[test]
+fn clip_path_path_nonzero_vs_evenodd_handles_interior_holes() {
+    let d = "M 0 0 L 100 0 L 100 100 L 0 100 Z M 25 25 L 75 25 L 75 75 L 25 75 Z";
+    let mut h = Harness::new(&format!(
+        "{PAGE}
+         .nz {{ position: absolute; left: 0; top: 0; width: 100px; height: 100px;
+                clip-path: path(nonzero, \"{d}\"); }}
+         .eo {{ position: absolute; left: 200px; top: 0; width: 100px; height: 100px;
+                clip-path: path(evenodd, \"{d}\"); }}"
+    ));
+    let root = h.root();
+    let nz = h.el(root, "view.nz");
+    let eo = h.el(root, "view.eo");
+
+    assert_eq!(h.hit(10.0, 50.0), Some(nz));
+    assert_eq!(h.hit(210.0, 50.0), Some(eo));
+    assert_eq!(h.hit(50.0, 50.0), Some(nz));
+    assert_eq!(h.hit(250.0, 50.0), Some(root));
+}
+
+#[test]
+fn clip_path_clips_descendants_including_fixed_while_top_layer_escapes() {
+    let mut h = top_layer_harness(
+        ".clipper { position: relative; width: 100px; height: 100px;
+                    clip-path: circle(40px at 50px 50px); }
+         .ghost { position: relative; width: 100px; height: 100px;
+                  clip-path: circle(40px at 50px 50px); pointer-events: none; }
+         .auto { position: absolute; left: 0; top: 0; width: 100px; height: 100px;
+                 pointer-events: auto; }
+         .fixed { position: fixed; left: 0; top: 0; width: 100px; height: 100px; }
+         .dialog { left: 0; top: 0; width: 100px; height: 100px; }
+         dialog::backdrop { display: none; }",
+    );
+    let root = h.root();
+    let clipper = h.el(root, "view.clipper");
+    let fixed_child = h.el(clipper, "view.fixed");
+    assert_eq!(h.hit(50.0, 50.0), Some(fixed_child));
+    assert_eq!(h.hit(10.0, 10.0), Some(root));
+
+    let mut h2 = Harness::new(&format!(
+        "{PAGE}
+         .ghost {{ position: absolute; left: 0; top: 0; width: 100px; height: 100px;
+                  clip-path: circle(40px at 50px 50px); pointer-events: none; }}
+         .auto {{ position: absolute; left: 0; top: 0; width: 100px; height: 100px;
+                 pointer-events: auto; }}"
+    ));
+    let root2 = h2.root();
+    let ghost = h2.el(root2, "view.ghost");
+    let auto_child = h2.el(ghost, "view.auto");
+    assert_eq!(h2.hit(50.0, 50.0), Some(auto_child));
+    assert_eq!(h2.hit(10.0, 10.0), Some(root2));
+
+    let dialog = h.el(clipper, "dialog.modal.dialog");
+    h.doc.dom.add_to_top_layer(dialog, true);
+    assert_eq!(h.hit(10.0, 10.0), Some(dialog));
+}
+
+#[test]
+fn nested_transformed_and_scrolled_clip_path_ancestors_clip_accurately() {
+    let mut h = Harness::new(&format!(
+        "{PAGE}
+         .outer {{ position: absolute; left: 0; top: 0; width: 200px; height: 200px;
+                   clip-path: circle(90px at 100px 100px); }}
+         .rotated {{ position: absolute; left: 50px; top: 50px; width: 100px; height: 100px;
+                     transform: rotate(45deg);
+                     clip-path: inset(0px 0px 0px 50px); }}
+         .scroller {{ position: absolute; left: 300px; top: 0; width: 120px; height: 120px;
+                      overflow: scroll; clip-path: circle(50px at 60px 60px); }}
+         .tall {{ display: flex; flex-direction: column; width: 120px; height: 300px; }}
+         .scrolled_clip {{ width: 120px; height: 120px; flex-shrink: 0;
+                           clip-path: circle(30px at 60px 60px); }}"
+    ));
+    let root = h.root();
+    let outer = h.el(root, "view.outer");
+    let rotated = h.el(outer, "view.rotated");
+    let scroller = h.el(root, "view.scroller");
+    let tall = h.el(scroller, "view.tall");
+    let _spacer = h.el(tall, "view.scrolled_clip");
+    let child = h.el(tall, "view.scrolled_clip");
+
+    assert_eq!(h.hit(121.0, 121.0), Some(rotated));
+    assert_eq!(h.hit(79.0, 79.0), Some(outer));
+    assert_eq!(h.hit(10.0, 10.0), Some(root));
+
+    h.doc.dom.layout();
+    h.doc
+        .dom
+        .scroll_to(scroller, euclid::default::Vector2D::new(0.0, 120.0));
+    h.doc.dom.render();
+    assert_eq!(h.hit(360.0, 60.0), Some(child));
+    assert_eq!(h.hit(398.0, 60.0), Some(tall));
+    assert_eq!(h.hit(312.0, 12.0), Some(root));
+}
+
+#[test]
+fn clip_path_buffers_settle_without_reallocation() {
+    let mut h = Harness::new(&format!(
+        "{PAGE}
+         .cell {{ width: 40px; height: 20px; clip-path: circle(15px at 20px 10px); }}"
+    ));
+    let root = h.root();
+    let mut cells = Vec::new();
+    for _ in 0..90 {
+        cells.push(h.el(root, "view.cell"));
+    }
+    h.doc.dom.render();
+    for round in 0..4 {
+        let color = if round % 2 == 0 { "red" } else { "blue" };
+        h.doc
+            .dom
+            .set_inline_style(cells[0], &format!("background-color: {color}"));
+        h.doc.dom.render();
+    }
+    let settled = h.doc.dom.hit_storage_capacities();
+    assert!(
+        settled.iter().all(|&cap| cap > 0),
+        "all clip_paths buffers (frame + spare) must be exercised: {settled:?}"
+    );
+    for round in 0..4 {
+        let color = if round % 2 == 0 { "green" } else { "yellow" };
+        h.doc
+            .dom
+            .set_inline_style(cells[0], &format!("background-color: {color}"));
+        h.doc.dom.render();
+    }
+    assert_eq!(
+        settled,
+        h.doc.dom.hit_storage_capacities(),
+        "clip_paths capacities must settle with zero reallocation"
     );
 }

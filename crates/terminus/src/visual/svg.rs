@@ -43,8 +43,8 @@ use smallvec::SmallVec;
 use super::build::{Mover, SlotTables, TrackInputs, allocate_animation_slot, intern};
 use super::transform::planar;
 use super::{
-    AnimationSlot, ClipNode, CornerRadii, LayerKind, PaintItem, PaintItemKind, PaintOrder,
-    RenderLayer, Space, SpaceKind,
+    AnimationSlot, ClipNode, CornerRadii, LayerKind, OptIndex, PaintItem, PaintItemKind,
+    PaintOrder, RenderLayer, Space, SpaceKind,
 };
 use crate::kurbo::{Affine, Rect};
 use crate::paint::svg::layer;
@@ -79,7 +79,7 @@ pub(super) fn plan_root<T: Sync>(document: &Document<T>, tables: Tables<'_>) {
     let root_transform = root_item.transform;
     let world = root_transform.resolve(tables.matrices);
     let (space, slot) = (root_item.space, root_item.slot);
-    let mut clip = root_item.clip;
+    let mut clip = root_item.clip.get();
     for (rect, radii) in area {
         tables.clips.push(ClipNode {
             parent: clip,
@@ -235,7 +235,8 @@ fn plan_recording<T: Sync>(
                     node: item.node().expect("a path or text item names its element"),
                     kind,
                     transform,
-                    clip,
+                    clip: OptIndex::from_option(clip),
+                    clip_path: OptIndex::NONE,
                     size: size(extent),
                     radii: CornerRadii::ZERO,
                     hit_testable: false,
