@@ -567,9 +567,7 @@ single flush, retaining 10,380 bytes / ~10.1 KiB on 64-bit across
 `SVG_UA_CACHE_PIN`, `SVG_SHEET`, `IMAGE_SHEET`, and the `UA_CASCADE_DATA_CACHE`
 entry per `tests/svg_ua_pin_residency.rs` with 0 bytes growth across subsequent
 builds; the markup built under its document element, styles flushed), and asks
-it for its image (`IsolatedSvg::image_with`) using `Document::svg_image_host`'s
-`IsolatedSvgHost` (which reuses paint `Scratch` and `FrameBuffers` across
-builds, resetting either to `Default` if total heap capacity exceeds 64 KiB):
+it for its image (`IsolatedSvg::image`):
 the root is
 recorded with `RootGroup::Recorded`, its text shaped with the host
 document's `TextContext`, and the recording filed in the isolated

@@ -269,34 +269,7 @@ pub(crate) struct FrameBuffers {
     matrices: Vec<Transform3D<f32>>,
 }
 
-pub(crate) const MAX_RETAINED_BUFFER_BYTES: usize = 64 * 1024;
-
-pub(crate) const fn vec_heap_bytes<T>(vec: &Vec<T>) -> usize {
-    vec.capacity() * std::mem::size_of::<T>()
-}
-
 impl FrameBuffers {
-    pub(crate) fn trim(&mut self) {
-        let total = vec_heap_bytes(&self.items)
-            + vec_heap_bytes(&self.clips)
-            + vec_heap_bytes(&self.layers)
-            + vec_heap_bytes(&self.slots)
-            + self.slot_index.capacity() * std::mem::size_of::<(NodeId, u32)>()
-            + vec_heap_bytes(&self.animations)
-            + vec_heap_bytes(&self.stickies)
-            + vec_heap_bytes(&self.spaces)
-            + vec_heap_bytes(&self.anchored)
-            + vec_heap_bytes(&self.anchor_links)
-            + vec_heap_bytes(&self.anchor_clips)
-            + vec_heap_bytes(&self.anchored_order)
-            + vec_heap_bytes(&self.auto_boxes)
-            + vec_heap_bytes(&self.snap_points)
-            + vec_heap_bytes(&self.matrices);
-        if total > MAX_RETAINED_BUFFER_BYTES {
-            *self = Self::default();
-        }
-    }
-
     #[cfg(test)]
     pub(crate) fn capacities(&self) -> [usize; 8] {
         [
@@ -395,30 +368,6 @@ impl PaintOrder {
             auto_boxes: Vec::new(),
             snap_points: Vec::new(),
             matrices: Vec::new(),
-            initial_targets: Vec::new(),
-            auto_scroll_requests: Vec::new(),
-            inert_floor: None,
-            commit_id: 0,
-        }
-    }
-
-    pub(crate) fn from_buffers(buffers: FrameBuffers) -> Self {
-        Self {
-            items: buffers.items,
-            clips: buffers.clips,
-            layers: buffers.layers,
-            slots: buffers.slots,
-            slot_index: buffers.slot_index,
-            animations: buffers.animations,
-            stickies: buffers.stickies,
-            spaces: buffers.spaces,
-            anchored: buffers.anchored,
-            anchor_links: buffers.anchor_links,
-            anchor_clips: buffers.anchor_clips,
-            anchored_order: buffers.anchored_order,
-            auto_boxes: buffers.auto_boxes,
-            snap_points: buffers.snap_points,
-            matrices: buffers.matrices,
             initial_targets: Vec::new(),
             auto_scroll_requests: Vec::new(),
             inert_floor: None,

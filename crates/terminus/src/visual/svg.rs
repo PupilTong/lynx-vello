@@ -108,12 +108,8 @@ pub(super) fn plan_root<T: Sync>(document: &Document<T>, tables: Tables<'_>) {
 }
 
 impl<T: Sync> Document<T> {
-    pub(crate) fn plan_svg_image(
-        &mut self,
-        root: NodeId,
-        buffers: crate::visual::FrameBuffers,
-    ) -> PaintOrder {
-        let mut order = PaintOrder::from_buffers(buffers);
+    pub(crate) fn plan_svg_image(&mut self, root: NodeId) -> PaintOrder {
+        let mut order = PaintOrder::empty();
         order.commit_id = self.next_commit_id();
         if let Some(recording) = self.svg_recording(root) {
             let PaintOrder {

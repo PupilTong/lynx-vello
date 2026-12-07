@@ -392,26 +392,6 @@ pub(crate) struct Scratch {
 }
 
 impl Scratch {
-    pub(crate) fn trim(&mut self) {
-        let total = crate::visual::vec_heap_bytes(&self.clip_stack)
-            + crate::visual::vec_heap_bytes(&self.chain)
-            + crate::visual::vec_heap_bytes(&self.scopes)
-            + crate::visual::vec_heap_bytes(&self.push_holds)
-            + crate::visual::vec_heap_bytes(&self.layer_floored)
-            + crate::visual::vec_heap_bytes(&self.layer_bounds)
-            + crate::visual::vec_heap_bytes(&self.open_layers)
-            + crate::visual::vec_heap_bytes(&self.bounds_acc)
-            + crate::visual::vec_heap_bytes(&self.layer_moves)
-            + crate::visual::vec_heap_bytes(&self.layer_sigma)
-            + crate::visual::vec_heap_bytes(&self.item_plan)
-            + crate::visual::vec_heap_bytes(&self.layer_live)
-            + self.plan.heap_bytes()
-            + crate::visual::vec_heap_bytes(&self.container_hits);
-        if total > crate::visual::MAX_RETAINED_BUFFER_BYTES {
-            *self = Self::default();
-        }
-    }
-
     pub(crate) const fn paints_content(&self) -> bool {
         self.contentful
     }
@@ -419,11 +399,6 @@ impl Scratch {
     #[cfg(test)]
     pub(crate) const fn times_containers(&self) -> bool {
         self.container_timing
-    }
-
-    #[cfg(test)]
-    pub(crate) const fn capacities(&self) -> (usize, usize) {
-        (self.item_plan.capacity(), self.layer_bounds.capacity())
     }
 }
 
@@ -436,17 +411,6 @@ pub(crate) struct CullPlan {
     layer_inflate: Vec<f64>,
     blur_roots: Vec<Option<usize>>,
     inner_blurs: Vec<Option<usize>>,
-}
-
-impl CullPlan {
-    fn heap_bytes(&self) -> usize {
-        crate::visual::vec_heap_bytes(&self.clip_bounds)
-            + crate::visual::vec_heap_bytes(&self.slot_windows)
-            + crate::visual::vec_heap_bytes(&self.clip_extent)
-            + crate::visual::vec_heap_bytes(&self.layer_inflate)
-            + crate::visual::vec_heap_bytes(&self.blur_roots)
-            + crate::visual::vec_heap_bytes(&self.inner_blurs)
-    }
 }
 
 type SlotWindow = fn(&crate::visual::ScrollSlot) -> (Vector2D<f32>, Vector2D<f32>);

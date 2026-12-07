@@ -445,10 +445,7 @@ single flush, retaining 10,380 bytes / ~10.1 KiB on 64-bit across
 `SVG_UA_CACHE_PIN`, `SVG_SHEET`, `IMAGE_SHEET`, and the `UA_CASCADE_DATA_CACHE`
 entry per `tests/svg_ua_pin_residency.rs` with 0 bytes further growth across
 subsequent builds; the `svg` built with `append_svg_markup`, styles flushed) and,
-through `IsolatedSvg::image_with` using `Document::svg_image_host`'s
-`IsolatedSvgHost` (reusing paint `Scratch` and `FrameBuffers` across builds,
-resetting either to `Default` if total heap capacity exceeds 64 KiB), records it
-with `RootGroup::Recorded`, shapes its text
+through `IsolatedSvg::image`, records it with `RootGroup::Recorded`, shapes its text
 with the host document's own `TextContext`, so glyphs come from the page's fonts
 and `@font-face` registrations, files the recording in the isolated document's own
 `svg_roots`, plans it with the inline root's planning function
@@ -463,8 +460,7 @@ transition; otherwise `Document::animated_images` keeps it by
 source (empty and unallocated without one) and `advance_animations` ticks it
 with the host's clock while it is in use (presented by a replaced box, or
 drawn by the frame `FramePainter::paint` just built, read through
-`note_drawn_images`), re-recording it with `IsolatedSvgHost`'s `Scratch` and
-`FrameBuffers` and replacing the registry entry's
+`note_drawn_images`), re-recording it and replacing the registry entry's
 image after each tick that restyled it; it is dropped when its animations
 finish, the last image staying. While an image in use runs, the frame's
 `animations_active` and `needs_main_ticks` are true. The result
