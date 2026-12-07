@@ -45,7 +45,7 @@ use bobcat_core::{
     PictureId, PictureKey, PreparsedStyleSheet,
 };
 use bytes::Bytes;
-use rustc_hash::FxHashSet;
+use rustc_hash::FxHashMap;
 use url::Url;
 
 mod animation;
@@ -155,7 +155,7 @@ impl Default for ResourcesConfig {
 #[derive(Debug, Default)]
 pub(crate) struct FetchIndex {
     base_url: Mutex<Option<Url>>,
-    fetched: Mutex<FxHashSet<Url>>,
+    fetched: Mutex<FxHashMap<Url, Option<u64>>>,
 }
 
 impl FetchIndex {
@@ -180,11 +180,27 @@ impl FetchIndex {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = base_url;
     }
 
-    pub(crate) fn remember(&self, url: &Url) {
+    pub(crate) fn remember(&self, url: &Url, size_bytes: Option<u64>) {
         self.fetched
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(url.clone());
+            .insert(url.clone(), size_bytes);
+    }
+
+    pub(crate) fn outcome(
+        &self,
+        url: &Url,
+        timed: bool,
+    ) -> Option<bobcat_core::resource::FetchOutcome> {
+        self.fetched
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(url)
+            .map(|&size_bytes| bobcat_core::resource::FetchOutcome {
+                size_bytes: timed.then_some(size_bytes).flatten(),
+                received: None,
+                installed: None,
+            })
     }
 
     fn contains(&self, specifier: &str) -> bool {
@@ -194,7 +210,7 @@ impl FetchIndex {
         self.fetched
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(&url)
+            .contains_key(&url)
     }
 
     fn resolve(&self, specifier: &str) -> Option<Url> {
@@ -388,6 +404,7 @@ pub(crate) struct Shared<P: Platform> {
     transports: Transports<P>,
     code: Option<Handle<CodeCache<P::Store, P::AsyncStore>>>,
     fetches: Arc<FetchIndex>,
+    in_flight_fetches: sources::InFlightFetches,
     initial_decode_bound: u32,
     downsample_ratio: f32,
     decoder: Handle<P::Decoder>,
@@ -714,6 +731,7 @@ impl<P: Platform> Resources<P> {
             ),
             code,
             fetches: Arc::new(FetchIndex::with_base(config.base_url.clone())),
+            in_flight_fetches: sources::InFlightFetches::default(),
             initial_decode_bound,
             downsample_ratio,
             decoder: Handle::new(decoder),
@@ -795,6 +813,7 @@ impl<P: Platform> Resources<P> {
                 transports: self.shared.transports.for_new_scope(),
                 code: self.shared.code.clone(),
                 fetches: Arc::new(FetchIndex::default()),
+                in_flight_fetches: sources::InFlightFetches::default(),
                 initial_decode_bound: self.shared.initial_decode_bound,
                 downsample_ratio: self.shared.downsample_ratio,
                 decoder: Handle::clone(&self.shared.decoder),

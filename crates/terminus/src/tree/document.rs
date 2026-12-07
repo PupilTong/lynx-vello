@@ -18,8 +18,8 @@ use crate::style::engine::StyleEngine;
 pub use crate::tree::arena::NodeId;
 use crate::tree::arena::{ArenaBox, ArenaPtr};
 pub(crate) use crate::tree::arena::{
-    DOCUMENT_ELEMENT_NODE_ID, DOCUMENT_NODE_ID, DeferredContainer, DocumentLayoutState,
-    NodeLayoutState, NodeSlot, StickyContainingBlock, TreeArenas,
+    DOCUMENT_ELEMENT_NODE_ID, DOCUMENT_NODE_ID, DeferredContainer, DocumentLayoutState, NodeSlot,
+    StickyContainingBlock, TreeArenas,
 };
 use crate::tree::custom::CustomElementRegistry;
 use crate::tree::node::Node;
@@ -36,6 +36,15 @@ pub(crate) fn engine_url_data() -> UrlExtraData {
 pub(crate) enum RelayoutKind {
     Boundary,
     InPlace { previous: LayoutOutput },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum VisualDirty {
+    #[default]
+    Clean,
+    PendingStyle,
+    Paint,
+    Full,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -82,6 +91,7 @@ pub struct Document<T> {
     pub(crate) canvases: crate::html::canvas::Canvases,
     animations: crate::style::animation::AnimationDriver,
     commit_id: u64,
+    paint_order_commit_id: u64,
     pub(crate) commit_timer: crate::visual::timing::CommitTimer,
     pub(crate) content_detection: crate::visual::timing::ContentDetection,
     pub(crate) container_roots: crate::visual::container_timing::ContainerRoots,
@@ -89,7 +99,7 @@ pub struct Document<T> {
     pub(crate) animated_images: crate::svg::image::AnimatedImages,
     #[cfg(feature = "devtools")]
     pub(crate) node_highlight: Option<crate::paint::highlight::NodeHighlight>,
-    visual_dirty: bool,
+    visual_dirty: VisualDirty,
     layout_dirty: bool,
     layout_root_dirty: bool,
     last_layout_inputs: Option<(Size<f32>, f32)>,
@@ -142,6 +152,7 @@ impl<T> Document<T> {
             canvases: crate::html::canvas::Canvases::default(),
             animations: crate::style::animation::AnimationDriver::default(),
             commit_id: 0,
+            paint_order_commit_id: 0,
             commit_timer: crate::visual::timing::CommitTimer::default(),
             content_detection: crate::visual::timing::ContentDetection::Off,
             container_roots: crate::visual::container_timing::ContainerRoots::default(),
@@ -149,7 +160,7 @@ impl<T> Document<T> {
             animated_images: crate::svg::image::AnimatedImages::default(),
             #[cfg(feature = "devtools")]
             node_highlight: None,
-            visual_dirty: true,
+            visual_dirty: VisualDirty::Full,
             layout_dirty: false,
             layout_root_dirty: false,
             last_layout_inputs: None,
@@ -322,25 +333,61 @@ impl<T> Document<T> {
 
     pub(crate) fn next_commit_id(&mut self) -> u64 {
         self.commit_id += 1;
-        self.visual_dirty = false;
+        self.visual_dirty = VisualDirty::Clean;
         self.commit_id
     }
 
     #[must_use]
+    pub(crate) const fn paint_order_commit_id(&self) -> u64 {
+        self.paint_order_commit_id
+    }
+
+    pub(crate) const fn note_paint_order_built(&mut self) {
+        self.paint_order_commit_id = self.commit_id;
+    }
+
+    #[must_use]
     pub(crate) fn visual_dirty(&self) -> bool {
+        self.visual_dirty != VisualDirty::Clean
+    }
+
+    #[must_use]
+    pub(crate) const fn visual_dirty_level(&self) -> VisualDirty {
         self.visual_dirty
     }
 
+    pub(crate) fn note_pending_style_mutation(&mut self) {
+        if matches!(self.visual_dirty, VisualDirty::Clean | VisualDirty::Paint) {
+            self.visual_dirty = VisualDirty::PendingStyle;
+        }
+    }
+
+    pub(crate) fn note_paint_mutation(&mut self) {
+        if self.visual_dirty == VisualDirty::Clean {
+            self.visual_dirty = VisualDirty::Paint;
+        }
+    }
+
     pub(crate) fn note_visual_mutation(&mut self) {
-        self.visual_dirty = true;
+        self.visual_dirty = VisualDirty::Full;
+    }
+
+    pub(crate) fn record_harvested_visual_dirty(&mut self, paint_only: bool) {
+        if !paint_only {
+            self.visual_dirty = VisualDirty::Full;
+        } else if self.visual_dirty != VisualDirty::Full {
+            self.visual_dirty = VisualDirty::Paint;
+        }
+    }
+
+    pub(crate) fn resolve_pending_style_dirty(&mut self) {
+        if self.visual_dirty == VisualDirty::PendingStyle {
+            self.visual_dirty = VisualDirty::Paint;
+        }
     }
 
     pub(crate) const fn clear_visual_dirty(&mut self) {
-        self.visual_dirty = false;
-    }
-
-    pub(crate) fn layout_data_mut(&mut self) -> impl Iterator<Item = &mut NodeLayoutState> {
-        self.layout.iter_mut()
+        self.visual_dirty = VisualDirty::Clean;
     }
 
     pub(crate) fn snapshot_storage(&mut self) -> (&TreeArenas<T>, &mut SnapshotMap) {
@@ -902,6 +949,7 @@ impl<T> Document<T> {
                     let harvested = StyleDamage::from_style_change(
                         damage.unwrap_or_default(),
                         refresh.paragraph_limits_changed,
+                        refresh.paint_only,
                     );
                     let svg = node.in_svg_namespace();
                     let dirty = node.styling.dirty_descendants.get_mut();
@@ -937,6 +985,9 @@ impl<T> Document<T> {
                 refresh,
                 harvested.is_some_and(StyleDamage::needs_relayout),
             );
+            if refresh.changed && !refresh.paint_only {
+                self.record_harvested_visual_dirty(false);
+            }
             let Some(damage) = harvested else {
                 if svg && refresh.first {
                     self.note_svg_first_style(current);
@@ -949,6 +1000,10 @@ impl<T> Document<T> {
             }
             if damage.needs_relayout() && !boxless {
                 self.invalidate_layout(current);
+            } else {
+                self.record_harvested_visual_dirty(
+                    !svg && refresh.paint_only && damage.is_paint_only(),
+                );
             }
             sink(current, damage);
         }

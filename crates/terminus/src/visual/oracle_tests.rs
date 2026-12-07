@@ -421,10 +421,11 @@ impl Fixture {
             if groups.is_empty() {
                 continue;
             }
+            let mut hit_ctx = super::hit::HitContext::new(&late_samples);
             for row in 0_u16..86 {
                 for column in 0_u16..115 {
                     let point = Point2D::new(f32::from(column) * 7.0, f32::from(row) * 7.0);
-                    if late.order.item_hit(item, point, &late_samples).is_none() {
+                    if late.order.item_hit(item, point, &mut hit_ctx).is_none() {
                         continue;
                     }
                     for (unmap, rect) in &groups {
@@ -455,6 +456,7 @@ impl Fixture {
         let samples = late
             .order
             .space_samples(&animations, &stickies, &anchored, 1.0, &offset_of);
+        let mut hit_ctx = super::hit::HitContext::new(&samples);
         for (index, item) in late.order.items().iter().enumerate() {
             if encoded[index] {
                 continue;
@@ -463,7 +465,7 @@ impl Fixture {
                 for column in 0_u16..115 {
                     let point = Point2D::new(f32::from(column) * 7.0, f32::from(row) * 7.0);
                     assert!(
-                        late.order.item_hit(item, point, &samples).is_none(),
+                        late.order.item_hit(item, point, &mut hit_ctx).is_none(),
                         "{label}: {:?} {:?} shows at {point:?} but early culled it",
                         item.node,
                         item.kind,

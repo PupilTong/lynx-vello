@@ -289,6 +289,23 @@ document. That keeps the `SharedRwLock`, the base URL, and stylo's own rule
 types inside the crate while letting the layer above skip the sheet, at-rule,
 and declaration-block parsers.
 
+Element attributes (`Node::attrs`) are stored in `Vec<Attribute>` (`24` bytes
+inline on `Node`, preserving `Node` stride) where each `Attribute` pairs a
+`LocalName` with `AttrText`: `Interned(Atom)` or `Owned(Box<str>)`.
+`AttrText::from_str` interns non-`style` attribute values into `Atom` only when
+`len <= MAX_INTERNED_ATTR_BYTES` (64 bytes) and the value contains no ASCII
+whitespace (`<= 7`-byte tokens pack inline in `Atom`), while values with
+whitespace, values over 64 bytes, and non-empty `style` attributes
+(`set_inline_style`) stay `AttrText::Owned(Box<str>)` so prose, inline CSS,
+and long payloads never pollute the process-wide `string_cache` atom table.
+`TElement::each_attr_name` yields `&LocalName` directly with no re-interning,
+`Element::attr_matches` matches exact case-sensitive `[attr="val"]` selectors by
+`Atom` word equality for `AttrText::Interned` (falling back to `&str`
+comparison for `AttrText::Owned` and `attribute_text` for lazily serialized
+`class`/`style` entries), and invalidation snapshots (`build_snapshot`) emit
+`AttrValue::Atom` handles for interned values, `AttrValue::String` for owned
+values, `TokenList` for `part`, and empty `TokenList` for `class=""`.
+
 A document's style traversal runs on the workers `Document::set_style_pool`
 gives it and on no others: one `StylePool` per document, moved in rather than
 shared, which lets two documents restyle at the same time with nothing
@@ -866,11 +883,13 @@ back-to-front `PaintOrder` of items with viewport-space transform matrices and
 overflow/`contain: paint` clip chains that honor containing-block escape),
 transform resolution (transform + transform-origin + parent perspective, always
 flattened — the fork has no authorable `preserve-3d`), and reverse-paint-order
-hit testing (`Document::elements_from_point{,s}` and input targeting, pure
+hit testing (`Document::elements_from_point{,s}`, `CommittedFrame::hit`, and input targeting, pure
 reads of the frame the last render retained, honoring `visibility`,
 `pointer-events`, border-radius, overflow/`contain: paint` `ClipNode`s,
 CSS `clip-path` `ClipPathNode` chains per W3C CSS Masking 1 §6.1, and
-inverse-matrix point mapping). It walks
+inverse-matrix point mapping over contiguous 32-item same-`SpaceId` spatial
+AABB `HitChunk`s built lazily in `OnceLock` on first hit query with lazy
+per-query space/matrix inverse caching and an identity/`Translate` fast path). It walks
 the same flattened box-tree the layout host feeds the engine, so
 `display: contents` dissolves identically in paint and hit order. Group-effect
 stacking contexts (`opacity`, `filter`, `clip-path`, `mask`, plus the
@@ -920,15 +939,38 @@ rendered at instead of collapsing to its estimate.
 
 `Document<T>` owns one private concrete `Painter`
 (`crates/terminus/src/paint/painter.rs`), including its reusable walk scratch, its
-retained `DisplayList`, and the `Arc<CommittedFrame>` it retains. `render`
-privately builds `PaintOrder` and invokes that painter only for a dirty scene;
-it records which private visual epoch its scene represents, so
+retained `DisplayList`, and the `Arc<CommittedFrame>` it retains. Visual
+invalidation uses a four-state `VisualDirty` lattice (`Clean`, `PendingStyle`,
+`Paint`, `Full`): structural DOM, layout, scroll, focus/blur, relevance, SVG, and
+`PaintOrder`-cached style mutations mark `Full` (rebuilding `Arc<PaintOrder>`);
+pure paint updates (`color`, `background-*`, `outline-*`, image
+arrivals, editing caret/selection changes, devtools highlights) mark `Paint`
+without leaving `PendingStyle` or `Full`; and style-invalidating setters
+(`ensure_snapshot`, `update_element_state`, inline-style setters, attribute
+writes) upgrade `Clean | Paint -> PendingStyle` while keeping `Full` as `Full`.
+The four harvest sites (`harvest_style_damage`, `harvest_animation_damage`,
+`apply_anonymous_boxes`, `restyle_backdrops`) resolve `PendingStyle` through
+`Document::record_harvested_visual_dirty`: `StyleDamage::from_style_change`
+never downgrades Stylo's `RELAYOUT`, `RECALCULATE_OVERFLOW`, or
+`REBUILD_STACKING_CONTEXT` damage to `REPAINT`, keeps `REPAINT` only when
+`!paragraph_limits_changed && is_paint_only_change(...)`, and upgrades any
+`REPAINT` with `!is_paint_only_change(...)` (`opacity`, `filter`,
+`backdrop-filter`, `mix-blend-mode`, `pointer-events`, `visibility`,
+`inherited-svg`, etc.) to `REBUILD_STACKING_CONTEXT` (`Full`).
+`flush_styles_with_damage_sink` also resolves any remaining `PendingStyle` (for
+example from unmatched or detached setters), and `render` asserts
+`self.visual_dirty != VisualDirty::PendingStyle` before frame selection. On
+`VisualDirty::Paint`, `render` reuses the retained `Arc<PaintOrder>` when its
+`paint_order_commit_id`, viewport, device pixel ratio, and every `ScrollSlot`
+offset still match, skipping `build_frame_with_relevance` and invoking
+`FramePainter::paint` under a new `commit_id` (checking `paint_order_commit_id`
+in `assert_visually_fresh` so stale `PaintOrder`s still fail closed).
 `render`/`needs_render` own retained-scene scheduling without publishing that
-epoch. `commit` publishes the same retained `Arc`, whose tables answer hit
-tests and scroll-chain walks with no document; `committed_frame` hands it back,
-and `scene` lends a guarded shared borrow. There is no renderer type parameter,
-`DocumentRenderer` trait, `with_renderer`, public Painter, public visual epoch,
-or public paint-order constructor.
+epoch. `commit` publishes the same retained `Arc`, whose tables answer hit tests
+and scroll-chain walks with no document; `committed_frame` hands it back, and
+`scene` lends a guarded shared borrow. There is no renderer type parameter,
+`DocumentRenderer` trait, `with_renderer`, public Painter, public visual epoch, or
+public paint-order constructor.
 
 **The frame is baked unscrolled** and carried split — per-space scene fragments
 plus a compose program — so a consumer composes at its own current offsets per

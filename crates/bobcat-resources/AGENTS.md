@@ -40,8 +40,13 @@ own `Registrar` for the sections of a container it recognized in a plain
 and `StyleInfo` sheet, a browser-fetched script's bytes, a test's PNG), `data:`
 URLs, `file:` URLs natively, and `http(s)` through the platform's own client:
 libcurl loaded at runtime with `libloading` on macOS and Linux (no build-time
-link, no bundled HTTP stack; a host without it gets a precise
-`Unavailable`), and the Render Worker's `fetch` in the browser.
+link, no bundled HTTP stack; a host without it gets a precise `Unavailable`;
+`transport/curl.rs` pools up to 8 `curl_easy_reset` easy handles in LIFO order
+for sequential reuse — concurrent bursts beyond 8 allocate fresh handles and
+clean up excess handles on completion — and sets `CURLOPT_MAXCONNECTS = 2` so
+at most 16 idle sockets are retained across the pool while preserving live
+keep-alive connections, TLS sessions, and DNS entries across requests), and
+the Render Worker's `fetch` in the browser.
 
 **Connections** (`src/connections.rs`, `ResourceFetcher::connection`): each
 `ViewResources` owns a table from `bobcat_core::network::ConnectionId` to
@@ -89,7 +94,9 @@ the server to close the connection and then drops it (Chromium's
 against `tokio_tungstenite::accept_hdr_async` servers on `127.0.0.1`.
 `NativeFetch::open_stream` runs one libcurl transfer per stream on a
 `bobcat-event-stream` thread of its own (not the blocking pool, whose
-bounded threads a long-lived stream would hold): the head is handed over at
+bounded threads a long-lived stream would hold), using its own unpooled easy
+handle (`curl_easy_cleanup` on completion or abort, never returned to the
+`get` pool): the head is handed over at
 the end of the final response's header block, each body chunk through a
 bounded channel (`blocking_send`), with no total timeout and no body limit;
 the progress callback ends the transfer within about a second of the
@@ -144,14 +151,29 @@ section is loaded, resolved against the view's `ViewSources::base_url`, which
 this must therefore equal; a worker script against `__Card__` — a container
 page's container URL, otherwise the entry's response URL; an import against
 its importer's), and the
-set of URLs a plain `SourceRequest::Fetch` has **completed successfully** for,
-written after the container installer ran. It is behind an `Arc` of its own
-rather than inside the shared state, because `ViewResources::fetch_probe()`
-hands a reader of it to `bobcat-main` and `bobcat-workers` while everything
-else here stays on the embedder's thread — on wasm32 the shared handle is an
-`Rc`, and two mutexes and a set of URLs are `Send + Sync` on every target. A
-new scope gets a fresh one, like the fresh registry beside it; a failed fetch
-and a failed install are never in it.
+map of URLs a plain `SourceRequest::Fetch` has **completed successfully** for
+alongside each recorded payload size (`Option<u64>`), written after the
+container installer ran. It is behind an `Arc` of its own rather than inside
+the shared state, because `ViewResources::fetch_probe()` hands a reader of it
+to `bobcat-main` and `bobcat-workers` while everything else here stays on the
+embedder's thread — on wasm32 the shared handle is an `Rc`, and two mutexes
+and a map of URLs are `Send + Sync` on every target. A new scope gets a fresh
+one, like the fresh registry beside it; a failed fetch and a failed install are
+never in it. Concurrent in-flight `SourceRequest::Fetch` requests for the same
+resolved URL within a scope are coalesced in `Shared::in_flight_fetches`
+(`sources::InFlightFetches`, a `Mutex<FxHashMap<Url, PendingFetch>>` tracking
+waiters directly through each caller's `Destination` —
+`Destination::Request(SourceCompletion)` on the runtime path — with an `Arc<()>`
+generation token and no intermediate `watch` task): they share one transport
+fetch and one `install_container` run, prune cancelled destinations
+(`SourceCompletion::is_cancelled`) before transport and before
+`install_container`, update `FetchIndex` before taking and completing waiters
+outside the `InFlightFetches` mutex, give `Some(received)` and `Some(installed)`
+only to the `timed: true` initiating request (joined and late `AlreadyFetched`
+`timed: true` callers receive `size_bytes` with `received: None, installed:
+None`), and remove the in-flight entry on settlement, failure, or full
+cancellation so transient errors can be retried and late requests arriving after
+completion answer directly from `FetchIndex`.
 
 **A MIME-keyed preprocessing pipeline**: every payload is sniffed under the
 context it is loaded as (`mime::SniffContext`, after WHATWG mimesniff's
@@ -187,7 +209,9 @@ pending loads and terminal (`RetryAdvice::Never`) failures, are shared by
 resolved URL within a resource scope; retryable (`!RetryAdvice::Never`)
 failures satisfy any joined waiters on that attempt and are replaced on the next
 lookup. Preload hints populate that same cache; registration changes
-invalidate the affected URLs.
+invalidate the affected URLs. In-flight plain fetches
+(`SourceRequest::Fetch`) are likewise coalesced per resolved URL within a scope
+until they settle.
 
 **The code cache's Store side.** The engine reads and fills the process-wide
 `vant::artifact::Artifacts` (`crates/bobcat-core/docs/realm-boot.md`, "The code cache"); this
@@ -387,7 +411,11 @@ view, close the player. The macOS player (`media/avfoundation.rs`) is
 `AVAssetReader` (BGRA video output, linear PCM audio output) on a
 `bobcat-video` thread per video, timed by an `AVSampleBufferRenderSynchronizer`
 that an `AVSampleBufferAudioRenderer` drives when the video has audio; it
-reads `file:` URLs and writes bytes to a temporary file. `AVPlayer` is not
+reads `file:` URLs itself and stages `MediaSource::Bytes` by assigning a
+temporary path under an RAII guard on open (no caller-thread disk IO) and
+creating (`create_new`) and writing the bytes on `bobcat-video`, reporting any
+staging write failure asynchronously as `MediaEvent::Failed` and unlinking any
+created file when the worker exits. `AVPlayer` is not
 used because it advances only while the process's main run loop runs. It is
 reached through `objc2`'s `msg_send!`, macOS only, already in the tree
 through wgpu's Metal backend; `debug_assertions` builds check every

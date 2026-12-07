@@ -12,24 +12,298 @@
 //! the frame still names resolves to the node it was drawn for or to nothing,
 //! so a removal anywhere in the tree does not have to blank every query in it.
 
-use euclid::default::{Point2D, Rect, Vector2D};
+use std::ops::ControlFlow;
+
+use euclid::default::{Point2D, Rect, Transform3D, Vector2D};
+use smallvec::SmallVec;
 
 use super::{
-    ItemTransform, OptIndex, PaintItem, PaintItemKind, PaintOrder, ScrollSlot, SpaceSamples,
-    geometry,
+    HitChunk, HitTarget, ItemTransform, OptIndex, PaintItem, PaintItemKind, PaintOrder, ScrollSlot,
+    SpaceSamples, geometry,
 };
 use crate::kurbo::{Affine, Point};
 use crate::tree::document::{Document, NodeId};
 
 pub(crate) type OffsetSource<'a> = dyn Fn(&ScrollSlot) -> Option<Vector2D<f32>> + 'a;
 
+const HIT_CHUNK_ITEMS: usize = 32;
+const MAX_CHUNK_GAP: usize = 4;
+
+impl HitChunk {
+    #[inline]
+    pub(crate) fn contains(&self, point: Point2D<f32>) -> bool {
+        point.x >= self.min_x
+            && point.x <= self.max_x
+            && point.y >= self.min_y
+            && point.y <= self.max_y
+    }
+}
+
+#[derive(Clone, Copy)]
+enum CachedInverse<T> {
+    Uncomputed,
+    Singular,
+    Invertible(T),
+}
+
+pub(crate) struct HitContext<'a> {
+    samples: &'a SpaceSamples<'a>,
+    space_inverses: SmallVec<[CachedInverse<Affine>; 16]>,
+    matrix_inverses: SmallVec<[CachedInverse<Transform3D<f32>>; 16]>,
+}
+
+impl<'a> HitContext<'a> {
+    pub(crate) fn new(samples: &'a SpaceSamples<'a>) -> Self {
+        Self {
+            samples,
+            space_inverses: SmallVec::new(),
+            matrix_inverses: SmallVec::new(),
+        }
+    }
+
+    pub(crate) fn unmap_space(
+        &mut self,
+        space: Option<u32>,
+        point: Point2D<f32>,
+    ) -> Option<Point2D<f32>> {
+        let Some(index) = space else {
+            return Some(point);
+        };
+        let idx = index as usize;
+        if idx >= self.space_inverses.len() {
+            self.space_inverses
+                .resize(idx + 1, CachedInverse::Uncomputed);
+        }
+        let inverse = match self.space_inverses[idx] {
+            CachedInverse::Invertible(inv) => inv,
+            CachedInverse::Singular => return None,
+            CachedInverse::Uncomputed => {
+                let map = self.samples.css(Some(index));
+                let Some(inv) = invert_affine(map) else {
+                    self.space_inverses[idx] = CachedInverse::Singular;
+                    return None;
+                };
+                self.space_inverses[idx] = CachedInverse::Invertible(inv);
+                inv
+            }
+        };
+        let unmoved = inverse * Point::new(f64::from(point.x), f64::from(point.y));
+        #[allow(clippy::cast_possible_truncation, reason = "CSS px fit f32")]
+        Some(Point2D::new(unmoved.x as f32, unmoved.y as f32))
+    }
+
+    fn unmap_transform(
+        &mut self,
+        transform: ItemTransform,
+        matrices: &[Transform3D<f32>],
+        unmoved: Point2D<f32>,
+    ) -> Option<Point2D<f32>> {
+        match transform {
+            ItemTransform::Translate(offset) => {
+                if offset.x == 0.0 && offset.y == 0.0 {
+                    return Some(unmoved);
+                }
+                if offset.x.is_finite() && offset.y.is_finite() {
+                    Some(Point2D::new(unmoved.x - offset.x, unmoved.y - offset.y))
+                } else {
+                    None
+                }
+            }
+            ItemTransform::Matrix(index) => {
+                let idx = index as usize;
+                if idx >= self.matrix_inverses.len() {
+                    self.matrix_inverses
+                        .resize(idx + 1, CachedInverse::Uncomputed);
+                }
+                let inverse = match self.matrix_inverses[idx] {
+                    CachedInverse::Invertible(inv) => inv,
+                    CachedInverse::Singular => return None,
+                    CachedInverse::Uncomputed => {
+                        let Some(inv) = matrices[idx].inverse() else {
+                            self.matrix_inverses[idx] = CachedInverse::Singular;
+                            return None;
+                        };
+                        self.matrix_inverses[idx] = CachedInverse::Invertible(inv);
+                        inv
+                    }
+                };
+                inverse.transform_point2d(unmoved)
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ItemSpaceBounds {
+    Empty,
+    Bounded {
+        min_x: f32,
+        min_y: f32,
+        max_x: f32,
+        max_y: f32,
+    },
+    Unbounded,
+}
+
+fn item_space_bounds(item: &PaintItem, matrices: &[Transform3D<f32>]) -> ItemSpaceBounds {
+    if !item.hit_testable || item.size.width <= 0.0 || item.size.height <= 0.0 {
+        return ItemSpaceBounds::Empty;
+    }
+    if !item.size.width.is_finite() || !item.size.height.is_finite() {
+        return ItemSpaceBounds::Unbounded;
+    }
+    match item.transform {
+        ItemTransform::Translate(offset) => {
+            if !offset.x.is_finite() || !offset.y.is_finite() {
+                return ItemSpaceBounds::Unbounded;
+            }
+            let max_x = offset.x + item.size.width;
+            let max_y = offset.y + item.size.height;
+            if !max_x.is_finite() || !max_y.is_finite() {
+                return ItemSpaceBounds::Unbounded;
+            }
+            ItemSpaceBounds::Bounded {
+                min_x: offset.x,
+                min_y: offset.y,
+                max_x,
+                max_y,
+            }
+        }
+        ItemTransform::Matrix(index) => {
+            let m = matrices[index as usize];
+            let corners = [
+                (0.0, 0.0),
+                (item.size.width, 0.0),
+                (0.0, item.size.height),
+                (item.size.width, item.size.height),
+            ];
+            let mut min_x = f32::INFINITY;
+            let mut min_y = f32::INFINITY;
+            let mut max_x = f32::NEG_INFINITY;
+            let mut max_y = f32::NEG_INFINITY;
+            for (cx, cy) in corners {
+                let hw = cx * m.m14 + cy * m.m24 + m.m44;
+                if !hw.is_finite() || hw <= 1e-5 {
+                    return ItemSpaceBounds::Unbounded;
+                }
+                let Some(mapped) = m.transform_point2d(Point2D::new(cx, cy)) else {
+                    return ItemSpaceBounds::Unbounded;
+                };
+                if !mapped.x.is_finite() || !mapped.y.is_finite() {
+                    return ItemSpaceBounds::Unbounded;
+                }
+                min_x = min_x.min(mapped.x);
+                min_y = min_y.min(mapped.y);
+                max_x = max_x.max(mapped.x);
+                max_y = max_y.max(mapped.y);
+            }
+            ItemSpaceBounds::Bounded {
+                min_x,
+                min_y,
+                max_x,
+                max_y,
+            }
+        }
+    }
+}
+
+fn finalize_chunk(mut chunk: HitChunk) -> HitChunk {
+    if !chunk.unbounded {
+        let pad_x = 1e-3_f32.max(chunk.min_x.abs().max(chunk.max_x.abs()) * 1e-5);
+        let pad_y = 1e-3_f32.max(chunk.min_y.abs().max(chunk.max_y.abs()) * 1e-5);
+        chunk.min_x -= pad_x;
+        chunk.max_x += pad_x;
+        chunk.min_y -= pad_y;
+        chunk.max_y += pad_y;
+        if !(chunk.min_x.is_finite()
+            && chunk.max_x.is_finite()
+            && chunk.min_y.is_finite()
+            && chunk.max_y.is_finite())
+        {
+            chunk.unbounded = true;
+        }
+    }
+    chunk
+}
+
 impl PaintOrder {
     pub(crate) fn assert_visually_fresh<T>(&self, document: &Document<T>) {
         assert!(
-            self.commit_id == document.commit_id() && !document.visual_dirty(),
+            self.commit_id == document.paint_order_commit_id() && !document.visual_dirty(),
             "visually stale PaintOrder: the document mutated after this frame was built; \
              rebuild it through the document visual pipeline before painting",
         );
+    }
+
+    pub(super) fn build_hit_chunks(&self) -> Vec<HitChunk> {
+        let mut hit_chunks = Vec::new();
+        let items = self.hit_testable_items();
+        let mut active: Option<(HitChunk, usize)> = None;
+
+        for (idx, item) in items.iter().enumerate() {
+            let bounds = item_space_bounds(item, &self.matrices);
+            if matches!(bounds, ItemSpaceBounds::Empty) {
+                continue;
+            }
+            let idx_u32 = u32::try_from(idx).expect("a frame cannot hold 2^32 items");
+            let end_u32 = idx_u32 + 1;
+            let can_extend = active.as_ref().is_some_and(|(chunk, count)| {
+                chunk.space == item.space
+                    && *count < HIT_CHUNK_ITEMS
+                    && idx - chunk.end as usize <= MAX_CHUNK_GAP
+            });
+            if can_extend {
+                let (chunk, count) = active.as_mut().expect("checked above");
+                chunk.end = end_u32;
+                *count += 1;
+                match bounds {
+                    ItemSpaceBounds::Empty => unreachable!(),
+                    ItemSpaceBounds::Unbounded => chunk.unbounded = true,
+                    ItemSpaceBounds::Bounded {
+                        min_x,
+                        min_y,
+                        max_x,
+                        max_y,
+                    } => {
+                        chunk.min_x = chunk.min_x.min(min_x);
+                        chunk.min_y = chunk.min_y.min(min_y);
+                        chunk.max_x = chunk.max_x.max(max_x);
+                        chunk.max_y = chunk.max_y.max(max_y);
+                    }
+                }
+            } else {
+                if let Some((chunk, _)) = active.take() {
+                    hit_chunks.push(finalize_chunk(chunk));
+                }
+                let (min_x, min_y, max_x, max_y, unbounded) = match bounds {
+                    ItemSpaceBounds::Empty => unreachable!(),
+                    ItemSpaceBounds::Unbounded => (0.0, 0.0, 0.0, 0.0, true),
+                    ItemSpaceBounds::Bounded {
+                        min_x,
+                        min_y,
+                        max_x,
+                        max_y,
+                    } => (min_x, min_y, max_x, max_y, false),
+                };
+                active = Some((
+                    HitChunk {
+                        start: idx_u32,
+                        end: end_u32,
+                        space: item.space,
+                        min_x,
+                        min_y,
+                        max_x,
+                        max_y,
+                        unbounded,
+                    },
+                    1,
+                ));
+            }
+        }
+        if let Some((chunk, _)) = active.take() {
+            hit_chunks.push(finalize_chunk(chunk));
+        }
+        hit_chunks
     }
 
     #[must_use]
@@ -44,12 +318,48 @@ impl PaintOrder {
         let stickies = self.sample_stickies(ratio, offsets);
         let anchored = self.sample_anchored(&animations, &stickies, ratio, offsets);
         let samples = self.space_samples(&animations, &stickies, &anchored, ratio, offsets);
-        let mut elements = Vec::new();
-        for node in self.hits_at(document, point, &samples) {
-            if !elements.contains(&node) {
-                elements.push(node);
-            }
+        let mut ctx = HitContext::new(&samples);
+        self.elements_at_with_ctx(document, point, &mut ctx)
+    }
+
+    #[must_use]
+    pub(crate) fn elements_at_points<T>(
+        &self,
+        document: &Document<T>,
+        points: &[Point2D<f32>],
+        offsets: &OffsetSource<'_>,
+        ratio: f32,
+    ) -> Vec<Vec<NodeId>> {
+        if points.is_empty() {
+            return Vec::new();
         }
+        let animations = self.sample_animations(None, offsets);
+        let stickies = self.sample_stickies(ratio, offsets);
+        let anchored = self.sample_anchored(&animations, &stickies, ratio, offsets);
+        let samples = self.space_samples(&animations, &stickies, &anchored, ratio, offsets);
+        let mut ctx = HitContext::new(&samples);
+        points
+            .iter()
+            .map(|&point| self.elements_at_with_ctx(document, point, &mut ctx))
+            .collect()
+    }
+
+    fn elements_at_with_ctx<T>(
+        &self,
+        document: &Document<T>,
+        point: Point2D<f32>,
+        ctx: &mut HitContext<'_>,
+    ) -> Vec<NodeId> {
+        let mut elements = Vec::new();
+        self.for_each_hit(point, ctx, |_, node| {
+            if document.contains_node(node) {
+                let target = document.hit_target(node);
+                if !elements.contains(&target) {
+                    elements.push(target);
+                }
+            }
+            ControlFlow::Continue(())
+        });
         elements
     }
 
@@ -65,43 +375,152 @@ impl PaintOrder {
         let stickies = self.sample_stickies(ratio, offsets);
         let anchored = self.sample_anchored(&animations, &stickies, ratio, offsets);
         let samples = self.space_samples(&animations, &stickies, &anchored, ratio, offsets);
-        self.hits_at(document, point, &samples).next()
+        let mut ctx = HitContext::new(&samples);
+        let mut hit = None;
+        self.for_each_hit(point, &mut ctx, |_, node| {
+            if document.contains_node(node) {
+                hit = Some(document.hit_target(node));
+                return ControlFlow::Break(());
+            }
+            ControlFlow::Continue(())
+        });
+        hit
     }
 
-    fn hits_at<'frame, T>(
-        &'frame self,
-        document: &'frame Document<T>,
+    pub(crate) fn first_raw_hit_at(
+        &self,
         point: Point2D<f32>,
-        samples: &'frame SpaceSamples<'frame>,
-    ) -> impl Iterator<Item = NodeId> + 'frame {
-        self.hit_testable_items()
+        samples: &SpaceSamples<'_>,
+    ) -> Option<HitTarget> {
+        let mut ctx = HitContext::new(samples);
+        let mut hit = None;
+        self.for_each_hit(point, &mut ctx, |item, node| {
+            hit = Some(HitTarget {
+                node,
+                scroll: item.slot,
+            });
+            ControlFlow::Break(())
+        });
+        hit
+    }
+
+    pub(crate) fn first_raw_hit_with_seams(
+        &self,
+        point: Point2D<f32>,
+        samples: &SpaceSamples<'_>,
+        seams: &[(u32, SpaceSamples<'_>)],
+    ) -> Option<HitTarget> {
+        let mut base_ctx = HitContext::new(samples);
+        let mut seam_ctxs: SmallVec<[(u32, HitContext<'_>); 2]> = seams
             .iter()
-            .rev()
-            .filter_map(move |item| self.item_hit(item, point, samples))
-            .filter(move |&node| document.contains_node(node))
-            .map(move |node| document.hit_target(node))
+            .map(|(slot, seam)| (*slot, HitContext::new(seam)))
+            .collect();
+        let items = self.hit_testable_items();
+        for chunk in self.hit_chunks().iter().rev() {
+            let base_point = base_ctx
+                .unmap_space(chunk.space, point)
+                .filter(|&p| chunk.unbounded || chunk.contains(p));
+            let mut matching_seams: SmallVec<[usize; 2]> = SmallVec::new();
+            for (seam_idx, (slot, seam_ctx)) in seam_ctxs.iter_mut().enumerate() {
+                if super::space::rides(&self.spaces, chunk.space, *slot)
+                    && seam_ctx
+                        .unmap_space(chunk.space, point)
+                        .is_some_and(|p| chunk.unbounded || chunk.contains(p))
+                {
+                    matching_seams.push(seam_idx);
+                }
+            }
+            if base_point.is_none() && matching_seams.is_empty() {
+                continue;
+            }
+            for item in items[chunk.start as usize..chunk.end as usize].iter().rev() {
+                let mut node = base_point.and_then(|space_point| {
+                    self.item_hit_in_space(item, point, space_point, &mut base_ctx)
+                });
+                if node.is_none() {
+                    for &seam_idx in &matching_seams {
+                        let (_, seam_ctx) = &mut seam_ctxs[seam_idx];
+                        if let Some(hit) = self.item_hit(item, point, seam_ctx) {
+                            node = Some(hit);
+                            break;
+                        }
+                    }
+                }
+                if let Some(node) = node {
+                    return Some(HitTarget {
+                        node,
+                        scroll: item.slot,
+                    });
+                }
+            }
+        }
+        None
+    }
+
+    fn for_each_hit(
+        &self,
+        point: Point2D<f32>,
+        ctx: &mut HitContext<'_>,
+        mut visit: impl FnMut(&PaintItem, NodeId) -> ControlFlow<()>,
+    ) {
+        let items = self.hit_testable_items();
+        for chunk in self.hit_chunks().iter().rev() {
+            let Some(space_point) = ctx.unmap_space(chunk.space, point) else {
+                continue;
+            };
+            if !chunk.unbounded && !chunk.contains(space_point) {
+                continue;
+            }
+            for item in items[chunk.start as usize..chunk.end as usize].iter().rev() {
+                if let Some(node) = self.item_hit_in_space(item, point, space_point, ctx)
+                    && visit(item, node).is_break()
+                {
+                    return;
+                }
+            }
+        }
     }
 
     pub(super) fn item_hit(
         &self,
         item: &PaintItem,
         point: Point2D<f32>,
-        samples: &SpaceSamples<'_>,
+        ctx: &mut HitContext<'_>,
     ) -> Option<NodeId> {
         if !item.hit_testable {
             return None;
         }
-        let local = self.unmap_node(item.space, item.transform, point, samples)?;
-        if local.x >= item.size.width || local.y >= item.size.height {
+        let space_point = ctx.unmap_space(item.space, point)?;
+        self.item_hit_in_space(item, point, space_point, ctx)
+    }
+
+    fn item_hit_in_space(
+        &self,
+        item: &PaintItem,
+        point: Point2D<f32>,
+        space_point: Point2D<f32>,
+        ctx: &mut HitContext<'_>,
+    ) -> Option<NodeId> {
+        if !item.hit_testable {
             return None;
         }
-        if !geometry::rounded_rect_contains(Rect::from_size(item.size), &item.radii, local) {
+        let local = ctx.unmap_transform(item.transform, &self.matrices, space_point)?;
+        if !(local.x >= 0.0
+            && local.y >= 0.0
+            && local.x < item.size.width
+            && local.y < item.size.height)
+        {
             return None;
         }
-        if !self.point_passes_clips(item.clip.get(), point, samples) {
+        if !item.radii.is_zero()
+            && !geometry::rounded_rect_contains(Rect::from_size(item.size), &item.radii, local)
+        {
             return None;
         }
-        if !self.point_passes_clip_paths(item.clip_path, point, samples) {
+        if !self.point_passes_clips(item.clip.get(), point, ctx) {
+            return None;
+        }
+        if !self.point_passes_clip_paths(item.clip_path, point, ctx) {
             return None;
         }
         Some(match item.kind {
@@ -111,26 +530,18 @@ impl PaintOrder {
         })
     }
 
-    fn unmap_node(
-        &self,
-        space: Option<u32>,
-        transform: ItemTransform,
-        point: Point2D<f32>,
-        samples: &SpaceSamples<'_>,
-    ) -> Option<Point2D<f32>> {
-        let unmoved = unmap(samples.css(space), point)?;
-        self.matrix(transform).inverse()?.transform_point2d(unmoved)
-    }
-
     fn point_passes_clips(
         &self,
         mut clip: Option<usize>,
         point: Point2D<f32>,
-        samples: &SpaceSamples<'_>,
+        ctx: &mut HitContext<'_>,
     ) -> bool {
         while let Some(index) = clip {
             let node = &self.clips[index];
-            let Some(local) = self.unmap_node(node.space, node.transform, point, samples) else {
+            let Some(unmoved) = ctx.unmap_space(node.space, point) else {
+                return false;
+            };
+            let Some(local) = ctx.unmap_transform(node.transform, &self.matrices, unmoved) else {
                 return false;
             };
             if !geometry::rounded_rect_contains(node.rect, &node.radii, local) {
@@ -145,11 +556,14 @@ impl PaintOrder {
         &self,
         mut clip_path: OptIndex,
         point: Point2D<f32>,
-        samples: &SpaceSamples<'_>,
+        ctx: &mut HitContext<'_>,
     ) -> bool {
         while let Some(index) = clip_path.get() {
             let node = &self.clip_paths[index];
-            let Some(local) = self.unmap_node(node.space, node.transform, point, samples) else {
+            let Some(unmoved) = ctx.unmap_space(node.space, point) else {
+                return false;
+            };
+            let Some(local) = ctx.unmap_transform(node.transform, &self.matrices, unmoved) else {
                 return false;
             };
             let pt = Point::new(f64::from(local.x), f64::from(local.y));
@@ -170,18 +584,132 @@ impl PaintOrder {
     }
 }
 
-fn unmap(map: Affine, point: Point2D<f32>) -> Option<Point2D<f32>> {
+fn invert_affine(map: Affine) -> Option<Affine> {
     if map.determinant().abs() < f64::EPSILON {
         return None;
     }
-    let unmoved = map.inverse() * Point::new(f64::from(point.x), f64::from(point.y));
-    #[allow(clippy::cast_possible_truncation, reason = "CSS px fit f32")]
-    Some(Point2D::new(unmoved.x as f32, unmoved.y as f32))
+    Some(map.inverse())
 }
 
 #[cfg(test)]
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
+    use euclid::default::{Point2D, Size2D, Transform3D, Vector2D};
+
+    use super::*;
+    use crate::tree::document::DOCUMENT_ELEMENT_NODE_ID;
+    use crate::visual::{
+        AnimationSamples, CornerRadii, PaintItem, PaintItemKind, PaintOrder, StickySamples,
+    };
+
+    fn make_item(x: f32, y: f32, space: Option<u32>, hit_testable: bool) -> PaintItem {
+        PaintItem {
+            node: DOCUMENT_ELEMENT_NODE_ID,
+            kind: PaintItemKind::ElementBox,
+            transform: ItemTransform::Translate(Vector2D::new(x, y)),
+            clip: OptIndex::NONE,
+            clip_path: OptIndex::NONE,
+            size: Size2D::new(20.0, 20.0),
+            radii: CornerRadii::ZERO,
+            hit_testable,
+            slot: None,
+            space,
+        }
+    }
+
+    #[test]
+    fn spatial_chunks_split_at_32_items_space_changes_and_large_dead_gaps() {
+        let mut order = PaintOrder::empty();
+        for i in 0_u16..70 {
+            order
+                .items
+                .push(make_item(f32::from(i) * 25.0, 0.0, None, true));
+        }
+        for _ in 0..10 {
+            order.items.push(make_item(0.0, 0.0, None, false));
+        }
+        order.items.push(make_item(0.0, 50.0, None, true));
+        order.items.push(make_item(25.0, 50.0, None, true));
+        order.items.push(make_item(0.0, 100.0, Some(0), true));
+        order.items.push(make_item(25.0, 100.0, Some(0), true));
+        let chunks = order.hit_chunks();
+
+        assert_eq!(chunks.len(), 5);
+        assert_eq!((chunks[0].start, chunks[0].end), (0, 32));
+        assert_eq!((chunks[1].start, chunks[1].end), (32, 64));
+        assert_eq!((chunks[2].start, chunks[2].end), (64, 70));
+        assert_eq!((chunks[3].start, chunks[3].end), (80, 82));
+        assert_eq!((chunks[4].start, chunks[4].end), (82, 84));
+        assert_eq!(chunks[3].space, None);
+        assert_eq!(chunks[4].space, Some(0));
+    }
+
+    #[test]
+    fn projective_w_crossing_zero_marks_chunk_unbounded_without_false_cull() {
+        let mut order = PaintOrder::empty();
+        let m = Transform3D::new(
+            1.0, 0.0, 0.0, -0.02, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        );
+        order.matrices.push(m);
+        order.items.push(PaintItem {
+            node: DOCUMENT_ELEMENT_NODE_ID,
+            kind: PaintItemKind::ElementBox,
+            transform: ItemTransform::Matrix(0),
+            clip: OptIndex::NONE,
+            clip_path: OptIndex::NONE,
+            size: Size2D::new(100.0, 40.0),
+            radii: CornerRadii::ZERO,
+            hit_testable: true,
+            slot: None,
+            space: None,
+        });
+        assert!(order.hit_chunks.get().is_none());
+
+        let animations = AnimationSamples::default();
+        let stickies = StickySamples::default();
+        let anchored = smallvec::SmallVec::new_const();
+        let samples = order.space_samples(&animations, &stickies, &anchored, 1.0, &|_| None);
+        let hit = order.first_raw_hit_at(Point2D::new(10.0, 10.0), &samples);
+        assert!(hit.is_some());
+        let chunks = order
+            .hit_chunks
+            .get()
+            .expect("first query populates chunks");
+        assert_eq!(chunks.len(), 1);
+        assert!(chunks[0].unbounded);
+    }
+
+    #[test]
+    fn fresh_paint_order_leaves_hit_chunks_unbuilt_until_first_hit_query() {
+        let mut order = PaintOrder::empty();
+        order.items.push(make_item(10.0, 10.0, None, true));
+        assert!(order.hit_chunks.get().is_none());
+
+        let animations = AnimationSamples::default();
+        let stickies = StickySamples::default();
+        let anchored = smallvec::SmallVec::new_const();
+        let samples = order.space_samples(&animations, &stickies, &anchored, 1.0, &|_| None);
+        assert!(
+            order
+                .first_raw_hit_at(Point2D::new(15.0, 15.0), &samples)
+                .is_some()
+        );
+        let chunks = order
+            .hit_chunks
+            .get()
+            .expect("first hit query must populate hit_chunks");
+        assert_eq!(chunks.len(), 1);
+    }
+
+    #[test]
+    fn paint_item_size_stays_104_bytes() {
+        assert_eq!(std::mem::size_of::<PaintItem>(), 104);
+    }
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod clip_path_tests {
     use euclid::default::{Point2D, Size2D, Vector2D};
 
     use super::*;
@@ -267,15 +795,16 @@ mod tests {
         let stickies = StickySamples::default();
         let anchored = smallvec::SmallVec::new_const();
         let samples = order.space_samples(&animations, &stickies, &anchored, 1.0, &|_| None);
+        let mut ctx = HitContext::new(&samples);
 
         assert!(
             order
-                .item_hit(&order.items[0], Point2D::new(50.0, 30.0), &samples)
+                .item_hit(&order.items[0], Point2D::new(50.0, 30.0), &mut ctx)
                 .is_none()
         );
         assert!(
             order
-                .item_hit(&order.items[0], Point2D::new(50.0, -2.0), &samples)
+                .item_hit(&order.items[0], Point2D::new(50.0, -2.0), &mut ctx)
                 .is_some()
         );
     }

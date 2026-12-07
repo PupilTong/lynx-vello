@@ -7956,6 +7956,78 @@ fn update_list_info_builds_the_run_the_relevance_region_covers() {
 }
 
 #[test]
+fn a_frame_begun_before_the_reveals_are_delivered_builds_what_delivering_first_builds() {
+    let built_cells = |tick_first: bool| {
+        let (mut js_runtime, mut runtime, elements) = runtime();
+        runtime
+            .run_main_thread_script(
+                &mut js_runtime,
+                r"
+                globalThis.renderPage = function () {
+                  const page = __CreatePage('card', 0);
+                  const list = __CreateList(0, null, null);
+                  __SetID(list, 'cells');
+                  __SetInlineStyles(list, 'width:100px;height:100px');
+                  __AppendElement(page, list);
+                  __SetAttribute(list, 'update-list-info', {
+                    insertAction: Array.from({ length: 15 }, (_, position) => ({ position })),
+                    removeAction: [],
+                  });
+                  __UpdateListCallbacks(
+                    list,
+                    (element) => {
+                      const cell = __CreateElement('list-item', 0);
+                      __SetInlineStyles(cell, 'height:60px');
+                      __SetAttribute(cell, 'data-built', 'true');
+                      __AppendElement(element, cell);
+                      return __GetElementUniqueID(cell);
+                    },
+                    () => undefined,
+                    null,
+                  );
+                };
+                ",
+                "app:///list.js",
+            )
+            .expect("the list protocol");
+        runtime.commit_if_dirty();
+        if tick_first {
+            runtime.begin_frame(0.016);
+            runtime.commit_if_dirty();
+        }
+        assert!(
+            runtime
+                .dispatch_content_visibility_changes(&mut js_runtime)
+                .is_empty(),
+            "building the revealed cells throws nothing",
+        );
+        runtime.commit_if_dirty();
+        runtime.begin_frame(0.032);
+        runtime.commit_if_dirty();
+        let tree = elements.tree();
+        let list = tree
+            .document_element()
+            .children()
+            .find(|node| node.attribute("id").as_deref() == Some("cells"))
+            .expect("the list element");
+        list.children()
+            .filter(|cell| cell.attribute("data-built").as_deref() == Some("true"))
+            .count()
+    };
+    let delivered_first = built_cells(false);
+    assert!(
+        delivered_first < 15,
+        "the boot commit reveals only the placeholders near the scrollport: {delivered_first}"
+    );
+    assert_eq!(
+        built_cells(true),
+        delivered_first,
+        "a frame tick that lands before the reveals are delivered must not reveal \
+         the placeholders the unbuilt ones collapsed onto"
+    );
+}
+
+#[test]
 fn empty_hydrated_list_item_keeps_its_own_size_without_snapping_to_estimate() {
     let (mut js_runtime, mut runtime, elements) = runtime();
     runtime
