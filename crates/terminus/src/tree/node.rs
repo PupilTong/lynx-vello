@@ -1406,7 +1406,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<Vec<Attribute>>(), 24);
         assert_eq!(
             std::mem::size_of::<Node<()>>(),
-            if cfg!(debug_assertions) { 232 } else { 224 }
+            if cfg!(debug_assertions) { 224 } else { 216 }
         );
 
         let mut document = Document::<()>::new(crate::tree::document::tests::device(), "page", ());
