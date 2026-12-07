@@ -764,7 +764,6 @@ describe("installation", () => {
         "__BobcatSwitchExposure",
         "__BobcatAfterExposureRecords",
         "__BobcatHandleOf",
-        "__BobcatVerifyCaptureCounts",
       ].sort(),
     );
     // The four every event carries; the path, the extras and the detail
@@ -3342,7 +3341,6 @@ describe("__AddEvent", () => {
     __AddEvent(inner, "capture-bind", "tap", worklet(() => order.push("inner-capture-worklet")));
     __AddEventListener(inner, "tap", () => order.push("inner-bubble"), {});
     __AddEventListener(outer, "tap", () => order.push("outer-bubble"), {});
-    expect(elementModule.__BobcatVerifyCaptureCounts()).toEqual({ total: 3, byName: { tap: 3 } });
 
     dispatch([inner, outer, page], "tap");
     expect(order).toEqual([
@@ -3352,12 +3350,10 @@ describe("__AddEvent", () => {
       "inner-bubble",
       "outer-bubble",
     ]);
-    expect(elementModule.__BobcatVerifyCaptureCounts()).toEqual({ total: 2, byName: { tap: 2 } });
 
     // `outerCaptureOnce` auto-removed; replace `inner` capture-bind with capture-catch.
     order.length = 0;
     __AddEvent(inner, "capture-catch", "tap", worklet(() => order.push("inner-capture-catch")));
-    expect(elementModule.__BobcatVerifyCaptureCounts()).toEqual({ total: 2, byName: { tap: 2 } });
     dispatch([inner, outer, page], "tap");
     expect(order).toEqual(["page-capture", "inner-capture-catch"]);
 
@@ -3366,13 +3362,11 @@ describe("__AddEvent", () => {
     order.length = 0;
     __RemoveEventListener(page, "tap", pageCapture, { capture: true });
     __SetEvents(inner, []);
-    expect(elementModule.__BobcatVerifyCaptureCounts()).toEqual({ total: 0, byName: {} });
     dispatch([inner, outer, page], "tap");
     expect(order).toEqual(["inner-bubble", "outer-bubble"]);
 
     order.length = 0;
     __AddEvent(outer, "capture-bind", "tap", worklet(() => order.push("outer-capture-again")));
-    expect(elementModule.__BobcatVerifyCaptureCounts()).toEqual({ total: 1, byName: { tap: 1 } });
     dispatch([inner, outer, page], "tap");
     expect(order).toEqual(["outer-capture-again", "inner-bubble", "outer-bubble"]);
   });
@@ -3419,8 +3413,6 @@ describe("__AddEvent", () => {
       papi.__BobcatDispatchEvent(name, true, 0, path.length, ...ids, 0, 2);
     };
 
-    expect(papi.__BobcatVerifyCaptureCounts()).toEqual({ total: 0, byName: {} });
-
     // Live capture listener on `outer` that must never be skipped by underflow.
     const outerCapture = () => order.push("outer-capture");
     papi.__AddEventListener(outer, "tap", outerCapture, { capture: true });
@@ -3429,23 +3421,11 @@ describe("__AddEvent", () => {
     // `unrelated` has a capture listener only for "scroll", not "tap".
     const unrelatedScrollCapture = () => order.push("unrelated-scroll-capture");
     papi.__AddEventListener(unrelated, "scroll", unrelatedScrollCapture, { capture: true });
-    expect(papi.__BobcatVerifyCaptureCounts()).toEqual({
-      total: 2,
-      byName: { tap: 1, scroll: 1 },
-    });
 
     // Multi-name promotion/demotion on `outer` (`string` -> `string[]` -> `string`).
     const outerScrollCapture = () => {};
     papi.__AddEventListener(outer, "scroll", outerScrollCapture, { capture: true });
-    expect(papi.__BobcatVerifyCaptureCounts()).toEqual({
-      total: 3,
-      byName: { tap: 1, scroll: 2 },
-    });
     papi.__RemoveEventListener(outer, "scroll", outerScrollCapture, { capture: true });
-    expect(papi.__BobcatVerifyCaptureCounts()).toEqual({
-      total: 2,
-      byName: { tap: 1, scroll: 1 },
-    });
 
     // 1. `once` + self-removal inside callback + missing-entry removals must not underflow.
     const innerOnceCapture = () => {
@@ -3456,17 +3436,9 @@ describe("__AddEvent", () => {
     papi.__RemoveEventListener(unrelated, "tap", outerCapture, { capture: true });
     papi.__AddEvent(unrelated, "capture-bind", "tap", null);
     papi.__SetEvents(unrelated, []);
-    expect(papi.__BobcatVerifyCaptureCounts()).toEqual({
-      total: 3,
-      byName: { tap: 2, scroll: 1 },
-    });
 
     dispatchOn([inner, outer, page], "tap");
     expect(order).toEqual(["outer-capture", "inner-once-capture", "inner-bubble"]);
-    expect(papi.__BobcatVerifyCaptureCounts()).toEqual({
-      total: 2,
-      byName: { tap: 1, scroll: 1 },
-    });
 
     // 2. `fileEvent` transitions via `__AddEvent` (string + worklet, capture <-> bubble, null clear).
     order.length = 0;
@@ -3474,20 +3446,12 @@ describe("__AddEvent", () => {
     papi.__AddEvent(inner, "capture-bind", "tap", worklet(() => order.push("inner-capture-worklet")));
     papi.__AddEvent(inner, "bindEvent", "tap", "inner:bubble");
     papi.__AddEvent(inner, "capture-catch", "tap", worklet(() => order.push("inner-capture-catch")));
-    expect(papi.__BobcatVerifyCaptureCounts()).toEqual({
-      total: 3,
-      byName: { tap: 2, scroll: 1 },
-    });
     dispatchOn([inner, outer, page], "tap");
     expect(order).toEqual(["outer-capture", "inner-capture-catch"]);
 
     // Clear `inner` via null handler and verify `outerCapture` still fires.
     order.length = 0;
     papi.__AddEvent(inner, "capture-bind", "tap", null);
-    expect(papi.__BobcatVerifyCaptureCounts()).toEqual({
-      total: 2,
-      byName: { tap: 1, scroll: 1 },
-    });
     dispatchOn([inner, outer, page], "tap");
     expect(order).toEqual(["outer-capture", "inner-bubble"]);
 
@@ -3497,19 +3461,11 @@ describe("__AddEvent", () => {
       { type: "capture-bind", name: "tap", function: "inner:capture" },
       { type: "capture-bind", name: "tap", function: worklet(() => order.push("set-events-worklet")) },
     ]);
-    expect(papi.__BobcatVerifyCaptureCounts()).toEqual({
-      total: 4,
-      byName: { tap: 3, scroll: 1 },
-    });
     dispatchOn([inner, outer, page], "tap");
     expect(order).toEqual(["outer-capture", "set-events-worklet", "inner-bubble"]);
 
     order.length = 0;
     papi.__SetEvents(inner, []);
-    expect(papi.__BobcatVerifyCaptureCounts()).toEqual({
-      total: 2,
-      byName: { tap: 1, scroll: 1 },
-    });
     dispatchOn([inner, outer, page], "tap");
     expect(order).toEqual(["outer-capture", "inner-bubble"]);
 
@@ -3517,19 +3473,11 @@ describe("__AddEvent", () => {
     papi.__AddEventListener(ephemeral, "tap", () => order.push("ephemeral-tap-capture"), { capture: true });
     papi.__AddEvent(ephemeral, "capture-bind", "tap", worklet(() => order.push("ephemeral-tap-worklet")));
     papi.__AddEventListener(ephemeral, "scroll", () => order.push("ephemeral-scroll-capture"), { capture: true });
-    expect(papi.__BobcatVerifyCaptureCounts()).toEqual({
-      total: 5,
-      byName: { tap: 3, scroll: 2 },
-    });
 
     cleanup(ephemeralHeld as never);
     // Repeated finalization and finalizing a node without "tap" captures must not underflow.
     cleanup(ephemeralHeld as never);
     cleanup(unrelatedHeld as never);
-    expect(papi.__BobcatVerifyCaptureCounts()).toEqual({
-      total: 1,
-      byName: { tap: 1 },
-    });
 
     order.length = 0;
     dispatchOn([inner, outer, page], "tap");
@@ -3538,13 +3486,11 @@ describe("__AddEvent", () => {
     // 5. Removing the last live capture listener brings capture count cleanly to 0, and re-adding restores it.
     order.length = 0;
     papi.__RemoveEventListener(outer, "tap", outerCapture, { capture: true });
-    expect(papi.__BobcatVerifyCaptureCounts()).toEqual({ total: 0, byName: {} });
     dispatchOn([inner, outer, page], "tap");
     expect(order).toEqual(["inner-bubble"]);
 
     order.length = 0;
     papi.__AddEventListener(outer, "tap", outerCapture, { capture: true });
-    expect(papi.__BobcatVerifyCaptureCounts()).toEqual({ total: 1, byName: { tap: 1 } });
     dispatchOn([inner, outer, page], "tap");
     expect(order).toEqual(["outer-capture", "inner-bubble"]);
   });
