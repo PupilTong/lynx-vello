@@ -67,8 +67,8 @@ pub use crate::visual::resize::{
 };
 pub use crate::visual::timing::CommitTiming;
 pub use crate::visual::{
-    AnimationSlot, CommittedFrame, ContentVisibilityChange, HitTarget, SceneRef, ScrollSlot,
-    SnapSlot, SnapSlotAxis,
+    AnimationSlot, BoxRects, BoxTree, CommittedFrame, ContentVisibilityChange, HitTarget,
+    RenderedBox, SceneRef, ScrollSlot, SnapSlot, SnapSlotAxis,
 };
 
 pub mod clock {

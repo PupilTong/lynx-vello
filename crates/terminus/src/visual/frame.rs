@@ -61,7 +61,7 @@ impl ScrollOffsets<'_> {
     }
 }
 
-fn wrapped_offsets(
+pub(super) fn wrapped_offsets(
     offset_of: &dyn Fn(&ScrollSlot) -> Option<Vector2D<f32>>,
 ) -> impl Fn(&ScrollSlot) -> Option<Vector2D<f32>> + '_ {
     move |slot: &ScrollSlot| offset_of(slot).map(|offset| slot.wrap(offset))
@@ -777,20 +777,10 @@ impl CommittedFrame {
     ) -> Option<HitTarget> {
         let wrapped = wrapped_offsets(offset_of);
         let offset_of: &dyn Fn(&ScrollSlot) -> Option<Vector2D<f32>> = &wrapped;
-        let animations = self.order.sample_animations(animation_now, offset_of);
-        let stickies = self
+        let readings = self
             .order
-            .sample_stickies(self.device_pixel_ratio, offset_of);
-        let anchored =
-            self.order
-                .sample_anchored(&animations, &stickies, self.device_pixel_ratio, offset_of);
-        let samples = self.order.space_samples(
-            &animations,
-            &stickies,
-            &anchored,
-            self.device_pixel_ratio,
-            offset_of,
-        );
+            .sample_spaces(animation_now, self.device_pixel_ratio, offset_of);
+        let samples = readings.spaces(&self.order, self.device_pixel_ratio, offset_of);
         let passes = samples.seam_passes_with(self.order.animations(), animation_now);
         if passes.is_empty() {
             return self.order.first_raw_hit_at(point, &samples);
@@ -814,6 +804,36 @@ impl CommittedFrame {
             })
             .collect();
         self.order.first_raw_hit_with_seams(point, &samples, &seams)
+    }
+
+    #[must_use]
+    pub fn box_tree(&self) -> Option<&Arc<super::BoxTree>> {
+        self.order.box_tree.as_ref()
+    }
+
+    #[must_use]
+    pub fn box_scrolled_by(&self, index: usize) -> Option<u32> {
+        let entry = self.order.box_tree.as_ref()?.boxes().get(index)?;
+        let slot = self.order.items()[entry.item.get()?].slot?;
+        if entry.scroll_slot() == Some(slot) {
+            self.order.slots()[slot as usize].parent
+        } else {
+            Some(slot)
+        }
+    }
+
+    #[must_use]
+    pub fn box_rects<'a>(
+        &'a self,
+        offset_of: &'a (dyn Fn(&ScrollSlot) -> Option<Vector2D<f32>> + 'a),
+        animation_now: Option<f64>,
+    ) -> super::BoxRects<'a> {
+        super::BoxRects::new(
+            &self.order,
+            self.device_pixel_ratio,
+            offset_of,
+            animation_now,
+        )
     }
 
     #[must_use]

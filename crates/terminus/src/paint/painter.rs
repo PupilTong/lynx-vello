@@ -56,6 +56,7 @@ pub(crate) struct FramePainter {
     spare_filter_groups: Vec<crate::paint::compose::FilterGroup>,
     spare_composed: crate::visual::ComposedSlots,
     composed_marks: crate::visual::ComposedMarks,
+    records_box_tree: bool,
 }
 
 impl std::fmt::Debug for FramePainter {
@@ -200,6 +201,14 @@ impl FramePainter {
     #[cfg(test)]
     pub(crate) fn hit_storage_capacities(&self) -> usize {
         self.spare.hit_capacities()
+    }
+
+    pub(crate) const fn records_box_tree(&self) -> bool {
+        self.records_box_tree
+    }
+
+    pub(crate) fn set_records_box_tree(&mut self, recorded: bool) {
+        self.records_box_tree = recorded;
     }
 
     pub(crate) fn take_build_scratch(&mut self) -> crate::visual::BuildScratch {

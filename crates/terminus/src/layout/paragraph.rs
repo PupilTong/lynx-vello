@@ -358,6 +358,10 @@ pub(crate) fn generated_content<T>(node: &Node<T>) -> Option<(&ComputedValues, &
         return None;
     }
     let style = node.layout_computed_style()?;
+    content_strings(style).map(|items| (style, items))
+}
+
+pub(crate) fn content_strings(style: &ComputedValues) -> Option<&[ContentItem]> {
     let Content::Items(content) = &style.get_counters().content else {
         return None;
     };
@@ -365,7 +369,7 @@ pub(crate) fn generated_content<T>(node: &Node<T>) -> Option<(&ComputedValues, &
     items
         .iter()
         .all(|item| matches!(item, ContentItem::String(_)))
-        .then_some((style, items))
+        .then_some(items)
 }
 
 pub(crate) const fn establishes_paragraph(mode: DisplayMode) -> bool {
@@ -390,6 +394,21 @@ pub(crate) fn replaces_children<T>(node: &Node<T>) -> bool {
     }
 }
 
+pub(crate) fn string_pieces(items: &[ContentItem]) -> impl Iterator<Item = &str> {
+    items.iter().map(|item| match item {
+        ContentItem::String(value) => &**value,
+        _ => unreachable!("content_strings validated the list"),
+    })
+}
+
+fn joined_strings(items: &[ContentItem]) -> String {
+    let mut text = String::new();
+    for piece in string_pieces(items) {
+        text.push_str(piece);
+    }
+    text
+}
+
 pub(crate) fn collect_generated<T>(
     tree: &TreeArenas<T>,
     slot: NodeSlot,
@@ -399,13 +418,7 @@ pub(crate) fn collect_generated<T>(
     let Some((style, items)) = generated_content(node) else {
         return false;
     };
-    let mut text = String::new();
-    for item in items {
-        match item {
-            ContentItem::String(value) => text.push_str(value),
-            _ => unreachable!("generated_content validated the list"),
-        }
-    }
+    let text = joined_strings(items);
     if !text.is_empty() {
         out.push(Collected {
             item: OwnedItem::Run {

@@ -145,6 +145,38 @@ enum ItemSpaceBounds {
     Unbounded,
 }
 
+pub(super) fn item_corners(
+    transform: ItemTransform,
+    size: euclid::default::Size2D<f32>,
+    matrices: &[Transform3D<f32>],
+) -> Option<[Point2D<f32>; 4]> {
+    let corners = [
+        Point2D::new(0.0, 0.0),
+        Point2D::new(size.width, 0.0),
+        Point2D::new(0.0, size.height),
+        Point2D::new(size.width, size.height),
+    ];
+    let mapped = match transform {
+        ItemTransform::Translate(offset) => corners.map(|corner| corner + offset),
+        ItemTransform::Matrix(index) => {
+            let m = matrices[index as usize];
+            let mut mapped = corners;
+            for (out, corner) in mapped.iter_mut().zip(corners) {
+                let hw = corner.x * m.m14 + corner.y * m.m24 + m.m44;
+                if !hw.is_finite() || hw <= 1e-5 {
+                    return None;
+                }
+                *out = m.transform_point2d(corner)?;
+            }
+            mapped
+        }
+    };
+    mapped
+        .iter()
+        .all(|corner| corner.x.is_finite() && corner.y.is_finite())
+        .then_some(mapped)
+}
+
 fn item_space_bounds(item: &PaintItem, matrices: &[Transform3D<f32>]) -> ItemSpaceBounds {
     if !item.hit_testable || item.size.width <= 0.0 || item.size.height <= 0.0 {
         return ItemSpaceBounds::Empty;
@@ -152,58 +184,24 @@ fn item_space_bounds(item: &PaintItem, matrices: &[Transform3D<f32>]) -> ItemSpa
     if !item.size.width.is_finite() || !item.size.height.is_finite() {
         return ItemSpaceBounds::Unbounded;
     }
-    match item.transform {
-        ItemTransform::Translate(offset) => {
-            if !offset.x.is_finite() || !offset.y.is_finite() {
-                return ItemSpaceBounds::Unbounded;
-            }
-            let max_x = offset.x + item.size.width;
-            let max_y = offset.y + item.size.height;
-            if !max_x.is_finite() || !max_y.is_finite() {
-                return ItemSpaceBounds::Unbounded;
-            }
-            ItemSpaceBounds::Bounded {
-                min_x: offset.x,
-                min_y: offset.y,
-                max_x,
-                max_y,
-            }
-        }
-        ItemTransform::Matrix(index) => {
-            let m = matrices[index as usize];
-            let corners = [
-                (0.0, 0.0),
-                (item.size.width, 0.0),
-                (0.0, item.size.height),
-                (item.size.width, item.size.height),
-            ];
-            let mut min_x = f32::INFINITY;
-            let mut min_y = f32::INFINITY;
-            let mut max_x = f32::NEG_INFINITY;
-            let mut max_y = f32::NEG_INFINITY;
-            for (cx, cy) in corners {
-                let hw = cx * m.m14 + cy * m.m24 + m.m44;
-                if !hw.is_finite() || hw <= 1e-5 {
-                    return ItemSpaceBounds::Unbounded;
-                }
-                let Some(mapped) = m.transform_point2d(Point2D::new(cx, cy)) else {
-                    return ItemSpaceBounds::Unbounded;
-                };
-                if !mapped.x.is_finite() || !mapped.y.is_finite() {
-                    return ItemSpaceBounds::Unbounded;
-                }
-                min_x = min_x.min(mapped.x);
-                min_y = min_y.min(mapped.y);
-                max_x = max_x.max(mapped.x);
-                max_y = max_y.max(mapped.y);
-            }
-            ItemSpaceBounds::Bounded {
-                min_x,
-                min_y,
-                max_x,
-                max_y,
-            }
-        }
+    let Some(corners) = item_corners(item.transform, item.size, matrices) else {
+        return ItemSpaceBounds::Unbounded;
+    };
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for corner in corners {
+        min_x = min_x.min(corner.x);
+        min_y = min_y.min(corner.y);
+        max_x = max_x.max(corner.x);
+        max_y = max_y.max(corner.y);
+    }
+    ItemSpaceBounds::Bounded {
+        min_x,
+        min_y,
+        max_x,
+        max_y,
     }
 }
 
@@ -314,10 +312,8 @@ impl PaintOrder {
         offsets: &OffsetSource<'_>,
         ratio: f32,
     ) -> Vec<NodeId> {
-        let animations = self.sample_animations(None, offsets);
-        let stickies = self.sample_stickies(ratio, offsets);
-        let anchored = self.sample_anchored(&animations, &stickies, ratio, offsets);
-        let samples = self.space_samples(&animations, &stickies, &anchored, ratio, offsets);
+        let readings = self.sample_spaces(None, ratio, offsets);
+        let samples = readings.spaces(self, ratio, offsets);
         let mut ctx = HitContext::new(&samples);
         self.elements_at_with_ctx(document, point, &mut ctx)
     }
@@ -333,10 +329,8 @@ impl PaintOrder {
         if points.is_empty() {
             return Vec::new();
         }
-        let animations = self.sample_animations(None, offsets);
-        let stickies = self.sample_stickies(ratio, offsets);
-        let anchored = self.sample_anchored(&animations, &stickies, ratio, offsets);
-        let samples = self.space_samples(&animations, &stickies, &anchored, ratio, offsets);
+        let readings = self.sample_spaces(None, ratio, offsets);
+        let samples = readings.spaces(self, ratio, offsets);
         let mut ctx = HitContext::new(&samples);
         points
             .iter()
@@ -371,10 +365,8 @@ impl PaintOrder {
         offsets: &OffsetSource<'_>,
         ratio: f32,
     ) -> Option<NodeId> {
-        let animations = self.sample_animations(None, offsets);
-        let stickies = self.sample_stickies(ratio, offsets);
-        let anchored = self.sample_anchored(&animations, &stickies, ratio, offsets);
-        let samples = self.space_samples(&animations, &stickies, &anchored, ratio, offsets);
+        let readings = self.sample_spaces(None, ratio, offsets);
+        let samples = readings.spaces(self, ratio, offsets);
         let mut ctx = HitContext::new(&samples);
         let mut hit = None;
         self.for_each_hit(point, &mut ctx, |_, node| {
