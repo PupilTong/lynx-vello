@@ -1,169 +1,44 @@
 //! The `viewpager` and `viewpager-item` tags: a row of pages, each one
 //! scrollport wide, that the user swipes through one page at a time, the
-//! `selectTab` UI method that turns to a page from script, and the
-//! `offsetchange`, `change` and `willchange` events.
+//! `selectTab` UI method, and the pager's events.
 //!
 //! Everything the user can see is a UA sheet over machinery the engine
-//! already has. The pager is a horizontal scroll container that snaps
-//! `mandatory` on x (css-scroll-snap-1), its items are `100%` of its content
-//! box and snap at their start with `scroll-snap-stop: always`, and the
-//! painter's snap rules do the paging: a release under half a page glides
-//! back, one past half glides on, a flick stops at the next page
-//! (`crates/terminus/src/painter/inertia.rs`). The pager's component
-//! ([`Viewpager`]) answers the `selectTab` method ([`select_tab`]), which
-//! the runtime's `callElementMethod` reaches through
-//! [`terminus::link::Document::invoke_element_method`], and fires the pager's events
-//! (below); nothing here reacts to an attribute outside the cascade, and
-//! the item tags have no component.
+//! already has: the pager is a horizontal scroll container that snaps
+//! `mandatory`, and the painter's snap rules do the paging. Translated from
+//! web-elements' `x-viewpager-ng.css` with its shadow tree dropped: the
+//! authored pager is the scroll container and lays its items out itself, the
+//! way [`super::list`]'s authored `list` is its own grid. Native's two tag
+//! names and web-core's two `-ng` names all reach it, so each rule names both
+//! spellings of its tag.
 //!
-//! Translated from web-elements'
-//! `lynx-stack/packages/web-platform/web-elements/src/elements/XViewpagerNg/x-viewpager-ng.css`
-//! with its shadow tree dropped. web-core lays the pages out in a shadow
-//! `#content` box (`htmlTemplates.ts:379-405`), whose `flex-direction: row`
-//! no author rule on the host can reach, and scrolls that box. Here the
-//! authored pager *is* the scroll container and lays its items out itself,
-//! the way [`super::list`]'s authored `list` is its own grid.
+//! The pages always form one row, as in both references, and cards rely on
+//! it while styling the pager as a column. With no shadow box the only place
+//! left to keep the row is the cascade, so the main axis, `flex-wrap` and the
+//! item's `position: relative` are pinned with UA `!important`: each is a
+//! structural invariant, the test `docs/style-assumptions.md` §D.15 sets.
+//! Right-to-left paging is out of scope.
 //!
-//! # Four tags
+//! `bounces` bounces both edges, as native does; web-core stretches the
+//! leading edge only. The initial page is CSS, through `scroll-initial-target`,
+//! with no component code. Because that honours each new target once, it is
+//! not web-core's read-once-at-connect attribute: a changed index or an
+//! inserted page turns the pager. These differences are recorded in
+//! `docs/tracking/deviations.md`.
 //!
-//! Native registers `viewpager` and `viewpager-item`
-//! (`LYNX_LAZY_REGISTER_UI` in iOS's `LynxUIViewPagerAutoRegistry.m:11,17`,
-//! `@LynxBehavior(tagName = ["viewpager"])` and `["viewpager-item"]` in
-//! Android's `LynxUIViewPager{,Item}AutoRegistry.kt:12`, `map["viewpager"]` and
-//! `map["viewpager-item"]` in Harmony's `lynx_xelement/registry.cc:40-41`).
-//! web-core maps both onto `x-viewpager-ng` / `x-viewpager-item-ng`
-//! (`web-core/ts/constants.ts:108-109`) and also accepts those two names
-//! verbatim (`:137-138`), which is what the e2e cards write. This engine
-//! creates a tag as the bundle spells it, so all four reach it, and each rule
-//! below names both spellings of its tag.
+//! The component decides its events from the pager's own `scroll`,
+//! `scrollend` and touches (user ruling 2026-10-20: a Rust component reacting
+//! to W3C events, nothing reported by the painter). `change` takes the page
+//! whose snap position is nearest the rest offset, where web-core floors: a
+//! landing a fraction of a pixel short of a page must not read as the page
+//! before it. `isDragged` is web-core's touch flag, standing in for native's
+//! drag state (same ruling).
 //!
-//! # The pages always form one row
-//!
-//! In both references the author cannot turn the pages into a column. web-core
-//! keeps the row in its shadow `#content`; native places the pages itself. Yet
-//! authors do write a main axis on the pager: the e2e cards style it
-//! `display: flex; flex-direction: column` or `display: linear`
-//! (`web-core-e2e/tests/reactlynx/basic-element-x-viewpager-ng-*/index.css`),
-//! and a card relies on still getting a row. With no shadow box, the only
-//! place left to keep the row is the cascade, so the pager's main axis is
-//! pinned with UA `!important`: `flex-direction: row` for `display: flex`,
-//! `linear-direction: row` for `display: linear`, and `flex-wrap: nowrap`,
-//! which would otherwise stack each full-width page on a line of its own.
-//! Those three are every property this grammar lets an author move a flex or
-//! linear main axis with — `flex-flow` is their shorthand, and the deprecated
-//! `linear-orientation` does not parse here (`docs/tracking/deviations.md`,
-//! "Deprecated CSS properties/values are dropped"). The item's
-//! `position: relative` is pinned the same way, as web-core pins it
-//! (`x-viewpager-ng.css:63`): an item an author positions absolutely would
-//! leave the row (the e2e card `item-position-absolute` does exactly that).
-//! Each is a structural invariant rather than a default, which is the test
-//! `docs/style-assumptions.md` §D.15 sets for an important UA declaration;
-//! [`super::ua_sheet`]'s pinned test lists them. `direction: rtl` still
-//! reverses the row, and `selectTab` aligns the page's inline-start edge,
-//! which `rtl` mirrors; right-to-left paging is out of scope.
-//!
-//! # What the attributes do
-//!
-//! - `enable-scroll="false"` and `allow-horizontal-gesture="false"` leave the pager a scroll
-//!   container only script can move (`overflow-x: hidden`), as web-core does (`:30-33`). Native
-//!   treats the two as one switch too (iOS `LynxUIViewPager.m:728-739`, Harmony
-//!   `ui_viewpager.cc:46-49`).
-//! - `bounces` (present and not `"false"`) is `overscroll-behavior-x: contain-bounce`: past the
-//!   first and the last page the pager stretches on the rubber band and springs back. web-core
-//!   stretches the leading edge only — its `bounces` shows a page-wide blank box ahead of the pages
-//!   (`x-viewpager-ng.css:43-45`, `htmlTemplates.ts:380-386`) and there is none after them — while
-//!   native bounces both edges (iOS hands the attribute to `UIScrollView.bounces`,
-//!   `LynxUIViewPager.m:712`; Harmony to `ARKUI_EDGE_EFFECT_SPRING`, `ui_viewpager.cc:55-59`).
-//!   Without the attribute nothing bounces, which is web-core's default and Harmony's. Recorded in
-//!   `docs/tracking/deviations.md`.
-//! - `select-index`, else `initial-select-index` — web-core's order, `getAttribute('select-index')
-//!   || getAttribute('initial-select-index')` (`XViewpagerNg.ts:38-39`) — names the page the pager
-//!   starts on. See below.
-//!
-//! # The initial page is CSS
-//!
-//! Three rules and no component code (`docs/style-assumptions.md` §27 for what `if()` and
-//! `sibling-index()` do here). The pager sets a registered, inherited `<integer>`,
-//! `--viewpager-initial-index`, from the typed `attr()` of its two attributes, `-1` when neither
-//! is an integer; each page is its container's `scroll-initial-target` exactly when that number
-//! equals its own `sibling-index() - 1`. css-scroll-snap-2's initial target then does the rest
-//! (`crates/terminus/src/scroll/initial_target.rs`): the first layout with a target scrolls the
-//! pager to it, instantly, in the same commit, and the frame carries the position to the painter as
-//! an instant scroll request.
-//!
-//! Because `scroll-initial-target` honours each *new* target once, this is not web-core's
-//! read-once-at-connect attribute:
-//!
-//! - Changing the attribute in force after the first layout names a new target, and the pager turns
-//!   to it, instantly, over whatever offset the user left it at.
-//! - Inserting or removing a page ahead of the target makes another page the target, and the pager
-//!   turns to that one.
-//! - A commit that leaves the target where it was moves nothing, so a user who swiped away stays.
-//! - `sibling-index()` counts the children of the page's own parent: pages wrapped one by one in
-//!   `wrapper` all count as index 0, and pages sharing one `wrapper` count as without it.
-//! - A present `select-index` that is not an integer (`"abc"`, `"1.5"`, `""`) does not fall back to
-//!   `initial-select-index` (the fork's typed `attr()` fallback gap, §27): the first page. web-core
-//!   shows the first page for `"abc"` (`NaN`), lands between pages for `"1.5"`, and falls back for
-//!   `""`.
-//! - A negative or out-of-range index names no page: the first page.
-//! - Every pager sets the property from its own attributes, so an inner pager does not inherit an
-//!   outer one's index.
-//! - A `display: none` pager has no scroll slot, so its target waits for the first commit that
-//!   shows it. A pager zero pixels wide at its first commit honours its target at offset 0 and, the
-//!   target being honoured, stays on the first page once it gets a width; web-core retries every
-//!   animation frame until it has one. Pages that arrive after the first layout bring the target
-//!   with them.
-//!
-//! All of these are recorded in `docs/tracking/deviations.md`.
-//!
-//! # Events
-//!
-//! The component decides three events from the pager's own `scroll` and
-//! `scrollend` and the touches on it (user ruling 2026-10-20: a Rust
-//! component reacting to W3C events, nothing reported by the painter). The
-//! pager is its own scroll container, so its `scroll` and `scrollend` reach
-//! it at target, once; the same names aimed at a scroller inside a page,
-//! whose capture pass crosses the pager, are not its own. Each event is
-//! queued at the pager — not bubbling, composed
-//! ([`super::ComponentEvents::queue_detailed`]) — only when a listener on
-//! the pager registered for its name ([`terminus::link::Document::has_listener`]).
-//! Geometry is the last completed layout's, read at delivery, and never
-//! flushed; the page width is the pager's scrollport width, web-core's
-//! `clientWidth`, and a pager with no box or zero pixels wide reports no
-//! offset.
-//!
-//! - `offsetchange` `{offset}`: every `scroll`, with the offset in pages, `scrollLeft` over the
-//!   page width (`XViewpagerNgEvents.ts`, `#scrollHandler`).
-//! - `change` `{index, isDragged}`: a `scrollend` after which the page whose snap position is
-//!   nearest the rest offset ([`super::scroll_container::nearest_snap_position`]) is another than
-//!   the one last reported — page 0 when the pager connects, as in web-core. `index` is the page's
-//!   index among the pager's element children. The page is recorded at every `scrollend` whether or
-//!   not anything listens. web-core takes `Math.floor(scrollLeft / clientWidth)`
-//!   (`#scrollEndHandler`); the nearest snap position is this engine's choice, a recorded conflict:
-//!   a landing a fraction of a pixel short of a page's position must not read as the page before
-//!   it.
-//! - `willchange` `{index}`: a `touchend` on the pager or inside it, counted once
-//!   ([`super::touch_count::TouchCount::observe`]), with the page the offset rounds to,
-//!   `Math.round(scrollLeft / clientWidth)` held to `[0, children − 1]`, web-core's
-//!   (`#touchEndHandler`). web-core also sends one on `touchcancel`, which shares that handler;
-//!   here a cancelled touch sends none.
-//!
-//! `isDragged` is whether a finger is down on the pager or inside it
-//! ([`super::touch_count::TouchCount`]): web-core's touch flag, standing in for
-//! native's drag state (user ruling 2026-10-20).
-//!
-//! # Where this deliberately leaves web-core
-//!
-//! - **An item outside a pager is an ordinary container**, where web-core hides every
-//!   `x-viewpager-item-ng` that is not a pager's child or grandchild through a `lynx-wrapper`
-//!   (`:6-14`). That is the decision `list-item` records (see [`super::list`]): the alternative
-//!   needs `!important` on `display`, which is a default here, not an invariant. The pager's own
-//!   `display` follows `defaultDisplayLinear` like every other container tag.
-//! - **No `contain: strict` from the fifth item on** (`:66-68`): a browser paint and layout
-//!   shortcut, not a behavior; the engine's own culling needs no hint.
-//! - `scrollbar-width` and `::-webkit-scrollbar` (`:23,35-37`) hide a scrollbar this engine does
-//!   not draw, and `scroll-snap-stop` on the pager itself (`:27`) applies to snap areas only, so
-//!   all three are left out.
+//! Where this deliberately leaves web-core: an item outside a pager is an
+//! ordinary container, as `list-item` decides, because hiding it needs
+//! `!important` on `display`, which is a default here, not an invariant; no
+//! `contain: strict` from the fifth item on, a browser shortcut the engine's
+//! own culling does not need; and no scrollbar hiding, since this engine
+//! draws no scrollbar.
 
 use std::cell::RefCell;
 use std::rc::Rc;

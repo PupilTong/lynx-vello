@@ -2,20 +2,13 @@
 //!
 //! The protocol initiates loads on the painter's thread and promises no
 //! ambient runtime, so natively this crate brings one of its own: a
-//! `current_thread` tokio runtime that [`Executor::new`] builds on the thread
-//! constructing the [`Resources`](crate::Resources) and hands to a thread
-//! named `bobcat-resources-driver`, which drives it and shuts it down. Its
-//! blocking pool runs every transport read, preprocessing pass, platform
-//! decode and SVG document parse. Its IO driver carries the native WebSocket
-//! connections, each one task (`transport::socket`). Browser IO has no
-//! runtime here at all — it runs as local futures on the Render Worker's
-//! event loop.
+//! `current_thread` tokio runtime driven by a thread of its own. Browser IO
+//! has no runtime here at all: it runs as local futures on the Render
+//! Worker's event loop.
 //!
-//! Images wake the host to service reports; sources complete directly into
-//! main's FIFO, whose lifecycle notifications subsequently wake the host. An
-//! animated image's timer wakes the host the same way when its next frame is
-//! due: natively a task sleeping on this runtime's timer, in the browser a
-//! local task awaiting the Render Worker's `setTimeout` (`sleep`).
+//! Images, and an animated image's timer, wake the host to service reports;
+//! sources complete directly into main's FIFO, whose lifecycle notifications
+//! then wake the host.
 
 use std::sync::Arc;
 

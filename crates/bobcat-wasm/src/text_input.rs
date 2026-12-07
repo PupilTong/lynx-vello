@@ -1,14 +1,10 @@
 //! The browser host's editing vocabulary at the Render Worker seam
 //! (`docs/editable-text-design.md`, E4).
 //!
-//! The facade's hidden `<textarea>` turns the page's `beforeinput` and
-//! composition events into `bobcat-edit` messages; the Render Worker hands
-//! each to [`BobcatRenderer::edit`](crate::BobcatRenderer) as one flat call —
-//! a command name, its text and two integers — which [`edit_command`] reads
-//! back into the [`Command`] `LynxView::edit` takes. The other way, a
-//! [`TextInputState`](bobcat_core::editing::TextInputState) crosses as a
-//! plain object whose enumerations are the HTML attribute keywords the
-//! names below give.
+//! Each edit crosses the seam as one flat call (a command name, its text and
+//! two integers) and is read back here into the [`Command`] `LynxView::edit`
+//! takes; the other way, a text input state crosses as a plain object whose
+//! enumerations are the HTML attribute keywords.
 //!
 //! Compiled for the browser and for this crate's native tests, which are the
 //! only native build that links `bobcat-core` here.

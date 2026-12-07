@@ -1,15 +1,13 @@
 //! Golden screenshots of DOM's private text painter.
 //!
-//! Each case exists to be *looked at* as much as to be diffed: glyph
+//! Each case exists to be looked at as much as to be diffed: glyph
 //! rasterization quality, synthesis, and how decorations sit against real
-//! letterforms are all things a numeric assertion cannot judge but a reviewer
-//! can see at a glance. `tests/gpu_pixels.rs` covers the complementary half —
-//! Ahem's solid em squares make individual pixels assertable, at the cost of
-//! showing nothing about rendering quality.
+//! letterforms are things a numeric assertion cannot judge.
+//! `tests/gpu_pixels.rs` covers the complementary half with Ahem, whose solid em squares make
+//! pixels assertable at the cost of showing nothing about quality.
 //!
-//! Every fixture renders **vendored Roboto**, never a host font; see
-//! `support/screenshot.rs` for why that is not optional. Refresh with:
-//! `PRIME_RADIANT_UPDATE_SNAPSHOTS=1 cargo test -p terminus --test text_screenshots`.
+//! Every fixture renders vendored Roboto, never a host font; see
+//! `support/screenshot.rs` for why that is not optional.
 
 #[path = "support/html.rs"]
 mod html;

@@ -1,21 +1,8 @@
 //! Borders and outlines (css-backgrounds-3 §4, css-ui-4 §4).
 //!
-//! Spec sketch:
-//! - Fast path: every side that paints is `solid` in one color → fill the ring between the outer
-//!   border-box shape and the inner padding-box shape (even-odd) in one draw.
-//! - General path: per side, clip to the wedge between the extended corner miter lines (miter lines
-//!   join outer corners to inner corners per CSS2 §8.5.4; for rounded corners the split runs along
-//!   the corner region's diagonal) and paint the side's style: `solid` fills the ring; `double`
-//!   fills two sub-rings (outer third, inner third); `dashed`/`dotted` stroke the side's centerline
-//!   (2w dashes with 1w gaps, near-0-length round dots at 2w spacing — see `dash_stroke` for why
-//!   the dot length can't be exactly zero); `inset`/`outset`/`groove`/ `ridge` use the CSS2 §8.5.3
-//!   darker/lighter color split per side (`groove`/`ridge` split the ring in half). `hidden`/`none`
-//!   paint nothing (layout already zeroes their widths).
-//! - `outline`: a ring **outside** the border box, flush against it (the fork's lynx grammar
-//!   deliberately omits `outline-offset` — Lynx outlines are flush rings); `auto` paints as solid,
-//!   dashed/dotted stroke the ring centerline, other paintable styles fall back to solid. Radii
-//!   grow by the outline width (sharp corners stay sharp).
-//! - Zero-size boxes, zero-width sides, and fully transparent colors skip cleanly.
+//! An outline is a ring flush against the outside of the border box: the
+//! fork's `lynx` grammar omits `outline-offset` because Lynx outlines are
+//! flush rings.
 
 use euclid::default::Size2D;
 use smallvec::SmallVec;

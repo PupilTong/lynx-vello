@@ -1,35 +1,19 @@
 //! Test-only HTML fragment → `terminus` adapter.
 //!
-//! Handles the subset the screenshot fixtures are written in: nested
-//! inline-styled elements plus text. Element names carry no meaning here, with
-//! one exception: `<div>` and `<span>` differ only in how the fixture reads.
-//! The fragments carry no stylesheet, the sheets a test adds after parsing
-//! select by class or by a Lynx text tag, and `crates/terminus` reads no tag name
-//! but `slot`'s.
+//! Element names carry no meaning here, because the fragments carry no
+//! stylesheet and `crates/terminus` reads no tag name but `slot`'s. The
+//! exception is the Lynx text tags, which [`parse`] defines as Lynx text
+//! elements ([`terminus::link::CustomElement::is_lynx_text`]), as
+//! `crates/bobcat-core` does, so a fixture's `<inline-truncation>` is the
+//! element it is in a Lynx page.
 //!
-//! The exception is the Lynx text tags, `text`, `inline-text` and
-//! `inline-truncation`. [`parse`] defines them as Lynx text elements
-//! ([`terminus::link::CustomElement::is_lynx_text`]), as `crates/bobcat-core` does, so a
-//! fixture's `<inline-truncation>` is the element it is in a Lynx page.
-//!
-//! One class carries meaning too: `text-block`. A fixture whose element
-//! directly contains text wears it, because in this engine a Lynx text element
-//! is what lays text out as a Lynx paragraph, and these fixtures have no Lynx
-//! page around them. The importer creates a `text-block` element as a
-//! [`TEXT_TAG`], whatever tag the fixture wrote; its inline style and classes
-//! come along unchanged, and its `display` stays the fixture's own, which a
-//! Lynx text element lays out under as a paragraph all the same.
-//!
-//! The class is deliberately inert in a browser: the reference captures see
-//! an unknown class on an unchanged element, so a fixture stays a valid
-//! Chromium fragment and its golden keeps meaning what it meant. Writing
-//! `<text>` in the fragment itself would not: Chromium knows no such HTML
-//! element and gives it an unknown element's inline box wherever the fixture's
-//! inline style names no `display`.
-//!
-//! Until 2026-10-17, when the value was removed, the harness made a
-//! `text-block` a Lynx paragraph with a user-agent rule instead:
-//! `.text-block { display: -lynx-text !important; }`.
+//! The class `text-block` also carries meaning: the importer creates such an
+//! element as a [`TEXT_TAG`], because in this engine a Lynx text element is
+//! what lays text out as a Lynx paragraph and these fixtures have no Lynx
+//! page around them. The class is deliberately inert in a browser, so a
+//! fixture stays a valid Chromium fragment and its golden keeps meaning what
+//! it meant; writing `<text>` would not, since Chromium gives an unknown
+//! element an inline box wherever the inline style names no `display`.
 
 use html5ever::tendril::TendrilSink;
 use html5ever::{ParseOpts, QualName, local_name, ns, parse_fragment};

@@ -508,9 +508,8 @@ group)` walks the subtree of an SVG `svg` element whose styles are flushed
 and answers a `svg::recording::Recording`: `Item`s in paint order, in viewport
 units, every transform absolute, every paint a brush, text unshaped. Each
 value is the element's computed style, so author rules, `style` elements
-and `style` attributes apply. `svg/record.rs`'s module docs list the
-elements and the drawing rules (groups, layers and clips, paint servers,
-text).
+and `style` attributes apply. `svg/record.rs` holds the elements and the
+drawing rules (groups, layers and clips, paint servers, text).
 
 - Properties: `fill`, `stroke`, their opacities, `fill-rule`, `clip-rule`, the stroke's width,
   caps, join, miter limit (at least one), dashes and offset, `paint-order` and `text-anchor` from
@@ -1666,7 +1665,7 @@ intersection observer task". `disconnect` unregisters the targets and keeps
 the queue, as `unobserve` does; `takeRecords` or the next delivery still
 hands those entries out.
 
-**Geometry** (`geometry.rs`, its module doc is the algorithm): the target's
+**Geometry** (`geometry.rs`): the target's
 border box, dilated by the observer's target margin in its own border-box
 space, is carried up the containing-block chain — the
 `ContainingBlockChain` iterator `bounding_client_rect` now folds too — as

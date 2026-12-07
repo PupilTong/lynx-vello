@@ -1,31 +1,18 @@
 //! winit's input-method events as the editing commands a view takes
 //! (`docs/editable-text-design.md`, E3).
 //!
-//! What winit 0.30.13's `AppKit` view sends, and so what this bridge relies
-//! on (`src/platform_impl/macos/view.rs` in the winit crate):
-//!
-//! - **A key the input method did not consume** reaches the host as one `KeyboardInput` whose
-//!   `KeyEvent.text` is the text it typed. `insertText:` with no marked text queues nothing
-//!   (`insert_text`, lines 411-415, commits only while there is marked text), so the key's text
-//!   arrives with the key and nowhere else; the host passes it on as the key event's `text`.
-//! - **A key the input method consumed** queues no `KeyboardInput` at all (`key_down`, lines
-//!   479-497: a preedit or a commit in that `keyDown:` suppresses it, unless `doCommandBySelector:`
-//!   asked for the key), and its text arrives as `Ime::Preedit` and `Ime::Commit`. So no key's text
-//!   arrives both ways.
-//! - **A commit is an empty `Preedit` and then the `Commit`**, queued back to back by one
-//!   `insertText:` (lines 412-413). An empty `Preedit` alone is the composition emptied
-//!   (`setMarkedText:` with an empty string, lines 322-334, or `unmarkText`, line 345).
+//! This relies on what winit 0.30.13's `AppKit` view sends: a key the input
+//! method did not consume carries its text on the `KeyboardInput` and nowhere
+//! else, a consumed key's text arrives only as `Ime` events, and a commit is
+//! an empty `Preedit` immediately followed by the `Commit`.
 //!
 //! The engine's empty `SetComposition` cancels the composition and removes
 //! its text, which is right for an empty `Preedit` alone and wrong for the
 //! one before a `Commit`: forwarded as it comes, it would fire a
 //! `compositionend` and delete the text before the commit replaced it. So
 //! the bridge holds an empty `Preedit` back until the next event says which
-//! it was: a `Commit` drops it (the commit replaces the composition itself),
-//! and anything else — another input-method event, any other window event,
-//! the end of the event-loop turn — sends it first. One `insertText:`
-//! queues both events inside one `keyDown:`, so the turn always ends after
-//! the `Commit`.
+//! it was. One `insertText:` queues both events inside one `keyDown:`, so
+//! the turn always ends after the `Commit`.
 
 use std::ops::Range;
 

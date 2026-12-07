@@ -2,76 +2,41 @@
 //! changes, so scroll offsets, sticky shifts and animation deltas apply at
 //! composition instead of at encode.
 //!
-//! The walker's own layer discipline is preserved wholesale by construction:
-//! every walker-level `push_layer`/`push_clip_layer`/`pop_layer` becomes a
-//! program op carrying the space its shape rides, and everything painted
-//! *between* those pushes — item fragments, mask patterns, filter
-//! adjustments — lands in the current fragment, cut whenever the content's
-//! space changes. Replaying the program with one instant's space maps
-//! reproduces exactly the operation sequence the monolithic walk would have
-//! encoded at those offsets: push ops re-encode their shapes under the mapped
-//! transform, fragments append under the same map (`DisplayList::append`
-//! left-multiplies the child's transform stream), and pops are pops.
-//! Painter-internal pushes (background layers, text `SrcIn` sandwiches,
-//! inset-shadow isolation) are balanced within one item and stay inside
-//! fragments untouched.
+//! Every walker-level layer push and pop becomes a program op carrying the
+//! space its shape rides, and what is painted between them lands in the
+//! current fragment, so replaying the program with one instant's space maps
+//! encodes the operation sequence the monolithic walk would have encoded at
+//! those offsets. Pushes a painter balances within one item stay inside
+//! fragments.
 //!
-//! Two ops draw pictures whose pixels the composer supplies. A
-//! [`ComposeOp::Image`] is a raster image: the frame carries its name and
-//! geometry, and the painter reads its bitmap once per commit. A
-//! [`ComposeOp::Vector`] is a vector image (an SVG document): the frame
-//! carries its scene and geometry, and the painter's raster cache
-//! ([`crate::render::vector_textures`]) bakes a texture of it at the draw's
-//! device size, which the op draws through the same path as a bitmap. The
-//! scene is never appended to a fragment, so the committed encoding costs
-//! the same whatever the picture holds, and without a texture the op
-//! encodes nothing.
+//! A vector image's scene is never appended to a fragment: the painter bakes
+//! a texture of it and the op draws that as it draws a bitmap. So the
+//! committed encoding costs the same whatever the picture holds, and without
+//! a texture the op encodes nothing.
 //!
-//! A space's map is [`SpaceSamples::css`]: its path's scroll, sticky and
-//! animation nodes, root first (see [`crate::visual::space`]).
+//! The `filter: blur()` bracket carries both itself and the ops inside it,
+//! so one program serves both cases: with a baked texture the range is
+//! replaced by one draw, and without one (no GPU, or a group over the memory
+//! budget) the range plays raw and the frame is not blurred.
 //!
-//! One op pair is not a layer-stack operation: [`ComposeOp::PushFilter`] and
-//! [`ComposeOp::PopFilter`] bracket the ops of a `filter: blur()` group. The
-//! program carries both the bracket and the ops inside it, so the same
-//! program serves two purposes — replayed with a baked texture for the group
-//! the bracket is replaced by one `draw_image` and the range is skipped, and
-//! replayed without one (no GPU, or a group over the memory budget) the range
-//! plays raw and the frame simply is not blurred. The bake itself replays
-//! that range into an offscreen scene; see
-//! [`crate::visual::CommittedFrame::bake_filter`].
+//! [`ComposeOp::PushBackdrop`]'s range points backwards: it is everything
+//! already painted inside the element's nearest Backdrop Root, so there is
+//! no matching pop. When that root is the document's, the canvas under the
+//! range is drawn by no op, and the bake takes it as its base colour.
+//! Without a texture the op draws nothing and the unfiltered backdrop shows.
 //!
-//! [`ComposeOp::PushBackdrop`] is the `backdrop-filter` half of the same
-//! machinery, and the one op whose range points *backwards*. Its entry sits
-//! in the same side table and its range is everything already painted inside
-//! the element's nearest Backdrop Root ancestor, so its bake reads program
-//! ops that precede it rather than ops it brackets — there is no matching
-//! pop. What that range is painted *over* is the entry's [`BackdropRoot`]:
-//! the canvas when the root is the document's, which no program op draws and
-//! the bake therefore takes as its base colour, and nothing when it is a
-//! group. With a texture the op draws it, shaped by the element's own rounded
-//! border box, as the first thing inside the element's group; without one it
-//! draws nothing at all, and the unfiltered backdrop the op sits on top of
-//! is what shows.
+//! Neither op clips. A filtered group opens inside its own clip chain's
+//! links, so an ancestor's `overflow` clip cuts the texture, the raw
+//! fallback and the backdrop once, after the filter, and never lies inside
+//! a range.
 //!
-//! Neither op clips. A group whose element has `filter` or `backdrop-filter`
-//! opens inside the links of its own clip chain, which the walker records as
-//! ordinary `Push` ops outside the group's layers, and its content pushes
-//! only the links below them (see [`crate::paint::walker`]). So an
-//! ancestor's `overflow` clip cuts the texture, the raw fallback and the
-//! backdrop once, after the filter, and never lies inside an entry's range.
-//!
-//! A scroll container with `overscroll-behavior: circular` adds the seam
-//! pass ([`replay_seams`]). While its scrollport straddles the seam — the
-//! normalized offset is past `max_offset` — the frame shows the end of the
-//! scrolling area followed by its start, and the fragments hold the content
-//! only once. So the ops that ride the container's scroll node are replayed
-//! a second time with its offset moved back by one period, right after the
-//! last of them: the copy lands where the container's own content sits in
-//! paint order, inside the same open layers (its scrollport clip among
-//! them), and below whatever paints over the container later, such as a
-//! positioned sibling. The second replay re-encodes every push and pop it
-//! meets, so the layer stack stays balanced, but draws only what rides the
-//! container; see [`replay_ops`]'s `riding`.
+//! A scroll container with `overscroll-behavior: circular` shows the end of
+//! its scrolling area followed by its start while its scrollport straddles
+//! the seam, but the fragments hold the content once. So the ops riding the
+//! container's scroll node replay a second time, one period back, right
+//! after the last of them: the copy lands in the container's own paint
+//! order, inside its scrollport clip, and below whatever paints over it
+//! later.
 
 use std::ops::Range;
 use std::sync::Arc;

@@ -1,56 +1,28 @@
 //! A realm's futures: the table one is registered in, and the three members
 //! the `Future` class is written over.
 //!
-//! Not the main thread's and not a worker's — *a realm's*, like
-//! [`crate::timers`] and [`crate::require`]. Both kinds get all three, and
-//! both drain the settle requests their entries produced in the same place:
-//! the owner's epilogue.
+//! Not the main thread's and not a worker's but a realm's, like
+//! [`crate::timers`] and [`crate::require`].
 //!
-//! # Why a table rather than a value
+//! A table rather than a value, because only primitives and structured
+//! clones cross the host boundary, so neither a Rust future nor what it
+//! resolves to can be handed over as itself. What crosses is a number; the
+//! host keeps the operation and its result under it.
 //!
-//! Only primitives and structured clones cross the host boundary, so nothing
-//! a Rust future resolves to can be handed over as itself, and the future
-//! itself certainly cannot. What crosses is a number. The host keeps the
-//! operation under it, keeps whatever it settled to under it, and the realm
-//! holds a `Future` object that is that number and nothing else.
+//! `waitFuture` is one of the two synchronous waits a realm has, beside
+//! `adoptStyleSheet`'s. It parks the job the calling member runs in: every
+//! task of this engine thread goes on running and no other job runs, so no
+//! promise job of this realm's and no entry of a sibling realm's interleaves
+//! with it. `settleFuture` is the asynchronous way out: its delivery is a
+//! job, and a job cannot run inside another job's wait, which is why a
+//! `Future` converted to a Promise refuses a later `wait`.
 //!
-//! # The two ways out, and why they are exclusive
+//! A timed-out wait cancels nothing: the operation keeps running, so a later
+//! `wait` or a `.then` on the same `Future` still answers.
 //!
-//! `waitFuture` is **one of the two synchronous waits a realm has**, beside
-//! `adoptStyleSheet`'s. It parks the *job* the calling member runs in: every
-//! task of this engine thread goes on running — the channel reads, the
-//! lifecycle signals, the routing that answers this very request — and no
-//! other job runs, so no promise job of this realm's and no entry of a
-//! sibling realm's interleaves with it. The wait's first arm, biased, is the
-//! requesting realm's end signal, which a task is what cancels: for a view's
-//! MTS realm that is the embedder's release, written from its own thread;
-//! for a Worker it is the in-band `Terminate` the message consumer reads
-//! during the wait, which ends the worker and cancels the token its own
-//! requests carry.
-//!
-//! `settleFuture` is the other way, and it is asynchronous: it hands the
-//! future to the owner's epilogue, which spawns a task to await it and then
-//! enters the realm to deliver what it settled to. That delivery is a job,
-//! and a job cannot run inside another job's wait — which is why a `Future`
-//! that has been converted to a Promise refuses a later `wait`, and why the
-//! realm's half of this is where that refusal is worded.
-//!
-//! A timed-out wait cancels nothing. The future goes back into the table and
-//! the operation behind it keeps running, so a later `wait` or a `.then` on
-//! the same `Future` still answers.
-//!
-//! # A future that settles to a module's source
-//!
-//! What a future settles to is a [`Settled`]: a value the realm is handed, or
-//! a [`ModuleSource`], which it never is. `requestModule` ([`crate::require`])
-//! registers the second kind. Its delivery fulfils with `undefined`, and
-//! [`deliver`] keeps the source in the table's one slot until that call and
-//! the checkpoint behind it have returned, whether or not they failed. The
-//! synchronous loader takes it there ([`FutureTable::take_delivered`]) when
-//! it is asked for the URL the source was requested by. So a source lasts for
-//! one delivery at most, one nothing takes is dropped, and none can answer a
-//! later load. A `waitFuture` that settles to a source has no delivery:
-//! `takeFuture` drops the source and answers `undefined`.
+//! A future that settles to a [`ModuleSource`] never hands it to the realm.
+//! The source is kept for one delivery at most, so one nothing takes is
+//! dropped and none can answer a later load.
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;

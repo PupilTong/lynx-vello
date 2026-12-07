@@ -2,17 +2,15 @@
 //! CSS `clip-path` containment (W3C CSS Masking Level 1 §6.1).
 //!
 //! Every query here is a pure read of the frame's self-contained geometry
-//! snapshot — no style flush, no layout, no rebuild. Freshness policy lives
-//! with the callers: painting demands [`PaintOrder::assert_visually_fresh`],
-//! while the document-level hit queries answer from whatever frame is
-//! retained and simply skip items whose node is no longer live, because
-//! "input arrived between a removal and its repaint" is a normal transient
-//! state, not a bug.
+//! snapshot: no style flush, no layout, no rebuild. Painting demands
+//! [`PaintOrder::assert_visually_fresh`], while the hit queries answer from
+//! whatever frame is retained and skip items whose node is no longer live,
+//! because "input arrived between a removal and its repaint" is a normal
+//! transient state, not a bug.
 //!
 //! Skipping per item is enough because a [`NodeId`] is never reissued: an id
-//! the frame still names either resolves to the node it was drawn for, or to
-//! nothing at all. It can never resolve to a stranger, so a removal anywhere
-//! in the tree no longer has to blank every query in it.
+//! the frame still names resolves to the node it was drawn for or to nothing,
+//! so a removal anywhere in the tree does not have to blank every query in it.
 
 use euclid::default::{Point2D, Rect, Vector2D};
 

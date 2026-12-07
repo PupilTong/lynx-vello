@@ -2,30 +2,19 @@
 //! conversion between that paragraph's layout bytes and the offsets of the
 //! selection text.
 //!
-//! Editing is not tied to the kind of text container. A host's text is laid
-//! out by whichever paragraph its element kind and display give it:
+//! Editing is not tied to the kind of text container: a host's text is laid
+//! out by whichever paragraph its element kind and display give it — a Lynx
+//! text element's own Lynx paragraph, a block container's own inline
+//! formatting context, or for any other element the anonymous block box
+//! around its loose text ([`crate::tree::anonymous`]).
 //!
-//! - a Lynx text element lays out its own Lynx paragraph (`TextStore::Block`), with native Lynx's
-//!   verbatim white space and truncation;
-//! - a block container (an engine sheet's `display: block`) lays out its own CSS inline formatting
-//!   context (`TextStore::Flow`);
-//! - any other element — a flex, grid, linear or relative `view` or `div` — lays its loose text out
-//!   in an anonymous block box ([`crate::tree::anonymous`]), whose inline formatting context is the
-//!   paragraph, and whose container is the host.
-//!
-//! The value's offsets are not the layout's: white space a paragraph
-//! collapses, the edges of an inline box and a truncation tail all move
-//! bytes. The value's UTF-16 units are the paragraph's *source* units — the
-//! paragraph is built from the host's text children in content-walk order —
-//! so every conversion goes value byte → UTF-16 unit → layout byte and back
-//! through the paragraph's own source map ([`OffsetMap`]).
-//!
-//! A selectable element selected without focus has no value: its selection
-//! text is its paragraph's source text, every run of the flattened content
-//! and one U+FFFC per atomic inline box ([`Document::session_text`]), whose
-//! UTF-16 units are the source units by construction. The same conversions
-//! serve it, and its paragraph always counts as showing that text
-//! ([`Document::session_paragraph`]).
+//! White space a paragraph collapses, the edges of an inline box and a
+//! truncation tail all move layout bytes away from the value's. The value's
+//! UTF-16 units are the paragraph's source units, because the paragraph is
+//! built from the host's text children in content-walk order, so every
+//! conversion goes through the paragraph's own source map ([`OffsetMap`]). A
+//! selectable element's selection text is its paragraph's source text, so
+//! the same conversions serve it.
 
 use euclid::default::{Point2D, Vector2D};
 use parley::{Cursor, Layout, Selection};

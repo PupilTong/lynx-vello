@@ -1,356 +1,53 @@
 //! The `x-swiper` and `x-swiper-item` tags: a row (or, with `vertical`, a
 //! column) of items the user swipes through one item at a time, in one of
-//! five layouts, with a strip of dots, the autoplay that turns it on a timer,
-//! the `scrollTo` UI method that turns to an item from script, and the
-//! `scrollstart`, `change`, `scrollend` and `transition` events.
+//! five layouts, with a strip of dots, autoplay, the `scrollTo` UI method and
+//! the swiper's events.
 //!
-//! Translated from web-elements'
-//! `lynx-stack/packages/web-platform/web-elements/src/elements/XSwiper/x-swiper.css`
-//! and its template (`htmlTemplates.ts:225-275`). Only web-core's two tag
-//! names exist: native registers `swiper` (`@LynxBehavior(tagName = "swiper")`,
-//! Android `XSwiperUI.java:52`), but web-core's tag map has no entry for it
-//! (`web-core/ts/constants.ts`), so a compiled card that reaches web-core
-//! writes `x-swiper` and `x-swiper-item`.
+//! Translated from web-elements' `x-swiper.css` and its template, with a UA
+//! shadow tree in web-core's roles. Only web-core's two tag names exist:
+//! native registers `swiper`, but web-core's tag map has no entry for it, so
+//! a compiled card that reaches web-core writes `x-swiper`. The main axis
+//! lives in the shadow tree, which no author rule reaches, as in web-core.
 //!
-//! # A component with a shadow tree
+//! This engine's `__SetAttribute` stringifies `false`, and web-core removes
+//! an attribute whose value is `"false"` before its CSS sees it, so boolean
+//! attributes match as "present and not `"false"`".
 //!
-//! `x-swiper` is the first tag here with a UA shadow tree. Its component
-//! ([`Swiper`]) attaches one when the element is constructed, holding exactly
-//! two elements, in web-core's roles:
+//! `circular` wraps the painter's offset on a circle and keeps snapping,
+//! where web-core re-slots items in its shadow tree and turns snapping off;
+//! the mode margins are off under it, so the seam joins the last item to the
+//! first. `current` is CSS, the [`super::viewpager`] recipe.
 //!
-//! - `#content`, the scroll container: a row (a column under `vertical`) flex box of the host's
-//!   size, holding a default `<slot>` (`display: contents`) the light-DOM items are assigned to. It
-//!   scrolls, snaps `mandatory` on its main axis (css-scroll-snap-1), and the painter's snap rules
-//!   settle every release on an item (`crates/terminus/src/painter/inertia.rs`).
-//! - `#indicator`, the dot strip, below.
+//! `coverflow` draws web-core's perspective turn in a parallel projection.
+//! A rotation under a perspective is no 2D affine, a 2D affine is all the
+//! painter composes a curve with, and a keyframe that refuses the curve
+//! export would re-cascade every item on the main thread at every scroll
+//! frame. Timing is linear, where web-core's is `ease`, because the
+//! translation stays half of what the scale removed only while the two
+//! interpolate at the same rate. What is lost is the convergence: a turned
+//! item is a parallelogram, not a trapezoid.
 //!
-//! web-core's `#bounce-padding` and its two circular slots are left out. The
-//! shadow sheet ([`SHADOW_RULES`]) is parsed once per document, mounted on every
-//! instance, and reaches the host through `:host(…)`; the light-DOM item rules
-//! stay in the UA sheet
-//! ([`UA_RULES`]) and match the items as the host's children, while their
-//! percentages resolve against `#content`, their flat-tree parent, which is the
-//! host's size. The host keeps the container defaults every tag gets
-//! ([`super::ua_sheet`]): its `display` follows `defaultDisplayLinear`, it
-//! clips, and it is the strip's containing block. `--swiper-current`,
-//! `--swiper-count` and the two colours are declared on the host and inherited
-//! through the flat tree. The shadow tree is out of every node-tree path the
-//! realm reads — a host's children are its items, an item's parent is the host,
-//! and selector queries do not cross into the shadow tree.
+//! The dots are background layers of one box, counted by a number the
+//! cascade reads, rather than web-core's one element per item. A `"false"`
+//! strip drops its `animation-name` as well as its box, because Stylo's Servo
+//! half starts animations on a `display: none` element. The dots show by
+//! default and for `"true"`: every other value agrees with web-core, and
+//! `"true"` with native (`docs/tracking/deviations.md`).
 //!
-//! # The main axis cannot be moved
+//! Autoplay starts and stops as web-core's does, to the letter (user ruling
+//! 2026-10-13): removing `autoplay` does not stop it, only disconnection
+//! does. A turn due while a finger holds the swiper is not carried out and
+//! the timer goes on unchanged (same ruling).
 //!
-//! The axis lives on `#content`, which no author rule reaches, as in web-core:
-//! `flex-direction`, `flex-wrap: nowrap` and `justify-content` are plain
-//! declarations in the shadow sheet. `#content` is a flex box whatever the
-//! host's `display`, so `linear-direction` has no rule. An item's main-axis
-//! size is web-core's own `!important` (`x-swiper.css:102-118` and every
-//! mode's size), and stays so: an item an author sizes would stop filling its
-//! page. `docs/style-assumptions.md` §D.15 records them; [`super::ua_sheet`]'s
-//! pinned test lists them. An item's `position` is not pinned, as web-core
-//! does not pin it.
+//! The component decides its events from the shadow scroll container and the
+//! touches on the swiper (user ruling 2026-10-20: a Rust component reacting
+//! to W3C events, nothing reported by the painter); `isDragged` is web-core's
+//! touch flag, standing in for native's drag state. `transition` follows
+//! web-core, which has no throttle, a recorded conflict with native.
 //!
-//! # Boolean attributes and `"false"`
-//!
-//! web-core removes an attribute whose value is `"false"` before its CSS and
-//! its code see it, except the ones a component lists in
-//! `notToFilterFalseAttributes` — for the swiper `smooth-scroll` and
-//! `indicator-dots` (`XSwiper.ts:28-31`). This engine's `__SetAttribute`
-//! stringifies `false`, so `vertical`, `bounces` and `circular` match as
-//! "present and not `"false"`", and `indicator-dots` is read below as web-core
-//! reads it.
-//!
-//! # What the attributes do
-//!
-//! - `vertical`: the column. Overflow axes swap, `scroll-snap-type: y mandatory`
-//!   (`x-swiper.css:55-62`).
-//! - `mode`: `normal` (default) — items 100% of the main axis, start-aligned. `carousel` — items
-//!   80%, start-aligned, the last item followed by a 20% margin so it can reach its start
-//!   (`:181-195`). `flat-coverflow` — items 60%, centre-aligned, 20% margin before the first and
-//!   after the last (`:271-297`). `coverflow` — `flat-coverflow`'s geometry plus a scroll-driven
-//!   turn (`:205-267`). `carry` — items 100%, centre-aligned, plus a scroll-driven scale
-//!   (`:299-317`). Each margin sits on the main axis; web-core writes the carousel's as
-//!   `margin-right` in both orientations (`:193-195`), here it is `margin-bottom` under `vertical`.
-//!   Under `circular` there is no margin (web-core's margin rules all carry `:not([circular])`,
-//!   `:193`, `:235-250`, `:280-297`): the items pack edge to edge, so the seam the painter draws
-//!   joins the last item to the first, not to the swiper's own background. A percentage margin
-//!   resolves against `#content`'s width on every side, as CSS resolves it, so under `vertical` the
-//!   20% is of the width, as in web-core; native offsets by 20% of the main axis
-//!   (`XSwiperUI.java:582-604`).
-//! - `current`: the item the swiper starts on. See below.
-//! - `bounces` (present and not `"false"`): `overscroll-behavior` `contain-bounce` on `#content`'s
-//!   main axis, as for [`super::viewpager`]. web-core shows a page-wide blank box ahead of the
-//!   items (`x-swiper.css:64-66`, `htmlTemplates.ts:226-232`), so only the leading edge can be
-//!   pulled.
-//! - `circular` (present and not `"false"`): `overscroll-behavior: circular` on `#content`'s main
-//!   axis, so the axis wraps: the painter keeps its offset on a circle one scrolling area long,
-//!   draws the seam, and its periodic snap rules page across it, so a drag or flick past the last
-//!   item lands on the first and back. Its rules come after `bounces`' and win on the same axis: a
-//!   circular axis has no edge to bounce. The mode margins are off (above), so the period is the
-//!   items' extent alone. Without them an end item's snap position can lie past `max_offset` (the
-//!   last `carousel` item's start) or before `0` (the first centred item's centre); the document
-//!   admits the whole period on a circular axis, so such a position is one across the seam — the
-//!   first `flat-coverflow` item centred stands at the period less its offset — and `current` and
-//!   `scrollTo({index})` land on the item in every mode. web-core re-slots the first and last items
-//!   into its shadow tree around the current one (`XSwiperCircular.ts`) and turns snapping off
-//!   (`x-swiper.css:122-131`); native loops its `ViewPager` (`XSwiperUI.java:865-868`, `setLoop`).
-//!   Here snapping stays. `docs/tracking/deviations.md` records the difference.
-//! - `indicator-dots`, `indicator-color`, `indicator-active-color`: the strip, below.
-//!
-//! A child of the swiper that is neither an `x-swiper-item` nor a `wrapper` generates no box
-//! (`x-swiper.css:98-100`; web-core's `lynx-wrapper` keeps `display: contents !important`). An item
-//! gets the item rules only as the swiper's own child: one inside a `wrapper` is an ordinary
-//! container, where web-core, which also sizes only the swiper's own children, still snaps it
-//! (`:68-75`).
-//!
-//! # The last item's end margin is scroll range
-//!
-//! A scroll container's scrollable overflow takes in its flex items' margin areas (css-overflow-3
-//! §3.3, `seldon`'s `item_end_margin`), so the 20% after the last item extends the range: a
-//! horizontal `carousel` scrolls its last item to its start, and a horizontal `flat-coverflow` or
-//! `coverflow` centres it. Under `vertical` the margin is 20% of the width, so a last item whose
-//! main axis is longer than its width stops short by the difference, as it does in a browser
-//! running web-core's rules. Under `circular` there is no margin and no end to the range: the
-//! last item's position is admitted on the circle (above).
-//!
-//! # The two animated modes are scroll-driven, and 2D
-//!
-//! `coverflow` and `carry` transform each item by where it stands in the scrollport:
-//! `animation-timeline: view(inline)` (`view(block)` under `vertical`; this engine's `inline` is
-//! x), `animation-duration: auto`, `animation-fill-mode: both`, linear timing. `carry` runs `0%`
-//! `scale(0.6)`, `45%, 55%` `scale(1)`, `100%` `scale(0.6)`. Under `circular` an item drawn
-//! across the seam is the painter's seam copy, which samples these timelines at the copy's own
-//! offset, so the first item turning in after the last one stands where the copy shows it
-//! (`docs/style-assumptions.md` §25).
-//!
-//! web-core's `coverflow` turns each item about the axis across the swiper's main one — `rotateY`,
-//! `rotateX` under `vertical` — by up to 50° with `scale(0.8)`, under `perspective: 200px` on
-//! `#content` (`x-swiper.css:205-267`). A rotation under a perspective is no 2D affine, and a 2D
-//! affine is all the painter composes a curve with: such a keyframe refuses the curve export
-//! (`TransformTrack::new`, `crates/terminus/src/visual/curves.rs`), and then every item would
-//! re-cascade on the main thread at every scroll frame. `coverflow` here draws the same turn in a
-//! parallel projection, which is a 2D affine, as three functions every keyframe lists in the same
-//! order, so each interpolates on its own and no sample leaves the plane:
-//!
-//! - `scale(0.514, 0.8)` (`scale(0.8, 0.514)` under `vertical`): web-core's `scale(0.8)`, and on
-//!   the main axis the width a turned item shows, `0.8 × cos 50°`.
-//! - `skewY(14deg)` (`skewX`): the depth cue the perspective gave. The projection looks at a row
-//!   from above, so an item's outer edge, the one nearer the viewer in web-core's turn, drops and
-//!   its inner edge rises; a column is the row transposed. About its centre, so the item keeps its
-//!   place on the cross axis. The sign flips with the side.
-//! - `translateX(-24.3%)` (`translateY`): half of the width the scale removed, `(1 − 0.514) / 2`,
-//!   toward the current item. The edge of the item that faces the current one therefore stays where
-//!   layout put it at every sample, and the item gives up width at its outer edge alone. Two
-//!   consequences: no item ever overlaps its neighbour — paint order is tree order here, because
-//!   web-core's `z-index: 1` keyframe has no painter curve — and the item beside the current one
-//!   keeps the 20% of the scrollport layout gave it, where a scale about its centre would leave
-//!   under 10%. The sign flips with the side.
-//!
-//! The stops are `0%` and `100%` turned and `45%, 55%` flat, so an item is turned the more the
-//! farther it stands from the middle. web-core's are `25%` (−50°), `45%, 55%` and `100%` (40°)
-//! with nothing at `0%`, so an item entering at the end edge starts flat, turns, and turns back.
-//! At rest the two items beside the current one stand at 12.5% and 87.5% of their timelines — a
-//! 60% item in a 100% scrollport — which is 72% of the way to the full pose: `scale(0.649,
-//! 0.856)`, the width of a 41° turn, and `skewY(10.1deg)`. web-core's `ease` segments leave them
-//! at −40° and 38° there.
-//!
-//! Both modes export: the painter samples them from `#content`'s live offset, with no main-thread
-//! tick and no commit while the user drags. `fill-mode: both` is what lets them export at any
-//! committed offset (`docs/tracking/css-animation.md`, "Base-value rule"). web-core leaves the
-//! timing at `ease` per segment; linear is this engine's choice, and is what keeps the inner edge
-//! still: the translation stays half of what the scale removed only while the two interpolate at
-//! the same rate.
-//!
-//! What a parallel projection cannot show is the perspective's convergence: a turned item is a
-//! parallelogram, not a trapezoid, its two cross-axis edges the same length. The skew moves an
-//! item's corners along the cross axis: at rest by 5.8% of the item's main-axis size (`tan 10.1°
-//! × 0.649 / 2`), against the 7.2% of its cross-axis size the scale freed. On a swiper more than
-//! 2.1 times as long as it is across, a corner therefore passes the swiper's box, where `#content`
-//! clips it, as it clips the edge web-core's perspective enlarges.
-//!
-//! # `current` is CSS
-//!
-//! The [`super::viewpager`] recipe with a property of its own: the swiper sets the registered,
-//! inherited `<integer>` `--swiper-current` from `attr(current type(<integer>), -1)`, and each
-//! direct item is its container's `scroll-initial-target` exactly when that number equals its
-//! `sibling-index() - 1` (`docs/style-assumptions.md` §27). The container `nearest` finds, over
-//! the flat tree, is `#content`. The initial target scrolls the item into view (`inline:
-//! nearest`, `block: start`) and the painter's at-rest snap rule settles it on the item's snap
-//! position — its start, or its centre in `flat-coverflow`, `coverflow` and `carry` — which is
-//! where web-core lands too. Under `circular` that position may lie past `max_offset` or before
-//! `0`; the document admits it on the circle, so the swiper still starts on the item. web-core's
-//! `#scrollToIndex` (`XSwiper.ts:104-129`) aims at the centre in
-//! `flat-coverflow` and at the start elsewhere, and mandatory snapping moves a start in the other
-//! centred modes to the centre. web-core reads `current` at connect (`:172-178`) and on every
-//! change (`XSwiperAutoScroll.ts:35-41`); a change here turns the swiper instantly where web-core
-//! turns it smoothly. The move to a new target is an instant scroll request like a
-//! `scrollTo`'s, so `#content` fires `scroll` and, once the painter has carried it out,
-//! `scrollend` (CSSOM-View fires both for any change of a scroll position), and the swiper's
-//! events below follow from them, as both references fire theirs for a `current` write. Every
-//! other consequence of a target that is honoured once is the pager's, listed in
-//! `docs/tracking/deviations.md`.
-//!
-//! # The dot strip
-//!
-//! `#indicator` is one absolutely positioned box with no children: the dots are its two
-//! background layers, not boxes. web-core builds one `<div>` per item into its
-//! `#indicator-container` (`XSwiperIndicator.ts:76-102`); here the count is a number the cascade
-//! reads instead. [`Swiper`] keeps the registered `<integer>` `--swiper-count` on the host equal to
-//! the number of elements assigned to its slot — every element child, since the one slot is the
-//! default one, as web-core's `childElementCount` counts them — through a presentational hint it
-//! rewrites on the standard's `slotchange` at that slot, heard through
-//! [`CustomElement::handle_event`](terminus::link::CustomElement::handle_event) where a script
-//! component listens on its shadow root. web-core observes the host's child list with a
-//! `MutationObserver` for the same purpose (`:103-113`).
-//!
-//! - **Geometry** (`x-swiper.css:137-178`): a dot is `--indicator-size: 0.6rem` across and the
-//!   pitch is `size × 7 / 5` — the dot plus web-core's `size / 5` margin on each side. The strip is
-//!   `count × pitch` long and one dot across, centred on the main axis with `left: 50%` and
-//!   `translateX(-50%)` and `0.5rem` in from the bottom edge (`translateY(-50%)`, `top: 50%`, and
-//!   the right edge under `vertical`). web-core's container spans the whole edge and centres its
-//!   dots in it; this box spans only the dots. `z-index: 100` is web-core's; `pointer-events` is
-//!   untouched, so a press on the strip lands on it, as on web-core's container.
-//! - **Colours**: the host declares `--indicator-color: attr(indicator-color type(<color>),
-//!   #ffffff4d)` and `--indicator-active-color: attr(indicator-active-color type(<color>), white)`,
-//!   web-core's defaults; a value that is no colour takes the default.
-//! - **Inactive dots**: the bottom layer, a filled circle (`radial-gradient(circle closest-side,
-//!   …)`) in a `pitch × size` tile repeated along the strip. Its stops are `0%`, `95%`, `105%`: the
-//!   painter's gradient ramp reads a first stop as offset 0 whatever its position, and the fork's
-//!   gradient grammar takes percentages only, so a hard `100%` edge would draw as a fade.
-//! - **The active dot**: the top layer, the same circle in the active colour, not repeated, whose
-//!   `background-position-x` (`-y` under `vertical`) a scroll-driven animation moves: `#content`
-//!   names its scroll timeline `--swiper-scroller`, the host's `timeline-scope` (declared by the
-//!   shadow sheet's `:host`, so the name, the scope and the reference share one tree) lets
-//!   `#indicator`, `#content`'s sibling, find it, and the keyframes run the layer from `0` to
-//!   `(count − 1) × pitch` under `steps(count, jump-none)`. At rest on item `k` the timeline's
-//!   progress is `k / (count − 1)` — the scroll range is `(count − 1)` snap steps in every mode,
-//!   because the last item's end margin is scroll range (above) — which lies in the `k`-th of the
-//!   `count` steps, whose held value is `k × pitch`. Under `circular` there is no end margin and an
-//!   end item at rest may stand across the seam: the timeline reads an offset past `max_offset` at
-//!   its representative nearer the range (`terminus::link::scroll::ScrollBox::unwrapped_offset`),
-//!   so the first item centred just before the start shows the first dot and a last item past
-//!   `max_offset` the last. An item between them reads its own offset over `max_offset`, which is
-//!   not `k / (count − 1)` there and need not lie in the `k`-th step once there are five items or
-//!   more. web-core instead runs one animation per dot on that item's view timeline, active between
-//!   30% and 70% of it (`htmlTemplates.ts:253-266`).
-//! - **Cost**: `background-position` exports to no painter curve, so the strip re-cascades on the
-//!   main thread after each scroll the main thread adopts — one element per swiper. A `"false"`
-//!   strip drops its `animation-name` as well as its box: `display: none` alone does not stop an
-//!   animation in this engine (Stylo's Servo half starts animations on a `display: none` element).
-//! - **Polarity**: shown by default and by `"true"`, hidden by any other present value. The default
-//!   is web-core's: its rule `x-swiper[indicator-dots]::part(indicator-container) { display: none
-//!   }` (`x-swiper.css:133-135`) hides the dots for any present value, `"true"` included, and its
-//!   goldens show dots by default and hide them for `"false"` and for the literal string
-//!   `"{{false}}"` (`basic-element-x-swiper-indicator-dots`). `"true"` showing is native's, which
-//!   hides them by default and shows them for `true` alone (`XSwiperUI.java:887-890`). Every value
-//!   but `"true"` therefore agrees with both references, and `"true"` with native.
-//!   `docs/tracking/deviations.md` records each side.
-//!
-//! # `scrollTo` is the standard algorithm
-//!
-//! The component's one UI method is web-core's `scrollTo({index, smooth = true})` overload
-//! (`XSwiper.ts:142-170`), [`scroll_to`], which the runtime's `callElementMethod` reaches through
-//! [`terminus::link::Document::invoke_element_method`]. It runs CSSOM-View's "scroll an element
-//! into view" ([`terminus::link::Document::scroll_into_view`]) on the swiper's element child number
-//! `index`, aligned on the main axis as the item's own `scroll-snap-align` aligns it, in
-//! `#content`. That is the item's snap position, which is where web-core's per-mode offsets
-//! (`XSwiper.ts:104-129`) end up after mandatory snapping, in every mode. A bad or out-of-range
-//! `index` is code 4, Android's answer, where web-core does nothing and answers 0; Android's
-//! `direction` is not read.
-//!
-//! # Autoplay is a timer of the component's
-//!
-//! `autoplay`, `interval` and `smooth-scroll` are web-core's `XSwiperAutoScroll.ts`, run by the
-//! component rather than by script. A connected swiper that has `autoplay` keeps one timer in the
-//! document's [`Autoplays`], which the page waits out with its realm's own timers and runs in its
-//! epilogue ([`Autoplays::run_due`]); every `interval` milliseconds (5000 when it is missing or
-//! not a number) it turns to the next item ([`turn`]). Nothing is armed, read or waited for on a
-//! page with no such swiper.
-//!
-//! When the timer starts and stops is web-core's, to the letter (user ruling 2026-10-13):
-//!
-//! - It starts when the swiper is connected with `autoplay`, and starts over whenever `autoplay` or
-//!   `interval` changes on a connected swiper that has `autoplay` (`XSwiperAutoScroll.ts:60-70`,
-//!   after web-core's connect pass, `component.ts:226-258`). The first turn is one whole interval
-//!   later.
-//! - **Removing `autoplay` does not stop it.** web-core's handler has no branch for the attribute
-//!   going away and its tick never rechecks it. Android cancels (`XSwiperUI.java:684-691`).
-//!   `autoplay="false"` is the attribute removed, as web-core's false-filtering makes it.
-//! - Only disconnection ends it (`:72-74`); reconnecting with `autoplay` starts a new one.
-//!
-//! A turn that comes due while a finger holds the swiper is not carried out, and the timer goes
-//! on unchanged (user ruling 2026-10-13): the turn is a scroll request the painter declines while
-//! a pointer has the container ([`terminus::link::Document::scroll_to_yielding`]). web-core scrolls
-//! under the finger; Android stops its timer for the drag and waits a whole interval after it
-//! (`XSwiperUI.java:208-220`).
-//!
-//! # Events
-//!
-//! The component decides four events from what `#content` and the touches
-//! on the swiper tell it (user ruling 2026-10-20: a Rust component reacting
-//! to W3C events, nothing reported by the painter). `#content`'s `scroll`
-//! and `scrollend` neither bubble nor are composed, so their path ends at
-//! the swiper's shadow root, which delivers them to the swiper's
-//! [`CustomElement::handle_event`](terminus::link::CustomElement::handle_event) in the
-//! capture pass; the component takes them when their target is `#content`
-//! and no other node. Each event is queued at the swiper — not bubbling,
-//! composed ([`super::ComponentEvents::queue_detailed`]) — only when a
-//! listener on the swiper registered for its name
-//! ([`terminus::link::Document::has_listener`]); what the component remembers is
-//! recorded whether or not anything listens. Geometry is the last completed
-//! layout's, read when the `scroll` is delivered, and never flushed.
-//!
-//! - `scrollstart` `{current, isDragged}`: the first `scroll` since the last `scrollend` (or since
-//!   the swiper was connected), with the item reported before that `scroll` — web-core sends it
-//!   ahead of the `change` the same `scroll` may bring (`XSwiperEvents.ts`, `#handleScroll`).
-//! - `change` `{current, isDragged}`: a `scroll` after which the item whose snap position is
-//!   nearest `#content`'s offset on the main axis — the first on a tie, the rule autoplay's
-//!   [`turn`] counts from, [`super::scroll_container::nearest_snap_position`] — is another than the
-//!   one last reported. `current` is that item's index among the swiper's element children,
-//!   web-core's `children` index. Under `circular` the offset may stand across the seam, past
-//!   `max_offset`, and the positions all lie in one period: each is measured at its copy nearest
-//!   the offset, so the item reported is the one shown, and the index is the item's own, not its
-//!   position's rank (in `flat-coverflow` the first item's position is the last in the period).
-//!   web-core decides only once the offset moved a quarter page since its last decision, or near
-//!   either end (`#handleScroll`), and then by item centres (`XSwiper.ts`,
-//!   `#getNeatestElementIndexAndDistanceToMid`); here every `scroll` decides, by snap position,
-//!   which for equal items is the same nearest item.
-//! - `scrollend` `{current}`: `#content`'s `scrollend`, fired at the swiper itself, with the item
-//!   last reported: the kernel's own `scrollend` targets `#content` and never leaves its shadow
-//!   tree. web-core names its event `lynxscrollend`. Its delivery at the swiper reaches this
-//!   component too, and is not `#content`'s.
-//! - `transition` `{dx, dy}`: every `scroll`, with `#content`'s `scrollLeft` and `scrollTop`,
-//!   web-core's absolute offsets. Native sends its pager's scrolling offsets beside `current` and
-//!   `isDragged`, throttled by `transition-throttle` (Android `XSwiperUI.java:164-183`,
-//!   `onPageScrolling`): a recorded conflict where this follows web-core, which has no throttle.
-//!
-//! The item a swiper starts from is the `current` attribute it is connected with, read as
-//! web-core's `parseFloat(current ?? "0")`, a value that is no finite number being 0, so the
-//! scroll that puts a swiper on its initial item at its first commit fires `scrollstart` and
-//! `scrollend` and reports no change: web-core's connect-time `scrollTo` fires the browser's
-//! scroll events, and native suppresses only the initial `change` (`XSwiperUI.java:197-199`,
-//! `onPageChange`'s `isInit`). A `current` written after the connection is not read here: the
-//! turn it causes is a scroll like any other, which fires `scrollstart`, `change` and `scrollend`
-//! from the item last reported.
-//! `isDragged` is whether a finger is down on the swiper or inside it
-//! ([`super::touch_count::TouchCount`]): web-core's touch flag, standing in for native's drag state
-//! (user ruling 2026-10-20). A swiper with no box decides nothing.
-//!
-//! # What is not implemented
-//!
-//! - Android's `finish-reset`, which rewinds a swiper that is not `circular` from its last item
-//!   (`XSwiperUI.java:693-696`): web-core has none.
-//! - The perspective of `coverflow`: its turn is drawn in a parallel projection, above.
-//! - `page-margin`, `previous-margin`, `next-margin` and `duration` have no rule, following
-//!   web-core, where they change nothing on screen: the three margins become custom properties on
-//!   the indicator container (`XSwiperIndicator.ts:54-74`), so the items always see `0px`, and
-//!   nothing observes `duration`. Native differs: `page-margin` is the gap between pages
-//!   (`XSwiperUI.java:569`), `previous-margin`/`next-margin` size and offset the page in
-//!   `coverflow`, `flat-coverflow` and `carry` (`:617-638`), and `duration` is the turn's animation
-//!   length, 500 ms by default (`:91,855-863`).
-//! - `contain: strict` and `content-visibility: auto` from the twentieth item
-//!   (`x-swiper.css:77-80`), `scrollbar-width` and the per-item `view-timeline-name` rules: a
-//!   browser shortcut, a scrollbar this engine does not draw, and web-core's per-dot timelines.
+//! Not built: Android's `finish-reset`, which web-core lacks; and
+//! `page-margin`, `previous-margin`, `next-margin` and `duration`, which
+//! change nothing on screen in web-core.
 
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;

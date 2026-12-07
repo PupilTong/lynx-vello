@@ -1,111 +1,23 @@
-//! A cascaded SVG subtree as the vector item list.
+//! A cascaded SVG subtree as the vector item list: items in paint order, in
+//! viewport units, every transform absolute and every paint a final brush.
 //!
-//! [`record`] walks the elements under an SVG `svg` element whose styles are
-//! flushed and produces a [`Recording`]: [`Item`]s in paint order, in
-//! viewport units, every transform absolute and every paint a final brush,
-//! which the visual plan and the paint walk draw (`visual::svg`,
-//! `paint::svg`).
+//! Every property is the element's computed value, so author rules, `style`
+//! elements, the `style` attribute and presentation attributes all reach
+//! the walk through the cascade; only geometry that is no CSS property is
+//! read from attributes.
 //!
-//! # Elements
+//! An element with no CSS box takes the specification's used value of
+//! `transform-box: border-box`, which is `stroke-box`. A container's
+//! bounding box is known only after its content, so such a container
+//! records its content first and maps the items it pushed once the box is
+//! known. Text does not count towards a bounding box before shaping, so a
+//! text element with no other content takes the `view-box` reference.
 //!
-//! `svg` (root and nested: `x`, `y`, `width`, `height`, `viewBox`,
-//! `preserveAspectRatio`), `g`, `a` (as `g`), `defs`, `symbol` (through
-//! `use`), `use`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`,
-//! `polygon`, `text`, `tspan`, `clipPath`, `linearGradient`,
-//! `radialGradient`, `stop`, `switch` (its first child with no
-//! `systemLanguage`, `requiredFeatures` or `requiredExtensions`). `image`,
-//! `mask`, `filter`, `pattern`, `marker`, `style`, `title`, `desc`,
-//! `metadata` and unknown elements draw nothing.
-//!
-//! # Values
-//!
-//! - **Properties** are each element's computed values: `fill`, `stroke` and their opacities,
-//!   `fill-rule`, `clip-rule`, the stroke's width, caps, join, miter limit (at least one), dashes
-//!   and offset, `paint-order`, `text-anchor` (`inherited_svg`); `opacity`; `visibility`;
-//!   `display`; `clip-path: url()` and `mask-image` (`svg`); `transform`, `transform-origin` and
-//!   `transform-box` (`box`); the font and `letter-spacing` (a percentage of the font size). A
-//!   `currentcolor` paint resolves against the painted element's own computed `color`. Author
-//!   rules, `style` elements, the `style` attribute and presentation attributes all reach the walk
-//!   through the cascade.
-//! - **Geometry** that is a CSS property is computed: `cx`, `cy`, `r`, `rx`, `ry`, `x`, `y`,
-//!   `width`, `height` and `d`. A percentage is of the viewport's width for a horizontal length,
-//!   its height for a vertical one, and its normalised diagonal for `r`, the stroke width, dashes
-//!   and the dash offset. Geometry that is an attribute only (`points`, `x1`…`y2`, `viewBox`,
-//!   `preserveAspectRatio`, the units attributes, a stop's `offset`, a `use`'s `width`/`height`, a
-//!   `symbol`'s viewport, text positions, `xml:space`) is read from the attribute
-//!   ([`super::attributes`]).
-//! - **`transform`** is the computed list placed by `transform-origin` against the reference box
-//!   `transform-box` names (css-transforms-1 §6.1), folded by the one matrix builder the CSS boxes
-//!   use ([`ContextMatrix`]): `view-box` is the nearest viewport (its `viewBox` size at the user
-//!   space origin); `fill-box` the element's own bounding box; `border-box` and `stroke-box` the
-//!   bounding box with the stroke's reach, as the specification's used value for an element with no
-//!   CSS box (`border-box` computes as `stroke-box`). A container's bounding box is known only
-//!   after its content: such a container records its content first and maps the items it pushed
-//!   once the box is known. Text does not count towards a bounding box before shaping, so a text
-//!   element with no other content takes the `view-box` reference.
-//! - **References** (`url(#id)`, a gradient's `href`) resolve through one id map over the root's
-//!   light subtree, the first element with an id winning. A `url()` names an element of the subtree
-//!   when it is a fragment of the document's own URL. A `use` draws its instance, the clone in its
-//!   shadow root (`super::use_element`), at its computed `x`/`y`; a `symbol` or `svg` instance is a
-//!   viewport the `use`'s `width`/`height` attributes size.
-//!
-//! # Groups, layers and clips
-//!
-//! - An element with `opacity` below one draws inside one `Normal` compositing layer. Its shape is
-//!   the clip path when the element's `clip-path` has exactly one shape child, otherwise the
-//!   bounding box of what it draws (strokes included), in the element's own coordinates. A clip
-//!   with opacity one is a clip layer alone. `filter` and `mix-blend-mode` are not recorded.
-//! - A `clipPath` with one shape child clips with that shape under its `clip-rule`; with several,
-//!   with the concatenation of every child under `nonzero`, an approximation of the union that
-//!   differs where children overlap with opposite winding. A `clipPath` that is itself clipped
-//!   pushes that clip first; a chain deeper than eight references (a cycle included) is cut.
-//!   `clipPathUnits="objectBoundingBox"` scales the clip by the clipped element's bounding box. A
-//!   `text` child of a `clipPath` contributes nothing (glyph outlines are not available before
-//!   shaping). A `clip-path` basic shape on an SVG element is not recorded.
-//! - An element with a mask is skipped with its whole subtree: drawing it unmasked would show what
-//!   the author hid.
-//! - In a recording of an `svg` element in a document ([`RootGroup::Box`]), an element whose
-//!   `opacity` or `transform` animates is marked in [`Recording::animated`] with its item range,
-//!   its parent's absolute transform and the reference box its transform was folded against, for
-//!   the visual plan to hand to the painter. An animated `opacity` opens the compositing layer at
-//!   any value, 1 included. The reference box is left out, so no curve moves the element, when an
-//!   enclosing element drew something from the extent of its content: a layer shaped by its bounds,
-//!   a clip in `objectBoundingBox` units, a transform against its bounding box. An element with no
-//!   animation records as it always has, and an SVG image's recording marks nothing.
-//! - A nested `svg` and a `symbol` clip to their viewport and map their `viewBox` by their
-//!   `preserveAspectRatio`. The root's `preserveAspectRatio` is carried as [`Recording::aspect`]
-//!   for the painter, which maps the viewport onto the destination box.
-//!
-//! # Paint servers
-//!
-//! Solid colours fold the paint opacity into RGBA8. A gradient is resolved
-//! for each reference ([`super::gradient`]): its attributes and stops come
-//! along its `href` chain (at most 16 hops), `spreadMethod` maps to
-//! [`Extend`](crate::peniko::Extend), `gradientTransform` is the brush
-//! transform, `objectBoundingBox` units resolve against the shape's bounding
-//! box (a text chunk's advance box after shaping) and `userSpaceOnUse`
-//! percentages against the referencing element's viewport, `em` against the
-//! gradient's own font size. A stop's colour is its own computed
-//! `stop-color` (`currentcolor` its own `color`) with its `stop-opacity`. A
-//! radial gradient's focal circle is peniko's start circle. A gradient with
-//! one stop is that colour, with none paints nothing; a `pattern` paints
-//! nothing, and an unresolvable `url()` paints its fallback or nothing.
-//!
-//! # Text
-//!
-//! `text` and `tspan`, as chunks: the `text` element starts one at its
-//! `x`/`y`, and a `tspan` with an absolute `x` or `y` starts another; only
-//! the first value of each list is read. `dx`/`dy` move the pen. A span is a
-//! run of characters under one style, so a `tspan` that only changes the
-//! font continues its chunk. Whitespace follows `xml:space`
-//! ([`super::text`]). `textPath`, per-character `x`/`y` lists, `rotate`,
-//! `textLength`, `dominant-baseline` and bidi reordering within a chunk are
-//! not recorded.
-//!
-//! An element with no computed style (one inside a `display: none` subtree,
-//! which the cascade leaves unstyled) draws nothing. The walk goes at most
-//! [`MAX_NESTING`] levels deep, counting element nesting, `tspan` nesting
-//! and `use` expansion.
+//! An element with a mask is skipped with its whole subtree, because
+//! drawing it unmasked would show what the author hid. A `clipPath` with
+//! several children clips with their concatenation under `nonzero`, an
+//! approximation of the union that differs where children overlap with
+//! opposite winding.
 
 use std::sync::Arc;
 

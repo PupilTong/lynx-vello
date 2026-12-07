@@ -1,20 +1,12 @@
 //! The built-in modules both runtimes register, and the module names both
 //! kinds of realm agree on.
 //!
-//! Both engine threads register the whole of [`BUILTIN_MODULES`] on their
-//! runtime, as the bytecode `build.rs` compiled each module to: a realm that
-//! imports one reads the module back rather than compiling its text, and the
-//! bytes themselves are this binary's, borrowed by every runtime. What a realm
-//! can use of them is decided by the host modules it declares: an import of a host module
-//! the realm does not declare fails with a `ReferenceError`, and an import of a
-//! member its host module lacks fails at link with a `SyntaxError`. A name
-//! under [`ENGINE_MODULE_PREFIXES`] that is neither registered nor declared
-//! fails in the realm that asked with a `ReferenceError`, and is never
-//! fetched. A `lynx:` name ([`NATIVE_MODULE_ESM_PREFIX`]) is never fetched
-//! either: it is an embedder's native module's ES module, which a worker
-//! realm reads from the view's bytecode and the main runtime reserves. The
-//! names are here, beside [`crate::clock`], because neither runtime owns
-//! them.
+//! Both runtimes register every built-in module as bytecode, so a realm
+//! that imports one reads it back rather than compiling its text, and the
+//! bytes are this binary's, borrowed by every runtime. What a realm can use
+//! of them is decided by the host modules it declares, not by registration.
+//! Engine-prefixed and `lynx:` names are never fetched. The names are here,
+//! beside [`crate::clock`], because neither runtime owns them.
 
 use std::sync::Arc;
 

@@ -1,14 +1,12 @@
 //! The in-memory tier: a least-recently-used cache under a byte budget, with
 //! a pinned working set that eviction may never take.
 //!
-//! The budget is what "control the memory the cache holds" means here. It
-//! is best-effort by design: the frame being drawn needs its images resident
-//! every time it composes, so evicting one of them buys nothing but a
-//! re-decode on the next read, and a single entry larger than the whole
-//! budget still has to live somewhere while it is on screen. Eviction
-//! therefore takes unpinned entries, least recently used first, until the
-//! budget holds — and reports what it took, because the owner may have a
-//! backing store to note the loss against.
+//! The budget is best-effort by design: the frame being drawn needs its
+//! images resident every time it composes, so evicting one of them buys
+//! nothing but a re-decode on the next read, and a single entry larger than
+//! the whole budget still has to live somewhere while it is on screen.
+//! Eviction reports what it took, because the owner may have a backing
+//! store to note the loss against.
 //!
 //! Entry counts are small — a page names tens of images, not thousands — so
 //! recency is a monotonically increasing stamp per entry and eviction is a

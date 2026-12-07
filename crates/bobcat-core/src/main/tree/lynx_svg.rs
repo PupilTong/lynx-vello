@@ -2,89 +2,33 @@
 //!
 //! A Lynx page names it `svg`; the document element is `lynx-svg`, because
 //! the tag `svg` is left for the SVG element itself (ruled 2026-11-23). The
-//! name is mapped where web-core maps its tags ([`super::tag_map`]):
-//! `__CreateElement("svg")` creates a `lynx-svg`, `__GetTag` answers `svg`
-//! for it, and a `StyleInfo` type selector `svg` is lowered as `lynx-svg`.
-//! A selector query and a stylesheet supplied as text are not mapped: there
-//! the element is `lynx-svg`. A page that creates `lynx-svg` gets the same
-//! component, and `__GetTag` answers `svg` for it too. The rest
-//! of this module calls the element by its Lynx name, `svg`.
+//! name is mapped where web-core maps its tags ([`super::tag_map`]).
 //!
-//! Lynx never treats an SVG document as a subtree. Native's `<svg>` takes a
-//! URL in `src` or raw markup in `content` and renders the result at the
-//! element's layout size; web-core's `x-svg` is a shadow `<img>` whose `src`
-//! is the URL or a `Blob` URL of the markup, and it observes no other
-//! attribute and renders no light-DOM child. Under the standards policy the
-//! tag is a Lynx-only component that shares its name with the HTML element
-//! (`docs/svg-lynx-component-design.md`). This module reflects both
-//! attributes into the element's one source in [`ImageSources`], which
-//! presents it on the element's replaced box from the moment it is named, so
-//! the image pipeline — the parse, the vector image, the natural size, the
-//! painter's raster cache — is shared with `<image>`.
+//! Lynx never treats an SVG document as a subtree: native renders a URL in
+//! `src` or markup in `content` at the element's layout size, and web-core's
+//! `x-svg` is a shadow `<img>` that renders no light-DOM child. So under the
+//! standards policy the tag is a Lynx-only component that shares its name
+//! with the HTML element (`docs/svg-lynx-component-design.md`), and both
+//! attributes become the element's one source in [`ImageSources`], sharing
+//! the whole image pipeline with `<image>`.
 //!
-//! # `src` and `content`
+//! `content` is never made into a URL or fetched: `terminus` files the markup
+//! under a synthetic source named by its hash, so identical markup on any
+//! number of elements is one entry, one parse and one raster texture. It is
+//! forgotten with the last element that presents it.
 //!
-//! `src` is relayed as written to [`ImageSources::set`]: the host fetches it,
-//! parses the document and reports it, as it does for an
-//! `<image src="x.svg">`.
+//! The last attribute written wins, as in web-core, where both assign the
+//! shadow `<img>`'s `src`. An empty or removed `content` leaves the current
+//! source as it is: a web-core-vs-native difference, ruled for web-core.
 //!
-//! `content` goes to [`ImageSources::set_document`] as its bytes, which
-//! [`terminus::link::Document::insert_image_document`] files. No URL is made
-//! of it and the host is never asked to fetch it: `terminus` files
-//! the markup under a synthetic source named by a 128-bit hash of it
-//! (`svg-content:<32 hex digits>`) and queues the bytes as a document
-//! request, which the page's epilogue hands the host
-//! (`ViewNotice::RequestDocuments`, `ResourceFetcher::request_document`).
-//! The host parses them as it parses a fetched document, where it decodes
-//! bitmaps, and reports the parsed document for that source. Identical
-//! markup on any number of elements is one entry, one parse, one scene and
-//! one raster texture.
+//! Unlike `<image>` there is no `contain: size`: an unsized `<svg>` lays out
+//! at its natural size. web-core's `contain: content` is not adopted, since
+//! the element is a replaced leaf here. `lynx-svg > *` has the same source
+//! order constraint as `image > *` ([`super::image`]'s module docs).
 //!
-//! The last attribute written wins: both callbacks write the one source, as
-//! in web-core, where both end up assigning the shadow `<img>`'s `src`. An
-//! empty value or a removal of `src` means no source, as in
-//! [`super::image`]. An empty value or a removal of `content` leaves the
-//! element's current source as it is, whichever attribute set it: this is a
-//! web-core-vs-native difference, ruled for web-core, whose `_handleContent`
-//! (`lynx-stack/packages/web-platform/web-elements/src/elements/XSvg/XSvg.ts`)
-//! revokes its `Blob` URL on a `null` or empty `content` and does not touch
-//! the shadow `<img>`'s `src`.
-//!
-//! Cost: a `content` document stays in the registry while some element
-//! presents it, and is forgotten with the last one (a new `content` or `src`
-//! on it, or its release); the host keeps nothing of it, so markup that
-//! comes back after that is requested and parsed again. A `src` URL stays
-//! for the document's life, as every host source does.
-//!
-//! No `placeholder`, `mode` or `blur-radius`: neither reference has them on
-//! `<svg>`.
-//!
-//! # The box
-//!
-//! [`UA_RULES`] mirror `web-elements`' `x-svg.css` (`x-svg { contain:
-//! content; display: flex; }` around a shadow `img` that inherits the host's
-//! width and height). Unlike `<image>`, there is no `contain: size`: an
-//! `<svg>` with no CSS size lays out at its natural size, and a sized one
-//! keeps its CSS size with the picture drawn into it by the document's own
-//! `preserveAspectRatio`. web-core's `contain: content` is not adopted: the
-//! element is a replaced leaf here and has nothing to contain.
-//!
-//! `lynx-svg > * { display: none; }` has the same ordering constraint as
-//! `image > *` ([`super::image`]'s module docs): it ties on specificity with
-//! the container tags' `display` rules and wins on source order, so
-//! [`super::ua_sheet`] assembles it after them. Children are never read
-//! either: the markup is the attribute, not the subtree.
-//! `nothing_inside_an_svg_generates_a_box` is the check.
-//!
-//! # Events
-//!
-//! `load` only: the Lynx `<svg>` typing and web-core's `x-svg` both expose
-//! `bindload` alone, so a source that fails dispatches nothing. A source that
-//! settled before the write is queued on [`ComponentEvents`] exactly as
-//! [`super::image`] queues it. The detail differs from `<image>`'s and is the
-//! runtime's to build: native reports the element's layout size, not the
-//! document's intrinsic size (ruled 2026-10-08), so the runtime reads the
-//! border box at delivery ([`is_svg`] is how it tells the two apart).
+//! Only `load` is dispatched, as both references expose `bindload` alone. Its
+//! detail is the element's layout size, not the document's intrinsic size,
+//! following native (ruled 2026-10-08).
 
 use terminus::link::{CustomElement, DocumentKind, NodeId};
 

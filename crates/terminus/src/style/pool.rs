@@ -1,54 +1,38 @@
 //! The worker threads one thread's style traversals run on.
 //!
 //! A pool belongs to exactly one thread, and that is the whole point of it.
-//! Stylo's bloom filter and style-sharing cache do not own their buffers: each
-//! takes an `AtomicRefMut` on a leaked, per-OS-thread `AtomicRefCell`
-//! (`StyleBloom::new` borrows `BLOOM_KEY`, `StyleSharingCache` borrows
-//! `SHARING_CACHE_KEY`), so a second live instance on one thread panics on the
-//! borrow. Both sit in a `ThreadLocalStyleContext`, and those contexts live in
-//! the `ScopedTLS` that `driver::traverse_dom` owns for the whole call — so
-//! every worker a traversal touched keeps its two buffers borrowed until that
-//! traversal returns, not until it finishes a chunk. A rayon worker waiting on
-//! its own scope runs any job it can find, including a chunk belonging to a
-//! different traversal; on a shared pool that chunk builds a second
-//! `ThreadLocalStyleContext` on a thread that already holds the borrows.
+//! Stylo's bloom filter and style-sharing cache borrow a leaked per-OS-thread
+//! `AtomicRefCell`, and a traversal keeps every worker's borrows until it
+//! returns. A rayon worker waiting on its own scope runs any job it finds, so
+//! on a shared pool a chunk of a second traversal can build a second context
+//! on a thread already holding the borrows, and panic.
 //!
-//! Disjoint thread sets are what make that unrepresentable rather than
-//! guarded. A pool never leaves the thread that built it — a document holds it
-//! behind an `Rc`, and rayon's takeover below pins it there anyway — so the
-//! documents sharing a pool are exactly the documents flushing on one thread,
-//! and that thread cannot drive two traversals at once: it is inside the first
-//! one. No two threads share a worker, which is what lets two views restyle at
-//! the same time.
+//! Disjoint thread sets make that unrepresentable rather than guarded. A pool
+//! never leaves the thread that built it, so the documents sharing a pool are
+//! exactly those flushing on one thread, which cannot drive two traversals at
+//! once. No two threads share a worker, which is what lets two views restyle
+//! at the same time.
 //!
-//! The thread that flushes *is* a member, and index zero of its own pool.
-//! [`StylePool::with_spawn_handler`] therefore has to be called on that
-//! thread: rayon's `use_current_thread` takes it over in place, Stylo sees
-//! `current_thread_index() == Some(0)` and runs the root closure inline, and
-//! the workers spill out of it only when a level is wider than the traversal's
-//! work unit. That is what Stylo's own global pool did, and what Gecko relies
-//! on, so a lone document restyles on exactly the threads and with exactly the
-//! parallelism it did before these pools became per-thread.
+//! The flushing thread is index zero of its own pool, taken over in place by
+//! rayon's `use_current_thread`, so Stylo runs the root inline and spills to
+//! workers only when a level is wide. That is what Stylo's own global pool
+//! did, and what Gecko relies on, so a lone document restyles with the same
+//! parallelism as before pools became per-thread.
 //!
-//! It is not free. Rayon leaks the `WorkerThread` it hands the calling thread
-//! and the `Registry` behind it — measured at about 25 KB for a six-thread
-//! pool, once per pool ever built, with the managed workers still exiting
-//! normally on drop — and a thread that has taken over one pool can never take
-//! over another, for the whole of its life. Both are affordable only because a
-//! pool is built once on a `bobcat-main` that is created fresh and dies with
-//! the views it carries. A pool built twice on one thread is a bug this cannot
-//! express: rayon refuses it, and [`StylePoolError::ThreadAlreadyPooled`] says
-//! so — which is why the pool is the thread's rather than any one document's.
+//! It is not free. Rayon leaks the takeover's `WorkerThread` and `Registry`
+//! (about 25 KB for a six-thread pool, once per pool), and a thread that has
+//! taken over one pool can never take over another. Both are affordable only
+//! because a pool is built once on a `bobcat-main` that is created fresh and
+//! dies with its views. Rayon refuses a second pool on one thread, which is
+//! why the pool is the thread's rather than any one document's.
 //!
-//! For hosts whose `bobcat-main` thread is replaced across navigations (such as
-//! `bobcat-wasm`), [`StylePool::worker_pool`] and
-//! [`StylePool::worker_pool_with_spawn_handler`] build a detached pool without
-//! `use_current_thread`: every thread is a dedicated spawned worker, no calling
-//! thread's TLS is permanently bound, and the pool can be reused across
-//! sequential `bobcat-main` threads. Each [`StylePool`] also carries a
-//! per-pool traversal lock so that even if a previous group's asynchronous
-//! teardown overlaps briefly with a replacement group's first traversal, two
-//! `traverse_dom` calls never run concurrently on the same worker threads.
+//! A host whose `bobcat-main` thread is replaced across navigations (such as
+//! `bobcat-wasm`) builds a detached pool instead, without
+//! `use_current_thread`, so no calling thread is permanently bound and the
+//! pool can serve successive `bobcat-main` threads. Because an old group's
+//! asynchronous teardown can overlap a new group's first traversal, each pool
+//! carries a traversal lock so two traversals never run on its workers at
+//! once.
 
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU64, Ordering};

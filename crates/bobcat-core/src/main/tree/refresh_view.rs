@@ -3,220 +3,46 @@
 //! and pushed up past its end to show a footer, each of which stays shown
 //! once it is pulled far enough in.
 //!
-//! Translated from web-elements'
-//! `lynx-stack/packages/web-platform/web-elements/src/elements/XRefreshView/x-refresh-view.css`
-//! and its template (`htmlTemplates.ts:174-219`). Only web-core's three tag
-//! names exist here. web-core's tag map also turns `<refresh>` and
-//! `<refresh-header>` into the first two (`web-core/ts/constants.ts:112-113`);
-//! those two spellings are not registered.
+//! Translated from web-elements' `x-refresh-view.css` and its template, with
+//! web-core's shadow tree part for part. Only web-core's three tag names
+//! exist here; the `<refresh>` and `<refresh-header>` spellings its tag map
+//! also accepts are not registered. A pull is the scroll chain: an inner
+//! scroller at its top edge hands what it cannot take to the shadow scroll
+//! container. Every content child therefore gets `overscroll-behavior-y:
+//! auto !important`, since a boundary that contains the chain would stop the
+//! pull at the child; native attaches the header to the inner scroller's own
+//! bounce instead, and here the inner scroller does not bounce on y.
 //!
-//! # The model
+//! web-core snaps a released header in through an `IntersectionObserver`
+//! attribute that `finishRefresh` removes. Here the same `scroll-snap-align`
+//! is an animation on the header's own view timeline, so the alignment
+//! follows the header's visibility and a header that snapped in stays until
+//! it is scrolled out (`docs/tracking/deviations.md`).
 //!
-//! [`RefreshView`] attaches a UA shadow tree when the element is constructed,
-//! web-core's, part for part:
+//! The UI methods are the standard scroll-into-view rather than web-core's
+//! attribute latch. `autoStartRefresh` is instant where web-core's is smooth:
+//! the painter settles a smooth request to where the at-rest snap rule would
+//! put its target, and the header is a snap position only once mostly
+//! visible, so a smooth request from rest would be settled back and nothing
+//! would move. A smooth version needs a request the painter does not settle
+//! at request time; that is left as a follow-up for the user.
 //!
-//! - `#container`, the scroll container: a column flex box of the host's size, `overflow-y:
-//!   scroll`, `overscroll-behavior: contain`, `scroll-snap-type: y mandatory`.
-//! - `#placeholder-top`, an empty box `30%` of `#container`'s height: how far past its own height
-//!   the header can be pulled down.
-//! - `<slot name="header">`, which the header is assigned to.
-//! - `#content`, a column flex box exactly `#container`'s size, holding the default `<slot>` the
-//!   content children are assigned to. It is the only box that snaps at rest (`scroll-snap-align:
-//!   center`), and `scroll-initial-target: nearest` scrolls `#container` to it on the first layout,
-//!   so the view opens with the header above the scrollport and the footer below it.
-//! - `<slot name="footer">` and `#placeholder-bot`, the footer's counterparts of the first two.
+//! The component decides seven events from the shadow scroll container and
+//! the touches on the view (user ruling 2026-10-20: a Rust component
+//! reacting to W3C events, nothing reported by the painter). Where native and
+//! web-core differ the events follow native (recorded conflicts):
+//! `offsetPercent` is native's `pullingPercent`; `startrefresh` and
+//! `startloadmore` fire when the container comes to rest on the end, as
+//! native enters its refreshing state, not at the `touchend`; the released
+//! events need the end pulled its full height. `isDragging` is web-core's
+//! touch flag, standing in for native's drag state (same ruling).
 //!
-//! The slots are `display: contents`, so the header, the content children and the footer are
-//! flex items of `#container` and `#content` in the flat tree, while the light-DOM rules
-//! ([`UA_RULES`]) match them as the host's children. A pull is the scroll chain: a drag on an
-//! inner `scroll-view` at its top edge hands what it cannot take to `#container`, the inner
-//! scroller's flat-tree scroll parent, and the painter holds every container a drag moves until
-//! the release, then glides each to its snap position (`ScrollIntents::settle` in
-//! `crates/terminus/src/painter/mod.rs`).
-//!
-//! # Slot assignment
-//!
-//! web-core's header and footer set their own `slot` attribute when they connect
-//! (`XRefreshHeader.ts`, `XRefreshFooter.ts`). Here [`RefreshView`] does it: on the standard's
-//! `slotchange` at its default slot, every `x-refresh-header` assigned there gets `slot="header"`
-//! and every `x-refresh-footer` `slot="footer"`. That moves it to its named slot and fires
-//! `slotchange` again after the current set; the second pass finds neither tag in the default
-//! slot. The header and the footer need no component of their own.
-//!
-//! # The snap alignment is a view-timeline animation
-//!
-//! On release web-core's scroller snaps back to `#content` unless the header (footer) is at
-//! least 90% visible: then an `IntersectionObserver` has set `x-magnet-enable` on it
-//! (`XRefreshSubElementIntersectionObserver.ts`), whose rule gives it `scroll-snap-align: start
-//! !important` (`end` for the footer), and the release lands on the header instead. Here the same
-//! alignment is an animation of `scroll-snap-align` on the header's own `view(block)` timeline.
-//! The property is discrete, so it changes half way between two keyframes:
-//!
-//! - header: `start` from `cover 0%` to `exit 0%`, `none` from `exit 20%` to `cover 100%`; the
-//!   change sits at `exit 10%`, so a header at least 90% visible is `start`. At rest its end edge
-//!   is on the scrollport's start (`exit 100%`): `none`.
-//! - footer: `none` from `cover 0%` to `entry 80%`, `end` from `entry 100%`; the change sits at
-//!   `entry 90%`. At rest its start edge is on the scrollport's end (`entry 0%`): `none`.
-//!
-//! Neither animates a property the painter samples, so each re-cascades on the main thread when
-//! it adopts a scroll of `#container`, and the commit that follows publishes the snap positions
-//! the release reads. web-core keeps the attribute until `finishRefresh` removes it; here the
-//! alignment follows the header's visibility, so a header that snapped in stays until the user
-//! scrolls it out or `finishRefresh` scrolls `#content` back in (`docs/tracking/deviations.md`).
-//!
-//! # Attributes
-//!
-//! Attribute values arrive as strings: this engine's `__SetAttribute` stringifies a value
-//! (`packages/bobcat-element/src/element-papi.ts`), so `enable-refresh={false}` in JSX is
-//! the attribute `"false"`. web-core keeps `"false"` for this component's three attributes
-//! (`notToFilterFalseAttributes`, `XRefreshView.ts:19-23`) and matches it in its CSS, as here:
-//!
-//! - `enable-refresh="false"`: the header generates no box and `#placeholder-top` is hidden, so
-//!   nothing can be pulled down. Any other value, or none, shows them.
-//! - `enable-loadmore="false"`: the same for the footer and `#placeholder-bot`.
-//! - `enable-auto-loadmore="true"` (that value alone, as web-core compares it) also starts a load
-//!   when a finger lifts with the footer showing at all (see "Events"); no visible effect.
-//! - `enable-footer-rebound` has no effect.
-//!
-//! # Which headers and footers show
-//!
-//! The first `x-refresh-header` and the first `x-refresh-footer` among a refresh view's children
-//! show; the hide rule matches only what web-core hides — a later one of either, one whose view
-//! turns its end off, and one whose parent is some other element. A header with no parent
-//! element at all (the top of a shadow tree) is not hidden, an edge accepted here. A shown one
-//! takes the engine's display policy, like every container tag ([`super::ua_sheet`]):
-//! `display: linear` (a column) under `defaultDisplayLinear`, as web-core's linear toggle gives
-//! it and as native's header is a plain group, and the engine default otherwise.
-//!
-//! # The inner scroller chains on y
-//!
-//! Every content child gets `overscroll-behavior-y: auto !important`. A y boundary that contains
-//! the chain — an author's `overscroll-behavior`, or the `contain` a `scroll-coordinator`
-//! declares on itself — would stop the pull at the child, and nothing would reach `#container`.
-//! A `scroll-view`'s `bounces` attribute reaches no style at all. Native attaches the header to
-//! the inner scroller's own bounce; here the inner scroller does not bounce on y inside a
-//! refresh view.
-//!
-//! # The three UI methods
-//!
-//! web-core's `XRefreshView` has three methods (`XRefreshView.ts:26-44`, documented at
-//! `index.ts:27-29`), none of which reads params, and [`RefreshView`]'s
-//! [`CustomElement::invoke`] answers each with code 0, whatever `params` is and on a view with no
-//! box too. Each is CSSOM-View's "scroll an element into view"
-//! ([`terminus::link::Document::scroll_into_view`]) in the element's nearest scroll container,
-//! `#container`: smooth for the two finishing methods, instant for `autoStartRefresh`. A UI method
-//! never flushes, so the positions are the last completed layout's.
-//!
-//! - `finishRefresh` and `finishLoadMore` ([`finish`]) smoothly scroll `#content` back into view at
-//!   `block: center`. web-core removes `x-magnet-enable` from the first header (footer), and the
-//!   browser re-snaps `#container` to `#content`. `#content` snaps at `center` and is exactly the
-//!   scrollport's size, so `center` is its snap position, the one the view opens on, and the
-//!   painter's at-rest snap rule leaves it there. As the header (footer) leaves the scrollport its
-//!   alignment animation turns it to `none`, so the next release does not snap back to it. A view
-//!   already resting on `#content` records no request: the standard call compares the position with
-//!   the current one. Both methods scroll whichever end is shown, which is what web-core's re-snap
-//!   does too.
-//! - `autoStartRefresh` ([`auto_start_refresh`]) scrolls the header into view at `block: start`,
-//!   instantly. The header is the first element assigned to the `header` slot (the first
-//!   `x-refresh-header` child). web-core sets `x-magnet-enable` on it and smooth-scrolls
-//!   `#container` to `top: 0`, which shows the top placeholder above the header, after which the
-//!   magnet's `start` snaps the header to the scrollport's start: this call aims at that resting
-//!   position directly. A view with no header, or with `enable-refresh="false"` (the header
-//!   generates no box), records nothing; web-core's optional chaining skips the attribute there and
-//!   its `scroll({top: 0})` still scrolls to the top placeholder.
-//!
-//! `autoStartRefresh` is instant where web-core's is smooth. The painter glides a smooth request
-//! to where the frame's at-rest snap rule would settle its target (`apply_request` in
-//! `crates/terminus/src/painter/mod.rs`), and the header is a snap position only once it is at
-//! least 90% visible. From rest it is not, so a smooth request to it would be settled back to
-//! `#content` and nothing would move. An instant request moves the document at once; the
-//! commit that carries it lays out, which re-samples the header's alignment animation at the new
-//! offset (`Document::layout` resolves every timeline), so the same frame publishes the header
-//! as a snap position and the painter's at-rest rule leaves `#container` on it. A smooth version
-//! needs a request the painter does not settle at request time; that is left as a follow-up for
-//! the user. The two finishing methods aim at `#content`, which is always a snap position, so
-//! their smooth requests are not affected.
-//!
-//! Each method also moves the component's latches (see "Events"): `finishRefresh` ends the
-//! refresh and `finishLoadMore` the load, so the next rest on the header (the footer) starts one
-//! again, and `autoStartRefresh` fires `startrefresh` itself.
-//!
-//! The view keeps a `manual` flag per element, the `isManual` the next `startrefresh` reports:
-//! web-core's `_nextRefreshIsManual` (`XRefreshView.ts:24`) and iOS's `manualRefresh`. It is
-//! `true` except inside an `autoStartRefresh` call, which clears it, sends its `startrefresh`
-//! `{isManual: false}` and sets it again, as iOS's `startRefresh` sets it back after sending
-//! (`lynx/platform/darwin/ios/lynx_xelement/refresh/LynxUIRefresh.m:247-262`); web-core sets it
-//! back after its next `touchend` sent the event.
-//!
-//! # Events
-//!
-//! The component decides seven events from what `#container` and the touches on the view tell it
-//! (user ruling 2026-10-20: a Rust component reacting to W3C events, nothing reported by the
-//! painter). `#container`'s `scroll` and `scrollend` neither bubble nor are composed, so their
-//! path ends at the view's shadow root, which delivers them to the view's
-//! [`CustomElement::handle_event`] in the capture pass; the component takes them when their target
-//! is `#container` and no other node. Each event is queued at the view — not bubbling —
-//! only when a listener on the view registered for its name
-//! ([`terminus::link::Document::has_listener`]), a `{}` detail through [`ComponentEvents::queue`]
-//! and the others through [`ComponentEvents::queue_detailed`]; the latches are recorded whether or
-//! not anything listens. Geometry is the last completed layout's, read at the delivery, and never
-//! flushed: the header's and the footer's rectangles in `#container`'s scroll coordinates
-//! ([`rect_in_scroller`]; each is a box child of `#container` through its `display: contents` slot)
-//! and `#container`'s offset.
-//!
-//! How far an end shows is native's `pullingPercent`, the length of the end inside the scrollport
-//! over its height: `percent = (header.max_y - offset.y) / header.height` — 1 with the header's
-//! start on the scrollport's start, 0 with it scrolled out (the view at rest on `#content`), above
-//! 1 while the top placeholder shows — and
-//! `footer_percent = (offset.y + scrollport.height - footer.min_y) / footer.height`. An end that
-//! generates no box (none, a later one, `enable-refresh="false"` / `enable-loadmore="false"`) or
-//! has no height fires none of its events, and a view with no box decides nothing.
-//!
-//! - `headershow` then `headeroffset`, both `{isDragging, offsetPercent}`: each `scroll` with
-//!   `percent > 0`, `offsetPercent = percent` (iOS sends both from `didUpdateShowingPrecent`,
-//!   `LynxUIRefresh.m:341-364`; web-core too, from one handler).
-//! - `footeroffset` `{isDragging, offsetPercent}`: each `scroll` with `footer_percent > 0`.
-//! - `headerreleased` `{}`: the `touchend` the view's touch count takes, with `percent >= 1` (iOS:
-//!   pulled at least the header's height, `:268-284`, before `startrefresh`).
-//! - `footerreleased` `{}`: the same `touchend`, with `footer_percent >= 1`.
-//! - `startrefresh` `{isManual}`: the `scrollend` that rests `#container` on the header's snap
-//!   position — `percent >= 1` less one CSS px of the header's height ([`LANDING_TOLERANCE`]) — and
-//!   `autoStartRefresh`, at once; `isManual` is the `manual` flag above. A refresh latches: no
-//!   second `startrefresh` fires until a rest elsewhere or `finishRefresh` ends it.
-//! - `startloadmore` `{}`: the `scrollend` that rests `#container` on the footer's snap position,
-//!   by the same tolerance, latched the same way (`finishLoadMore` ends it); and under
-//!   `enable-auto-loadmore="true"`, the counted `touchend` with `footer_percent > 0` (web-core's
-//!   footer-showing rule), which latches, so the rest on the footer that may follow adds nothing.
-//!
-//! A rest on `#content`, neither end, ends both latches. `isDragging` is whether a finger is down
-//! on the view or inside it ([`super::touch_count::TouchCount`]): web-core's touch flag, standing
-//! in for native's drag state (user ruling 2026-10-20).
-//!
-//! # Deviations and what is not implemented
-//!
-//! - web-core gives `#container`, `#content` and the slot the host's display mode (`--lynx-display:
-//!   inherit`, `x-refresh-view.css:22-26`); here they are fixed flex columns.
-//! - The header's and the footer's `position: relative !important` are web-core's own and stay
-//!   `!important`: web-core's demo card writes `position: absolute` on its header
-//!   (`basic-element-x-refresh-view-demo/index.css`). `docs/style-assumptions.md` §D.15 records
-//!   them, with the content children's `overscroll-behavior-y`.
-//! - The UI methods are the standard scroll-into-view rather than web-core's attribute latch;
-//!   `autoStartRefresh` is instant where web-core's is smooth; `autoStartRefresh` without a header
-//!   moves nothing (`docs/tracking/deviations.md`).
-//! - The events follow native where it and web-core differ (recorded conflicts):
-//!   - `offsetPercent` is native's `pullingPercent`, not web-core's `1 - scrollTop / height`
-//!     (`XRefreshViewEventsEmitter.ts`, `#handleScroll`), whose `scrollTop` counts from the top
-//!     placeholder, and which its `footeroffset` reuses unchanged.
-//!   - `startrefresh` fires when `#container` comes to rest on the header, and at once on
-//!     `autoStartRefresh`, as native enters its refreshing state; web-core fires it at the
-//!     `touchend` that finds the header at least 90% visible, beside `headerreleased`, so its
-//!     `autoStartRefresh` waits for the next `touchend`. `startloadmore` likewise fires at the rest
-//!     on the footer, where web-core fires it at the `touchend`.
-//!   - `headerreleased` and `footerreleased` need the end pulled its full height (`>= 1`), native's
-//!     rule; web-core's need 90% (its `IntersectionObserver` threshold), and its `footerreleased`
-//!     also fires with `startloadmore` under `enable-auto-loadmore`.
-//!   - `isDragging` is the view's touch count, not native's drag state.
-//!   - Native's `refreshstatechange` is not built; web-core has none.
+//! Deviations: web-core gives the shadow boxes the host's display mode, here
+//! they are fixed flex columns. The header's and the footer's
+//! `position: relative !important` are web-core's own and stay important,
+//! because web-core's demo card writes `position: absolute` on its header
+//! (`docs/style-assumptions.md` §D.15). Native's `refreshstatechange` is not
+//! built; web-core has none.
 
 use std::cell::{OnceCell, RefCell};
 

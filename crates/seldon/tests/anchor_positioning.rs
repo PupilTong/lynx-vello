@@ -1,16 +1,10 @@
-//! css-anchor-position-1 in the absolute pass, over the shared mock host:
-//! `anchor()` (§3.2), `position-area` (§3.1, §4.1), `anchor-center` (§4.2),
-//! the self-alignment of absolutely positioned boxes it builds on
-//! (css-position-3 §4.3, css-align-3 §4.4.1.2), position fallback (§6.5,
-//! §6.2) and the outcome the host keeps (§3.3, §6.6).
+//! css-anchor-position-1 in the absolute pass, over the shared mock host.
 //!
-//! The mock host answers anchors by name with fixed rectangles
-//! (`TestTree::anchor_rects`, in the containing block's padding-box
-//! coordinates), gives every box the same default anchor
-//! (`TestTree::default_anchor`) and hands out hand-built option styles
-//! (`TestTree::position_options`); which element is a target, and how
-//! `@position-try` cascades, is the real host's business. Where a test ports
-//! a WPT case it names the file and uses its numbers.
+//! The mock host answers anchors by name with fixed rectangles and hands out
+//! hand-built option styles; which element is a target, and how
+//! `@position-try` cascades, is the real host's business, so these tests
+//! cover only what layout does with the answers. Where a test ports a WPT
+//! case it names the file and uses its numbers.
 
 #![allow(clippy::float_cmp)]
 

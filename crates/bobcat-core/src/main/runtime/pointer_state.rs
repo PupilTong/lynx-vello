@@ -2,35 +2,21 @@
 //! delivered to script: `:active` and `:hover`, and the pointer boundary
 //! events with their compatibility mouse events.
 //!
-//! `terminus` decides all of it and dispatches none of it. Its router decides
-//! that the pressed node or a pointer's node changed
-//! (`terminus::link::painter::Emission`), its document sets the element state
-//! chains (`Document::set_active_target`, `Document::set_hover_target`) and
-//! expands a boundary change into its events (`Document::boundary_events`);
-//! this module routes those changes and delivers them.
+//! `terminus` decides all of it and dispatches none of it; this module routes
+//! those changes and delivers them.
 //!
-//! - **Routing.** The painter sends a change only while the published name set holds its name
-//!   (`crate::link::ACTIVE_ROUTE`, `crate::link::BOUNDARY_ROUTE`), and the slot routes those names
-//!   on two accounts beside the editing ones ([`RouteAccount::Active`], [`RouteAccount::Hover`]),
-//!   opened from the page's epilogue while the document's style data selects on `:active`
-//!   (`:hover`) anywhere, its own or a shadow tree's (`Document::depends_on_element_state`,
-//!   [`DocumentSlot::sync_state_routes`]). A boundary change is also routed while any of the eight
-//!   boundary names is wanted, `pointerover` standing for all eight in the published set as `click`
-//!   stands for `dblclick`. A page with no such rule and no such listener has none of these names
-//!   published, and no change crosses threads.
-//! - **`:active`.** [`ToMain::Active`](crate::link::ToMain::Active) sets the document's active
-//!   chain while the account is open; closing the account clears the chain.
-//! - **Boundary changes.** [`MainThreadRuntime::deliver_boundary`] sets the document's hover chain
-//!   to the node entered while the `Hover` account is open (one hover chain per document: the last
-//!   change wins, whichever pointer made it), then dispatches `pointerout`, `pointerleave`,
-//!   `pointerover` and `pointerenter` at the nodes the document names, with the pointer payload of
-//!   the event that moved the pointer, through [`MainThreadRuntime::dispatch`]. For a mouse it then
-//!   dispatches `mouseout`, `mouseleave`, `mouseover` and `mouseenter` at the same nodes in the
-//!   same order, all before the pointer event the change preceded, which is the order Pointer
-//!   Events Level 3 §11.2 gives a hovering primary pointer (the transition events, then the pointer
-//!   event, then its mouse event) and the §11.3 note gives a touch activation. The `leave`
-//!   (`enter`) expansion is asked for only while a listener or a component hears that name, so a
-//!   deep tree costs nothing for names nobody hears. No `relatedTarget` is carried.
+//! A change crosses threads only while a published route name asks for it:
+//! the style data selects on `:active` or `:hover`, or a listener hears a
+//! boundary name. A page with no such rule and no such listener pays nothing.
+//! The `leave` and `enter` expansion is likewise asked for only while
+//! someone hears that name, so a deep tree costs nothing for names nobody
+//! hears.
+//!
+//! There is one hover chain per document: the last change wins, whichever
+//! pointer made it. For a mouse the compatibility mouse events follow the
+//! pointer boundary events at the same nodes, all before the pointer event
+//! the change preceded, the order Pointer Events Level 3 §11.2 gives. No
+//! `relatedTarget` is carried.
 
 use terminus::link::event::{BoundaryKind, EventDetail};
 use terminus::link::input::PointerKind;

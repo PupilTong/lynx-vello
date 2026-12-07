@@ -9,64 +9,32 @@
 //! keep: there is no path from a worker realm to a `LynxDocument`, and no
 //! value of either runtime can be named by the other.
 //!
-//! One thread per group, not per worker, and the group owns it — not
-//! `bobcat-main`. Every `Worker` any view in the group creates gets a realm on
-//! this one runtime, the way every view gets a realm on `bobcat-main`'s.
-//! Realms on one runtime share a heap, an atom table and a job queue, so a
-//! second worker costs a global object and a module graph rather than a heap —
-//! at the price of the group's workers taking turns.
+//! One thread per group, not per worker, and the group owns it, not
+//! `bobcat-main`. Realms on one runtime share a heap, an atom table and a job
+//! queue, so a second worker costs a global object and a module graph rather
+//! than a heap, at the price of the group's workers taking turns.
 //!
 //! The thread is started by `LynxGroup::new`, beside `bobcat-main` rather
-//! than by it, and joined by the group handle's drop once `bobcat-main` has
-//! returned. It is a runtime environment of the group's own: `bobcat-main`
-//! holds one sender on it and speaks three messages — start a context, post
-//! to one, stop one — and hears events back. A thread that will not start is
-//! a failure to build the *group*, named there, rather than a failure of
-//! whichever worker happened to be first — which is what lets everything
-//! below it be a plain channel send. The one state `bobcat-main`
-//! consults is whether this thread has trapped: a trap reports `Failed` to
-//! the creator of every worker still on it and sets a flag, and a `Worker`
-//! constructed after that fails at once rather than being sent here.
+//! than by it, so a thread that will not start is a failure to build the
+//! group, named there, rather than a failure of whichever worker happened to
+//! be first; that is what lets everything below it be a plain channel send.
+//! Everything about a worker's life is kept here: `bobcat-main` holds no
+//! worker state beyond one sender per worker and whether this thread has
+//! trapped, so a `Worker` constructed after a trap fails at once rather than
+//! being sent here.
 //!
-//! # Who talks to whom
-//!
-//! Everything about a worker's *life* is here: which ones exist, and what
-//! each is waiting for. `bobcat-main` holds no worker state at all beyond one
-//! sender per worker — it names one and forwards, and hears back what the
-//! worker had to say.
-//!
-//! ```text
-//!   bobcat-main ──── Start ─────────────▶ bobcat-workers
-//!               ──── Post / Terminate ──▶ the worker's own task
-//!               ◀─────── WorkerEvent ────
-//!
-//!   host        ◀─── RequestSource ────── the worker's `HostOutbox`
-//!               ──── the answer ────────▶ the worker's own task
-//! ```
-//!
-//! Each worker owns its cancellation token. The MTS Worker object's explicit
-//! termination or JS finalizer sends `Terminate`; releasing its realm closes
-//! the sender. A view's cancellation does not race ahead of JS app cleanup.
+//! Each worker owns its cancellation token, ended by the MTS Worker object's
+//! termination or finalizer rather than by the view's cancellation, so the
+//! worker's end does not race ahead of JS app cleanup.
 //!
 //! A worker's script deliberately skips `bobcat-main`, the request and the
 //! answer alike: the thread that owns a view's
 //! [`ResourceFetcher`](crate::resource::ResourceFetcher) is its painter, and
 //! routing the script through the main thread would queue a worker's script
 //! behind whatever synchronous JavaScript that thread is in the middle of.
-//! `new Worker(...)` asks the host for nothing. The worker's realm loads the
-//! module at its URL as its root module when it boots, and that load is a
-//! module request like any import's: the worker sends it from this thread
-//! through its own `HostOutbox`, and a task of the worker awaits the answer
-//! and completes the module. A worker whose URL is an engine name raises no
-//! request, the BTS's `bobcat:bts` among them: the realm's own loader loads
-//! the name, or refuses it.
 //!
-//! # What is shared, and where it lives
-//!
-//! A worker realm is a realm, so it is built out of the same machinery a
-//! view's realm is: the `QuickJS` wrapper, the timer schedule, `EventTarget`.
-//! That machinery is shared and lives with the view realms under
-//! [`main::runtime`](crate::main::runtime); only what a *worker* realm is, and
+//! The realm machinery a worker shares with a view's realm lives under
+//! [`main::runtime`](crate::main::runtime); only what a worker realm is, and
 //! how the group manages one, is here.
 
 mod scope;

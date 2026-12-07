@@ -1,116 +1,47 @@
 //! CSSOM-View scrolling: the scroll box model over the laid-out tree.
 //!
-//! A **scroll container** is a box whose computed `overflow` is scrollable on
-//! either axis (css-overflow-3 §3). Its *scrollport* is its padding box; its
-//! *scrolling area* is the union of that scrollport with the scrollable
-//! overflow the layout engine accumulated ([`seldon::tree::Layout::content_size`]).
-//! The difference between the two is how far the box can scroll.
+//! The fork's `overflow` keywords have no `auto`, and the three
+//! non-`visible` values differ: `scroll` is user-scrollable; `hidden` is a
+//! scroll container that moves only programmatically, since conflating it
+//! with `scroll` would make every author-hidden box drag-scrollable; `clip`
+//! is no scroll container at all. The Lynx UA default is `clip`, and that
+//! sheet belongs to the embedder (`bobcat-core`), not to this crate.
 //!
-//! The fork's keyword set is `visible | hidden | scroll | clip` — no `auto` —
-//! and the three non-`visible` values are three different things:
+//! Offsets are admitted against live geometry on every read, so a relayout
+//! that shrinks the scrolling area, or a restyle that stops the box being a
+//! scroll container, corrects the observable offset without an
+//! invalidation hook. A layout that shrinks the area past the offset also
+//! writes the clamp back, so the area growing again does not carry the
+//! container out to where it stood.
 //!
-//! - `scroll` is a scroll container the user can drag and wheel.
-//! - `hidden` is a scroll container that is **not user-scrollable**: it clips, and it moves only
-//!   when something asks it to programmatically — conflating it with `scroll` would make every
-//!   author-hidden box drag-scrollable. The Lynx UA cascade's own default is `clip`, not `hidden`
-//!   (web-elements' common block), so a box clips without becoming a scroll container at all; the
-//!   sheet that decides it belongs to the embedder (`bobcat-core`'s `ua_stylesheet`), not to this
-//!   crate.
-//! - `clip` is not a scroll container at all: it clips and stops, with no scrolling area and no
-//!   offset, and its content does not reach into an ancestor's scrolling area either.
+//! [`drive_chain`] is the one chaining algorithm: the document runs it over
+//! live geometry and the runtime's painter over the committed frame's
+//! scroll-slot table, so the two never disagree about order.
+//! `overscroll-behavior: contain` fences a `hidden` container as it does a
+//! `scroll` one, because the property applies to scroll containers. The
+//! engine's own values `contain-bounce` and `circular` fence the same way;
+//! a `circular` axis has no boundary, so every offset and snap position on
+//! it is normalized into its period instead of clamped.
 //!
-//! Offsets are stored per node in the layout arena and admitted against live
-//! geometry on every read ([`ScrollBox::admit`]: clamped into the range, or on
-//! a `circular` axis normalized into its period), so a relayout that shrinks
-//! the scrolling area, or a restyle that stops the box being a scroll
-//! container, corrects the observable offset without an invalidation hook of
-//! its own. A layout that shrinks the area past the offset also writes the
-//! clamp back ([`Document::clamp_scroll_offsets_after_layout`]), so the area
-//! growing again does not carry the container out to where it stood, and the
-//! painter, which holds an offset of its own, is told the distance. Like
-//! every other post-layout query here, the read uses the **last committed**
-//! layout: call [`Document::layout`] first if the tree has been mutated
-//! since.
-//!
-//! # Chaining
-//!
-//! A delta that one scroll container cannot consume moves on to the next one
-//! out on its **containing-block** chain (css-overscroll-1 §2's scroll
-//! chaining), and two properties shape that walk. Both are read into a
-//! [`ChainLink`] per container, and [`drive_chain`] is the one algorithm
-//! over a chain of links — the document runs it here over live geometry,
-//! and the runtime's painter runs the same function over the committed
-//! frame's scroll-slot table, so the two never disagree about order:
-//!
-//! - **`overscroll-behavior`** (css-overscroll-1 §3, per axis) is the standard one. `auto` lets a
-//!   boundary hand the remainder outward; `contain` and `none` stop the chain at that container:
-//!   nothing above it receives that axis's delta, whether the container itself could move or not —
-//!   a `hidden` container with `contain` blocks the chain through it just as a `scroll` one does,
-//!   because both are scroll containers and the property applies to scroll containers. The engine's
-//!   own fourth value, **`contain-bounce`**, fences the same way and is published as the
-//!   [`ScrollBox::bounce`] axes: the runtime's painter reads them off the committed frame and
-//!   stretches the boundary there. Nothing in this crate stretches — a programmatic scroll clamps.
-//!   Its fifth value, **`circular`**, also fences like `contain` and is published as the
-//!   [`ScrollBox::circular`] axes: such an axis has no boundary. Its scrolling area repeats with a
-//!   period `P` of the whole scrolling area, `max_offset` plus the scrollport
-//!   ([`ScrollBox::wrap_period`]), and on such an axis with content to scroll the document admits
-//!   the whole period `[0, P)` ([`ScrollBox::admit`]): every offset it writes, a programmatic
-//!   scroll's target included, and every snap position it computes is normalized into the period
-//!   instead of clamped to `0..=max`. An offset above `max_offset` is one whose scrollport
-//!   straddles the seam: it shows the end of the scrolling area followed by its start. A drag or
-//!   wheel step on such an axis is absorbed whole. The runtime's painter keeps its live offset
-//!   anywhere on the circle and posts it modulo the period.
-//! - **`scroll-capture`** is this engine's own, with no W3C or Lynx counterpart, and it changes the
-//!   *order*, not the reach. It is a shorthand over the physical longhands `scroll-capture-x` and
-//!   `scroll-capture-y` (no logical pair: a chain walks physical axes), each `auto | nearest [
-//!   forward | backward ]?`, and each axis is ordered by its own longhand, so a container can hand
-//!   its vertical gestures to its ancestor while its horizontal ones nest inner first. `nearest` on
-//!   a container hands a gesture that starts in it to the nearest scroll container above it first;
-//!   this container moves only once that ancestor cannot (it is at its boundary in that direction,
-//!   or does not scroll that axis at all). The chain then continues outward past the ancestor as
-//!   usual. It nests: `nearest` on both of two nested containers visits the grandparent, then the
-//!   parent, then the innermost. A direction narrows it: `nearest forward` defers only a delta that
-//!   increases the offset on the axis being walked, `nearest backward` only one that decreases it;
-//!   the other direction keeps the inner-first order. `nearest` alone is both. This is how
-//!   `<scroll-coordinator>` folds its header before its content scrolls, and unfolds it after.
-//!   Reach is decided before order, so `nearest` beside `contain` on the same container keeps the
-//!   gesture inside it — the ancestor it would have deferred to is exactly what `contain` fences
-//!   off.
-//!
-//! Order is decided **per axis and per step**, from that axis's longhand and
-//! the sign of that axis's delta ([`chain_order`], [`chain_orders`]): a link
-//! defers only for a delta it [defers](ScrollCapture::defers), and an axis the step does not move
-//! keeps the inner-first order. A fling is a step per frame, so each of its
-//! frames is ordered afresh. When the two axes' orders coincide the walk is
-//! one walk over both; when they differ, [`drive_chain`] walks x in its
-//! order and then y in its own.
-//!
-//! Where each step lands is [`snap`]'s: css-scroll-snap-1 positions per
-//! container, applied as a wheel tick lands and when a drag ends, and
-//! followed by area through a layout change (`Document::resnap`). Where a
-//! container *starts* is `initial_target`'s: css-scroll-snap-2's
-//! `scroll-initial-target`, honoured after the paint build finds the element,
-//! at the position `into_view`'s CSSOM-View `scrollIntoView` computes
-//! ([`Document::scroll_into_view`]).
-//!
-//! Nothing in this module knows about input devices. [`crate::input`] drives
-//! it from pointer and wheel events; an embedder, or a runtime layer's
-//! `scrollTo`-style API, drives it directly.
+//! `scroll-capture` is this engine's own, with no W3C or Lynx counterpart:
+//! it changes the order of the chain, not its reach, so a container can
+//! hand a gesture to its ancestor first. This is how `<scroll-coordinator>`
+//! folds its header before its content scrolls, and unfolds it after. It
+//! has physical longhands only, because a chain walks physical axes. Reach
+//! is decided before order, so `nearest` beside `contain` keeps the gesture
+//! inside the container. Order is decided per axis and per step, so each
+//! frame of a fling is ordered afresh.
 //!
 //! Deliberate limits:
-//! - Only element boxes scroll. There is no document/viewport scrolling area: the root box is sized
-//!   to the viewport, and page scrolling is a runtime-policy concern the embedder resolves by
-//!   making its own root element a scroll container.
-//! - The scrolling area does not extend past the last box by the scroll container's own end-side
-//!   padding (css-overflow-3 §2.2). That end padding is missing from the layout engine's
-//!   accumulated content size, not discarded here.
-//! - The `scroll-behavior` property is absent, so a script-facing scroll names its
-//!   [`ScrollBehavior`] outright ([`Document::scroll_to_with`], module `request`). Every offset
-//!   this crate writes itself is instantaneous and clamps hard at the boundary (on a `circular`
-//!   axis it is normalized into the period instead), and a snap is a jump. A smooth scroll,
-//!   inertia, the `contain-bounce` stretch and the drawing of the `circular` seam exist only on the
-//!   painter's side, over the committed frame; `overscroll-behavior: none` therefore does exactly
-//!   what `contain` does here — there is no document-side boundary effect for it to suppress.
+//! - Only element boxes scroll. There is no viewport scrolling area: page scrolling is a
+//!   runtime-policy concern the embedder resolves by making its own root element a scroll
+//!   container.
+//! - The scrolling area lacks the container's end-side padding (css-overflow-3 §2.2): the layout
+//!   engine's content size omits it.
+//! - There is no `scroll-behavior` property, so a script-facing scroll names its behavior outright.
+//!   Every offset this crate writes is instant and clamps hard; a smooth scroll, inertia, the
+//!   `contain-bounce` stretch and the `circular` seam exist only on the painter's side, so
+//!   `overscroll-behavior: none` does exactly what `contain` does here.
 
 use euclid::default::{Size2D, Vector2D};
 use seldon::style::PositionProperty;

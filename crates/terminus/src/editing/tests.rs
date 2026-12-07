@@ -4,11 +4,7 @@
 //! the host has, so for them only offsets are asserted, never positions.
 //!
 //! Editing is decoupled from the text container, so the command and state
-//! tests run over every kind of host ([`Kind`]): a Lynx `<text>`, whose own
-//! Lynx paragraph holds its text; a flex `view`, whose loose text an
-//! anonymous block box lays out in a standard inline formatting context;
-//! and a block container (an engine sheet's `display: block`), whose own
-//! inline formatting context does.
+//! tests run over every kind of host ([`Kind`]).
 
 #![allow(clippy::float_cmp)] // Ahem's em squares have exact metrics.
 

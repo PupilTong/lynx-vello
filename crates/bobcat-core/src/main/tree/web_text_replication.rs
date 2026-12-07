@@ -3,49 +3,32 @@
 //!
 //! The reference is web-core, not native Lynx (`AGENTS.md`'s compatibility
 //! target): where the two disagree these tests follow the browser the
-//! `.web.bundle` runs in today. Each test names the fixture and the spec line
-//! it comes from, and the original assertion is always the same one — a
-//! whole-page screenshot diff at `maxDiffPixelRatio: 0`. A screenshot is not
-//! portable, so each replica splits that diff into the two claims it actually
-//! carries: geometry, which this file asserts against the vendored Ahem face
-//! (solid em squares, so an advance is exactly glyph count times font size),
-//! and paint, which belongs to `crates/terminus`'s pixel tests.
+//! `.web.bundle` runs in today. The original assertion is a whole-page
+//! screenshot diff, which is not portable, so each replica splits it into
+//! geometry, which this file asserts against the vendored Ahem face (an
+//! advance is exactly glyph count times font size), and paint, which belongs
+//! to `crates/terminus`'s pixel tests.
 //!
-//! One deliberate exception to that rule is on record. The truncation marker
+//! One deliberate exception is on record. The truncation marker
 //! `text-maxline` and `text-maxlength` append is gated on
-//! `text-overflow: ellipsis` here (`crates/seldon/src/text/block/truncate.rs`),
-//! which neither the initial value `clip` nor the Lynx UA sheet ever sets. Both
-//! references append it unconditionally for `text-maxlength`, and web-core does
-//! so for `text-maxline` too. The 2026-09-14 ruling adopts this engine's gating
-//! as the intended behavior, so the maxlength replicas below assert the bare cut
-//! and state in their own doc comments what the references render instead.
+//! `text-overflow: ellipsis` here, while both references append it for
+//! `text-maxlength`. The 2026-09-14 ruling adopts this engine's gating, so
+//! the maxlength replicas assert the bare cut.
 //!
-//! The fixtures are written in web-core's custom-element vocabulary; this
-//! engine spells the same tags without the prefix. `x-text` is `text`,
-//! `x-view` is `view`, `x-image` is `image`, and `lynx-wrapper` is `wrapper`.
-//! `--lynx-display` and `--lynx-display-toggle`, which web-core needs because
-//! it polyfills Lynx's layout modes onto CSS flexbox, have no counterpart
-//! either: this engine has the modes, so a fixture's toggle pair becomes the
-//! `display` the toggle was selecting. Where a fixture's viewport is wider than
-//! this document's 393px phone, the replica gives the paragraph the explicit
-//! width that keeps the fixture's line breaking, and says so.
+//! The fixtures are written in web-core's custom-element vocabulary, which
+//! this engine spells without the prefix. `--lynx-display` toggles, which
+//! web-core needs because it polyfills Lynx's layout modes onto flexbox,
+//! become the `display` they select. A fixture wider than this document's
+//! 393px phone gets an explicit width that keeps its line breaking.
 //!
-//! One divergence cuts across most of these fixtures and belongs to none of
-//! them: the markup indents its content. A browser collapses that
-//! indentation — a newline and the spaces after it to one space, a space at
-//! the start of a line removed — while a `<text>` here keeps its text
-//! verbatim, as every native Lynx backend does (the user's ruling of
-//! 2026-10-16, `docs/tracking/deviations.md`): the newline is a forced break
-//! and the spaces stay. A compiled `ReactLynx` card never carries HTML
-//! indentation into a `<text>` — its compiler trims it — so where a case's
-//! claim is something other than the collapsing, the replica writes the
-//! fixture's content the way such a card carries it: what the browser's
-//! collapsing leaves, as literal text, and the test's own doc comment says
-//! so. Replicas that compare two trees carrying the same indentation keep the
-//! markup, since the comparison holds whatever the indentation does. The cases
-//! whose claim *is* the collapsing deviate from web-core: they keep asserting
-//! it, ignored as DEVIATIONs, and a companion asserts what the engine
-//! renders.
+//! The fixtures' markup indents its content. A browser collapses that
+//! whitespace, while a `<text>` here keeps its text verbatim, as every native
+//! Lynx backend does (the user's ruling of 2026-10-16,
+//! `docs/tracking/deviations.md`). A compiled `ReactLynx` card never carries
+//! that indentation, so where a case's claim is something else, the replica
+//! writes the content as such a card carries it. The cases whose claim is the
+//! collapsing keep asserting it, ignored as DEVIATIONs, and a companion
+//! asserts what the engine renders.
 
 // Ahem and explicit line heights have exact metrics, so the geometry these
 // replicas assert is compared exactly; glyph counts convert to advances.

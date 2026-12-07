@@ -2,86 +2,36 @@
 //! the color adjustments as blend-mode composites, and `blur()` as an
 //! offscreen bake the compose program carries.
 //!
-//! Both properties share this module, because their value grammar is one
-//! grammar: [`plan`], [`passes`] and [`apply`] take the computed list rather
-//! than the style, and the caller names which of the two it is reading. What
-//! differs is where the halves are drawn — see the `backdrop-filter` section
-//! below.
+//! Both properties share this module because their value grammar is one
+//! grammar; what differs is where the halves are drawn. A list splits at
+//! its first `blur()`: the passes before it are drawn inside the bake, the
+//! passes after it over the blurred result.
 //!
-//! One element's filter list splits at its **first** `blur()`, which is
-//! what [`plan`] answers. The walker opens the group's blur scope inside the
-//! scope's own layers, so at scope close the composite order is: the passes
-//! *before* the blur (drawn inside the bake), then the blur itself, then the
-//! passes *after* it (drawn over the blurred result), then the scope's mask /
-//! clip-path / opacity pops.
+//! Recorded approximations of `blur()`:
 //!
-//! # `blur()`
+//! - A second `blur()` folds into the first by variance addition. That is exact for consecutive
+//!   blurs (a gaussian convolved with a gaussian is a gaussian), and an approximation when a color
+//!   pass sits between them.
+//! - The bake happens in device space, so σ is scaled by the mean of the two singular values of the
+//!   group's local-to-viewport map: exact under rotation and uniform scale, isotropic where a
+//!   non-uniform scale or a skew would make the spec's filter region anisotropic.
 //!
-//! `blur(<length>)`'s length is σ, a standard deviation in the element's own
-//! CSS px. The element and its descendants — its background and border
-//! included — are one group, and the filter applies to that group's composed
-//! pixels. Edge mode is transparent black, and ink overflows the group's
-//! bounds by 3σ, which is what the walker inflates the group's layer bounds
-//! and the cull region by.
+//! A color adjustment composites a flat gray fill with `Compose::SrcAtop`
+//! inside the group's innermost effect layer, so it changes color only
+//! where the group has content and leaves alpha untouched. A clip open
+//! around the passes is composited as an isolated layer, so they read only
+//! the group's pixels. The mappings are behavioral, not colorimetric:
+//! `grayscale` removes HSL saturation instead of applying the spec's
+//! matrix; `brightness` below one leaks toward gray inside semi-transparent
+//! pixels, and above one has the right endpoints and compressed midtones.
+//! `saturate` above one is skipped because `Mix::Saturation` cannot
+//! oversaturate, and `contrast` above one because no flat blend gives a
+//! slope above one around the pivot.
 //!
-//! Two recorded approximations:
-//!
-//! - **Chain folding.** A second `blur()` in one list folds into the first by variance addition (σ²
-//!   sum): `blur(3px) blur(4px)` bakes one σ = 5 pass. That is exact for two *consecutive* blurs (a
-//!   gaussian convolved with a gaussian is a gaussian), and an approximation when a color pass sits
-//!   between them — the passes between two blurs are applied inside the one bake instead of between
-//!   the two.
-//! - **Isotropic σ under a transform.** The bake happens in device space, so σ is scaled by the
-//!   arithmetic mean of the two singular values of the group's local→viewport linear map (see
-//!   `walker::layer_blur_sigma`). Exact under rotation and uniform scale; a non-uniform scale or a
-//!   skew gets one isotropic σ where the spec's filter region would be anisotropic.
-//!
-//! # Color adjustments
-//!
-//! The walker calls [`apply`] at a group's scope close, inside the innermost
-//! effect layer, so each adjustment composites against exactly the group's
-//! own pixels. Blends are per-layer, so one adjustment =
-//! `push_layer(BlendMode::new(mix, Compose::SrcAtop), alpha, bounds)` +
-//! flat gray fill of `bounds` + `pop_layer` (`SrcAtop`: modify color where
-//! content exists, leave alpha untouched; with layer alpha `a` the covered
-//! result is `mix(c, gray)·a + c·(1−a)`). A clip open around them (a
-//! `clip-path`) holds these blend layers, so the display list composites it
-//! as an isolated layer and the passes read only the group's pixels.
-//!
-//! Mapping (recorded approximations — behavioral, not colorimetric):
-//! - `grayscale(f)`: gray fill with `Mix::Saturation`, alpha `f` (`grayscale(1)` ≡ `saturate(0)`;
-//!   HSL-saturation removal, not the spec's luminance-weighted matrix).
-//! - `saturate(f)`, `f < 1`: same as grayscale with alpha `1 − f`; `f ≥ 1`: `Mix::Saturation`
-//!   cannot oversaturate — skipped.
-//! - `brightness(f)`, `f < 1`: gray(`f`) fill with `Mix::Multiply` (`c·f` — exact for opaque
-//!   content; the opaque fill's `SrcAtop` composite leaks toward gray inside semi-transparent
-//!   pixels, where the spec would scale the premultiplied color). `f > 1`: gray(`1 − 1/f`) fill
-//!   with `Mix::Screen` (`c + (1−c)·(1−1/f)` — correct endpoints, compressed midtones).
-//! - `contrast(f)`, `f < 1`: gray(0.5) fill with `Mix::Normal` at alpha `1 − f` — the linear pivot
-//!   identity `c′ = c·f + 0.5·(1−f)` exactly (one normal pass at alpha `1 − f` *is* that affine
-//!   mix; it subsumes the `Mix::Multiply`-then-`Compose::Plus` two-pass derivation of the same
-//!   identity, whose `Plus` fill would also bleed gray over the zero-alpha parts of `bounds`). `f >
-//!   1` needs slope > 1 around the pivot, which no flat blend expresses — every coefficient of the
-//!   identity clamps out of range (multiply ≤ 1, additive ≥ 0, alpha ≥ 0) and the pass degenerates
-//!   to a no-op, so it is skipped (recorded clamp error).
-//!
-//! Filter *chains* parse in the fork (filter-effects-1 order); each
-//! function applies in list order — successive `SrcAtop` draws compose
-//! naturally.
-//!
-//! # `backdrop-filter`
-//!
-//! filter-effects-2 applies the same list to a *different* image: the
-//! Backdrop Root Image, which is everything painted before the element
-//! inside its nearest Backdrop Root ancestor, over the canvas when that root
-//! is the document's, cropped to the element's own border box. The split is
-//! the same one, and so is every pass, but the two halves land elsewhere:
-//! `before` is drawn inside the backdrop's own bake, over the whole bake
-//! rect, and `after` is drawn at compose time over the drawn backdrop,
-//! bounded by the element's rounded border box. Both halves
-//! travel as [`Pass`] values on the frame's filter side table rather than as
-//! a style the bake would have to re-read, because a bake runs on the
-//! painter's thread with no document in reach.
+//! `backdrop-filter` applies the same split and passes to the Backdrop Root
+//! Image. Both halves travel as [`Pass`] values on the frame's filter side
+//! table rather than as a style the bake would re-read, because a bake runs
+//! on the painter's thread with no document in reach.
 
 use std::ops::Range;
 

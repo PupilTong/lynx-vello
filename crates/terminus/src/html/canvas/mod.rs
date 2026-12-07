@@ -1,55 +1,28 @@
 //! HTML's `<canvas>` element (canvas.html, "The canvas element") as a
 //! placeholder for an `OffscreenCanvas` ("The `OffscreenCanvas` interface").
 //!
-//! [`Document::define_html_elements`] defines its component. HTML gives the
-//! element no UA rule of its own: it is a replaced element whose content is
-//! its bitmap, and here it presents a picture of its own
-//! ([`PictureKey::Id`], [`Document::set_picture`]), which makes its box a
-//! replaced one that generates no boxes for its children.
+//! HTML gives the element no UA rule of its own: it is a replaced element
+//! whose content is its bitmap, and here it presents a picture of its own,
+//! which makes its box a replaced one that generates no boxes for its
+//! children.
 //!
-//! # State
+//! Only HTML's none and placeholder context modes are built. `getContext()`
+//! and the `2d`, `bitmaprenderer`, `webgl` and `webgpu` modes are not built
+//! on the element: a canvas draws only what an `OffscreenCanvas` commits to
+//! it. The IDL `width` and `height` setters, which throw on a placeholder,
+//! are the embedder's script binding's; this module sees the content
+//! attributes only.
 //!
-//! Each element keeps, from its construction until it is freed, one
-//! [`PictureId`] and its *context mode*. Two of HTML's modes are built:
+//! A commit, from any thread, copies the `OffscreenCanvas`'s texture into the
+//! one the picture is drawn from, which the link holds a lease on for the
+//! element's life, and then publishes the new generation, so a painter never
+//! draws a commit half copied and the painter's own release of textures
+//! never takes this one. A size change reaches the element only in
+//! [`update_placeholders`] on the document's thread; how that call and the
+//! painter's wake are delivered is the embedder's.
 //!
-//! - **none**, the initial mode: the element has no rendering context and its bitmap is transparent
-//!   black, so the picture draws nothing. Its natural size is the numeric values of `width` and
-//!   `height` (the rules for parsing non-negative integers), 300 and 150 when absent or unparsable,
-//!   and follows every change of either attribute.
-//! - **placeholder**, after [`transfer_control_to_offscreen`]: the element shows what its
-//!   `OffscreenCanvas` commits through the [`CanvasFrames`] that call answered. A change of `width`
-//!   or `height` does nothing (HTML's attribute table, "placeholder: Do nothing"). The natural size
-//!   is the committed bitmap's: it changes when a bitmap of another size is committed, and then
-//!   only on the document's thread, in [`update_placeholders`].
-//!
-//! `getContext()` and the `2d`, `bitmaprenderer`, `webgl` and `webgpu`
-//! modes are not built on the element: a canvas draws only what an
-//! `OffscreenCanvas` commits to it. The IDL `width` and `height` setters, which throw on a
-//! placeholder, are the embedder's script binding's; this module sees the
-//! content attributes only.
-//!
-//! # Commits
-//!
-//! The `OffscreenCanvas`'s bitmap is a GPU texture
-//! ([`crate::render::canvas::Surface`]); its owner, on any thread, commits it
-//! with `Surface::commit`. The commit copies the texture into the one the
-//! picture is drawn from, which the link holds a lease on for the element's
-//! life, and then publishes the new generation, so a painter never draws a
-//! commit half copied and the painter's own release of textures never takes
-//! this one. It answers what it owes: a wake of the host that draws, and,
-//! for a bitmap whose size differs from the last committed, one call of
-//! [`update_placeholders`] on the document's thread. How either is delivered
-//! is the embedder's. Once the element is freed, a commit does nothing and
-//! owes nothing. A placeholder nothing was committed to draws nothing.
-//!
-//! # The 2D rendering context
-//!
-//! [`OffscreenCanvas`] is the `OffscreenCanvas`'s side: its size and its
-//! bitmap, committed here through [`OffscreenCanvas::commit`]. Its
-//! `OffscreenCanvasRenderingContext2D` is the [`Context2d`] that
-//! [`OffscreenCanvas::context_2d`] borrows ([`context2d`]), with `Path2D`,
-//! `CanvasGradient`, `CanvasPattern` and the image it draws. Neither needs a
-//! [`Document`], so they run on a thread that has none.
+//! [`OffscreenCanvas`] and its [`Context2d`] need no [`Document`], so they
+//! run on a thread that has none.
 
 mod context2d;
 mod offscreen;

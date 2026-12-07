@@ -1,19 +1,13 @@
 //! The box of an SVG `svg` element.
 //!
-//! Every SVG-namespace `svg` element is a replaced element: its subtree is
-//! drawn into its box rather than laid out, so it lays out as a leaf
-//! (`layout::host` forces `DisplayMode::Leaf` on replaced content) and its
-//! descendants generate no box. Its natural size follows its `width`,
-//! `height` and `viewBox` attributes by the rules an SVG image's root
-//! follows ([`vector_sizes`]: CSS Images 3 default sizing, 300 × 150 when
-//! nothing is authored), kept in step on
-//! creation and on every change of the three attributes through
-//! `Document::set_natural_size`.
+//! Every SVG `svg` element is a replaced element: its subtree is drawn into
+//! its box rather than laid out, so it lays out as a leaf and its
+//! descendants generate no box. Its natural size follows the rules an SVG
+//! image's root follows (CSS Images 3 default sizing).
 //!
-//! `width` and `height` are also CSS properties of `svg` (presentation
-//! attributes, [`super::presentation`]), so an authored size that is not an
-//! absolute length (`width="100%"`) sizes the box through CSS and gives the
-//! element no natural size on that axis.
+//! `width` and `height` are also CSS properties of `svg`, so an authored
+//! size that is not an absolute length (`width="100%"`) sizes the box
+//! through CSS and gives the element no natural size on that axis.
 
 use super::attributes::{absolute_length, vector_sizes, view_box};
 use crate::layout::{NaturalSize, Size};

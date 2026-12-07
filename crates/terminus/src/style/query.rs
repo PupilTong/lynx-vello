@@ -1,55 +1,26 @@
 //! DOM selector queries — `matches`, `closest`, `querySelector`, and
 //! `querySelectorAll` — answered against the node tree.
 //!
-//! The matching is Stylo's [`dom_apis`], the same generic implementation Gecko
-//! reaches through `Servo_SelectorList_QueryFirst`/`QueryAll` (see
-//! `nsINode::QuerySelector`) and Servo reaches through
-//! `scope_match_a_selectors_string`. It is generic over the `TElement`/
-//! `Element` traits [`Node`] already implements for the cascade, so a query
-//! resolves selectors exactly the way a stylesheet does — there is no second
-//! matcher here to drift from the first. Blitz's `blitz-dom` delegates the same
-//! way; the parse step is Servo's `SelectorParser::parse_author_origin_no_namespace`
-//! in all three.
+//! The matching is Stylo's [`dom_apis`], as in Gecko, Servo and Blitz, over
+//! the same `TElement` impl the cascade uses, so there is no second matcher
+//! to drift from the stylesheet one.
 //!
-//! Queries never run the invalidation-driven path
-//! ([`MayUseInvalidation::No`]), which is what Gecko
-//! (`const bool useInvalidation = false`) and Servo both pass: every query is a
-//! pre-order walk of the light tree with the full selector list matched at each
-//! element. That path is also the one whose scoping is unconditionally correct
-//! — `dom_apis` only reaches for invalidation when the root is a document or
-//! shadow root, and warns there that a scoped `#a div` query needs extra work
-//! it does not do.
+//! Queries never use the invalidation-driven path
+//! ([`MayUseInvalidation::No`]), as Gecko and Servo both pass: that path is
+//! the one whose scoping is unconditionally correct, since `dom_apis` warns
+//! that a scoped `#a div` query under invalidation needs extra work it does
+//! not do.
 //!
 //! Two indexes the browsers keep are deliberately absent, and [`dom_apis`]
-//! degrades to correct-but-linear behavior without either:
+//! degrades to correct-but-linear behaviour without them. There is no id map,
+//! because it would be a new side table on every mutation path, which this
+//! crate does not add without a benchmark that asks for it
+//! (`benches/query_selector.rs` measures the cost). There is no subtree bloom
+//! filter, so a query visits every descendant.
 //!
-//! - **No id map.** [`TDocument::elements_with_id`](stylo::dom::TDocument::elements_with_id) keeps
-//!   its default `Err(())`, so `#id` is a subtree walk filtered by `has_id` rather than a hash
-//!   lookup. Gecko and Servo maintain that index for `getElementById` and fragment navigation
-//!   anyway; here it would be a new side table on every mutation path, which this crate does not
-//!   add without a benchmark that asks for it. `benches/query_selector.rs::query_selector_id_*` is
-//!   that benchmark, and what it currently reports is the whole case: over 4,096 rows an id on the
-//!   last row costs about 350× the same query for an id on the first (~61 µs against ~0.17 µs per
-//!   query), and the walking side grows linearly with the tree while the early-exit side stays
-//!   flat.
-//! - **No subtree bloom filter.**
-//!   [`TElement::subtree_bloom_filter`](stylo::dom::TElement::subtree_bloom_filter) keeps its
-//!   default all-ones, so `bloom_may_have_hash` is always true, the `RejectSkippingChildren`
-//!   subtree skip never fires, and a query visits every descendant.
-//!   `benches/query_selector.rs::query_selector_all_class_absent` is the shape that pays for it: a
-//!   class present on no element still walks the whole tree, ~63 µs per query over 4,096 rows, all
-//!   of it work a populated filter would reject at the root.
-//!
-//! One parse-level gap is shared with the cascade rather than specific to
-//! queries: the vendored Servo selector parser keeps `parse_has` and
-//! `parse_nth_child_of` disabled, so `:has(...)` and `:nth-child(An+B of S)`
-//! — which current browsers parse and match — are reported as
-//! [`InvalidSelector`] here, exactly as a stylesheet rule using them is
-//! dropped at parse time.
-//!
-//! Shadow trees follow the spec by construction: a shadow root is not among its
-//! host's children, so a pre-order walk of the node tree never descends into
-//! one. Rooting a query at the shadow root itself queries that tree instead.
+//! `:has(...)` and `:nth-child(An+B of S)` are reported as
+//! [`InvalidSelector`], as a stylesheet rule using them is dropped, because
+//! the vendored selector parser keeps them disabled.
 
 use std::fmt;
 

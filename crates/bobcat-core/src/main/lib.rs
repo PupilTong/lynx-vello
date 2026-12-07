@@ -1,16 +1,12 @@
 //! Lynx main-thread ownership: the group's thread, and the views on it.
 //!
-//! The embedder's own thread starts this owner from `LynxGroup::new` and keeps
-//! every painter itself. This thread builds the script runtime and the style
-//! pool the group shares, and then adopts each view onto a task set of its
-//! own: [`page`] is where a view's boot, its command stream, its workers, its
-//! timers and the one boundary into JavaScript live.
+//! The embedder's own thread starts this owner and keeps every painter
+//! itself. This thread builds the script runtime and the style pool the group
+//! shares, and adopts each view onto a task set of its own.
 //!
 //! `bobcat-workers` is not this thread's. The group starts it beside this one
-//! and joins it after it; what arrives here is one sender and the flag that
-//! thread sets when it traps, and the three messages a realm sends on it —
-//! start a context, post to one, stop one — are the whole of what this
-//! thread does to it.
+//! and joins it after it; what this thread holds of it is one sender and the
+//! flag that thread sets when it traps.
 //!
 //! Tasks rather than one state machine for all of them. A view waiting for its
 //! entry parks on its own channels, so nothing it is waiting for can hold up a
@@ -20,9 +16,8 @@
 //! which is how a view learns that a sibling's entry into JavaScript may have
 //! finished its own imports.
 //!
-//! This thread is one engine thread of [`crate::jobs`], and [`group_task`] is
-//! the `main` future of its loop — a task like any other, so a view can attach
-//! and a finished one be joined while a sibling view's job is parked on a
+//! The group's own loop is a task like any other, so a view can attach and a
+//! finished one be joined while a sibling view's job is parked on a
 //! synchronous stylesheet.
 
 mod exposure;

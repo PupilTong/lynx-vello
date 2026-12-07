@@ -1,19 +1,10 @@
 //! Per-component CSS scoping by `css_id`, end to end.
 //!
-//! A hand-built `StyleInfo` with three fragments — 0 global, 1 and 2 scoped,
-//! each importing 0 the way the compiler emits them
-//! (lynx-stack `packages/tools/css-serializer/src/css/debundle.ts:64-146`) —
-//! travels the real path: the `.web.bundle` decoder, `lower_style`'s guard
-//! synthesis, `PageSource::register_with`, the view's first flush, stylo.
-//! The card's main-thread script marks elements with `__SetCSSId` and reads
-//! their computed style back through `__GetComputedStyleByKey`; any mismatch
-//! throws, and a thrown script fails the boot this test pumps.
-//!
-//! What it pins is web-core's behavior (`style_info_decoder.rs:193-221`,
-//! `element_apis/style_apis.rs:16-52`): a fragment's rules match only an
-//! element carrying its id or an importer's, a global rule matches every
-//! element, only the subject element's id matters for a complex selector, and
-//! re-marking an element restyles it.
+//! A hand-built `StyleInfo` with a global fragment and two scoped ones, each
+//! importing the global one the way the compiler emits them, travels the real
+//! path from the `.web.bundle` decoder to stylo, and the card's main-thread
+//! script checks computed styles itself, so a mismatch fails the boot this
+//! test pumps. What it pins is web-core's scoping behavior.
 #![cfg(not(target_arch = "wasm32"))]
 
 use std::sync::Arc;

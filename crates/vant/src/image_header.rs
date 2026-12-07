@@ -6,9 +6,8 @@
 //! with. The image pipeline needs the size, because the intrinsic size is a
 //! layout input the engine wants as soon as the bytes land, and because a
 //! platform decoder that downsamples during decode is asked for a target
-//! size it cannot compute without the source size. Everything here is a
-//! fixed-offset read or a marker walk over the header; the pixel data is
-//! never touched, which is what keeps this crate free of codecs.
+//! size it cannot compute without the source size. The pixel data is never
+//! touched, which is what keeps this crate free of codecs.
 
 use crate::mime::ImageFormat;
 

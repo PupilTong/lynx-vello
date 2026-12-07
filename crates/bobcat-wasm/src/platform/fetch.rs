@@ -5,16 +5,7 @@
 //! The browser's HTTP cache stands in for the byte tier here
 //! ([`Fetch::owns_http_cache`]), driven by the same [`CachePolicy`] through
 //! the request's cache mode; what it did is opaque, and nothing here asks.
-//! `Request::include_credentials` is the request's credentials mode
-//! `include`; otherwise the browser's default, `same-origin`, applies.
 //!
-//! The streaming GET ([`Fetch::open_stream`], what an `EventSource` reads) is
-//! the same request with an `AbortController`'s signal: it answers when
-//! `fetch` resolves with the final response's head, or fails when no head
-//! arrived within `Request::timeout` (timed by the Worker's `setTimeout`,
-//! `bobcat_resources::sleep`). [`BrowserStream::chunk`] is one `read()` of the
-//! body's reader, `None` when it is done or there is no body, and one
-//! failure when it rejects.
 //! Dropping the future or the stream aborts the request.
 
 use std::future::{Future, poll_fn};

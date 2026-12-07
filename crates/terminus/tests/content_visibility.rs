@@ -1,18 +1,14 @@
 //! `content-visibility: auto` relevance determination
 //! ([css-contain-2 §4.1](https://drafts.csswg.org/css-contain-2/#relevant-to-the-user)).
 //!
-//! Every case here goes through `Document::render`, never a bare `layout()`:
-//! relevance is determined by the *rendering update*, and an `auto` box no
-//! rendering update has reached skips its contents. The reveal happens inside
-//! the same commit, so one `render()` is always enough — no frame is ever
-//! published with a flip pending.
+//! Every case goes through `Document::render`, never a bare `layout()`:
+//! relevance is determined by the rendering update, and an `auto` box no
+//! rendering update has reached skips its contents. The reveal happens in the
+//! same commit, so one `render()` is always enough.
 //!
-//! Skipping is read two ways, and both matter. `text_block_size` is `None`
-//! for a label whose paragraph was never shaped (or whose shaped paragraph
-//! was thrown away when its row went back to skipping), which is the
-//! statement that skipping reaches all the way into the text engine rather
-//! than merely hiding a box. `rounded_layout` is the zero box for everything
-//! under a skipped row.
+//! Skipping is read two ways: an unshaped paragraph shows that skipping
+//! reaches into the text engine rather than merely hiding a box, and a zero
+//! rounded layout shows the boxes under a skipped row.
 
 #![allow(clippy::float_cmp, clippy::cast_precision_loss)]
 

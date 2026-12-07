@@ -166,8 +166,7 @@ Subsystems:
   (`transform-box` honoured; references through one id map over the root's
   light subtree; gradients per reference, `svg/gradient.rs`; group effects
   `svg/layers.rs`; attribute-only values `svg/attributes.rs`; `xml:space`
-  `svg/text.rs`); its module docs list the elements, values and drawing
-  rules. `svg/image.rs`: SVG images (see "Vector images" below).
+  `svg/text.rs`). `svg/image.rs`: SVG images (see "Vector images" below).
   `svg/present.rs`: an outermost `svg` element draws its recorded subtree
   as paint items of the ordinary visual order, painted into the frame's
   display list by the ordinary walk; it makes no vector draw and no

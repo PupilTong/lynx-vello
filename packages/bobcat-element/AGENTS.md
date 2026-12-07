@@ -76,7 +76,8 @@ host modules' contracts and is the authoritative list of what
 `src/canvas-host.d.ts` is the contract an embedder's native-module ES module
 (`lynx:<name>`) is written against, beside the built-in modules: the
 `BobcatCanvasNative` interface, `CanvasErrorName` and the canvas exports of
-`bobcat-internal:host`, with the member contract in its header. A change to a
+`bobcat-internal:host`; the member contract is in
+`crates/bobcat-core/docs/canvas.md`. A change to a
 canvas member's name, parameters or answer changes what embedder modules are
 written against: update `canvas-host.d.ts` and the member list in
 `crates/bobcat-core/docs/canvas.md` in the same change. A test in

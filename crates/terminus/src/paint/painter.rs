@@ -1,64 +1,36 @@
 //! Private document-owned scene builder.
 //!
-//! The painter walks DOM's private back-to-front visual order, applies the
-//! document Device's pixel ratio once at the root, threads clip chains and
-//! group-effect layers into the display list, and paints box fragments plus retained
-//! Parley glyph runs. It reads computed styles and rounded layouts directly
-//! from the same document, so viewport, scale, geometry, resources, and scene
-//! construction cannot be assembled from divergent owners. What it produces
-//! is an immutable [`CommittedFrame`] behind an `Arc`: retained here for the
+//! It reads computed styles and rounded layouts directly from the same
+//! document, so viewport, scale, geometry, resources and scene construction
+//! cannot be assembled from divergent owners. What it produces is an
+//! immutable [`CommittedFrame`] behind an `Arc`: retained here for the
 //! document's own hit queries, and published as-is to whichever thread
 //! composites and routes input without the document.
 //!
 //! Deliberate v1 limits (the compatibility bar is behavioral, not
-//! pixel-perfect):
+//! pixel-perfect; `docs/tracking/deviations.md` records the set):
 //!
-//! - `filter: blur()` bakes the group offscreen and blurs it on the GPU (`render/blur.rs`), which
-//!   costs four recorded approximations: sigma is isotropic, scaled by the arithmetic mean of the
-//!   two singular values of the group's local-to-viewport linear map, so a non-uniform scale or a
-//!   skew gets one sigma where the spec's filter region is anisotropic; `filter` is never exported
-//!   as a composite curve, so an animated blur recommits and re-bakes every tick; the bakes share a
-//!   device-pixel area budget and a group past it renders *unblurred* rather than not at all; and
-//!   several `blur()` functions in one list fold into the first by variance addition. Color filters
-//!   use blend-composite approximations; factors above one are only partially expressible.
-//! - `backdrop-filter` bakes the same way, over the prefix of the frame painted before the element
-//!   inside its nearest Backdrop Root, and carries every one of those approximations plus five of
-//!   its own: `will-change` roots are not honored, so a `backdrop-filter` element inside a
-//!   `will-change: opacity` wrapper sees through it (ruled; `isolation: isolate` is not in the
-//!   spec's Backdrop Root list at all, and is absent from the fork's grammar besides); the mirror
-//!   edge mode applies at the element's axis-aligned *device* bounding box, so a rotated element
-//!   mirrors at its bbox rather than at its rotated border box — which is what Chromium does; items
-//!   the walk culled are absent from the crop of an element straddling the viewport; there is no
-//!   composite curve; and an element past the shared area budget draws no backdrop at all, leaving
-//!   the *unfiltered* backdrop showing. `docs/tracking/deviations.md` records the set.
+//! - `filter` and `backdrop-filter` are never exported as composite curves, so an animated one
+//!   recommits and re-bakes every tick. The bakes share a device-pixel area budget: a group past it
+//!   renders unblurred, and an element past it draws no backdrop, leaving the unfiltered one
+//!   showing.
+//! - `backdrop-filter` does not honor `will-change` Backdrop Roots (ruled). Its mirror edge mode
+//!   applies at the element's axis-aligned device bounding box, which is what Chromium does, and
+//!   items the walk culled are absent from the crop of an element straddling the viewport.
 //! - Perspective-projected items use the affine map agreeing with the true projection at three
-//!   border-box corners because display-list transforms are affine; hit testing remains
+//!   border-box corners, because display-list transforms are affine; hit testing remains
 //!   projectively exact.
-//! - Lynx's `background-clip: border-area` skips its layer. `background-clip: text` uses
-//!   glyph-silhouette `SrcIn` sandwiches over descendant text; decorations and descendant
-//!   transforms are excluded.
-//! - Gradient-valued `color` fills glyph ink from the styled element's padding box. Decorations
-//!   remain solid through the fork's parallel color.
-//! - `text-shadow` paints offset and color but not blur; `overline` is compiled out of the Lynx
-//!   Stylo grammar.
-//! - `outline` paints a flush ring with its element. CSS2 Appendix E would batch outlines atop the
-//!   whole stacking context.
-//! - `mask-*` honors geometry longhands but paints only the first non-`none` image;
-//!   `mask-composite` is ignored and luminance mode is treated as alpha.
-//! - Replaced content honors `object-fit`, `object-position`, and `image-rendering`. Concrete size
-//!   comes from the node's natural size; `auto` maps to bilinear and `crisp-edges`/`pixelated` to
-//!   nearest sampling.
+//! - `background-clip: text` excludes decorations and descendant transforms.
+//! - `text-shadow` paints no blur.
+//! - `outline` paints a flush ring with its element, where CSS2 Appendix E would batch outlines
+//!   atop the whole stacking context.
+//! - `mask-composite` is ignored and luminance mode is treated as alpha.
 //! - The grammar has no `image-orientation`; the embedder's resource system is expected to apply
-//!   EXIF orientation before it reports natural size and serves pixels.
-//! - An SVG document used as an image (`<image src>`, `background-image`, `mask-image`) is recorded
-//!   from an isolated SVG document cascaded by stylo (`svg/image.rs`) and painted as vector paths
-//!   and glyph runs by the paint walk (`visual/svg.rs`, `paint/svg.rs`), and the painter bakes it
-//!   into a texture at the destination's device size. `image-rendering` samples that texture as it
-//!   samples a bitmap (`crisp-edges`/`pixelated` nearest, `auto` bilinear), which shows where the
-//!   texture is drawn at another size than it was baked at: under a compose-time transform, or
-//!   clamped to the renderable bound. Groups with a `mask` are skipped, `filter`s draw unfiltered,
-//!   patterns and nested `<image>`s paint nothing, and a `clipPath` with several children clips
-//!   with their concatenation rather than their union (`docs/svg-dom-design.md`).
+//!   EXIF orientation before it reports natural size.
+//! - An SVG image is baked into a texture at the destination's device size, so it is resampled
+//!   where drawn at another size. Within it, groups with a `mask` are skipped, `filter`s draw
+//!   unfiltered, patterns and nested `<image>`s paint nothing, and a `clipPath` with several
+//!   children clips with their concatenation rather than their union (`docs/svg-dom-design.md`).
 
 use std::sync::Arc;
 

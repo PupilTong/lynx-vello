@@ -1,20 +1,15 @@
 //! The Worker handles of a view's main-thread realms and their message
 //! channels.
 //!
-//! Every realm over the view's document has a [`WorkerOwner`] of its own: the
-//! page realm, and each of its `ShadowRealm` children, which get the same
-//! three `Worker` members over theirs. All of them share the view's
-//! [`ViewWorkers`]: the one channel every worker of the view reports on, and
-//! the table that says which child created which worker, so an event reaches
-//! the realm whose `Worker` object it is for. A worker no child recorded is
-//! the page realm's.
+//! Every realm over the view's document, the page realm and each of its
+//! `ShadowRealm` children, has a worker owner of its own, and all of them
+//! share one channel per view plus a table of which child created which
+//! worker, so an event reaches the realm whose `Worker` object it is for.
 //!
-//! JavaScript keeps weak references to Worker objects and releases a handle
-//! through `terminateWorker` when the object is collected or explicitly
-//! terminated. Each worker has its own cancellation scope. Releasing a view
-//! does not cancel those scopes: MTS first completes its JS disposal protocol.
-//! When a realm is released, its remaining senders close naturally: the page
-//! realm's with the view, a child's with the child.
+//! Releasing a view does not cancel the workers' cancellation scopes: MTS
+//! first completes its JS disposal protocol. When a realm is released, its
+//! remaining senders close naturally: the page realm's with the view, a
+//! child's with the child.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};

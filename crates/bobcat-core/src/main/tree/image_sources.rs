@@ -1,79 +1,29 @@
 //! The sources of the document's `image` and `svg` elements, which of them
 //! each element presents, and what their settling owes script.
 //!
-//! `terminus` offers two things here and knows nothing of the elements: a
-//! replaced box presents one picture at a natural size
-//! ([`terminus::link::Document::set_picture`]), and a URL can be asked for
-//! and its status learnt ([`terminus::link::Document::request_image`],
-//! [`terminus::link::Document::apply_image_events`]). An `image` element's
-//! two sources, the choice between them, its `load` and `error`, and the
-//! playback of an animated `src` are this module's.
+//! `terminus` presents one picture on a replaced box and loads URLs, and knows
+//! nothing of the elements; an `image`'s two sources, the choice between
+//! them, its `load` and `error`, and the playback of an animated `src` are
+//! this module's.
 //!
-//! # Two sources, one picture
+//! `src` and `placeholder` are concurrent requests, not a fallback chain: a
+//! placeholder is not what the element reaches for once its source fails
+//! (ruled 2026-09-17, `docs/tracking/media-resources.md`). A loaded `src`
+//! suppresses the placeholder for good, since a status never moves once
+//! settled. The natural size presented is always that of the picture
+//! presented, because `object-fit` resolves one against the other.
 //!
-//! An `image` names up to two sources: `src`, the picture it is for, and
-//! `placeholder`, the picture it shows until `src` has pixels. They are
-//! independent requests made at the same time — a placeholder is not what
-//! the element reaches for once its source fails (ruled 2026-09-17,
-//! `docs/tracking/media-resources.md`). The element presents its `src` while
-//! that is loaded, its `placeholder` while that is loaded and `src` is not,
-//! and otherwise whichever it names, which draws nothing until it loads. So a
-//! loaded `src` suppresses the placeholder for good, including one whose
-//! pixels land later: a source's status never moves once settled. The
-//! natural size presented is always that of the picture presented, because
-//! `object-fit` resolves one against the other.
+//! `loop-count` and `autoplay` are read when the entry that loaded an animated
+//! `src` ends, not at the load itself, because a `src` this document has
+//! already seen settles inside the `__SetAttribute` that writes it, which may
+//! come before the write of either attribute in the same batch. Playback
+//! requests are queued for the host; no frame or pixel is ever on this thread.
 //!
-//! An `svg` names one source, `src` or the synthetic source its `content` is
-//! filed under ([`terminus::link::Document::insert_image_document`]), and
-//! presents it from the moment it is named.
-//!
-//! # An animated `src`
-//!
-//! A URL picture of an animated source plays under the count its file
-//! states, on one playhead every draw of the URL shares, with no control: a
-//! CSS image, and an `image`'s `placeholder`. An `image` whose own `src`
-//! loads animated ([`ImageStatus::Bitmap`]'s `animated`) presents a picture
-//! of its own instead ([`PictureKey::Id`]) and asks the host to play the
-//! source's frames into it under a playhead of its own
-//! ([`PlaybackRequest::Play`]), with the policy its `loop-count` and
-//! `autoplay` give when the entry that loaded it ends: a later change of
-//! either takes effect at the next load. Read then rather than at the load
-//! itself because a `src` this document has already seen settles inside the
-//! `__SetAttribute` that writes it, which may come before the write of
-//! either attribute in the same batch. A `src` that changes ends the picture
-//! ([`PlaybackRequest::End`]), so the next one starts at the first frame,
-//! with no loop completed and not paused; so does a free. The element's UI
-//! methods send the four controls ([`Self::control`]), and the host's loop
-//! reports come back with the image reports ([`apply_image_events`]).
-//!
-//! The requests are queued here and handed to the host by the entry's
-//! epilogue ([`Self::take_playback`]); no frame and no pixel is ever on this
-//! thread.
-//!
-//! # Outcomes
-//!
-//! Only an element's own `src` produces an [`ImageOutcome`], which the
-//! runtime turns into an event. A placeholder is an interim picture the page
-//! did not ask about, so neither of its endings is an event, and its
-//! animation fires nothing; the type has no variant naming one.
-//!
-//! A source settles in one of two places: at the write that names it, when
-//! the document has already seen it settle (a second mount of a URL, which
-//! no report will name again), or when a report settles it
-//! ([`apply_image_events`]). The first happens inside the `__SetAttribute`
-//! that wrote the attribute, so the components queue it rather than
-//! dispatch it; the second is queued by the runtime for the same epilogue.
-//! An animated `src` owes [`ImageOutcome::StartPlay`] before its `load`, in
-//! both places, which is a `startplay` when the policy its picture was
-//! played under plays from the start ([`ImageSources::autoplays`]).
-//!
-//! # Lifetime
-//!
-//! The record of an element goes when the element is freed
-//! ([`terminus::link::CustomElement::freed`]), so a report that lands after
-//! a free names no stale id, and the picture it played ends. The replaced
-//! box's own hold on what it presents is `terminus`'s, released by the same
-//! free.
+//! Only an element's own `src` produces an outcome: a placeholder is an
+//! interim picture the page did not ask about, so its endings and its
+//! animation fire nothing. An outcome known at the write is queued rather
+//! than dispatched, because it happens inside a JavaScript call. An element's
+//! record goes when the element is freed, so a late report names no stale id.
 
 use std::cell::RefCell;
 use std::rc::Rc;

@@ -1,17 +1,14 @@
 //! Lynx views and the groups they share a thread with: the embedder's
 //! handles, and the vocabulary of the one thread boundary they cross.
 //!
-//! A view has two owners. The embedder's own thread — whichever one created
-//! the [`LynxGroup`] — holds the view: it owns the host's resource system,
-//! services it, and drains lifecycle events, all inside the calls the
-//! embedder makes. The Lynx main thread owns each document and each script
-//! realm, and belongs to the group rather than to any one view.
+//! A view has two owners. The embedder's own thread holds the view and
+//! services the host's resource system inside the calls the embedder makes.
+//! The Lynx main thread owns each document and each script realm, and
+//! belongs to the group rather than to any one view.
 //!
-//! Pixels are a third party. A [`Painter`](crate::Painter) is built
-//! separately, on the same embedder thread, and observes a view's frames for
-//! as long as it is attached to it; a view can outlive its painter and a
-//! painter can outlive its view. The sibling `paint` and `main` modules hold
-//! those two, and this one holds the handles that join them.
+//! Pixels are a third party: a [`Painter`](crate::Painter) is built
+//! separately and observes a view's frames while attached to it, so a view
+//! can outlive its painter and a painter can outlive its view.
 
 use std::cell::RefCell;
 use std::fmt;

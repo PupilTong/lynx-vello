@@ -1,16 +1,11 @@
 //! Run-level parameter vocabulary of a paragraph, and its parley translation.
 //!
 //! Plain resolved-value structs instead of the box-protocol wire format or a
-//! trait over `ComputedValues`: the Lynx grammar is narrower than stylo's —
-//! there is no `word-spacing`, and `white-space-collapse` has the three values
-//! [`WhiteSpaceCollapse`] names — so small enums make the unsupported states
-//! unrepresentable instead of mapped and ignored. Font values stay stylo
-//! types: they are already seldon public API, cheap to own, and their parley
-//! translation is shared with the measurement path.
-//!
-//! Paragraph-wide values belong to each consumer: the Lynx block's are
-//! `crate::text::block::BlockStyle`. What every consumer hands the shaper is
-//! a [`BreakStyle`], the line-breaking values parley keeps on each style.
+//! trait over `ComputedValues`: the Lynx grammar is narrower than stylo's, so
+//! small enums make the unsupported states unrepresentable instead of mapped
+//! and ignored. Font values stay stylo types: they are already seldon public
+//! API, cheap to own, and their parley translation is shared with the
+//! measurement path.
 
 use std::borrow::Cow;
 

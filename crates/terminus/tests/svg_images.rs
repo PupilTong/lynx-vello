@@ -1,25 +1,11 @@
-//! SVG documents as vector images: `<image src>`, `background-image` and
-//! `mask-image` naming an SVG document, and an element handed a document as
-//! its markup (`Document::insert_image_document` and the source it answers
-//! presented with `Document::set_picture`, what the Lynx `<svg content>`
-//! does), over the full test pipeline —
-//! `prime_radiant::TestImages::insert_svg` parses a document and reports it the
-//! way a host does, `prime_radiant::pump_images` hands an element's markup to the
-//! store as a document request, which parses it the same way,
-//! `Document::apply_image_events` files either in the registry, the paint
-//! walk records one vector draw per visible tile, and
-//! the headless renderer's raster cache bakes each draw's texture before the
-//! frame composes.
+//! SVG documents as vector images (`<image src>`, `background-image`,
+//! `mask-image`, and an element handed a document as its markup, as the Lynx
+//! `<svg content>` does) over the full test pipeline.
 //!
 //! The captures pin that a vector image is never read through
-//! `FrameImages`, and the structural tests the natural size layout reads
-//! and the synthetic source markup is filed under; the per-tile op emission
-//! and the empty-document rule are unit tests beside the producers
-//! (`paint/background.rs`), the registry's half of the synthetic source unit
-//! tests beside it (`render/image.rs`). The goldens under
-//! `tests/screenshots/svg/` are regression goldens of our own output, not
-//! browser references. Refresh with:
-//! `PRIME_RADIANT_UPDATE_SNAPSHOTS=1 cargo test -p terminus --test svg_images`.
+//! `FrameImages`; per-tile op emission and the empty-document rule are unit
+//! tests beside their producers. The goldens are regression goldens of our
+//! own output, not browser references.
 
 #[path = "support/html.rs"]
 mod html;

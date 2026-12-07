@@ -2,42 +2,23 @@
 //! ([`ImageFrames`]), the timeline playback makes of it ([`Timeline`]), and
 //! the playhead that walks it ([`Playhead`]) under a [`PlayPolicy`].
 //!
-//! Everything here is synchronous and reads no clock. A caller passes the
-//! time as a [`Duration`] since an origin of its own choosing, the same
-//! origin for every call on one playhead, and is answered with instants on
-//! that same scale.
+//! Everything here is synchronous and reads no clock: a caller passes the
+//! time since an origin of its own choosing.
 //!
-//! # The rules a playhead keeps
+//! A frame delay of 10 ms or less plays as 100 ms, the rule every browser
+//! applies to GIF, APNG and animated WebP alike. A playhead advances only
+//! while drawn, and a frame that is not ready when it is due is waited for
+//! rather than skipped, so a playhead that plays N loops completes exactly
+//! N.
 //!
-//! - **A frame delay of 10 ms or less plays as 100 ms** ([`played_delay`]), the rule every browser
-//!   applies to GIF, APNG and animated WebP alike.
-//! - **It advances only while drawn.** Time does not pass for it otherwise: a playhead that stops
-//!   being drawn keeps the frame it is on and the time that frame had already been shown, and
-//!   continues from there when it is drawn again ([`Playhead::set_drawn`]).
-//! - **A frame that is not ready when it is due is waited for.** Frames are never skipped:
-//!   [`Playhead::advance`] moves at most one frame per call, and only onto a frame its caller says
-//!   is ready. So a playhead that plays N loops completes exactly N, and
-//!   [`Playhead::loops_completed`] counts them.
-//! - **After the last loop of a finite count the last frame stays shown**, and the playhead is
-//!   finished: it has no next change.
+//! A [`PlayPolicy`] is everything two semantics may differ in, so that a CSS
+//! image playing the count its file states and an element with a control
+//! surface of its own drive the same playhead.
 //!
-//! # Policies
-//!
-//! A [`PlayPolicy`] is everything two semantics may differ in: how many
-//! times the frames play, and whether the playhead starts paused. A CSS
-//! image plays the count its file states and starts playing
-//! ([`PlayPolicy::stated`]); an element with a control surface of its own
-//! builds a policy from its own attributes and drives the same playhead
-//! with the four [`Control`]s ([`Playhead::control`]).
-//!
-//! # Position and the frame shown
-//!
-//! A playhead's position is the frame it plays from; the frame shown is the
-//! one whose pixels are drawn. They are the same frame except after
-//! [`Control::Stop`], which moves the position to the first frame and leaves
-//! the frame shown where it was: the next [`Control::Resume`] or
-//! [`Control::Restart`] shows the first frame. [`Playhead::steps`] counts
-//! changes of the frame shown, so a stop changes no pixels.
+//! A playhead's position (the frame it plays from) and the frame shown
+//! differ only after [`Control::Stop`], which moves the position to the
+//! first frame and leaves the frame shown where it was, so a stop changes
+//! no pixels.
 
 use std::num::NonZeroU32;
 use std::sync::Arc;

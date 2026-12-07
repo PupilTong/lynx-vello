@@ -1,38 +1,21 @@
 //! Lynx text-block layout: one flattened paragraph with inline atomic boxes.
 //!
-//! This is the standalone home of Lynx `<text>` layout semantics — the
-//! flattened single paragraph, atomic inline views and images,
-//! `text-maxline` / `text-maxlength` / `text-overflow` truncation with
-//! inline-truncation content, and the per-line data the `layout` event
-//! reports — implemented on the shared parley paragraph core
-//! ([`crate::text::paragraph`]). It takes its own parameter structs instead of
-//! [`LayoutInput`](crate::tree::LayoutInput): the capabilities that define it
-//! are element attributes and Lynx-specific grammar with no home in the box
-//! wire format. The behavioral ground truth is recorded in
-//! `docs/tracking/css-text.md`; the web reference implementation's truncation
-//! algorithm is the only inspectable one and this module follows it.
+//! This is the standalone home of Lynx `<text>` layout semantics, on the
+//! shared parley paragraph core ([`crate::text::paragraph`]), which owns
+//! shaping and breaking; this module adds only what a Lynx `<text>` has:
+//! `text-maxline` / `text-maxlength` truncation, the `layout` event's per-line
+//! reports and the Lynx answers of source-range queries. It takes its own
+//! parameter structs instead of [`LayoutInput`](crate::tree::LayoutInput):
+//! the capabilities that define it are element attributes and Lynx-specific
+//! grammar with no home in the box wire format. The web reference
+//! implementation's truncation algorithm is the only inspectable one, and
+//! this module follows it (`docs/tracking/css-text.md`).
 //!
-//! Shaping, breaking, whitespace collapsing, the source map, tab stops, atom
-//! `vertical-align` and the break memo are the paragraph core's
-//! ([`crate::text::paragraph`]); this module adds what only a Lynx `<text>`
-//! has: the `text-maxline` / `text-maxlength` limits and the truncation they
-//! drive (`truncate`), the per-line reports of the `layout` event, the
-//! hidden-box outcome of a cut, and the Lynx answers of the source-range
-//! queries (`range`).
-//!
-//! Mutation tiers, cheapest to dearest:
-//!
-//! - **Re-position** — reading a finished layout costs nothing; positions are assembled once per
-//!   [`TextBlock::probe`] or [`TextBlock::commit`] call.
-//! - **Re-break** — a new width, or [`TextBlock::set_box_size`], re-breaks the retained shaped
-//!   layout in place through `edit_inline_box`; shaping is not re-run. A repeated `layout` at
-//!   unchanged inputs is a no-op. The one exception is a paragraph with preserved tabs
-//!   (`white-space-collapse: preserve`): a break that moves a tab to a different place on its line
-//!   moves its tab stop, which re-shapes (`tab`).
-//! - **Re-shape (bounded)** — a truncating layout builds one extra display layout over the visible
-//!   prefix plus the tail; the inline-truncation content's own width is shaped once and cached.
-//! - **Rebuild** — changed text or styles mean a new [`TextBlock`]; there is no in-place path,
-//!   matching parley's own mutability contract.
+//! A new width re-breaks the retained shaped layout in place rather than
+//! re-shaping, except where a preserved tab moves to a different stop. A
+//! truncating layout shapes one extra display layout. Changed text or styles
+//! mean a new [`TextBlock`]; there is no in-place path, matching parley's own
+//! mutability contract.
 
 mod range;
 mod style;

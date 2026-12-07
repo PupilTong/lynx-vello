@@ -3,26 +3,15 @@
 //! painter's answer for those pictures.
 //!
 //! The element and its link are `terminus`'s
-//! ([`terminus::link::html::canvas`]): `transferControlToOffscreen()` puts a
-//! canvas in placeholder mode and answers its [`CanvasFrames`]. What is not
-//! a DOM concept is here. [`transfer_control_to_offscreen`] registers the
-//! link in the view's [`CanvasPictures`], which the view's main side and its
-//! seat share by `Arc`, and answers a [`CanvasPresenter`]: the canvas's owner
-//! on any thread — `bobcat-main`, `bobcat-workers` — commits its bitmap
-//! through it ([`CanvasPresenter::commit`]). The commit copies the canvas's
-//! texture into the picture's on the GPU, then wakes the view's host when a
-//! wake is owed and, for a bitmap of a new size, sends `bobcat-main` one
-//! [`ToMain::CanvasResized`] so the document applies the size
-//! ([`update_placeholders`]). The painter answers a registered picture from
-//! its link ([`ViewImages`]): the generation of the newest commit, whose
-//! pixels are already in the texture it draws; there is never a frame to
-//! take. Every other picture is asked of the embedder's store.
+//! ([`terminus::link::html::canvas`]); what is not a DOM concept is here.
+//! The owner commits from any thread by copying the canvas's texture into
+//! the picture's on the GPU, so the painter answers a registered picture
+//! with the generation of the newest commit and there is never a frame to
+//! take.
 //!
 //! A canvas never transferred has no entry: its picture is asked of the
 //! embedder's store, which knows nothing of it, and so draws nothing and is
 //! not waited for. Neither is a placeholder nothing was committed to.
-//!
-//! [`update_placeholders`]: terminus::link::html::canvas::update_placeholders
 
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 

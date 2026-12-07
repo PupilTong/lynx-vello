@@ -1,15 +1,9 @@
 //! The browser's [`Platform`]: what `bobcat-resources` is built over in the
 //! Render Worker.
 //!
-//! - [`BrowserFetch`]: the Render Worker's own `fetch`, whose HTTP cache is the only byte tier.
-//! - [`BrowserDecoder`]: the Render Worker's own `createImageBitmap` and `WebCodecs`
-//!   `ImageDecoder`, whose frames are [`BrowserFrame`]s: `ImageBitmap`s the painter copies straight
-//!   into a texture.
-//! - [`BrowserMedia`]: the video player, an `HTMLVideoElement` on the page's main thread whose
-//!   `VideoFrame`s are transferred here and copied into a texture the same way.
-//! - [`BrowserSockets`]: the Render Worker's own `WebSocket`.
-//! - The code cache's store: a [`CacheStore`] over one cache of the web Cache API, so compiled
-//!   scripts outlive the page and are shared by every tab of the origin.
+//! The Render Worker's own `fetch` HTTP cache is the only byte tier. The code
+//! cache's store is a [`CacheStore`] over the web Cache API, so compiled
+//! scripts outlive the page and are shared by every tab of the origin.
 //!
 //! Building the platform never fails: a store that cannot be opened, or a
 //! decoder that cannot be reached, is left out and described in the notes

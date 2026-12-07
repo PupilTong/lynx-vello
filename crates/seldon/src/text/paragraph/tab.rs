@@ -1,26 +1,15 @@
-//! Preserved tabs: the advance to the next tab stop.
+//! Preserved tabs: the advance to the next tab stop (css-text-3 §4.1.2
+//! rule 2, and §4.2 `tab-size`).
 //!
-//! css-text-3 §4.1.2 `#white-space-phase-2`, rule 2 (css-text-4 keeps it): a
-//! preserved tab is rendered as a horizontal shift that lines up the start
-//! edge of the next glyph with the next tab stop, skipping to the stop after
-//! it when the shift would be less than `0.5ch`. Tab stops sit at multiples of
-//! the tab size from the starting content edge, and the tab size is
-//! `tab-size` times the advance of the space character including
-//! `letter-spacing` (§4.2 `#tab-size-property`; Lynx has no `word-spacing`).
-//!
-//! The normalizer emits each preserved tab as one space with a span of its
-//! own; this module decides how much `letter-spacing` that span adds so the
-//! space's advance becomes the shift. The shift depends on where the tab sits
-//! on its line, which depends on the line breaks, so it is settled at break
-//! time against the lines parley actually committed: the block breaks,
-//! [`resolve`] reads each tab's position, and when an advance moved the block
-//! re-shapes and breaks again. A paragraph without preserved tabs never gets
-//! past the first emptiness check.
+//! The normalizer emits each preserved tab as one space; this module decides
+//! how much `letter-spacing` that space adds so its advance becomes the
+//! shift. The shift depends on where the tab sits on its line, which depends
+//! on the line breaks, so it is settled at break time against the lines
+//! parley actually committed, re-shaping when an advance moved.
 //!
 //! Recorded simplifications:
 //!
-//! - `tab-size` is fixed at its initial value, [`TAB_SIZE`]: the fork does not parse the property
-//!   under `lynx` (`vendor/stylo/style/tests/lynx_disabled_properties.rs`).
+//! - `tab-size` is fixed at its initial value: the fork does not parse the property under `lynx`.
 //! - The space advance and `ch` are the tab's own run's font, where the spec names the font of the
 //!   tab's nearest block container; they differ only when a nested text element changes the font of
 //!   the run holding the tab.
@@ -31,17 +20,12 @@
 //! - A tab is shaped as a space, so `text-align: justify` stretches it like one; stops are decided
 //!   before alignment.
 //!
-//! A native Lynx `<text>` places its stops differently ([`TabStops::Native`]):
-//! Android's `Layout` puts one every `TAB_INCREMENT` = 20px and advances a tab
-//! to the first stop strictly past its position, with no minimum shift (AOSP
-//! `Layout.java:3714`, minikin's `nextTab`), by the exact formula
-//! [`native_tab_shift`] carries. The position is measured from the start of
-//! the line's text, after the leading indent: Lynx applies `text-indent` as
-//! a `LeadingMarginSpan.Standard(indent, 0)`
-//! (`lynx/platform/android/lynx_android/src/main/java/com/lynx/tasm/behavior/shadow/text/
-//! TextShadowNode.java:295-298`), a margin outside the text `TextLine` measures a tab's position
-//! in, so an indented line's stops sit at the indent plus multiples of 20. iOS and
-//! Harmony leave tabs to their platform text engines; this follows Android.
+//! A native Lynx `<text>` places its stops differently ([`TabStops::Native`]),
+//! following Android's `Layout`: a stop every 20px, a tab advancing to the
+//! first stop strictly past its position, with no minimum shift, measured
+//! after the leading indent because Lynx applies `text-indent` as a
+//! `LeadingMarginSpan` outside the text. iOS and Harmony leave tabs to their
+//! platform text engines; this follows Android.
 
 use parley::{BreakReason, Layout, PositionedLayoutItem};
 

@@ -1,43 +1,22 @@
 //! The display list: what the paint walk records, what a committed frame
 //! retains, and what the rasterizer replays (`render::sparse`).
 //!
-//! It holds drawing semantics, not a bit stream. A fill or stroke keeps its
-//! shape as the shape it was recorded as — a rectangle stays a [`Rect`], a
-//! rounded rectangle a [`RoundedRect`], anything else a path — together with
-//! its transform, its paint and the paint's own transform. A clip keeps
-//! whether it has to stay an isolated layer ([`Item::PushClip`]); a layer
-//! keeps its blend mode and alpha; a glyph run keeps its font, size,
-//! transforms, synthetic bold amount ([`GlyphRun::embolden`]) and how its
-//! color glyphs draw ([`ColorGlyphs`]: in their own colors, or as their
-//! alpha filled with the run's paint, which a `text-shadow` pass and a
-//! gradient `color` record); an image
-//! keeps its pixels' handle
-//! and sampler, a baked texture its id ([`Texture`]); a gradient is shared by
-//! reference, so a list that copies it ([`DisplayList::append`]) copies no
-//! stops.
+//! It holds drawing semantics, not a bit stream: a shape stays the shape it
+//! was recorded as, and a gradient is shared by reference, so a list that
+//! copies it copies no stops.
 //!
-//! Transforms, rounded-rectangle radii, paths, glyphs and variation
-//! coordinates live in arenas the items index, a run of items under one
-//! transform sharing its entry. That keeps an item small, and appending one
-//! list to another — the compose program's per-frame assembly of a committed
-//! frame's fragments — copies items and arena slices, maps each distinct
-//! transform once, and allocates nothing per item.
+//! Transforms, radii, paths, glyphs and variation coordinates live in arenas
+//! the items index. That keeps an item small, and appending one list to
+//! another, the compose program's per-frame assembly, copies items and
+//! arena slices, maps each distinct transform once, and allocates nothing
+//! per item.
 //!
-//! The recording calls mirror the drawing model the paint modules were
-//! written against: shapes under a transform, a layer stack of clips and
-//! group layers, and glyph runs built by a [`DrawGlyphs`] builder. Every
-//! clip and layer pushed is popped by the matching [`DisplayList::pop_layer`].
-//!
-//! A list the compose program retains as a fragment is sealed
-//! ([`DisplayList::seal_bounds`]): its items are cut into chunks of a few
-//! items each, every cut where no clip or layer is open, and each chunk
-//! keeps a bound on where its items can put ink in the list's space. The
-//! rasterizer turns every path it is given into strips, whether or not it
-//! lands on the target, so the per-frame assembly appends only the chunks
-//! whose bound, under the fragment's compose transform, reaches what the
-//! target shows ([`DisplayList::append_visible`]). A chunk opens and closes
-//! its own clips and layers, so leaving one out leaves the layer stack
-//! balanced.
+//! A sealed list is cut into chunks of a few items, every cut where no clip
+//! or layer is open, each with a bound on its ink. The rasterizer turns
+//! every path it is given into strips whether or not it lands on the
+//! target, so the assembly appends only the chunks whose bound reaches what
+//! the target shows; a chunk opens and closes its own clips and layers, so
+//! leaving one out keeps the layer stack balanced.
 
 use std::ops::Range;
 use std::sync::Arc;

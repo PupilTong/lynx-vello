@@ -1,16 +1,10 @@
 //! [`NativeFetch`]: the [`Fetch`] of macOS and Linux — `file:` URLs from the
 //! local filesystem and `http(s)` through libcurl loaded at runtime.
 //!
-//! Its streaming GET ([`Fetch::open_stream`], what an `EventSource` reads) is
-//! `http(s)` only: every other scheme fails with `UnsupportedScheme`. Each
-//! stream is one libcurl transfer on a `bobcat-event-stream` thread of its
-//! own, not the executor's blocking pool, whose bounded threads a long-lived
-//! stream would hold. The future answers when the transfer hands over the
-//! final head; [`NativeStream::chunk`] reads the body from a bounded channel,
-//! answering `None` at its end and one `Failure` when the transfer failed
-//! after the head. Dropping the future or the stream ends the transfer
-//! within about a second. `Request::include_credentials` is ignored: this
-//! libcurl keeps no cookie store.
+//! Each streaming GET (what an `EventSource` reads) is one libcurl transfer
+//! on a thread of its own, not the executor's blocking pool, whose bounded
+//! threads a long-lived stream would hold. `Request::include_credentials` is
+//! ignored: this libcurl keeps no cookie store.
 
 use std::future::Future;
 use std::time::Duration;
