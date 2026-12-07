@@ -4401,3 +4401,121 @@ fn anchor_scroll_change_rebuilds_or_invalidates_paint_order() {
     );
     assert_eq!(h.doc.dom.visual_dirty_level(), VisualDirty::Clean);
 }
+
+#[test]
+fn fresh_frame_leaves_hit_chunks_unbuilt_until_first_hit_query() {
+    let mut h = Harness::new(&format!(
+        "{PAGE}
+         .box {{ width: 80px; height: 80px; }}"
+    ));
+    let root = h.root();
+    let child = h.el(root, "view.box");
+
+    let built = h.doc.dom.build_paint_order();
+    assert!(built.hit_chunks.get().is_none());
+
+    let frame = h.doc.dom.commit();
+    assert!(frame.order.hit_chunks.get().is_none());
+
+    assert_eq!(
+        h.doc.dom.elements_from_point(Point2D::new(40.0, 40.0)),
+        vec![child, root]
+    );
+    assert!(frame.order.hit_chunks.get().is_some());
+}
+
+#[test]
+fn spatial_chunks_match_naive_scan_across_220_items_and_mixed_spaces() {
+    let mut h = Harness::new(
+        "page { display: flex; flex-direction: column; width: 800px; height: 600px; }
+         .scroller { display: flex; flex-direction: column; overflow: scroll;
+                     width: 400px; height: 400px; }
+         .row { display: flex; flex-shrink: 0; width: 120px; height: 24px; margin-top: -4px; }
+         .rot { transform: rotate(12deg); }
+         .persp { perspective: 200px; }
+         .tilted { transform: rotateX(25deg); }
+         .sticky { position: sticky; top: 10px; width: 120px; height: 24px;
+                   flex-shrink: 0; }
+         .ghost { pointer-events: none; }",
+    );
+    let root = h.root();
+    let scroller = h.el(root, "view.scroller");
+    let sticky = h.el(scroller, "view.sticky");
+    let persp = h.el(scroller, "view.persp");
+    for i in 0..230 {
+        let class = match i % 5 {
+            0 => "view.row.rot",
+            1 => "view.row.ghost",
+            2 => "view.row.tilted",
+            _ => "view.row",
+        };
+        let parent = if i % 5 == 2 { persp } else { scroller };
+        h.el(parent, class);
+    }
+    let _ = sticky;
+    h.doc.dom.layout();
+    h.doc
+        .dom
+        .scroll_to(scroller, euclid::default::Vector2D::new(0.0, 1500.0));
+    h.doc.dom.render();
+
+    let frame = h.doc.dom.committed_frame().expect("frame committed");
+    assert!(frame.order.hit_chunks.get().is_none());
+    assert!(
+        frame.order.hit_chunks().len() >= 7,
+        "230+ items must span at least 7 spatial chunks, got {}",
+        frame.order.hit_chunks().len()
+    );
+
+    let offsets = |slot: &crate::visual::ScrollSlot| Some(h.doc.dom.scroll_offset(slot.node));
+    let ratio = h.doc.dom.device_pixel_ratio();
+    let animations = frame.order.sample_animations(None, &offsets);
+    let stickies = frame.order.sample_stickies(ratio, &offsets);
+    let anchored = frame
+        .order
+        .sample_anchored(&animations, &stickies, ratio, &offsets);
+    let samples = frame
+        .order
+        .space_samples(&animations, &stickies, &anchored, ratio, &offsets);
+
+    let naive_elements = |pt: Point2D<f32>| -> Vec<NodeId> {
+        let mut ctx = super::hit::HitContext::new(&samples);
+        let mut out = Vec::new();
+        for item in frame.order.hit_testable_items().iter().rev() {
+            if let Some(node) = frame.order.item_hit(item, pt, &mut ctx)
+                && h.doc.dom.contains_node(node)
+            {
+                let target = h.doc.dom.hit_target(node);
+                if !out.contains(&target) {
+                    out.push(target);
+                }
+            }
+        }
+        out
+    };
+
+    for row in 0_u16..24 {
+        for col in 0_u16..12 {
+            let pt = Point2D::new(f32::from(col) * 37.0 + 3.0, f32::from(row) * 23.0 + 2.0);
+            let expected = naive_elements(pt);
+            let got_all = h.doc.dom.elements_from_point(pt);
+            assert_eq!(got_all, expected, "elements_from_point mismatch at {pt:?}");
+            let got_first = frame
+                .order
+                .first_element_at(&h.doc.dom, pt, &offsets, ratio);
+            assert_eq!(
+                got_first,
+                expected.first().copied(),
+                "first_element_at mismatch at {pt:?}"
+            );
+            let raw_hit = frame
+                .hit(pt, &offsets, None)
+                .map(|t| h.doc.dom.hit_target(t.node));
+            assert_eq!(
+                raw_hit,
+                expected.first().copied(),
+                "frame.hit mismatch at {pt:?}"
+            );
+        }
+    }
+}

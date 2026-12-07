@@ -72,7 +72,7 @@ mod tests;
 pub(crate) mod timing;
 pub(crate) mod transform;
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use euclid::default::{Point2D, Rect, Size2D, Transform3D, Vector2D};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -112,6 +112,7 @@ pub(crate) struct PaintOrder {
     auto_boxes: Vec<AutoBox>,
     snap_points: Vec<SnapPoint>,
     matrices: Vec<Transform3D<f32>>,
+    hit_chunks: OnceLock<Vec<HitChunk>>,
     initial_targets: Vec<InitialTarget>,
     auto_scroll_requests: Vec<(NodeId, AutoScrollRequest)>,
     inert_floor: Option<usize>,
@@ -232,7 +233,6 @@ impl FrameBuffers {
     pub(crate) fn hit_capacities(&self) -> usize {
         self.clip_paths.capacity()
     }
-
     pub(crate) fn assert_empty(&self) {
         debug_assert!(
             self.items.is_empty()
@@ -312,6 +312,7 @@ impl PaintOrder {
             auto_boxes: Vec::new(),
             snap_points: Vec::new(),
             matrices: Vec::new(),
+            hit_chunks: OnceLock::new(),
             initial_targets: Vec::new(),
             auto_scroll_requests: Vec::new(),
             inert_floor: None,
@@ -357,6 +358,11 @@ impl PaintOrder {
     #[must_use]
     pub(crate) fn clips(&self) -> &[ClipNode] {
         &self.clips
+    }
+
+    #[must_use]
+    pub(crate) fn hit_chunks(&self) -> &[HitChunk] {
+        self.hit_chunks.get_or_init(|| self.build_hit_chunks())
     }
 
     #[must_use]
@@ -663,6 +669,18 @@ pub(crate) struct PaintItem {
     pub(crate) space: Option<u32>,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct HitChunk {
+    pub(crate) start: u32,
+    pub(crate) end: u32,
+    pub(crate) space: Option<u32>,
+    pub(crate) min_x: f32,
+    pub(crate) min_y: f32,
+    pub(crate) max_x: f32,
+    pub(crate) max_y: f32,
+    pub(crate) unbounded: bool,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct ClipPathNode {
     pub(crate) parent: OptIndex,
@@ -936,13 +954,8 @@ impl<T> Document<T> {
     pub fn elements_from_points(&self, points: &[Point2D<f32>]) -> Vec<Vec<NodeId>> {
         let offsets = |slot: &ScrollSlot| Some(self.scroll_offset(slot.node));
         let ratio = self.device_pixel_ratio();
-        self.with_rendered_frame(|frame| {
-            points
-                .iter()
-                .map(|point| frame.elements_at(self, *point, &offsets, ratio))
-                .collect()
-        })
-        .unwrap_or_else(|| vec![Vec::new(); points.len()])
+        self.with_rendered_frame(|frame| frame.elements_at_points(self, points, &offsets, ratio))
+            .unwrap_or_else(|| vec![Vec::new(); points.len()])
     }
 
     pub(crate) fn rendered_element_at(&self, point: Point2D<f32>) -> Option<NodeId> {
