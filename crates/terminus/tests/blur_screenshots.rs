@@ -1,29 +1,19 @@
-//! Golden screenshots of `filter: blur()` (pages 1-4) and `backdrop-filter`
-//! (pages 5-6).
+//! Golden screenshots of `filter: blur()` and `backdrop-filter`.
 //!
-//! These are regression goldens of *our own* output, not browser references —
-//! the nine Chromium-referenced `filter-04x` cases in `tests/css_atlas.rs`
-//! stay `Skip`, because promoting them is an audited disposition that needs a
-//! Chromium comparison this workspace cannot run.
+//! These are regression goldens of our own output, not browser references:
+//! the Chromium-referenced `filter-04x` cases in `tests/css_atlas.rs` stay
+//! `Skip`, because promoting them needs a Chromium comparison this workspace
+//! cannot run.
 //!
-//! The offscreen path is only observable in pixels: the compose program's
-//! bracket and backdrop ops encode nothing without a baked texture, so every
-//! property below — that the bake happens, that it is premultiplied, that a
-//! filter's 3σ margin survives a cell or a page edge, that a backdrop's crop
-//! is its own border box and its edges mirror, that σ scales with the
-//! element's transform, that a chain splits where the list says — is
-//! invisible to an encoding comparison and to a numeric probe that is not
-//! already looking at the right pixel. `tests/gpu_pixels.rs` asserts the
-//! analytic half (monotone profiles, symmetry, ink bounds, crops); this
-//! binary is the half a reviewer *looks at*.
+//! The offscreen path is observable only in pixels, since the compose
+//! program's bracket and backdrop ops encode nothing without a baked texture.
+//! `tests/gpu_pixels.rs` asserts the analytic half; this binary is the half a
+//! reviewer looks at. Every page carries unfiltered controls beside the
+//! filtered cells on purpose: a golden of a blur alone can only regress into
+//! "different", while one beside its own reference regresses into "wrong".
 //!
-//! Every page carries unfiltered controls beside the filtered cells on
-//! purpose: a golden of a blur alone can only regress into "different", while
-//! one beside its own reference regresses into "wrong".
-//!
-//! Every fixture renders **vendored Roboto**, never a host font; see
-//! `support/screenshot.rs` for why that is not optional. Refresh with:
-//! `PRIME_RADIANT_UPDATE_SNAPSHOTS=1 cargo test -p terminus --test blur_screenshots`.
+//! Every fixture renders vendored Roboto, never a host font; see
+//! `support/screenshot.rs` for why that is not optional.
 
 #[path = "support/html.rs"]
 mod html;

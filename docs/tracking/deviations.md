@@ -2725,8 +2725,12 @@ consequential choice about whether to follow the spec or the quirk.
   answers them in the `scroll-view` component's `CustomElement::invoke`.
   References: iOS `LynxUIScroller.m:1078-1118,1219-1360`, Android
   `UIScrollView.java:746-749,922-931,960-1050`, Harmony
-  `ui_scroll.cc:64-155,750-799`, web-core `ScrollView.ts:32-112` (all under
-  the paths the module documentation gives). Where it leaves a reference:
+  `ui_scroll.cc:64-155,750-799`, web-core `ScrollView.ts:32-112` (under
+  `lynx/platform/darwin/ios/lynx/ui/scroll_view/`,
+  `lynx/platform/android/lynx_android/src/main/java/com/lynx/tasm/behavior/ui/scroll/`,
+  `lynx/platform/harmony/lynx_harmony/src/main/cpp/ui/` and
+  `lynx-stack/packages/web-platform/web-elements/src/elements/ScrollView/`).
+  Where it leaves a reference:
   - *The other axis keeps its offset.* Every method moves the axis the UA
     rules scroll (x under `scroll-x` / `scroll-orientation="horizontal"`,
     else y, iOS's `_enableScrollY`, Harmony's `IsHorizontal()`). Native

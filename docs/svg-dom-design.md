@@ -69,8 +69,8 @@ group effects open a layer). Values come from computed style (paint, stroke,
 opacity, visibility, display, `clip-path: url()`, `mask-image`, fonts,
 `transform` with `transform-origin` against the box `transform-box` names)
 and, for geometry that is no CSS property, from attributes
-(`svg/attributes.rs`). The full list of elements, values and drawing rules is
-`svg/record.rs`'s module documentation. `svg::text::shape` shapes the
+(`svg/attributes.rs`). The elements, values and drawing rules are the ones
+`svg/record.rs` implements; no separate list is kept. `svg::text::shape` shapes the
 recording's text with `seldon::text::shape_line`, stores the glyph runs in
 each text item and grows every bounds layer by the text inside it. A shaped
 recording reaches a display list only through the visual plan and the paint

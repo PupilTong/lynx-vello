@@ -1,22 +1,9 @@
 //! CSS Motion Path (motion-1): the offset transform.
 //!
-//! `offset-path` positions an element's anchor point on a path and
-//! optionally rotates it to follow the path direction. This module samples
-//! the used path — the fork parses `path()`, `circle()`, `ellipse()`, and
-//! `inset()` with the coord box fixed to the border box — into a flattened
-//! contour (polyline with cumulative arc lengths) and answers "point and
-//! direction at the used offset distance".
-//!
-//! Per motion-1 §2.7 the offset transform is a translation aligning the
-//! anchor point with the offset position, followed by an `offset-rotate`
-//! rotation. `offset-anchor` is not compiled in this build, so the anchor is
-//! always `transform-origin`; `offset-position` is not compiled either, so
-//! shape positions take their css-shapes defaults.
-//!
-//! Used distance (motion-1 §2.2): percentages resolve against the total
-//! path length; closed loops (every basic shape, and SVG paths whose final
-//! command is a closepath) take the distance modulo the length, open paths
-//! clamp to it, and a zero-length path pins the distance to 0.
+//! The fork parses `path()`, `circle()`, `ellipse()` and `inset()` with the
+//! coord box fixed to the border box. `offset-anchor` is not compiled in this
+//! build, so the anchor is always `transform-origin`; `offset-position` is not
+//! compiled either, so shape positions take their css-shapes defaults.
 
 use euclid::default::{Point2D, Size2D, Vector2D};
 use stylo::properties::ComputedValues;

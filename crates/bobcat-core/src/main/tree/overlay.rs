@@ -1,208 +1,52 @@
 //! The `overlay` tag, and `x-overlay-ng`: Lynx's modal layer, built the way
-//! web-core builds it — a host that generates no box, and a `<dialog>` in its
-//! UA shadow tree that enters `terminus`'s top layer (css-position-4 §3,
-//! `terminus::tree::top_layer`) and carries the content.
+//! web-core builds it, a host that generates no box and a `<dialog>` in its
+//! UA shadow tree that enters `terminus`'s top layer and carries the content.
 //!
-//! A Lynx-only component with no W3C equivalent, so `AGENTS.md`'s standards
-//! policy puts it in the second bucket: this module implements what Lynx does
-//! with it. web-core's structure is the one followed
-//! (`web-elements/src/elements/XOverlayNg/*`, `htmlTemplates.ts:136-172`).
-//! `overlay` and `<dialog>` are peers here, not one inside the other's
-//! policy: what they share is the top layer itself, the generic
-//! `::backdrop` rule, and the [`ComponentEvents`] queue their events go on.
+//! A Lynx-only component, so the standards policy puts it in the second
+//! bucket, and web-core's structure is the one followed. `overlay` and
+//! `<dialog>` are peers, not one inside the other's policy: they share the
+//! top layer, the `::backdrop` rule and the event queue. Native registers
+//! `overlay` and web-core maps it to `x-overlay-ng`; a compiled bundle writes
+//! the JSX tag verbatim, so both are defined.
 //!
-//! # Two tag names, one component
+//! The host is `display: contents`, and that is why it is not itself the
+//! top-layer element: hidden is the dialog's state, so an author `display`
+//! on the host gives it a zero-sized box and the children stay hidden; and
+//! an author background on the host paints nowhere, the dialog being
+//! reachable only through `::part(dialog)`, as in web-core. web-core's 1px
+//! `.overlay-placeholder`, which kept the dialog scrollable to stop a
+//! browser's scroll chain, is not built: a top-layer element ends its scroll
+//! chain by membership here, so `.overlay-inner` needs no `sticky` either.
 //!
-//! Native registers `overlay`, with `x-overlay-ng` as its legacy alias
-//! (`lynx/platform/darwin/ios/lynx/ui/LynxUIOwner.m:1616`, Android
-//! `LynxUIOwner.java:1891`). web-core maps the JSX tag `overlay` to
-//! `x-overlay-ng` (`web-core/ts/constants.ts:111`), and `@lynx-js/types`
-//! declares `<overlay>` (`types/common/element/overlay.d.ts:52-130`). A
-//! compiled `.web.bundle` writes the JSX tag verbatim here (`bobcat-element`
-//! maps no tag), and a card may write either, so both are defined, as
-//! [`super::blur_view`] defines its two.
+//! Only the first child renders, at the viewport's top-left, as in web-core
+//! and native. The same rule applies to a `wrapper`'s first child, because
+//! `ReactLynx` wraps conditional children; the wrapper's later children are not
+//! hidden, as web-core hides only direct children. Hiding the other children
+//! is the sheet's one `!important` for the tag (`docs/style-assumptions.md`
+//! §D.15): web-core pins it the same way, and an author `display` on a second
+//! child would otherwise render it where neither reference does.
 //!
-//! # The structure
+//! `visible` and `events-pass-through` count as set unless `"false"`, because
+//! web-core drops a `"false"` attribute before its handler and this engine's
+//! `__SetAttribute` stringifies `false`. A pass-through overlay is shown as a
+//! manual popover rather than modally: a popover is the one top-layer element
+//! HTML does not make the document inert for, which is the standard's way to
+//! native's pass-through. web-core shows it modally and re-dispatches a
+//! synthetic `click`, a browser workaround (`docs/tracking/deviations.md`).
+//! Toggling the flag re-shows the dialog and so raises it above later
+//! overlays; accepted.
 //!
-//! [`Overlay`] attaches a UA shadow tree when the element is constructed —
-//! web-core's template, part for part, less one:
+//! `showoverlay` and `dismissoverlay` fire on transitions only, where web-core
+//! fires `showoverlay` again for every write of a showing value; removing a
+//! shown overlay fires nothing, as in web-core and unlike native Android
+//! (`docs/tracking/deviations.md`). `layoutchange` observes the dialog's box,
+//! web-core's retarget, since the host has none.
 //!
-//! - `<dialog id="dialog" part="dialog" popover="manual">`, the top-layer element. It is this
-//!   engine's own `dialog` ([`terminus::link::html::dialog`]), driven only through HTML's API for
-//!   it, as web-core drives its own: `showModal()` and `close()`, and — for a pass-through overlay
-//!   — `showPopover()` and `hidePopover()` (`terminus::tree::popover`). The `popover` attribute is
-//!   the one part web-core's template lacks; see "Shown, modal or as a popover" below.
-//! - `<div class="overlay-inner">` inside it, filling it: the containing block of the first child.
-//! - The default `<slot>` inside that, which every child of the host is assigned to.
-//!
-//! web-core's `.overlay-placeholder`, a 1px box after `.overlay-inner` that keeps the dialog
-//! scrollable so its `overscroll-behavior: contain` stops a browser's scroll chain there, is not
-//! built: a top-layer element ends its scroll chain by membership here
-//! (`terminus::link::Document::scroll_parent`), with nothing to scroll. With it goes
-//! `.overlay-inner`'s `position: sticky; top: 0`, which only pinned it while that 1px scrolled: it
-//! is `relative`, the same box and the same containing block.
-//!
-//! **The host generates no box** (`display: contents`, as web-core's): its children render in the
-//! dialog, through the slot, and nothing of the host itself is painted. Two facts follow, and they
-//! are why the host is not itself the top-layer element:
-//!
-//! - **Hidden is the dialog's state.** A hidden overlay's dialog is closed and not showing as a
-//!   popover, `display: none` by HTML's rules for both ([`terminus::link::html::dialog`],
-//!   [`terminus::link::html::popover`]), and the dialog is in a shadow tree no document rule
-//!   reaches. An author `display` on the host — a card's `.dialog-overlay { display: flex }` —
-//!   gives the host a box, which the host rule keeps zero-sized and paint-contained, and the
-//!   children stay hidden.
-//! - **What fills the viewport is the dialog, and it is transparent.** An author `background-color`
-//!   on the host paints nowhere: under `display: contents` the host has no box, and under an author
-//!   `display` its box is zero-sized. The dialog's own style is reachable only through
-//!   `::part(dialog)`, as in web-core.
-//!
-//! Inherited style still flows down the flat tree: host, dialog, `.overlay-inner`, slot, child.
-//!
-//! # The UA rules
-//!
-//! [`UA_RULES`] style the host and its light children, both tags in every
-//! selector:
-//!
-//! - **The host.** `display: contents`, with web-core's `position: fixed; top: 0; width: 0;
-//!   max-width: 0; max-height: 0; contain: strict` (`x-overlay-ng.css:17-26`), which apply only
-//!   once an author `display` gives the host a box: a zero-sized, paint-contained box at the top of
-//!   the viewport. The host is in neither [`super::ua_sheet`]'s display line nor its common
-//!   container block; web-core's `overflow: visible` is the initial value here.
-//! - **The first child sits at the viewport's top-left.** `position: absolute; top: 0; left: 0`,
-//!   web-core's `x-overlay-ng > *:first-child` (`x-overlay-ng.css:31-36`) and native's first child
-//!   laid out against the window at (0, 0) (`LynxUIOverlay.m:30-84`, Android
-//!   `LynxUIOverlayShadowNode.kt:10-40`). Its containing block is `.overlay-inner`, which fills the
-//!   dialog, which fills the viewport. web-core's `display: flex` on that child is not copied: the
-//!   child keeps the display its own tag gets.
-//! - **Through a `wrapper` too.** `ReactLynx` writes a `wrapper` (`__CreateWrapperElement`,
-//!   `display: contents` in [`super::ua_sheet`]) around conditional and list children, so an
-//!   `<overlay>{shown && <view/>}</overlay>` card makes the wrapper the overlay's first child and
-//!   the panel would lay out in `.overlay-inner`'s flow. `overlay > wrapper > :first-child` gets
-//!   the same `position: absolute; top: 0; left: 0`, web-core's `x-overlay-ng > lynx-wrapper >
-//!   *:first-child` (`x-overlay-ng.css:31`) with this engine's tag. The wrapper's later children
-//!   are not hidden: web-core hides only the overlay's direct children, and so does this sheet.
-//! - **Only the first child renders.** `display: none !important` on every other child, as
-//!   web-core's `x-overlay-ng > *:not(:first-child)` (`x-overlay-ng.css:27-29`), and native
-//!   measures child 0 alone. This is the sheet's one `!important` for the tag, recorded in
-//!   `docs/style-assumptions.md` §D.15: web-core pins it the same way, and an author `display` on a
-//!   second child would otherwise make it render where neither reference does.
-//!
-//! [`SHADOW_RULES`] are web-core's template `<style>` with its
-//! `x-overlay-ng::part(dialog)` rule folded in. A shadow sheet's rules are
-//! author origin, so they beat the UA sheet's `dialog`, `dialog:modal` and
-//! `dialog::backdrop` rules wherever both speak:
-//!
-//! - **`#dialog:is([open], :popover-open)` fills the viewport**, shown either way: `position:
-//!   fixed` with all four insets 0, `width` and `height` 100% with `max-width`/`max-height` 100%,
-//!   no padding, border or margin, a transparent background (over `dialog`'s and `[popover]`'s
-//!   `Canvas`); `overflow: scroll` — a browser's modal `overflow: auto`, written `scroll` here as
-//!   `dialog:modal` and `[popover]` write it — and `overscroll-behavior: contain`. Its display is
-//!   the one `defaultDisplayLinear` picks for `dialog`; its one child fills it whatever the mode.
-//! - **`#dialog::backdrop` is transparent**, over `dialog::backdrop`'s 10% black (a popover's
-//!   `::backdrop` is already, by HTML's own rule).
-//! - **`.overlay-inner`** is `position: relative` (see above), 100% by 100%, and a column flex box:
-//!   web-core's is a `div`, a block, and a column stacks and stretches the in-flow children a
-//!   `wrapper` leaves the way a block does.
-//! - **Hit testing.** `.overlay-inner` is `pointer-events: none` and the slot inside it `auto`,
-//!   which the slotted children inherit through the flat tree: a touch on the overlay outside its
-//!   content hits the dialog — or its `::backdrop`, which reports it — and a composed event
-//!   retargets that to the host for every listener outside the shadow tree.
-//! - **`events-pass-through`**, present and not `"false"` on the host, makes the dialog
-//!   `pointer-events: none` (`:host(…) #dialog`); its `::backdrop`, a popover's, is `none` by
-//!   HTML's own `!important`. Neither is hit-testable while the content still is.
-//! - The slot is `display: contents`. web-core's `scrollbar-width: none` and `outline: none` are
-//!   not written: this engine paints no scrollbars, and no focus ring.
-//!
-//! # State
-//!
-//! The component ([`Overlay`]) keeps no Rust state per element; it holds the
-//! document's [`ComponentEvents`] queue, as [`super::image`]'s does.
-//!
-//! - **Shown** is the `visible` attribute, present and not `"false"`, on a connected host: its
-//!   dialog is in the top layer. The boolean reading is web-core's: it removes an attribute whose
-//!   value is `"false"` before a handler sees it
-//!   (`web-elements/src/element-reactive/component.ts:158-205`), and this engine's `__SetAttribute`
-//!   stringifies `false`.
-//! - **Shown, modal or as a popover.** A blocking overlay's dialog is shown with HTML's
-//!   `showModal()` ([`terminus::link::html::dialog::show_modal`]): modal, `:modal`, everything
-//!   below inert. A pass-through overlay's — `events-pass-through` present and not `"false"` — is
-//!   shown as a Manual popover (`terminus::link::Document::show_popover`): on the top layer,
-//!   painted above everything, and blocking nothing, because a popover is the one top-layer element
-//!   HTML does not make the document inert for. web-core shows both modally and forwards a `click`
-//!   by hand (`XOverlayAttributes.ts:69-88`); a popover is the standard's way to the pass-through
-//!   native has (`docs/tracking/deviations.md`).
-//! - The `visible` callback shows the dialog when the attribute starts to show a connected overlay
-//!   whose dialog is not in the layer, and hides it when the attribute stops showing one: HTML's
-//!   `close()` ([`terminus::link::html::dialog::close`]) for a modal dialog, `hidePopover()` for a
-//!   popover. A rewrite that keeps it shown (`"true"` to `""`) does nothing. Writing `visible` on a
-//!   disconnected host does nothing until it connects.
-//! - The `events-pass-through` callback hides a shown overlay's dialog and shows it again the other
-//!   way when the flag changes. Showing puts it at the top of the layer, so toggling the attribute
-//!   also raises the overlay above any shown after it; accepted.
-//! - `close()` queues a `close` at the dialog, as web-core's does. It is not composed, so it stays
-//!   in the shadow tree, where script names nothing: no listener can hear it.
-//! - [`Overlay::connected_callback`] opens the dialog when `visible` shows the overlay: web-core
-//!   replays the present attributes at connect (`component.ts:226-256`), and `visible` is a
-//!   `noDomMeasure = false` handler, so it runs only once connected (`XOverlayAttributes.ts:51`).
-//!   Disconnection is `terminus`'s: the unlink drops the dialog's entry, since a shadow tree is
-//!   connected only through its host (HTML's removing steps), with no event — a popover comes back
-//!   hidden, a modal dialog open and not modal. A reconnected visible overlay enters again; a modal
-//!   dialog left open is closed first, as `showModal()` refuses an open one.
-//! - Overlays stack in the order they were shown: each dialog enters at the top of the layer.
-//!
-//! The host carries no element state (`:open`, `:modal`); selectors key on
-//! its attributes. Nothing is handled in `handle_event`, and there is no UI
-//! method: native and web-core expose none to script.
-//!
-//! # Events
-//!
-//! `showoverlay` when the overlay enters the top layer and `dismissoverlay`
-//! when `visible` takes it out, queued at the host on [`ComponentEvents`] like
-//! the dialog's `close` and delivered from an entry of their own,
-//! non-bubbling, with a `{}` detail — web-core dispatches both at the host
-//! with `bubbles: false, composed: false` and no detail
-//! (`commonEventInitConfiguration.ts:5-9`). The dialog's own `close`, which
-//! `close()` queues as web-core's does, is not composed and never leaves the
-//! shadow tree, where nothing listens.
-//! They fire on transitions only, where web-core re-runs `showModal()` and
-//! fires `showoverlay` again for every write of a showing value.
-//! Removing a shown overlay from the document fires nothing, as in web-core
-//! (native Android fires `dismissoverlay`); `docs/tracking/deviations.md`
-//! lists the conflicts.
-//!
-//! # `layoutchange`
-//!
-//! An overlay hears `layoutchange` through the path every element does
-//! (`crate::main::layout_change`), with one retarget, web-core's
-//! `layoutChangeTarget` (`XOverlayNg.ts:21-23`): the box observed is the
-//! shadow `#dialog`'s ([`dialog_of`], which the adapter asks through
-//! [`super::layout_change_target`]), not the host's, which has none. As in
-//! web-core, which observes that target (`CommonEventsAndMethods.ts:50`) and
-//! dispatches at the host with the target's rect (`:31-46`), the event is
-//! dispatched at the host and carries the dialog's rect: the viewport's while
-//! the overlay is shown, and a zero one while it is hidden.
-//!
-//! # What is not implemented
-//!
-//! - `requestclose`: there is no keyboard or back input to send it (native Android and Harmony send
-//!   it, web-core never does). No `overlaytouch`, `overlaymoved` or `error`.
-//! - `level`: native has four tiers (level 1 frontmost, last in first out within one); web-core's
-//!   `z-index` ladder (`x-overlay-ng.css:42-53`) has no effect under its `display: contents` host,
-//!   and its overlays stack in `showModal()` order. Overlays here stack in show order, as in
-//!   web-core, and the ladder is not written.
-//! - web-core's `x-overlay-ng [event-through] { pointer-events: none }` (`x-overlay-ng.css:38-40`):
-//!   `event-through` is a general Lynx attribute this engine does not read anywhere yet.
-//! - `mode`, `status-bar-translucent`, `status-bar-translucent-style`, `cut-out-mode`,
-//!   `custom-layout`, `always-show`, `nest-scroll`, `ignore-focus`, `allow-pan-gesture`,
-//!   `ios-enable-swipe-back`, the `android-*` attributes, `overlay-id` and `compat-bounding-rect`:
-//!   platform window and gesture policy with no counterpart in this engine's one-window view, and
-//!   none of them is read by web-core.
-//! - web-core's pass-through re-dispatch (close the dialog, `elementFromPoint`, a synthetic
-//!   `click`, `showModal()` on the next frame, `XOverlayAttributes.ts:69-88`) is a browser
-//!   workaround. Here a pass-through overlay's dialog is a popover, which blocks nothing, and is
-//!   not hit-testable, so every gesture outside the content, scrolls included, reaches what is
-//!   below, as in native (`LynxOverlayContainer.m:169-214`, `LynxOverlayView.kt:726-752`).
+//! Not implemented: `requestclose` (no keyboard or back input to send it);
+//! native's `level` tiers (overlays stack in show order, as in web-core,
+//! whose `z-index` ladder has no effect); `event-through`, read nowhere in
+//! this engine yet; and the platform window and gesture attributes, which
+//! have no counterpart in a one-window view and which web-core does not read.
 
 use std::borrow::Cow;
 use std::cell::OnceCell;

@@ -1,19 +1,16 @@
 //! The committed frame: one commit's output, owned outright.
 //!
 //! A [`CommittedFrame`] carries everything the thread that does not hold the
-//! document needs from one commit — the paint-order tables, the encoded
-//! scene, and the scroll-slot table — with no borrow of the document that
-//! built it. `NodeId`s inside it stay safe however stale the frame gets: an
-//! id is retired on free and never reissued, so it resolves to the node it
-//! was built for or to nothing, never to a stranger. Liveness is therefore
-//! not this type's concern; a consumer that must act on a node re-validates
-//! against the document at the point of action.
+//! document needs from one commit, with no borrow of the document that built
+//! it. `NodeId`s inside it stay safe however stale the frame gets: an id is
+//! retired on free and never reissued, so it resolves to the node it was
+//! built for or to nothing. Liveness is therefore not this type's concern; a
+//! consumer that must act on a node re-validates against the document at the
+//! point of action.
 //!
 //! The scroll-slot table exists so input recognition can run without the
-//! document: the nearest-scrollable walk, scroll chaining, and clamping all
-//! read published geometry here instead of live styles. Offsets and bounds
-//! are as of the commit; between commits they are a snapshot, which is the
-//! same screen-semantics staleness hit testing already accepts.
+//! document. Its offsets and bounds are as of the commit, the same staleness
+//! hit testing already accepts.
 
 use euclid::default::{Point2D, Size2D, Vector2D};
 use smallvec::SmallVec;

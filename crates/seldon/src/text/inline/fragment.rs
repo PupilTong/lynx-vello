@@ -1,14 +1,9 @@
 //! Inline box fragments: one per line a non-atomic inline box is on.
 //!
-//! A fragment's inline extent is everything of the box on its line — the
-//! glyph runs of its content and of every box nested in it, the atoms in
-//! it, the edge clusters of nested boxes, and its own border and padding
-//! where its edges are on that line — and its block extent the box's content
-//! area: its first available font's ascent and descent around the line's
-//! baseline (CSS 2.2 §10.6.1; vertical alignment of a non-atomic box is not
-//! applied, so that baseline is the line's), grown by its vertical padding
-//! and border. An inline box's margin is outside its border box and inside
-//! its parent's, which is where it is counted.
+//! A fragment's block extent is the box's content area around the line's
+//! baseline (CSS 2.2 §10.6.1): vertical alignment of a non-atomic box is not
+//! applied, so that baseline is the line's. An inline box's margin is outside
+//! its border box and inside its parent's, which is where it is counted.
 //!
 //! The walk is per glyph run and per atom, not per cluster: parley splits a
 //! glyph run at every style change, every run is one item's, and every item

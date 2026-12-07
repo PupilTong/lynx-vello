@@ -1,19 +1,8 @@
 //! The real compiled `<frame>` fixtures, over the real resource system: a
 //! `ReactLynx` host card whose `<frame src>` names another compiled
-//! `.web.bundle`, fetched as a container and installed by
-//! `BundleInstaller`, whose `root` then renders inside the frame from a
-//! `ShadowRealm` child of the host's main-thread realm, and whose background
-//! thread runs in a Worker of that child.
-//!
-//! Most host cards embed the same card, `react-frame-inner`: `react-frame`
-//! a plain 100px frame, `react-frame-data` one given `data` and
-//! `global-props`, `react-frame-auto-height` a 300px-wide `auto-height`
-//! frame with no height, and `react-frame-data-update` and
-//! `react-frame-global-props-update` a 100px frame whose `data` or
-//! `global-props` the host's state writes, above a 100px yellow square whose
-//! tap changes that state. `react-frame-tap` embeds `react-frame-tap-inner`,
-//! whose views take a tap in the card's own threads, inside a wrapper whose
-//! own tap handler logs.
+//! `.web.bundle`, which renders inside the frame from a `ShadowRealm` child of
+//! the host's main-thread realm, with its background thread in a Worker of
+//! that child.
 // These integration tests use native threads and GPU capture.
 #![cfg(not(target_arch = "wasm32"))]
 

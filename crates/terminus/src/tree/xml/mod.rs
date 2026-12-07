@@ -3,41 +3,21 @@
 //! Sync`, so the bytes can be parsed on any thread and the nodes built on
 //! the document's ([`build`]: `Document::append_xml`).
 //!
-//! The parse ([`with_xml`]) checks UTF-8 and parses with DTDs allowed; it
-//! fails with an [`XmlError`]. Nothing bounds element nesting before
-//! `roxmltree`, which recurses once per nested element: a document nested
-//! deeper than the parsing thread's stack holds overflows it, which aborts
-//! the process (`docs/svg-dom-design.md`, "Risk: element nesting is not
-//! bounded before the XML parse"). One walk then keeps, at most
-//! [`MAX_NESTING`] levels deep:
+//! Nothing bounds element nesting before `roxmltree`, which recurses once per
+//! nested element: a document nested deeper than the parsing thread's stack
+//! holds overflows it, which aborts the process (`docs/svg-dom-design.md`,
+//! "Risk: element nesting is not bounded before the XML parse").
 //!
-//! - elements in a namespace the tree has elements for ([`XmlNamespace`]), local names with their
-//!   case, each recording its namespace. An element in no namespace is read in the namespace the
-//!   caller names (`unqualified`), or dropped when it names none; an element in any other namespace
-//!   is dropped with its subtree. A dropped root fails the parse ([`XmlError::ForeignRoot`]);
-//! - attributes in no namespace under their local name, attributes in the XML namespace as
-//!   `xml:<local>` and in the `XLink` namespace as `xlink:<local>`. The tree's attributes have no
-//!   namespace, so any other namespaced attribute is dropped;
-//! - every text node, white space only included, wherever it is; `CDATA` is text. Comments and
-//!   processing instructions make no node: the tree has no such node types.
-//!
-//! The tree has elements for the HTML and the SVG namespaces; XML content
-//! builds SVG-namespace elements only, which is all its one caller, the SVG
-//! layer (`crate::svg`), needs.
-//!
-//! The representation is two vectors and one string buffer: the nodes in
-//! document order (preorder), each naming its subtree's end so a walk can
-//! skip it, the attributes of every element back to back, and every name,
-//! value and text in one `String` that the others index.
+//! The walk keeps only what the tree can represent: elements in a namespace
+//! the tree has elements for, attributes in no namespace (and `xml:` and
+//! `xlink:` ones under prefixed names), because the tree's attributes have no
+//! namespace, and text. Comments and processing instructions make no node:
+//! the tree has no such node types.
 //!
 //! Everything here is crate-private and nothing is on `terminus::link`: an
 //! SVG subtree built with `append_xml` alone is not a complete one, because
 //! `style` and `use` elements are applied by the SVG builder
 //! (`Document::append_svg_markup`), not by the elements themselves.
-//!
-//! The files: `tree/xml/markup.rs` holds [`XmlMarkup`] and the walk,
-//! [`build`] `Document::append_xml`, and this file the prologue every parse
-//! starts with ([`with_xml`], [`MAX_NESTING`], [`XmlError`]).
 
 pub(crate) mod build;
 mod markup;

@@ -2,57 +2,29 @@
 //! styled text runs and atomic inline boxes, with no consumer's own
 //! semantics.
 //!
-//! Every paragraph this crate lays out goes through these modules:
+//! There are two consumers, the Lynx `<text>` block ([`crate::text::block`])
+//! and the CSS block container's inline formatting context
+//! ([`crate::text::inline`]). What a consumer does with the broken lines —
+//! alignment, truncation, line reports, box placement — is the consumer's.
 //!
-//! - `content` collapses whitespace across the flattened items and maps normalized UTF-8 bytes to
-//!   source UTF-16 units and back.
-//! - `style` holds the run-level value vocabulary and its translation into parley styles.
-//! - `shape` builds the parley layout, breaks it, and reads the committed lines back into source
-//!   space, dropping the blank trailing lines parley commits.
-//! - `tab` widens each preserved tab to its tab stop at break time.
-//! - `position` places atomic boxes by `vertical-align`.
-//! - `memo` remembers the constraints a paragraph has already answered and the one it committed.
-//! - `extent` walks a laid-out line cluster by cluster in source units.
-//! - `query` answers source-range boxes and hit points over a laid-out paragraph, for both
-//!   consumers.
-//! - `offsets` is the read-only bridge between a laid-out paragraph's layout bytes and its source
-//!   units ([`OffsetMap`]), for a host that addresses the layout in the offsets of its own text.
+//! The hooks a consumer uses to lay text of its own into the content (markers,
+//! spliced segments, its own line-break override, advance beside an atom) are
+//! generic and kept in the flow's [`Additions`]; the Lynx block needs none of
+//! them, and its flows are `Flow<()>`, which hold none of it.
 //!
-//! A consumer that lays text of its own into the content uses four generic
-//! hooks, none of which the Lynx block needs: markers in the item stream,
-//! whose places the normalizer reports (`content::MarkerPlaces`); segments it
-//! splices into the normalized text, with no source unit and a style of
-//! their own (`content::NormalizedBlock::splice`); a line-break override of
-//! its own for the pairs those segments take part in
-//! ([`shape::BreakOverride`]); and advance laid beside an atomic box. It
-//! builds the flow ([`Flow::build`]), uses them, keeps what the core reads
-//! again at every shaping and break in the flow's [`Additions`], then shapes
-//! ([`Paragraph::from_flow`]). The Lynx block's flows are `Flow<()>`, which
-//! hold none of it.
+//! `Paragraph` re-breaks one shaped natural layout in place: a new
+//! constraint, or a resized atomic box, never re-shapes, except where a break
+//! moves a preserved tab to a different stop.
 //!
-//! `Paragraph` owns one shaped natural layout over one flow of items and
-//! re-breaks it in place: a new constraint, or a resized atomic box, never
-//! re-shapes, except where a break moves a preserved tab to a different stop.
-//! What a consumer does with the broken lines — alignment, truncation, line
-//! reports, box placement — is the consumer's. There are two consumers: the
-//! Lynx `<text>` block ([`crate::text::block`]) and the CSS block container's
-//! inline formatting context ([`crate::text::inline`]).
+//! Every reader of a laid-out paragraph — paint, range boxes, hit points —
+//! positions a line through its [`LineGeometry`], parley's own line metrics,
+//! which since parley 0.12 are CSS 2.2 §10.8.1 line boxes.
 //!
-//! Where a consumer places its lines in the block axis is a [`LineGeometry`]
-//! per line: parley's own line metrics, which since parley 0.12 are CSS 2.2
-//! §10.8.1 line boxes — every line starts with the root inline box's strut
-//! ([`ParagraphRoot`]), and every span and atomic box adds its own box around
-//! the shared baseline. Every reader of a laid-out paragraph — paint, range
-//! boxes, hit points — positions a line through it.
-//!
-//! White-space processing is decided in one place: `content::normalize`,
-//! called only from `Flow::build` with the consumer's
-//! `content::WhiteSpaceProcessing`. Everything after it reads only the
-//! `NormalizedBlock` it returns — the normalized text, the styled ranges, the
-//! box positions, the list of tabs to widen, and the source map — so a
-//! consumer that processes white space differently needs a different
-//! processing value behind that one call, not a different shaping or
-//! breaking path.
+//! White-space processing is decided in one place, `content::normalize`,
+//! called only from `Flow::build`. Everything after it reads only the
+//! `NormalizedBlock` it returns, so a consumer that processes white space
+//! differently needs a different processing value behind that one call, not
+//! a different shaping or breaking path.
 
 pub(in crate::text) mod content;
 mod extent;

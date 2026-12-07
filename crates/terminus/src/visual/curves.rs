@@ -1,39 +1,27 @@
 //! Exported composite-animation curves, sampled at compose time.
 //!
-//! A [`CompositeCurve`] is a clone of one element's stylo animation state:
-//! every non-canceled `Animation` in its set's order and every live
-//! `Transition`, all on `opacity` or `transform`. Sampling runs stylo's own
-//! code — `Animation::progress_at` and `sample_at`, the halves of the main
-//! thread's cascade, and `Transition::calculate_value` — so there is no
-//! second interpolation here, and servo's deviations come along: the
-//! transitions are inserted after the animations, so a transition wins its
-//! property as the `Transitions` origin does. The
-//! sampled values are bit-equal to the next main-thread cascade's at the
-//! same instant when both sides iterate from the same animation state; start
-//! times the main thread accumulates over several ticks can differ from the
-//! sampler's one step in the last bit for durations that are not binary
+//! Sampling runs stylo's own code (`Animation::progress_at`, `sample_at`,
+//! `Transition::calculate_value`), so there is no second interpolation here,
+//! and servo's deviations come along: the transitions are inserted after the
+//! animations, so a transition wins its property as the `Transitions` origin
+//! does. The sampled values are bit-equal to the next main-thread cascade's
+//! at the same instant when both sides iterate from the same animation state;
+//! start times the main thread accumulates over several ticks can differ from
+//! the sampler's one step in the last bit for durations that are not binary
 //! fractions.
 //!
-//! The transform delta: content was baked at the committed world `W_c`, so
-//! composition applies `planar(W(t)) · planar(W_c)⁻¹`, where `W(t)` folds the
-//! sampled list through the builder's own f32 fold
-//! ([`ContextMatrix::with_list`]) onto the parent's committed world. So the
-//! element's world matches a commit's bit for bit relative to its parent's
-//! committed world, the delta is the identity to f64 rounding at the commit
-//! instant, and composed geometry agrees with a commit to f32 rounding.
+//! Content was baked at the committed world, so composition applies the delta
+//! from it to the sampled world, which is folded through the builder's own f32
+//! fold ([`ContextMatrix::with_list`]) onto the parent's committed world. So
+//! the delta is the identity to f64 rounding at the commit instant, and
+//! composed geometry agrees with a commit to f32 rounding.
 //!
-//! An animation on a scroll progress timeline (scroll-animations-1) reads
-//! its progress from its source's slot instead of the clock: the offset
-//! compose puts that slot at, clamped to the scroll range and unsnapped as
-//! the cascade reads it, through the same [`iteration_progress`] the main
-//! thread writes `Animation::timeline_sample` with. So it is sampled at
-//! compose time from the live offset, with no commit and no clock. On an
-//! `overscroll-behavior: circular` axis a scroll progress timeline first
-//! takes an offset through the seam at its representative nearer the range
-//! ([`ScrollSlot::unwrap`](super::ScrollSlot::unwrap)), as the main thread
-//! does; a view progress timeline reads the offset as it stands in the
-//! period, unclamped, and the seam copy of the container's content samples
-//! it again one period back ([`ProgressKind`],
+//! An animation on a scroll progress timeline reads its progress from its
+//! source's slot at the offset compose uses, through the same
+//! [`iteration_progress`] the main thread uses, so it is sampled with no
+//! commit and no clock. On an `overscroll-behavior: circular` axis it treats
+//! the seam as the main thread does
+//! ([`ScrollSlot::unwrap`](super::ScrollSlot::unwrap),
 //! [`SeamPass`](super::space::SeamPass)).
 
 use euclid::default::Transform3D;

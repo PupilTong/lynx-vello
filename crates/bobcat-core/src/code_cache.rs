@@ -1,30 +1,16 @@
 //! The code cache, as a realm sees it: which compiles look bytecode up in
 //! [`vant::artifact::Artifacts`], under which key, and where the bytecode of
-//! a compile that missed goes (`docs/resource-cache-design.md`, "PR2: `QuickJS`
-//! code cache").
+//! a compile that missed goes.
 //!
 //! Every rule about keys is here, so the realm that reads an artifact and
-//! the resource system that preloads one agree on them:
-//!
-//! - The source is the [`SourceDigest`] of exactly the text the realm is handed.
-//! - A module's variant is its name — the name it is completed or required under, which its stack
-//!   frames and its module record bake in — and whether the runtime strips source text. Its
-//!   response URL, which is its `import.meta.url` and its imports' base, is set after the read and
-//!   is no part of the key, so one artifact serves every realm that answered the same text under
-//!   the same name from anywhere.
-//! - A `CommonJS` wrapper's variant is the response URL it is compiled under, the wrapper's
-//!   parameter list, and the strip flag.
-//! - The engine is [`script_engine_id`].
-//!
-//! A text under [`MIN_CACHED_SOURCE_BYTES`] is compiled as it always was and
-//! never hashed, and so is every text while the memory tier's budget is 0.
+//! the resource system that preloads one agree on them. A module's response
+//! URL is set after the read and is no part of its key, so one artifact
+//! serves every realm that answered the same text under the same name from
+//! anywhere.
 //!
 //! The lookup is in memory only and synchronous, inside the call that would
 //! compile; the resource system preloads what its Store holds for a text
-//! before it delivers that text. A miss compiles the text and asks the
-//! bridge to keep the bytecode; the realm hands what it kept to
-//! [`RealmCodeCache::insert`] at the end of the operation that compiled it,
-//! which queues it for the resource system to persist.
+//! before it delivers that text.
 //!
 //! The bridge names a compile by what it was compiled under, not by its
 //! text, and a module is compiled when it is first linked, which can be

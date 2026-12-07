@@ -5,38 +5,25 @@
 //! what this engine does today. A replica whose reference behavior does not
 //! hold yet is `#[ignore]`d with the cause, never weakened.
 //!
-//! The one standing exception is the truncation marker, by the user's ruling of
-//! 2026-09-14: this engine gates the `text-maxline` retreat and the
-//! `text-maxlength` tail on `text-overflow: ellipsis`
-//! (`crates/seldon/src/text/block/truncate.rs:95`, `:135`), and that gating is
-//! now the intended behavior rather than a gap. `text-overflow`'s initial value
-//! is `clip` and the Lynx UA sheet never declares it, so a bare `text-maxline`
-//! or `text-maxlength` clamps or cuts with no marker at all. The tests below
-//! that cover a marker therefore assert the gated behavior for the fixture's own
-//! declarations and keep the reference's on record in prose: on `text-maxline`
-//! this matches native Lynx (Harmony `text_shadow_node.cc:63-66`, `:162-164`;
-//! Android `TextRenderer.java:185-200`; iOS `LynxTextRenderer.m:1013-1021`) and
-//! diverges from `web-core`, which marks unconditionally (`x-text.css:216-230`,
-//! `:239-241`; `XTextTruncation.ts:349-366`, which never reads `text-overflow`);
-//! on `text-maxlength` it matches neither reference, since both append the tail
-//! unconditionally (Android `TextRenderer.java:126-135`, "Ellipsis will be
-//! appended disregarding the overflowing mode."; `x-text.css:191-194`). Each
-//! such test also lays the same fixture out a second time with
-//! `text-overflow: ellipsis` set, so the gated-open path — the marker the
-//! references show — stays covered.
+//! The one standing exception is the truncation marker, by the user's ruling
+//! of 2026-09-14: this engine gates the `text-maxline` retreat and the
+//! `text-maxlength` tail on `text-overflow: ellipsis`, and that gating is the
+//! intended behavior rather than a gap. On `text-maxline` this matches native
+//! Lynx and diverges from `web-core`, which marks unconditionally; on
+//! `text-maxlength` it matches neither reference, since both append the tail
+//! unconditionally. The tests that cover a marker therefore assert the gated
+//! behavior, keep the reference's on record in prose, and lay the same
+//! fixture out a second time with `text-overflow: ellipsis` set, so the
+//! marker the references show stays covered.
 //!
 //! A second exception is white space, by the user's ruling of 2026-10-16:
 //! a `<text>` keeps its text verbatim, as every native backend does, where
-//! `web-core` hands it to the browser's CSS white-space processing. Every
-//! replica is laid out with that verbatim processing (`text_style`), and the
-//! one whose claim is the browser's collapsing is ignored as a DEVIATION with
-//! a native companion beside it.
+//! `web-core` hands it to the browser's CSS white-space processing. The one
+//! replica whose claim is the browser's collapsing is ignored as a DEVIATION
+//! with a native companion beside it.
 //!
-//! The fixtures are re-authored against the vendored Ahem face: every glyph
-//! (CJK and punctuation included) advances one em, so a run of `n` characters
-//! at `font_size` is exactly `n * font_size` wide and every break point is
-//! exact. Font sizes and line heights are the fixtures' own; container widths
-//! are the fixtures' own except where a note says otherwise.
+//! The fixtures are re-authored against the vendored Ahem face, where every
+//! glyph advances one em, so every break point is exact.
 
 use seldon::geometry::{Point, Size};
 use seldon::text::block::{

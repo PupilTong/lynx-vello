@@ -1,28 +1,19 @@
 //! Compose spaces: the scroll, sticky, anchored and animation nodes a frame
 //! composes through, as one tree in containing-block order.
 //!
-//! The frame is baked unscrolled, unstuck and at committed transforms. Each
-//! node applies one CSS-px affine `X` built from committed geometry outside
-//! it: a scroll node `Tr(−A·snap(o))` with `A` the scrollport's
-//! [`ScrollSlot::viewport_axes`], a sticky node its own mapped shift, an
-//! anchored node its box's default scroll shift `Tr(L·s)` — or the zero map
-//! while `position-visibility` hides the box ([`super::anchored`]) — a
-//! visibility node the identity or that same zero map, an
-//! animation node its sampled delta `pre·L(t)·Lc⁻¹·pre⁻¹`. A record's live map
-//! is the product of the `X`s on its path, root first — so a node's order on
-//! the path is the order its movement applies in.
+//! The frame is baked unscrolled, unstuck and at committed transforms, and
+//! each node applies one CSS-px affine built from committed geometry outside
+//! it. A record's live map is the product of the nodes on its path, root
+//! first, so a node's order on the path is the order its movement applies in.
 //!
-//! Every record that moves at compose time names its innermost space: program
-//! ops, image draws, filter entries, paint items and clips. An element's own
-//! box, clip and effect layer take its *box space* — after its own sticky and
-//! animation nodes, before its own scroll node — and its content takes its
-//! *content space*, after its scroll node. An anchor-positioned box's
-//! anchored node is the outermost of its own: it encloses its box space. Its
-//! descendants that escape its containing-block chain (a `position: fixed`
-//! box whose containing block is outside it) compose through its visibility
-//! node instead, which hides them with it and does not shift them. [`SpaceSamples::css`] is
-//! the one place the product is formed: compose, filter bakes and hit testing (which
-//! inverts it) all read it.
+//! An element's own box, clip and effect layer take its box space, after its
+//! own sticky and animation nodes and before its own scroll node; its content
+//! takes its content space, after its scroll node. An anchor-positioned box's
+//! anchored node encloses its box space. Its descendants that escape its
+//! containing-block chain compose through its visibility node instead, which
+//! hides them with it and does not shift them ([`super::anchored`]).
+//! [`SpaceSamples::css`] is the one place the product is formed: compose,
+//! filter bakes and hit testing (which inverts it) all read it.
 //!
 //! The slot tables keep their own parent links for their own relations:
 //! [`ScrollSlot::parent`] is the recognition and chaining chain, and a sticky

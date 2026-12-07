@@ -2,43 +2,23 @@
 //! `vant::Sockets` over tokio's TCP stream, `rustls` for `wss:` and
 //! `tokio-tungstenite` for the handshake and the framing.
 //!
-//! [`Sockets::open`] is called inside the executor's runtime context
-//! (`ResourceFetcher::connection`), and spawns one task per connection on
-//! that runtime; called outside any runtime it reports an abnormal close at
-//! once. The answered [`NativeSocket`] holds the sending half of an unbounded
-//! command channel; dropping it closes the channel and the task drops the
-//! connection without a closing handshake.
+//! [`Sockets::open`] spawns one task per connection on the executor's
+//! runtime, so it must be called inside that runtime's context; outside any
+//! runtime it reports an abnormal close at once.
 //!
-//! Connecting is the TCP connect, the TLS handshake for `wss:` and the
-//! WebSocket handshake, together bounded by the request's `timeout()`. The
-//! handshake sends `Sec-WebSocket-Protocol` with the requested protocols
-//! joined by `", "`, `User-Agent` with the request's `user_agent()` when it
-//! is not empty, and no `Origin` or cookie header. A response other than
-//! 101 fails the connection, so a redirect is never followed; tungstenite
-//! fails it too when the server selects a protocol that was not requested,
-//! or none when some were (RFC 6455 §4.1, as Chromium and Firefox do). `opened` reports the
-//! selected protocol and no extensions: tungstenite negotiates none.
+//! The handshake sends no `Origin` or cookie header, and a response other
+//! than 101 fails the connection, so a redirect is never followed.
+//! tungstenite also fails it when the server's protocol selection does not
+//! match the request (RFC 6455 §4.1, as Chromium and Firefox do).
 //!
 //! TLS uses `rustls` with the `aws-lc-rs` provider named explicitly, never the
 //! process default, and checks the server's certificate with the OS trust
-//! store (`rustls-platform-verifier`). The `ClientConfig` is built once per
-//! process.
+//! store (`rustls-platform-verifier`).
 //!
-//! `sent(len)` follows each message once tungstenite has written and flushed
-//! it. [`Socket::close`] before the connection opened fails it (1006);
-//! after, it sends a Close frame (an empty one without a code) and waits for
-//! the server's Close frame for at most [`CLOSING_TIMEOUT`] (60 s). Once a
-//! Close frame has been received, the server's own or its answer to ours,
-//! the task waits for the server to close the connection for at most
-//! [`CONNECTION_CLOSE_TIMEOUT`] (2 s) and then drops it; these are
-//! Chromium's two bounds (`kClosingHandshakeTimeoutSeconds` and
-//! `kUnderlyingConnectionCloseTimeoutSeconds`). The one `closed` call
-//! carries the code and reason of the Close frame received
-//! (`SocketClose::NO_STATUS_CODE` when it has none) with `was_clean`, or
-//! `SocketClose::abnormal()` when the connection ended without one or
-//! failed before it opened. Incoming messages are limited by tungstenite's
-//! defaults (64 MiB a message, 16 MiB a frame); a larger one, or a text
-//! message that is not UTF-8, fails the connection.
+//! The closing handshake is bounded by Chromium's two timeouts
+//! (`kClosingHandshakeTimeoutSeconds` and
+//! `kUnderlyingConnectionCloseTimeoutSeconds`), [`CLOSING_TIMEOUT`] and
+//! [`CONNECTION_CLOSE_TIMEOUT`].
 
 use std::future::poll_fn;
 use std::pin::pin;

@@ -1,11 +1,9 @@
 //! Several views at once — in one group, and in several.
 //!
-//! A view already spanned two threads: the embedder's, which paints, and the
-//! `bobcat-main` its group owns. What multiplies is the pair. A host puts
-//! views in one group when it wants them to share that thread — one `QuickJS`
-//! runtime, one Stylo pool, and turns taken one view at a time — and in
-//! separate groups when it wants two pages genuinely parallel, which costs a
-//! thread and a set of workers each.
+//! A host puts views in one group when it wants them to share a thread —
+//! one `QuickJS` runtime, one Stylo pool, and turns taken one view at a
+//! time — and in separate groups when it wants two pages genuinely
+//! parallel, which costs a thread and a set of workers each.
 //!
 //! Every view in the concurrent test is built behind a barrier, so the
 //! constructions, boots and first commits genuinely overlap rather than

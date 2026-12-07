@@ -1,39 +1,23 @@
 //! css-scroll-snap-2 §3.1 `scroll-initial-target`: an element with `nearest`
 //! sets the initial scroll position of its nearest scroll container.
 //!
-//! The paint build records every `nearest` element beside the scroll slot it
-//! lives in ([`PaintOrder::initial_targets`]); after the build, the document
-//! picks each container's target — the first in tree order when several
-//! compete (§3.1.2) — and, when it is not the one the container last
-//! honoured, scrolls to it as `scrollIntoView` would with `block: start`
-//! and `inline: nearest` (§3.1.1), against the snapport (`scroll-padding`)
-//! and the target's `scroll-margin`. The frame is then rebuilt so the
-//! commit publishes the offset it settled on.
-//!
-//! The scroll is an instant scroll request ([`Document::scroll_to_with`]),
-//! not a plain [`Document::scroll_to`]. Like every instant request that
-//! moves its container, it is recorded for the host's CSSOM-View `scroll`
-//! and `scrollend` ([`Document::take_instant_scrolls`]): §3.1.1 scrolls as
-//! `scrollIntoView` would, and a scroll position that changes fires them
-//! whoever moved it. A painter that holds an offset of its own for the
-//! container — the user scrolled it, and the document adopted the posted
-//! offset without a commit — keeps showing that offset over a new frame's,
-//! so a plain write would move the document and leave the screen where the
-//! user left it. The request travels in the rebuilt frame's scroll slot and
-//! the painter carries it out on adoption. It is recorded even when the
-//! document's own offset already equals the position, because the painter's
-//! may not; that costs one more paint-order build inside the same render,
-//! and only on a render that honours a new target. Such a request moves
-//! nothing here, so it records nothing for the host's events.
+//! The scroll is an instant scroll request, not a plain offset write. A
+//! painter that holds an offset of its own for the container keeps showing
+//! it over a new frame's, so a plain write would move the document and
+//! leave the screen where the user left it. The request is recorded even
+//! when the document's own offset already equals the position, because the
+//! painter's may not; that costs one more paint-order build, and only on a
+//! render that honours a new target. Like every instant request that moves
+//! its container, it fires `scroll` and `scrollend`, since §3.1.1 scrolls
+//! as `scrollIntoView` would.
 //!
 //! A container honours each new target once, when it first becomes the
-//! target: on the container's first layout, and again for a target that
-//! arrives later (§3.1.4 says a user agent *should* still scroll then). The
-//! "unless the user is no longer interested" escape is not modelled — the
-//! document cannot tell a user scroll from a programmatic one — and a target
-//! that stays the target never re-scrolls, so a user who scrolls away is not
-//! dragged back on the next commit. The position snaps like any programmatic
-//! scroll: the runtime's at-rest rule settles it on a snapping container.
+//! target, including one that arrives later (§3.1.4 says a user agent
+//! should still scroll then). The "unless the user is no longer interested"
+//! escape is not modelled, since the document cannot tell a user scroll
+//! from a programmatic one; a target that stays the target never
+//! re-scrolls, so a user who scrolls away is not dragged back on the next
+//! commit.
 
 use euclid::default::Vector2D;
 

@@ -1,16 +1,14 @@
 //! Linux: the desktop's gdk-pixbuf, loaded at runtime.
 //!
-//! gdk-pixbuf is the image decoder GTK and every GNOME application share,
-//! present on any desktop Linux and reached here through `dlopen` so the
-//! crate neither links it at build time nor needs its headers — a host
-//! without it reports [`DecodeError::Unavailable`] and draws no images
-//! rather than failing to start. It decodes PNG, JPEG, GIF, BMP, TIFF and,
-//! with the usual loader modules, WebP and SVG.
+//! gdk-pixbuf is the image decoder GTK and every GNOME application share. It
+//! is reached through `dlopen` so the crate neither links it at build time
+//! nor needs its headers: a host without it reports
+//! [`DecodeError::Unavailable`] and draws no images rather than failing to
+//! start.
 //!
 //! Downsampling uses `gdk_pixbuf_loader_set_size`, which scales during load
-//! when the target size is known before the first byte is written — which
-//! is what the header probe is for. A container the probe cannot read is
-//! decoded at full size and scaled afterwards.
+//! only when the target size is known before the first byte is written; that
+//! is what the header probe is for.
 
 #![expect(
     unsafe_code,

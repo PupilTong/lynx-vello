@@ -1,58 +1,21 @@
 //! The `video` component: Lynx's video element at its smallest useful size
 //! (`docs/picture-source-design.md`, ruling 8).
 //!
-//! The element is a replaced box presenting a picture of its own
-//! ([`PictureKey::Id`]), which the platform's media player fills
-//! ([`vant::media`], served by the host through
-//! [`ResourceFetcher::request_playback`](crate::resource::ResourceFetcher::request_playback)).
-//! This thread holds the picture's id and the element's state, never a frame.
+//! The element is a replaced box presenting a picture of its own, which the
+//! platform's media player fills. This thread holds the picture's id and the
+//! element's state, never a frame.
 //!
-//! # What is built
+//! Setting `src` opens the video paused on its first frame; nothing plays
+//! until `play`, because both platforms load a source without playing it and
+//! report its first frame before any `play`.
 //!
-//! - **Attributes.** `src` opens the video (a new picture per value, the one before ended), `loop`
-//!   and `muted` set the player's two switches, and `object-fit` (`contain`, `cover`, `fill`) is a
-//!   UA attribute rule onto the CSS property ([`UA_RULES`]), as `image`'s `mode` is. `contain` is
-//!   native's default, so the rule for the bare tag writes it.
-//! - **UI methods.** `play` and `pause`, through `__InvokeUIMethod`, each answering code 0 and
-//!   `{success: true}`, the data Android and iOS both answer a successful call with
-//!   (`LynxUIVideo.kt:376-385`, `LynxUIVideo.m:273-284`). A `play` with no `src` answers 8,
-//!   `OPERATION_ERROR`, and fires an `error`, as both platforms do (`LynxUIVideo.kt:242-248`,
-//!   `LynxUIVideo.m:225-231`).
-//! - **Events.** `firstframe` with `{duration}` in seconds, `ended` with `{}`, and `error` with
-//!   `{errorCode, errorMsg}`: the details native gives them (`video.d.ts`). They come back with the
-//!   host's image reports ([`apply_reports`]) and are queued in [`ComponentEvents`], dispatched
-//!   from the page's component-events entry like every component's.
+//! The error codes are iOS's two. Android reports `ExoPlayer`'s own codes,
+//! which name nothing a card could read on another platform.
 //!
-//! # Playback starts on `play`
-//!
-//! Setting `src` opens the video paused on its first frame, which is shown and fires `firstframe`;
-//! nothing plays until `play`. Both platforms load a source without playing it: iOS replaces the
-//! player's item and pauses (`LynxVideoView.m:345-378`), Android prepares the `ExoPlayer` with
-//! `playWhenReady` left false (`LynxVideoView.kt:204-224`), and each reports its first frame
-//! before any `play` (`readyForDisplay`, `onRenderedFirstFrame`). A `play` after the end starts
-//! again from the beginning on both (`LynxVideoView.m:210-232`, `LynxVideoView.kt:288-290`).
-//!
-//! # The natural size
-//!
-//! The box is sized like any replaced element, from the video's natural size, which arrives with
-//! `firstframe`: until then the element presents its picture with none, and draws nothing because
-//! no frame has been published. Unlike `image`, nothing contains its size.
-//!
-//! # Error codes
-//!
-//! iOS's two (`LynxVideoDefines.h:16-19`): `-1` (`LynxVideoErrorInvalidSource`) for a source that
-//! could not be opened, a `play` with none included, and `-2` (`LynxVideoErrorOperation`) for
-//! everything else: a source that opened and did not play, and a platform with no player. Android
-//! reports `ExoPlayer`'s own codes, which name nothing a card could read on another platform, so
-//! iOS's are followed.
-//!
-//! # Not built
-//!
-//! `volume`, `speed`, `mode` and `timeupdate-interval` are ignored as attributes; `stop` and
-//! `seek` answer as methods the element does not have; `playing`, `paused`, `stopped`,
-//! `timeupdate`, `looped` and `buffering` are never fired. `docs/tracking/deviations.md` has the
-//! list and the other differences: a `play` answers at once rather than when playback starts, and
-//! `src` is not restricted to `http` and `https`.
+//! Not built: `volume`, `speed`, `mode` and `timeupdate-interval`, the `stop`
+//! and `seek` methods, and the `playing`, `paused`, `stopped`, `timeupdate`,
+//! `looped` and `buffering` events. `docs/tracking/deviations.md` has the
+//! list and the other differences.
 
 use std::cell::RefCell;
 use std::rc::Rc;

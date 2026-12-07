@@ -2,14 +2,9 @@
 //! and its source units, for a host that addresses the layout in offsets of
 //! the text it was built from — an editor's caret and selection.
 //!
-//! Parley indexes the display layout by UTF-8 bytes of the text it was built
-//! over: the *normalized* text — white space collapsed or kept by the
-//! paragraph's processing, an inline box's edges and other consumer text
-//! spliced in, and for a truncated Lynx paragraph a tail laid in after the
-//! cut — with a U+FFFC before the byte of each atomic box, which is how
-//! parley 0.13 holds an inline object (`super::shape::Objects`). The host's
-//! own offsets are source UTF-16 units: the pre-collapse flattened content,
-//! an atomic box counting one ([`super::content`]). [`OffsetMap`] is the one
+//! Parley indexes the display layout by UTF-8 bytes of the normalized text,
+//! with consumer text spliced in and a U+FFFC before each atomic box; the
+//! host's offsets are source UTF-16 units. [`OffsetMap`] is the one
 //! conversion between the two, read off the paragraph's own source map, so
 //! it agrees with the line reports, the range boxes and the hit test.
 

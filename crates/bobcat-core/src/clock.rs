@@ -1,16 +1,11 @@
 //! The one clock every realm's timers are armed against, and the one way to
 //! wait out a deadline on it; and the wall clock a view reads once, at its
-//! construction, to place that monotonic clock on the Unix timeline
-//! ([`crate::performance::TimeOrigin`]).
+//! construction, to place that monotonic clock on the Unix timeline.
 //!
-//! The monotonic clock is `terminus`'s
-//! ([`terminus::link::clock::ClockInstant`]), so an instant `terminus` takes
-//! — a commit's timing marks, a presented frame's — and one this crate takes
-//! are the same type and subtract. On wasm32 each engine thread is aligned to
-//! the thread that spawned it as its first statement, so every engine
-//! thread reads the embedder thread's clock: `bobcat-main` and
-//! `bobcat-workers` by [`crate::LynxGroup::new`], the alarm thread by
-//! whichever engine thread starts it ([`crate::alarm`]).
+//! The monotonic clock is `terminus`'s, so an instant `terminus` takes and
+//! one this crate takes are the same type and subtract. On wasm32 each
+//! engine thread is aligned to the thread that spawned it as its first
+//! statement, so every engine thread reads the embedder thread's clock.
 
 use std::future::Future;
 use std::time::Duration;

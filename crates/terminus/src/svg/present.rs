@@ -1,67 +1,33 @@
 //! An `svg` element in a document draws its own subtree.
 //!
-//! An *outermost* SVG `svg` element, one whose flat-tree parent is not an
-//! SVG element, is a replaced box (`super::root`) whose picture is its
-//! subtree. The document keeps one [`Recording`] per such root in a side
-//! table, [`SvgRoots`], empty and unallocated while the document has none.
-//! The visual plan turns each recorded path and text item into a paint item
-//! of the ordinary paint order, after the root's own box item, and each
-//! layer push into a group scope around the items it holds
-//! (`visual::svg`); the paint walk draws them into the frame's display list
-//! like any other item (`paint::svg`). An inline root makes no vector
-//! image, no vector draw and no texture.
+//! An outermost `svg` element is a replaced box whose picture is its
+//! subtree. Its recording is kept in a side table, empty and unallocated
+//! while the document has none, and its items become ordinary paint items,
+//! so an inline root makes no vector image, no vector draw and no texture.
+//! It is placed in its box by the same map a vector image of the same
+//! natural size gets.
 //!
-//! Where a recording lands in the root's box is
-//! [`Document::svg_root_placement`]: the map from its viewport units onto
-//! the root's border box, the one a vector image of the same natural size
-//! gets (the destination rectangle `object-fit` and `object-position` give
-//! in the content box, `paint::replaced_destination`, then the root's
-//! `preserveAspectRatio`, `paint::compose::aspect_transform`), and what its
-//! drawing is clipped to, the content box's shape cut to that rectangle
-//! (`paint::fill_plan`), as the image's draw is.
+//! A root is recorded again only when dirty; an untouched root keeps its
+//! recording. `class` and `style` writes do not mark it, because they reach
+//! the drawing only through the cascade, whose style damage does. An
+//! element below a root has no box, so its style damage skips layout
+//! invalidation: its relayout damage would otherwise clear box caches or
+//! force a layout pass on every `fill` change and animation tick, for
+//! geometry that cannot move. The root's own damage takes the normal path,
+//! since its `width`, `height` and `display` are box properties.
 //!
-//! A root is recorded ([`super::record`], with [`RootGroup::Box`]: its own
-//! `opacity`, `transform` and clip are its CSS box's) at the start of each
-//! frame build, after the style flush and layout and before the visual
-//! plan, when it is *dirty*, and its text is shaped with the document's own
-//! `TextContext` (`super::text::shape`). It is marked dirty by:
+//! A root's first style is also a mark, because the style harvest finds it
+//! with no damage: a root under an ancestor that left `display: none` had
+//! no style while hidden, and a write below it then marked nothing.
 //!
-//! - an attribute set or removed on an SVG element (every attribute but `class` and `style`, which
-//!   reach the drawing only through the cascade), `id` included;
-//! - a child inserted under or removed from an SVG element, an SVG element inserted anywhere, and a
-//!   text change under an SVG element;
-//! - a style change of an SVG element, as the style flush's and the animation recascade's damage
-//!   harvests see it. Every longhand that has no `servo_restyle_damage` of its own reports
-//!   `rebuild_box`, which is every SVG paint and geometry property, so `fill` reports relayout
-//!   damage and is never empty. The harvest tests the element's namespace bit and nothing more for
-//!   an element that is not SVG. An element below its root has no box, so the harvest skips its
-//!   layout invalidation ([`Document::note_svg_restyle`]): its relayout damage would otherwise
-//!   clear the root's and its ancestors' box caches, or force a layout pass, on every `fill` change
-//!   and every animation tick, for geometry that cannot move. The root's own damage takes the
-//!   normal path, since its `width`, `height` and `display` are box properties.
-//! - the first style of an outermost `svg`, which the style harvest finds with no damage
-//!   ([`Document::note_svg_first_style`]): a root under an HTML ancestor that left `display: none`
-//!   had no style while hidden, and a `class` or `style` write below it then marked nothing. The
-//!   animation recascade styles no element for the first time: `display` does not animate.
+//! A filed element that is no longer outermost leaves the table only at the
+//! first build that finds it dirty: once root `a` is inserted under the
+//! `svg` element `b`, every later mark under `a` walks up to `b`, so `a`'s
+//! entry stays until `a` is freed, or is outermost again and marked.
 //!
-//! Each mark walks up the flat tree to the outermost `svg` and files it.
-//! A dirty root that is not connected, or has no computed style yet, stays
-//! dirty and is recorded at the first build that finds it connected and
-//! styled. A filed element that is no longer outermost leaves the table at
-//! the first build that finds it dirty: when root `a` is inserted under the
-//! `svg` element `b`, the insertion marks `b`, not `a`, and every later
-//! mark under `a` walks up to `b`, so `a`'s entry and recording stay until
-//! `a` is freed, or is outermost again and marked.
-//! Every record replaces the root's recording; an untouched root keeps its
-//! recording, and only the plan and the paint walk read it again. A freed
-//! root leaves the table in `Document::free_node`.
-//!
-//! An SVG image's isolated document (`super::image`) files its root's
-//! recording in its own table too ([`Document::keep_svg_recording`]),
-//! recorded with [`RootGroup::Recorded`] and shaped with the host
-//! document's text context, which is where the plan and the paint walk read
-//! it; it never builds a frame, so [`Document::record_svg_roots`] never runs
-//! for it.
+//! An SVG image's isolated document files its root's recording in its own
+//! table too, but never builds a frame, so the per-frame recording never
+//! runs for it.
 
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;

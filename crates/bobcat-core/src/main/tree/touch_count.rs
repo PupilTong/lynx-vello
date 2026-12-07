@@ -2,25 +2,17 @@
 //! component that reports `isDragging` or `isDragged` reads.
 //!
 //! The count is the component's own reading of the touch events that reach
-//! its element — `touchstart` adds one, `touchend` and `touchcancel` take
-//! one away, never below zero — and nothing the painter reports: a finger
-//! down on the element, or on anything inside it, counts whether or not it
-//! drags anything. That is web-core's approximation of the native drag
-//! state (its components set a flag on `touchstart` and clear it on
-//! `touchend`), and the user's ruling of 2026-10-20 for this engine.
+//! its element, not anything the painter reports: a finger down on the
+//! element or inside it counts whether or not it drags anything. That is
+//! web-core's approximation of the native drag state, and the user's ruling
+//! of 2026-10-20 for this engine.
 //!
-//! A touch event bubbles and is composed, and the painter dispatches it at
-//! the node the finger's down routed to for the whole touch (implicit
-//! capture), so a `touchend` reaches every element its `touchstart` did. A
-//! component's element on that path is called once per pass, so each event
-//! is counted at one delivery only: the bubble pass for an ancestor of the
-//! target, and the one at-target delivery for the element itself or for a
-//! host standing in for a node of its shadow tree, which has no bubble-pass
-//! step ([`terminus::link::event::ElementEvent`]'s walk calls a target once). The
-//! capture-pass delivery of the same event is never counted.
-//!
-//! An element with no finger down holds no entry, so the table is as long
-//! as the number of elements touched right now.
+//! The painter dispatches a touch at the node its down routed to for the
+//! whole touch, so a `touchend` reaches every element its `touchstart` did.
+//! Each event is counted at one delivery only: the bubble pass for an
+//! ancestor of the target, and the at-target delivery for the element itself
+//! or for a host standing in for a node of its shadow tree, which has no
+//! bubble-pass step. The capture-pass delivery is never counted.
 
 use std::cell::RefCell;
 

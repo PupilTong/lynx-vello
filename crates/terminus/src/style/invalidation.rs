@@ -1,20 +1,13 @@
 //! Matching-relevant mutation, with its style invalidation baked in.
 //!
-//! Element state is set through [`Document::add_element_state`] and its
-//! inverse, and a change restyles only when some rule of the style data that
-//! applies to the element selects on that state. The two pointer states are set
-//! by chain: [`Document::set_active_target`] and [`Document::set_hover_target`]
-//! give `ElementState::ACTIVE` (`HOVER`) to the target and to each of its
-//! flat-tree ancestor elements (Selectors 4 §9.1 and §9.2: an element matches
-//! when a flat-tree descendant of it does), record the chain they set, and
-//! clear the previous call's chain where it is not in the new one, so a node
-//! reparented since is cleared where it was set and a freed one is skipped. A
-//! document has one chain per state: the last call wins, whichever pointer
-//! made it. [`Document::depends_on_element_state`] answers whether any style
-//! data of the document, or of any shadow tree, selects on a state, without
-//! walking elements: the document's origins are asked directly, and each
-//! shadow tree's states are recorded after every change to its sheets and
-//! counted per state in the document ([`StateDependents`]).
+//! A state change restyles only when some rule that applies to the element
+//! selects on that state, and whether any style data selects on a state is
+//! answered without walking elements. The pointer states are set by chain to
+//! the target and its flat-tree ancestors (Selectors 4 §9.1 and §9.2: an
+//! element matches when a flat-tree descendant of it does). The previous
+//! chain is recorded and cleared where it was set, so a node reparented since
+//! is cleared correctly and a freed one is skipped. A document has one chain
+//! per state: the last call wins, whichever pointer made it.
 
 use std::borrow::Cow;
 use std::sync::LazyLock;

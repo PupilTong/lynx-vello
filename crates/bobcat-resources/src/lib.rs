@@ -6,91 +6,29 @@
 //! [`ResourceFetcher`] protocol names what a host must answer and leaves
 //! every transport, cache and codec to the host. This crate is the answer a
 //! host can take as it is, or read as the worked example of what the
-//! protocol expects:
+//! protocol expects.
 //!
-//! - **Transports.** Contents the embedder [registers](Resources::register) under any URL, `data:`
-//!   URLs, `file:` URLs on native targets, and `http(s)` through the platform's own client —
-//!   libcurl loaded at runtime on macOS and Linux, `fetch` in the browser's Render Worker. The
-//!   crate links no HTTP stack.
-//! - **Network connections.** A card's `WebSocket` and `EventSource` reach the view's fetcher as
-//!   `ResourceFetcher::connection` requests, kept in a per-view table: a socket is the platform's
-//!   own (natively `tokio-tungstenite` over `rustls`, the browser's `WebSocket`), and an event
-//!   stream is a task reading the platform's streaming GET through `vant::event_stream`.
-//! - **A MIME-keyed preprocessing pipeline.** Every fetched payload is sniffed ([`mime::sniff`]),
-//!   classified, and treated by class: text is transcoded to UTF-8 with its BOM removed, JSON is
-//!   validated, images are container-sniffed and header-probed for the size layout needs, and the
-//!   rest passes through ([`preprocess`]).
-//! - **Tiered caching, applied from `vant`.** The cache policy is `vant`'s and this crate applies
-//!   it: decoded bitmaps live in a memory tier under a byte budget with the frame's working set
-//!   pinned ([`cache::memory`]); fetched bytes live in `vant`'s byte tier
-//!   ([`vant::byte_cache::ByteCache`]) under their own budget with HTTP freshness and revalidation
-//!   semantics ([`cache::http`]), over the platform's [`Store`](vant::Store) — natively a cache
-//!   directory ([`FsStore`]) when the embedder configures one. A transport that applies HTTP cache
-//!   semantics itself, the browser's `fetch`, gets no byte tier: its HTTP cache plays that role.
-//!   Stylesheet responses and pending loads are shared by URL within each resource scope, including
-//!   preload hints.
-//! - **The code cache's Store side.** The engine looks compiled script bytecode up in, and files
-//!   what it compiled into, `vant`'s process-wide artifact tier
-//!   ([`vant::artifact::Artifacts::global`]). When the platform hands over an artifact store —
-//!   natively the `code` directory inside the cache directory, in the browser a cache of the web
-//!   Cache API — this crate preloads the stored bytecode of a script's text before it delivers that
-//!   text, and writes what the engine compiled back once per embedder turn
-//!   ([`vant::artifact::ArtifactCache`] over a synchronous store,
-//!   [`vant::artifact::AsyncArtifactCache`] over an asynchronous one).
-//! - **Platform image decoding.** No codec is compiled in: `ImageIO` on macOS, gdk-pixbuf on Linux,
-//!   the Render Worker's `createImageBitmap` in the browser, each asked to downsample during decode
-//!   ([`decode`]). A decoder may answer frames of its own type rather than CPU pixels
-//!   ([`vant::ImageDecoder::Frame`]): the browser's `ImageBitmap`s are held and released by the
-//!   memory tier as CPU pixels are, and reach the painter as platform frames it has the frame type
-//!   write into a texture ([`bobcat_core::FrameWriter`]).
-//! - **SVG documents parsed for the engine.** An SVG is not decoded to pixels: on every target, the
-//!   browser included, it is parsed where a bitmap would be decoded, under a decode permit, with
-//!   the engine's own parser ([`bobcat_core::ImageEvent::parse_document`]), and reported through
-//!   [`ImageReports::parsed_document`]; the engine draws the document itself. Markup a page wrote
-//!   (`<svg content>`) arrives as a document request with its bytes and is parsed the same way. A
-//!   document holds no bitmap, so the memory tier and draw-sized decoding do not apply, and it is
-//!   never retained: every request is parsed and reported, and the engine owns what it encodes.
-//! - **Animated images.** An animated GIF, APNG or WebP plays wherever a URL picture is drawn, for
-//!   the loop count its file states, on one playhead per URL shared by every draw
-//!   (`vant::image::animation`); its frames are decoded by index a bounded window ahead of the
-//!   playhead where the platform decoder can (`ImageIO`, the browser's `WebCodecs` `ImageDecoder`),
-//!   and a timer on this crate's own executor wakes the host when the next one is due. gdk-pixbuf
-//!   answers one frame, and so does a browser without `ImageDecoder`.
-//! - **Videos.** A `video` element's picture is filled by the platform's own player
-//!   ([`vant::media::Media`]): `AVFoundation` on macOS, the page's `<video>` in the browser
-//!   (`bobcat-wasm`), none on Linux, where every open fails. A source the player cannot read itself
-//!   is fetched here and handed over as bytes; the player publishes each frame into the picture's
-//!   slot while it is drawn, and its events reach the view with the image reports ([`media`]).
-//! - **Draw-sized decoding.** The frame reads each image with the size it draws it at
-//!   ([`bobcat_core::ImageSizeHint`]); a bitmap far larger than its draw is re-decoded at the drawn
-//!   size in the background, so a photo shown as a thumbnail costs a thumbnail.
+//! It links no HTTP stack and compiles in no codec. `http(s)` goes through
+//! the platform's own client (libcurl loaded at runtime natively, `fetch` in
+//! the browser's Render Worker) and images through the platform's own
+//! decoder, asked to downsample during decode. A transport that applies HTTP
+//! cache semantics itself, the browser's `fetch`, gets no byte tier: its
+//! HTTP cache plays that role.
 //!
-//! # Shape
+//! The cache policy is `vant`'s and this crate applies it. A bitmap far
+//! larger than its draw is re-decoded at the drawn size in the background,
+//! so a photo shown as a thumbnail costs a thumbnail. An SVG is not decoded
+//! to pixels: on every target, the browser included, it is parsed with the
+//! engine's own parser where a bitmap would be decoded, and the engine draws
+//! the document itself.
 //!
-//! This crate is the orchestration — [`Resources`], its job executor, the
-//! image and source pipelines, the registry — and the reference adapters for
-//! the three capabilities `vant` asks of an embedder, bundled as a
-//! [`vant::Platform`]: [`NativePlatform`] ([`NativeFetch`], [`FsStore`],
-//! [`NativeDecoder`], [`NativeSockets`]) on macOS and Linux. It is the native
-//! [`DefaultPlatform`], which [`Resources::new`] builds with no persistent
-//! store; an embedder with a disk cache, its own HTTP stack or its own
-//! storage builds a platform and hands it to [`Resources::with_platform`].
-//! The browser's platform is `bobcat-wasm`'s, so on wasm32 there is no
-//! default and every [`Resources`] names its platform.
-//!
-//! [`Resources`] is the shared system: registry, caches, job executor,
-//! decoder. An embedder builds one, registers what it already holds, and
-//! hands [`Resources::builder`] to [`bobcat_core::LynxGroup::create_lynx_view`], which
-//! turns it into the per-view [`ViewResources`] that implements the
-//! protocol and carries that view's [`ImageReports`]. The painter's thread
-//! asks for a load and services what came back; the load itself is one task
-//! on the crate's own tokio runtime, whose blocking pool runs the transport,
-//! the preprocessing and then, for a raster image, the platform decoder, or
-//! for an SVG document the engine's parser (in the browser, a local task on
-//! the Render Worker instead). A load therefore ends as a decoded bitmap, a
-//! parsed document, or a failure. Images wake the painter to service
-//! reports; source completions send directly to main through the concrete
-//! handle supplied with each request.
+//! This crate is the orchestration and the reference adapters for the
+//! capabilities `vant` asks of an embedder, bundled as a [`vant::Platform`]:
+//! [`NativePlatform`] on macOS and Linux, the native [`DefaultPlatform`]. An
+//! embedder with a disk cache, its own HTTP stack or its own storage builds
+//! a platform and hands it to [`Resources::with_platform`]. The browser's
+//! platform is `bobcat-wasm`'s, so on wasm32 there is no default and every
+//! [`Resources`] names its platform.
 
 #![cfg_attr(coverage_nightly, feature(coverage_attribute))]
 #![warn(clippy::undocumented_unsafe_blocks)]

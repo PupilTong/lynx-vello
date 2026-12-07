@@ -1,26 +1,10 @@
 //! What the two paragraph-establishing boxes share.
 //!
 //! A Lynx text element lays its flattened subtree out as one Lynx paragraph
-//! (`text_block`); a block container — the `(block, flow)`
-//! display — lays its inline content out as a CSS inline formatting context
-//! (`inline_flow`). Both keep one retained parley paragraph in layout state,
-//! collect their runs with the same per-run reads, measure and place their
-//! atoms the same way, go through seldon's leaf box wrapper with the same
-//! measure closure, and are painted from the same record. This module holds
-//! those shared parts:
-//!
-//! - [`TextStore`], the one retained paragraph a node's layout state holds, of either kind, and the
-//!   probe/restore calls the pass routes through it;
-//! - [`PaintedParagraph`], a committed paragraph as the painter and the text clip read it;
-//! - the run collection pieces: [`Collected`], the generated-content replacement, and the
-//!   `white-space-collapse` read;
-//! - [`measure`], the closure both box wrappers run, and the `text-indent` resolution in it;
-//! - [`place_and_hide`], the commit's placement: the atoms where the paragraph put them, an empty
-//!   layout for each consumed element on the way to one, every other consumed node hidden, then the
-//!   out-of-flow boxes, laid out or recorded for their containing block, from the static position
-//!   each kind gives them;
-//! - [`paragraph_of`] and [`inline_source_range`], which answer for either kind which paragraph a
-//!   node is content of and which source units an element contributes to it.
+//! (`text_block`); a block container lays its inline content out as a CSS
+//! inline formatting context (`inline_flow`). Both keep one retained parley
+//! paragraph, collect runs, measure and place atoms, and are painted the same
+//! way, so those parts live here once rather than in each.
 
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};

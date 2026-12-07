@@ -1,106 +1,51 @@
 //! Inline box edges: where a non-atomic inline box's inline-start and
 //! inline-end margin, border and padding go in the shaped text.
 //!
-//! CSS 2.2 §10.3.1 and §8.3, §8.4: an inline box's horizontal margins,
-//! borders and padding take part in the line, and with `box-decoration-break:
-//! slice` (css-break-3 §5.4, the initial value and the only one the engine
-//! has) the start edge sits on the box's first fragment and the end edge on
-//! its last. An edge belongs to the content next to it: it never creates a
-//! soft wrap opportunity, and where one exists at the box boundary the line
-//! breaks after the boxes ending there and before the boxes starting there
-//! (css-text-3 §5.1 takes the opportunity from the characters on either side,
-//! as if no boundary were there).
+//! CSS 2.2 §10.3.1, §8.3 and §8.4 with `box-decoration-break: slice`
+//! (css-break-3 §5.4, the only value the engine has): the start edge sits on
+//! the box's first fragment and the end edge on its last. An edge belongs to
+//! the content next to it: it never creates a soft wrap opportunity, and the
+//! line breaks at a box boundary as if no boundary were there (css-text-3
+//! §5.1).
 //!
 //! Parley has no inline box with edges, and its atomic boxes cannot stand in
-//! for one: the breaker breaks before any box that does not fit and marks an
-//! opportunity after every box (`parley::layout::line_break`), so an edge
-//! made of one would be an opportunity on both sides. Each edge is therefore
-//! an *edge cluster* of text this pass lays into the paragraph core's
-//! normalized text as an inserted segment
-//! (`crate::text::paragraph::content::NormalizedBlock::splice`) — one
-//! cluster, shaped at font size 0 and line height 0 so it adds no glyph
-//! extent and no line box contribution, whose advance is the edge, written
-//! in as the segment's extra letter-spacing (parley applies spacing after
-//! each cluster):
+//! for one: the breaker marks an opportunity on both sides of every box. Each
+//! edge is therefore an *edge cluster* of text inserted into the paragraph
+//! core's normalized text, shaped at font size 0 and line height 0 so it adds
+//! no glyph extent and no line box contribution, and whose advance is the
+//! edge, written in as letter-spacing.
 //!
-//! - **An end edge** is [`END_MARK`], a combining mark (UAX #14 class CM, grapheme `Extend`, bidi
-//!   NSM). UAX #14 LB9 attaches it to the character before it, so the opportunity after it is the
-//!   one between the content on either side, and bidi rule W1 gives it the direction of that
-//!   character, so it sits on that character's logical-after side.
-//! - **A start edge** is a copy of the content character that follows it, then [`START_MARK`],
-//!   another such mark, which joins the copy into one grapheme. The opportunity before the copy is
-//!   UAX #14's between the character before the box and the box's first character, because the copy
-//!   *is* that character; it has that character's bidi class too, so it sits on its logical-before
-//!   side. Where the copy would join or change what is around it (`start_cluster`) the cluster is
-//!   [`FALLBACK_START`] alone, a third such mark that the override gives WORD JOINER's
-//!   opportunities (none before or after it, but Chromium's after a space): before white space, a
-//!   break, a format character, a mark or another character that extends the grapheme before it, an
-//!   atomic box, or the end of the text, which is UAX #14's answer before nearly all of them anyway
-//!   (classes SP, BK, CM, ZWJ, ZW, WJ, GL, BA); before a character that continues the grapheme
-//!   before the box, where UAX #14 has no opportunity either (`LB8a`, LB9, LB26, LB28); and before
-//!   a character of a cursively joining script, whose shaping would read the copy as a neighbour
-//!   (parley passes each run the text around it as shaping context,
-//!   `parley_engine-0.13.0/src/shape/shaper.rs:370-371`), or of a script whose words UAX #14
-//!   segments by dictionary (class SA), whose segmentation the copy would change. In the last two
-//!   the only opportunity kept at the box's start is the one after a space, Chromium's — where a
-//!   joining script breaks anyway, and where a dictionary script's break at a box boundary inside
-//!   unspaced text is lost (`docs/tracking/deviations.md`). A regional indicator is copied twice,
-//!   or not at all, so that the pairs UAX #14 and UAX #29 count are unchanged.
+//! The marks are combining enclosing marks chosen for their Unicode classes
+//! (CM, grapheme `Extend`, bidi NSM, script `Inherited`, joining type T),
+//! which are what the breaker, segmenter, bidi resolver and shaper read; none
+//! is default-ignorable, since parley, as Blink does, adds no letter-spacing
+//! after a cluster that starts with one. An end mark attaches to the character
+//! before it (UAX #14 LB9, bidi W1). A start edge is a copy of the content
+//! character after it plus a mark, so UAX #14 and bidi see that character at
+//! the boundary. Where a copy would join or change what is around it (white
+//! space, marks, cursively joining scripts, dictionary-segmented scripts,
+//! atoms, the end of the text) a third mark stands alone with WORD JOINER's
+//! opportunities. A paragraph without edges inserts nothing and is shaped
+//! with the core's line-break override alone.
 //!
-//! The marks are combining enclosing marks (U+20E0, U+20DD, U+20DE): class CM, grapheme `Extend`,
-//! bidi NSM, script `Inherited`, combining class 0 and joining type T — the classes of the
-//! variation selectors VS17 and VS18 the edges were first made of, which is what the breaker, the
-//! grapheme segmenter, the bidi resolver and the shaper read — and none is default-ignorable:
-//! parley 0.13, as Blink does, adds no letter-spacing after a cluster whose first character is,
-//! and the spacing is the edge (`parley-0.13.0/src/layout/spacing.rs:99-136`). Each cluster is
-//! shaped at font size 0, so whatever glyph a font maps for it is never drawn and has no extent,
-//! and the core asks no fallback font for it (`crate::text::paragraph::shape`).
-//!
-//! A box's boundaries reach the core as markers
-//! (`crate::text::paragraph::InlineItem::Marker`), whose places after white
-//! space collapsing the core reports; [`place`] decides from them where each
-//! edge lands.
-//!
-//! The line-break override the paragraph is shaped with
-//! ([`BREAK_OVERRIDE`], handed to the core as its consumer's own) settles
-//! the pairs the marks take part in: nothing breaks before a mark or after a
-//! start mark, and the opportunity after an end mark is Chromium's between
-//! the characters around it. The fallback start mark has WORD JOINER's: an
-//! opportunity before it only where Chromium's override puts one after a
-//! space, and none after it. A paragraph without inline box edges inserts
-//! nothing and is shaped with the core's override alone.
-//!
-//! An edge next to an atomic box is no cluster: it is added to the atom's
-//! advance (the core's `Additions::box_advance`, which [`EdgeAdditions`]
-//! answers from [`super::boxes::InlineBoxes::slot_edges`]), because the
-//! breaker already treats an atom as one unbreakable piece with an
-//! opportunity on each side, and a cluster beside it would be separable from
-//! it.
-//!
-//! Several edges meeting at one place — boxes closing, then boxes opening
-//! — share at most one end cluster and one start cluster, which list their
-//! edges in logical order ([`EdgeRun::members`]). A box whose content ends
-//! with a forced break ends before the break, so its end edge stays on the
-//! line the break ends, as Blink's does (`landing`).
-//!
+//! An edge next to an atomic box is added to the atom's advance instead,
+//! because a cluster beside an atom would be separable from it. A box whose
+//! content ends with a forced break ends before the break, as Blink's does.
 //! The inserted bytes count no source unit, so every offset a caller sees is
-//! unchanged by them.
+//! unchanged.
 //!
 //! Recorded approximations (`docs/tracking/deviations.md`, "Text layout"):
 //!
-//! - An end edge sits before the collapsible space a box ends with, so that space still hangs at a
-//!   soft wrap after the box; the space is then drawn after the edge rather than inside it.
-//! - Edges follow the logical start and end of a box's content, not its visual extremes: in a box
-//!   whose first or last character runs against the box's own direction, the edge sits beside that
-//!   character.
-//! - A copy answers every UAX #14 rule that reads the pair at the box's start or reads back from
-//!   it. A rule that reads past the box's first character (`LB15b`, `LB19a`, LB25, `LB28a`) reads
-//!   the copy's successor, which is that character again, and can answer differently there.
-//!   Chromium's pair table settles every pair of printable ASCII characters other than the space
-//!   before UAX #14 is asked, so this is non-ASCII text, such as a Brahmic orthographic syllable a
-//!   box boundary splits before its final virama (`LB28a`).
+//! - An end edge sits before the collapsible space a box ends with, so the space still hangs at a
+//!   soft wrap; it is drawn after the edge.
+//! - Edges follow the logical, not the visual, start and end of a box.
+//! - A UAX #14 rule that reads past the box's first character (`LB15b`, `LB19a`, LB25, `LB28a`)
+//!   reads the copy's successor and can answer differently; only non-ASCII text, since Chromium's
+//!   pair table settles printable ASCII first.
+//! - In joining and dictionary scripts the only opportunity kept at a box's start is the one after
+//!   a space, so a dictionary script's break at a box boundary inside unspaced text is lost.
 //! - A box that starts between the two regional indicators of one flag keeps no opportunity between
-//!   the flags after it in the box (`start_cluster`).
+//!   the flags after it.
 
 use core::ops::Range;
 

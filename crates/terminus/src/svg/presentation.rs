@@ -1,24 +1,11 @@
 //! SVG presentation attributes (SVG 2 §6.6): attributes of an SVG element
 //! that set a CSS property at the presentational-hint origin.
 //!
-//! After `set_attribute` or `remove_attribute` stores an SVG element's
-//! attribute, [`Document::reflect_svg_attribute`] writes the property it maps
-//! to into the element's presentational-hint block, or removes it when the
-//! attribute is gone or its value does not parse — the attribute is then as
-//! if absent. Three groups, as Gecko (`dom/svg/SVGElement.cpp`,
-//! `IsNoNamespaceAttrMapped`, `UpdateMappedDeclarationBlock`) and Chromium
-//! (`core/svg/svg_element.cc`, `CssPropertyIdForSVGAttributeName`, and the
-//! animated properties with a presentation-attribute mapping) have them:
-//!
-//! - attributes named as their CSS property, on every SVG element ([`property_attribute`]);
-//! - geometry attributes that are CSS properties on some elements only ([`geometry_attribute`]);
-//! - attributes whose grammar is SVG's rather than CSS's: `transform` (an SVG transform list,
-//!   folded into one matrix) and `d` on `path` (path data, kept up to its first error).
-//!
-//! Values of the first two groups parse as their property with unitless
-//! lengths allowed (`ParsingMode::ALLOW_UNITLESS_LENGTH`), through the one
-//! declaration parser the `style` attribute and
-//! `Document::set_presentational_hint` use.
+//! An attribute whose value does not parse is as if absent. Which
+//! attributes map, and on which elements, follows Gecko
+//! (`dom/svg/SVGElement.cpp`) and Chromium (`core/svg/svg_element.cc`).
+//! Values parse through the one declaration parser the `style` attribute
+//! uses, with unitless lengths allowed.
 
 use stylo::properties::{PropertyDeclaration, PropertyDeclarationBlock, SourcePropertyDeclaration};
 use stylo::servo_arc::Arc;

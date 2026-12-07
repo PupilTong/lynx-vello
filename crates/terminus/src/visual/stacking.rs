@@ -1,11 +1,9 @@
 //! The stacking-context predicate and stack levels.
 //!
-//! This is the full CSS trigger set (CSS2 §9.9 + css-position-3 +
-//! css-transforms-2 + filter-effects + css-masking + compositing +
-//! css-will-change + css-contain + web-animations-1's side effects), not
-//! Lynx's reduced one — the recorded z-index deviation ruling
-//! (docs/tracking/deviations.md) mandates the real per-context algorithm. Triggers whose properties
-//! are storage-only in the fork (`isolation`, `mix-blend-mode`, individual transforms,
+//! This is the full CSS trigger set, not Lynx's reduced one: the recorded
+//! z-index deviation ruling (docs/tracking/deviations.md) mandates the real
+//! per-context algorithm. Triggers whose properties are storage-only in the
+//! fork (`isolation`, `mix-blend-mode`, individual transforms,
 //! `transform-style`) are still read so they go live on a grammar rebase;
 //! they are unreachable from author CSS today and therefore untestable
 //! through the cascade.

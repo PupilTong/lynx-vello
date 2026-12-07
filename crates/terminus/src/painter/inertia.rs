@@ -3,56 +3,26 @@
 //! and the spring back — [`super::motion`]'s curves, run over the scroll
 //! intents on the painter's own clock.
 //!
-//! Everything here is a motion of the intents alone: a fling step is one
-//! more chain walk over the published slot table, a bounce back moves one
-//! offset per frame, and neither recommits, waits on the document's thread,
-//! or involves the input router or any event — the same contract a drag step
-//! has. Each step's offsets are posted to the document like a drag step's, and the step that ends a
-//! fling or lands a bounce back posts the container's rest. The curves and their constants are
-//! `motion`'s; what this module adds is when each starts and stops:
+//! Every motion here moves the intents alone: none recommits, waits on the
+//! document's thread, or involves the input router or an event, the same
+//! contract a drag step has. The curves are `motion`'s; this module decides
+//! when each starts and stops.
 //!
-//! - A drag's release velocity is measured here, from the drag's own steps over its last
-//!   [`VELOCITY_WINDOW_SECONDS`] — the intents see every step the drag decided, stamped with the
-//!   clock reading it arrived at. A release with velocity starts a [`Fling`] from the slot the drag
-//!   latched, aimed at the snap position its whole travel would settle on when that slot snaps.
-//!   Each frame the fling's distance since the last is chained as a [`Motion::Fling`] step. An axis
-//!   the chain cannot move at all is spent; an axis that stretched past a boundary switches to the
-//!   overshoot rate. In range a fling is over when what is left of its curve is under one physical
-//!   pixel; stretched, when its velocity is, so the bounce back starts promptly.
-//! - A stretched container nothing is holding or flinging starts a [`BounceBack`] per stretched
-//!   axis: a drag's release without velocity, a fling's end.
-//! - A container that has to move to a snap position once the finger is off starts a [`Glide`] per
-//!   axis instead of jumping there. On the axis the drag's latched slot snaps on, the release picks
-//!   the snap position its whole fling would settle on, as before; a release without velocity
-//!   glides there from rest, and one with velocity glides there starting at that velocity (limited
-//!   so the spring cannot pass the position) when the position is within one scrollport, where a
-//!   fling aimed at it would spend most of its time on the curve's last pixels. A farther position
-//!   is still reached by the aimed fling. Every other container the drag or fling let go settles by
-//!   gliding ([`ScrollIntents::settle`]), and a smooth programmatic scroll is a glide from rest
-//!   (`ScrollIntents::apply_request`). A distance under one physical pixel is written at once.
-//! - A drag's step on a chain ([`ScrollIntents::interrupt`]) stops what moves on it — the fling and
-//!   the bounce backs on its first step, a glide on any step — and the containers stay where the
-//!   finger found them, held like any the drag moves, and the release decides again.
-//! - A wheel step that moves a gliding container ends its glides ([`ScrollIntents::stop_glides`]):
-//!   the wheel's own landing position, already snapped, stands.
-//! - An `overscroll-behavior: circular` axis has no wall and no stretch: every fling step on it is
-//!   absorbed, so the fling there ends by its decay alone, and the release aims at a snap position
-//!   whatever copy of it the whole travel reaches across the seam.
-//! - An [`AutoScroll`] is the one motion a script starts and ends: an axis moving at a constant
-//!   rate ([`crate::scroll::AutoScrollRequest`]). It is the last to move a container: while a drag
-//!   holds it, or a fling, a bounce back or a glide moves it, the auto-scroll adds nothing, and it
-//!   goes on from where they left the container. Nothing but another change of the container's
-//!   auto-scroll ends it, except the edge it moves toward when it was asked to stop there. It moves
-//!   its own container only, clamps at the edge and never stretches, and an axis that wraps has no
-//!   edge to end it. A write is at least one physical pixel and at least
-//!   [`AUTO_SCROLL_MIN_INTERVAL_SECONDS`] after the last, so a slow rate or a fast display does not
-//!   recompose a frame per refresh; a container whose auto-scroll cannot move — held, or at its
-//!   edge — owes no frame on its account ([`ScrollIntents::is_auto_scrolling`]).
+//! A snap position within one scrollport is reached by a glide rather than
+//! an aimed fling, because a fling aimed at it would spend most of its time
+//! on the curve's last pixels. A stretched fling ends when its velocity is
+//! under one physical pixel, not its remaining travel, so the bounce back
+//! starts promptly.
 //!
-//! The drag's own holds ([`ScrollIntents::gesture_origins`]) outlive the
-//! drag for as long as its fling runs, so a commit landing mid-fling does
-//! not re-snap a container out from under the curve; a gliding container
-//! is exempt from that at-rest rule on its own.
+//! An auto-scroll is the one motion a script starts and ends, and the last
+//! to move a container: it adds nothing while a drag, a fling, a bounce
+//! back or a glide moves it. A write is at least one physical pixel and a
+//! minimum interval after the last, so a slow rate or a fast display does
+//! not recompose a frame per refresh.
+//!
+//! The drag's own holds outlive the drag for as long as its fling runs, so
+//! a commit landing mid-fling does not re-snap a container out from under
+//! the curve.
 
 use euclid::default::{Size2D, Vector2D};
 use smallvec::SmallVec;

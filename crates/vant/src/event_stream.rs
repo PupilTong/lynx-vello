@@ -1,38 +1,15 @@
 //! The `EventSource` processing model without IO (HTML Standard §9.2,
-//! "Server-sent events"): the request of a connection ([`request`]), the
-//! response check ([`judge`]) and the interpretation of the body
-//! ([`Parser`]). It is here because this crate holds the Fetch-side WHATWG
-//! algorithms (`data_url`, `mime`). Pure and synchronous: it reads no clock
-//! and does no IO.
+//! "Server-sent events"): the request of a connection, the response check
+//! and the interpretation of the body. It is here because this crate holds
+//! the Fetch-side WHATWG algorithms (`data_url`, `mime`). Pure and
+//! synchronous: it reads no clock and does no IO, so the connection loop,
+//! the reconnection timer and the reconnection on a network error are the
+//! caller's.
 //!
-//! [`request`] builds the GET of a connection: `Accept: text/event-stream`,
-//! cache mode no-store, credentials mode "include" when `withCredentials`
-//! was given (otherwise the adapter's default), and `Last-Event-ID` with the last event ID string
-//! when it is not empty (left out when the string is not a valid header
-//! value). [`judge`] is the response step: status 200 with a `Content-Type`
-//! whose essence is `text/event-stream` opens the connection, and any other
-//! response fails it, with no reconnection. A network error is not its
-//! input; the caller reconnects on it.
-//!
-//! [`Parser`] is §9.2.6, fed the body in chunks of any size. The bytes are
-//! decoded as UTF-8 (an invalid sequence becomes U+FFFD, and one leading BOM
-//! of each stream is dropped), a line ends at CRLF, LF or CR, and a chunk
-//! may end anywhere, between CR and LF and inside a multi-byte sequence
-//! included. An empty line dispatches the event: the last event ID string
-//! takes the ID buffer; an empty data buffer resets the data and type
-//! buffers and produces no event; otherwise one trailing LF is removed and
-//! the type is `message` when the type buffer is empty. An event not ended
-//! by an empty line when the stream ends is never dispatched. A `retry`
-//! value of ASCII digits sets the reconnection time in milliseconds,
-//! saturating; it starts at [`DEFAULT_RECONNECTION_TIME`], the 3 s that
-//! Chromium and `WebKit` use. [`Parser::reconnected`] starts a new stream: it
-//! resets the decoder, the BOM check, the line, data and type buffers, and
-//! sets the ID buffer to the last event ID string, as Chromium and `WebKit`
-//! seed a new stream's parser; the last event ID string and the
-//! reconnection time are kept.
-//!
-//! The connection loop, the reconnection timer and the reconnection on a
-//! network error are the caller's.
+//! Where the standard leaves room, this follows Chromium and `WebKit`: the
+//! default reconnection time is their 3 s, and a reconnected stream's
+//! parser starts with the ID buffer set to the last event ID string, as
+//! they seed a new stream's parser.
 
 use std::time::Duration;
 

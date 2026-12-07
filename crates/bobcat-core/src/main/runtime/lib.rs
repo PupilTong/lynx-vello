@@ -1,28 +1,17 @@
 //! The Lynx main-thread runtime over its owned `QuickJS` realm.
 //!
-//! # Who owns the document
+//! The realm owns the document: the boot module's first statement after its
+//! configuration literal constructs it out of the ingredients the view task
+//! staged, so every host member that follows has a document to work on, and
+//! the exported binding holds it for the realm's life. Nothing in the realm
+//! releases it. A card can reach the constructor too, and the ingredients
+//! are spent by then, so a second construction fails that card's boot.
 //!
-//! The realm does, and it says so: the boot module's first statement after its
-//! configuration literal is `export const document = new Document(config);`,
-//! and that constructor is what
-//! builds the document — out of the [`DocumentIngredients`] the view task
-//! staged before this realm was opened. No JavaScript in this realm runs
-//! ahead of that statement, so every host member that follows has a document
-//! to work on.
-//!
-//! The exported binding holds it for the realm's life. Nothing in the realm
-//! releases it: there is no release member, no registry, and no answer a tree
-//! member gives without a document. Because `bobcat-internal:host` resolves
-//! from any module in the realm a card can reach `createDocument` too, and
-//! the one refusal left in this area is what it gets: the ingredients are
-//! spent, so a second construction fails that card's boot.
-//!
-//! Release is the view's task ending. Dropping the `LynxView` closes the
-//! command channel, the task returns, and [`MainThreadRuntime`]'s fields drop
-//! in declaration order — every field that holds a handle of this realm first,
-//! which together are what frees it, and with it the host functions it held and
-//! their clones of this realm's [`DocumentSlot`]; then the runtime's own `slot`
-//! handle, which is when the `LynxDocument` drops. JavaScript goes first, then
+//! Release is the view's task ending. [`MainThreadRuntime`]'s fields drop in
+//! declaration order, and that order is load-bearing: every field holding a
+//! handle of this realm comes first, which frees the realm and the host
+//! functions' clones of its [`DocumentSlot`]; the runtime's own `slot` comes
+//! last, which is when the `LynxDocument` drops. JavaScript goes first, then
 //! the Rust object it named.
 
 use std::cell::{Cell, OnceCell, RefCell, RefMut};

@@ -1,47 +1,23 @@
-//! Lynx's performance entries, as this engine measures them: the
-//! `pipeline` entries Lynx native's `onPerformanceEvent` reports
-//! (`loadBundle`, the reloads and the flagged updates), shaped as Rust
-//! types, and the one table that spells them in Lynx's names; and, opt-in
-//! beside them, Paint Timing's two `paint` entries (`first-paint`,
-//! `first-contentful-paint`), which Lynx does not report.
+//! Lynx's performance entries, as this engine measures them: the `pipeline`
+//! entries Lynx native's `onPerformanceEvent` reports, Lynx's
+//! `resource.lazyBundle` entry, and, opt-in beside them, two kinds Lynx does
+//! not report, Paint Timing's `paint` and W3C Container Timing's `container`.
 //!
-//! The measurements underneath are `terminus`'s, in the browser's vocabulary:
-//! a commit's style, layout and frame-build marks
-//! ([`terminus::link::CommitTiming`]) and a presented frame's compose and
-//! present marks ([`terminus::link::painter::PresentedFrame`]). What this
-//! module adds is Lynx's model on top of them: which pipeline a flush
-//! belongs to, the `__lynx_timing_flag`s it carried, the load's own
-//! milestones, and the derived metrics (`lynxFcp`, `actualFmp`, …), with
+//! The measurements underneath are `terminus`'s, in the browser's
+//! vocabulary; what this module adds is Lynx's model on top of them, with
 //! Lynx's formulas.
 //!
-//! An embedder subscribes with [`crate::LynxView::observe_performance`] and
-//! receives each entry from [`crate::LynxView::pump`] as
-//! [`crate::EngineEvent::Performance`]. Nothing is assembled for a type
-//! nobody subscribed to, and nothing at all on the view's main thread: a
-//! flush records instants and a commit id, the painter records when the
-//! commit was presented, and the entry is built by whichever thread takes
-//! it — the embedder's in `pump`, or the BTS worker's own job for a
-//! `lynx.performance` observer there.
+//! Nothing is assembled for a type nobody subscribed to, and nothing at all
+//! on the view's main thread: a flush records instants and a commit id, the
+//! painter records when the commit was presented, and the entry is built by
+//! whichever thread takes it.
 //!
-//! The Lynx names exist in two places only: [`PipelineOrigin`]'s, which are
-//! the entries' `name`s, and [`PerformanceEntry::lynx_fields`], the key
-//! table both [`PerformanceEntry::write_lynx_json`] and the BTS's entries are
-//! written from.
+//! The Lynx names exist in two places only, [`PipelineOrigin`]'s and
+//! [`PerformanceEntry::lynx_fields`], the key table both the Rust embedder's
+//! entries and the BTS's are written from.
 //!
-//! Beside the entries sit the two monitors over the engine threads' jobs
-//! (`monitors`), the long task and the JS blocking monitor, and the memory
-//! monitor (`memory`), which reads the two script runtimes and the
-//! document's elements on its interval: off unless the Rust embedder turns
-//! them on, and reported to it alone.
-//!
-//! And Lynx's `resource.lazyBundle` entry, one per `lynx.fetchBundle` that
-//! made a request ([`LazyBundleEntry`]), recorded only while someone
-//! observes `resource`.
-//!
-//! And W3C Container Timing's `container` entry ([`ContainerEntry`]), which
-//! Lynx does not have: one per presented frame that grew the painted region
-//! of an element carrying a `containertiming` attribute, from `terminus`'s
-//! primitive ([`terminus::link::ContainerPaint`]).
+//! The job monitors and the memory monitor are off unless the Rust embedder
+//! turns them on, and are reported to it alone.
 
 mod members;
 mod memory;

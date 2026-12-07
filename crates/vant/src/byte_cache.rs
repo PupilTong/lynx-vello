@@ -1,12 +1,6 @@
 //! The HTTP byte tier: fetched bodies kept in a [`Store`] under a byte
 //! budget, with the response record that decides whether they are still
-//! good.
-//!
-//! [`ByteCache::lookup`] runs the RFC 9111 plan ([`plan`]) over what is
-//! stored and answers with the stored bytes, the request to make, or a
-//! refusal; the caller makes the request through its [`Fetch`](crate::Fetch)
-//! and hands the answer back with [`ByteCache::store`] or, for a `304`,
-//! [`ByteCache::refreshed`].
+//! good (RFC 9111).
 //!
 //! The in-memory index is rebuilt from [`Store::scan`] at open and is a hint
 //! afterwards. A read that fails, finds another key's entry (a Store that

@@ -1,18 +1,9 @@
 // The compiled BTS module ABI: the factory ABI a bundle body defines modules
 // through, and the one load every bundle path goes through.
 //
-// There is no table and no boot-time import here any more: `requireModule`,
-// `loadScript` and `loadScriptInit` each build the URL their path names and
-// load it synchronously, as `__LoadLepusChunk` does on MTS. What is stood in
-// for is that one pair of host members, as in module.test.ts: the mock
-// resolves with Node's own `URL`, refusing what the engine's normalizer
-// refuses, and answers a body `PageSource` registered as the `"module"` it is
-// — a namespace object — and a file nothing wrote into a bundle as the
-// `"commonjs"` wrapper `new Function` builds. `requireModuleAsync` adds
-// `requestModule`, whose future a test delivers with `deliver`. The real
-// boundary, where the engine itself compiles and evaluates the module and the
-// host lends it a requested source, runs in
-// crates/bobcat-core/src/background/tests.rs.
+// Only the host's resolve and load members are stood in for, as in
+// module.test.ts. The real boundary, where the engine itself compiles and
+// evaluates the module, runs in crates/bobcat-core/src/background/tests.rs.
 
 import { beforeEach, describe, expect, it, rstest } from "@rstest/core";
 import * as sectionUrl from "../src/section-url.ts";

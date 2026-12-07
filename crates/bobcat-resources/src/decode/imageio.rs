@@ -1,22 +1,13 @@
 //! macOS: `ImageIO` and `CoreGraphics`, the decoder every Apple image view uses.
 //!
 //! `CGImageSourceCreateThumbnailAtIndex` with a maximum pixel size decodes a
-//! downsampled image directly — for JPEG, at a reduced DCT scale — which is
-//! what makes a large photo shown small cost its shown size. The result is
-//! drawn once into an RGBA bitmap context, which is how `CoreGraphics` hands
-//! pixels out; that context is premultiplied, and the bitmap says so.
+//! downsampled image directly (for JPEG, at a reduced DCT scale), which is
+//! what makes a large photo shown small cost its shown size.
 //!
-//! An animated GIF, APNG or WebP is decoded frame by frame through the same
-//! call at the frame's index ([`decode_frame`]): `ImageIO` hands back the
-//! whole canvas as it is shown at that frame, earlier frames' disposal and
-//! blending applied. What the frames are ([`frames`]) is read from the
-//! properties without decoding a pixel: the count, each frame's
-//! `UnclampedDelayTime` (the delay the file states; `DelayTime` is `ImageIO`'s
-//! own clamped reading, which this crate does not use, since the clamp is
-//! `vant`'s), and the container's `LoopCount`, which `ImageIO` answers as
-//! the number of plays with zero for forever for all three formats — for a
-//! GIF it is the NETSCAPE repeat count plus one, and one without the
-//! extension, which is how browsers read a GIF too.
+//! A frame's delay is read from `UnclampedDelayTime`, the delay the file
+//! states, and not from `DelayTime`, `ImageIO`'s own clamped reading: the
+//! clamp is `vant`'s. The loop count is taken as `ImageIO` answers it, which
+//! for a GIF is how browsers read one too.
 //!
 //! Reached through raw FFI declarations against the system frameworks
 //! rather than a binding crate: the handful of C entry points used here

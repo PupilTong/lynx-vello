@@ -7,10 +7,10 @@
 //! writer here; the run then fails, so a rewritten fixture is never accepted
 //! unseen.
 //!
-//! Every frame is 8 × 8 and one solid colour, so a decoder's answer is
-//! checked by sampling one pixel; `rgb-twice.gif`'s last frame covers only
-//! the left half of the canvas, so it also checks that a frame is decoded as
-//! the whole canvas at that frame, earlier frames composited under it.
+//! Every frame is one solid colour, so a decoder's answer is checked by
+//! sampling one pixel; `rgb-twice.gif`'s last frame covers only part of the
+//! canvas, so it also checks that a frame is decoded as the whole canvas at
+//! that frame, earlier frames composited under it.
 
 use std::path::{Path, PathBuf};
 

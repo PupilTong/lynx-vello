@@ -1,68 +1,39 @@
 //! The main-thread Lynx UA cascade: page configuration, defaults, and
 //! defaults every container tag shares, and the assembly of the one sheet.
 //!
-//! Each tag's own policy lives with that tag — [`super::scroll_container`],
-//! [`super::list`], [`super::viewpager`], [`super::swiper`],
-//! [`super::refresh_view`], [`super::scroll_coordinator`], [`super::overlay`],
-//! [`super::text`], [`super::raw_text`], [`super::frame`], [`super::image`],
-//! [`super::lynx_svg`], and HTML's [`terminus::link::html::dialog`] and
-//! [`terminus::link::html::popover`] — and this module only decides what they all
-//! agree on and what order they land in.
-//! [`super::blur_view`] is the one tag module with no rules of its own: a
-//! blur view is a container and nothing more, so everything it needs is here.
+//! Each tag's own policy lives with that tag; this module only decides what
+//! they all agree on and what order they land in. [`super::blur_view`] has
+//! no rules of its own: a blur view is a container and nothing more.
 //!
 //! # HTML's rules under the Lynx tags'
 //!
 //! Under web-core a page has two sheets of defaults: the browser's UA sheet,
-//! and web-elements' CSS, which is *author* origin and so outranks every UA
-//! rule whatever its specificity. This sheet is one origin for both, so it
-//! keeps that order by specificity: every HTML rule —
-//! [`terminus::link::html::dialog`]'s, [`terminus::link::html::popover`]'s and the
-//! display `dialog` maps HTML's `block` to — has its selector inside
-//! `:where()`, so it has none (a `::backdrop` rule keeps the pseudo-element's
-//! own), and every Lynx rule names a tag, so it outranks all of them. A
-//! `<view popover>` therefore keeps its Lynx `display` against
-//! `[popover]`'s `display: none`, as it does in a browser under
-//! web-elements' `x-view` rule (`linear.css`'s common block, `x-view {
-//! display: flex; position: relative; overflow: clip; border-width: 0; … }`):
-//! it is never hidden by `[popover]`, and keeps its `position: relative` and
-//! borderless box, while the properties web-elements leaves alone — the
-//! insets, the fit-content size, the `auto` margins, the padding and the
-//! colours — are the popover's.
+//! and web-elements' CSS, which is author origin and so outranks every UA
+//! rule. This sheet is one origin for both, so it keeps that order by
+//! specificity: every HTML rule has its selector inside `:where()`, and every
+//! Lynx rule names a tag. A `<view popover>` therefore keeps its Lynx
+//! `display` against `[popover]`'s `display: none`, as it does in a browser
+//! under web-elements' `x-view` rule.
 //!
-//! Among themselves the HTML rules then rank by source order alone, and the
-//! sheet orders them so that this is HTML's own precedence
-//! ([`terminus::link::html`], "The UA rules"): `dialog`'s `display` first; then
-//! [`terminus::link::html::dialog`]'s rules, in HTML's order; then
-//! [`terminus::link::html::popover`]'s, whose `[popover]` box beats `dialog`'s as
-//! its higher specificity does in HTML; then `dialog:popover-open`'s `display`,
-//! after the closed `dialog`'s `none`, as in HTML. The one pair whose order
-//! here is the reverse of HTML's, `dialog:modal` before `[popover]`, writes
-//! the same values for every property both declare (`position: fixed`, the
-//! insets at 0, `overflow: scroll`), so no element can tell. HTML's one
-//! `!important`, the popover `::backdrop`'s `pointer-events`, beats every
-//! Lynx rule, as a UA `!important` beats an author one.
+//! Among themselves the HTML rules rank by source order alone, and the sheet
+//! orders them as HTML's own precedence. The one pair in reverse order,
+//! `dialog:modal` before `[popover]`, writes the same values for every
+//! property both declare, so no element can tell.
 //!
-//! This is a cascade layer below the Lynx rules, written by hand: an
-//! `@layer` in a UA sheet trips Stylo's rule tree, whose root node carries
-//! an unlayered UA rule's priority, so the first layered rule under it fails
-//! its ordering assertion.
+//! This is a cascade layer written by hand: an `@layer` in a UA sheet trips
+//! Stylo's rule tree, whose root node carries an unlayered UA rule's
+//! priority, so the first layered rule under it fails its ordering assertion.
 //!
-//! A `dialog` whose `open` is `"false"` is closed, in its rules and its
-//! component alike ([`terminus::link::html::dialog`]): `open` is a boolean
-//! attribute, this engine's `__SetAttribute` stringifies `false`, and
-//! web-core removes an attribute whose value is `"false"` before its CSS sees
-//! it (see [`super::swiper`]'s "Boolean attributes and `"false"`").
+//! A `dialog` whose `open` is `"false"` is closed, because this engine's
+//! `__SetAttribute` stringifies `false` and web-core removes an attribute
+//! whose value is `"false"` before its CSS sees it.
 //!
-//! Order within the Lynx rules is mostly documentation, with one exception
-//! that is mechanism: [`super::image`]'s and [`super::lynx_svg`]'s child suppression ties on
-//! specificity with the `display` rules `view`, `scroll-view`, `list`, `list-item`, the two
-//! spellings each of `viewpager` and `viewpager-item`, `x-swiper`,
-//! `x-swiper-item`, `x-refresh-view`, `x-refresh-header`, `x-refresh-footer`,
-//! the ten `scroll-coordinator` tags, `blur-view`, `x-blur-view`, `overlay`,
-//! `x-overlay-ng` (their hosts' `display: contents`) and `wrapper` carry, so
-//! it wins only by being assembled last. Those modules' `nothing_inside_an_image_generates_a_box`
-//! and `nothing_inside_an_svg_generates_a_box` are the tripwires for it.
+//! Order within the Lynx rules is mostly documentation, with one exception:
+//! [`super::image`]'s and [`super::lynx_svg`]'s child suppression ties on
+//! specificity with the container tags' `display` rules, so it wins only by
+//! being assembled last. Those modules'
+//! `nothing_inside_an_image_generates_a_box` and
+//! `nothing_inside_an_svg_generates_a_box` are the tripwires for it.
 
 use terminus::link::html::dialog::DIALOG_TAG;
 use terminus::link::html::{dialog, popover};

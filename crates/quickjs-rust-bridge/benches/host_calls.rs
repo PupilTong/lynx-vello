@@ -2,15 +2,9 @@
 //!
 //! This is the Element PAPI's hot path: a `.web.bundle`'s main-thread script
 //! makes one host call per element operation, so a render is thousands of
-//! them. Each case installs a host function, compiles a JS driver that calls it
-//! `CALLS` times, and then times one invocation of that driver — so the
-//! measurement is dominated by the boundary crossing rather than by compilation
-//! or realm setup.
-//!
-//! The shapes mirror four `bobcat` members: `flushElementTree` (no
-//! arguments), `createElement` (a string plus a number), `insertBefore` (two
-//! numbers), and a string-returning query. Element identity crosses the
-//! boundary as plain numbers; handle objects never leave JavaScript.
+//! them. Each case times one invocation of a JS driver that makes many calls,
+//! so the measurement is dominated by the boundary crossing rather than by
+//! compilation or realm setup. The call shapes mirror `bobcat` members.
 
 use quickjs_rust_bridge::{
     Context, EvalOptions, EvalSource, HostArgument, HostFunctionError, HostValue, Runtime, Value,

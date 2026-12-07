@@ -2,77 +2,38 @@
 //! harness hands to the runtime, and the one thing the document itself does
 //! with an event — route it.
 //!
-//! # The shape of the seam
+//! Integration code differs widely, but every host can produce the same
+//! three facts: where (viewport CSS px), what kind of device, and what it
+//! just did. [`InputEvent`] is those three facts as plain data, with no
+//! traits to implement, no callbacks to register and no host handle for the
+//! document to hold, so a host adapter is a `match` and a constructor call,
+//! and a test is a literal.
 //!
-//! Integration code differs wildly — an HTML canvas gets `PointerEvent`s, a
-//! native window gets winit/UIKit/Android motion events, a headless test
-//! harness gets whatever its author types — but all of them can produce the
-//! same three facts: *where* (viewport CSS px), *what kind of device*, and
-//! *what it just did*. [`InputEvent`] is exactly those three facts and nothing
-//! else: plain data (a key's two strings shared behind an `Arc`), no traits to
-//! implement, no callbacks to register,
-//! no host handle for the document to hold. A host adapter is a `match` and a
-//! constructor call, and a test is a literal.
+//! [`Document::route_input`] does the one thing that is the browser core's
+//! job and impossible to do from outside it: hit testing through the frame's
+//! true paint order. Everything after routing belongs to the runtime layer
+//! above: naming the event, the user-agent default action, and everything
+//! Lynx-shaped (`bindEvent`/`catchEvent`, gesture arbitration, tap
+//! synthesis, fling momentum). This crate has no default-action machinery and
+//! no recognizer because the runtime's input router is the single decision
+//! point, and there is no second consumer to keep one for: the router routes
+//! against the published [`crate::visual::CommittedFrame`] without the
+//! document.
 //!
-//! # What the document does, and what it leaves to the runtime layer
+//! [`InputEvent::default_prevented`] is never read here. Lynx has no
+//! cancelable event: a handler suppresses a built-in behavior through
+//! gesture arbitration, not through the event object. The flag is the
+//! embedder's word to the runtime's input router that something already
+//! claimed the event.
 //!
-//! [`Document::route_input`] does the one thing that is unambiguously the
-//! browser core's job and impossible to do from outside it: it **routes** the
-//! event — hit testing through the frame's true paint order, honoring
-//! transforms, clips, `visibility` and `pointer-events` — and reports the
-//! node it hit.
+//! Routing reads the frame the last [`Document::render`] retained, never a
+//! flush or a rebuild, so input targets what is on screen. Geometric
+//! staleness is wanted: an event that lands between a scroll and its repaint
+//! hits the content the user was shown. A node freed since that render drops
+//! out on its own, because its id is retired rather than reissued.
 //!
-//! ```
-//! # use terminus::link::input::InputEvent;
-//! # use terminus::link::Point2D;
-//! # fn f<T: Sync>(document: &terminus::link::Document<T>) {
-//! let target = document.route_input(&InputEvent::wheel(Point2D::new(50.0, 50.0), (0.0, 120.0)));
-//! # let _ = target;
-//! # }
-//! ```
-//!
-//! Everything after routing belongs to the runtime layer above: naming the
-//! event, choosing which routed pointer phase becomes which event type,
-//! deciding and driving the user-agent default action — scrolling, through
-//! [`Document::scroll_by`] and [`Document::scroll_chain`], whose unconsumed
-//! remainders exist for exactly that caller — and everything Lynx-shaped:
-//! `bindEvent`/`catchEvent` phase encoding, gesture-arena arbitration,
-//! `hit-slop`, `user-interaction-enabled`, tap/long-press synthesis, fling
-//! momentum. This crate has no default-action machinery and no recognizer:
-//! that single decision point is the runtime's input router, and there is no
-//! second consumer this crate would keep one for — the router itself routes
-//! against the published [`crate::visual::CommittedFrame`], which answers the same
-//! hit question without the document. Dispatch is likewise not this
-//! crate's — [`crate::event`] computes which nodes an event visits and in
-//! what order, and reaching a listener means leaving this thread.
-//!
-//! [`InputEvent::default_prevented`] is `preventDefault()` by another name,
-//! and this crate never reads it. Lynx has no cancelable event: a handler
-//! that wants to suppress a built-in behavior goes through gesture
-//! arbitration (`consumeGesture`/`interceptGesture`), not through the event
-//! object. The flag is the embedder's word to the runtime's input router that
-//! something already claimed the event, and the router answers it by deciding
-//! no scroll.
-//!
-//! # Visual-frame ownership
-//!
-//! Routing uses the exact stacking, transform, and clip model painting uses,
-//! by reading the frame the last [`Document::render`] retained — the same
-//! pure read as [`Document::elements_from_point`], never a flush or a
-//! rebuild. Input therefore targets what is on screen: before the first
-//! render nothing is. A node freed since that render drops out of the answer
-//! on its own, because its id is retired rather than reissued and so names
-//! nothing. Geometric staleness is allowed and wanted: an event that lands
-//! between a scroll and its repaint hits the content the user was actually
-//! shown. The frame itself stays a DOM implementation detail; callers never
-//! coordinate or retain a `PaintOrder` beside the document.
-//!
-//! # Recorded limits
-//!
-//! - Three devices are modeled — pointers, wheels and keys (`keydown`/`keyup` only). Focus and IME
-//!   have no consumer yet, so a key event is not routed here: the runtime targets it at the
-//!   document element until a focus model exists. [`InputEvent`] and its enums are
-//!   `#[non_exhaustive]` so the rest can arrive without a break.
+//! [`InputEvent`] and its enums are `#[non_exhaustive]` so other devices can
+//! arrive without a break.
 
 use std::sync::Arc;
 

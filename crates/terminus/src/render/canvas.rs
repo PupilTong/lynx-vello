@@ -2,58 +2,27 @@
 //! texture its owner draws into by replaying [`DisplayList`]s, and the
 //! textures canvas images hold.
 //!
-//! The owner records draws into a list on its own thread and hands the list
-//! over at each flush ([`Surface::draw`]); nothing is drawn while it
-//! records. The flush replays the list into a `vello_gpu` scene on the
-//! owner's thread, with no device ([`encode`], the CPU half of a render:
-//! every path flattened and turned into strips). A bitmap the list draws is
-//! drawn in the scene under a texture id reserved for it, and a texture by
-//! its own id. Every GPU step is one [`Op`] applied by [`apply`] to the
-//! device's canvas texture table ([`Textures`], held by the [`SharedGpu`]),
-//! keyed by a texture id that is also the id a draw names the texture by
-//! ([`Texture`]); a draw's op carries the encoded scene, and its GPU half
-//! ([`Submitter::submit`]) resolves each bitmap through the bitmap table,
-//! uploading it on a miss, binds it and the canvas textures the scene
-//! names, and renders. The scene goes back to its surface through the op's
-//! channel, and the surface's next draw reuses its buffers; a draw issued
-//! while it is away makes another.
+//! A render is split into a device-free encode on the owner's thread and a
+//! GPU half applied as an [`Op`] where the device is: natively on the
+//! owner's thread at once; on wasm32 on the Render Worker, the device's only
+//! thread, which applies one queue every Worker shares, in order. The
+//! encoded scene goes back to its surface through the op's channel, so the
+//! surface's next draw reuses its buffers.
 //!
-//! The replay's state — glifo's glyph outline cache, the pixels of the PNG
-//! bitmap glyphs it decoded and the replay's scratch buffers — is the
-//! encoding thread's, not a surface's: every surface that encodes on a
-//! thread uses that thread's one [`Replay`], so two canvases drawing the
-//! same text keep its outlines once. It is maintained once per encode, so a
-//! glyph is dropped after 64 encodes on the thread that did not draw it,
-//! whichever surfaces they were for. The
-//! state is kept while a [`ReplayUser`] is alive on the thread and dropped
-//! with the last one; an encode while none is alive keeps nothing. It is
-//! never the page painter's: each [`super::sparse::SparseBackend`] keeps
-//! its own.
+//! The replay's state (glifo's outline cache, decoded bitmap glyphs,
+//! scratch buffers) is the encoding thread's, not a surface's, so two
+//! canvases drawing the same text keep its outlines once. It is never the
+//! page painter's: each [`super::sparse::SparseBackend`] keeps its own.
 //!
-//! - **Natively** the owner's thread applies each op as it is issued, with the surface's own
-//!   [`Submitter`], so a draw's two halves run back to back there: the shared renderer is locked
-//!   for the render and submit, and a read blocks on the readback.
-//! - **On wasm32** the device lives on the Render Worker alone. An op is appended to one queue in
-//!   memory every Worker shares and the Render Worker is woken ([`set_waker`]); it applies the
-//!   queue in order at the start of each turn ([`drain`]), with one [`Submitter`] for every canvas,
-//!   so it runs a draw's GPU half only. A read's answer is sent from the readback's completion on
-//!   that Worker, and the caller blocks on it.
+//! A paint whose pixels only the device side can find missing is bound as a
+//! 1 × 1 transparent black texture, which composites as the draw left out
+//! of the scene does under every composite operation.
 //!
-//! A paint whose pixels only the device side can find missing — a canvas
-//! texture id with no texture (a surface that never issued an op), a bitmap
-//! with no upload whose lent pixels are gone — is bound as a 1 × 1
-//! transparent black texture ([`transparent_view`]), which composites as
-//! the draw left out of the scene does under every composite operation.
-//!
-//! A surface holds one texture, created at the first op that needs it and
-//! zero-filled, and a second one once a draw has read its own pixels
-//! ([`Init::Backdrop`]): `vello_gpu` composites a layer that blends by
-//! anything but source-over into a transparent intermediate when it sits at
-//! the root (`vello_common::record::CommandRecorder::root_is_blend_target`,
-//! `vello_gpu` `schedule/mod.rs` `schedule_root`), and refuses to sample
-//! the texture it renders into (`RenderError::TextureFeedbackLoop`). Such a
-//! batch is rendered into the second texture over a clear, with the first
-//! sampled under the surface's id, and the two change places once the
+//! A surface holds a second texture once a draw has read its own pixels:
+//! `vello_gpu` composites a root layer that blends by anything but
+//! source-over into a transparent intermediate, and refuses to sample the
+//! texture it renders into. Such a batch is rendered into the second texture
+//! over a clear, sampling the first, and the two change places once the
 //! render has succeeded.
 
 use std::cell::RefCell;

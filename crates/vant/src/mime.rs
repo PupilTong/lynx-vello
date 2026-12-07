@@ -6,13 +6,9 @@
 //! loaded as an image must still decode as an image, and a `Content-Type`
 //! that is missing outright must not turn every script into an opaque blob.
 //! [`sniff`] is a narrowed WHATWG mimesniff rule that depends on what the
-//! resource is loaded as (mimesniff §8, context-specific sniffing). In
-//! [`SniffContext::Image`], image magic beats any label except that SVG text
-//! is typed as SVG only when no specific type, or `image/svg+xml`, was
-//! declared. In [`SniffContext::Other`], a specific declared type is returned
-//! as it is, and image magic is read only when there is none. In both
-//! contexts a specific label beats a byte scan, and the scan is the last
-//! resort.
+//! resource is loaded as (mimesniff §8, context-specific sniffing): only an
+//! image load lets image magic beat a specific label, and in every context a
+//! specific label beats a byte scan.
 
 use std::fmt;
 use std::str::FromStr;

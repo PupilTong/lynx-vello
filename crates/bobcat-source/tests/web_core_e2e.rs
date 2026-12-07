@@ -1,11 +1,9 @@
 //! Every card in `packages/web-core-e2e-fixtures`, rendered and pinned.
 //!
-//! The corpus is `lynx-stack`'s web-core end-to-end suite, vendored as
-//! `ReactLynx` source and compiled for the engine version this repository
-//! targets. Upstream checks those cards with Playwright — a screenshot for
-//! some, DOM assertions for the rest — against web-core. This suite checks
-//! them against *this* engine, and a golden here is only ever a rendering
-//! someone read the case for and judged right.
+//! The corpus is `lynx-stack`'s web-core end-to-end suite, compiled for the
+//! engine version this repository targets. This suite checks the cards
+//! against *this* engine, and a golden here is only ever a rendering someone
+//! read the case for and judged right.
 //!
 //! **Comparing with web-core's screenshots directly would not say that.** The
 //! two stacks rasterize text differently, upstream captures at its own
@@ -13,58 +11,31 @@
 //! shows. What the case tests has to be read, and our answer judged, before a
 //! picture of it is worth keeping.
 //!
-//! So each card sits in exactly one list:
+//! So each card sits in exactly one list, [`verified!`] or [`pending!`]. A
+//! pending card deliberately has no golden: an image of a wrong rendering is
+//! worse than none, because the next reader would take it for a decision.
+//! A card in neither list is an error, so the suite cannot quietly stop
+//! covering the corpus.
 //!
-//! * [`verified!`] — the case was read, this engine's rendering of it is right, and the golden
-//!   beside this file is that rendering. It fails when the rendering changes, which is then either
-//!   a regression or a new judgement to make.
-//! * [`pending!`] — nobody has judged it yet, or the rendering is wrong and the reason says what
-//!   about it. There is deliberately no golden: an image of a wrong rendering is worse than none,
-//!   because the next reader would take it for a decision. `no_pending_case_has_a_golden` holds
-//!   that line.
+//! **A first screen is not the whole of most cases**, so [`driven!`] holds,
+//! per card, what upstream drives, as steps an embedder of this engine can
+//! take, with one more golden per frame. A script is not a verdict: a pending
+//! card may have one, and then has no golden for any frame of it.
 //!
-//! `unlisted_cases_are_an_error` fails when the corpus gains a card that is in
-//! neither list, so the suite cannot quietly stop covering the corpus.
-//!
-//! **A first screen is not the whole of most cases.** Upstream clicks, calls
-//! the host element, turns the wheel, and asserts after each. [`driven!`]
-//! holds, per card, what upstream drives, as [`Step`]s an embedder of this
-//! engine can take — an input event at a viewport point, a call on the view —
-//! and the suite pins one more golden per [`Frame`] of that script. A script
-//! is not a verdict: a pending card may have one, and then has no golden for
-//! any frame of it.
-//!
-//! **The two split-chunk cards also have a test each that takes no golden**,
-//! `the_split_by_experience_card_turns_green` and
-//! `the_split_by_module_card_turns_green`. Their React runtime is in chunks the
-//! background thread loads, and what shows that it ran is the background
-//! thread's one-second timer turning the pink first screen green. Each test
-//! captures the screen from the moment the card opens, and requires pink, then
-//! green for good, and no event reporting a failure on either thread. [`LATE`]
-//! keeps the suite's own picture of these cards until well after that timer.
+//! The two split-chunk cards also have a test each that takes no golden,
+//! because what shows that their React runtime ran is the background thread's
+//! one-second timer turning the first screen green.
 //!
 //! **A card is booted the way upstream's shell boots it**
-//! (`web-core-e2e/shell-project/index.ts`): the same page data, the same two
-//! native modules, the injected sheet and the screen the one card each is for,
-//! and upstream's `/dist/` and `/resources/` where the cards reach for them.
-//! Each of those was found by a card that rendered wrong for no reason of the
-//! engine's, so a card that looks wrong is first checked against that file.
+//! (`web-core-e2e/shell-project/index.ts`). Each of its settings was found by
+//! a card that rendered wrong for no reason of the engine's, so a card that
+//! looks wrong is first checked against that file.
 //!
-//! **`the_external_bundle_card_shows_what_its_library_answers` reads one
-//! pixel** of `#target` beside its text. It must be `rgb(1, 2, 3)`, which only
-//! the CSS of the library that card fetches sets. Neither thread may log a
-//! line, and the view may report nothing but the end of the boot.
+//! Accepting a rendering is `PRIME_RADIANT_UPDATE_SNAPSHOTS=1` on that one
+//! test, *after* reading the case and deciding — and moving it to
+//! [`verified!`] in the same change.
 //!
-//! Accepting a rendering is `PRIME_RADIANT_UPDATE_SNAPSHOTS=1` on that one test,
-//! *after* reading the case and deciding — and moving it to [`verified!`] in
-//! the same change, or `no_pending_case_has_a_golden` fails.
-//!
-//! Requires the corpus: `pnpm --filter web-core-e2e-fixtures build`. A case's
-//! page is `dist/<case>.web.bundle`, or `dist/<case>/<case>.web.bundle` for a
-//! case with a directory of its own; a directory with no bundle of its own name
-//! holds no page, and a case with a page in both places is an error. Cards
-//! fetch their own bitmaps, fonts and script chunks through `file:` URLs the
-//! build bakes in, so nothing has to be served for them to resolve.
+//! Requires the corpus: `pnpm --filter web-core-e2e-fixtures build`.
 // These integration tests use native threads and GPU capture.
 #![cfg(not(target_arch = "wasm32"))]
 

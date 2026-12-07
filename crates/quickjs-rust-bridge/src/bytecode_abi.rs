@@ -1,18 +1,14 @@
 //! The pinned `QuickJS` fork's bytecode format as data, for a writer of it
-//! outside the engine (`bytecode-abi` feature): the format version, the
-//! opcode table of the final bytecode and the built-in atom table. Each
-//! table is the compiled engine's own data, read once at run time through
-//! `src/bytecode_abi.c`, which the feature compiles in place of `quickjs.c`
-//! and which includes it; the atom kinds are read from a new runtime's atom
-//! table. The enum constants of the serialized layout are not exported, and
-//! nothing here reads, writes or verifies bytecode.
+//! outside the engine (`bytecode-abi` feature).
+//!
+//! Each table is the compiled engine's own data, read once at run time through
+//! `src/bytecode_abi.c`, rather than a copy that could drift from the build.
+//! Nothing here reads, writes or verifies bytecode.
 //!
 //! An opcode's index in [`opcodes`] is its byte in final bytecode, short
-//! opcodes included. Its `size` counts the opcode byte and its operands;
-//! `pops` and `pushes` are its fixed stack effect, to which the `npop`
-//! formats add the 16-bit operand and the `npopx` format (`call0`..`call3`)
-//! the opcode's distance from `call0`, as the fork's stack-size computation
-//! does. An atom's index in [`atoms`] is its atom number.
+//! opcodes included. Its `pops` and `pushes` are only the fixed stack effect:
+//! the `npop` and `npopx` formats add to it, as the fork's stack-size
+//! computation does.
 
 use std::ffi::{CStr, c_char};
 use std::ptr;

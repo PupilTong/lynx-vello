@@ -1,23 +1,16 @@
 //! [`XmlMarkup`] into an SVG subtree.
 //!
-//! `Document::append_svg_markup` builds the markup under a parent with the
-//! tree's XML builder (`Document::append_xml`): every element through the
-//! SVG-namespace creation path and every attribute through `set_attribute`,
-//! so presentation attributes become hints and `id`, `class` and `style`
-//! behave as for any other caller. In the same walk it collects the ids, the
-//! `use` elements and the `style` sheets. Then, in this order:
+//! Every element is built through the SVG-namespace creation path and every
+//! attribute through `set_attribute`, so presentation attributes become
+//! hints and `id`, `class` and `style` behave as for any other caller.
 //!
-//! 1. each `style` element whose `type` is absent, empty or `text/css` (ASCII case-insensitive)
-//!    adds its text as an author stylesheet of the document, in document order. The builder is
-//!    meant for a document whose content is this one SVG, so its sheets are the document's; a
-//!    parent inside a shadow tree is refused, because the sheets would still style the whole
-//!    document;
-//! 2. each `use` element is instantiated ([`super::use_element`]).
+//! The builder is meant for a document whose content is this one SVG, so
+//! its `style` sheets are the document's; a parent inside a shadow tree is
+//! refused, because the sheets would still style the whole document.
 //!
-//! Neither is kept in step with later mutations: changing a `style`
-//! element's text or a `use` element's `href` afterwards changes nothing.
-//! No caller mutates this tree: its production caller is the isolated
-//! document of an SVG image (`super::image`).
+//! Neither the sheets nor the `use` instances follow later mutations. No
+//! caller mutates this tree: its production caller is the isolated document
+//! of an SVG image.
 
 use rustc_hash::FxHashMap;
 use stylo::stylesheets::Origin;

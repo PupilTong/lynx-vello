@@ -4,15 +4,10 @@
 //! The port is deliberate rather than incidental: lynx-stack's screenshot
 //! suites are the compatibility reference this repo is measured against, so a
 //! difference our comparator calls a failure should be one theirs would too.
-//! Three properties carry over exactly:
-//!
-//! 1. **Per-pixel distance is squared YIQ**, compared against `35215 * threshold²` (35215 being the
-//!    largest possible YIQ difference). Not sRGB, not CIELAB.
-//! 2. **Anti-aliased pixels are detected and excluded.** A pixel that looks like an anti-aliasing
-//!    artifact in *either* image is drawn yellow in the diff and not counted, which is what keeps
-//!    GPU-rasterizer edge noise from failing an otherwise identical frame.
-//! 3. **The budget is the smaller of `max_diff_pixels` and `max_diff_pixel_ratio`**, both optional;
-//!    with neither set, the budget is zero differing pixels.
+//! That is why the distance is squared YIQ (not sRGB, not CIELAB), why a pixel
+//! that looks anti-aliased in either image is excluded (GPU-rasterizer edge
+//! noise must not fail an otherwise identical frame), and why the pixel budget
+//! follows Playwright's options exactly.
 
 use crate::image::Image;
 

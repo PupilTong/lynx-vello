@@ -1,13 +1,12 @@
 // `bobcat:frame-boot`: the half of a frame's card that runs in its
 // `ShadowRealm` child, over stand-ins for every module it imports, so what
-// is pinned here is its own order — where `boot` dispatches the frame's
+// is pinned here is its own order: where `boot` dispatches the frame's
 // `load`, and when `dispose` stops the card's exposure, disposes of the
-// card's BTS and hands the frame back to its parent. The `load` is the real
-// `bobcat:element`'s `__CreateEvent`, `__DispatchEvent` and
-// `__BobcatDispatchEvent`, over a recording host `dispatchEvent` that calls
-// this realm back as the host does, so the event's facts and a listener of
-// the card's own are the runtime's. The card booting under a real nested page, with a real
-// BTS, and the page realm hearing its `load`, run in
+// card's BTS and hands the frame back to its parent.
+//
+// The `load` goes through the real `bobcat:element`, so the event's facts and
+// a listener of the card's own are the runtime's. The card under a real
+// nested page with a real BTS runs in
 // crates/bobcat-core/src/main/runtime/frame_tests.rs.
 
 import { beforeEach, describe, expect, it, rstest } from "@rstest/core";

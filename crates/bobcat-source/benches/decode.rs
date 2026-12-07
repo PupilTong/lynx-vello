@@ -1,23 +1,15 @@
 //! Decode benchmarks over the compiled fixture sources, tracked by
 //! `CodSpeed` (walltime mode on the macOS CI runner).
 //!
-//! - `page_source_*` time `PageSource::from_bytes`, which decodes a whole container: for a web
-//!   bundle it calls `ContainerSources::from_bytes`, the same decode a deferred web page runs later
-//!   (`register_web_page` in `src/page.rs`), and that is `ContainerSources::from_web_bundle`, which
-//!   lowers the archived `StyleInfo` in place, with no owned template.
-//! - `defer_*` time `PageSource::defer`, which scans a web bundle's sections, reads its page config
-//!   and keeps the bytes for a later decode.
-//! - `selectors_to_css` times `Selector::to_css_string` on the owned selectors of a decoded
-//!   `StyleInfo`. Its one product caller is the native `.lynx.bundle` path:
-//!   `ContainerSources::from_bytes` and `from_native_bundle` decode through `native::decode`, whose
-//!   selector conversion serializes a pseudo-class's nested selector list with it (`format_pseudo`
-//!   in `src/native/style.rs`). The owned template the benchmark reads is built by
-//!   `bobcat_source::web::decode` outside the timed region; no product path calls that function.
+//! The page cases time the decode a deferred web page runs later, and the
+//! defer cases the section scan a page load runs up front. `selectors_to_css`
+//! is measured because the native `.lynx.bundle` path serializes a
+//! pseudo-class's nested selector list with it; its owned template is built
+//! outside the timed region, since no product path builds one.
 //!
-//! One reported value is a batch of `BATCH_SIZE` (256) calls. In `page_source_*`
-//! and `defer_*` the results of all 256 calls are kept in one vector until the
-//! timed call returns, so a peak-memory value is that of 256 results, not of
-//! one. `selectors_to_css` keeps only the summed length.
+//! One reported value is a batch of calls, and the page and defer cases keep
+//! every result of the batch until the timed call returns, so a peak-memory
+//! value is that of the whole batch, not of one call.
 
 use divan::black_box;
 use divan::counter::ItemsCount;

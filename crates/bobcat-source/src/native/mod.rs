@@ -2,18 +2,9 @@
 //!
 //! Lynx native cards and production external bundles may contain `QuickJS`
 //! bytecode. The web `SDRA WROF` format, however, requires JavaScript source.
-//! Conversion is therefore deliberately limited to flexible native external
-//! bundles whose custom sections still contain source text. Any executable root Lepus,
-//! Lepus-chunk, `JS_BYTECODE`, or `JsBytecode` custom section returns
-//! [`ConvertError::CodeCacheBundle`] before an output bundle is produced.
-//!
-//! # Example
-//!
-//! ```no_run
-//! let native = std::fs::read("library.lynx.bundle").unwrap();
-//! let web = bobcat_source::native::convert(&native).unwrap();
-//! std::fs::write("library.web.bundle", web).unwrap();
-//! ```
+//! Conversion is therefore deliberately limited to native external bundles
+//! whose custom sections still contain source text; a bundle with executable
+//! bytecode is refused before an output bundle is produced.
 
 mod decode;
 mod encode;

@@ -1,83 +1,28 @@
-//! The painter's per-commit pixels: what one committed frame draws, asked of
-//! the host's resource system once per commit, and let go of once the
+//! The painter's per-commit pixels: what one committed frame draws, asked
+//! of the host's resource system once per commit, and let go of once the
 //! rasterizer holds them.
 //!
-//! The whole image resource system lives on the painting thread, owned by
-//! the host and serviced in its own turns. The thread that builds the
-//! document holds names and load states; it never sees a store, a buffer or
-//! a `peniko::ImageData`. A painter asks that store through
-//! [`FrameImages`](crate::render::image::FrameImages) what each picture draws
-//! as, tells it which pictures it has nothing to draw from, and tells it when
-//! it may drop pixels.
+//! The image resource system lives on the painting thread, owned by the
+//! host. The thread that builds the document holds names and load states
+//! and never sees a store or a buffer.
 //!
 //! Nothing here waits for pixels. A host that decodes off-thread
 //! synchronises that itself: it already drives the painter's turns, so it
 //! has somewhere to do it, and the painter asks again at each of them.
 //!
-//! # One copy of a bitmap
+//! A bitmap lives on the CPU until the rasterizer holds its upload, one
+//! upload for every draw of it whatever the sampler, and on the GPU
+//! afterwards. The composed list and the filter bakes are lent the pixels
+//! rather than given them, so they keep nothing alive.
 //!
-//! A bitmap the frame draws lives on the CPU until the rasterizer holds its
-//! upload, one for every draw of it whatever the sampler, and on the GPU
-//! afterwards:
+//! A platform frame can be copied into a texture only by its writer, so it
+//! is uploaded the moment it is described; without a rasterizer it draws
+//! nothing.
 //!
-//! 1. Per commit, each distinct picture is described
-//!    ([`FrameImages::describe`](crate::render::image::FrameImages::describe)). Pixels the store
-//!    holds are held here too; a picture whose pixels it dropped is drawn from its upload when that
-//!    can be leased ([`BitmapLeases`]). When it cannot, the picture is *wanted*: the frame draws
-//!    nothing for it and the store is told so, once
-//!    ([`FrameImages::want`](crate::render::image::FrameImages::want)).
-//! 2. Every turn, each picture that can change without a commit is described again — a wanted one,
-//!    one the page does not name by URL ([`PictureKey::Id`]), and one whose store named the instant
-//!    it next changes — and a change takes its draws: its compose key moves, so the painter
-//!    composes again ([`Painter::adopt`](super::Painter::adopt)). A picture the store now answers
-//!    nothing for is no longer wanted, and draws nothing.
-//! 3. Every turn, each picture still held whose upload has been made is leased, its pixels let go,
-//!    and the store told it may drop them
-//!    ([`FrameImages::release`](crate::render::image::FrameImages::release)).
-//! 4. A render that found neither an upload nor the pixels it was lent marks the table stale, and
-//!    the next turn describes the commit again.
-//!
-//! # Live pictures
-//!
-//! An `Id` picture's frames are not lent. When the store answers a
-//! generation other than the one this painter drew, its newest frame is
-//! taken out of its slot
-//! ([`FrameImages::take_frame`](crate::render::image::FrameImages::take_frame)) and written
-//! into the picture's own texture at once ([`BitmapLeases::write_picture`]): the same texture
-//! and the same texture id for every frame of the picture, rewritten in place, reallocated
-//! only when a frame's size differs from the last. The frame is dropped as soon as it is
-//! written. A picture with no frame to take and no texture is wanted.
-//!
-//! All of it runs in [`Painter::adopt`](super::Painter::adopt), before a
-//! swap-chain image is acquired. The composed list and the filter bakes are
-//! lent the pixels ([`ImageRef::lent`]) rather than given them, so they keep
-//! nothing alive.
-//!
-//! # Platform frames
-//!
-//! A store whose frames are of the embedder's own type
-//! ([`FrameImages::PlatformFrame`](crate::render::image::FrameImages::PlatformFrame))
-//! lends or hands over a frame no render can read: nothing but its writer
-//! ([`FrameWriter`](crate::render::picture::FrameWriter)) can copy it into a
-//! texture. So a URL picture's platform frame is uploaded the moment it is
-//! described ([`BitmapLeases::upload_frame`]), leased like any upload, and
-//! released to the store in the same adoption; an `Id` picture's is written
-//! into its texture as CPU pixels are. Without a rasterizer to lease from, a
-//! platform frame draws nothing.
-//!
-//! # What a change costs
-//!
-//! [`PainterImages::revision`] counts the changes of what the commit's draws
-//! resolve to, and is the third term of the painter's compose key, so a new
+//! The images' revision is a term of the painter's compose key, so a new
 //! frame of a picture recomposes the target with no commit. A URL picture
-//! that moves to another bitmap within a commit (an animated image's next
-//! frame) ends the lease on the bitmap it drew before, so the uploads a
-//! long-adopted commit keeps leased are one per picture, and the earlier
-//! frames are released under the rasterizer's budget. A `filter` or
-//! `backdrop-filter` bake keys on the bitmaps its own range draws
-//! (`render::blur`), so the change re-bakes only the entries that draw it.
-//! A commit whose pictures are all static URL images is described once and
-//! never again: [`PainterImages::refresh`] answers at its first test.
+//! that moves to another bitmap ends the lease on the one it drew before,
+//! so a long-adopted commit keeps one upload leased per picture.
 
 use std::sync::Arc;
 

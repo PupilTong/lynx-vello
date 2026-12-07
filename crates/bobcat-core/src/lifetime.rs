@@ -3,81 +3,34 @@
 //! ends them, the owner's wait, and the one task that waits out that realm's
 //! clock.
 //!
-//! Both used to carry a copy of this. Each held a `Vec<JoinHandle>` it pruned
-//! on every spawn, a private `mpsc` the end reason travelled on, an unwind
-//! guard, and a reap that aborted the handles, awaited them in order and
-//! collected whichever panic it found first — two spellings of one mechanism,
-//! differing only in what they were named after. What is left of that here is
-//! one [`Lifetime`]: a [`JoinSet`] the owner consumes continuously, a
-//! [`CancellationToken`] every thread can read, the latch that says whether
-//! *this* thread has ended the object, the two latches that keep the report
-//! that ended it and the report of a panic to one each, the two numbers its
-//! clock task reads — the deadline this realm armed and the generation its
-//! own last entry ran the shared job queue up to — and the handle on the
-//! engine thread its tasks are spawned onto and its entries are queued on.
+//! One [`Lifetime`] serves both kinds of owner, so the mechanism is written
+//! once; what an entry, an end and a release do with the realm is
+//! [`crate::realm::owner`]'s.
 //!
-//! # Tasks and entries
+//! The end is one [`CancellationToken`] every thread can read, rather than
+//! flags and channels synchronised by hand: it answers the host's
+//! synchronous question, the owner's wait and every cause of an end. A view
+//! and each Worker have independent tokens, so a host release ends the
+//! view's ordinary tasks and MTS still finishes its JS disposal RPC before
+//! its realm is released.
 //!
-//! An *entry* into the object's realm is a job on the engine thread
-//! [`crate::jobs`] describes, queued by whichever task decided one was owed and
-//! awaited by it: [`run_job`] is the one way one is queued, and
-//! [`Settles::settle`] the epilogue-only entry a wake that carries no operation
-//! runs. What an entry, an end and a release do with the realm is
-//! [`crate::realm::owner`]'s, written over this once for both kinds of owner.
+//! The token is never what an entry checks: `is_cancelled()` is a mutex read
+//! that another thread can flip between two statements of one entry.
+//! [`Lifetime::ended`] is a `Cell` only this thread writes. It is stable for
+//! the length of an entry except at a synchronous wait, where this thread's
+//! tasks run and one may call [`Lifetime::end`]; the epilogue after the wait
+//! then sees the end and does nothing. `end`, `terminal` and their callers
+//! touch no realm borrow, which keeps them callable from a task at any time.
 //!
-//! # The token
+//! What ended the object is not recorded, because nothing read it: what the
+//! embedder was told is what was reported before the end, and a release is
+//! the token cancelled from outside. A panic is the one end that still owes
+//! a report, and the [`JoinSet`] holds a finished task until the owner joins
+//! it, so the `JoinError` reaches the owner rather than being pruned away.
 //!
-//! One signal instead of the three that used to be synchronised by hand — a
-//! flag the embedder set, a `Cell` the engine thread read, and a channel that
-//! woke the owner. It answers all three: `is_cancelled()` is the synchronous
-//! question a host asks through a `SourceCompletion`, `cancelled()` is the
-//! owner's wait, and `cancel()` is what a release, a fatal event, an exit
-//! guard or the engine's own end does.
-//!
-//! A view and each Worker have independent tokens. Host release ends the
-//! view's ordinary tasks; MTS then finishes its JS disposal RPC before its
-//! realm is released. A Worker ends on explicit termination, collection of
-//! its MTS handle, its own `close()`, or its message channel closing.
-//!
-//! # Why the latch stays
-//!
-//! `token.is_cancelled()` is a mutex read, and it can flip between two
-//! statements of one synchronous entry, because another thread is what writes
-//! it. So it is never what an entry checks. [`Lifetime::ended`] is a plain
-//! `Cell` written only on this thread: it costs a load, and nothing but this
-//! thread writes it.
-//!
-//! It is stable for the length of an entry with one exception, which is the
-//! point of [`crate::jobs`]: a job that parks on a synchronous wait lets this
-//! thread's *tasks* run, and one of them may call [`Lifetime::end`]. So the
-//! latch can flip at a wait point inside an entry, and only there. The
-//! epilogue that follows the wait sees the end and does nothing, exactly as it
-//! already does for an operation that reported a failure of its own. `end`,
-//! `terminal` and their callers touch no realm borrow, which is what keeps them
-//! callable from a task at any time.
-//!
-//! # What ended the object
-//!
-//! Nothing records it. Both reason enums are gone, because nothing read them:
-//! what the embedder was told is what was *reported* before the end — a
-//! view's `StartupFailed`, a worker's `Failed` or `Closed`, the first of which
-//! is the only one [`Lifetime::report_terminal`] lets through — and what it
-//! was not told is a release, which is the token having been cancelled from
-//! outside. Any other script failure is not an end at all: it is reported and
-//! the object goes on. A panic is the one end that still owes a report — a
-//! view's is `Panicked` — and the payload is always available for it: the set
-//! holds a finished task until the owner joins it, so the `JoinError` reaches
-//! the owner rather than being pruned away before it could.
-//!
-//! # What is not here
-//!
-//! The two engine threads each run a `JoinSet` of their own — `group_task`'s
-//! views and `serve_workers`'s workers, each with a side map naming who to
-//! report a trapped task to. Those are the *thread's* tasks rather than one
-//! realm's: nothing about them has an end signal, an entry boundary or an
-//! epilogue, so they stay where they are. What such a report sends is still
-//! the realm kind's: the event is built by the Panic row of its table in
-//! [`crate::realm::policy`], the row an owner's own panic is reported through.
+//! The engine threads' own `JoinSet`s of views and workers stay outside this
+//! type: they are the thread's tasks rather than one realm's, with no end
+//! signal, entry boundary or epilogue.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};

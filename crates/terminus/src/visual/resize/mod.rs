@@ -5,143 +5,41 @@
 //!
 //! The rulings this primitive is built on (`docs/layout-observer-design.md`
 //! §5):
-//! - **Rust only.** No JavaScript surface exists. The Lynx `layoutchange` adapter and a W3C-shaped
-//!   MTS constructor are adapters over this primitive, not part of it.
-//! - **Delivery is a posted entry, not the spec's in-rendering loop** (ruling 2). The spec gathers
-//!   and broadcasts inside "update the rendering", before paint, in a loop: gather at a depth,
-//!   broadcast, lay out again, gather below the shallowest depth delivered, and report the error
-//!   `ResizeObserver loop completed with undelivered notifications` for whatever is still active
-//!   above it (§3.4.1, §3.4.5, §3.4.6). Here [`Document::update_resize_observations`] gathers after
-//!   the commit's layout and queues entries, and the host runs
-//!   [`Document::notify_resize_observers`] from a task of its own after the frame is built. A
-//!   handler's writes therefore land in the next commit, which lays out again and gathers again; no
-//!   observation is ever held back for being shallower than one already delivered, so the depth
-//!   filter, the skipped list and the loop error do not exist.
-//! - **A handler per observer, as a trait object**, as the intersection primitive has
-//!   ([`crate::visual::intersection`], the user's `dyn` ruling of 2026-10-10): one `Box<dyn
-//!   ResizeEventHandler<T>>` per observer, so one document holds observers of any number of handler
-//!   types and no host type is threaded through `Document<T>`.
-//! - **Horizontal writing mode only.** Every box is laid out horizontally, so a size's inline axis
-//!   is its width and its block axis its height: `inlineSize = width`, `blockSize = height`, for
-//!   every box kind.
+//! - **Rust only.** The Lynx `layoutchange` adapter and a W3C-shaped MTS constructor are adapters
+//!   over this primitive, not part of it.
+//! - **Delivery is a posted entry, not the spec's in-rendering loop** (ruling 2). Entries are
+//!   queued after the commit's layout and the host delivers them from a task of its own, so a
+//!   handler's writes land in the next commit, which lays out and gathers again. No observation is
+//!   ever held back for being shallower than one already delivered, so the depth filter, the
+//!   skipped list and the loop error do not exist.
+//! - **A handler per observer, as a trait object**, as the intersection primitive has (the user's
+//!   `dyn` ruling of 2026-10-10): one document holds observers of any number of handler types and
+//!   no host type is threaded through `Document<T>`.
+//! - **Horizontal writing mode only**, because every box is laid out horizontally.
 //!
-//! # Sizes
+//! A target under an ancestor that skips its contents is left alone: no
+//! compare, no entry, `lastReportedSizes` unchanged, so a target that comes
+//! back at the size it last reported queues nothing. This is Chromium's
+//! (`ResizeObservation::ObservationSizeOutOfSync` returns false in a
+//! display-locked subtree), so web-core on Chrome fires no `layoutchange` for
+//! an item of a `content-visibility: auto` list while it is skipped.
 //!
-//! Every size is read from the target's rounded layout
-//! ([`Document::rounded_layout`]): the border box is its `size`, the content
-//! box that size less its `padding` and `border` edges, and the device-pixel
-//! content box the content box times the document's device pixel ratio,
-//! rounded to whole device pixels the way seldon's rounding tail rounds
-//! (`crates/seldon/src/compute/mod.rs:1613`, `css_round_to_integer`: halves
-//! round up).
+//! `lastReportedSizes` starts at `-1 × -1`, the spec's initial value, as in
+//! Chromium and `WebKit`: no box has a negative size, so the first update
+//! after `observe` reports every target once. It is set at gather rather than
+//! at broadcast because the entry is built there.
 //!
-//! [`Document::observed_box_state`] sorts a target into one of three
-//! [`BoxState`]s, walking up its box ancestors once:
-//! - **Skipped**: an ancestor that has a box skips its contents (css-contain-2 §4,
-//!   `content-visibility: hidden`, or `auto` while not relevant to the user). The update leaves the
-//!   registration alone: no compare, no entry, and `lastReportedSizes` stays as it was. When the
-//!   ancestor stops skipping and the target is laid out again, the next update compares its real
-//!   size against the size it last reported, so a target that comes back at that size queues
-//!   nothing. This is Chromium's: `ResizeObservation::ObservationSizeOutOfSync`
-//!   (`third_party/blink/renderer/core/resize_observer/resize_observation.cc`) returns false for a
-//!   target in a display-locked subtree (`DisplayLockUtilities::IsInLockedSubtreeCrossingFrames`),
-//!   so web-core on Chrome fires no `layoutchange` for an item of a `content-visibility: auto` list
-//!   while it is skipped. The skipping element itself is not skipped: its own box is laid out. A
-//!   `display: none` ancestor, or one with no layout, above the skipping one means the skipping one
-//!   has no box and skips nothing, and the target is not rendered.
-//! - **Not rendered**: `0 × 0` in every box, with a zero `contentRect`. No live node, no style,
-//!   `display: none` or `contents` on the target, a `display: none` ancestor or one with no layout,
-//!   a box parent chain that does not reach the document element (detached), or a layout slot
-//!   seldon hid. The target's own half of the test is the intersection geometry's
-//!   (`Document::own_box` in `crates/terminus/src/visual/intersection/geometry.rs`).
-//! - **Rendered**: the sizes of its rounded layout.
+//! The stale bit is narrower than the intersection primitive's: it is set by
+//! layout passes, not by every frame or scroll, because a scroll resizes no
+//! box and a frame built without a layout pass has the same boxes as the
+//! last one. No update runs before the first completed layout: a target read
+//! before any pass has no box yet, and reporting that `0 × 0` would be an
+//! entry the first layout immediately contradicts.
 //!
-//! # Observers, registrations and entries
-//!
-//! An observer is created with [`Document::create_resize_observer`] for one
-//! handler and named by a [`ResizeObserverId`] that is never reissued. What
-//! it observes is a list of registrations in observe order, each a target,
-//! the [`ObservedBox`] it watches, and the spec's `lastReportedSizes`: the
-//! size of that box the last entry reported. What it has to say is a queue
-//! of [`ResizeObserverEntry`] records, each carrying the content rect and
-//! all three box sizes, whichever box the registration watches.
-//!
-//! `lastReportedSizes` starts at `-1 × -1`, the spec's initial value (§3.1,
-//! `ResizeObservation` constructor step 4, from the CSSWG resolution on
-//! csswg-drafts issue 3664, 2022-08). No box has a negative size, so the
-//! first update after `observe` reports every target once, a `0 × 0` or
-//! unrendered one included; a skipped one is reported by the first update
-//! after it stops being skipped. Chromium (`resize_observation.cc`,
-//! `kInitialObservationSize` of indefinite sizes) and `WebKit` (bug 250836)
-//! start from the same impossible size.
-//!
-//! # The update and the delivery
-//!
-//! [`Document::update_resize_observations`] is the spec's "gather active
-//! observations" (§3.4.1) with "create and populate a `ResizeObserverEntry`"
-//! (§3.4.4) folded in: for every observer in creation order and every
-//! registration in observe order, the watched box's size is computed, and
-//! where it differs from `lastReportedSizes` the size is remembered and one
-//! entry queued. It invokes nothing. Setting `lastReportedSizes` here rather
-//! than at broadcast (§3.4.5 step 2.3.3) is the same thing in this model,
-//! since the entry is built here: a second update before the delivery
-//! compares against what the first one queued, and an observer whose
-//! delivery has not run by then holds one entry per update that moved a
-//! target, in update order.
-//!
-//! [`Document::notify_resize_observers`] is §3.4.5's broadcast, minus the
-//! depth it would return: each observer with entries queued, in creation
-//! order, has its queue handed to its handler. The discipline is the
-//! intersection primitive's: the list never leaves the document while a
-//! handler runs, each observer is looked up again by id when its turn comes,
-//! and its handler is out of it only while its own notification runs. A loop
-//! run from inside a notification skips the observer whose handler is out
-//! and leaves its entries queued for the next loop.
-//!
-//! # The stale bit
-//!
-//! The update runs only when a size could have moved. A **stale bit** is
-//! set by every layout pass that ran (`Document::layout`'s
-//! `run_layout_once`; a `layout()` that found nothing dirty runs no pass and
-//! sets nothing), by every observe, and by the free of an observed target.
-//! Only an update that ran clears it, and none runs before the document's
-//! first completed layout, which leaves the bit set: a target read before any
-//! pass has no box yet, and reporting that `0 × 0` would be an entry the
-//! first layout immediately contradicts.
-//!
-//! This is narrower than the intersection primitive's bit, which every
-//! render that built a frame and every scroll that moved an offset also
-//! set. A scroll moves boxes and resizes none, and a frame built without a
-//! layout pass (a repaint, an animation of a paint-only property) has the
-//! same boxes as the last one, so neither can move an observation here.
-//!
-//! # Node lifetime
-//!
-//! `Document::free_node` tells the registry: observers whose handler is
-//! [bound to](ResizeEventHandler::bound_to) the node are dropped, handler and
-//! all, the node's registrations leave every observer, and queued entries
-//! naming it are dropped, so every entry handed out names a live node. A
-//! target that is unlinked but alive stays observed: the unlink dirties
-//! layout, the pass that follows sets the stale bit, and the target, no
-//! longer rendered, reports `0 × 0`.
-//!
-//! Skipping does not set the stale bit by itself: a box that starts or stops
-//! skipping its contents changes the layout of its subtree, and that layout
-//! pass sets it.
-//!
-//! # Not in the primitive
-//!
-//! - `takeRecords()` is not in the spec's IDL; [`Document::take_resize_records`] is an engine
-//!   addition for a host that reads the queue without running the loop.
-//! - SVG elements without a CSS box (the spec's bounding-box branch of §3.4.8), scrollbar gutters
-//!   (no box here has a scrollbar that takes layout space) and vertical writing modes.
-//!
-//! # Cost
-//!
-//! A document with no observers pays one `is_empty` test per freed node and
-//! per update, and one `bool` store per layout pass. An update that runs
-//! costs, per registration, one walk up the target's box ancestors (the
-//! [`BoxState`] test) and one size compare.
+//! Not in the primitive: SVG elements without a CSS box, scrollbar gutters
+//! (no box here has a scrollbar that takes layout space) and vertical writing
+//! modes. [`Document::take_resize_records`] is an engine addition; the spec's
+//! IDL has no `takeRecords()`.
 
 use std::num::NonZeroU32;
 

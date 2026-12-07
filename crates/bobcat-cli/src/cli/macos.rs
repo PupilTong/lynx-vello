@@ -1,13 +1,8 @@
 //! The macOS windowed embedder.
 //!
-//! This file owns the embedder's share: the winit event loop, the window,
-//! device metrics, input translation, the command prompt, PNG output — and,
-//! because this is the thread that built both halves, the frames themselves.
-//! An OS fact goes to the painter (`dispatch_input`, `resize`,
-//! `set_occluded`), and the turn it opened ends in
-//! [`MacApplication::about_to_wait`], which takes both turns in order: the
-//! painter draws the frame it owes, then the view services its host's
-//! resources and hands back what the realm had to say.
+//! Because this is the thread that built both halves, the frames are drawn
+//! here, and every turn ends in [`MacApplication::about_to_wait`]: the painter
+//! draws the frame it owes, then the view services its host's resources.
 //!
 //! The turn ends there and nowhere else. A frame asks `bobcat-main` for the
 //! commit behind the next one, and `bobcat-main` answers through this very
@@ -15,22 +10,12 @@
 //! the channel winit is still draining, and the run loop would never return
 //! to `AppKit`. Winit's `RedrawRequested` is not relayed either.
 //!
-//! The loop always waits. What wakes it for a *frame* is this window's own
-//! display: while [`bobcat_core::Painter::owes_frame`] holds, a
-//! [`crate::cli::vsync::DisplayLink`] on the monitor the window is on posts one
-//! wakeup per refresh, and stops the moment nothing is owed. A realm timer is
-//! not this loop's to wait out — the engine waits its own out and wakes this
-//! thread like any other publication. The engine names no interval for a
-//! frame either: an animation runs at the rate the display actually scans
-//! out, and a swap chain that had no image to give is asked again one refresh
-//! later rather than on a guess.
-//!
-//! Text editing: the view's [`EngineEvent::TextInputStateChanged`] turns the
-//! window's input method on while an editing host is focused and tells it
-//! where the caret is; a key the input method did not consume carries the
-//! text it typed (`KeyEvent.text`), and the input method's own events are
-//! the view's editing commands ([`super::ime`], which records what winit
-//! sends when).
+//! The loop always waits, and what wakes it for a frame is this window's own
+//! display, only while a frame is owed. A realm timer is not this loop's to
+//! wait out — the engine waits its own out and wakes this thread. The engine
+//! names no interval for a frame either: an animation runs at the rate the
+//! display actually scans out, and a swap chain that had no image to give is
+//! asked again one refresh later rather than on a guess.
 
 use std::path::Path;
 use std::sync::Arc;
