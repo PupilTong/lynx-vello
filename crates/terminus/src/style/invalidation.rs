@@ -943,12 +943,17 @@ fn build_snapshot<T>(node: &Node<T>, style_text: bool) -> Snapshot {
         if matches!(name.0.as_ref(), "id" | "class") {
             continue;
         }
-        let value = if style_text || *name != *STYLE {
-            node.attribute_text(name, stored).into_owned()
+        let attr_value = if *name == *PART {
+            AttrValue::from_serialized_tokenlist(stored.clone())
         } else {
-            stored.clone()
+            let value = if style_text || *name != *STYLE {
+                node.attribute_text(name, stored).into_owned()
+            } else {
+                stored.clone()
+            };
+            AttrValue::String(value)
         };
-        attrs.push((attr_identifier(name.clone()), AttrValue::String(value)));
+        attrs.push((attr_identifier(name.clone()), attr_value));
     }
     let mut snapshot = Snapshot::new();
     snapshot.state = Some(node.element_state());
@@ -1481,5 +1486,34 @@ mod tests {
             !doc.dom.depends_on_element_state(ACTIVE),
             "its host freed, no shadow tree selects on it"
         );
+    }
+
+    #[test]
+    fn part_attribute_mutation_exercises_snapshot_is_part_invalidation() {
+        let mut doc = Doc::with_css(
+            "host::part(badge) { background-color: rgb(10, 20, 30) } \
+             host::part(badge):hover { color: rgb(255, 0, 0) }",
+        );
+        let root = doc.root;
+        let host = doc.el(root, "host");
+        let shadow = doc
+            .dom
+            .attach_shadow(host, crate::tree::shadow::ShadowRootMode::Open);
+        doc.dom.add_shadow_stylesheet(
+            shadow,
+            "view { color: rgb(0, 0, 255); background-color: rgb(0, 0, 0) }",
+        );
+        let child = doc.el(shadow, "view[part=badge]");
+        doc.dom
+            .add_element_state(child, stylo_dom::ElementState::HOVER);
+        doc.flush();
+        assert_eq!(doc.color(child), crate::test_common::rgb(255, 0, 0));
+        assert_eq!(doc.value(child, "background-color"), "rgb(10, 20, 30)");
+
+        doc.dom.set_attribute(child, "part", "other");
+        doc.dom
+            .remove_element_state(child, stylo_dom::ElementState::HOVER);
+        doc.flush();
+        assert_eq!(doc.color(child), crate::test_common::rgb(0, 0, 255));
     }
 }
