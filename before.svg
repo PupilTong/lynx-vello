@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 460" width="960" height="460">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626"/>
+    </marker>
+  </defs>
+
+  <rect width="960" height="460" fill="#ffffff"/>
+  <rect x="12" y="12" width="936" height="436" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+
+  <text x="36" y="48" font-family="sans-serif" font-size="20" font-weight="700" fill="#0f172a">Before: Per-Importer Selector Repetition in lower_style</text>
+  <text x="36" y="70" font-family="sans-serif" font-size="13" fill="#475569">A shared fragment imported by K scoped components repeats every selector K times in PreparsedStyleSheet and Stylo SelectorMap</text>
+
+  <!-- Stage 1: StyleInfo -->
+  <rect x="36" y="96" width="220" height="172" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+  <rect x="36" y="96" width="220" height="32" rx="10" fill="#e2e8f0"/>
+  <rect x="36" y="116" width="220" height="12" fill="#e2e8f0"/>
+  <text x="50" y="117" font-family="sans-serif" font-size="13" font-weight="700" fill="#1e293b">1. .web.bundle StyleInfo</text>
+  <text x="50" y="148" font-family="sans-serif" font-size="12" font-weight="600" fill="#334155">Shared fragment (css_id = 100)</text>
+  <text x="50" y="168" font-family="monospace" font-size="11.5" fill="#0f172a">.card .item { color: red; }</text>
+  <text x="50" y="196" font-family="sans-serif" font-size="12" font-weight="600" fill="#334155">Transitive importers:</text>
+  <text x="50" y="216" font-family="monospace" font-size="11.5" fill="#334155">{ 1, 2, ..., K, 100 }</text>
+  <text x="50" y="242" font-family="sans-serif" font-size="11" fill="#64748b">0 not in importers</text>
+  <text x="50" y="258" font-family="sans-serif" font-size="11" fill="#64748b">(fragment_order: imported first)</text>
+
+  <line x1="256" y1="182" x2="294" y2="182" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Stage 2: lower_style (hotspot) -->
+  <rect x="302" y="96" width="318" height="224" rx="10" fill="#fef2f2" stroke="#dc2626" stroke-width="2"/>
+  <rect x="302" y="96" width="318" height="32" rx="10" fill="#fee2e2"/>
+  <rect x="302" y="116" width="318" height="12" fill="#fee2e2"/>
+  <text x="316" y="117" font-family="sans-serif" font-size="13" font-weight="700" fill="#991b1b">2. lower_style::scoped_selector_text</text>
+  <text x="316" y="148" font-family="monospace" font-size="11.5" fill="#7f1d1d">for selector in selectors {</text>
+  <text x="330" y="166" font-family="monospace" font-size="11.5" fill="#7f1d1d">for scope in scopes { // K+1 copies</text>
+  <text x="344" y="184" font-family="monospace" font-size="11.5" fill="#7f1d1d">emit selector + :where([l-css-id=N])</text>
+  <text x="330" y="202" font-family="monospace" font-size="11.5" fill="#7f1d1d">}</text>
+  <text x="316" y="220" font-family="monospace" font-size="11.5" fill="#7f1d1d">}</text>
+
+  <rect x="316" y="232" width="290" height="76" rx="6" fill="#ffffff" stroke="#fca5a5" stroke-width="1"/>
+  <text x="326" y="250" font-family="sans-serif" font-size="11" font-weight="700" fill="#991b1b">Emitted selector string (K+1x text):</text>
+  <text x="326" y="268" font-family="monospace" font-size="10.5" fill="#0f172a">.card .item:where([l-css-id="1"]),</text>
+  <text x="326" y="284" font-family="monospace" font-size="10.5" fill="#0f172a">.card .item:where([l-css-id="2"]),</text>
+  <text x="326" y="300" font-family="monospace" font-size="10.5" fill="#0f172a">... .card .item:where([l-css-id="100"])</text>
+
+  <line x1="620" y1="182" x2="658" y2="182" stroke="#dc2626" stroke-width="2" marker-end="url(#arrow-red)"/>
+
+  <!-- Stage 3: Stylo SelectorMap -->
+  <rect x="666" y="96" width="258" height="224" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
+  <rect x="666" y="96" width="258" height="32" rx="10" fill="#ffedd5"/>
+  <rect x="666" y="116" width="258" height="12" fill="#ffedd5"/>
+  <text x="680" y="117" font-family="sans-serif" font-size="13" font-weight="700" fill="#9a3412">3. Stylo Parse &amp; SelectorMap</text>
+  <text x="680" y="148" font-family="sans-serif" font-size="12" font-weight="700" fill="#9a3412">SelectorList parses K+1 selectors</text>
+  <text x="680" y="170" font-family="monospace" font-size="11" fill="#431407">Bucket::Class("item"):</text>
+  <text x="690" y="188" font-family="monospace" font-size="11" fill="#dc2626">[ Rule#1, Rule#2, ..., Rule#(K+1) ]</text>
+  <text x="680" y="212" font-family="monospace" font-size="11" fill="#431407">Bucket::Attribute("l-css-id"):</text>
+  <text x="690" y="230" font-family="monospace" font-size="11" fill="#dc2626">K+1 entries per type/univ rule</text>
+  <text x="680" y="256" font-family="sans-serif" font-size="11.5" font-weight="700" fill="#9a3412">Cost per matching / miss:</text>
+  <text x="680" y="274" font-family="sans-serif" font-size="11" fill="#7c2d12">- K+1 rule probes per .item node</text>
+  <text x="680" y="290" font-family="sans-serif" font-size="11" fill="#7c2d12">- K+1 full selector parses &amp; allocs</text>
+  <text x="680" y="306" font-family="sans-serif" font-size="11" fill="#7c2d12">- Ancestor combinator repeated</text>
+
+  <!-- Bottom note -->
+  <rect x="36" y="344" width="888" height="84" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="52" y="368" font-family="sans-serif" font-size="12.5" font-weight="700" fill="#b91c1c">Bottleneck highlighted in red/orange:</text>
+  <text x="52" y="388" font-family="sans-serif" font-size="12" fill="#334155">Repeating the entire complex selector for every importing fragment multiplies (1) lowered selector string bytes and String allocations</text>
+  <text x="52" y="406" font-family="sans-serif" font-size="12" fill="#334155">in bobcat-source, (2) cssparser/selectors parsing in terminus, and (3) SelectorMap bucket length during every Stylo restyle.</text>
+</svg>

@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 470" width="960" height="470">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#15803d"/>
+    </marker>
+  </defs>
+
+  <rect width="960" height="470" fill="#ffffff"/>
+  <rect x="12" y="12" width="936" height="446" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+
+  <text x="36" y="48" font-family="sans-serif" font-size="20" font-weight="700" fill="#0f172a">After: Coalesced :where([l-css-id="1"], [l-css-id="2"], ...) Guard</text>
+  <text x="36" y="70" font-family="sans-serif" font-size="13" fill="#475569">Each selector is emitted once with a single zero-specificity :where(...) list on the subject compound; Stylo indexes 1 Rule</text>
+
+  <!-- Stage 1: StyleInfo (unchanged) -->
+  <rect x="36" y="96" width="212" height="172" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+  <rect x="36" y="96" width="212" height="32" rx="10" fill="#e2e8f0"/>
+  <rect x="36" y="116" width="212" height="12" fill="#e2e8f0"/>
+  <text x="50" y="117" font-family="sans-serif" font-size="13" font-weight="700" fill="#1e293b">1. StyleInfo (unchanged)</text>
+  <text x="50" y="148" font-family="sans-serif" font-size="12" font-weight="600" fill="#334155">Shared fragment (100)</text>
+  <text x="50" y="168" font-family="monospace" font-size="11.5" fill="#0f172a">.card .item { color: red; }</text>
+  <text x="50" y="196" font-family="sans-serif" font-size="12" font-weight="600" fill="#334155">Transitive importers:</text>
+  <text x="50" y="216" font-family="monospace" font-size="11.5" fill="#334155">{ 1, 2, ..., K, 100 }</text>
+  <text x="50" y="242" font-family="sans-serif" font-size="11" fill="#64748b">fragment_order unchanged</text>
+  <text x="50" y="258" font-family="sans-serif" font-size="11" fill="#64748b">(reverse-topological)</text>
+
+  <line x1="248" y1="182" x2="282" y2="182" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Stage 2: lower_style (changed) -->
+  <rect x="290" y="96" width="340" height="224" rx="10" fill="#f0fdf4" stroke="#15803d" stroke-width="2"/>
+  <rect x="290" y="96" width="340" height="32" rx="10" fill="#dcfce7"/>
+  <rect x="290" y="116" width="340" height="12" fill="#dcfce7"/>
+  <text x="304" y="117" font-family="sans-serif" font-size="13" font-weight="700" fill="#166534">2. lower_style::scope_guard (NEW)</text>
+  <text x="304" y="148" font-family="monospace" font-size="11" fill="#14532d">if importers.contains(&amp;0) -&gt; None (unguarded)</text>
+  <text x="304" y="166" font-family="monospace" font-size="11" fill="#14532d">else -&gt; ":where([l-css-id=\"1\"],...,[l-css-id=\"100\"])"</text>
+  <text x="304" y="190" font-family="monospace" font-size="11" fill="#14532d">for selector in selectors { // 1x per selector</text>
+  <text x="318" y="208" font-family="monospace" font-size="11" fill="#14532d">insert guard once at guard_index(selector)</text>
+  <text x="304" y="226" font-family="monospace" font-size="11" fill="#14532d">}</text>
+
+  <rect x="304" y="238" width="312" height="68" rx="6" fill="#ffffff" stroke="#86efac" stroke-width="1"/>
+  <text x="314" y="256" font-family="sans-serif" font-size="11" font-weight="700" fill="#166534">Emitted selector string (1 selector):</text>
+  <text x="314" y="274" font-family="monospace" font-size="10.5" fill="#0f172a">.card .item:where([l-css-id="1"],</text>
+  <text x="314" y="290" font-family="monospace" font-size="10.5" fill="#0f172a">  [l-css-id="2"],...,[l-css-id="100"])</text>
+
+  <line x1="630" y1="182" x2="664" y2="182" stroke="#15803d" stroke-width="2" marker-end="url(#arrow-green)"/>
+
+  <!-- Stage 3: Stylo SelectorMap -->
+  <rect x="672" y="96" width="252" height="224" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
+  <rect x="672" y="96" width="252" height="32" rx="10" fill="#dbeafe"/>
+  <rect x="672" y="116" width="252" height="12" fill="#dbeafe"/>
+  <text x="686" y="117" font-family="sans-serif" font-size="13" font-weight="700" fill="#1e40af">3. Stylo Parse &amp; SelectorMap</text>
+  <text x="686" y="148" font-family="sans-serif" font-size="12" font-weight="700" fill="#1e3a8a">SelectorList parses 1 selector</text>
+  <text x="686" y="170" font-family="monospace" font-size="11" fill="#1e3a8a">Bucket::Class("item"):</text>
+  <text x="696" y="188" font-family="monospace" font-size="11" fill="#15803d">[ Rule#1 ]  (1 entry, not K+1)</text>
+  <text x="686" y="212" font-family="monospace" font-size="11" fill="#1e3a8a">Bucket::Attribute("l-css-id"):</text>
+  <text x="696" y="230" font-family="monospace" font-size="11" fill="#15803d">disjoint_buckets dedups to 1</text>
+  <text x="686" y="256" font-family="sans-serif" font-size="11.5" font-weight="700" fill="#1e3a8a">Matching &amp; cascade:</text>
+  <text x="686" y="274" font-family="sans-serif" font-size="11" fill="#1e40af">- 1 rule probe per .item node</text>
+  <text x="686" y="290" font-family="sans-serif" font-size="11" fill="#1e40af">- Ancestor walk runs at most once</text>
+  <text x="686" y="306" font-family="sans-serif" font-size="11" fill="#1e40af">- terminus / stylo code unchanged</text>
+
+  <!-- Reviewer attention invariants box -->
+  <rect x="36" y="342" width="888" height="98" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="1.5"/>
+  <text x="52" y="365" font-family="sans-serif" font-size="12.5" font-weight="700" fill="#92400e">Reviewer Attention — Preserved Semantics &amp; Edge Cases:</text>
+  <text x="52" y="385" font-family="sans-serif" font-size="11.5" fill="#78350f">1. Specificity &amp; cascade: :where(...) is always (0,0,0) regardless of branch count; fragment_order keeps importer overrides winning ties.</text>
+  <text x="52" y="403" font-family="sans-serif" font-size="11.5" fill="#78350f">2. Trailing pseudo-elements: guard_index places :where(...) before ::after and before &gt; ::placeholder (pinned by unit test).</text>
+  <text x="52" y="421" font-family="sans-serif" font-size="11.5" fill="#78350f">3. Single importer (K=1) emits identical :where([l-css-id="N"]); 0 in importers still emits unguarded selector; empty importers skips rule.</text>
+</svg>
