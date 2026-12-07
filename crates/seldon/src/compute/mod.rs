@@ -416,15 +416,13 @@ fn lay_out_hoisted<T: LayoutTree>(
     tree.set_hoisted_layout(state, containing_block_node, node, layout);
 }
 
-pub(super) struct HoistedPass<N> {
+pub(super) struct HoistedPass {
     next: usize,
     containing_block: AbsoluteContainingBlock,
     border: Edges<f32>,
-    cached: Option<smallvec::SmallVec<[crate::tree::HoistedChild<N>; 2]>>,
-    cached_revision: Option<u64>,
 }
 
-impl<N: Copy> HoistedPass<N> {
+impl HoistedPass {
     #[inline]
     pub(super) const fn new(
         padding_box_size: Size<f32>,
@@ -437,13 +435,11 @@ impl<N: Copy> HoistedPass<N> {
             containing_block: AbsoluteContainingBlock::padding_box(padding_box_size, rtl)
                 .with_scrollable(scrollable),
             border,
-            cached: None,
-            cached_revision: None,
         }
     }
 
     #[inline]
-    pub(super) fn before<T: LayoutTree<NodeId = N>>(
+    pub(super) fn before<T: LayoutTree>(
         &mut self,
         tree: &T,
         state: &mut T::State,
@@ -454,7 +450,7 @@ impl<N: Copy> HoistedPass<N> {
     }
 
     #[inline]
-    pub(super) fn before_in<T: LayoutTree<NodeId = N>>(
+    pub(super) fn before_in<T: LayoutTree>(
         &mut self,
         tree: &T,
         state: &mut T::State,
@@ -469,7 +465,7 @@ impl<N: Copy> HoistedPass<N> {
     }
 
     #[inline]
-    pub(super) fn inside<T: LayoutTree<NodeId = N>>(
+    pub(super) fn inside<T: LayoutTree>(
         &mut self,
         tree: &T,
         state: &mut T::State,
@@ -480,7 +476,7 @@ impl<N: Copy> HoistedPass<N> {
     }
 
     #[inline]
-    pub(super) fn inside_in<T: LayoutTree<NodeId = N>>(
+    pub(super) fn inside_in<T: LayoutTree>(
         &mut self,
         tree: &T,
         state: &mut T::State,
@@ -493,17 +489,12 @@ impl<N: Copy> HoistedPass<N> {
     }
 
     #[inline]
-    pub(super) fn rest<T: LayoutTree<NodeId = N>>(
-        &mut self,
-        tree: &T,
-        state: &mut T::State,
-        node: T::NodeId,
-    ) {
+    pub(super) fn rest<T: LayoutTree>(&mut self, tree: &T, state: &mut T::State, node: T::NodeId) {
         self.rest_in(tree, state, node, &padding_box_block::<T>);
     }
 
     #[inline]
-    pub(super) fn rest_in<T: LayoutTree<NodeId = N>>(
+    pub(super) fn rest_in<T: LayoutTree>(
         &mut self,
         tree: &T,
         state: &mut T::State,
@@ -515,8 +506,8 @@ impl<N: Copy> HoistedPass<N> {
     }
 
     #[inline]
-    fn lay_out<T: LayoutTree<NodeId = N>>(
-        &mut self,
+    fn lay_out<T: LayoutTree>(
+        &self,
         tree: &T,
         state: &mut T::State,
         node: T::NodeId,
@@ -532,8 +523,8 @@ impl<N: Copy> HoistedPass<N> {
 
     #[cold]
     #[inline(never)]
-    fn lay_out_listed<T: LayoutTree<NodeId = N>>(
-        &mut self,
+    fn lay_out_listed<T: LayoutTree>(
+        &self,
         tree: &T,
         state: &mut T::State,
         node: T::NodeId,
@@ -543,14 +534,17 @@ impl<N: Copy> HoistedPass<N> {
     ) {
         let containing_block = self.containing_block;
         let border = self.border;
+        let mut cached: Option<smallvec::SmallVec<[crate::tree::HoistedChild<T::NodeId>; 2]>> =
+            None;
+        let mut cached_revision: Option<u64> = None;
         let mut done = 0;
         loop {
             let revision = tree.hoisted_revision(state, node);
-            let hoisted = match (revision, &self.cached, self.cached_revision) {
-                (Some(rev), Some(cached), Some(cached_rev)) if rev == cached_rev => cached,
+            let hoisted = match (revision, &cached, cached_revision) {
+                (Some(rev), Some(list), Some(cached_rev)) if rev == cached_rev => list,
                 _ => {
-                    self.cached_revision = revision;
-                    self.cached.insert(tree.hoisted_children(state, node))
+                    cached_revision = revision;
+                    cached.insert(tree.hoisted_children(state, node))
                 }
             };
             let len = hoisted.len();
@@ -577,7 +571,7 @@ impl<N: Copy> HoistedPass<N> {
                 );
                 done += 1;
                 if let (Some(expected), Some(actual)) =
-                    (self.cached_revision, tree.hoisted_revision(state, node))
+                    (cached_revision, tree.hoisted_revision(state, node))
                     && expected != actual
                 {
                     break;
@@ -587,18 +581,18 @@ impl<N: Copy> HoistedPass<N> {
                 continue;
             }
             if let (Some(expected), Some(actual)) =
-                (self.cached_revision, tree.hoisted_revision(state, node))
+                (cached_revision, tree.hoisted_revision(state, node))
                 && expected != actual
             {
                 continue;
             }
-            if self.cached_revision.is_none() && done > 0 {
+            if cached_revision.is_none() && done > 0 {
                 let fresh = tree.hoisted_children(state, node);
                 let total = fresh
                     .iter()
                     .filter(|child| (from..to).contains(&child.via))
                     .count();
-                self.cached = Some(fresh);
+                cached = Some(fresh);
                 if total > done {
                     continue;
                 }
@@ -2436,15 +2430,12 @@ mod tests {
             slot.static_position = Point::new(f32::from(u8::try_from(node).unwrap()) * 5.0, 3.0);
         }
         let mut pass = HoistedPass::new(Size::new(100.0, 100.0), Edges::ZERO, false, None);
-        pass.before(&tree, &mut state, 0, 2);
-        pass.inside(&tree, &mut state, 0, 2);
-        pass.before(&tree, &mut state, 0, 4);
         pass.rest(&tree, &mut state, 0);
         assert_eq!(*tree.laid_out_order.borrow(), vec![1, 2, 3, 4]);
         assert_eq!(
             tree.hoisted_calls.get(),
             1,
-            "HoistedPass must collect hoisted_children once across the pass"
+            "HoistedPass must collect hoisted_children once per lay_out_listed batch"
         );
         for (node, slot) in state.slots.iter().enumerate().skip(1).take(4) {
             assert_eq!(

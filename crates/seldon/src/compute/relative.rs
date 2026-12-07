@@ -1410,6 +1410,7 @@ where
     scrollable_size
 }
 
+#[inline(never)]
 #[allow(clippy::too_many_lines)]
 pub fn compute_relative_layout<'tree, T>(
     tree: &'tree T,
