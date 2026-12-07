@@ -436,6 +436,11 @@ impl TestViewSpec {
         view
     }
 
+    pub(crate) fn create_view_in(self, group: &LynxGroup) -> TestView {
+        let (view, _) = self.build_in(Some(group), Arc::new(NoWakeup), false);
+        view
+    }
+
     pub(crate) fn create<R: EventRequester>(self, requester: Arc<R>) -> TestEngine {
         let (view, painter) = self.build(requester, true);
         TestEngine {
@@ -447,6 +452,15 @@ impl TestViewSpec {
 
     fn build<R: EventRequester>(
         self,
+        requester: Arc<R>,
+        with_painter: bool,
+    ) -> (TestView, Option<Painter>) {
+        self.build_in(None, requester, with_painter)
+    }
+
+    fn build_in<R: EventRequester>(
+        self,
+        existing_group: Option<&LynxGroup>,
         requester: Arc<R>,
         with_painter: bool,
     ) -> (TestView, Option<Painter>) {
@@ -504,11 +518,19 @@ impl TestViewSpec {
             fetch_requests: Mutex::default(),
         });
         block_on(async move {
-            let group = match style_pool {
-                Some(pool) => LynxGroup::with_style_pool(requester, &pool).await,
-                None => LynxGroup::new(requester, StyleThreads::Sequential).await,
-            }
-            .expect("the test group starts");
+            let owned_group = match existing_group {
+                Some(_) => None,
+                None => Some(
+                    match style_pool {
+                        Some(pool) => LynxGroup::with_style_pool(requester, &pool).await,
+                        None => LynxGroup::new(requester, StyleThreads::Sequential).await,
+                    }
+                    .expect("the test group starts"),
+                ),
+            };
+            let group = existing_group
+                .or(owned_group.as_ref())
+                .expect("a group exists");
             let view = group
                 .create_lynx_view(
                     width,

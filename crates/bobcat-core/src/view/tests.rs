@@ -8,6 +8,7 @@
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::Painter;
 use crate::resource::{LoadedSource, SourceCompletion};
 use crate::test_support::TestViewSpec;
 
@@ -543,4 +544,85 @@ fn sequential_groups_reuse_one_shared_style_pool() {
             "navigation {index} published a styled frame"
         );
     }
+}
+
+#[test]
+fn wait_idle_drains_dropped_views_and_clears_worker_shared_object() {
+    let group =
+        crate::test_support::block_on(LynxGroup::new(Arc::new(NoWakeup), StyleThreads::Sequential))
+            .expect("the group starts");
+    assert!(
+        crate::test_support::block_on(group.wait_idle()),
+        "a fresh group is immediately idle"
+    );
+
+    let run_view = |background: &str| -> Vec<String> {
+        let mut view =
+            TestViewSpec::new("globalThis.renderPage = function () { __CreatePage('card', 0); };")
+                .with_background_entry(background)
+                .create_view_in(&group);
+        let mut painter = Painter::without_output(393.0, 727.0, 1.0);
+        painter.attach(&view).expect("painter attaches");
+
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut messages = Vec::new();
+        while messages.is_empty() {
+            for event in view.pump() {
+                match event {
+                    EngineEvent::StartupFailed(error) => panic!("startup failed: {error}"),
+                    EngineEvent::Panicked(error) => panic!("panicked: {error}"),
+                    EngineEvent::ConsoleMessage { message, .. } => messages.push(message),
+                    _ => {}
+                }
+            }
+            assert!(Instant::now() < deadline, "BTS never logged");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        painter.detach();
+        drop(view);
+        messages
+    };
+
+    let first = run_view(
+        "import { lynx, console } from 'bobcat:bts-runtime'; \
+         lynx.setSharedData('secret', 'from-first'); \
+         console.log(String(lynx.getSharedData('secret')));",
+    );
+    assert_eq!(first, ["from-first"]);
+    assert!(
+        crate::test_support::block_on(group.wait_idle()),
+        "wait_idle waits for the dropped view and its BTS worker to finish"
+    );
+
+    let second = run_view(
+        "import { lynx, console } from 'bobcat:bts-runtime'; \
+         console.log(String(lynx.getSharedData('secret')));",
+    );
+    assert_eq!(
+        second,
+        ["undefined"],
+        "after wait_idle, the previous view's BTS sharedObject is cleared"
+    );
+}
+
+#[test]
+fn wait_idle_returns_false_when_workers_trap() {
+    let group =
+        crate::test_support::block_on(LynxGroup::new(Arc::new(NoWakeup), StyleThreads::Sequential))
+            .expect("the group starts");
+    group
+        .inner
+        .workers
+        .commands()
+        .send(crate::background::WorkerCommand::Panic)
+        .expect("send panic");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !group.inner.workers.trapped().load(Ordering::Acquire) {
+        assert!(Instant::now() < deadline, "worker thread never trapped");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(
+        !crate::test_support::block_on(group.wait_idle()),
+        "a trapped worker thread reports unhealthy from wait_idle"
+    );
 }

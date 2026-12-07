@@ -17,8 +17,8 @@ use std::time::Duration;
 
 use bobcat_core::resource::ResourceFetcher;
 use bobcat_core::{
-    DeviceSize, DrawTarget, EngineEvent, EventRequester, ImageReports, LynxGroup, LynxView,
-    Painter, ScreenMetrics, Screenshot, StyleThreads, ViewSources,
+    DeviceSize, DrawTarget, EngineError, EngineEvent, EventRequester, FrameWriter, ImageReports,
+    LynxGroup, LynxView, Painter, ScreenMetrics, Screenshot, StyleThreads, ViewSources,
 };
 use bobcat_resources::{Resources, ResourcesConfig};
 use bobcat_source::{DeferredPage, PageSource, ZipSource};
@@ -30,6 +30,16 @@ use super::CaptureView;
 #[derive(Default)]
 struct CaptureWakeup(tokio::sync::Notify);
 
+impl CaptureWakeup {
+    async fn drain_pending(&self) {
+        tokio::select! {
+            biased;
+            () = self.0.notified() => {}
+            () = std::future::ready(()) => {}
+        }
+    }
+}
+
 impl EventRequester for CaptureWakeup {
     fn request_event(&self) {
         self.0.notify_one();
@@ -39,6 +49,7 @@ impl EventRequester for CaptureWakeup {
 const MAX_QUEUED_CAPTURES: usize = 8;
 const FRAME_INTERVAL: Duration = Duration::from_nanos(16_666_667);
 const FRAME_DEADLINE: Duration = Duration::from_secs(10);
+const GROUP_IDLE_TIMEOUT: Duration = Duration::from_secs(2);
 const DEVICE_PIXEL_RATIO: f32 = 1.0;
 
 #[derive(Clone, Debug)]
@@ -315,6 +326,7 @@ fn run_capture_worker<B, F>(
         .enable_all()
         .build()
         .expect("the Bobcat capture runtime must initialize");
+    let mut state = WarmCaptureState::default();
 
     loop {
         let job = {
@@ -325,8 +337,212 @@ fn run_capture_worker<B, F>(
         if job.response.is_closed() {
             continue;
         }
-        let result = runtime.block_on(capture_page(&job.request, &mut create_view));
+        let result = runtime.block_on(capture_page(&job.request, &mut create_view, &mut state));
         let _ = job.response.send(result);
+    }
+}
+
+struct WarmGroup {
+    group: LynxGroup,
+    wakeup: Arc<CaptureWakeup>,
+}
+
+struct WarmCaptureState<P: FrameWriter + 'static> {
+    painter: Option<Painter<P>>,
+    group: Option<WarmGroup>,
+}
+
+impl<P: FrameWriter + 'static> Default for WarmCaptureState<P> {
+    fn default() -> Self {
+        Self {
+            painter: None,
+            group: None,
+        }
+    }
+}
+
+impl<P: FrameWriter + 'static> WarmCaptureState<P> {
+    async fn acquire_group(
+        &mut self,
+        startup_deadline: tokio::time::Instant,
+        timeout: Duration,
+        url: &Url,
+    ) -> Result<&WarmGroup, CaptureFailure> {
+        if let Some(warm) = self.group.as_ref() {
+            let idle_deadline =
+                startup_deadline.min(tokio::time::Instant::now() + GROUP_IDLE_TIMEOUT);
+            match tokio::time::timeout_at(idle_deadline, warm.group.wait_idle()).await {
+                Ok(true) => {
+                    warm.wakeup.drain_pending().await;
+                }
+                Ok(false) => {
+                    self.group = None;
+                }
+                Err(_) => {
+                    self.group = None;
+                    if tokio::time::Instant::now() >= startup_deadline {
+                        return Err(CaptureFailure::timeout("page startup", timeout));
+                    }
+                }
+            }
+        }
+        if self.group.is_none() {
+            let wakeup = Arc::new(CaptureWakeup::default());
+            let group = tokio::time::timeout_at(
+                startup_deadline,
+                LynxGroup::new(Arc::clone(&wakeup), StyleThreads::Auto),
+            )
+            .await
+            .map_err(|_| CaptureFailure::timeout("page startup", timeout))?
+            .map_err(|source| CaptureFailure::StartView {
+                url: url.clone(),
+                source: Box::new(source),
+            })?;
+            self.group = Some(WarmGroup { group, wakeup });
+        }
+        Ok(self.group.as_ref().expect("group was initialized"))
+    }
+}
+
+struct AttachedSession<'a, F: ResourceFetcher + 'static> {
+    painter: &'a mut Option<Painter<F::PlatformFrame>>,
+    view: Option<LynxView<F>>,
+    group: &'a mut Option<WarmGroup>,
+    keep_group: bool,
+    worker_ended: bool,
+    painter_failed: bool,
+}
+
+impl<F: ResourceFetcher + 'static> Drop for AttachedSession<'_, F> {
+    fn drop(&mut self) {
+        if let Some(painter) = self.painter.as_mut() {
+            painter.detach();
+            if self.painter_failed || painter.has_failed() {
+                *self.painter = None;
+            }
+        }
+        drop(self.view.take());
+        if !self.keep_group {
+            *self.group = None;
+        }
+    }
+}
+
+impl<F: ResourceFetcher + 'static> AttachedSession<'_, F> {
+    fn painter_mut(&mut self) -> &mut Painter<F::PlatformFrame> {
+        self.painter
+            .as_mut()
+            .expect("session holds an attached painter")
+    }
+
+    fn check_events(&mut self, url: &Url) -> Result<bool, CaptureFailure> {
+        let status = check_events(
+            self.view.as_mut().expect("session holds an active view"),
+            url,
+        )?;
+        self.worker_ended |= status.worker_ended;
+        Ok(status.finished)
+    }
+
+    async fn await_host(
+        &mut self,
+        before_capture: super::BeforeCapture,
+        wakeup: &CaptureWakeup,
+        request: &CaptureRequest,
+    ) -> Result<(), CaptureFailure> {
+        let mut ready = before_capture();
+        tokio::time::timeout(request.timeout, async {
+            loop {
+                self.check_events(&request.url)?;
+                tokio::select! {
+                    () = &mut ready => break Ok::<_, CaptureFailure>(()),
+                    () = wakeup.0.notified() => {}
+                }
+            }
+        })
+        .await
+        .map_err(|_| CaptureFailure::timeout("host resources", request.timeout))?
+    }
+
+    async fn settle(
+        &mut self,
+        wakeup: &CaptureWakeup,
+        url: &Url,
+        mut remaining: Duration,
+    ) -> Result<(), CaptureFailure> {
+        while !remaining.is_zero() {
+            let step = FRAME_INTERVAL.min(remaining);
+            tokio::time::sleep(step).await;
+            self.frame(wakeup, url, false).await?;
+            self.check_events(url)?;
+            remaining = remaining.saturating_sub(step);
+        }
+        Ok(())
+    }
+
+    async fn frame(
+        &mut self,
+        wakeup: &CaptureWakeup,
+        url: &Url,
+        force: bool,
+    ) -> Result<(), CaptureFailure> {
+        let posted = match self.painter_mut().post_frame() {
+            Ok(posted) => posted,
+            Err(source) => {
+                self.painter_failed = true;
+                return Err(CaptureFailure::Render {
+                    url: url.clone(),
+                    source: Box::new(source),
+                });
+            }
+        };
+        let deadline = tokio::time::Instant::now() + FRAME_DEADLINE;
+        loop {
+            self.check_events(url)?;
+            if self.painter_mut().frame_serviced(&posted) {
+                break;
+            }
+            if tokio::time::timeout_at(deadline, wakeup.0.notified())
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+        if let Err(source) = self.painter_mut().draw_posted(posted, force) {
+            self.painter_failed = true;
+            return Err(CaptureFailure::Render {
+                url: url.clone(),
+                source: Box::new(source),
+            });
+        }
+        Ok(())
+    }
+
+    async fn pictures(&mut self, wakeup: &CaptureWakeup, url: &Url) -> Result<(), CaptureFailure> {
+        let deadline = tokio::time::Instant::now() + FRAME_DEADLINE;
+        loop {
+            self.check_events(url)?;
+            if !self.painter_mut().awaits_pictures() {
+                return Ok(());
+            }
+            if tokio::time::timeout_at(deadline, wakeup.0.notified())
+                .await
+                .is_err()
+            {
+                return Ok(());
+            }
+        }
+    }
+
+    fn capture(&mut self, url: &Url) -> Result<Screenshot, CaptureFailure> {
+        self.painter_mut().capture().map_err(|source| {
+            self.painter_failed = true;
+            CaptureFailure::Render {
+                url: url.clone(),
+                source: Box::new(source),
+            }
+        })
     }
 }
 
@@ -358,18 +574,62 @@ fn prepare_source(
     Ok((page, archive))
 }
 
-async fn capture_page<B, F>(
+async fn attach_painter<F>(
+    session: &mut AttachedSession<'_, F>,
     request: &CaptureRequest,
-    create_view: &mut impl FnMut(Resources, &mut ViewSources) -> CaptureView<B>,
-) -> Result<Screenshot, CaptureFailure>
+    startup_deadline: tokio::time::Instant,
+) -> Result<(), CaptureFailure>
 where
-    B: FnOnce(ImageReports) -> F,
     F: ResourceFetcher + 'static,
 {
-    let (page, archive) = prepare_source(request)?;
-    let wakeup = Arc::new(CaptureWakeup::default());
-    let resources = Resources::new(resources_config(&page, request.timeout), {
-        let wakeup = Arc::clone(&wakeup);
+    let width = f32::from(request.width);
+    let height = f32::from(request.height);
+    if let Some(painter) = session.painter.as_mut() {
+        if let Err(error) = painter.resize(width, height, DEVICE_PIXEL_RATIO) {
+            session.painter_failed = true;
+            return Err(CaptureFailure::StartView {
+                url: request.url.clone(),
+                source: Box::new(error.into()),
+            });
+        }
+    } else {
+        let painter = tokio::time::timeout_at(
+            startup_deadline,
+            Painter::with_platform_frames(DrawTarget::Offscreen, width, height, DEVICE_PIXEL_RATIO),
+        )
+        .await
+        .map_err(|_| CaptureFailure::timeout("page startup", request.timeout))?
+        .map_err(|source| CaptureFailure::StartView {
+            url: request.url.clone(),
+            source: Box::new(source.into()),
+        })?;
+        *session.painter = Some(painter);
+    }
+
+    let view_ref = session.view.as_ref().expect("session holds an active view");
+    let attach_result = session
+        .painter
+        .as_mut()
+        .expect("session holds a painter")
+        .attach(view_ref);
+    if let Err(error) = attach_result {
+        session.painter_failed = true;
+        return Err(CaptureFailure::StartView {
+            url: request.url.clone(),
+            source: Box::new(error.into()),
+        });
+    }
+    Ok(())
+}
+
+fn prepare_view_resources(
+    request: &CaptureRequest,
+    page: &DeferredPage,
+    archive: Option<ZipSource>,
+    wakeup: &Arc<CaptureWakeup>,
+) -> Result<(Resources, ViewSources), CaptureFailure> {
+    let resources = Resources::new(resources_config(page, request.timeout), {
+        let wakeup = Arc::clone(wakeup);
         move || wakeup.request_event()
     });
     if let Some(archive) = archive {
@@ -384,7 +644,7 @@ where
     for note in resources.take_notes() {
         eprintln!("bobcat-server: warning: {note}");
     }
-    let mut sources = page.view_sources(
+    let sources = page.view_sources(
         ScreenMetrics::for_viewport(
             f32::from(request.width),
             f32::from(request.height),
@@ -393,41 +653,74 @@ where
         DeviceSize::new(f32::from(request.width), f32::from(request.height)),
         "en-US",
     );
+    Ok((resources, sources))
+}
+
+async fn capture_page<B, F>(
+    request: &CaptureRequest,
+    create_view: &mut impl FnMut(Resources, &mut ViewSources) -> CaptureView<B>,
+    state: &mut WarmCaptureState<F::PlatformFrame>,
+) -> Result<Screenshot, CaptureFailure>
+where
+    B: FnOnce(ImageReports) -> F,
+    F: ResourceFetcher + 'static,
+{
+    let (page, archive) = prepare_source(request)?;
+    let startup_deadline = tokio::time::Instant::now() + request.timeout;
+    let wakeup = {
+        let warm_group = state
+            .acquire_group(startup_deadline, request.timeout, &request.url)
+            .await?;
+        Arc::clone(&warm_group.wakeup)
+    };
+    let (resources, mut sources) = prepare_view_resources(request, &page, archive, &wakeup)?;
     drop(page);
 
-    let startup_deadline = tokio::time::Instant::now() + request.timeout;
-    let (mut view, mut painter, before_capture) =
-        tokio::time::timeout_at(startup_deadline, async {
-            let group = LynxGroup::new(Arc::clone(&wakeup), StyleThreads::Auto).await?;
-            let host = create_view(resources, &mut sources);
-            let view = group.create_lynx_view(
-                f32::from(request.width),
-                f32::from(request.height),
-                DEVICE_PIXEL_RATIO,
-                host.resources,
-                host.native_modules,
-                sources,
-            )?;
-            let mut painter = Painter::with_platform_frames(
-                DrawTarget::Offscreen,
-                f32::from(request.width),
-                f32::from(request.height),
-                DEVICE_PIXEL_RATIO,
-            )
-            .await?;
-            painter.attach(&view)?;
-            Ok::<_, bobcat_core::LynxViewError>((view, painter, host.before_capture))
-        })
-        .await
-        .map_err(|_| CaptureFailure::timeout("page startup", request.timeout))?
-        .map_err(|source| CaptureFailure::StartView {
-            url: request.url.clone(),
-            source: Box::new(source),
+    let host = create_view(resources, &mut sources);
+    let view = state
+        .group
+        .as_ref()
+        .expect("group was acquired")
+        .group
+        .create_lynx_view(
+            f32::from(request.width),
+            f32::from(request.height),
+            DEVICE_PIXEL_RATIO,
+            host.resources,
+            host.native_modules,
+            sources,
+        )
+        .map_err(|source| {
+            if matches!(
+                source,
+                bobcat_core::LynxViewError::Engine(EngineError::Thread { .. })
+            ) {
+                state.group = None;
+            }
+            CaptureFailure::StartView {
+                url: request.url.clone(),
+                source: Box::new(source),
+            }
         })?;
+    let before_capture = host.before_capture;
+
+    if state.painter.as_ref().is_some_and(Painter::has_failed) {
+        state.painter = None;
+    }
+    let mut session = AttachedSession {
+        painter: &mut state.painter,
+        view: Some(view),
+        group: &mut state.group,
+        keep_group: false,
+        worker_ended: false,
+        painter_failed: false,
+    };
+
+    attach_painter::<F>(&mut session, request, startup_deadline).await?;
 
     tokio::time::timeout_at(startup_deadline, async {
         loop {
-            if check_events(&mut view, &request.url)? {
+            if session.check_events(&request.url)? {
                 return Ok::<_, CaptureFailure>(());
             }
             wakeup.0.notified().await;
@@ -436,52 +729,23 @@ where
     .await
     .map_err(|_| CaptureFailure::timeout("page startup", request.timeout))??;
 
-    frame(&mut view, &mut painter, &wakeup, &request.url, true).await?;
-    check_events(&mut view, &request.url)?;
+    session.frame(&wakeup, &request.url, true).await?;
+    session.check_events(&request.url)?;
 
-    settle(
-        &mut view,
-        &mut painter,
-        &wakeup,
-        &request.url,
-        request.screenshot_settle,
-    )
-    .await?;
+    session
+        .settle(&wakeup, &request.url, request.screenshot_settle)
+        .await?;
 
     if let Some(before_capture) = before_capture {
-        await_host(before_capture, &mut view, &wakeup, request).await?;
-        frame(&mut view, &mut painter, &wakeup, &request.url, true).await?;
+        session.await_host(before_capture, &wakeup, request).await?;
+        session.frame(&wakeup, &request.url, true).await?;
     }
 
-    pictures(&mut view, &mut painter, &wakeup, &request.url).await?;
-    let screenshot = painter.capture().map_err(|source| CaptureFailure::Render {
-        url: request.url.clone(),
-        source: Box::new(source),
-    })?;
-    check_events(&mut view, &request.url)?;
-    drop(painter);
-    drop(view);
+    session.pictures(&wakeup, &request.url).await?;
+    let screenshot = session.capture(&request.url)?;
+    session.check_events(&request.url)?;
+    session.keep_group = !session.worker_ended;
     Ok(screenshot)
-}
-
-async fn await_host<F: ResourceFetcher + 'static>(
-    before_capture: super::BeforeCapture,
-    view: &mut LynxView<F>,
-    wakeup: &CaptureWakeup,
-    request: &CaptureRequest,
-) -> Result<(), CaptureFailure> {
-    let mut ready = before_capture();
-    tokio::time::timeout(request.timeout, async {
-        loop {
-            check_events(view, &request.url)?;
-            tokio::select! {
-                () = &mut ready => break Ok::<_, CaptureFailure>(()),
-                () = wakeup.0.notified() => {}
-            }
-        }
-    })
-    .await
-    .map_err(|_| CaptureFailure::timeout("host resources", request.timeout))?
 }
 
 fn resources_config(page: &DeferredPage, timeout: Duration) -> ResourcesConfig {
@@ -493,82 +757,23 @@ fn resources_config(page: &DeferredPage, timeout: Duration) -> ResourcesConfig {
     }
 }
 
-async fn settle<F: ResourceFetcher + 'static>(
-    view: &mut LynxView<F>,
-    painter: &mut Painter<F::PlatformFrame>,
-    wakeup: &CaptureWakeup,
-    url: &Url,
-    mut remaining: Duration,
-) -> Result<(), CaptureFailure> {
-    while !remaining.is_zero() {
-        let step = FRAME_INTERVAL.min(remaining);
-        tokio::time::sleep(step).await;
-        frame(view, painter, wakeup, url, false).await?;
-        check_events(view, url)?;
-        remaining = remaining.saturating_sub(step);
-    }
-    Ok(())
-}
-
-async fn frame<F: ResourceFetcher + 'static>(
-    view: &mut LynxView<F>,
-    painter: &mut Painter<F::PlatformFrame>,
-    wakeup: &CaptureWakeup,
-    url: &Url,
-    force: bool,
-) -> Result<(), CaptureFailure> {
-    let render = |source| CaptureFailure::Render {
-        url: url.clone(),
-        source: Box::new(source),
-    };
-    let posted = painter.post_frame().map_err(render)?;
-    let deadline = tokio::time::Instant::now() + FRAME_DEADLINE;
-    loop {
-        check_events(view, url)?;
-        if painter.frame_serviced(&posted) {
-            break;
-        }
-        if tokio::time::timeout_at(deadline, wakeup.0.notified())
-            .await
-            .is_err()
-        {
-            break;
-        }
-    }
-    painter.draw_posted(posted, force).map_err(render)?;
-    Ok(())
-}
-
-async fn pictures<F: ResourceFetcher + 'static>(
-    view: &mut LynxView<F>,
-    painter: &mut Painter<F::PlatformFrame>,
-    wakeup: &CaptureWakeup,
-    url: &Url,
-) -> Result<(), CaptureFailure> {
-    let deadline = tokio::time::Instant::now() + FRAME_DEADLINE;
-    loop {
-        check_events(view, url)?;
-        if !painter.awaits_pictures() {
-            return Ok(());
-        }
-        if tokio::time::timeout_at(deadline, wakeup.0.notified())
-            .await
-            .is_err()
-        {
-            return Ok(());
-        }
-    }
+struct EventStatus {
+    finished: bool,
+    worker_ended: bool,
 }
 
 fn check_events<F: ResourceFetcher + 'static>(
     view: &mut LynxView<F>,
     url: &Url,
-) -> Result<bool, CaptureFailure> {
-    let mut finished = false;
+) -> Result<EventStatus, CaptureFailure> {
+    let mut status = EventStatus {
+        finished: false,
+        worker_ended: false,
+    };
     for event in view.pump() {
         match event {
             event if event.is_fatal() => return Err(fatal_failure(event, url)),
-            EngineEvent::ScriptFinished => finished = true,
+            EngineEvent::ScriptFinished => status.finished = true,
             EngineEvent::ScriptRunError(error) => {
                 eprintln!("bobcat-server: script failed: {error}");
             }
@@ -582,6 +787,7 @@ fn check_events<F: ResourceFetcher + 'static>(
                 eprintln!("bobcat-server: [{source}] worker threw: {error}");
             }
             EngineEvent::WorkerEnded { source, error } => {
+                status.worker_ended = true;
                 eprintln!("bobcat-server: [{source}] worker ended: {error}");
             }
             EngineEvent::ScriptReported {
@@ -599,7 +805,7 @@ fn check_events<F: ResourceFetcher + 'static>(
             _ => eprintln!("bobcat-server: ignored an unknown engine event"),
         }
     }
-    Ok(finished)
+    Ok(status)
 }
 
 fn fatal_failure(event: EngineEvent, url: &Url) -> CaptureFailure {
@@ -1104,5 +1310,461 @@ mod tests {
             "the entering row shows its entry 100% keyframe, got {:?}",
             pixel(150, 250)
         );
+    }
+
+    fn lynxml_solid_color(color: &str) -> Vec<u8> {
+        format!(
+            r#"<lynx engine-version="4.2">
+                <style>
+                    page {{ width: 100%; height: 100%; background-color: {color}; }}
+                </style>
+                <script thread="main">
+                    globalThis.renderPage = function () {{
+                        const page = __CreatePage('0', 0);
+                        __FlushElementTree(page);
+                    }};
+                </script>
+            </lynx>"#
+        )
+        .into_bytes()
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn capture_wakeup_drain_pending_clears_stale_permits_without_blocking() {
+        let wakeup = CaptureWakeup::default();
+        wakeup.drain_pending().await;
+        wakeup.request_event();
+        wakeup.drain_pending().await;
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), wakeup.0.notified())
+                .await
+                .is_err(),
+            "stale wakeup permit must be consumed before the next capture"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn warm_state_reuses_group_and_recovers_after_errors() {
+        struct Dup(&'static str);
+        impl bobcat_core::NativeModule for Dup {
+            fn name(&self) -> &'static str {
+                self.0
+            }
+            fn methods(&self) -> Vec<String> {
+                Vec::new()
+            }
+            fn invoke(&self, _: bobcat_core::ModuleCall) {}
+        }
+
+        let mut state = WarmCaptureState::<std::convert::Infallible>::default();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        let url = Url::parse("file:///card.lynxml").unwrap();
+
+        let initial_wakeup = Arc::clone(
+            &state
+                .acquire_group(deadline, Duration::from_secs(30), &url)
+                .await
+                .expect("initial group starts")
+                .wakeup,
+        );
+        assert!(state.group.is_some());
+        assert!(state.painter.is_none());
+
+        let bad_zip = CaptureRequest {
+            input: CaptureInput::Zip(b"not a zip".to_vec()),
+            ..request()
+        };
+        let mut views = 0_u32;
+        let mut factory = |resources: Resources, _: &mut ViewSources| {
+            views += 1;
+            CaptureView {
+                before_capture: None,
+                resources: move |reports| resources.for_view(reports),
+                native_modules: Vec::new(),
+            }
+        };
+        assert!(matches!(
+            capture_page(&bad_zip, &mut factory, &mut state).await,
+            Err(CaptureFailure::Zip { .. })
+        ));
+        assert_eq!(views, 0);
+        assert!(state.group.is_some());
+
+        let reused_after_source_error = Arc::clone(
+            &state
+                .acquire_group(deadline, Duration::from_secs(30), &url)
+                .await
+                .expect("warm group is reused")
+                .wakeup,
+        );
+        assert!(Arc::ptr_eq(&initial_wakeup, &reused_after_source_error));
+
+        let xml_req = CaptureRequest {
+            input: CaptureInput::Bytes(lynxml_solid_color("#ff0000")),
+            url: url.clone(),
+            width: 16,
+            height: 16,
+            timeout: Duration::from_secs(30),
+            ..request()
+        };
+        let mut dup_views = 0_u32;
+        let mut dup_factory = |resources: Resources, _sources: &mut ViewSources| {
+            dup_views += 1;
+            CaptureView {
+                before_capture: None,
+                resources: move |reports| resources.for_view(reports),
+                native_modules: vec![Box::new(Dup("Dup")), Box::new(Dup("Dup"))],
+            }
+        };
+        assert!(matches!(
+            capture_page(&xml_req, &mut dup_factory, &mut state).await,
+            Err(CaptureFailure::StartView { .. })
+        ));
+        assert_eq!(dup_views, 1);
+        let reused_after_start_error = Arc::clone(
+            &state
+                .acquire_group(deadline, Duration::from_secs(30), &url)
+                .await
+                .expect("group remains usable after pre-attach StartView error")
+                .wakeup,
+        );
+        assert!(Arc::ptr_eq(&initial_wakeup, &reused_after_start_error));
+
+        state.group = None;
+        let recreated_wakeup = Arc::clone(
+            &state
+                .acquire_group(deadline, Duration::from_secs(30), &url)
+                .await
+                .expect("missing group is recreated cleanly")
+                .wakeup,
+        );
+        assert!(state.group.is_some());
+        assert!(!Arc::ptr_eq(&initial_wakeup, &recreated_wakeup));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn attached_session_drop_policy_controls_group_retention() {
+        let mut state = WarmCaptureState::<std::convert::Infallible>::default();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        let url = Url::parse("file:///session.lynxml").unwrap();
+
+        let _ = state
+            .acquire_group(deadline, Duration::from_secs(30), &url)
+            .await
+            .unwrap();
+        {
+            let mut session = AttachedSession::<bobcat_resources::ViewResources> {
+                painter: &mut state.painter,
+                view: None,
+                group: &mut state.group,
+                keep_group: true,
+                worker_ended: false,
+                painter_failed: false,
+            };
+            session.keep_group = !session.worker_ended;
+        }
+        assert!(
+            state.group.is_some(),
+            "healthy session without WorkerEnded keeps the warm group"
+        );
+
+        {
+            let _session = AttachedSession::<bobcat_resources::ViewResources> {
+                painter: &mut state.painter,
+                view: None,
+                group: &mut state.group,
+                keep_group: false,
+                worker_ended: false,
+                painter_failed: false,
+            };
+        }
+        assert!(
+            state.group.is_none(),
+            "early exit before keep_group = true drops the group"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn gpu_reuses_group_and_painter_across_viewport_resizes() {
+        let mut state = WarmCaptureState::<std::convert::Infallible>::default();
+        let mut views = 0_u32;
+        let mut factory = |resources: Resources, _: &mut ViewSources| {
+            views += 1;
+            CaptureView {
+                before_capture: None,
+                resources: move |reports| resources.for_view(reports),
+                native_modules: Vec::new(),
+            }
+        };
+        let cases = [
+            (64_u16, 64_u16, "#ff0000", [255_u8, 0, 0, 255]),
+            (120_u16, 80_u16, "#00ff00", [0, 255, 0, 255]),
+            (40_u16, 90_u16, "#0000ff", [0, 0, 255, 255]),
+        ];
+        let mut initial_wakeup: Option<Arc<CaptureWakeup>> = None;
+        for (width, height, color, expected_pixel) in cases {
+            let shot = capture_page(
+                &CaptureRequest {
+                    input: CaptureInput::Bytes(lynxml_solid_color(color)),
+                    width,
+                    height,
+                    screenshot_settle: Duration::ZERO,
+                    timeout: Duration::from_secs(30),
+                    url: Url::parse("file:///resize-card.lynxml").unwrap(),
+                },
+                &mut factory,
+                &mut state,
+            )
+            .await
+            .expect("capture succeeds");
+            assert_eq!(shot.size.width, u32::from(width));
+            assert_eq!(shot.size.height, u32::from(height));
+            assert!(
+                shot.pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|&pixel| pixel == expected_pixel),
+                "expected {expected_pixel:?} across {width}x{height}"
+            );
+
+            let warm = state.group.as_ref().expect("warm group retained");
+            match initial_wakeup.as_ref() {
+                None => initial_wakeup = Some(Arc::clone(&warm.wakeup)),
+                Some(first) => assert!(
+                    Arc::ptr_eq(first, &warm.wakeup),
+                    "warm group is reused across captures"
+                ),
+            }
+            let painter = state
+                .painter
+                .as_ref()
+                .expect("painter retained across viewport resizes");
+            assert_eq!(
+                painter.frame_size(),
+                bobcat_core::FrameSize::for_viewport(
+                    f32::from(width),
+                    f32::from(height),
+                    DEVICE_PIXEL_RATIO,
+                )
+                .expect("valid frame size")
+            );
+        }
+        assert_eq!(views, 3);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn gpu_warm_captures_match_cold_shots_in_either_order() {
+        async fn capture_png(
+            state: &mut WarmCaptureState<std::convert::Infallible>,
+            fixture: &str,
+            width: u16,
+            height: u16,
+        ) -> Vec<u8> {
+            let mut factory = |resources: Resources, _: &mut ViewSources| CaptureView {
+                before_capture: None,
+                resources: move |reports| resources.for_view(reports),
+                native_modules: Vec::new(),
+            };
+            let shot = capture_page(
+                &CaptureRequest {
+                    input: CaptureInput::Bytes(fixtures::fixture(fixture).page.to_vec()),
+                    width,
+                    height,
+                    screenshot_settle: Duration::ZERO,
+                    timeout: Duration::from_secs(30),
+                    url: Url::parse(&format!("file:///{fixture}.web.bundle")).expect("fixture URL"),
+                },
+                &mut factory,
+                state,
+            )
+            .await
+            .expect("capture succeeds");
+            prime_radiant::Image::from_rgba8(shot.size.width, shot.size.height, shot.pixels)
+                .expect("valid RGBA capture")
+                .encode_png()
+                .expect("encode PNG")
+        }
+
+        let cold_a = capture_png(
+            &mut WarmCaptureState::default(),
+            "basic-class-selector",
+            640,
+            480,
+        )
+        .await;
+        let cold_b = capture_png(&mut WarmCaptureState::default(), "react-swiper", 800, 600).await;
+
+        let mut warm_ab = WarmCaptureState::default();
+        let ab_a = capture_png(&mut warm_ab, "basic-class-selector", 640, 480).await;
+        let ab_wakeup = Arc::clone(&warm_ab.group.as_ref().expect("warm group retained").wakeup);
+        let ab_b = capture_png(&mut warm_ab, "react-swiper", 800, 600).await;
+        assert!(Arc::ptr_eq(
+            &ab_wakeup,
+            &warm_ab.group.as_ref().expect("warm group retained").wakeup
+        ));
+        assert!(warm_ab.painter.is_some());
+        assert_eq!(
+            ab_a, cold_a,
+            "warm [A, B] first card matches cold PNG byte-for-byte"
+        );
+        assert_eq!(
+            ab_b, cold_b,
+            "warm [A, B] second card matches cold PNG byte-for-byte"
+        );
+
+        let mut warm_ba = WarmCaptureState::default();
+        let ba_b = capture_png(&mut warm_ba, "react-swiper", 800, 600).await;
+        let ba_wakeup = Arc::clone(&warm_ba.group.as_ref().expect("warm group retained").wakeup);
+        let ba_a = capture_png(&mut warm_ba, "basic-class-selector", 640, 480).await;
+        assert!(Arc::ptr_eq(
+            &ba_wakeup,
+            &warm_ba.group.as_ref().expect("warm group retained").wakeup
+        ));
+        assert!(warm_ba.painter.is_some());
+        assert_eq!(
+            ba_b, cold_b,
+            "warm [B, A] first card matches cold PNG byte-for-byte"
+        );
+        assert_eq!(
+            ba_a, cold_a,
+            "warm [B, A] second card matches cold PNG byte-for-byte"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn gpu_isolates_identical_url_with_distinct_payloads_and_bts_state() {
+        struct SharedProbe(Sender<String>);
+        impl bobcat_core::NativeModule for SharedProbe {
+            fn name(&self) -> &'static str {
+                "SharedProbe"
+            }
+            fn methods(&self) -> Vec<String> {
+                vec!["report".to_owned()]
+            }
+            fn invoke(&self, call: bobcat_core::ModuleCall) {
+                let _ = self.0.send(call.arguments);
+            }
+        }
+
+        let (recorded_tx, recorded_rx) = mpsc::channel();
+
+        let executor =
+            CaptureExecutor::new(move || vec![Box::new(SharedProbe(recorded_tx.clone()))])
+                .expect("start capture worker");
+        let same_url = Url::parse("https://example.test/template.lynxml").unwrap();
+        let first = br#"<lynx engine-version="4.2">
+            <style>page { width: 100%; height: 100%; background-color: #ff0000; }</style>
+            <script thread="main">
+                globalThis.renderPage = function () {
+                    __FlushElementTree(__CreatePage('0', 0));
+                };
+            </script>
+            <script thread="background">
+                lynx.setSharedData('leaked', 'from-first-capture');
+                NativeModules.SharedProbe.report(String(lynx.getSharedData('leaked')));
+            </script>
+        </lynx>"#;
+        let second = br#"<lynx engine-version="4.2">
+            <style>page { width: 100%; height: 100%; background-color: #0000ff; }</style>
+            <script thread="main">
+                globalThis.renderPage = function () {
+                    __FlushElementTree(__CreatePage('0', 0));
+                };
+            </script>
+            <script thread="background">
+                NativeModules.SharedProbe.report(String(lynx.getSharedData('leaked')));
+            </script>
+        </lynx>"#;
+
+        let shot1 = executor
+            .capture(CaptureRequest {
+                input: CaptureInput::Bytes(first.to_vec()),
+                width: 32,
+                height: 32,
+                screenshot_settle: Duration::from_millis(50),
+                timeout: Duration::from_secs(30),
+                url: same_url.clone(),
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&shot1.pixels[..4], &[255, 0, 0, 255]);
+        assert_eq!(recorded_rx.try_recv().unwrap(), r#"["from-first-capture"]"#);
+
+        let shot2 = executor
+            .capture(CaptureRequest {
+                input: CaptureInput::Bytes(second.to_vec()),
+                width: 48,
+                height: 24,
+                screenshot_settle: Duration::from_millis(50),
+                timeout: Duration::from_secs(30),
+                url: same_url,
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(shot2.size.width, 48);
+        assert_eq!(shot2.size.height, 24);
+        assert_eq!(&shot2.pixels[..4], &[0, 0, 255, 255]);
+        assert_eq!(recorded_rx.try_recv().unwrap(), r#"["undefined"]"#);
+
+        executor.shutdown().unwrap();
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn gpu_recovers_cleanly_after_timeout_and_failure() {
+        let executor = CaptureExecutor::new(Vec::new).expect("start capture worker");
+        let url = Url::parse("file:///recovery.lynxml").unwrap();
+
+        let first = executor
+            .capture(CaptureRequest {
+                input: CaptureInput::Bytes(lynxml_solid_color("#ff0000")),
+                width: 32,
+                height: 32,
+                screenshot_settle: Duration::ZERO,
+                timeout: Duration::from_secs(30),
+                url: url.clone(),
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&first.pixels[..4], &[255, 0, 0, 255]);
+
+        let stalled = br#"<lynx engine-version="4.2">
+            <script thread="main">
+                await new Promise(() => {});
+            </script>
+        </lynx>"#;
+        let timed_out = executor
+            .capture(CaptureRequest {
+                input: CaptureInput::Bytes(stalled.to_vec()),
+                width: 32,
+                height: 32,
+                screenshot_settle: Duration::ZERO,
+                timeout: Duration::from_millis(50),
+                url: url.clone(),
+            })
+            .await
+            .unwrap();
+        assert!(matches!(timed_out, Err(CaptureFailure::Timeout { .. })));
+
+        let recovered = executor
+            .capture(CaptureRequest {
+                input: CaptureInput::Bytes(lynxml_solid_color("#00ff00")),
+                width: 64,
+                height: 40,
+                screenshot_settle: Duration::ZERO,
+                timeout: Duration::from_secs(30),
+                url,
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(recovered.size.width, 64);
+        assert_eq!(recovered.size.height, 40);
+        assert_eq!(&recovered.pixels[..4], &[0, 255, 0, 255]);
+
+        executor.shutdown().unwrap();
     }
 }
