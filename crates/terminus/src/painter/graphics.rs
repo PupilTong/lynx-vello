@@ -647,4 +647,65 @@ mod tests {
         drop(window);
         drop(layer);
     }
+
+    #[test]
+    fn a_window_resizes_while_another_target_uploads_straight_alpha_bitmaps() {
+        use crate::peniko::{Blob, BrushRef, ImageAlphaType, ImageBrush, ImageData, ImageFormat};
+
+        let layer = CAMetalLayer::new();
+        let mut window = window_over(
+            &layer,
+            FrameSize {
+                width: 40,
+                height: 40,
+            },
+        );
+        let uploading = std::sync::atomic::AtomicBool::new(true);
+        let uploads = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut headless = Headless::new().expect("a usable GPU adapter is mandatory");
+                let size = FrameSize {
+                    width: 64,
+                    height: 64,
+                };
+                while uploading.load(std::sync::atomic::Ordering::Relaxed) {
+                    let image = ImageData {
+                        data: Blob::new(Arc::new([200_u8, 100, 50, 128].repeat(32 * 32))),
+                        format: ImageFormat::Rgba8,
+                        alpha_type: ImageAlphaType::Alpha,
+                        width: 32,
+                        height: 32,
+                    };
+                    let brush = ImageBrush::new(image);
+                    let mut list = DisplayList::new();
+                    list.fill(
+                        Fill::NonZero,
+                        Affine::IDENTITY,
+                        BrushRef::Image((&brush).into()),
+                        None,
+                        &Rect::new(0.0, 0.0, 32.0, 32.0),
+                    );
+                    headless
+                        .render_frame(&list, size.width, size.height, CANVAS)
+                        .expect("the headless straight-alpha upload succeeds");
+                    uploads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            });
+            let _stop = Stop(&uploading);
+            for step in 0..24 {
+                let size = FrameSize {
+                    width: 40 + step * 3,
+                    height: 60 - step,
+                };
+                let _ = present_and_capture(&mut window, size);
+            }
+        });
+        assert!(
+            uploads.load(std::sync::atomic::Ordering::Relaxed) > 0,
+            "the worker uploaded straight-alpha bitmaps while the window resized"
+        );
+        drop(window);
+        drop(layer);
+    }
 }
