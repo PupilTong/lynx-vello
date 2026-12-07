@@ -38,6 +38,7 @@ mod html;
 mod input;
 mod layout;
 pub mod link;
+mod observe;
 mod paint;
 mod painter;
 mod render;

@@ -11,6 +11,7 @@ mod culling;
 mod custom_elements;
 mod hit_test;
 mod lifecycle;
+mod observe;
 mod paint;
 mod query_selector;
 mod shadow;

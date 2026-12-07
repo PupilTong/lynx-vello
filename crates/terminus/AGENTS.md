@@ -19,8 +19,8 @@ integration tests, benchmarks and examples — names an item as
 `terminus::link::…` (`terminus::link::Document`,
 `terminus::link::painter::Painter`, `terminus::link::html::dialog::show_modal`).
 The link re-exports each item by name, in submodules that keep the crate's
-module names (`editing`, `event`, `input`, `layout`, `render`, `scroll`,
-`html`, `painter`) with everything else at its top, and
+module names (`editing`, `event`, `input`, `layout`,
+`observe`, `render`, `scroll`, `html`, `painter`) with everything else at its top, and
 `#![deny(unreachable_pub)]` keeps it curated: a `pub` item the link does not
 reach fails the build, so it is on the link (a consumer names it, or a link
 item hands it out) or it is `pub(crate)`. A new consumer need is a new name on the link and in its row of
@@ -340,6 +340,18 @@ Subsystems:
   the fixup rule, an applied command that moved it, a value write — sets the
   Selection API's "has scheduled selectionchange event" flag
   (`has_pending_selectionchange`/`take_selectionchange`).
+- `observe/` — DOM operations for a consumer on another thread
+  (`link::observe`, `docs/observer-design.md`): while `Document::observe`
+  holds an `Interest`, the arena funnels (`file_node`, `remove_node`,
+  `insert_child`, `remove_child`), `attach_shadow`,
+  `Document::store_attribute` and `unset_attribute` (the one caller each of
+  `Node::set_attr_local_name` and `remove_attr_local_name`),
+  `set_element_text_content`, the listener
+  table's zero crossings per node and `update_element_state` record into
+  `TreeArenas`' `Option<Box<Observation>>`; `take_operations` hands the batch
+  over, `snapshot_operations` serializes every live DOM node, and `Mirror`
+  applies either. Anonymous boxes and backdrops record nothing. Detail in
+  `docs/terminus-architecture.md`, "DOM observation".
 - `input/` and `event/` — the `InputEvent` host seam, `Document::event_steps`,
   which computes a path for a *script* dispatch above,
   `Document::dispatch_element_event_over`, which walks those same steps here
