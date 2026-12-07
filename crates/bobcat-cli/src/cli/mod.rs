@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use bobcat_core::EngineEvent;
 use bobcat_core::script::{ScriptError, ScriptErrorKind, ScriptErrorPhase};
 
+mod accessibility;
 mod args;
 mod command;
 mod headless;

@@ -219,6 +219,21 @@ would host it:
     `fetch.rs`'s `open_stream`) are compiled and linted for wasm32 and run by
     no test, and `BrowserSockets` reports `sent` as soon as the browser's
     `send` accepted a message, so `bufferedAmount` falls then.
+- **The rest of accessibility** (`crates/bobcat-core/docs/accessibility.md`).
+  `bobcat-core` publishes AccessKit tree updates and runs `Click`, `Focus`
+  and `ScrollIntoView`; `crates/bobcat-cli`'s headed mode on macOS hands
+  them to `AppKit` through `accesskit_winit`, and its prompt prints the
+  tree and runs the actions. Not built: the Windows and Linux adapters,
+  which need a headed mode on those platforms first; in
+  `crates/bobcat-wasm` the DOM mirror Chrome's assistive technology would
+  read; the Lynx `accessibility-elements`, `accessibility-elements-a11y`,
+  `accessibility-exclusive-focus`, `accessibility-actions` and `a11y-id`
+  attributes, `LynxAccessibilityModule`, the UI methods
+  `requestAccessibilityFocus`, `fetchAccessibilityTargets` and `innerText`,
+  and the events `activeElement`, `a11y-mutations` and
+  `accessibilityaction`; text runs (`Role::TextRun`, character geometry) in
+  `crates/terminus/src/accessibility/`; and rectangles for inline content,
+  which has no `ElementBox` item in the box tree.
 - **Devtools.** A first Chrome DevTools Protocol backend exists behind the
   `devtools` features of `crates/bobcat-core`, `crates/terminus` and
   `crates/quickjs-rust-bridge` (`docs/devtools-design.md`; the code is
