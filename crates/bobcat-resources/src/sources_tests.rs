@@ -1279,3 +1279,257 @@ async fn a_later_registration_replaces_module_bytecode_and_is_replaced_by_it() {
     };
     assert_eq!(source, "export default 'text';");
 }
+
+mod style_retry {
+    use std::collections::VecDeque;
+
+    use bytes::Bytes;
+    use http::header::CONTENT_TYPE;
+    use http::{HeaderMap, HeaderValue};
+    use vant::error::{Failure, RetryAdvice};
+    use vant::{Fetch, NoStore, Parts, Platform, Request, Response};
+
+    use super::*;
+    use crate::NativeDecoder;
+
+    type ScriptedStep = Box<dyn FnOnce() -> Result<Response, Failure> + Send>;
+
+    #[derive(Clone, Default)]
+    struct ScriptedFetch {
+        calls: Arc<AtomicUsize>,
+        steps: Arc<Mutex<VecDeque<ScriptedStep>>>,
+    }
+
+    impl ScriptedFetch {
+        fn push(&self, step: impl FnOnce() -> Result<Response, Failure> + Send + 'static) {
+            self.steps.lock().unwrap().push_back(Box::new(step));
+        }
+    }
+
+    impl Fetch for ScriptedFetch {
+        type Stream = vant::NoStream;
+
+        fn fetch_blocking(&self, _request: &Request) -> Option<Result<Response, Failure>> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let step = self
+                .steps
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("a scripted fetch step");
+            Some(step())
+        }
+
+        fn fetch(&self, request: Request) -> impl Future<Output = Result<Response, Failure>> {
+            std::future::ready(
+                self.fetch_blocking(&request)
+                    .expect("blocking step is always present"),
+            )
+        }
+
+        fn owns_http_cache(&self) -> bool {
+            false
+        }
+    }
+
+    struct ScriptedPlatform(ScriptedFetch);
+
+    impl Platform for ScriptedPlatform {
+        type Fetch = ScriptedFetch;
+        type Store = NoStore;
+        type AsyncStore = NoStore;
+        type Decoder = NativeDecoder;
+        type Media = vant::media::NoMedia;
+        type Sockets = vant::NoSockets;
+
+        fn into_parts(self) -> Parts<ScriptedFetch, NoStore, NoStore, NativeDecoder> {
+            Parts {
+                fetch: self.0,
+                decoder: NativeDecoder,
+                media: vant::media::NoMedia,
+                sockets: vant::NoSockets,
+                bytes: None,
+                artifacts: None,
+            }
+        }
+    }
+
+    fn scripted_resources(fetch: &ScriptedFetch) -> Resources<ScriptedPlatform> {
+        Resources::with_platform(
+            ResourcesConfig {
+                base_url: Some(Url::parse("https://cards.test/page/main.js").unwrap()),
+                log_to_stderr: false,
+                ..ResourcesConfig::default()
+            },
+            ScriptedPlatform(fetch.clone()),
+            Vec::new(),
+            || panic!("stylesheet loads do not wake the image host"),
+        )
+    }
+
+    fn cached_style_for<P: Platform>(resources: &Resources<P>, url: Url) -> CachedStyle {
+        cached_style(resources, url)
+    }
+
+    fn ok_css(url: &Url, body: &'static [u8]) -> Response {
+        let mut headers = HeaderMap::new();
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/css"));
+        Response {
+            url: url.clone(),
+            status: 200,
+            headers,
+            body: Bytes::from_static(body),
+        }
+    }
+
+    fn status_response(url: &Url, status: u16) -> Response {
+        Response {
+            url: url.clone(),
+            status,
+            headers: HeaderMap::new(),
+            body: Bytes::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn transient_style_failures_coalesce_in_flight_and_do_not_poison_the_cache() {
+        let fetch = ScriptedFetch::default();
+        let resources = scripted_resources(&fetch);
+        let url = Url::parse("https://cards.test/page/style.css").unwrap();
+
+        let (started, in_flight) = mpsc::channel();
+        let (release, gate) = mpsc::channel();
+        fetch.push({
+            let url = url.clone();
+            move || {
+                started.send(()).unwrap();
+                gate.recv_timeout(Duration::from_secs(10)).unwrap();
+                Ok(status_response(&url, 503))
+            }
+        });
+        fetch.push(|| {
+            Err(vant::error::Failure::new(
+                ResourceErrorKind::Io,
+                ResourceErrorPhase::ReadBody,
+                "timed out",
+            )
+            .with_retry(RetryAdvice::After(Duration::from_secs(1))))
+        });
+        fetch.push(|| {
+            Err(vant::error::Failure::new(
+                ResourceErrorKind::Connect,
+                ResourceErrorPhase::Connect,
+                "connection reset",
+            )
+            .with_retry(RetryAdvice::Immediate))
+        });
+        fetch.push({
+            let url = url.clone();
+            move || Ok(ok_css(&url, b".box { width: 42px; }"))
+        });
+
+        let first = cached_style_for(&resources, url.clone());
+        in_flight.recv_timeout(Duration::from_secs(10)).unwrap();
+        let second = cached_style_for(&resources.clone(), url.clone());
+        assert_eq!(
+            fetch.calls.load(Ordering::SeqCst),
+            1,
+            "concurrent callers coalesce onto the in-flight attempt"
+        );
+
+        release.send(()).unwrap();
+        for waiter in [first, second] {
+            let Err(LynxViewError::Resource(error)) = result(waiter).await else {
+                panic!("joined in-flight callers must receive the 503 failure");
+            };
+            assert_eq!(error.kind, ResourceErrorKind::Unavailable);
+            assert!(matches!(error.retry, RetryAdvice::After(_)));
+        }
+
+        let Err(LynxViewError::Resource(timeout)) =
+            result(cached_style_for(&resources, url.clone())).await
+        else {
+            panic!("retry after 503 should hit the network and see the timeout");
+        };
+        assert_eq!(timeout.kind, ResourceErrorKind::Io);
+        assert!(matches!(timeout.retry, RetryAdvice::After(_)));
+        assert_eq!(fetch.calls.load(Ordering::SeqCst), 2);
+
+        let Err(LynxViewError::Resource(reset)) =
+            result(cached_style_for(&resources, url.clone())).await
+        else {
+            panic!("retry after timeout should hit the network and see the connect error");
+        };
+        assert_eq!(reset.kind, ResourceErrorKind::Connect);
+        assert_eq!(reset.retry, RetryAdvice::Immediate);
+        assert_eq!(fetch.calls.load(Ordering::SeqCst), 3);
+
+        assert_eq!(
+            text(cached_style_for(&resources, url.clone())).await,
+            ".box { width: 42px; }"
+        );
+        assert_eq!(fetch.calls.load(Ordering::SeqCst), 4);
+
+        assert_eq!(
+            text(cached_style_for(&resources, url)).await,
+            ".box { width: 42px; }"
+        );
+        assert_eq!(
+            fetch.calls.load(Ordering::SeqCst),
+            4,
+            "successful response is cached"
+        );
+    }
+
+    #[tokio::test]
+    async fn terminal_style_failures_stay_cached() {
+        let fetch = ScriptedFetch::default();
+        let resources = scripted_resources(&fetch);
+
+        let missing = Url::parse("https://cards.test/page/missing.css").unwrap();
+        fetch.push({
+            let url = missing.clone();
+            move || Ok(status_response(&url, 404))
+        });
+        for _ in 0..2 {
+            let Err(LynxViewError::Resource(error)) =
+                result(cached_style_for(&resources, missing.clone())).await
+            else {
+                panic!("404 must fail");
+            };
+            assert_eq!(error.kind, ResourceErrorKind::NotFound);
+            assert_eq!(error.retry, RetryAdvice::Never);
+        }
+        assert_eq!(
+            fetch.calls.load(Ordering::SeqCst),
+            1,
+            "HTTP 404 is terminal and remains cached"
+        );
+
+        let invalid_utf8 = Url::parse("https://cards.test/page/bad-utf8.css").unwrap();
+        fetch.push({
+            let url = invalid_utf8.clone();
+            move || {
+                let mut headers = HeaderMap::new();
+                headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/wasm"));
+                Ok(Response {
+                    url,
+                    status: 200,
+                    headers,
+                    body: Bytes::from_static(&[0x80, 0x81, 0xff]),
+                })
+            }
+        });
+        for _ in 0..2 {
+            assert!(matches!(
+                result(cached_style_for(&resources, invalid_utf8.clone())).await,
+                Err(LynxViewError::InvalidStyleSheetEncoding { .. })
+            ));
+        }
+        assert_eq!(
+            fetch.calls.load(Ordering::SeqCst),
+            2,
+            "invalid UTF-8 is terminal and remains cached"
+        );
+    }
+}
