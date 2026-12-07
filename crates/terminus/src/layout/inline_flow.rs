@@ -364,6 +364,7 @@ fn collect_snapshot<'tree, T>(
     }
 }
 
+#[inline(never)]
 fn refresh<T>(
     tree: &TreeArenas<T>,
     state: &mut DocumentLayoutState,
@@ -671,7 +672,6 @@ fn size_atoms<T>(
     placed
 }
 
-#[inline(never)]
 pub(crate) fn compute_inline_flow_layout<T>(
     tree: &TreeArenas<T>,
     state: &mut DocumentLayoutState,

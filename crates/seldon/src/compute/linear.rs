@@ -1202,7 +1202,6 @@ where
     content_size
 }
 
-#[inline(never)]
 #[allow(clippy::too_many_lines)]
 pub fn compute_linear_layout<'tree, T>(
     tree: &'tree T,

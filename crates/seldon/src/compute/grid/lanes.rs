@@ -657,7 +657,6 @@ fn lanes_baselines<N>(items: &[PlacedItem<N>], grid_axis: Axis) -> [Option<f32>;
     }
 }
 
-#[inline(never)]
 #[allow(clippy::too_many_lines)]
 pub fn compute_grid_lanes_layout<'tree, T>(
     tree: &'tree T,

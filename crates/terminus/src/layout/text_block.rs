@@ -236,6 +236,7 @@ fn collect_block_snapshot<T>(tree: &TreeArenas<T>, element: NodeSlot) -> BlockSn
     BlockSnapshot { flat, stamp, atoms }
 }
 
+#[inline(never)]
 pub(crate) fn refresh<T>(
     tree: &TreeArenas<T>,
     state: &mut DocumentLayoutState,
@@ -339,7 +340,6 @@ pub(crate) fn margin_box(border_box: Size<f32>, margin: Edges<f32>) -> Size<f32>
     )
 }
 
-#[inline(never)]
 pub(crate) fn compute_text_block_layout<T>(
     tree: &TreeArenas<T>,
     state: &mut DocumentLayoutState,
