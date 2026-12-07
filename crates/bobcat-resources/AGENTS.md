@@ -161,7 +161,8 @@ decoded again, off the painter's thread, only when a frame wants it
 — and fetched bytes in `vant::byte_cache::ByteCache`
 over the platform's `Store` (`FsStore`: `<fnv64>.bin` beside `<fnv64>.json`
 holding the key, length, last use and the HTTP record, temp-and-rename
-writes, strays and broken halves swept at open) with RFC 9111 freshness,
+writes, strays and broken halves swept at open, and `quota` returning `None`
+without walking the directory so opening a tier performs a single `scan`) with RFC 9111 freshness,
 `ETag`/`Last-Modified` revalidation, and the fetch cache modes mapped from
 `CachePolicy`. A `Fetch` whose `owns_http_cache` is true — the browser's —
 gets no byte tier in front of it; its HTTP cache plays that role, and

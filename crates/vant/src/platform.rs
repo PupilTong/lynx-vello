@@ -187,6 +187,9 @@ pub trait Store: Threaded {
         None
     }
     fn estimate(&self) -> Estimate;
+    fn quota(&self) -> Option<u64> {
+        self.estimate().quota
+    }
     fn volatility(&self) -> Volatility;
 }
 
@@ -227,6 +230,10 @@ impl Store for NoStore {
     }
 
     fn estimate(&self) -> Estimate {
+        match *self {}
+    }
+
+    fn quota(&self) -> Option<u64> {
         match *self {}
     }
 
