@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 410" width="980" height="410">
+  <rect width="100%" height="100%" fill="#ffffff"/>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#444c56"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+  </defs>
+
+  <text x="24" y="34" font-family="sans-serif" font-size="18" font-weight="700" fill="#1f2328">Before: Linear Unchunked Hit Testing Without Space/Matrix Inverse Caching</text>
+  <rect x="740" y="14" width="216" height="28" rx="6" fill="#fff5f5" stroke="#d73a49" stroke-width="2"/>
+  <text x="752" y="33" font-family="sans-serif" font-size="12" font-weight="600" fill="#cf222e">Red border = changed / gap area</text>
+
+  <!-- Build Pipeline -->
+  <rect x="24" y="64" width="932" height="114" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+  <text x="40" y="88" font-family="sans-serif" font-size="13" font-weight="700" fill="#57606a">FRAME BUILD PATH (Document::render)</text>
+
+  <rect x="44" y="104" width="220" height="58" rx="6" fill="#ffffff" stroke="#8c959f" stroke-width="1.5"/>
+  <text x="154" y="128" text-anchor="middle" font-family="monospace" font-size="13" font-weight="700" fill="#1f2328">build::build()</text>
+  <text x="154" y="148" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#57606a">Emits flat back-to-front items</text>
+
+  <line x1="264" y1="133" x2="320" y2="133" stroke="#444c56" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <rect x="324" y="100" width="340" height="66" rx="6" fill="#fff5f5" stroke="#d73a49" stroke-width="2.5"/>
+  <text x="494" y="122" text-anchor="middle" font-family="monospace" font-size="13" font-weight="700" fill="#1f2328">PaintOrder (PaintItem = 104 B)</text>
+  <text x="494" y="140" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#57606a">items, clips (ClipNode), spaces, matrices</text>
+  <text x="494" y="156" text-anchor="middle" font-family="sans-serif" font-size="11" font-weight="600" fill="#cf222e">No spatial HitChunk index</text>
+
+  <line x1="664" y1="133" x2="710" y2="133" stroke="#444c56" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <rect x="714" y="104" width="222" height="58" rx="6" fill="#ffffff" stroke="#8c959f" stroke-width="1.5"/>
+  <text x="825" y="128" text-anchor="middle" font-family="monospace" font-size="13" font-weight="700" fill="#1f2328">CommittedFrame</text>
+  <text x="825" y="148" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#57606a">Retains flat PaintOrder snapshot</text>
+
+  <!-- Hit Query Path -->
+  <rect x="24" y="198" width="932" height="190" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+  <text x="40" y="222" font-family="sans-serif" font-size="13" font-weight="700" fill="#57606a">HIT-TEST QUERY PATH (elements_from_point / elements_from_points / CommittedFrame::hit)</text>
+
+  <rect x="44" y="246" width="204" height="76" rx="6" fill="#ffffff" stroke="#8c959f" stroke-width="1.5"/>
+  <text x="146" y="270" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="700" fill="#1f2328">Query Point(s)</text>
+  <text x="146" y="290" text-anchor="middle" font-family="monospace" font-size="11" fill="#57606a">elements_from_points</text>
+  <text x="146" y="308" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#cf222e">loops &amp; samples per point</text>
+
+  <line x1="248" y1="284" x2="296" y2="284" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-red)"/>
+
+  <rect x="300" y="240" width="268" height="88" rx="6" fill="#fff5f5" stroke="#d73a49" stroke-width="2.5"/>
+  <text x="434" y="262" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="700" fill="#cf222e">O(N) Reverse Linear Scan</text>
+  <text x="434" y="281" text-anchor="middle" font-family="monospace" font-size="11" fill="#1f2328">hit_testable_items.iter().rev()</text>
+  <text x="434" y="299" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#57606a">Tests every item across every scroll</text>
+  <text x="434" y="315" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#57606a">and animation space in the frame</text>
+
+  <line x1="568" y1="284" x2="616" y2="284" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-red)"/>
+
+  <rect x="620" y="240" width="316" height="88" rx="6" fill="#fff5f5" stroke="#d73a49" stroke-width="2.5"/>
+  <text x="778" y="262" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="700" fill="#cf222e">Per-Item Space &amp; Matrix Inverses</text>
+  <text x="778" y="281" text-anchor="middle" font-family="monospace" font-size="11" fill="#1f2328">samples.css(item.space).inverse()</text>
+  <text x="778" y="299" text-anchor="middle" font-family="monospace" font-size="11" fill="#1f2328">matrices[idx].inverse()</text>
+  <text x="778" y="315" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#57606a">Recomputed repeatedly for every item &amp; clip</text>
+
+  <text x="44" y="366" font-family="sans-serif" font-size="11" fill="#57606a">Unchanged boundary: hit testing remains a pure read over immutable PaintOrder / CommittedFrame with no layout or style flush (group effects still do not clip hits).</text>
+</svg>

@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 460" width="980" height="460">
+  <rect width="100%" height="100%" fill="#ffffff"/>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#444c56"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d73a49"/>
+    </marker>
+  </defs>
+
+  <text x="24" y="34" font-family="sans-serif" font-size="18" font-weight="700" fill="#1f2328">After: Lazy OnceLock Spatial HitChunk Culling &amp; HitContext Inverse Caching</text>
+  <rect x="740" y="14" width="216" height="28" rx="6" fill="#fff5f5" stroke="#d73a49" stroke-width="2"/>
+  <text x="752" y="33" font-family="sans-serif" font-size="12" font-weight="600" fill="#cf222e">Red border = review-critical change</text>
+
+  <!-- Build Pipeline -->
+  <rect x="24" y="62" width="932" height="128" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+  <text x="40" y="86" font-family="sans-serif" font-size="13" font-weight="700" fill="#57606a">FRAME BUILD PATH (Document::render — zero chunk-building cost for un-queried animation/scroll frames)</text>
+
+  <rect x="44" y="102" width="212" height="72" rx="6" fill="#ffffff" stroke="#8c959f" stroke-width="1.5"/>
+  <text x="150" y="126" text-anchor="middle" font-family="monospace" font-size="13" font-weight="700" fill="#1f2328">build::build()</text>
+  <text x="150" y="145" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#57606a">Emits unchanged PaintItems</text>
+  <text x="150" y="161" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#57606a">No eager chunk build</text>
+
+  <line x1="256" y1="138" x2="300" y2="138" stroke="#444c56" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <rect x="304" y="96" width="320" height="84" rx="6" fill="#fff5f5" stroke="#d73a49" stroke-width="2.5"/>
+  <text x="464" y="118" text-anchor="middle" font-family="monospace" font-size="13" font-weight="700" fill="#1f2328">PaintOrder (PaintItem = 104 B)</text>
+  <text x="464" y="136" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#0550ae" font-weight="600">0 B PaintItem growth (stays 104 B)</text>
+  <text x="464" y="154" text-anchor="middle" font-family="monospace" font-size="11" font-weight="700" fill="#cf222e">hit_chunks: OnceLock&lt;Vec&lt;HitChunk&gt;&gt;</text>
+  <text x="464" y="171" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#cf222e">Initialized OnceLock::new() until hit query</text>
+
+  <line x1="624" y1="138" x2="668" y2="138" stroke="#444c56" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <rect x="672" y="102" width="264" height="72" rx="6" fill="#eef6ff" stroke="#0969da" stroke-width="1.5"/>
+  <text x="804" y="126" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="700" fill="#0550ae">Un-queried Render Frames</text>
+  <text x="804" y="145" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#1f2328">Animation ticks &amp; scroll commits</text>
+  <text x="804" y="162" text-anchor="middle" font-family="sans-serif" font-size="11" font-weight="700" fill="#0550ae">Pay 0 chunk-building CPU &amp; 0 alloc</text>
+
+  <!-- Hit Query Path -->
+  <rect x="24" y="208" width="932" height="230" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+  <text x="40" y="232" font-family="sans-serif" font-size="13" font-weight="700" fill="#57606a">HIT-TEST QUERY PATH (for_each_hit / first_raw_hit_with_seams)</text>
+
+  <rect x="44" y="254" width="184" height="88" rx="6" fill="#ffffff" stroke="#8c959f" stroke-width="1.5"/>
+  <text x="136" y="276" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="700" fill="#1f2328">First / Batch Query</text>
+  <text x="136" y="294" text-anchor="middle" font-family="monospace" font-size="11" fill="#1f2328">elements_at_points</text>
+  <text x="136" y="312" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#57606a">Samples spaces once,</text>
+  <text x="136" y="326" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#57606a">shares one HitContext</text>
+
+  <line x1="228" y1="298" x2="262" y2="298" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-red)"/>
+
+  <rect x="266" y="250" width="228" height="96" rx="6" fill="#fff5f5" stroke="#d73a49" stroke-width="2.5"/>
+  <text x="380" y="272" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="700" fill="#cf222e">Lazy Chunk Index + Cull</text>
+  <text x="380" y="290" text-anchor="middle" font-family="monospace" font-size="10" fill="#1f2328">hit_chunks.get_or_init(...)</text>
+  <text x="380" y="307" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#57606a">&lt;=32 items, same SpaceId, gap &lt;=4</text>
+  <text x="380" y="322" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#57606a">Skips whole chunk if AABB misses;</text>
+  <text x="380" y="337" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#cf222e">hw &lt;= 1e-5 =&gt; unbounded = true</text>
+
+  <line x1="494" y1="298" x2="528" y2="298" stroke="#d73a49" stroke-width="2" marker-end="url(#arrow-red)"/>
+
+  <rect x="532" y="250" width="218" height="96" rx="6" fill="#fff5f5" stroke="#d73a49" stroke-width="2.5"/>
+  <text x="641" y="272" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="700" fill="#cf222e">HitContext Cache</text>
+  <text x="641" y="291" text-anchor="middle" font-family="monospace" font-size="10" fill="#1f2328">space_inverses / matrix_inv</text>
+  <text x="641" y="308" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#57606a">Unmaps space once per chunk</text>
+  <text x="641" y="324" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#57606a">Translate subtraction fast path</text>
+  <text x="641" y="338" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#57606a">Singular maps cached &amp; skipped</text>
+
+  <line x1="750" y1="298" x2="782" y2="298" stroke="#444c56" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <rect x="786" y="254" width="150" height="88" rx="6" fill="#ffffff" stroke="#8c959f" stroke-width="1.5"/>
+  <text x="861" y="276" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="700" fill="#1f2328">Item &amp; Clip Checks</text>
+  <text x="861" y="295" text-anchor="middle" font-family="monospace" font-size="10" fill="#1f2328">item_hit_in_space()</text>
+  <text x="861" y="313" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#57606a">Local bounds, radii,</text>
+  <text x="861" y="328" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#57606a">&amp; ClipNode chain</text>
+
+  <rect x="44" y="362" width="892" height="60" rx="6" fill="#ffffff" stroke="#d0d7de" stroke-width="1"/>
+  <text x="60" y="383" font-family="sans-serif" font-size="11" font-weight="700" fill="#1f2328">Invariants &amp; Scope Boundaries:</text>
+  <text x="60" y="400" font-family="sans-serif" font-size="11" fill="#57606a">• Circular-scroll seams check chunk bounds via space::rides() against both base_ctx and matching seam HitContexts.</text>
+  <text x="60" y="415" font-family="sans-serif" font-size="11" fill="#57606a">• Group effects (clip-path, mask, opacity, filter) remain unchanged here; clip-path hit containment is tracked in its own standalone PR.</text>
+</svg>
