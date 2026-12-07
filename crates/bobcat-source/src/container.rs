@@ -903,7 +903,7 @@ mod tests {
     }
 
     #[test]
-    fn dual_registered_section_aliases_share_the_same_arc_and_registered_bytes() {
+    fn dual_registered_section_aliases_share_the_same_arc_and_registered_text() {
         fn script_arc<'a>(sources: &'a ContainerSources, at: &str) -> &'a Arc<str> {
             sources
                 .scripts()
@@ -956,14 +956,19 @@ mod tests {
             >::default());
             let registrar = Registrar::new(Arc::clone(&registry));
             sources.register_with(&registrar);
-            let registered_bytes = |at: &str| match registry.get(&url(at)) {
-                Some(vant::registry::Registered::Bytes { bytes, .. }) => bytes,
-                other => panic!("expected registered bytes at {at}, got {other:?}"),
+            let registered_text = |at: &str| match registry.get(&url(at)) {
+                Some(vant::registry::Registered::Text { text, .. }) => text,
+                other => panic!("expected registered text at {at}, got {other:?}"),
             };
-            assert_eq!(
-                registered_bytes(&plain_url).as_ptr(),
-                registered_bytes(&js_url).as_ptr(),
-                "registered Bytes must share the underlying Arc<str> buffer"
+            let plain_text = registered_text(&plain_url);
+            let js_text = registered_text(&js_url);
+            assert!(
+                Arc::ptr_eq(&plain_text, &js_text),
+                "registered Text must share one Arc<str> backing allocation"
+            );
+            assert!(
+                Arc::ptr_eq(&plain_text, plain_arc),
+                "registered Text must be the Arc<str> the container holds"
             );
         }
     }
