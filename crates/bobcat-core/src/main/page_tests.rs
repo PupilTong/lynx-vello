@@ -93,6 +93,7 @@ fn group_over(
         workers: WorkerFactory::new(workers, Arc::default()),
         thread: thread.clone(),
         gc: Rc::new(DeferredGc::new()),
+        observers: crate::observer::ObserverGroup::default(),
     };
     (Rc::new(context), commands)
 }
@@ -256,6 +257,7 @@ impl Harness {
                 | ViewNotice::NativeModuleCall { .. }
                 | ViewNotice::Connection(_)
                 | ViewNotice::TextInputState(_)
+                | ViewNotice::AccessibilityUpdate(_)
                 | ViewNotice::ScriptFrameDemand { .. } => {}
                 ViewNotice::PreloadSource(request) => self.preloads.push(request),
             }

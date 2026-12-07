@@ -1,9 +1,11 @@
 //! What a thread of this engine is made of: how it is joined, and how it
 //! reports having trapped.
 //!
-//! There are two: `bobcat-main`, which carries a group's view realms, and
-//! `bobcat-workers`, which carries the same group's worker realms. Neither
-//! knows about the other, and both end the same way.
+//! There are three: `bobcat-main`, which carries a group's view realms,
+//! `bobcat-workers`, which carries the same group's worker realms, and
+//! `bobcat-observer`, which `bobcat-main` starts while a view of the group
+//! has a consumer of its DOM (`observer/`). Each is spawned with
+//! [`ThreadBuilder`] and joined through [`ThreadJoin`].
 //!
 //! Parking is deliberately not here. Each runs a tokio runtime of its own and
 //! parks in its scheduler, so what is left in common is only [`ThreadJoin`] —
@@ -52,6 +54,12 @@ impl Drop for ScriptPanicReporterGuard {
         });
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use std::thread::Builder as ThreadBuilder;
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) use wasm_thread::Builder as ThreadBuilder;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) type JoinHandle = std::thread::JoinHandle<()>;

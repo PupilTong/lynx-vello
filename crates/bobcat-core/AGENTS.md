@@ -53,7 +53,10 @@ of the realm that fetched; and each `<frame>` card's completed load, which
 `__BobcatLoadMetrics`); see
 `docs/performance-observation-design.md`, and `main/runtime/pipelines.rs` for
 the main-thread flush binding — and
-`threads.rs` the two engine threads.
+`threads.rs` what the engine's threads are spawned and joined with
+(`ThreadBuilder`, `ThreadJoin`), and `observer/` the `bobcat-observer` thread: the per-group thread
+`bobcat-main` starts while a view's DOM has a consumer, the messages it
+receives and its loop (`docs/accessibility.md`).
 
 ## Topics
 
@@ -94,6 +97,13 @@ the main-thread flush binding — and
   (`tree/lynx_svg.rs`, `tree/text_field.rs`, `tree/tag_map.rs`) and the `video`
   element (`tree/video.rs`), which `bobcat-core` owns and `terminus` does
   not.
+- [Accessibility](docs/accessibility.md) — the accessibility tree on a view:
+  `LynxView::set_accessibility_active`, `LynxView::accessibility_action` and
+  `EngineEvent::AccessibilityUpdate`, the observer thread that derives the
+  updates (`observer/`), the messages the document thread sends it and the
+  publishing point in `settle_entry`, what Lynx tags and `accessibility-*`
+  attributes mean (`main/tree/accessibility.rs`), the actions
+  (`main/runtime/accessibility.rs`) and what is not built.
 - [Devtools](docs/devtools.md) — the `devtools` cargo feature's CDP backend
   (`devtools/`, `main/runtime/devtools.rs`): the session and sink, message
   routing to `bobcat-main` and to workers, the `Target`, `Runtime`, `DOM`,

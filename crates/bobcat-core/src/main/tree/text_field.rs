@@ -230,6 +230,17 @@ pub(crate) fn focus_delegate(document: &LynxDocument, node: NodeId) -> Option<No
     None
 }
 
+pub(crate) fn field_of_editor(document: &LynxDocument, host: NodeId) -> Option<NodeId> {
+    let mut current = document.get(host)?.parent_id();
+    while let Some(id) = current {
+        if kind_of(document, id).is_some() {
+            return (editor(document, id) == Some(host)).then_some(id);
+        }
+        current = document.get(id)?.parent_id();
+    }
+    None
+}
+
 fn attribute<'a>(document: &'a LynxDocument, element: NodeId, name: &str) -> Option<Cow<'a, str>> {
     document.get(element).and_then(|node| node.attribute(name))
 }

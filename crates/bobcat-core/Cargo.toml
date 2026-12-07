@@ -54,6 +54,7 @@ wasm_thread = { workspace = true }
 web-time = { workspace = true }
 
 [dev-dependencies]
+accesskit_consumer = { workspace = true }
 divan = { workspace = true }
 flume = { workspace = true }
 # The presenting painter's test surface, for `paint`'s own tests: a painter
