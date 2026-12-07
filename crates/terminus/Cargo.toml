@@ -23,6 +23,7 @@ layout-test-utils = ["seldon/layout-test-utils"]
 painter-test-utils = []
 
 [dependencies]
+accesskit = { workspace = true }
 bytes = { workspace = true }
 flume = { workspace = true }
 rustc-hash = { workspace = true }
@@ -63,6 +64,7 @@ web-time = { workspace = true }
 parley = { workspace = true, features = ["complex-scripts"] }
 
 [dev-dependencies]
+accesskit_consumer = { workspace = true }
 divan = { workspace = true }
 prime-radiant = { workspace = true, features = ["render"] }
 html5ever = { workspace = true }

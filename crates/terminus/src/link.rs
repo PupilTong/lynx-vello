@@ -9,6 +9,7 @@
 //! here reaches fails the build. `docs/terminus-link-api.md` records why each
 //! item is on the link.
 
+pub use accesskit;
 pub use euclid::default::{Point2D, Rect, Size2D, Vector2D};
 pub use seldon::text::{FontBlob, TextContext};
 pub use stylo;
@@ -70,6 +71,10 @@ pub use crate::visual::{
     AnimationSlot, BoxRects, BoxTree, CommittedFrame, ContentVisibilityChange, HitTarget,
     RenderedBox, SceneRef, ScrollSlot, SnapSlot, SnapSlotAxis,
 };
+
+pub mod accessibility {
+    pub use crate::accessibility::{AccessibilityTree, ElementSemantics, Exposure, SemanticsHost};
+}
 
 pub mod clock {
     pub use crate::clock::{

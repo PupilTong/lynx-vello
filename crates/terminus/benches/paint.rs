@@ -57,7 +57,7 @@ use stylo_traits::{CSSPixel, DevicePixel};
 use terminus::link::peniko::{Blob, ImageAlphaType, ImageData, ImageFormat};
 use terminus::link::{Document, NodeId, PictureKey, StylesheetOrigin, Vector2D};
 
-const AHEM: &[u8] = include_bytes!("../../seldon/tests/fixtures/Ahem.ttf");
+pub(crate) const AHEM: &[u8] = include_bytes!("../../seldon/tests/fixtures/Ahem.ttf");
 
 const CARDS: usize = 120;
 
@@ -320,7 +320,7 @@ fn list_page_with(rows: usize, skip_offscreen: bool) -> ListPage {
     }
 }
 
-struct TextKind;
+pub(crate) struct TextKind;
 
 impl terminus::link::CustomElement<()> for TextKind {
     fn is_lynx_text(&self) -> bool {

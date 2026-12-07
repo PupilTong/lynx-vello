@@ -19,7 +19,7 @@ integration tests, benchmarks and examples — names an item as
 `terminus::link::…` (`terminus::link::Document`,
 `terminus::link::painter::Painter`, `terminus::link::html::dialog::show_modal`).
 The link re-exports each item by name, in submodules that keep the crate's
-module names (`editing`, `event`, `input`, `layout`,
+module names (`accessibility`, `editing`, `event`, `input`, `layout`,
 `observe`, `render`, `scroll`, `html`, `painter`) with everything else at its top, and
 `#![deny(unreachable_pub)]` keeps it curated: a `pub` item the link does not
 reach fails the build, so it is on the link (a consumer names it, or a link
@@ -344,6 +344,16 @@ Subsystems:
   the fixup rule, an applied command that moved it, a value write — sets the
   Selection API's "has scheduled selectionchange event" flag
   (`has_pending_selectionchange`/`take_selectionchange`).
+- `accessibility/` — the accessibility tree as `accesskit::TreeUpdate`
+  values (`link::accessibility`, `link::accesskit`). `AccessibilityTree`
+  with a `SemanticsHost` answering each mirror node's `ElementSemantics`
+  derives it without the document, from a `Mirror`, a committed frame's box
+  tree and the consumer's scroll offsets, sending only boxes inside the
+  scroll windows; it holds only `Send` data and runs on the consumer's
+  thread. The document keeps no accessibility state; its one accessibility
+  member is `accessibility_element`, the element an action on a node id runs
+  at. The per-node rules are `accessibility/rules.rs`; the rules are in
+  `docs/terminus-architecture.md`, "Accessibility tree".
 - `observe/` — DOM operations for a consumer on another thread
   (`link::observe`, `docs/observer-design.md`): while `Document::observe`
   holds an `Interest`, the arena funnels (`file_node`, `remove_node`,
