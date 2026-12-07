@@ -184,6 +184,20 @@ impl LayoutFixture {
         }
     }
 
+    pub(super) fn paragraph(&mut self, parent: NodeId, style: &str) -> NodeId {
+        let node = self.push_tagged(parent, TEXT_TAG, style, None);
+        self.paragraphs.push(node);
+        node
+    }
+
+    pub(super) fn text_scope(&mut self, parent: NodeId, style: &str) -> NodeId {
+        self.push_tagged(parent, TEXT_TAG, style, None)
+    }
+
+    pub(super) fn set_style(&mut self, node: NodeId, style: &str) {
+        self.document.set_inline_style(node, style);
+    }
+
     pub(super) fn text(&mut self, parent: NodeId, text: &str) -> NodeId {
         if !self.text_fonts_registered {
             assert_eq!(

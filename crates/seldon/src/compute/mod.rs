@@ -532,13 +532,15 @@ impl HoistedPass {
         to: usize,
         block: &impl Fn(T::NodeId, &AbsoluteContainingBlock) -> AbsoluteContainingBlock,
     ) {
+        let mut revision = tree.hoisted_revision(state, node);
+        let mut hoisted = tree.hoisted_children(state, node);
         let mut done = 0;
         loop {
-            let hoisted = tree.hoisted_children(state, node);
             let Some(child) = hoisted
                 .iter()
                 .filter(|child| (from..to).contains(&child.via))
                 .nth(done)
+                .copied()
             else {
                 return;
             };
@@ -551,6 +553,11 @@ impl HoistedPass {
                 self.border,
             );
             done += 1;
+            let current = tree.hoisted_revision(state, node);
+            if current.is_none() || current != revision {
+                revision = current;
+                hoisted = tree.hoisted_children(state, node);
+            }
         }
     }
 }
@@ -2254,5 +2261,197 @@ mod tests {
         assert!(limit_end - subject < limit_start);
         let axis = start_aligned_axis(limit_start, 690.42, (limit_start, limit_end));
         assert_eq!(aligned_margin_box_start(axis, subject), limit_start);
+    }
+
+    struct HoistedMockStyle;
+    impl CoreStyle for HoistedMockStyle {
+        fn position(&self) -> crate::style::PositionProperty {
+            crate::style::PositionProperty::Fixed
+        }
+    }
+
+    struct HoistedMockState {
+        slots: Vec<crate::tree::LayoutSlot>,
+        hoisted: Vec<crate::tree::HoistedChild<usize>>,
+        revision: u64,
+        spawn_nested: Option<(usize, usize, crate::tree::HoistedChild<usize>)>,
+    }
+
+    struct HoistedMockTree {
+        track_revision: bool,
+        hoisted_calls: core::cell::Cell<usize>,
+        laid_out_order: core::cell::RefCell<Vec<usize>>,
+    }
+
+    impl HoistedMockTree {
+        fn new(track_revision: bool) -> Self {
+            Self {
+                track_revision,
+                hoisted_calls: core::cell::Cell::new(0),
+                laid_out_order: core::cell::RefCell::new(Vec::new()),
+            }
+        }
+    }
+
+    impl LayoutTree for HoistedMockTree {
+        type NodeId = usize;
+        type State = HoistedMockState;
+        type Style<'tree> = &'static HoistedMockStyle;
+        type ChildIter<'tree> = core::iter::Empty<usize>;
+
+        fn children(&self, _node: usize) -> Self::ChildIter<'_> {
+            core::iter::empty()
+        }
+
+        fn style(&self, _node: usize) -> Self::Style<'_> {
+            &HoistedMockStyle
+        }
+
+        fn layout<'state>(
+            &self,
+            state: &'state Self::State,
+            node: usize,
+        ) -> &'state crate::tree::LayoutSlot {
+            &state.slots[node]
+        }
+
+        fn layout_mut<'state>(
+            &self,
+            state: &'state mut Self::State,
+            node: usize,
+        ) -> &'state mut crate::tree::LayoutSlot {
+            &mut state.slots[node]
+        }
+
+        fn has_hoisted_children(&self, state: &Self::State, node: usize) -> bool {
+            node == 0 && !state.hoisted.is_empty()
+        }
+
+        fn hoisted_children(
+            &self,
+            state: &Self::State,
+            node: usize,
+        ) -> smallvec::SmallVec<[crate::tree::HoistedChild<usize>; 2]> {
+            self.hoisted_calls.set(self.hoisted_calls.get() + 1);
+            if node == 0 {
+                state.hoisted.iter().copied().collect()
+            } else {
+                smallvec::SmallVec::new()
+            }
+        }
+
+        fn hoisted_revision(&self, state: &Self::State, _node: usize) -> Option<u64> {
+            self.track_revision.then_some(state.revision)
+        }
+
+        fn set_hoisted_layout(
+            &self,
+            state: &mut Self::State,
+            _containing_block: usize,
+            node: usize,
+            layout: Layout,
+        ) {
+            self.laid_out_order.borrow_mut().push(node);
+            state.slots[node].set_unrounded(layout);
+            if let Some((trigger, insert_at, nested)) = state.spawn_nested
+                && node == trigger
+            {
+                state.spawn_nested = None;
+                state.hoisted.insert(insert_at, nested);
+                state.revision += 1;
+            }
+        }
+
+        fn compute_layout(
+            &self,
+            _state: &mut Self::State,
+            _node: usize,
+            _input: LayoutInput,
+        ) -> LayoutOutput {
+            LayoutOutput::new(Size::new(12.0, 8.0), Size::new(12.0, 8.0))
+        }
+    }
+
+    #[test]
+    fn hoisted_pass_hoists_collection_out_of_loop_and_handles_revision_updates() {
+        let tree = HoistedMockTree::new(true);
+        let mut state = HoistedMockState {
+            slots: (0..6).map(|_| crate::tree::LayoutSlot::default()).collect(),
+            hoisted: vec![
+                crate::tree::HoistedChild { node: 1, via: 1 },
+                crate::tree::HoistedChild { node: 2, via: 1 },
+                crate::tree::HoistedChild { node: 3, via: 3 },
+                crate::tree::HoistedChild { node: 4, via: 5 },
+            ],
+            revision: 1,
+            spawn_nested: None,
+        };
+        for (node, slot) in state.slots.iter_mut().enumerate().skip(1).take(4) {
+            slot.static_position = Point::new(f32::from(u8::try_from(node).unwrap()) * 5.0, 3.0);
+        }
+        let mut pass = HoistedPass::new(Size::new(100.0, 100.0), Edges::ZERO, false, None);
+        pass.rest(&tree, &mut state, 0);
+        assert_eq!(*tree.laid_out_order.borrow(), vec![1, 2, 3, 4]);
+        assert_eq!(
+            tree.hoisted_calls.get(),
+            1,
+            "HoistedPass must collect hoisted_children once per lay_out_listed batch"
+        );
+        for (node, slot) in state.slots.iter().enumerate().skip(1).take(4) {
+            assert_eq!(
+                slot.unrounded.location,
+                Point::new(f32::from(u8::try_from(node).unwrap()) * 5.0, 3.0)
+            );
+        }
+
+        let tree = HoistedMockTree::new(true);
+        let mut state = HoistedMockState {
+            slots: (0..6).map(|_| crate::tree::LayoutSlot::default()).collect(),
+            hoisted: vec![
+                crate::tree::HoistedChild { node: 1, via: 1 },
+                crate::tree::HoistedChild { node: 2, via: 3 },
+            ],
+            revision: 1,
+            spawn_nested: Some((1, 1, crate::tree::HoistedChild { node: 5, via: 1 })),
+        };
+        let mut pass = HoistedPass::new(Size::new(100.0, 100.0), Edges::ZERO, false, None);
+        pass.rest(&tree, &mut state, 0);
+        assert_eq!(*tree.laid_out_order.borrow(), vec![1, 5, 2]);
+        assert_eq!(tree.hoisted_calls.get(), 2);
+
+        let tree = HoistedMockTree::new(false);
+        let mut state = HoistedMockState {
+            slots: (0..6).map(|_| crate::tree::LayoutSlot::default()).collect(),
+            hoisted: vec![
+                crate::tree::HoistedChild { node: 1, via: 1 },
+                crate::tree::HoistedChild { node: 2, via: 1 },
+                crate::tree::HoistedChild { node: 3, via: 2 },
+                crate::tree::HoistedChild { node: 4, via: 3 },
+            ],
+            revision: 1,
+            spawn_nested: None,
+        };
+        let mut pass = HoistedPass::new(Size::new(100.0, 100.0), Edges::ZERO, false, None);
+        pass.rest(&tree, &mut state, 0);
+        assert_eq!(*tree.laid_out_order.borrow(), vec![1, 2, 3, 4]);
+        assert_eq!(tree.hoisted_calls.get(), 5);
+    }
+
+    #[test]
+    fn hoisted_pass_processes_nested_child_spawned_by_last_cached_entry() {
+        let tree = HoistedMockTree::new(true);
+        let mut state = HoistedMockState {
+            slots: (0..6).map(|_| crate::tree::LayoutSlot::default()).collect(),
+            hoisted: vec![
+                crate::tree::HoistedChild { node: 1, via: 1 },
+                crate::tree::HoistedChild { node: 2, via: 3 },
+            ],
+            revision: 1,
+            spawn_nested: Some((2, 2, crate::tree::HoistedChild { node: 5, via: 4 })),
+        };
+        let mut pass = HoistedPass::new(Size::new(100.0, 100.0), Edges::ZERO, false, None);
+        pass.rest(&tree, &mut state, 0);
+        assert_eq!(*tree.laid_out_order.borrow(), vec![1, 2, 5]);
+        assert_eq!(tree.hoisted_calls.get(), 2);
     }
 }

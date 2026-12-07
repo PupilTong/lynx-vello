@@ -572,6 +572,7 @@ pub(crate) struct DocumentLayoutState {
     pub(crate) anchor_pending: PendingReads,
     pub(crate) anchor_buckets: AnchorBuckets,
     pub(crate) hoisted_to: FxHashMap<NodeId, SmallVec<[NodeId; 2]>>,
+    pub(crate) hoisted_revision: u64,
     pub(crate) in_rounding_tail: bool,
     pub(crate) text_layout_reporters: FxHashSet<NodeId>,
     pub(crate) text_layout_reports: Vec<NodeId>,
@@ -614,6 +615,7 @@ impl DocumentLayoutState {
             anchor_pending: PendingReads::default(),
             anchor_buckets: AnchorBuckets::default(),
             hoisted_to: FxHashMap::default(),
+            hoisted_revision: 0,
             in_rounding_tail: false,
             text_layout_reporters: FxHashSet::default(),
             text_layout_reports: Vec::new(),
@@ -740,6 +742,7 @@ impl DocumentLayoutState {
         if let Some(block) = block {
             self.hoisted_to.entry(block).or_default().push(node);
         }
+        self.hoisted_revision = self.hoisted_revision.wrapping_add(1);
     }
 
     #[inline]
@@ -797,6 +800,7 @@ impl DocumentLayoutState {
             anchor_pending: _,
             anchor_buckets: _,
             hoisted_to: _,
+            hoisted_revision: _,
             in_rounding_tail: _,
             text_layout_reporters: _,
             text_layout_reports: _,
@@ -809,6 +813,23 @@ impl DocumentLayoutState {
 
     pub(crate) fn text_store(&self, slot: NodeId) -> Option<&TextStore> {
         self.get(slot).and_then(|node| node.text.as_deref())
+    }
+
+    pub(crate) fn text_store_mut(&mut self, slot: NodeId) -> Option<&mut TextStore> {
+        let at = self.entry_of(slot)?;
+        self.entries[at].text.as_deref_mut()
+    }
+
+    pub(crate) fn mark_text_dirty(&mut self, slot: NodeId) {
+        if let Some(store) = self.text_store_mut(slot) {
+            store.mark_dirty();
+        }
+    }
+
+    pub(crate) fn text_context_generation(&self) -> u64 {
+        self.text_context
+            .as_deref()
+            .map_or(0, TextContext::generation)
     }
 
     pub(crate) fn text_block(&self, slot: NodeId) -> Option<&TextBlockStore> {
@@ -845,6 +866,7 @@ impl DocumentLayoutState {
             anchor_pending: _,
             anchor_buckets: _,
             hoisted_to: _,
+            hoisted_revision: _,
             in_rounding_tail: _,
             text_layout_reporters: _,
             text_layout_reports: _,

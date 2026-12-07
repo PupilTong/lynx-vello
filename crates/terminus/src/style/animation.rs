@@ -848,6 +848,9 @@ impl<T: Sync> Document<T> {
                 refresh,
                 harvested.is_some_and(StyleDamage::needs_relayout),
             );
+            if refresh.changed {
+                self.mark_paragraph_dirty(current);
+            }
             if refresh.changed && !refresh.paint_only {
                 self.record_harvested_visual_dirty(false);
             }

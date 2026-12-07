@@ -682,7 +682,9 @@ definite-inset visual nudge):
   `tree.hoisted_children(state, cb)`, behind the cheap
   `tree.has_hoisted_children(state, cb)` probe every container asks first (a
   container with no out-of-flow child and no hoisted box skips its absolute
-  pass outright, and keeps the pass out of line). The CB's own algorithm lays
+  pass outright, and keeps the pass out of line). One pass reads the list
+  once and again only when `tree.hoisted_revision(state, cb)` changes, since
+  laying a hoisted box out can register more boxes to the same block. The CB's own algorithm lays
   it out in its absolute pass, after its in-flow commit, interleaved in flat tree order
   with its own out-of-flow children (each reported box names the index of
   the flattened child it sits under): css-position-3's order, in which every

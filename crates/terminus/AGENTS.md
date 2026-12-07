@@ -240,7 +240,18 @@ Subsystems:
   `inline_source_range`, which the geometry APIs (`text_range_boxes`,
   `text_index_at_point`) answer from for either kind; `paragraph_kind` and
   `paragraph_line_count` say which kind a node established and how many
-  lines its last commit laid out. The `<text>` `layout` event's `terminus` half
+  lines its last commit laid out; `text_block::refresh` and `inline_flow::refresh`
+  return the stored atoms without walking the paragraph when the store's
+  `dirty` flag is clear, `TextContext::generation` matches, and (for
+  `InlineFlowStore`) either no inline box has percentage edges
+  (`basis_sensitive_insets`) or the basis equals the one they were resolved
+  against; `mark_paragraph_dirty` sets the flag from `invalidate_layout`,
+  from both restyle harvests on any new computed style (`refresh.changed`),
+  and `place_anonymous_boxes` on an anonymous box it restyles, moves or
+  regroups. Debug builds walk the paragraph anyway and assert it matches the
+  store. Both `refresh` functions are `#[inline(never)]`: inlined, their larger
+  frame entered the recursive dispatch frame and overflowed the stack in
+  `seldon`'s `nested_column_flex` bench. The `<text>` `layout` event's `terminus` half
   (`docs/layout-observer-design.md` §3.3): `Document::set_text_layout_reporting`
   puts a Lynx text element in `DocumentLayoutState::text_layout_reporters`
   (a node-keyed set, empty and unallocated on a page without one; a

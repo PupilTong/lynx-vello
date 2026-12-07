@@ -220,6 +220,15 @@ pub trait LayoutTree {
         !self.hoisted_children(state, node).is_empty()
     }
 
+    /// A value that changes whenever laying a box out changes what
+    /// `hoisted_children(node)` answers. One absolute pass keeps the list it
+    /// read while the value stays the same; it never compares values across
+    /// passes. `None` makes the pass read the list again after every box.
+    fn hoisted_revision(&self, state: &Self::State, node: Self::NodeId) -> Option<u64> {
+        let _ = (state, node);
+        None
+    }
+
     fn hoisted_parent_offset(
         &self,
         state: &Self::State,

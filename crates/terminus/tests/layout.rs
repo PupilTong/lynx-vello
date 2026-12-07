@@ -877,6 +877,151 @@ fn hoisted_nodes_relayout_across_passes() {
     assert_eq!(h.rect(fixed), (50.0, 20.0, 30.0, 40.0));
 }
 
+#[test]
+fn reassigning_a_slot_inside_a_shadow_paragraph_relays_its_text() {
+    for lynx_text in [false, true] {
+        let mut dom = terminus::link::Document::new(common::device(800.0, 600.0), "page", ());
+        common::define_lynx_text(&mut dom, "text");
+        dom.add_stylesheet(
+            "page { display: flex; width: 400px; height: 300px; }
+             host { display: flex; flex-direction: column; align-items: flex-start;
+                    font-family: Ahem; font-size: 10px; }",
+            terminus::link::StylesheetOrigin::Author,
+        );
+        assert_eq!(dom.register_fonts(FontBlob::from_static(AHEM)), 1);
+        let root = dom.document_element().id();
+        let host = dom.create_element("host", ());
+        dom.append_child(root, host);
+        let first = dom.create_element("x", ());
+        dom.set_attribute(first, "slot", "one");
+        dom.append_child(host, first);
+        let first_text = dom.create_text_node("aaaa", ());
+        dom.append_child(first, first_text);
+        let second = dom.create_element("x", ());
+        dom.append_child(host, second);
+        let second_text = dom.create_text_node("bbbb bbbb bbbb", ());
+        dom.append_child(second, second_text);
+        let shadow = dom.attach_shadow(host, terminus::link::ShadowRootMode::Open);
+        dom.add_shadow_stylesheet(shadow, "p { display: block; } slot { display: contents; }");
+        let paragraph = dom.create_element(if lynx_text { "text" } else { "p" }, ());
+        if !lynx_text {
+            dom.set_inline_style(paragraph, "display: block");
+        }
+        dom.append_child(shadow, paragraph);
+        let own_text = dom.create_text_node("cc", ());
+        dom.append_child(paragraph, own_text);
+        let slot = dom.create_element("slot", ());
+        dom.set_attribute(slot, "name", "one");
+        dom.append_child(paragraph, slot);
+        let outside = dom.create_element("slot", ());
+        dom.set_attribute(outside, "name", "two");
+        dom.append_child(shadow, outside);
+        dom.layout();
+        assert_eq!(dom_rect(&dom, paragraph).2, 60.0, "lynx text: {lynx_text}");
+
+        dom.set_attribute(first, "slot", "two");
+        dom.set_attribute(second, "slot", "one");
+        dom.layout();
+        assert_eq!(dom_rect(&dom, paragraph).2, 160.0, "lynx text: {lynx_text}");
+
+        dom.set_attribute(second, "slot", "two");
+        dom.set_inline_style(host, "width: 300px");
+        dom.layout();
+        assert_eq!(dom_rect(&dom, paragraph).2, 20.0, "lynx text: {lynx_text}");
+    }
+}
+
+type Step<'a> = (&'a str, &'a dyn Fn(&mut terminus::link::Document<()>), f32);
+
+#[test]
+fn text_nested_in_an_anonymous_block_box_relays_after_each_change() {
+    let mut dom = terminus::link::Document::new(common::device(800.0, 600.0), "page", ());
+    dom.add_stylesheet(
+        "page { display: flex; flex-direction: column; align-items: flex-start;
+                width: 400px; height: 300px; font-family: Ahem; font-size: 10px; }
+         section { display: flex; flex-direction: column; align-items: stretch; width: 300px; }
+         div { display: block; }
+         view { display: block; height: 10px; }
+         span { display: inline; }",
+        terminus::link::StylesheetOrigin::Author,
+    );
+    assert_eq!(dom.register_fonts(FontBlob::from_static(AHEM)), 1);
+    let root = dom.document_element().id();
+    let wrap = dom.create_element("section", ());
+    dom.append_child(root, wrap);
+    let container = dom.create_element("div", ());
+    dom.append_child(wrap, container);
+    let block = dom.create_element("view", ());
+    dom.append_child(container, block);
+    let span = dom.create_element("span", ());
+    dom.append_child(container, span);
+    let run = dom.create_text_node("aa", ());
+    dom.append_child(span, run);
+    dom.layout();
+    assert_eq!(dom_rect(&dom, span).2, 20.0);
+
+    let steps: [Step<'_>; 4] = [
+        (
+            "text data",
+            &|dom| dom.set_text_node_data(run, "aaaa"),
+            40.0,
+        ),
+        (
+            "inserted text",
+            &|dom| {
+                let extra = dom.create_text_node("bb", ());
+                dom.append_child(span, extra);
+            },
+            60.0,
+        ),
+        (
+            "inline padding",
+            &|dom| dom.set_inline_style(span, "padding-left: 5px"),
+            65.0,
+        ),
+        (
+            "nested inline box",
+            &|dom| {
+                let inner = dom.create_element("span", ());
+                dom.append_child(span, inner);
+                let text = dom.create_text_node("cc", ());
+                dom.append_child(inner, text);
+            },
+            85.0,
+        ),
+    ];
+    for (index, (name, change, width)) in steps.into_iter().enumerate() {
+        change(&mut dom);
+        let container_width = if index % 2 == 0 { 280.0 } else { 300.0 };
+        dom.set_inline_style(wrap, &format!("width: {container_width}px"));
+        dom.layout();
+        assert_eq!(dom_rect(&dom, span).2, width, "{name}");
+    }
+}
+
+#[test]
+fn a_box_that_stops_escaping_is_left_to_its_new_containing_block() {
+    let mut h = Harness::new(
+        "page { display: flex; width: 800px; height: 600px; }
+         .block { position: relative; display: flex; flex-direction: column;
+                  width: 200px; height: 200px; }
+         .row { display: flex; height: 20px; }
+         .abs { position: absolute; left: 50px; top: 60px; width: 10px; height: 10px; }",
+    );
+    let root = h.doc.root;
+    let block = h.doc.el(root, ".block");
+    h.doc.el(block, ".row");
+    let row = h.doc.el(block, ".row");
+    let abs = h.doc.el(row, ".abs");
+    h.layout();
+    assert_eq!(h.rect(abs), (50.0, 40.0, 10.0, 10.0));
+
+    h.doc.set_inline(row, "position: relative");
+    h.doc.set_inline(block, "width: 180px");
+    h.layout();
+    assert_eq!(h.rect(abs), (50.0, 60.0, 10.0, 10.0));
+}
+
 const CONTAINED: [(f32, f32, f32, f32); 4] = [
     (10.0, 20.0, 30.0, 40.0),
     (5.0, 7.0, 30.0, 40.0),
