@@ -11,18 +11,22 @@
 //! order web-core's TypeScript decoder used and what the C++ engine's
 //! `ImportOtherFragment` means.
 //!
-//! Each style rule is scoped the way web-core's decoder scopes it, with a
-//! `:where([l-css-id="N"])` copy per importing fragment. All copies stay in
-//! the rule's one selector list and `:where()` has zero specificity, so
-//! scoping moves no rule in the cascade and changes no specificity. Only the
+//! Each style rule is scoped to match web-core's semantics, with a
+//! zero-specificity `:where(...)` guard on the subject compound listing every
+//! fragment that transitively imports the rule's fragment, itself included.
+//! Scoping moves no rule in the cascade and changes no specificity. Only the
 //! subject element's id is tested, as in web-core.
 //!
-//! One deliberate deviation in the text, not the matching: where fragment 0
-//! is among a rule's importers, web-core emits the unchanged selector *and*
-//! guarded copies; each guarded copy matches a subset of what the unchanged
-//! one matches, at the same specificity and cascade position, so only the
-//! unchanged selector is emitted here. Nothing reads the selector text back,
-//! so dropping the copies changes no computed style.
+//! Two deliberate compact-form improvements in the selector text, not the
+//! matching:
+//! - Where web-core repeats each selector once per importer with `:where([l-css-id="N"])`, this
+//!   lowering emits each selector once with a single `:where([l-css-id="1"],[l-css-id="2"],...)` in
+//!   ascending id order, avoiding K-way selector duplication in stylo's `SelectorMap` while keeping
+//!   identical matching, zero specificity and cascade order.
+//! - Where fragment 0 is among a rule's importers, web-core emits the unchanged selector *and*
+//!   guarded copies; each guarded copy matches a subset of what the unchanged one matches, at the
+//!   same specificity and cascade position, so only the unchanged selector is emitted here. Nothing
+//!   reads the selector text back, so neither reduction changes any computed style.
 //!
 //! Nothing here reads `enableRemoveCSSScope`; web-core does not either.
 //! `@keyframes` and `@font-face` stay global, as web-core emits them verbatim.
@@ -38,6 +42,7 @@
 use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet};
+use std::fmt::Write as _;
 
 use bobcat_core::{
     PreparsedDeclaration, PreparsedKeyframe, PreparsedRule, PreparsedStyleSheet, document_tag,
@@ -45,8 +50,8 @@ use bobcat_core::{
 
 use crate::web::css_property::DeclarationRead;
 use crate::web::style_info::{
-    ComponentRead, CssPropertyId, RuleKind, RuleRead, SelectorRead, SimpleSelector,
-    SimpleSelectorKind, StyleInfoRead, StyleSheetRead,
+    ComponentRead, CssPropertyId, RuleKind, RuleRead, SelectorRead, SimpleSelectorKind,
+    StyleInfoRead, StyleSheetRead,
 };
 
 const CSS_ID_ATTRIBUTE: &str = "l-css-id";
@@ -61,12 +66,16 @@ pub(crate) fn to_preparsed_style_sheet(style_info: &impl StyleInfoRead) -> Prepa
         let Some(sheet) = style_info.sheet(css_id) else {
             continue;
         };
-        let scopes = scopes(importers.remove(&css_id).unwrap_or_default());
+        let guard = match scope_guard(&importers.remove(&css_id).unwrap_or_default()) {
+            ScopeGuard::Unreachable => continue,
+            ScopeGuard::Unscoped => None,
+            ScopeGuard::Guarded(guard) => Some(guard),
+        };
         rules.extend(
             sheet
                 .rules()
                 .iter()
-                .filter_map(|rule| convert_rule(rule, &scopes)),
+                .filter_map(|rule| convert_rule(rule, guard.as_deref())),
         );
     }
     PreparsedStyleSheet { rules }
@@ -123,19 +132,29 @@ fn imported_by(style_info: &impl StyleInfoRead) -> HashMap<i32, BTreeSet<i32>> {
     importers
 }
 
-fn scopes(importers: BTreeSet<i32>) -> Vec<Option<SimpleSelector>> {
-    if importers.contains(&0) {
-        return vec![None];
+enum ScopeGuard {
+    Unreachable,
+    Unscoped,
+    Guarded(String),
+}
+
+fn scope_guard(importers: &BTreeSet<i32>) -> ScopeGuard {
+    if importers.is_empty() {
+        return ScopeGuard::Unreachable;
     }
-    importers
-        .into_iter()
-        .map(|css_id| {
-            Some(SimpleSelector {
-                kind: SimpleSelectorKind::PseudoClass,
-                value: format!("where([{CSS_ID_ATTRIBUTE}=\"{css_id}\"])"),
-            })
-        })
-        .collect()
+    if importers.contains(&0) {
+        return ScopeGuard::Unscoped;
+    }
+    let mut guard = String::with_capacity(9 + importers.len() * 18);
+    guard.push_str(":where(");
+    for (index, css_id) in importers.iter().enumerate() {
+        if index > 0 {
+            guard.push(',');
+        }
+        let _ = write!(guard, "[{CSS_ID_ATTRIBUTE}=\"{css_id}\"]");
+    }
+    guard.push(')');
+    ScopeGuard::Guarded(guard)
 }
 
 pub(crate) fn fragment_rules<S: StyleInfoRead>(
@@ -164,10 +183,10 @@ fn live_imports(style_info: &impl StyleInfoRead, id: i32) -> impl Iterator<Item 
         .filter(move |import| *import != id && style_info.sheet(*import).is_some())
 }
 
-fn convert_rule(rule: &impl RuleRead, scopes: &[Option<SimpleSelector>]) -> Option<PreparsedRule> {
+fn convert_rule(rule: &impl RuleRead, guard: Option<&str>) -> Option<PreparsedRule> {
     match rule.kind() {
         RuleKind::Style => Some(PreparsedRule::Style {
-            selectors: scoped_selector_text(rule.selectors(), scopes)?,
+            selectors: scoped_selector_text(rule.selectors(), guard)?,
             declarations: declarations(rule.declarations()),
         }),
         RuleKind::Keyframes => Some(PreparsedRule::Keyframes {
@@ -190,13 +209,10 @@ fn convert_rule(rule: &impl RuleRead, scopes: &[Option<SimpleSelector>]) -> Opti
 }
 
 fn selector_text(selectors: &[impl SelectorRead]) -> Option<String> {
-    scoped_selector_text(selectors, &[None])
+    scoped_selector_text(selectors, None)
 }
 
-fn scoped_selector_text(
-    selectors: &[impl SelectorRead],
-    scopes: &[Option<SimpleSelector>],
-) -> Option<String> {
+fn scoped_selector_text(selectors: &[impl SelectorRead], guard: Option<&str>) -> Option<String> {
     if selectors.is_empty() {
         return None;
     }
@@ -209,27 +225,23 @@ fn scoped_selector_text(
         .flat_map(SelectorRead::components)
         .map(|component| len(component))
         .sum();
-    let guards: usize = scopes.iter().flatten().map(|guard| len(guard)).sum();
+    let guard_len = guard.map_or(0, str::len);
     let count = selectors.len();
-    let mut text = String::with_capacity((selector_len + count) * scopes.len() + guards * count);
-    let mut first = true;
-    for selector in selectors {
+    let mut text = String::with_capacity(selector_len + (count - 1) + guard_len * count);
+    for (index, selector) in selectors.iter().enumerate() {
+        if index > 0 {
+            text.push(',');
+        }
         let at = guard_index(selector);
-        for scope in scopes {
-            if !first {
-                text.push(',');
-            }
-            first = false;
-            let (before, after) = selector.components().split_at(at);
-            for component in before {
-                write_component(component, &mut text);
-            }
-            if let Some(guard) = scope {
-                ComponentRead::write_css_string(guard, &mut text);
-            }
-            for component in after {
-                write_component(component, &mut text);
-            }
+        let (before, after) = selector.components().split_at(at);
+        for component in before {
+            write_component(component, &mut text);
+        }
+        if let Some(guard) = guard {
+            text.push_str(guard);
+        }
+        for component in after {
+            write_component(component, &mut text);
         }
     }
     Some(text)
@@ -974,7 +986,7 @@ mod tests {
             lowered(&info),
             [
                 ".g",
-                r#".c:where([l-css-id="1"]),.c:where([l-css-id="2"]),.c:where([l-css-id="3"])"#,
+                r#".c:where([l-css-id="1"],[l-css-id="2"],[l-css-id="3"])"#,
             ]
         );
     }
@@ -1051,7 +1063,7 @@ mod tests {
     }
 
     #[test]
-    fn a_selector_list_repeats_each_selector_per_importer() {
+    fn a_selector_list_coalesces_importers_into_one_where_per_selector() {
         use SimpleSelectorKind::Class;
         let info = style_info(vec![
             (
@@ -1069,9 +1081,44 @@ mod tests {
         assert_eq!(
             lowered(&info),
             [concat!(
-                r#".a:where([l-css-id="1"]),.a:where([l-css-id="2"]),"#,
-                r#".b:where([l-css-id="1"]),.b:where([l-css-id="2"])"#
+                r#".a:where([l-css-id="1"],[l-css-id="2"]),"#,
+                r#".b:where([l-css-id="1"],[l-css-id="2"])"#
             )]
+        );
+    }
+
+    #[test]
+    fn multi_importer_guard_precedes_trailing_pseudo_elements() {
+        use SimpleSelectorKind::{Class, Combinator, PseudoClass, PseudoElement, Type};
+        let info = style_info(vec![
+            (
+                1,
+                sheet(
+                    vec![],
+                    vec![
+                        red(vec![selector(&[
+                            (Class, "card"),
+                            (Combinator, ">"),
+                            (Type, "view"),
+                            (PseudoClass, "hover"),
+                            (PseudoElement, "after"),
+                        ])]),
+                        red(vec![selector(&[
+                            (Class, "a"),
+                            (Combinator, ">"),
+                            (PseudoElement, "placeholder"),
+                        ])]),
+                    ],
+                ),
+            ),
+            (3, sheet(vec![1], vec![])),
+        ]);
+        assert_eq!(
+            lowered(&info),
+            [
+                r#".card > view:hover:where([l-css-id="1"],[l-css-id="3"])::after"#,
+                r#".a:where([l-css-id="1"],[l-css-id="3"]) > ::placeholder"#,
+            ]
         );
     }
 
@@ -1091,8 +1138,8 @@ mod tests {
         assert_eq!(
             lowered(&info),
             [
-                r#".a:where([l-css-id="1"]),.a:where([l-css-id="2"])"#,
-                r#".b:where([l-css-id="1"]),.b:where([l-css-id="2"])"#,
+                r#".a:where([l-css-id="1"],[l-css-id="2"])"#,
+                r#".b:where([l-css-id="1"],[l-css-id="2"])"#,
             ]
         );
     }

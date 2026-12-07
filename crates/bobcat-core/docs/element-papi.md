@@ -153,11 +153,12 @@ called, as in web-core. Cell *recycling* — a pool, a window,
 
 `__SetCSSId` writes web-core's `l-css-id` attribute on each element (a
 non-zero id sets it, 0 or a nullish id removes it), and `bobcat-source`'s
-`lower_style` repeats every rule of a scoped `StyleInfo` fragment once per
-importing fragment with `:where([l-css-id="N"])` at the end of the subject
-compound, so stylo's own attribute matching does the scoping. A rule whose
-importers include fragment 0 keeps only its unguarded selector; web-core's
-extra guarded copies would match a subset of it. Nothing reads
+`lower_style` guards each selector of a scoped `StyleInfo` fragment once with
+`:where([l-css-id="1"],[l-css-id="2"],...)` (listing every importing fragment
+in ascending id order) at the end of the subject compound, so stylo's own
+attribute matching does the scoping without repeating the selector per
+importer. A rule whose importers include fragment 0 keeps only its unguarded
+selector; web-core's extra guarded copies would match a subset of it. Nothing reads
 `enableRemoveCSSScope`: a bundle built with it carries only fragment 0 and
 never calls `__SetCSSId`. Deliberately absent: the `l-e-name` entry-name guard
 (`entryName` is ignored; it separates a lazy bundle's own `StyleInfo`, which

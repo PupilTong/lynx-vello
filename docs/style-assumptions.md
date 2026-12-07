@@ -430,14 +430,14 @@ the semantics are stylo's.** Everything below refines that sentence.
 16. **cssId scoping is a runtime-adapter concern — implemented 2026-10-12
     (user-directed).** It is what a bundle compiled with the ReactLynx
     option `enableRemoveCSSScope: false` needs; `terminus` stays scope-unaware.
-    Mechanism, as web-core's: `bobcat-source`'s `lower_style` repeats each
-    selector of a scoped fragment's style rule once per fragment that
-    imports it (transitively, itself included), inserting
-    `:where([l-css-id="N"])` at the end of the subject compound — before a
-    trailing pseudo-element — for every importer `N`, all in the rule's one
-    selector list (web-core `style_info_decoder.rs:193-221` over
-    `flattened_style_info.rs:21-98`); a rule fragment 0 reaches keeps only
-    its unchanged selector (§D-bis.21). The Element PAPI's `__SetCSSId`
+    Mechanism, matching web-core's semantics: `bobcat-source`'s `lower_style`
+    emits each selector of a scoped fragment's style rule once with a single
+    `:where([l-css-id="1"],[l-css-id="2"],...)` guard at the end of the
+    subject compound — before a trailing pseudo-element — listing every
+    fragment that imports it (transitively, itself included, in ascending id
+    order; coalesced from web-core's per-importer selector copies in
+    `style_info_decoder.rs:193-221` over `flattened_style_info.rs:21-98`); a
+    rule fragment 0 reaches keeps only its unchanged selector (§D-bis.21). The Element PAPI's `__SetCSSId`
     writes `l-css-id` on each element, or removes it for id 0
     (`element_apis/style_apis.rs:16-52`). The same matches as web-core's
     output, zero specificity perturbation, no cascade reordering; stylo's ordinary attribute matching and attribute

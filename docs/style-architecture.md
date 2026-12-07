@@ -247,10 +247,11 @@ What that covers, and what it does not:
   per declaration, because the wire format keeps attribute selectors and
   functional pseudo-classes as text and stylo builds specified values only
   through its value parsers;
-- per-component CSS scoping by css id (2026-10-12), as web-core does it:
-  `bobcat-source`'s `lower_style` repeats each selector of a scoped
-  fragment's rule once per importing fragment with `:where([l-css-id="N"])`
-  at the end of its subject compound, and `__SetCSSId` writes `l-css-id`.
+- per-component CSS scoping by css id (2026-10-12), matching web-core's
+  semantics: `bobcat-source`'s `lower_style` emits each selector of a scoped
+  fragment's rule once with a single `:where([l-css-id="1"],[l-css-id="2"],...)`
+  guard listing all importing fragments at the end of its subject compound, and
+  `__SetCSSId` writes `l-css-id`.
   `terminus` is untouched: stylo's attribute matching and attribute invalidation
   do the scoping. No layer reads `enableRemoveCSSScope`; the entry-name
   guard and parent-component css-id inheritance are deliberately absent

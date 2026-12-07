@@ -1,10 +1,13 @@
 //! Per-component CSS scoping by `css_id`, end to end.
 //!
-//! A hand-built `StyleInfo` with a global fragment and two scoped ones, each
-//! importing the global one the way the compiler emits them, travels the real
+//! A hand-built `StyleInfo` with a global fragment (0), two scoped fragments
+//! (1 and 2, both importing 0 and shared fragment 3), a shared fragment (3,
+//! importing 0) and an independent fragment (4, importing 0) travels the real
 //! path from the `.web.bundle` decoder to stylo, and the card's main-thread
 //! script checks computed styles itself, so a mismatch fails the boot this
-//! test pumps. What it pins is web-core's scoping behavior.
+//! test pumps. What it pins is web-core's scoping behavior, including
+//! multi-importer `:where([l-css-id=...])` coalescing and reverse-topological
+//! cascade tie-breaking.
 #![cfg(not(target_arch = "wasm32"))]
 
 use std::sync::Arc;
@@ -63,15 +66,16 @@ fn rule(components: &[(SimpleSelectorKind, &str)], declaration: ParsedDeclaratio
 
 fn style_info() -> StyleInfo {
     use SimpleSelectorKind::{Class, Combinator};
-    let scoped = |basic: &str, descendant: &str| StyleSheet {
-        imports: vec![0],
-        rules: vec![
+    let scoped = |imports: Vec<i32>, basic: &str, descendant: &str, extra: Vec<Rule>| {
+        let mut rules = vec![
             rule(&[(Class, "basic")], rgb("color", basic)),
             rule(
                 &[(Class, "a"), (Combinator, " "), (Class, "b")],
                 rgb("color", descendant),
             ),
-        ],
+        ];
+        rules.extend(extra);
+        StyleSheet { imports, rules }
     };
     StyleInfo {
         css_id_to_style_sheet: [
@@ -82,8 +86,37 @@ fn style_info() -> StyleInfo {
                     rules: vec![rule(&[(Class, "g")], rgb("background-color", "0,0,255"))],
                 },
             ),
-            (1, scoped("255,0,0", "1,1,1")),
-            (2, scoped("0,128,0", "2,2,2")),
+            (1, scoped(vec![0, 3], "255,0,0", "1,1,1", Vec::new())),
+            (
+                2,
+                scoped(
+                    vec![0, 3],
+                    "0,128,0",
+                    "2,2,2",
+                    vec![rule(&[(Class, "override")], rgb("color", "200,100,50"))],
+                ),
+            ),
+            (
+                3,
+                StyleSheet {
+                    imports: vec![0],
+                    rules: vec![
+                        rule(&[(Class, "shared")], rgb("color", "120,40,200")),
+                        rule(
+                            &[(Class, "a"), (Combinator, " "), (Class, "shared")],
+                            rgb("color", "30,60,90"),
+                        ),
+                        rule(&[(Class, "override")], rgb("color", "10,20,30")),
+                    ],
+                },
+            ),
+            (
+                4,
+                StyleSheet {
+                    imports: vec![0],
+                    rules: Vec::new(),
+                },
+            ),
         ]
         .into_iter()
         .collect(),
@@ -143,6 +176,42 @@ globalThis.renderPage = () => {
   __SetCSSId([one], 2);
   __FlushElementTree();
   expect('css id 1 re-marked 2', color(one), GREEN);
+
+  const SHARED = 'rgb(120, 40, 200)';
+  const SHARED_DESC = 'rgb(30, 60, 90)';
+  const OVERRIDE_BASE = 'rgb(10, 20, 30)';
+  const OVERRIDE_TWO = 'rgb(200, 100, 50)';
+  const sharedOne = make(page, 'shared', 1);
+  const sharedTwo = make(page, 'shared', 2);
+  const sharedThree = make(page, 'shared', 3);
+  const sharedFour = make(page, 'shared', 4);
+  const sharedNone = make(page, 'shared');
+  const outerFour = make(page, 'a', 4);
+  const descOne = make(outerFour, 'shared', 1);
+  const descTwo = make(outerFour, 'shared', 2);
+  const descThree = make(outerFour, 'shared', 3);
+  const descFour = make(outerFour, 'shared', 4);
+  const descNone = make(outerFour, 'shared');
+  const overrideOne = make(page, 'override', 1);
+  const overrideTwo = make(page, 'override', 2);
+  const overrideThree = make(page, 'override', 3);
+  __FlushElementTree();
+
+  expect('shared fragment 3 on importer 1', color(sharedOne), SHARED);
+  expect('shared fragment 3 on importer 2', color(sharedTwo), SHARED);
+  expect('shared fragment 3 on itself', color(sharedThree), SHARED);
+  if (color(sharedFour) === SHARED || color(sharedNone) === SHARED) {
+    throw new Error('shared fragment 3 leaked to non-importer');
+  }
+  expect('.a .shared on importer 1', color(descOne), SHARED_DESC);
+  expect('.a .shared on importer 2', color(descTwo), SHARED_DESC);
+  expect('.a .shared on itself', color(descThree), SHARED_DESC);
+  if (color(descFour) === SHARED_DESC || color(descNone) === SHARED_DESC) {
+    throw new Error('.a .shared leaked to non-importer');
+  }
+  expect('shared .override on importer 1', color(overrideOne), OVERRIDE_BASE);
+  expect('importer 2 .override wins tie over imported fragment 3', color(overrideTwo), OVERRIDE_TWO);
+  expect('shared .override on fragment 3', color(overrideThree), OVERRIDE_BASE);
 
   // Css id 0 removes the mark, and with it the scoped rules.
   __SetCSSId([two], 0);
