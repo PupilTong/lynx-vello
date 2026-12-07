@@ -35,6 +35,13 @@ all have to be re-placed. It carries no text-bearing clones: the text path is
 already measured by the four algorithm suites, and nothing about it is
 lanes-specific.
 
+`relayout.rs` times warm relayouts instead of cold ones: each iteration
+changes one container's width and lays the page out again, so every box below
+it is re-laid out under a new constraint with its content unchanged.
+`paragraph_column_resize` holds 200 paragraphs of both kinds, some with inline
+boxes and atoms; `hoisted_boxes_resize` holds 4 or 64 absolute boxes hoisted
+to a positioned column past their own non-positioned rows.
+
 The box-layout targets also include 20 text-bearing production-host workloads:
 five clones of existing complex scenarios per algorithm. Flex clones its five
 owner/direction/alignment/distribution/wrapping matrices. Grid clones dense
