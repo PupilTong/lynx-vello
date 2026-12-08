@@ -296,8 +296,8 @@ CacheStorage or service-worker route.
   explicit errors; only the exact known inert external-root stubs are allowed.
 - Web StyleInfo validation and decoding run on the calling thread on every
   platform (for a deferred page that is the thread the resource system runs
-  the install on). The 1 MiB section cap bounds the archive copy;
-  `ArchiveValidator::with_max_depth` bounds recursive byte checking to 72
+  the install on). Section length is not capped: the bundle is already in
+  memory and the aligned copy is linear in it. `ArchiveValidator::with_max_depth` bounds recursive byte checking to 72
   subtree levels before deserialization. The returned tree still has a
   64-level rule cap (the extra subtree allowance covers containers and leaf
   data). No decoder thread or unsafe archive access is used. Tests cover a

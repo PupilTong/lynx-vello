@@ -125,35 +125,27 @@ pub struct DeclarationBlock {
     pub declarations: Vec<ParsedDeclaration>,
 }
 
-const MAX_SECTION_LEN: usize = 1 << 20;
-
 const MAX_RULE_DEPTH: usize = 64;
 
 const MAX_VALIDATION_DEPTH: usize = MAX_RULE_DEPTH + 8;
 
 pub(crate) fn decode_style_info(bytes: &[u8]) -> Result<StyleInfo, DecodeError> {
-    let section = AlignedSection::new(bytes).map_err(DecodeError::StyleInfo)?;
+    let section = AlignedSection::new(bytes);
     deserialize(check_style_info(&section)?).map_err(DecodeError::StyleInfo)
 }
 
 pub(crate) fn decode_style_info_map(bytes: &[u8]) -> Result<StyleInfoMap, DecodeError> {
-    let section = AlignedSection::new(bytes).map_err(DecodeError::CustomSectionsStyleInfo)?;
+    let section = AlignedSection::new(bytes);
     deserialize(check_style_info_map(&section)?).map_err(DecodeError::CustomSectionsStyleInfo)
 }
 
 pub(crate) struct AlignedSection(rkyv::AlignedVec);
 
 impl AlignedSection {
-    pub(crate) fn new(bytes: &[u8]) -> Result<Self, String> {
-        if bytes.len() > MAX_SECTION_LEN {
-            return Err(format!(
-                "section is {} bytes, over the {MAX_SECTION_LEN}-byte limit",
-                bytes.len()
-            ));
-        }
+    pub(crate) fn new(bytes: &[u8]) -> Self {
         let mut aligned = rkyv::AlignedVec::with_capacity(bytes.len());
         aligned.extend_from_slice(bytes);
-        Ok(Self(aligned))
+        Self(aligned)
     }
 }
 
@@ -459,10 +451,6 @@ mod tests {
     #[test]
     fn deep_nesting_is_refused_instead_of_aborting() {
         let bytes = deep_section(8000);
-        assert!(
-            bytes.len() < MAX_SECTION_LEN,
-            "the length cap is not what is under test here"
-        );
 
         let decoded = std::thread::Builder::new()
             .stack_size(256 * 1024)
@@ -551,10 +539,19 @@ mod tests {
     }
 
     #[test]
-    fn an_oversized_section_is_refused_before_validation() {
-        let error =
-            decode_style_info(&vec![0u8; MAX_SECTION_LEN + 1]).expect_err("over the length cap");
-        assert!(error.to_string().contains("over the"), "{error}");
+    fn a_section_over_one_mebibyte_decodes() {
+        let value = "x".repeat(2 * 1024 * 1024);
+        let bytes = rkyv::to_bytes::<_, 1024>(&class_sheet("big", &value))
+            .expect("serialize")
+            .to_vec();
+        assert!(bytes.len() > 1 << 20);
+
+        let decoded = decode_style_info(&bytes).expect("a large section is not refused");
+        let rule = &decoded.css_id_to_style_sheet[&0].rules[0];
+        assert_eq!(
+            rule.declaration_block.declarations[0].value_tokens[0].value,
+            value
+        );
     }
 
     #[test]
@@ -773,9 +770,6 @@ mod tests {
             decode_style_info_map(&style_info),
             Err(DecodeError::CustomSectionsStyleInfo(_))
         ));
-        let error = decode_style_info_map(&vec![0u8; MAX_SECTION_LEN + 1])
-            .expect_err("over the length cap");
-        assert!(error.to_string().contains("over the"), "{error}");
     }
 
     #[test]

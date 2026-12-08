@@ -128,21 +128,13 @@ impl ContainerSources {
                 })
                 .collect::<Result<_, _>>()?,
         };
-        let style_info = sections
-            .style_info
-            .map(|bytes| AlignedSection::new(bytes).map_err(DecodeError::StyleInfo))
-            .transpose()
-            .map_err(error)?;
+        let style_info = sections.style_info.map(AlignedSection::new);
         let style_info = style_info
             .as_ref()
             .map(style_info::check_style_info)
             .transpose()
             .map_err(error)?;
-        let named = sections
-            .custom_sections_style_info
-            .map(|bytes| AlignedSection::new(bytes).map_err(DecodeError::CustomSectionsStyleInfo))
-            .transpose()
-            .map_err(error)?;
+        let named = sections.custom_sections_style_info.map(AlignedSection::new);
         let named = named
             .as_ref()
             .map(style_info::check_style_info_map)

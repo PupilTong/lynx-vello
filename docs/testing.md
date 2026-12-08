@@ -10,8 +10,8 @@ engine did not produce — a downloaded `.web.bundle` and an authored `.lynx.xml
 — so the property that matters is that no input takes the process down.
 `StyleInfo` validation stays on the calling thread on every platform, the
 parsers use no unsafe code (the crate's only `unsafe` is the module bytecode
-acceptance below, "The unsafe floor"), and three bounds hold before a caller receives an owned
-tree: a 1 MiB section length, a validation subtree depth of 72 enforced with
+acceptance below, "The unsafe floor"), and two bounds hold before a caller receives an owned
+tree: a validation subtree depth of 72 enforced with
 rkyv 0.7's `ArchiveValidator::with_max_depth` and the safe
 `check_archived_root_with_context` API, and a 64-level rule depth on the
 returned tree (`crates/bobcat-source/src/web/style_info.rs`).

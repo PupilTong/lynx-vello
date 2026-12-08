@@ -44,9 +44,9 @@ resource bounds.
   semantics, not just layout: `lower_style.rs` repeats a non-zero fragment's
   selectors per (transitively) importing fragment with
   `:where([l-css-id="N"])`, as web-core's decoder does.
-- Validation bounds before a caller gets an owned tree: 1 MiB section length,
-  validation subtree depth 72 (rkyv 0.7 `ArchiveValidator::with_max_depth`),
-  returned rule depth 64. Decoding is synchronous and thread-free on every
+- Validation bounds before a caller gets an owned tree: validation subtree
+  depth 72 (rkyv 0.7 `ArchiveValidator::with_max_depth`) and returned rule
+  depth 64. Section length is not capped. Decoding is synchronous and thread-free on every
   platform, Wasm included.
 - Reference impl: lynx-stack `packages/web-platform/web-core` (`ts/server/decode.ts`,
   `ts/encode/webEncoder.ts`, `src/template/template_sections/style_info/*.rs`).

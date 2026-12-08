@@ -170,8 +170,8 @@ decoders accept the label and skip it for now
 (`ts/server/decode.ts`, `ts/client/decodeWorker/decode.worker.ts`).
 `bobcat-source` decodes it into `WebTemplate::custom_sections_style_info`
 (`crates/bobcat-source/src/web/style_info.rs` `StyleInfoMap`) under the
-StyleInfo bounds — the 1 MiB section cap, one validation level more for the
-map, and the 64-level rule depth per entry — and registers each entry at
+StyleInfo bounds — one validation level more for the map, and the 64-level
+rule depth per entry — and registers each entry at
 `<container>/custom_section/<encoded name>.css`.
 
 At runtime the wasm `decode_style_info(buffer, entry_name, enable_css_selector,

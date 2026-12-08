@@ -30,8 +30,8 @@ value *grammar* is not yours to widen in Rust — it is the vendored stylo fork'
 
 - Decode: `crates/bobcat-source/src/web/style_info.rs` mirrors the rkyv 0.7
   wire format 1:1 — **never reorder a field or an enum variant**. `rkyv` stays
-  pinned at `0.7`. Section length (1 MiB), validation depth (72) and rule depth
-  (64) are the trust-boundary bounds;
+  pinned at `0.7`. Validation depth (72) and rule depth (64) are the
+  trust-boundary bounds; section length is not capped;
   `crates/bobcat-source/tests/decode_web_bundle.rs` and `tests/robustness.rs`
   defend them.
 - Lowering: `crates/bobcat-source/src/lower_style.rs` and
