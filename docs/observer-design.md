@@ -211,9 +211,14 @@ testing uses (`crates/terminus/src/visual/space.rs`,
 fixed positioning are included; a box without an `ElementBox` item, inline
 content included, has none.
 
-The record is absent while the switch is off, the build then tests the switch
-once and records nothing per box, `PaintItem` does not grow, and a paint-only
-commit that reuses the paint order publishes the same `Arc<BoxTree>`.
+A build with the switch off records nothing: it tests the switch once and
+does no work per box, and `PaintItem` does not grow. A paint-only commit that
+reuses the paint order publishes the same `Arc<BoxTree>`. Switching the record
+on marks a full visual change, so the next commit has the tree. Switching it
+off marks nothing and owes no frame: the committed frame keeps its tree,
+through paint-only commits as well, until the next paint-order build, which
+records none. A build only to leave the tree out would cost a whole frame
+for a record nothing reads any more.
 
 ## Accessibility on the observer thread
 

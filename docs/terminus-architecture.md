@@ -1153,8 +1153,11 @@ DOM-aware paint tests and the paint benchmark live under `crates/terminus/tests`
 **The box tree record** (`visual/box_tree.rs`) is what a consumer on another
 thread reads for which boxes are rendered and where (`docs/observer-design.md`,
 "Frame part: the box tree"). `Document::set_box_tree_recorded(true)` sets a flag
-on the document's `FramePainter` and marks a full visual change; while it is
-set, `build` instantiates the builder with a recorder, and with it unset with
+on the document's `FramePainter` and marks a full visual change;
+`set_box_tree_recorded(false)` clears the flag and marks nothing, so turning
+the record off owes no frame and the committed frame keeps its tree until the
+next paint-order build. While the flag is set, `build` instantiates the
+builder with a recorder, and with it unset with
 `()`, whose visits are empty, so the off path tests the flag once per build.
 The builder visits a box where `collect_child` resolves a flattened child of
 its box parent, and visits the document element and each rendered top-layer
