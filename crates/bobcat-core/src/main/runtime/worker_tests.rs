@@ -17,6 +17,7 @@ use crate::view::NoWakeup;
 const PATIENCE: Duration = Duration::from_secs(30);
 
 const BTS_ENTRY_RAN: &str = "bts-entry-ran";
+const BTS_ENTRY_URL: &str = "test:bts-entry";
 
 const WORKER_URL: &str = "app:///nested/worker.js";
 
@@ -41,6 +42,8 @@ struct Pair {
     cancel: tokio_util::sync::CancellationToken,
     _thread: Rc<JsThread>,
     home: Option<WorkerHome>,
+    /// What the host answers for the BTS entry, as a view's fetcher would.
+    background_source: Option<String>,
 }
 
 impl Pair {
@@ -148,13 +151,8 @@ impl Pair {
         config: crate::main::tree::PageConfig,
         viewport: crate::view::Viewport,
     ) -> Self {
-        startup.background_entry = background_source.map(|_| "test:bts-entry".to_owned());
-        let home = match background_source {
-            Some(source) => {
-                WorkerHome::with_entry_for_test((source.to_owned(), "test:bts-entry".to_owned()))
-            }
-            None => WorkerHome::start_aligned_for_test().0,
-        };
+        startup.background_entry = background_source.map(|_| BTS_ENTRY_URL.to_owned());
+        let home = WorkerHome::start_aligned_for_test().0;
         let (outbox, view) = detached_outbox(Arc::new(NoWakeup));
         let cancel = view.token.clone();
         let mut js = build_main_runtime().unwrap();
@@ -180,6 +178,7 @@ impl Pair {
             cancel,
             _thread: thread,
             home: Some(home),
+            background_source: background_source.map(str::to_owned),
         }
     }
 
@@ -235,9 +234,20 @@ impl Pair {
             .unwrap();
     }
 
+    /// Waits for the next worker event, answering the host's requests for
+    /// the BTS entry meanwhile.
     fn next_event(&mut self) -> Option<WorkerEvent> {
         let deadline = ClockInstant::now() + PATIENCE;
-        block_on_deadline(self.events.recv(), deadline).flatten()
+        loop {
+            self.pump_host();
+            let slice = (ClockInstant::now() + Duration::from_millis(5)).min(deadline);
+            if let Some(event) = block_on_deadline(self.events.recv(), slice) {
+                return event;
+            }
+            if ClockInstant::now() >= deadline {
+                return None;
+            }
+        }
     }
 
     fn await_background_entry(&mut self) {
@@ -266,6 +276,23 @@ impl Pair {
             &mut self.view.notices,
             &mut self.deferred_notices,
         );
+        let Some(source) = &self.background_source else {
+            return;
+        };
+        while let Some(position) = self.deferred_notices.iter().position(|notice| {
+            matches!(notice, ViewNotice::RequestSource {
+                request: SourceRequest::Module(url), ..
+            } if url == BTS_ENTRY_URL)
+        }) {
+            if let Some(ViewNotice::RequestSource { completion, .. }) =
+                self.deferred_notices.remove(position)
+            {
+                completion.complete(Ok(LoadedSource::Module {
+                    source: source.as_str().into(),
+                    url: BTS_ENTRY_URL.to_owned(),
+                }));
+            }
+        }
     }
 
     fn notices(&mut self) -> Vec<ViewNotice> {
@@ -800,6 +827,84 @@ fn engine_render_delivers_lifecycle_to_the_current_background_app_hook() {
     pair.deliver();
     pair.check(
         r#"if (JSON.stringify(results[1]) !== '["replacement",["update",7]]') throw Error(JSON.stringify(results));"#,
+    );
+}
+
+#[test]
+fn context_events_sent_while_the_entry_loads_reach_it_before_its_first_job() {
+    // Each entry registers a plain Context listener, as `lynx-runtime` does,
+    // and reports what it heard from a job its evaluation queued.
+    let listen = r"
+        const heard = [];
+        lynx.getCoreContext().addEventListener('first', event => heard.push(event.data));
+        Promise.resolve().then(() =>
+            lynx.getCoreContext().dispatchEvent({ type: 'reply', data: ['job', heard.slice()] }));";
+    let import = "import { lynx } from 'bobcat:bts-runtime';";
+    let cases = [
+        // Evaluated synchronously: delivered before the entry's first job.
+        (format!("{import}{listen}"), r#"[["job",["rendered"]]]"#),
+        // Top-level await: delivered once the evaluation settles.
+        (
+            format!("{import}await Promise.resolve();{listen}"),
+            r#"[["job",[]],["settled",["rendered"]]]"#,
+        ),
+        // Text not detected as a module: imported, delivered once it settles.
+        (
+            format!("const before = 1;\n{import}{listen}"),
+            r#"[["job",[]],["settled",["rendered"]]]"#,
+        ),
+    ];
+    for (entry, expected) in cases {
+        let settled = r"
+            lynx.getCoreContext().addEventListener('first', event =>
+                lynx.getCoreContext().dispatchEvent({ type: 'reply', data: ['settled', [event.data]] }));";
+        let replies = if expected.contains("settled") { 2 } else { 1 };
+        let entry = if replies == 2 {
+            format!("{entry}{settled}")
+        } else {
+            entry
+        };
+        let mut pair = Pair::with_background(
+            r"
+            globalThis.results = [];
+            lynx.getJSContext().addEventListener('reply', e => results.push(e.data));
+            globalThis.renderPage = () => lynx.getJSContext().dispatchEvent({ type: 'first', data: 'rendered' });
+            ",
+            Some(&entry),
+        );
+        for _ in 0..replies {
+            pair.deliver();
+        }
+        pair.check(&format!(
+            "if (JSON.stringify(results) !== {expected:?}) throw Error(JSON.stringify(results));"
+        ));
+    }
+}
+
+#[test]
+fn a_throwing_bts_entry_still_hears_what_arrived_while_it_loaded() {
+    let mut pair = Pair::with_background(
+        r"
+        globalThis.results = [];
+        lynx.getJSContext().addEventListener('reply', e => results.push(e.data));
+        globalThis.renderPage = () => lynx.getJSContext().dispatchEvent({ type: 'first', data: 'rendered' });
+        ",
+        Some(
+            r"import { lynx } from 'bobcat:bts-runtime';
+lynx.getCoreContext().addEventListener('first', event =>
+    lynx.getCoreContext().dispatchEvent({ type: 'reply', data: event.data }));
+throw Error('BTS entry failed');",
+        ),
+    );
+    let event = pair.next_event().expect("the BTS entry reports its throw");
+    pair.runtime
+        .as_mut()
+        .unwrap()
+        .dispatch_worker_event(&mut pair.js, event.key, event.payload)
+        .unwrap();
+    pair.deliver();
+    pair.check(
+        r#"if (JSON.stringify(results) !== '["rendered"]') throw Error(JSON.stringify(results));"#,
     );
 }
 
@@ -3057,19 +3162,7 @@ fn disposal_remains_deliverable_while_the_bts_entry_is_loading() {
     ",
         ),
     );
-    let completion = loop {
-        let notice = block_on_deadline(pair.view.notices.recv(), ClockInstant::now() + PATIENCE)
-            .flatten()
-            .expect("the BTS import asks for its source");
-        if let ViewNotice::RequestSource {
-            request: SourceRequest::Module(url),
-            completion,
-        } = notice
-        {
-            assert_eq!(url, "app:///pending.js");
-            break completion;
-        }
-    };
+    let completion = pair.request("app:///pending.js");
     pair.cancel.cancel();
     assert!(!completion.is_cancelled());
     let messages = pair.dispose();

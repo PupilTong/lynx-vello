@@ -155,6 +155,6 @@ cross-realm snapshots, live ESM props, failed BTS entry loading and Promise-job
 order. JS tests cover engine/global-hook precedence, merged props, update/reset
 options, both reload paths, coercion and callback release. The source integration
 rejects public updates before MTS boot finished; after it, updates are accepted
-while BTS still loads and reach BTS in order once its entry settles, and the test
+while BTS still loads and reach BTS in order once its entry has evaluated, and the test
 verifies FIFO delivery, unchanged entry execution count and a BTS-origin reload.
 It also checks SystemInfo and initial data in both entries.

@@ -61,18 +61,6 @@ pub(super) fn run(commands: mpsc::UnboundedReceiver<WorkerCommand>, trapped: &Ar
     serve(Rc::new(RefCell::new(build_runtime())), commands, trapped);
 }
 
-#[cfg(test)]
-pub(super) fn run_with_entry(
-    commands: mpsc::UnboundedReceiver<WorkerCommand>,
-    entry: (String, String),
-    trapped: &Arc<AtomicBool>,
-) {
-    let (source, url) = entry;
-    let mut runtime = build_runtime().unwrap();
-    runtime.register_module_source(&url, &source).unwrap();
-    serve(Rc::new(RefCell::new(Ok(runtime))), commands, trapped);
-}
-
 fn serve(
     js: SharedRuntime,
     commands: mpsc::UnboundedReceiver<WorkerCommand>,

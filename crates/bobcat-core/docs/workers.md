@@ -42,10 +42,8 @@ up fails the worker there, before anything is requested. **The engine
 installs no global scope in a worker realm.** `bobcat:bts` begins with
 `import "bobcat:worker"; import "bobcat:timers";`, and a plain worker script
 that wants `self`, `postMessage`, `onmessage`, `close`, `name` or `console`
-imports `bobcat:worker`, one that wants the timer globals imports
-`bobcat:timers`, and one that wants `WebSocket` or `EventSource` imports
-`bobcat:websocket` or `bobcat:event-source` (`bobcat:bts` imports both after
-`bobcat:timers`; `docs/network.md`); a script that uses them without the import throws a
+imports `bobcat:worker`, and one that wants the timer globals imports
+`bobcat:timers`; a script that uses them without the import throws a
 `ReferenceError`, and nothing guards against it (the engine itself
 constructs only the BTS; a plain `Worker` comes from MTS code that imports
 `bobcat-internal`, or from tests). A post is delivered through
@@ -140,9 +138,8 @@ boot creates a BTS Worker** named
 is a dedicated worker like any other, started the same way, and Rust has no
 check that tells it apart: its URL is the `url` of its `ScriptSource`, as
 every worker's is. That URL is a registered module (`bts.ts`) and the BTS
-realm's root module: it imports `bobcat:worker`, `bobcat:timers`,
-`bobcat:websocket` and `bobcat:event-source` (the BTS's global scope, timers,
-`WebSocket` and `EventSource`), installs its JS initializer from
+realm's root module: it imports `bobcat:worker` and `bobcat:timers` (the
+BTS's global scope and timers), installs its JS initializer from
 `bobcat:bts-runtime` and returns, with no top-level `await`, so the first
 message is delivered. That message, `initialize`, which
 `__BobcatConnectBackground` posts as boot connects the Worker, carries the
@@ -179,8 +176,14 @@ does not fetch it in advance. A
 worker carries a `HostOutbox` (`WorkerStart.sources`) that sends module
 requests, its own script's included, directly to the view's resource host.
 ESM completion and timers
-continue during entry TLA; posted messages wait for entry settlement, and each
-completion shares its worker's cancellation token. ReactLynx compiled module
+continue during entry TLA. Posted messages are held while the entry loads and
+delivered in order right after it has evaluated, before any job it queued, as
+native's `BTSRuntime::OnRuntimeReady` and web-core's `setCard` deliver them:
+the entry's source is requested ahead and evaluated by `loadModuleSync`, with
+the delivery queued just before. An entry that throws, awaits at its top level,
+or is not detected as a module is imported instead, and the held messages are
+delivered once that import settles. Each completion shares its worker's
+cancellation token. ReactLynx compiled module
 execution (`lynx.requireModule`, `lynx.requireModuleAsync` and the `{init}`
 factory ABI in `bobcat:lynx-modules`) and the lazy-bundle APIs (`lynx.fetchBundle`,
 `lynx.loadScript`) are a layer over this transport; bypassing `lynx_core.js`

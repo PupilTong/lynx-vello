@@ -268,6 +268,17 @@ async fn compiled_bts_ref_queries_and_native_props_change_real_pixels() {
 }
 
 #[tokio::test]
+async fn compiled_effect_queries_a_node_added_before_hydration() {
+    paint_and_tap(
+        fixtures::fixture("react-query-new-node").page,
+        [60, 80],
+        &[[0, 128, 0, 255]],
+        Some("react-query-new-node verified"),
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn compiled_viewpager_select_tab_turns_to_the_fourth_page() {
     paint_and_tap(
         fixtures::fixture("react-viewpager").page,

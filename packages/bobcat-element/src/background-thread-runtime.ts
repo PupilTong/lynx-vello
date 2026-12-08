@@ -22,12 +22,15 @@ import { sharedObject } from "bobcat-internal:worker";
 import {
   bindPipelineTimingFlag,
   generatePipelineId,
+  loadModuleSync,
   markLoadTiming,
   markPipelineTiming,
   observePerformance,
   onPipelineStart,
+  requestModule,
   takePerformanceEntries,
 } from "bobcat-internal:host";
+import { Future } from "bobcat:future";
 import { createPerformanceObservers, createPipelineHooks } from "bobcat:performance";
 
 const timers = globalThis as unknown as TimerGlobals;
@@ -256,14 +259,50 @@ coreContext.addEventListener(
 
 coreContext.connect((event) => scope.postMessage({ type: event.type, data: event.data, origin: event.origin }));
 // Only the built-in BTS bootstrap arms initialization. Its first Worker
-// message supplies inputs; ordinary messages wait for the entry's imports to
-// settle, whether they finished or threw. Nothing outside this realm waits on
+// message supplies inputs, and the messages behind it are held until the
+// entry has evaluated (`evaluateEntry`). Nothing outside this realm waits on
 // that: the view is ready once MTS has booted, whatever becomes of the BTS.
 let startBackground: ((options: InitializeOptions) => Promise<void>) | undefined;
-let entryReady: Promise<void> | undefined;
+let heldMessages: FromMainThread[] | undefined;
 
 function noop() {
   return undefined;
+}
+
+/** Delivers the held messages in the order they arrived, once. */
+function deliverHeldMessages() {
+  const held = heldMessages;
+  heldMessages = undefined;
+  for (const message of held ?? []) {
+    try { void receiveMessage(message); }
+    catch (error) { scope.reportError(error); }
+  }
+}
+
+/**
+ * Evaluates the BTS entry and delivers the held messages after it, before any
+ * job the entry queued runs: native's `BTSRuntime::OnRuntimeReady` runs its
+ * cached tasks right after `LoadApp`, and web-core's `setCard` replays the
+ * cached Context events right after lynx-core's `requireModule(entry)`. A
+ * framework's listeners exist by then, and its first jobs see what the main
+ * thread sent while the entry loaded: ReactLynx hydrates from the first-screen
+ * event before its effects run.
+ *
+ * `import()` evaluates in a job of its own, after the load, so nothing queued
+ * from here would run between the evaluation and its jobs. The source is
+ * requested ahead and evaluated by `loadModuleSync` in this job instead, with
+ * the delivery queued just before it. An entry that `loadModuleSync` does not
+ * evaluate synchronously — one that throws, one with top-level await, one
+ * whose text is not detected as a module — is imported, and its messages are
+ * delivered once that import settles.
+ */
+async function evaluateEntry(url: string): Promise<void> {
+  await new Future<undefined>(requestModule(url));
+  let evaluated = false;
+  void Promise.resolve().then(() => { if (evaluated) deliverHeldMessages(); });
+  try { evaluated = loadModuleSync(url, "").kind === "module"; }
+  catch { /* the import below reports it, or waits for its top-level await */ }
+  if (!evaluated) await import(url);
 }
 
 /**
@@ -299,12 +338,17 @@ function notifySharedDataObservers(change: Record<PropertyKey, unknown>) {
 /**
  * Arms this realm as the BTS: the first `initialize` message initializes it
  * and then calls `loadEntry` with that message, which is where `bobcat:bts`
- * reads the entry's URL from, and with the specifiers of the native modules'
+ * reads the entry's URL from, with the specifiers of the native modules'
  * ES modules the view flagged to be imported before its entry
- * (`lynx:<name>`), in the order the view was given its modules.
+ * (`lynx:<name>`), in the order the view was given its modules, and with
+ * `evaluateEntry`, which loads the entry itself.
  */
 export function __BobcatStartBTS(
-  loadEntry: (options: InitializeOptions, importBeforeEntry: readonly string[]) => Promise<unknown>,
+  loadEntry: (
+    options: InitializeOptions,
+    importBeforeEntry: readonly string[],
+    evaluate: (url: string) => Promise<void>,
+  ) => Promise<unknown>,
 ) {
   startBackground = async options => {
     __BobcatInitializeBTS(options);
@@ -313,11 +357,14 @@ export function __BobcatStartBTS(
     markLoadTiming("loadCoreEnd");
     markLoadTiming("loadBackgroundStart");
     try {
-      await loadEntry(options, nativeModulesBeforeEntry);
+      await loadEntry(options, nativeModulesBeforeEntry, evaluateEntry);
     } finally {
       // The view's load waits for this mark, so its entry reaches the
       // observers the entry just created: taken here when it completed now.
       if (markLoadTiming("loadBackgroundEnd")) performanceObservers.deliver();
+      // Whatever became of the entry, as web-core's `loadCard` calls
+      // `setCard` after an entry that threw.
+      deliverHeldMessages();
     }
   };
 }
@@ -342,19 +389,21 @@ scope.addEventListener("message", (event: { data: FromMainThread }): void | Prom
     const start = startBackground;
     if (start) {
       startBackground = undefined;
-      const started = start(message);
       // An entry that throws is a worker script that throws: reported at the
       // parent Worker's `error` event, with this realm still up and taking
       // messages, as HTML's "run a worker" leaves it. Nothing waits on the
-      // outcome — the messages behind this one wait only for it to settle.
+      // outcome — the messages behind this one are held only until the
+      // entry has evaluated.
+      heldMessages = [];
+      const started = start(message);
       started.catch(error => scope.reportError(error));
-      entryReady = started.then(noop, noop).then(() => {
-        entryReady = undefined;
-      });
     }
     return;
   }
-  if (entryReady) return entryReady.then(() => receiveMessage(message));
+  if (heldMessages) {
+    heldMessages.push(message);
+    return;
+  }
   return receiveMessage(message);
 });
 
