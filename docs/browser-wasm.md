@@ -287,8 +287,14 @@ so a site that wants the user's language names it. The default family is what th
 shape text that no family of its own `font-family` covers, in any script — the
 browser gives the engine no system fonts, so a script neither covers renders
 as missing glyphs. The Pages site registers Roboto as the default and, where
-the Local Font Access API exists and the user allows it, the system's Chinese
-family as a fallback. It asks before it builds the renderer, since fonts are
+the Local Font Access API exists and the user allows it, two faces of the
+system's Chinese family as a fallback: the upright face nearest weight 400 and
+the one nearest 700 (`packages/github-pages/src/system-fonts.ts`). Text of
+another weight uses the nearer of the two. A face that Local Font Access
+answers with a whole collection file is copied out into a font file of its
+own first: macOS's PingFang.ttc is 78 MB, while its SC Regular and Semibold
+faces are 13 MB each, and every registered byte stays in the Wasm memory,
+which never shrinks. It asks before it builds the renderer, since fonts are
 taken at construction, and after the Wasm module is loaded and instantiated,
 which does not wait for the answer. Author stylesheets
 reach core the way the entry module does — fetched and registered by the Render

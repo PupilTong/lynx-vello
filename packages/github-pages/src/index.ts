@@ -37,6 +37,7 @@ import {
   type PageDataElements,
   type PageDataName,
 } from './page-data.ts';
+import { type LocalFontData, readSystemFallbackFonts } from './system-fonts.ts';
 
 const MAX_LYNX_XML_BYTES = 16 * 1024 * 1024;
 const RELOAD_MARKER = `bobcat-coi-reload:${new URL('.', document.baseURI).pathname}`;
@@ -752,30 +753,9 @@ async function loadDemoFont(): Promise<Uint8Array> {
   return new Uint8Array(await response.arrayBuffer());
 }
 
-// The Local Font Access API, which TypeScript's DOM library does not declare.
-interface LocalFontData {
-  readonly family: string;
-  blob(): Promise<Blob>;
-}
-
 type LocalFontWindow = Window & {
   queryLocalFonts?(): Promise<LocalFontData[]>;
 };
-
-// The families read from the system for Chinese, the first one installed
-// winning: macOS, Windows, then the usual Linux and Android ones.
-const SYSTEM_FALLBACK_FAMILIES = [
-  'PingFang SC',
-  'Hiragino Sans GB',
-  'Microsoft YaHei',
-  'Noto Sans CJK SC',
-  'Noto Sans SC',
-  'Source Han Sans SC',
-  'WenQuanYi Micro Hei',
-  'Heiti SC',
-  'SimSun',
-  'Droid Sans Fallback',
-];
 
 async function localFontPermission(): Promise<PermissionState> {
   try {
@@ -806,27 +786,6 @@ function systemFontConsent(shell: Shell): Promise<void> {
     panel.append(note, button);
     shell.canvasHost.replaceChildren(panel);
   });
-}
-
-// The files of the first installed fallback family. A collection file holds
-// every face of its family, so faces that are the same file are read once.
-async function readSystemFallbackFonts(
-  query: () => Promise<LocalFontData[]>,
-): Promise<Uint8Array[]> {
-  const installed = await query();
-  const family = SYSTEM_FALLBACK_FAMILIES.find((name) =>
-    installed.some((font) => font.family === name),
-  );
-  const files = new Map<number, Blob>();
-  for (const font of installed) {
-    if (font.family === family) {
-      const blob = await font.blob();
-      files.set(blob.size, blob);
-    }
-  }
-  return Promise.all(
-    Array.from(files.values(), async (blob) => new Uint8Array(await blob.arrayBuffer())),
-  );
 }
 
 /**
