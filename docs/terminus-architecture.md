@@ -2113,6 +2113,69 @@ shadow content — the composed `tap` of the one dispatch reaches the host
 retargeted to itself, so only the non-composed one, ending at the shadow
 root, tells the host's component which inner node was tapped.
 
+## DOM observation
+
+`src/observe/` records DOM changes as operations for a consumer on another
+thread and provides the `Mirror` that consumer applies them to
+(`docs/observer-design.md`, "Document part"). The names are on
+`terminus::link::observe` (`Interest`, `Operations`, `Mirror`, `MirrorNode`,
+`NodeKind`) and on `Document`: `observe(Interest)`, `unobserve`,
+`is_observed`, `take_operations` and `snapshot_operations`.
+
+The log is `TreeArenas`' `observation: Option<Box<Observation>>`, `None` on an
+unobserved document, which then holds one null pointer and nothing per node.
+Each place that records tests that field once; the recording functions are
+out of line. What is recorded where:
+
+| Operation | Recorded by |
+| --- | --- |
+| `Create` (document, element with its tag and namespace, text with its text, shadow root; element state masked by the interest) | `TreeArenas::file_node` |
+| `Destroy` | `TreeArenas::remove_node` |
+| `Insert { parent, index, child }`, `Remove { parent, child }` | `TreeArenas::insert_child`, `remove_child` |
+| `AttachShadow { host, root }` | `Document::attach_shadow` |
+| `SetAttribute`, `RemoveAttribute` | `Document::store_attribute` and `Document::unset_attribute` (`style/invalidation.rs`), through which every attribute write and removal goes, `class`, `id` and `style` included |
+| `SetText` | `Document::set_element_text_content` |
+| `Listener { node, name, listening }` | `add_listener`, `remove_listener`, `remove_listeners_of`, only when a node's count of listeners of that name moves between zero and one |
+| `State` | `update_element_state`, when the changed bits meet the interest's mask |
+
+An `Interest` names all attributes or a set of names, a set of listener names
+and a mask of `ElementState` bits; the check runs before any value is copied.
+An attribute operation copies the `LocalName` and the stored `AttrText`: a
+reference count for an atom (values of at most 64 bytes with no white space),
+one allocation of the value otherwise. A text operation allocates one copy of
+the text. A listener operation copies the table's `Arc<str>` spelling. `class`
+and `style` written through the class-list or declaration-block paths are
+stored empty and derived on read; such a write records the node, and
+`take_operations` reads the value once per node and batch (after every other
+operation of the batch, skipping a node freed since), so serializing a
+declaration block happens once per batch, not once per property write.
+
+Not operations: slot assignment, computed style, layout, scroll offsets,
+`content-visibility` relevance, presentational hints, natural sizes and
+pictures. Anonymous block boxes and `::backdrop` nodes produce no operation:
+`file_node` and `remove_node` drop them by node flag
+(`Node::is_generated_box`), and neither is linked through `insert_child` or
+`remove_child`. `forget_node` records nothing; the `Destroy` of the freed node
+removes its listeners in the mirror.
+
+`snapshot_operations` emits every live DOM node as creations (with text and
+state), then attributes and listeners, then child lists in order and shadow
+roots, and discards the log. Changing the interest is `observe` with the new
+one followed by a snapshot. A mirror applies a batch with a hash lookup per
+operation, linear work only in a child list or a node's attribute or listener
+list, and lists the ids the batch touched, each once (`Mirror::touched`),
+stamping nodes with the batch number instead of allocating. Two mirrors
+compare equal when their nodes do, with attributes and listener names
+compared as sets.
+
+`src/observe/tests.rs` checks each funnel and, after every step of the
+scenarios and every 50 steps of a seeded random sequence, that a mirror kept
+up to date from operations equals one built from a fresh snapshot and matches
+the document read directly. The `observe` suite of `terminus_benches`
+(`benches/observe.rs`) pairs unobserved and observed child insertion,
+attribute write and text write, and measures a snapshot of 3,302 nodes and a
+mirror applying a batch.
+
 ## Text
 
 `DocumentLayoutState` lazily boxes the shared Parley `TextContext`; each

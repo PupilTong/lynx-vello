@@ -1,0 +1,380 @@
+# Observer thread: accessibility and devtools
+
+Design specification for accessibility and for the part of devtools that
+shares its inputs. It replaces a first accessibility implementation, PR #581,
+which was closed without being merged: a walk of the whole flat tree on the
+document thread after every entry, compared against a retained copy of every
+node. Where this file names PR #581 it means that implementation, which was
+never on `main`. This file is the shared reference for the stages listed at
+the end; a stage that finds a statement here wrong corrects this file in the
+same change.
+
+## Rulings (user, 2026-12-01 and 2026-12-07)
+
+- Accessibility is a run-time feature, not a cargo feature: the code is always
+  compiled, and its cost and memory, disabled and enabled, are verified by
+  measurement.
+- The accessibility tree is not a second tree kept inside `Document`, and it
+  is not produced by rebuilding and comparing.
+- Accessibility and devtools share one part that needs only the document. It
+  runs on its own thread, the **observer thread**. The code under the
+  `devtools` cargo feature moves to that thread as well.
+- Each of the two also has a part that depends on what the painter reads: the
+  committed frame.
+- Accessibility and devtools keep their own intermediate data; neither is
+  built from `PaintOrder` alone.
+- The model follows browser engines, not Clay: the tree follows the flat tree,
+  exposure is derived from semantics. Accepted differences from native Lynx:
+  an element with a `tap` listener makes its exposed descendants clickable;
+  `accessibility-element="true"` forces exposure and does not make a leaf;
+  page config `enableAccessibilityElement` and `enableA11y` are not read; an
+  `image` without a label is exposed.
+- No parallel read of `Document` from other threads: the three threads
+  exchange immutable data only.
+
+## Measurements behind the design
+
+PR #581 at `a94831856`, local walltime, bench profile, order of magnitude only:
+the full walk costs 545 µs (first update) and 894 µs (unchanged update) for
+3,001 elements; one mutation plus repaint of a 1,026-element list is 53 µs
+when only paint changes and 147 µs with a `PaintOrder` rebuild. The unchanged
+update is the slowest case because it builds every node, then removes, compares
+and frees the previous copy of each.
+
+### Measurements of content outside the scroll windows
+
+A list of N rows in one scroll container, AccessKit 0.25 with the macOS
+adapter in process, local walltime:
+
+- What a platform reads is the same either way: the rows that intersect the
+  scrollport plus one row beyond each edge (`accesskit_consumer`'s
+  `common_filter`). A tree that holds only the window plus at least one row
+  beyond each edge exposes the same rows with the same rectangles; with no
+  margin the two edge rows are lost.
+- Sending every row and reporting a scroll as a change of the container gives
+  the platform one "node updated" for the container. Sending the window gives
+  "node added" and "node removed" for the rows that enter and leave.
+- Sending every row costs about 1.6 KB of retained adapter memory per row
+  (2.1 MB at 1,000 rows, 160 MB at 100,000), 2.8 ms for the macOS adapter's
+  child list at 2,000 rows and 179 ms at 100,000, 125 ms for a hit test at
+  100,000. The window costs 77 KB, 44 µs and 29 µs whatever N is.
+
+## Threads
+
+| Thread | Owns | Does for this feature |
+| --- | --- | --- |
+| document (`bobcat-main`) | `Document`, the realm | pushes DOM operations at the change funnels while observed; sends the batch, a newly committed frame and changed scroll offsets at the end of each settled entry; one snapshot on attach; starts and joins the observer thread; answers requests that need the document or JavaScript (today: the accessibility actions) |
+| observer (`bobcat-observer`) | one `Mirror` per observed view, the consumers' state | applies batches; joins the mirror with the committed frame; derives accessibility updates; later, hosts the devtools protocol |
+| embedder | `Painter`, the platform adapters | applies `accesskit::TreeUpdate`s; forwards assistive-technology actions |
+
+The observer thread exists only while a view of its group has a consumer
+(accessibility active; later, a devtools frontend attached). With no
+consumer there is no thread, no channel, no mirror, and the document does no
+observation work beyond one branch at each funnel and one `Option` test in
+`settle_entry`. As built in stage 4 (`crates/bobcat-core/src/observer/`,
+`crates/bobcat-core/docs/accessibility.md`): the group's `ObserverGroup` on
+`bobcat-main` spawns `bobcat-observer` at the first attach and joins it when
+the last attached view lets go or the group ends; a panic on it is reported
+to every attached view as `EngineEvent::Panicked`.
+
+## Document part: DOM operations
+
+`crates/terminus` records operations in a log held by `TreeArenas` while a
+document is observed. Operations are plain `Send` data. Built in stage 1:
+`crates/terminus/src/observe/`, reached through `terminus::link::observe`
+(`docs/terminus-architecture.md`, "DOM observation").
+
+Vocabulary (exact types are the implementer's; these are the facts carried):
+
+- `Create { node, kind }` — element with its tag, text node, shadow root.
+- `Destroy { node }`.
+- `Insert { parent, index, child }`, `Remove { parent, child }`.
+- `AttachShadow { host, root }`.
+- `SetAttribute { node, name, value }`, `RemoveAttribute { node, name }`.
+- `SetText { node, text }`.
+- `Listener { node, name, listening }` — the transitions between "no listener
+  of this name" and "at least one".
+- `State { node, state }` — element state bits (focus).
+
+**Interest.** An observation carries what its consumers read: all attributes
+or a set of names, a set of listener names, a mask of state bits. An
+attribute, listener or state outside the interest produces no operation.
+Lynx names (`accessibility-label`, `tap`, …) are passed in by `bobcat-core`;
+`terminus` holds none. Changing the interest is a new observation: the caller
+calls `Document::observe` with the new interest, which replaces the old one
+and its log, and takes a snapshot.
+
+**Attribute values.** An operation carries the text an attribute read returns.
+`class` and `style` are stored derived when written through the class-list or
+declaration-block paths (the text is the class list joined, or the block
+serialized, on read); such a write marks the node, and the value is read once
+when the log is taken, so a burst of inline-property writes serializes the
+block once per batch. Every other value is the stored `AttrText`, copied.
+
+**Funnels** (each gets one `if observed` branch and nothing else):
+
+| Change | Funnel |
+| --- | --- |
+| node created | `TreeArenas::file_node` (`crates/terminus/src/tree/arena.rs`) |
+| node freed | `TreeArenas::remove_node` (`arena.rs`) |
+| child linked | `TreeArenas::insert_child` (`arena.rs`) |
+| child unlinked | `TreeArenas::remove_child` (`arena.rs`), also reached by `unlink_from_doomed_parent` |
+| shadow root attached | `Document::attach_shadow` (`tree/shadow.rs`) |
+| attribute written or removed | `Document::store_attribute` and `Document::unset_attribute` (`style/invalidation.rs`), the one caller each of `Node::set_attr_local_name` and `remove_attr_local_name`, which cannot reach the log through `&mut Node` |
+| text written | `Document::set_element_text_content` (`style/invalidation.rs`), the one caller of `Node::set_literal_text` |
+| listener added or removed | `add_listener`, `remove_listener`, `remove_listeners_of` (`event/listeners.rs`); `forget_node` records nothing, since it runs only from `free_node` and the `Destroy` that follows removes the node's listeners with it |
+| element state changed | `update_element_state` (`style/invalidation.rs`) |
+
+The root link in `Document::new` needs no record: observation cannot be on
+before the document exists, and the snapshot that starts every observation
+contains it.
+
+Anonymous block boxes and `::backdrop` nodes are not DOM nodes and produce no
+operation; they reach consumers through the frame part. Both are created and
+freed through `file_node` and `remove_node`, which drop them by their node
+flags (`Node::is_generated_box`); neither is ever linked through
+`insert_child` or `remove_child` (an anonymous box's `parent` and `children`
+are written directly, and a backdrop has no links).
+
+Every live DOM node is mirrored, connected or not, so no funnel walks a
+subtree. Slot assignment, computed style, layout, scroll offsets and
+`content-visibility` relevance are not operations: a consumer that needs their
+effect reads the frame.
+
+**Snapshot.** Attaching, or changing the interest, serialises every live DOM
+node as the same operations in an order a mirror can apply from empty:
+creations with text and state, then attributes and listeners, then child
+lists and shadow roots. Taking a snapshot discards the log, whose contents the
+snapshot already reflects. A snapshot is the only page-proportional work on
+the document thread.
+
+**Sending.** The owner sends at the end of each entry whose document is
+settled (`settle_entry`, after `commit_if_dirty`; skipped while a startup
+stylesheet is pending or failed, or while the document `needs_render`), so
+operations stay in the log until the frame that shows them is committed. One
+message carries the log (or the snapshot after an attach), the
+`Arc<CommittedFrame>` when the document's committed frame is not the one
+last sent (whichever call of `Document::commit` produced it, also a frame
+held while no painter is bound), and the scroll offsets the document adopted
+from the painter that differ from that frame's `ScrollSlot::offset`, when
+that list differs from the one last sent; it replaces the observer's table.
+Nothing is sent when all three are empty or unchanged. The frame itself is
+sent, not its commit id, because the observer has no other way to reach it.
+
+**Mirror.** `terminus` also provides the `Mirror` the observer thread applies
+operations to: node kind and tag, parent, ordered children, shadow root, the
+interesting attributes, text, listener names, state. A mirror built from a
+snapshot equals a mirror that applied the operations since attach; tests check
+this after every mutation they make, and a seeded random mutation test checks
+it over long sequences. Finding a node is a hash lookup; a child-list insert
+or removal is linear in that list, and an attribute or listener write linear
+in the node's own list. After each batch the mirror lists the ids the batch
+touched, each once.
+
+## Frame part: the box tree
+
+`PaintOrder` holds the items of the painted boxes in paint order — an
+`ElementBox` item per visible non-inline box, plus text-run, inline-fragment,
+backdrop and SVG items — with no parent links. While the record is switched on
+(`Document::set_box_tree_recorded`, a flag on the document's painter; stage 4
+sets it while a view is observed), the paint-order build also records the
+flattened box tree it walks (`crates/terminus/src/visual/box_tree.rs`): for
+each box, in pre-order, its node, the index of its parent box, the index of its
+`ElementBox` item when it has one, its own scroll slot when it is a scroll
+container, and whether it is an anonymous block box, inline content (an
+inline box, or a Lynx text element nested in another), a text node, or has a
+computed `visibility` other than `visible`. Text nodes are boxes without an
+item under the box that lays them out, in flat-tree order among its element
+children; for a box whose children are replaced by CSS `content` strings, a
+side list of the box tree holds the element's computed style, whose `content`
+strings a reader visits in place (`BoxTree::generated_pieces`), and a
+`display: contents` element whose `content` strings take its place in a
+paragraph (Lynx's `raw-text`) is recorded as a text box with its style in that
+side list (added in stage 4: a Lynx `<text>`'s content is carried by such
+elements, not by text nodes). On a Lynx page that holds most of the page's
+text, so the list refers to the immutable style behind its `Arc` rather than
+copying each string at every build. `CommittedFrame::box_scrolled_by`
+answers the slot that scrolls a box's item: `PaintItem::slot`, which for a
+scroll container is its own slot and is then replaced by that slot's
+`parent`. This is where consumers
+get what is rendered and in which order: slots resolved, `display: contents`
+dissolved into the nearest box, `display: none` and skipped contents absent,
+anonymous text boxes present, a `visibility: hidden` box present without an
+item. The order is the flat tree's, not paint order and not `order`-modified;
+an absolutely positioned box hangs under its flat-tree parent box, not its
+containing block. The document element is the first root; each rendered
+top-layer element follows its subtree as another root, and `::backdrop` boxes
+are not recorded. Rectangles come from the items, composed at the consumer's
+scroll offsets and timeline reading with the samples and corner mapping hit
+testing uses (`crates/terminus/src/visual/space.rs`,
+`crates/terminus/src/visual/hit.rs`), so CSS transforms, sticky offsets and
+fixed positioning are included; a box without an `ElementBox` item, inline
+content included, has none.
+
+The record is absent while the switch is off, the build then tests the switch
+once and records nothing per box, `PaintItem` does not grow, and a paint-only
+commit that reuses the paint order publishes the same `Arc<BoxTree>`.
+
+## Accessibility on the observer thread
+
+A pure derivation over (`Mirror`, committed frame, scroll offsets, host
+semantics), built in stage 3. It never reads a `Document`.
+
+**Nodes.** Every element box and anonymous block box of the frame's box tree
+that lies inside the scroll windows (below) is one node, identified by the
+bits of its `NodeId`. Structure and order are the box tree's, so a
+`display: contents` element, which has no box, has no node. Inline content is
+a node without bounds. The document
+element's box is the tree root; the other roots of the box tree (rendered
+top-layer elements) are its last children. A text-node box is not a node: its
+text belongs to the nearest ancestor box that is not inline content.
+
+**Inputs that replace the document reads of PR #581.**
+
+| Fact | PR #581 read | Now |
+| --- | --- | --- |
+| rendered children, their order | flat tree + computed `display` | box tree |
+| host semantics | `AccessibilityHost::semantics(&Document, NodeId)` | a host trait over a `MirrorNode` (tag, attributes, listener names) |
+| `visibility` | computed style | a flag on the box |
+| a paragraph's text | `paragraph_source_text` | the mirror text of the text-node boxes under the box, in box order; a box with CSS `content` text carries that text in the box tree |
+| editing host, its type, its value | `is_editing_host`, `InputType::parse`, `host_value` | mirror attributes `contenteditable` and `type`; the text of the mirror node's text-node children |
+| focus | `Document::focused` | the mirror node whose state has `ElementState::FOCUS` |
+| modal dialog | `blocks_document` | `ElementState::MODAL` on the mirror node |
+| rectangle | `bounding_client_rect` | `CommittedFrame::box_rects` |
+| scroll offset and range | `scroll_box` | the box's `ScrollSlot` and the offsets the caller passes |
+
+`terminus` adds what it reads itself (`contenteditable`, `type`, the two state
+bits) to the interest the host asks for.
+
+**Rules kept from PR #581.** Generic elements stay as `GenericContainer`;
+`Suppress` and `visibility` other than `visible` keep the node and drop its
+semantics; `hidden` hides the subtree; the children of children-presentational
+roles are hidden; an exposed node under an element with a `tap` listener gets
+`Click`; exposed nodes inside a scroll container get `ScrollIntoView`; a
+paragraph's text is the value of a `Label` or the label of a role-bearing
+element. A node's transform is a translation relative to the nearest ancestor
+node with a rectangle, in that ancestor's unscrolled content coordinates, and
+its bounds start at its own scroll offset, so a scroll changes the geometry of
+the scroll container only.
+
+**Scroll windows** (decided 2026-12-07 from the test in "Measurements of
+content outside the scroll windows"). A scroll slot's window is its
+container's rectangle grown by one scrollport length on each side of each
+axis whose `max_offset` is positive, intersected with the window of its
+`parent` slot, so nested containers each apply their own window. A box with a
+rectangle is in view when the rectangle meets the window of the slot that
+scrolls its item; a box no slot scrolls always is; a box without a rectangle
+takes its parent's answer. A box is sent when it is in view or one of its
+descendants is sent, so a `position: fixed` box under a row far outside the
+window is sent with the row's ancestors. The root is always sent.
+
+**Updates.** The derivation keeps, per node, a fixed-size record (16 bytes):
+a 64-bit key over what determines the node's placement and structure (parent,
+the ids of its children, the translation, bounds and scroll values on a
+1/64 CSS px grid, the inherited flags, the visibility flag, the hash of its
+paragraph text), the box index, and the two flags the node's own semantics
+pass to its descendants. It keeps no `accesskit::Node` and no child list
+between updates. Per box tree it keeps the subtree ends and paragraph text
+hashes, and per pass each box's rectangle and the context it passes to its
+children, which the rebuild of marked nodes reads.
+
+- A new box tree, or scroll offsets that differ from the last pass, runs one
+  pass over the boxes: it computes each node's key and builds an
+  `accesskit::Node` only where the key differs from the stored one or the
+  mirror node was touched since the last update.
+- Touched mirror nodes with the same box tree and offsets build only those
+  nodes, in time proportional to the touched nodes and their child counts. A
+  touched node whose inherited flags for its descendants changed (`tap`
+  listener, children-presentational role) falls back to the pass. A node
+  touched only for its state (focus) is rebuilt with unchanged data.
+- Nothing touched, same box tree, same offsets: no work and no update.
+
+The pass is linear in the boxes of the frame and runs on the observer thread;
+the paint-order build that produced the frame is linear in the same boxes on
+the document thread.
+
+The embedder-facing API is the one PR #581 proposed:
+`LynxView::set_accessibility_active`, `EngineEvent::AccessibilityUpdate`,
+`LynxView::accessibility_action`, with the first update after activation a
+full tree.
+
+## devtools on the observer thread
+
+Today every page-session domain runs on `bobcat-main`
+(`crates/bobcat-core/src/main/runtime/devtools.rs`), and worker sessions on
+`bobcat-workers`. After the move:
+
+- on the observer thread: protocol parsing, routing and encoding; the `DOM`
+  domain, answered from the mirror (interest: all attributes) instead of by
+  comparing a `Known` table with the document after each commit;
+- requests the observer forwards to the document thread and relays back: the
+  `CSS` domain's matched styles, `Runtime` and `Console` (they read
+  JavaScript values on the realm's thread), DOM writes;
+- frame part: `Overlay` highlight and node picking, box-model quads.
+
+This is a later stage; nothing in the earlier stages may assume devtools has
+moved.
+
+## Verification
+
+- Disabled: the DOM mutation benches (`crates/terminus/benches/lifecycle.rs`
+  and the attribute and text cases) show no change in CodSpeed's instruction
+  counts; `Document` gains no per-node field; no thread is spawned.
+- Enabled: benches for one operation at each funnel, for a snapshot, for the
+  mirror applying a batch, and for a derivation after a one-node change and
+  after a scroll; memory per mirrored node; readings on real cards with the
+  `measure` program.
+- Correctness: mirror equivalence (above); the accessibility scenarios of
+  PR #581's tests, each update applied to an `accesskit_consumer::Tree`; an
+  incrementally derived tree equals one derived from a fresh snapshot and the
+  same frame.
+
+## Stages
+
+1. `terminus`: operations, interest, log, snapshot, `Mirror`, equivalence
+   tests, benches.
+2. `terminus`: the box tree in the frame and rectangle composition for a box.
+3. `terminus`: accessibility derivation over mirror and frame
+   (`AccessibilityTree`) and its per-node rules.
+4. `bobcat-core`: the observer thread, sending batches and frames to it, the
+   Lynx semantics over mirror nodes, the embedder API, end-to-end tests.
+5. `bobcat-cli`: the macOS adapter and the prompt commands.
+6. devtools: the `DOM` domain on the mirror, then the protocol on the observer
+   thread, then `Overlay` on the frame part.
+7. `bobcat-wasm`: the DOM mirror for Chrome.
+
+## Open items
+
+- The observer's work for a view is not ordered against the view's other
+  notices: an update derived from an entry's batch is posted from the
+  observer thread, after the notices `bobcat-main` posted in the same entry
+  and possibly after those of later entries.
+- A spawn failure of `bobcat-observer`, and an activation while a trapped
+  thread is still held by another view, are reported as
+  `EngineEvent::Panicked`, which ends the view; there is no nonfatal event
+  for it. On wasm32 with `panic = "abort"`, a panic on the thread has no hook
+  reporting it, as nothing activates the thread there yet.
+- A scroll runs the pass over every box of the frame, not only the scrolled
+  container's subtree; restricting it is decided after measuring real cards.
+- One observer thread per group is assumed; wasm, where every thread is a Web
+  Worker, may host the observer's work on the embedder's Worker instead.
+- Inline content has no `ElementBox` item and no rectangle in the box tree.
+  The frame already holds one hit-only `InlineFragment` item per visible
+  fragment of an inline box (its node, its rectangle in the paragraph's content
+  box, the paragraph's space), so an inline box's rectangle can be the union of
+  its fragments composed like any item. A nested Lynx text element, and the
+  text itself, has only the paragraph's one `TextRun` item (the paragraph's
+  glyph origin and box size); their rectangles need the paragraph's range
+  boxes (`text_range_boxes`), which the frame does not carry.
+- Text ranges (`Role::TextRun`, character geometry) and the part of the Lynx
+  surface that is not built (`accessibility-elements`,
+  `accessibility-exclusive-focus`, `accessibility-actions`, `a11y-id`,
+  `LynxAccessibilityModule`, the UI methods and events).
+- A `display: contents` element has no box and so no node; a label or role on
+  it is not exposed. Browsers keep a node for it.
+- The mirror takes 284 bytes per node against the snapshot's 178; nothing has
+  tried to make `MirrorNode` smaller.
+- `<accesskit::Node as Debug>::fmt` stays in both binaries, most likely
+  through `EngineEvent`'s derived `Debug`, which was not confirmed. A `Debug`
+  for the update that prints a count instead of every node would remove it.
+- No assistive technology has read the tree through AppKit yet.

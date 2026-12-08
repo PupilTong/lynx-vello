@@ -269,7 +269,7 @@ impl<T> Document<T> {
         } else {
             AttrText::from_str(classes)
         };
-        node.set_attr_local_name(CLASS.clone(), text);
+        self.store_attribute(id, CLASS.clone(), text, false);
         self.drain_reactions(base);
     }
 
@@ -281,9 +281,15 @@ impl<T> Document<T> {
         let base = self.begin_reactions();
         let old = self.observed_class_value(id);
         self.note_class_attribute_change(id);
-        let node = self.live_node_mut(id);
-        node.classes.push(class);
-        node.set_attr_local_name(CLASS.clone(), AttrText::Interned(Atom::default()));
+        self.store_attribute(
+            id,
+            CLASS.clone(),
+            AttrText::Interned(Atom::default()),
+            false,
+        )
+        .0
+        .classes
+        .push(class);
         let new = self.observed_class_value(id);
         self.enqueue_attribute_changed_values(id, &CLASS, old, new);
         self.drain_reactions(base);
@@ -297,9 +303,15 @@ impl<T> Document<T> {
         let base = self.begin_reactions();
         let old = self.observed_class_value(id);
         self.note_class_attribute_change(id);
-        let node = self.live_node_mut(id);
-        node.classes.retain(|existing| *existing != class);
-        node.set_attr_local_name(CLASS.clone(), AttrText::Interned(Atom::default()));
+        self.store_attribute(
+            id,
+            CLASS.clone(),
+            AttrText::Interned(Atom::default()),
+            false,
+        )
+        .0
+        .classes
+        .retain(|existing| *existing != class);
         let new = self.observed_class_value(id);
         self.enqueue_attribute_changed_values(id, &CLASS, old, new);
         self.drain_reactions(base);
@@ -318,13 +330,15 @@ impl<T> Document<T> {
             self.enqueue_attribute_changed(id, &ID, value);
         }
         self.note_id_attribute_change(id);
-        let node = self.live_node_mut(id);
         let atom = value.map(Atom::from);
-        node.id_attribute.clone_from(&atom);
-        match atom {
-            Some(atom) => node.set_attr_local_name(ID.clone(), AttrText::Interned(atom)),
-            None => node.remove_attr_local_name(&ID),
-        }
+        let node = match atom.clone() {
+            Some(stored) => {
+                self.store_attribute(id, ID.clone(), AttrText::Interned(stored), false)
+                    .0
+            }
+            None => self.unset_attribute(id, &ID),
+        };
+        node.id_attribute = atom;
         if self.live(id).in_svg_namespace() {
             self.note_svg_change(id);
         }
@@ -349,13 +363,9 @@ impl<T> Document<T> {
         let base = self.begin_reactions();
         self.enqueue_attribute_changed(id, &name, Some(value));
         self.note_attribute_change(id, &name);
-        let node = self.live_node_mut(id);
         let value = AttrText::from_str(value);
-        if node.in_svg_namespace() {
-            node.set_attr_local_name(name.clone(), value);
+        if let (_, Some(name)) = self.store_attribute(id, name, value, true) {
             self.reflect_svg_attribute(id, &name);
-        } else {
-            node.set_attr_local_name(name, value);
         }
         if let Some(on) = pseudo {
             self.note_pseudo_attribute(id, on);
@@ -386,9 +396,7 @@ impl<T> Document<T> {
                 let base = self.begin_reactions();
                 self.enqueue_attribute_changed(id, &CLASS, None);
                 self.note_class_attribute_change(id);
-                let node = self.live_node_mut(id);
-                node.classes.clear();
-                node.remove_attr_local_name(&CLASS);
+                self.unset_attribute(id, &CLASS).classes.clear();
                 self.drain_reactions(base);
                 return;
             }
@@ -413,10 +421,7 @@ impl<T> Document<T> {
         let base = self.begin_reactions();
         self.enqueue_attribute_changed(id, &name, None);
         self.note_attribute_change(id, &name);
-        let node = self.live_node_mut(id);
-        let svg = node.in_svg_namespace();
-        node.remove_attr_local_name(&name);
-        if svg {
+        if self.unset_attribute(id, &name).in_svg_namespace() {
             self.reflect_svg_attribute(id, &name);
         }
         if pseudo {
@@ -432,6 +437,41 @@ impl<T> Document<T> {
             self.fix_up_selection();
         }
         self.drain_reactions(base);
+    }
+
+    #[expect(
+        clippy::inline_always,
+        reason = "each caller passes a constant keep_svg_name, so the unobserved store keeps only the observation test"
+    )]
+    #[inline(always)]
+    pub(crate) fn store_attribute(
+        &mut self,
+        id: NodeId,
+        name: LocalName,
+        value: AttrText,
+        keep_svg_name: bool,
+    ) -> (&mut Node<T>, Option<LocalName>) {
+        if let Some(observation) = self.arenas_mut().observation_mut() {
+            observation.attribute(id, &name, Some(&value));
+        }
+        let node = self.live_node_mut(id);
+        let svg_name = (keep_svg_name && node.in_svg_namespace()).then(|| name.clone());
+        node.set_attr_local_name(name, value);
+        (node, svg_name)
+    }
+
+    #[expect(
+        clippy::inline_always,
+        reason = "the unobserved removal keeps only the observation test"
+    )]
+    #[inline(always)]
+    pub(crate) fn unset_attribute(&mut self, id: NodeId, name: &LocalName) -> &mut Node<T> {
+        if let Some(observation) = self.arenas_mut().observation_mut() {
+            observation.attribute(id, name, None);
+        }
+        let node = self.live_node_mut(id);
+        node.remove_attr_local_name(name);
+        node
     }
 
     fn note_pseudo_attribute(&mut self, id: NodeId, on: bool) {
@@ -464,6 +504,9 @@ impl<T> Document<T> {
             self.note_pending_style_mutation();
         }
         self.live_node_mut(id).element_state.set(flags, enabled);
+        if self.arenas().is_observed() {
+            self.record_element_state(id, flags);
+        }
     }
 
     pub fn set_active_target(&mut self, target: Option<NodeId>) {
@@ -557,6 +600,9 @@ impl<T> Document<T> {
             text
         };
         self.live_node_mut(id).set_literal_text(text);
+        if self.arenas().is_observed() {
+            self.record_text(id);
+        }
         if let Some(element) = affected_element
             && self.live(element).in_svg_namespace()
         {
@@ -689,12 +735,11 @@ impl<T> Document<T> {
         css: Option<AttrText>,
     ) {
         self.note_pending_style_mutation();
-        let node = self.live_node_mut(id);
+        let node = match css {
+            Some(css) => self.store_attribute(id, STYLE.clone(), css, false).0,
+            None => self.unset_attribute(id, &STYLE),
+        };
         node.parsed_inline_style = block;
-        match css {
-            Some(css) => node.set_attr_local_name(STYLE.clone(), css),
-            None => node.remove_attr_local_name(&STYLE),
-        }
         insert_restyle_hint(node, RestyleHint::RESTYLE_STYLE_ATTRIBUTE);
         self.mark_ancestors_dirty_descendants(id);
     }

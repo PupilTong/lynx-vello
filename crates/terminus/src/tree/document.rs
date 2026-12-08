@@ -285,6 +285,15 @@ impl<T> Document<T> {
         &mut self.tree
     }
 
+    pub(crate) fn listener_parts(
+        &mut self,
+    ) -> (
+        &mut crate::event::listeners::Listeners,
+        Option<&mut crate::observe::Observation>,
+    ) {
+        (&mut self.listeners, self.tree.observation_mut())
+    }
+
     pub(crate) fn live_node_mut(&mut self, id: NodeId) -> &mut Node<T> {
         self.tree
             .get_mut(id)

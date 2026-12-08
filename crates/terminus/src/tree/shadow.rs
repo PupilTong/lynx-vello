@@ -295,6 +295,9 @@ impl<T> Document<T> {
         let root_slot = self.live_slot(root);
         self.live_node_mut(root).parent = Some(host_slot);
         self.live_node_mut(host).links_mut().shadow_root = Some(root_slot);
+        if let Some(observation) = self.arenas_mut().observation_mut() {
+            observation.attached_shadow(host, root);
+        }
         self.note_container_timing_inserted(host, root);
         self.note_shadow_root_added();
         self.assign_slots(root);

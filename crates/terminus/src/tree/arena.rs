@@ -27,6 +27,7 @@ use crate::layout::committed_box::{CommittedBox, CommittedBoxTable};
 use crate::layout::paragraph::TextStore;
 use crate::layout::relevance::{Freshness, Relevance, RelevanceTable};
 use crate::layout::text_block::TextBlockStore;
+use crate::observe::Observation;
 use crate::scroll::{AutoScrollRequest, ScrollRequest};
 use crate::tree::anonymous::AnonymousBoxes;
 use crate::tree::node::Node;
@@ -102,6 +103,7 @@ pub(crate) struct TreeArenas<T> {
     top_layer: TopLayer,
     anonymous: AnonymousBoxes,
     live_elements: usize,
+    observation: Option<Box<Observation>>,
 }
 
 pub(crate) struct ArenaPtr<T>(NonNull<TreeArenas<T>>);
@@ -216,7 +218,27 @@ impl<T> TreeArenas<T> {
             top_layer: TopLayer::default(),
             anonymous: AnonymousBoxes::default(),
             live_elements: 0,
+            observation: None,
         }
+    }
+
+    #[inline]
+    pub(crate) const fn is_observed(&self) -> bool {
+        self.observation.is_some()
+    }
+
+    #[inline]
+    pub(crate) fn observation(&self) -> Option<&Observation> {
+        self.observation.as_deref()
+    }
+
+    #[inline]
+    pub(crate) fn observation_mut(&mut self) -> Option<&mut Observation> {
+        self.observation.as_deref_mut()
+    }
+
+    pub(crate) fn set_observation(&mut self, observation: Option<Box<Observation>>) {
+        self.observation = observation;
     }
 
     #[inline]
@@ -427,6 +449,9 @@ impl<T> TreeArenas<T> {
         let parent_node = self.live_mut(parent);
         parent_node.children = children;
         parent_node.child_index_base = base;
+        if let Some(observation) = self.observation.as_deref_mut() {
+            observation.inserted(parent, index, child);
+        }
     }
 
     pub(crate) fn remove_child(&mut self, parent: NodeId, child: NodeId) -> usize {
@@ -451,6 +476,9 @@ impl<T> TreeArenas<T> {
         let parent_node = self.live_mut(parent);
         parent_node.children = children;
         parent_node.child_index_base = base;
+        if let Some(observation) = self.observation.as_deref_mut() {
+            observation.removed(parent, child);
+        }
         index
     }
 
@@ -501,6 +529,9 @@ impl<T> TreeArenas<T> {
         let node = make(owner, id);
         self.live_elements += usize::from(node.is_element());
         assert_eq!(self.nodes.insert(node), arena_key);
+        if let Some(observation) = self.observation.as_deref_mut() {
+            observation.created(&self.nodes[arena_key]);
+        }
         id
     }
 
@@ -509,6 +540,9 @@ impl<T> TreeArenas<T> {
             self.slot_is_current(id),
             "subtree links always resolve while removing"
         );
+        if let Some(observation) = self.observation.as_deref_mut() {
+            observation.destroyed(&self.nodes[id.arena_key()]);
+        }
         let node = self
             .nodes
             .try_remove(id.arena_key())

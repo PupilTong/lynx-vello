@@ -156,6 +156,10 @@ pub mod html {
     }
 }
 
+pub mod observe {
+    pub use crate::observe::{Interest, Mirror, MirrorNode, NodeKind, Operations};
+}
+
 pub mod painter {
     #[cfg(feature = "painter-test-utils")]
     #[doc(hidden)]

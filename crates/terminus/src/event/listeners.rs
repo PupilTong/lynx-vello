@@ -231,6 +231,28 @@ impl Listeners {
         }
     }
 
+    pub(crate) fn snapshot_into(
+        &self,
+        interest: &crate::observe::Interest,
+        operations: &mut Vec<crate::observe::Op>,
+    ) {
+        for (&node, rows) in &self.by_target {
+            for (index, row) in rows.iter().enumerate() {
+                let spelling = &self.names[row.name.0 as usize].spelling;
+                if rows[..index].iter().any(|earlier| earlier.name == row.name)
+                    || !interest.wants_listener(spelling)
+                {
+                    continue;
+                }
+                operations.push(crate::observe::Op::Listener {
+                    node,
+                    name: Arc::clone(spelling),
+                    listening: true,
+                });
+            }
+        }
+    }
+
     fn visit_on_path(
         &self,
         steps: &EventSteps,
@@ -300,18 +322,22 @@ impl<T> Document<T> {
         if kinds.global() {
             Listeners::global_in(&mut table.global_rows, id, node, key);
         }
-        if was_heard {
-            return RegistrationChange::Unchanged;
-        }
-        if let Some(index) = table
+        let change = if was_heard {
+            RegistrationChange::Unchanged
+        } else if let Some(index) = table
             .pending_last_removals
             .iter()
             .position(|(waiting, _)| **waiting == *name)
         {
             table.pending_last_removals.remove(index);
-            return RegistrationChange::Unchanged;
+            RegistrationChange::Unchanged
+        } else {
+            RegistrationChange::FirstAdded
+        };
+        if self.arenas().is_observed() {
+            self.record_listener(node, id, true);
         }
-        RegistrationChange::FirstAdded
+        change
     }
 
     pub fn remove_listener(
@@ -338,6 +364,9 @@ impl<T> Document<T> {
             Listeners::global_out(&mut table.global_rows, id, node, key);
         }
         let last_removed = Listeners::count_out(&mut table.names, id, row.kinds);
+        if self.arenas().is_observed() {
+            self.record_listener(node, id, false);
+        }
         if last_removed {
             RegistrationChange::LastRemoved
         } else {
@@ -346,6 +375,9 @@ impl<T> Document<T> {
     }
 
     pub fn remove_listeners_of(&mut self, key: ListenerKey) -> SmallVec<[Arc<str>; 4]> {
+        if self.arenas().is_observed() {
+            self.record_listeners_of_removed(key);
+        }
         let Listeners {
             by_target,
             global_rows,
@@ -370,6 +402,38 @@ impl<T> Document<T> {
             !rows.is_empty()
         });
         last_removed
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn record_listener(&mut self, node: NodeId, id: NameId, listening: bool) {
+        let (table, observation) = self.listener_parts();
+        let Some(observation) = observation else {
+            return;
+        };
+        let rows = table.by_target.get(&node).map_or(&[][..], |rows| &rows[..]);
+        if rows.iter().filter(|row| row.name == id).count() == usize::from(listening) {
+            observation.listener(node, &table.names[id.0 as usize].spelling, listening);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn record_listeners_of_removed(&mut self, key: ListenerKey) {
+        let (table, observation) = self.listener_parts();
+        let Some(observation) = observation else {
+            return;
+        };
+        for (&node, rows) in &table.by_target {
+            for row in rows.iter().filter(|row| row.key == key) {
+                if !rows
+                    .iter()
+                    .any(|other| other.name == row.name && other.key != key)
+                {
+                    observation.listener(node, &table.names[row.name.0 as usize].spelling, false);
+                }
+            }
+        }
     }
 
     pub fn take_pending_last_removals(&mut self) -> SmallVec<[(Arc<str>, RegistrationChange); 2]> {

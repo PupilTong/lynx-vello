@@ -428,6 +428,12 @@ impl<T> Node<T> {
     }
 
     #[must_use]
+    #[inline]
+    pub(crate) const fn is_generated_box(&self) -> bool {
+        self.flags.get(NodeFlags::ANONYMOUS | NodeFlags::BACKDROP)
+    }
+
+    #[must_use]
     pub(crate) const fn custom_state(&self) -> CustomElementState {
         self.flags.custom_state()
     }
