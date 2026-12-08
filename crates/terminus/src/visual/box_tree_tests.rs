@@ -647,3 +647,170 @@ fn a_contents_element_whose_content_replaces_it_is_a_text_box_of_its_paragraph()
     assert_eq!(generated_text(tree, carrier).as_deref(), Some("carried"));
     assert_eq!(generated_text(tree, head), None);
 }
+
+const REPLACED: &str = "p { display: block; width: 200px; }
+     span, b, em { display: inline; }
+     i { display: inline-block; width: 10px; height: 10px; }
+     .abs { position: absolute; display: block; width: 10px; height: 10px; }
+     .replaced { display: contents; content: '新'; }
+     .contents { display: contents; }
+     .hidden { visibility: hidden; }
+     .shown { visibility: visible; }";
+
+fn replaced_doc() -> Doc {
+    let mut doc = recorded("page { display: flex; width: 800px; height: 600px; }");
+    doc.add_ua_css(REPLACED);
+    doc
+}
+
+fn text(doc: &mut Doc, parent: NodeId, data: &str) -> NodeId {
+    let node = doc.dom.create_text_node(data, ());
+    doc.dom.append_child(parent, node);
+    node
+}
+
+#[test]
+fn an_inline_descendant_replaced_by_its_contents_ancestors_content_is_absent() {
+    let mut doc = replaced_doc();
+    let root = doc.root;
+    let paragraph = doc.el(root, "p");
+    let replaced = doc.el(paragraph, "span.replaced");
+    let old = doc.el(replaced, "em");
+    text(&mut doc, old, "旧");
+    let frame = doc.dom.commit();
+    assert_eq!(
+        shape(&frame),
+        [
+            (root, None),
+            (paragraph, Some(root)),
+            (replaced, Some(paragraph)),
+        ]
+    );
+    let tree = frame.box_tree().expect("recorded");
+    assert!(entry(&frame, replaced).is_text());
+    assert_eq!(generated_text(tree, 2).as_deref(), Some("新"));
+}
+
+#[test]
+fn a_replaced_contents_element_inside_an_inline_box_hides_its_descendants() {
+    let mut doc = replaced_doc();
+    let root = doc.root;
+    let paragraph = doc.el(root, "p");
+    let outer = doc.el(paragraph, "b");
+    let replaced = doc.el(outer, "span.replaced");
+    let old = doc.el(replaced, "em");
+    text(&mut doc, old, "旧");
+    let frame = doc.dom.commit();
+    assert_eq!(
+        shape(&frame),
+        [
+            (root, None),
+            (paragraph, Some(root)),
+            (outer, Some(paragraph)),
+            (replaced, Some(outer)),
+        ]
+    );
+    assert!(entry(&frame, outer).is_inline());
+    assert!(entry(&frame, replaced).is_text());
+}
+
+#[test]
+fn boxes_under_a_replaced_contents_element_are_absent() {
+    let mut doc = replaced_doc();
+    let root = doc.root;
+    let paragraph = doc.el(root, "p");
+    let replaced = doc.el(paragraph, "span.replaced");
+    doc.el(replaced, "i");
+    doc.el(replaced, "view.abs");
+    let frame = doc.dom.commit();
+    assert_eq!(
+        shape(&frame),
+        [
+            (root, None),
+            (paragraph, Some(root)),
+            (replaced, Some(paragraph)),
+        ]
+    );
+}
+
+#[test]
+fn an_inline_descendant_of_a_contents_element_without_content_is_recorded() {
+    let mut doc = replaced_doc();
+    let root = doc.root;
+    let paragraph = doc.el(root, "p");
+    let contents = doc.el(paragraph, "span.contents");
+    let kept = doc.el(contents, "em");
+    let inner = text(&mut doc, kept, "旧");
+    let frame = doc.dom.commit();
+    assert_eq!(
+        shape(&frame),
+        [
+            (root, None),
+            (paragraph, Some(root)),
+            (kept, Some(paragraph)),
+            (inner, Some(kept)),
+        ]
+    );
+    assert!(entry(&frame, kept).is_inline());
+    assert!(entry(&frame, inner).is_text());
+}
+
+#[test]
+fn text_in_a_hidden_inline_box_is_invisible_and_its_siblings_are_not() {
+    let mut doc = replaced_doc();
+    let root = doc.root;
+    let paragraph = doc.el(root, "p");
+    let sibling = text(&mut doc, paragraph, "seen ");
+    let span = doc.el(paragraph, "span.hidden");
+    let inside = text(&mut doc, span, "unseen");
+    let frame = doc.dom.commit();
+    assert!(entry(&frame, span).is_invisible());
+    assert!(entry(&frame, inside).is_invisible());
+    assert!(!entry(&frame, sibling).is_invisible());
+    assert!(!entry(&frame, paragraph).is_invisible());
+}
+
+#[test]
+fn text_under_a_hidden_contents_element_is_invisible() {
+    let mut doc = replaced_doc();
+    let root = doc.root;
+    let paragraph = doc.el(root, "p");
+    let sibling = text(&mut doc, paragraph, "seen ");
+    let wrapper = doc.el(paragraph, "span.contents.hidden");
+    let inside = text(&mut doc, wrapper, "unseen");
+    let frame = doc.dom.commit();
+    assert_eq!(
+        entry(&frame, inside).parent(),
+        entry(&frame, sibling).parent()
+    );
+    assert!(entry(&frame, inside).is_invisible());
+    assert!(!entry(&frame, sibling).is_invisible());
+}
+
+#[test]
+fn a_hidden_contents_element_carrying_content_is_an_invisible_text_box() {
+    let mut doc = replaced_doc();
+    let root = doc.root;
+    let paragraph = doc.el(root, "p");
+    let sibling = text(&mut doc, paragraph, "seen ");
+    let replaced = doc.el(paragraph, "span.replaced.hidden");
+    let frame = doc.dom.commit();
+    assert!(entry(&frame, replaced).is_text());
+    assert!(entry(&frame, replaced).is_invisible());
+    assert!(!entry(&frame, sibling).is_invisible());
+}
+
+#[test]
+fn text_in_a_visible_box_inside_a_hidden_box_is_visible() {
+    let mut doc = replaced_doc();
+    let root = doc.root;
+    let paragraph = doc.el(root, "p");
+    let hidden = doc.el(paragraph, "span.hidden");
+    let hidden_text = text(&mut doc, hidden, "unseen ");
+    let shown = doc.el(hidden, "em.shown");
+    let shown_text = text(&mut doc, shown, "seen");
+    let frame = doc.dom.commit();
+    assert!(entry(&frame, hidden_text).is_invisible());
+    assert!(!entry(&frame, shown).is_invisible());
+    assert!(!entry(&frame, shown_text).is_invisible());
+}

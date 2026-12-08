@@ -183,7 +183,9 @@ each box, in pre-order, its node, the index of its parent box, the index of its
 `ElementBox` item when it has one, its own scroll slot when it is a scroll
 container, and whether it is an anonymous block box, inline content (an
 inline box, or a Lynx text element nested in another), a text node, has a
-computed `visibility` other than `visible`, or clips its descendants on both
+computed `visibility` other than `visible` (a text box: the visibility its
+text inherits from its flat-tree parent, which can be a dissolved
+`display: contents` element; a `display: contents` text box: its own), or clips its descendants on both
 axes (`RenderedBox::clips_children`: `clipped_axes` in `visual/build.rs`, the
 predicate the build pushes a clip from, returns both axes; that is a
 box other than an inline box with `overflow` other than `visible` on both axes
@@ -206,6 +208,8 @@ scroll container is its own slot and is then replaced by that slot's
 `parent`. This is where consumers
 get what is rendered and in which order: slots resolved, `display: contents`
 dissolved into the nearest box, `display: none` and skipped contents absent,
+a descendant under a flat-tree ancestor whose `content` strings replace it
+absent,
 anonymous text boxes present, a `visibility: hidden` box present without an
 item. The order is the flat tree's, not paint order and not `order`-modified;
 an absolutely positioned box hangs under its flat-tree parent box, not its

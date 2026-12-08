@@ -1173,7 +1173,9 @@ order: slots resolved, `display: contents` dissolved into the nearest box,
 block boxes present and flagged. A paragraph's layout hides the slots of
 inline boxes and nested Lynx text elements that carry no atomic box, so where
 the walk meets such a child the recorder visits that inline content and its
-inline descendants itself. Each visit of a box whose contents are laid out
+inline descendants itself, leaving out a descendant with a flat-tree ancestor,
+up to its box parent, whose CSS `content` strings replace it in the paragraph
+(the rule `paragraph::paragraph_of` applies). Each visit of a box whose contents are laid out
 (not a `Leaf`, contents not skipped, children not replaced by CSS `content`)
 also records the text nodes among its children
 (`TreeArenas::for_each_flattened_child_with_text`, the layout children with
@@ -1184,7 +1186,8 @@ strings take its place in the paragraph (Lynx's `raw-text`, whose UA rule is
 place, and its style goes into the side list below. Each `RenderedBox` (24 bytes) holds the node, its
 parent's index, its `ElementBox` item's index, its own scroll slot, and the
 anonymous, inline, text and invisible (computed `visibility` other than
-`visible`) flags, and a clips-children flag
+`visible`; for a text node, that of its flat-tree parent, whose style its text
+inherits, and for a `display: contents` text box, its own) flags, and a clips-children flag
 (`RenderedBox::clips_children`) set when `build::clipped_axes`, the predicate
 `enter_element` pushes a `ClipNode` from, clips both axes. A box clipped on one
 axis only is not flagged, because a consumer that leaves out a child lying

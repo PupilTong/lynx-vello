@@ -16,7 +16,10 @@
 //! A paragraph's layout hides the slots of the inline boxes and nested Lynx
 //! text elements that carry no atomic box, so the walk does not descend into
 //! them. Where it meets such a hidden child of its box parent, the record
-//! visits that inline content and its inline descendants itself.
+//! visits that inline content and its inline descendants itself, except one
+//! below a `display: contents` ancestor whose `content` strings replace it in
+//! the paragraph. A text box carries the visibility of the element its text
+//! inherits from, which can be a dissolved `display: contents` element.
 //!
 //! Text nodes are recorded as boxes without an item under the box that lays
 //! them out, so a consumer reads a paragraph's text from the record and its
@@ -215,14 +218,22 @@ impl Visits {
         });
     }
 
-    fn push_text<T>(&mut self, node: &Node<T>, at: u32) {
+    fn push_text<T>(&mut self, node: &Node<T>, at: u32, own: u8) {
         let tree = node.arenas();
         let mut elements = 0;
         let mut texts = 0;
         tree.for_each_flattened_child_with_text(tree.live_slot(node.id()), &mut |child| {
             let child = tree.at(child);
             if child.is_text_node() {
-                self.push(child.id(), Some(at), (elements, texts), TEXT);
+                let flags = if child.flat_parent_id() == Some(node.id()) {
+                    own
+                } else {
+                    child
+                        .flat_parent()
+                        .and_then(Node::layout_computed_style)
+                        .map_or(0, visibility_flag)
+                };
+                self.push(child.id(), Some(at), (elements, texts), TEXT | flags);
                 texts += 1;
             } else if StyleView::try_of(child)
                 .is_some_and(|view| view.display_mode() == DisplayMode::Contents)
@@ -230,7 +241,8 @@ impl Visits {
             {
                 let text_at =
                     u32::try_from(self.entries.len()).expect("a frame cannot hold 2^32 boxes");
-                self.push(child.id(), Some(at), (elements, texts), TEXT);
+                let flags = TEXT | visibility_flag(&style);
+                self.push(child.id(), Some(at), (elements, texts), flags);
                 self.generated.push((text_at, style));
                 texts += 1;
             } else {
@@ -238,6 +250,31 @@ impl Visits {
             }
         });
     }
+}
+
+fn visibility_flag(style: &ComputedValues) -> u8 {
+    if matches!(*style.get_visibility(), visibility::T::Visible) {
+        0
+    } else {
+        INVISIBLE
+    }
+}
+
+fn replaced_by_ancestor<T>(node: &Node<T>, parent: NodeId) -> bool {
+    let mut ancestor = node.flat_parent();
+    while let Some(here) = ancestor {
+        if generated_content(here).is_some() {
+            return true;
+        }
+        if here.id() == parent
+            || StyleView::try_of(here)
+                .is_none_or(|view| view.display_mode() != DisplayMode::Contents)
+        {
+            return false;
+        }
+        ancestor = here.flat_parent();
+    }
+    false
 }
 
 fn lays_out_text<T>(node: &Node<T>) -> bool {
@@ -267,9 +304,7 @@ impl BoxVisits for Visits {
             flags |= INLINE;
         }
         if let Some(style) = node.layout_computed_style() {
-            if !matches!(*style.get_visibility(), visibility::T::Visible) {
-                flags |= INVISIBLE;
-            }
+            flags |= visibility_flag(style);
             let clipped = clipped_axes(node, style);
             if clipped.x && clipped.y {
                 flags |= CLIPS_CHILDREN;
@@ -283,16 +318,13 @@ impl BoxVisits for Visits {
             self.generated.push((at, style));
         }
         if lays_out_text(node) {
-            self.push_text(node, at);
+            self.push_text(node, at, flags & INVISIBLE);
         }
     }
 
     fn visit_laid_out_by_parent<T>(&mut self, node: &Node<T>, parent: NodeId, sibling: u32) {
         let tree = node.arenas();
-        if !node.is_element()
-            || !is_inline_content(node)
-            || tree.get(parent).and_then(generated_content).is_some()
-        {
+        if !node.is_element() || !is_inline_content(node) || replaced_by_ancestor(node, parent) {
             return;
         }
         self.visit(node, Some(parent), sibling);
