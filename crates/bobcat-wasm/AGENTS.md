@@ -213,6 +213,17 @@ resulting nested module Worker.
 The library target is `cdylib` alone. With an `rlib` beside it Cargo leaves out
 the profile's LTO without a message (`docs/lto.md`, "Wasm").
 
+**Linear memory** (`docs/browser-wasm.md`, "Linear memory"). The module sets
+no initial memory size, so memory starts at its static data and grows with the
+heap; it never shrinks. `src/allocator.rs` is the crate's global allocator:
+the standard library's `dlmalloc` and spin lock for this target, growing
+memory by at least 2 MiB at a time instead of 64 KiB. `js/dom-worker.ts` reads
+the stack size core asks for from its own URL fragment (`#stack-size=<bytes>`)
+and passes it to `initSync`, and after a thread's work returns it calls
+`__wbindgen_thread_destroy`, which frees the thread's stack and TLS block,
+before closing the Worker. Linear memory has no guard page: a thread that
+outgrows its stack overwrites the heap below it.
+
 Page sources arrive through the Render Worker's own `fetch`: it registers the
 raw stylesheet and entry-MTS bytes with the `bobcat-resources` system it owns
 and calls `BobcatRenderer::load(entry_url, style_sheet_urls)`; the entry's

@@ -6,6 +6,10 @@
 //! owns its nested main-thread VM Worker and Stylo workers; no document or
 //! element-tree handle crosses the embedder boundary.
 
+#![warn(clippy::undocumented_unsafe_blocks)]
+
+#[cfg(target_arch = "wasm32")]
+mod allocator;
 #[cfg(target_arch = "wasm32")]
 mod browser;
 #[cfg(any(all(target_arch = "wasm32", feature = "explorer-module"), test))]

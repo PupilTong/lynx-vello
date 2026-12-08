@@ -608,6 +608,43 @@ creates the nested module Worker directly. Core selects
 `wasm_thread::Builder` with `cfg(target_arch = "wasm32")`; native builds select
 `std::thread::Builder`.
 
+## Linear memory
+
+Every Worker of an instance runs on one shared `WebAssembly.Memory` with a
+1 GiB maximum (`.cargo/config.toml`). The link sets no initial size: memory
+starts at the module's static data, about 2.2 MB with the Render Worker's
+1 MiB stack, and grows with the heap. A shared memory never shrinks, so an
+initial size is memory every page keeps whether it uses it or not.
+
+The global allocator (`crates/bobcat-wasm/src/allocator.rs`) is the standard
+library's own for this target, `dlmalloc` behind one spin lock, except that
+it grows memory by at least 2 MiB at a time, not by the 64 KiB page an
+allocation needs. Page-at-a-time growth, with every other allocating thread
+spinning on the lock during each `memory.grow`, delayed first paint by 3–6%
+on the cards whose heap grows by tens of megabytes; with the 2 MiB step first
+paint and steady-state CPU were the same as with a fixed 128 MiB memory.
+
+Each Worker core spawns takes its stack and its TLS block from that heap when
+it starts. The stack is sized per thread: core writes the size a thread asks
+for into its Worker script's URL fragment (`#stack-size=<bytes>`), which
+`js/dom-worker.ts` passes to wasm-bindgen's `initSync`; a thread that asks for
+none gets wasm-bindgen's 2 MiB. Stylo's workers ask for the 512 KiB its
+traversal is written for (`STYLE_THREAD_STACK_SIZE_KB`, their native size too)
+and `bobcat-alarm` for 256 KiB. `bobcat-main` and `bobcat-workers` keep
+2 MiB, since QuickJS allows itself 1 MiB of stack below the point where its
+runtime was created. Linear memory has no guard page, so a thread that
+overflows its stack writes over the heap below it instead of faulting; a size
+here is the most the thread may ever use. When a thread's work returns,
+`js/dom-worker.ts` calls `__wbindgen_thread_destroy`, which frees its stack
+and TLS block, before the Worker closes: every load ends the previous group's
+two Workers, and without the call each load kept their 4 MiB. Heap values
+the thread kept in thread-locals stay allocated, because the standard library
+runs no thread-local destructors on this target. Memory still rises slowly
+across loads: over 30 loads of the Explorer homepage, by 0.3–0.4 MB a load on
+average, in steps of the new group's stack size (1 MiB steps when those
+stacks were made 1 MiB), so the stacks each load allocates do not always fit
+the space the previous group's stacks left.
+
 ## Build and isolation
 
 Build the browser package with:

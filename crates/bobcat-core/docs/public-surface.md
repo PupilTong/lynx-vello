@@ -330,4 +330,10 @@ pool is a construction error rather than a silent clamp, reported by
 `LynxGroup::new` like any other boot failure. **Wasm takes the same path.**
 `navigator.hardwareConcurrency` reaches `StyleThreads::for_parallelism`, which
 is `Auto`'s own arithmetic, so comparable hardware gets the same pool on both
-targets and the facade does no thread arithmetic of its own.
+targets and the facade does no thread arithmetic of its own. `wasm_thread`
+ignores a builder's stack size, so on wasm32 `wasm_thread_with_stack_size`
+(`main/lib.rs`) writes it into the URL of the Worker script
+`configure_wasm_workers` installed, as `#stack-size=<bytes>`, for the
+embedder's script to hand to wasm-bindgen: the style Workers' 512 KiB that
+rayon asks for, and `bobcat-alarm`'s 256 KiB (`docs/browser-wasm.md`,
+"Linear memory").

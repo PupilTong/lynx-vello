@@ -87,7 +87,7 @@ pub(crate) enum GroupStylePool {
 }
 
 #[cfg(target_arch = "wasm32")]
-static WASM_WORKER_BOOTSTRAP: OnceLock<()> = OnceLock::new();
+static WASM_WORKER_SCRIPT: OnceLock<String> = OnceLock::new();
 
 #[cfg(target_arch = "wasm32")]
 pub fn configure_wasm_workers(worker_script_url: String) -> Result<(), EngineError> {
@@ -97,7 +97,7 @@ pub fn configure_wasm_workers(worker_script_url: String) -> Result<(), EngineErr
             message: "the worker script URL must not be empty".to_owned(),
         });
     }
-    if WASM_WORKER_BOOTSTRAP.set(()).is_err() {
+    if WASM_WORKER_SCRIPT.set(worker_script_url.clone()).is_err() {
         return Err(EngineError::Thread {
             name: "wasm worker configuration",
             message: "the Worker bootstrap was already configured".to_owned(),
@@ -107,6 +107,15 @@ pub fn configure_wasm_workers(worker_script_url: String) -> Result<(), EngineErr
         .worker_script_url(worker_script_url)
         .set_default();
     Ok(())
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn wasm_thread_with_stack_size(stack_size: usize) -> wasm_thread::Builder {
+    let builder = wasm_thread::Builder::new();
+    match WASM_WORKER_SCRIPT.get() {
+        Some(script) => builder.worker_script_url(format!("{script}#stack-size={stack_size}")),
+        None => builder,
+    }
 }
 
 pub(crate) fn spawn_group(
@@ -290,12 +299,11 @@ fn build_style_pool(
     #[cfg(target_arch = "wasm32")]
     let pool = {
         let spawn = |worker: terminus::link::StyleWorker| {
-            let mut builder = wasm_thread::Builder::new();
+            let mut builder = worker
+                .stack_size()
+                .map_or_else(wasm_thread::Builder::new, wasm_thread_with_stack_size);
             if let Some(name) = worker.name() {
                 builder = builder.name(name.to_owned());
-            }
-            if let Some(stack_size) = worker.stack_size() {
-                builder = builder.stack_size(stack_size);
             }
             builder.spawn(move || worker.run()).map(|_| ())
         };

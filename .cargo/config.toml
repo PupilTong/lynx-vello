@@ -28,8 +28,10 @@ rustflags = [
     "target-feature=+atomics,+bulk-memory,+bulk-memory-opt,+extended-const,+multivalue,+mutable-globals,+nontrapping-fptoint,+reference-types,+relaxed-simd,+sign-ext,+simd128,+tail-call",
     "-C",
     "link-arg=--shared-memory",
-    "-C",
-    "link-arg=--initial-memory=134217728",
+    # No `--initial-memory`: linear memory starts at the module's static data
+    # and grows with the heap, and a shared memory never shrinks, so an
+    # initial size is memory every page keeps whether it uses it or not.
+    # `crates/bobcat-wasm/src/allocator.rs` grows it in 2 MiB steps.
     "-C",
     "link-arg=--max-memory=1073741824",
     "-C",
