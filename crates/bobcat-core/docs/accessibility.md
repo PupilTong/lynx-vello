@@ -22,10 +22,14 @@ and its stages are `docs/observer-design.md`.
 - `bobcat_core::accesskit` re-exports the `accesskit` crate the tree is built
   with (`terminus::link::accesskit`, 0.25).
 - `LynxView::set_accessibility_active(active)` sends
-  `ToMain::AccessibilityActive`. It fails only with `EngineError::NotReady`
-  once the view is cancelled; a view may be activated before it boots.
+  `ToMain::AccessibilityActive`, carrying the group's `ObserverLink` when
+  `active` is true. It fails with `EngineError::NotReady` once the view is
+  cancelled, and with `EngineError::Thread { name: "observer", .. }` when the
+  observer thread cannot be started; then nothing is sent and the view goes
+  on. A view may be activated before it boots.
 - `LynxView::accessibility_action(request)` sends
-  `ToMain::AccessibilityAction(Box<ActionRequest>)`, with the same error.
+  `ToMain::AccessibilityAction(Box<ActionRequest>)`. It fails with
+  `EngineError::NotReady` once the view is cancelled.
 - `EngineEvent::AccessibilityUpdate(Box<accesskit::TreeUpdate>)` reaches the
   embedder from `LynxView::pump`, from `ViewNotice::AccessibilityUpdate`,
   the way `TextInputStateChanged` does: dropped once the view has failed or
@@ -44,18 +48,29 @@ and its stages are `docs/observer-design.md`.
 | --- | --- |
 | `bobcat-main` | observes the document while the view is active, takes what it recorded at the end of each settled entry and sends it; runs the actions |
 | `bobcat-observer` | one per group, while a view of the group is active: a `Mirror` and an `AccessibilityTree` per view, the derivation, the `ViewNotice` |
-| embedder | `LynxView::pump` turns the notice into `EngineEvent::AccessibilityUpdate` |
+| embedder | starts `bobcat-observer` when a view is activated and the group has none; `LynxView::pump` turns the notice into `EngineEvent::AccessibilityUpdate` |
 
-`ObserverGroup` (`src/observer/mod.rs`) is the group's handle on
-`bobcat-observer`, held by `GroupContext` on `bobcat-main` and handed to each
-view's runtime (`MainThreadRuntime::set_observer_group`, in `Page::build_realm`).
-`ObserverGroup::attach` starts the thread (`threads::ThreadBuilder`, name
-`bobcat-observer`) when it is not running and counts the view;
-`ObservedView`, which the view's `DocumentSlot::observation` holds while it
-is active, sends `Detach` when dropped, and the last one dropped joins the
-thread. So with accessibility never activated there is no thread, no
-channel and no mirror, and `settle_entry` tests one `Option`. The thread
-compiles for wasm32; nothing activates it there yet.
+`ObserverHome` (`src/observer/mod.rs`) is the group's handle on
+`bobcat-observer`, held by `GroupInner` on the embedder thread, where
+`LynxGroup::spawn` starts the group's other threads.
+`LynxView::set_accessibility_active(true)` asks it for an `ObserverLink`: the
+link of the running thread, or, when no link is alive, a thread started by
+that call (`threads::ThreadBuilder`, name `bobcat-observer`). The link
+travels in `ToMain::AccessibilityActive`, and on `bobcat-main`
+`ObserverLink::attach` makes the `ObservedView` that the view's
+`DocumentSlot::observation` holds while it is active; an activation of a view
+that is already active drops its link. `ObservedView` sends `Detach` when
+dropped. The home holds the thread only weakly, so the thread runs while an
+`ObservedView` or an activation message on its way holds a link, and dropping
+the last link closes the channel and joins the thread; nothing counts views.
+So with accessibility never activated there is no thread, no channel and no
+mirror, and `settle_entry` tests one `Option`.
+
+The embedder thread starts it because of wasm32. There an engine thread is a
+Web Worker created by the Worker that asks for it, and a Worker that does not
+return to its event loop, as `bobcat-main` does not, cannot start one:
+started from `bobcat-main`, the observer Worker never ran (Chrome 158). The
+thread compiles for wasm32; nothing activates it there yet.
 
 ## Messages
 
@@ -126,10 +141,11 @@ every view attached at that moment as `EngineEvent::Panicked`, with the
 context "the observer thread panicked" (`realm::policy::observer_panic`); as
 for a panic on `bobcat-main`, the view ends. The thread then sets its
 `trapped` flag and unwinds. A view that activates while the trapped thread
-is still held by an attached view is told the same at once, and so is a view
-whose activation finds that the thread cannot be spawned. Once every attached
-view has let go, the thread is joined and a later activation starts a new
-one. On wasm32 with `panic = "abort"` no hook reports it.
+is still held by an attached view is told the same at once. Once every
+attached view has let go, the thread is joined and a later activation starts
+a new one. On wasm32 with `panic = "abort"` no hook reports it. A thread that
+cannot be started is not a panic: `set_accessibility_active` returns the
+error and the view goes on.
 
 ## Lynx semantics
 

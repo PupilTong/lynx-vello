@@ -55,8 +55,8 @@ of the realm that fetched; and each `<frame>` card's completed load, which
 the main-thread flush binding — and
 `threads.rs` what the engine's threads are spawned and joined with
 (`ThreadBuilder`, `ThreadJoin`), and `observer/` the `bobcat-observer` thread: the per-group thread
-`bobcat-main` starts while a view's DOM has a consumer, the messages it
-receives and its loop (`docs/accessibility.md`).
+that runs while a view's DOM has a consumer, started on the embedder thread,
+the messages it receives and its loop (`docs/accessibility.md`).
 
 ## Topics
 

@@ -47,9 +47,11 @@ failing the group: every view then fails its startup with it
 worker runtime ends with `Failed`.
 
 A group has a third thread only while one of its views has a consumer of its
-DOM (accessibility today): `bobcat-observer`, which `bobcat-main` starts and
-joins (`src/observer/`, `docs/accessibility.md`). It runs no JavaScript and
-holds no `JsThread`.
+DOM (accessibility today): `bobcat-observer`, which the first
+`LynxView::set_accessibility_active(true)` of the group starts on the
+embedder thread and which is joined when the last such view lets go
+(`src/observer/`, `docs/accessibility.md`). It runs no JavaScript and holds
+no `JsThread`.
 
 **Both engine threads are a `jobs.rs` `JsThread`: a tokio `current_thread`
 runtime with a `LocalSet`, plus a FIFO of jobs its top loop runs between two

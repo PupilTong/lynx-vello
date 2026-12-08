@@ -63,19 +63,24 @@ adapter in process, local walltime:
 
 | Thread | Owns | Does for this feature |
 | --- | --- | --- |
-| document (`bobcat-main`) | `Document`, the realm | pushes DOM operations at the change funnels while observed; sends the batch, a newly committed frame and changed scroll offsets at the end of each settled entry; one snapshot on attach; starts and joins the observer thread; answers requests that need the document or JavaScript (today: the accessibility actions) |
+| document (`bobcat-main`) | `Document`, the realm | pushes DOM operations at the change funnels while observed; sends the batch, a newly committed frame and changed scroll offsets at the end of each settled entry; one snapshot on attach; holds the observer thread's link while a view is observed; answers requests that need the document or JavaScript (today: the accessibility actions) |
 | observer (`bobcat-observer`) | one `Mirror` per observed view, the consumers' state | applies batches; joins the mirror with the committed frame; derives accessibility updates; later, hosts the devtools protocol |
-| embedder | `Painter`, the platform adapters | applies `accesskit::TreeUpdate`s; forwards assistive-technology actions |
+| embedder | `Painter`, the platform adapters | starts the observer thread when a view gets its first consumer and the group has none; applies `accesskit::TreeUpdate`s; forwards assistive-technology actions |
 
 The observer thread exists only while a view of its group has a consumer
 (accessibility active; later, a devtools frontend attached). With no
 consumer there is no thread, no channel, no mirror, and the document does no
 observation work beyond one branch at each funnel and one `Option` test in
 `settle_entry`. As built in stage 4 (`crates/bobcat-core/src/observer/`,
-`crates/bobcat-core/docs/accessibility.md`): the group's `ObserverGroup` on
-`bobcat-main` spawns `bobcat-observer` at the first attach and joins it when
-the last attached view lets go or the group ends; a panic on it is reported
-to every attached view as `EngineEvent::Panicked`.
+`crates/bobcat-core/docs/accessibility.md`): the group's `ObserverHome` on
+the embedder thread starts `bobcat-observer` when a view is activated and no
+link to a running thread is alive, and holds that thread only weakly; each
+observed view on `bobcat-main` holds an `ObserverLink`, and the thread is
+joined when the last link is dropped. The embedder thread starts it, as it
+starts the group's other threads, because on wasm32 a thread is a Web Worker
+created by the Worker that asks for it, and `bobcat-main`, which never
+returns to its event loop, cannot start one. A panic on the observer thread
+is reported to every attached view as `EngineEvent::Panicked`.
 
 ## Document part: DOM operations
 
@@ -422,11 +427,12 @@ moved.
   notices: an update derived from an entry's batch is posted from the
   observer thread, after the notices `bobcat-main` posted in the same entry
   and possibly after those of later entries.
-- A spawn failure of `bobcat-observer`, and an activation while a trapped
-  thread is still held by another view, are reported as
-  `EngineEvent::Panicked`, which ends the view; there is no nonfatal event
-  for it. On wasm32 with `panic = "abort"`, a panic on the thread has no hook
-  reporting it, as nothing activates the thread there yet.
+- An activation while a trapped thread is still held by another view is
+  reported as `EngineEvent::Panicked`, which ends the view; there is no
+  nonfatal event for it. (A spawn failure of `bobcat-observer` is returned by
+  `LynxView::set_accessibility_active` and leaves the view running.) On
+  wasm32 with `panic = "abort"`, a panic on the thread has no hook reporting
+  it, as nothing activates the thread there yet.
 - A scroll runs the pass over every box of the frame, not only the scrolled
   container's subtree; restricting it is decided after measuring real cards.
 - One observer thread per group is assumed; wasm, where every thread is a Web
