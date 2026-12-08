@@ -47,8 +47,7 @@ enforced by a crate-local `#![warn(clippy::undocumented_unsafe_blocks)]` in
 `bobcat-cli` (which now holds no `unsafe` at all, the lint standing as a bar
 for any that arrives) and in `terminus` (its five — `ArenaBox`'s shared and
 exclusive lending and its free, the node backpointer deref, `ensure_data` —
-and one test-only block that hands wgpu a bare `CAMetalLayer`), and in
-`bobcat-wasm` (its global allocator, `src/allocator.rs`). The lint is still crate-local
+and one test-only block that hands wgpu a bare `CAMetalLayer`). The lint is still crate-local
 rather than workspace-wide because `quickjs-rust-bridge` (133 blocks) is the
 last holdout and is being restructured separately; raising it there is what
 would let this move into `[workspace.lints.clippy]`.

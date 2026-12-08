@@ -213,11 +213,9 @@ resulting nested module Worker.
 The library target is `cdylib` alone. With an `rlib` beside it Cargo leaves out
 the profile's LTO without a message (`docs/lto.md`, "Wasm").
 
-**Linear memory** (`docs/browser-wasm.md`, "Linear memory"). The module sets
-no initial memory size, so memory starts at its static data and grows with the
-heap; it never shrinks. `src/allocator.rs` is the crate's global allocator:
-the standard library's `dlmalloc` and spin lock for this target, growing
-memory by at least 2 MiB at a time instead of 64 KiB. `js/dom-worker.ts` reads
+**Linear memory** (`docs/browser-wasm.md`, "Linear memory"). The module's
+memory starts at 32 MiB (`.cargo/config.toml`) and never shrinks; past that the
+standard library's allocator grows it 64 KiB at a time. `js/dom-worker.ts` reads
 the stack size core asks for from its own URL fragment (`#stack-size=<bytes>`)
 and passes it to `initSync`, and after a thread's work returns it calls
 `__wbindgen_thread_destroy`, which frees the thread's stack and TLS block,

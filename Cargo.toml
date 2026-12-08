@@ -107,9 +107,6 @@ tower = "0.5.3"
 url = "2"
 percent-encoding = "2"
 zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-# `bobcat-wasm`'s global allocator: the standard library's own for
-# wasm32-unknown-unknown, with linear memory grown in larger steps.
-dlmalloc = "0.2.14"
 js-sys = "0.3"
 libc = "0.2.186"
 libloading = "0.8"

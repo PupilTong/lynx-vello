@@ -616,23 +616,24 @@ creates the nested module Worker directly. Core selects
 
 ## Linear memory
 
-Every Worker of an instance runs on one shared `WebAssembly.Memory` with a
-1 GiB maximum (`.cargo/config.toml`). The link sets no initial size: memory
-starts at the module's static data, about 2.2 MB with the Render Worker's
-1 MiB stack, and grows with the heap. A shared memory never shrinks, so an
-initial size is memory every page keeps whether it uses it or not.
+Every Worker of an instance runs on one shared `WebAssembly.Memory`: 32 MiB
+initial, 1 GiB maximum (`.cargo/config.toml`). A shared memory never shrinks,
+so the initial size is memory every page keeps whether it uses it or not. The
+allocator is the standard library's for this target, `dlmalloc` behind one
+spin lock: it takes the initial memory above the static data (about 2.2 MB
+with the Render Worker's 1 MiB stack) as its first chunk, and past it grows
+memory by the 64 KiB page an allocation needs, every other allocating thread
+spinning on the lock during each `memory.grow`.
 
-The global allocator (`crates/bobcat-wasm/src/allocator.rs`) is the standard
-library's own for this target, `dlmalloc` behind one spin lock, except that
-it grows memory by at least 2 MiB at a time, not by the 64 KiB page an
-allocation needs. Page-at-a-time growth, with every other allocating thread
-spinning on the lock during each `memory.grow`, delayed first paint by 3–6%
-on the cards whose heap grows by tens of megabytes; with the 2 MiB step first
-paint and steady-state CPU were the same as with a fixed 128 MiB memory. The
-standard library's allocator over a 32 MiB initial memory, the alternative
-without an allocator of our own, made every page hold 32 MiB and still slowed
-the first paint of a 10,000-item list by 2.9% (28 runs, p = 0.007); the user
-kept this allocator (ruling of 2026-12-08).
+Measured on 2026-12-08 in Chrome at 390×844, device-pixel ratio 3: 32 MiB
+holds the Explorer homepage and 26 of the 32 showcase bundles without
+growing; the heaviest, ten-thousand-long-list, ends at 86.9 MB. With no
+initial size, page-at-a-time growth delayed first paint by 3–6% on the cards
+whose heap grows by tens of megabytes; with 32 MiB only the first paint of
+ten-thousand-long-list stayed slower than with a fixed 128 MiB, by 2.9% (28
+rotated runs, p = 0.007). An allocator of our own that grows memory 2 MiB at a
+time removed that difference and let light pages use 14–22 MB; by user ruling
+of 2026-12-08 the standard library's allocator was kept instead.
 
 Each Worker core spawns takes its stack and its TLS block from that heap when
 it starts. The stack is sized per thread: core writes the size a thread asks
@@ -658,8 +659,8 @@ reachable, and it now leaves the list when the view's task ends, as the
 worker thread's does when that thread's loop returns. Before that, every load
 kept the previous page: 0.2 MB a load for the Explorer homepage, about 2 MB
 after a page of 5,000 list items. Over 30 loads of the homepage the live heap
-now stays at 12.0–12.1 MB and memory at 20.6 MB from the sixth load on; what
-an ended thread still leaves is about 1 KB of its own thread-locals.
+now stays at 12.0–12.1 MB and memory at 32 MiB; what an ended thread still
+leaves is about 1 KB of its own thread-locals.
 
 ## Build and isolation
 

@@ -31,8 +31,6 @@ bobcat-source = { workspace = true }
 # streamed), `WebSocket`, the Render Worker's image decoders, and the code
 # cache's store in the Cache API.
 bytes = { workspace = true }
-# `src/allocator.rs`, the global allocator.
-dlmalloc = { workspace = true }
 http = { workspace = true }
 js-sys = { workspace = true }
 parking_lot_core = { workspace = true }
