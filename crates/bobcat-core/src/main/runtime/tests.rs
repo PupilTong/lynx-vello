@@ -13277,7 +13277,8 @@ fn element_animate_runs_a_script_animation_on_the_document_timeline() {
 #[test]
 fn a_document_created_after_activation_is_observed() {
     let (mut js, mut runtime, elements, mut far) = runtime_over_watching_names(ingredients());
-    runtime.set_accessibility_active(true);
+    let home = crate::observer::ObserverHome::default();
+    runtime.set_accessibility_active(Some(home.link().expect("the observer thread starts")));
     assert!(elements.slot.borrow().document.is_none());
     runtime
         .run_main_thread_script(

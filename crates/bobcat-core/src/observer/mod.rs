@@ -14,12 +14,19 @@
 //!
 //! One thread per group, as for `bobcat-workers`, because its work per view
 //! is short and the views of a group take turns on `bobcat-main` anyway. It
-//! is started by the first view that gets a consumer and joined when the last
+//! is started by the first view that gets a consumer and ends when the last
 //! one lets go, so a group in which nothing observes has no thread, no
-//! channel and no mirror, and its documents record nothing. The thread is
-//! owned by `bobcat-main`, through the group's `ObserverGroup`, because only
-//! that thread knows when a view gains or loses a consumer; nothing else
-//! sends to it.
+//! channel and no mirror, and its documents record nothing.
+//!
+//! The thread is started on the thread that asks a view for a consumer, the
+//! embedder's, where `LynxGroup::spawn` starts every other engine thread. On
+//! wasm32 each engine thread is a Worker started by the Worker that asks for
+//! it, and a Worker that never returns to its event loop, as `bobcat-main`
+//! does not, cannot start one. So the group's handle on the embedder thread
+//! holds the running thread only weakly: each observed view on `bobcat-main`
+//! holds it, as does an activation on its way there, and the thread ends and
+//! is joined when the last of them is dropped. No one counts views, and the
+//! thread holds no handle to itself.
 //!
 //! Offsets are sent whole, as the list of scroll containers whose adopted
 //! offset differs from the committed frame's, and only when that list
@@ -36,16 +43,16 @@ mod tests;
 mod thread;
 
 use std::cell::RefCell;
-use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Weak};
 
 use terminus::link::observe::{Interest, Operations};
 use terminus::link::{CommittedFrame, Document, NodeId, Vector2D};
 
 use crate::link::HostOutbox;
 use crate::threads::{ThreadBuilder, ThreadJoin};
+use crate::view::EngineError;
 
 type ViewKey = u64;
 
@@ -71,42 +78,81 @@ pub(crate) struct Commit {
     offsets: Option<Vec<(NodeId, Vector2D<f32>)>>,
 }
 
-#[derive(Clone, Default)]
-pub(crate) struct ObserverGroup(Rc<RefCell<GroupState>>);
-
 #[derive(Default)]
-struct GroupState {
-    running: Option<Running>,
-    next_view: ViewKey,
+pub(crate) struct ObserverHome {
+    running: RefCell<Weak<LinkState>>,
+    #[cfg(test)]
+    spawns: std::cell::Cell<usize>,
 }
 
-struct Running {
+impl ObserverHome {
+    pub(crate) fn link(&self) -> Result<ObserverLink, EngineError> {
+        if let Some(state) = self.running.borrow().upgrade() {
+            return Ok(ObserverLink(state));
+        }
+        let link = ObserverLink::spawn()?;
+        *self.running.borrow_mut() = Arc::downgrade(&link.0);
+        #[cfg(test)]
+        self.spawns.set(self.spawns.get() + 1);
+        Ok(link)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_running(&self) -> bool {
+        self.running.borrow().strong_count() > 0
+    }
+
+    #[cfg(test)]
+    pub(crate) fn spawns(&self) -> usize {
+        self.spawns.get()
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct ObserverLink(Arc<LinkState>);
+
+struct LinkState {
     sender: Sender<ToObserver>,
     trapped: Arc<AtomicBool>,
-    views: usize,
+    next_view: AtomicU64,
     _thread: ThreadJoin,
 }
 
-impl ObserverGroup {
-    pub(crate) fn attach(&self, outbox: HostOutbox) -> Result<ObservedView, String> {
-        let mut state = self.0.borrow_mut();
-        if state.running.is_none() {
-            state.running = Some(spawn()?);
-        }
-        state.next_view += 1;
-        let view = state.next_view;
-        let running = state.running.as_mut().expect("started above");
-        if running.trapped.load(Ordering::Acquire)
-            || running
+impl ObserverLink {
+    fn spawn() -> Result<Self, EngineError> {
+        let (sender, messages) = channel();
+        let trapped = Arc::new(AtomicBool::new(false));
+        let thread = ThreadBuilder::new()
+            .name("bobcat-observer".to_owned())
+            .spawn({
+                let trapped = Arc::clone(&trapped);
+                move || thread::run(&messages, &trapped)
+            })
+            .map_err(|error| EngineError::Thread {
+                name: "observer",
+                message: error.to_string(),
+            })?;
+        Ok(Self(Arc::new(LinkState {
+            sender,
+            trapped,
+            next_view: AtomicU64::new(0),
+            _thread: ThreadJoin::new(thread),
+        })))
+    }
+
+    pub(crate) fn attach(self, outbox: HostOutbox) -> Result<ObservedView, String> {
+        let view = self.0.next_view.fetch_add(1, Ordering::Relaxed) + 1;
+        if self.0.trapped.load(Ordering::Acquire)
+            || self
+                .0
                 .sender
                 .send(ToObserver::Attach { view, outbox })
                 .is_err()
         {
             return Err("the observer thread panicked before this view attached".to_owned());
         }
-        running.views += 1;
         Ok(ObservedView {
-            group: self.clone(),
+            link: self,
             view,
             snapshot: false,
             commit: None,
@@ -114,51 +160,13 @@ impl ObserverGroup {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn is_running(&self) -> bool {
-        self.0.borrow().running.is_some()
-    }
-
     fn send(&self, message: ToObserver) {
-        if let Some(running) = &self.0.borrow().running {
-            let _ = running.sender.send(message);
-        }
+        let _ = self.0.sender.send(message);
     }
-
-    fn release(&self) {
-        let mut state = self.0.borrow_mut();
-        let Some(running) = state.running.as_mut() else {
-            return;
-        };
-        running.views -= 1;
-        if running.views == 0 {
-            let running = state.running.take();
-            drop(state);
-            drop(running);
-        }
-    }
-}
-
-fn spawn() -> Result<Running, String> {
-    let (sender, messages) = channel();
-    let trapped = Arc::new(AtomicBool::new(false));
-    let thread = ThreadBuilder::new()
-        .name("bobcat-observer".to_owned())
-        .spawn({
-            let trapped = Arc::clone(&trapped);
-            move || thread::run(&messages, &trapped)
-        })
-        .map_err(|error| format!("the observer thread did not start: {error}"))?;
-    Ok(Running {
-        sender,
-        trapped,
-        views: 0,
-        _thread: ThreadJoin::new(thread),
-    })
 }
 
 pub(crate) struct ObservedView {
-    group: ObserverGroup,
+    link: ObserverLink,
     view: ViewKey,
     snapshot: bool,
     commit: Option<u64>,
@@ -194,7 +202,7 @@ impl ObservedView {
         if let Some(frame) = &frame {
             self.commit = Some(frame.commit_id());
         }
-        self.group.send(ToObserver::Commit(Box::new(Commit {
+        self.link.send(ToObserver::Commit(Box::new(Commit {
             view: self.view,
             operations,
             frame,
@@ -204,14 +212,13 @@ impl ObservedView {
 
     #[cfg(test)]
     pub(crate) fn sync(&self, reply: Sender<bool>) {
-        self.group.send(ToObserver::Sync(reply));
+        self.link.send(ToObserver::Sync(reply));
     }
 }
 
 impl Drop for ObservedView {
     fn drop(&mut self) {
-        self.group.send(ToObserver::Detach { view: self.view });
-        self.group.release();
+        self.link.send(ToObserver::Detach { view: self.view });
     }
 }
 

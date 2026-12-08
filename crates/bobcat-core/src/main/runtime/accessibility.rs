@@ -15,19 +15,15 @@ use super::{CLICK_EVENT, DocumentSlot, MainThreadError, MainThreadRuntime, TAP_E
 use crate::link::InputEventPayload;
 use crate::main::quickjs::ScriptRuntime;
 use crate::main::tree::accessibility;
-use crate::observer::ObserverGroup;
+use crate::observer::ObserverLink;
 use crate::threads::platform_script_error;
 use crate::view::EngineEvent;
 
 const ACCESSIBILITY_POINTER: PointerId = PointerId::MAX;
 
 impl MainThreadRuntime {
-    pub(crate) fn set_observer_group(&mut self, group: ObserverGroup) {
-        self.slot.borrow_mut().observers = group;
-    }
-
-    pub(crate) fn set_accessibility_active(&mut self, active: bool) {
-        self.slot.borrow_mut().set_accessibility_active(active);
+    pub(crate) fn set_accessibility_active(&mut self, link: Option<ObserverLink>) {
+        self.slot.borrow_mut().set_accessibility_active(link);
     }
 
     #[cfg(test)]
@@ -105,20 +101,20 @@ impl MainThreadRuntime {
 }
 
 impl DocumentSlot {
-    fn set_accessibility_active(&mut self, active: bool) {
-        if active == self.observation.is_some() {
+    fn set_accessibility_active(&mut self, link: Option<ObserverLink>) {
+        if link.is_some() == self.observation.is_some() {
             return;
         }
-        if !active {
+        let Some(link) = link else {
             self.observation = None;
             if let Some(document) = self.document.as_mut() {
                 document.unobserve();
                 document.set_box_tree_recorded(false);
             }
             return;
-        }
+        };
         let outbox = self.outbox.host_outbox(self.outbox.token().clone());
-        match self.observers.attach(outbox) {
+        match link.attach(outbox) {
             Ok(mut observed) => {
                 if let Some(document) = self.document.as_mut() {
                     observed.observe(document, accessibility_interest());
@@ -161,7 +157,7 @@ impl DocumentSlot {
             match &self.observation {
                 Some(observed) => observed.sync(reply),
                 None => {
-                    let _ = reply.send(self.observers.is_running());
+                    let _ = reply.send(false);
                 }
             }
         }

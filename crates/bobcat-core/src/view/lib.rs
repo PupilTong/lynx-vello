@@ -32,6 +32,7 @@ pub use crate::main::configure_wasm_workers;
 use crate::main::tree::PageConfig;
 use crate::main::{GroupLink, GroupStylePool, build_shared_style_pool, spawn_group};
 use crate::native_module::{NativeModule, NativeModuleTable};
+use crate::observer::ObserverHome;
 use crate::performance::{
     EntryTypes, ExtraTiming, JsBlockingConfig, LongTaskConfig, MemoryConfig, MonitorTask,
     PerformanceEntry, PipelineRegistry, TimeOrigin,
@@ -318,6 +319,7 @@ struct GroupInner {
     #[expect(dead_code, reason = "held to wait for bobcat-main on drop")]
     home: ThreadJoin,
     workers: WorkerHome,
+    observers: ObserverHome,
 }
 
 impl fmt::Debug for LynxGroup {
@@ -379,6 +381,7 @@ impl LynxGroup {
                 attach,
                 home,
                 workers,
+                observers: ObserverHome::default(),
             }),
         };
         #[cfg(target_arch = "wasm32")]
@@ -607,7 +610,6 @@ pub struct LynxView<F: ResourceFetcher> {
     performance_generation: u64,
     #[cfg(feature = "devtools")]
     devtools: Option<RefCell<std::sync::Weak<crate::devtools::Outlet>>>,
-    #[expect(dead_code, reason = "held to keep the group's thread alive")]
     group: Rc<GroupInner>,
 }
 
@@ -710,9 +712,14 @@ impl<F: ResourceFetcher + 'static> LynxView<F> {
         if self.cancel.is_cancelled() {
             return Err(EngineError::NotReady);
         }
+        let link = if active {
+            Some(self.group.observers.link()?)
+        } else {
+            None
+        };
         self.seat
             .commands
-            .send(ToMain::AccessibilityActive(active))
+            .send(ToMain::AccessibilityActive(link))
             .map_err(|_| EngineError::NotReady)
     }
 
@@ -1072,6 +1079,11 @@ impl<F: ResourceFetcher + 'static> LynxView<F> {
         receiver
             .recv_timeout(std::time::Duration::from_secs(30))
             .ok()
+            .map(|_| self.group.observers.is_running())
+    }
+
+    pub(crate) fn observer_spawns(&self) -> usize {
+        self.group.observers.spawns()
     }
 }
 

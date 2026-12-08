@@ -93,7 +93,6 @@ fn group_over(
         workers: WorkerFactory::new(workers, Arc::default()),
         thread: thread.clone(),
         gc: Rc::new(DeferredGc::new()),
-        observers: crate::observer::ObserverGroup::default(),
     };
     (Rc::new(context), commands)
 }

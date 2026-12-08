@@ -294,7 +294,7 @@ impl Page {
                 }
             }
             ToMain::TextInputSource(source) => runtime.set_text_input_source(source),
-            ToMain::AccessibilityActive(active) => runtime.set_accessibility_active(active),
+            ToMain::AccessibilityActive(link) => runtime.set_accessibility_active(link),
             ToMain::AccessibilityAction(request) => {
                 for error in runtime.perform_accessibility_action(js, &request) {
                     policy::report(self, Scene::Listener, error.into_script_error());
@@ -406,7 +406,6 @@ impl Page {
             Ok(opened) => opened,
             Err(error) => return Some(Err(error.into_script_error())),
         };
-        runtime.set_observer_group(self.context.observers.clone());
         if self.outbox.is_cancelled() {
             return None;
         }

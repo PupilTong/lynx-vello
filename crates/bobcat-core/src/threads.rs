@@ -3,9 +3,9 @@
 //!
 //! There are three: `bobcat-main`, which carries a group's view realms,
 //! `bobcat-workers`, which carries the same group's worker realms, and
-//! `bobcat-observer`, which `bobcat-main` starts while a view of the group
-//! has a consumer of its DOM (`observer/`). Each is spawned with
-//! [`ThreadBuilder`] and joined through [`ThreadJoin`].
+//! `bobcat-observer`, which runs while a view of the group has a consumer of
+//! its DOM (`observer/`). All three are started on the embedder's thread;
+//! each is spawned with [`ThreadBuilder`] and joined through [`ThreadJoin`].
 //!
 //! Parking is deliberately not here. Each runs a tokio runtime of its own and
 //! parks in its scheduler, so what is left in common is only [`ThreadJoin`] —

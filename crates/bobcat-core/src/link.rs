@@ -185,7 +185,7 @@ pub(crate) enum ToMain {
     },
     Vsync(f64),
     Edit(terminus::link::editing::Command),
-    AccessibilityActive(bool),
+    AccessibilityActive(Option<crate::observer::ObserverLink>),
     AccessibilityAction(Box<terminus::link::accesskit::ActionRequest>),
     TextInputSource(crate::editing::TextInputSource),
     DeviceSize(crate::view::DeviceSize),

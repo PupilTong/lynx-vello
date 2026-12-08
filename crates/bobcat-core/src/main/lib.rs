@@ -76,7 +76,6 @@ struct GroupContext {
     workers: WorkerFactory,
     thread: JsThreadHandle,
     gc: Rc<page::DeferredGc>,
-    observers: crate::observer::ObserverGroup,
 }
 
 pub(crate) enum GroupStylePool {
@@ -166,7 +165,6 @@ fn run_group(style_pool: GroupStylePool, link: GroupLink) {
         workers: WorkerFactory::new(workers, workers_trapped),
         thread: thread.handle(),
         gc: Rc::new(page::DeferredGc::new()),
-        observers: crate::observer::ObserverGroup::default(),
     });
     thread.run(group_task(context, attach));
     drop(thread);

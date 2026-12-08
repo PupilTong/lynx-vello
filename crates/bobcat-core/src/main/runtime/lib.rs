@@ -794,7 +794,6 @@ struct DocumentSlot {
     pending_flags: Vec<Arc<str>>,
     native_pipelines: Vec<u64>,
     content_detection: bool,
-    observers: crate::observer::ObserverGroup,
     observation: Option<crate::observer::ObservedView>,
     #[cfg(test)]
     observer_syncs: Vec<std::sync::mpsc::Sender<bool>>,
@@ -869,7 +868,6 @@ impl DocumentSlot {
             pending_flags: Vec::new(),
             native_pipelines: Vec::new(),
             content_detection: false,
-            observers: crate::observer::ObserverGroup::default(),
             observation: None,
             #[cfg(test)]
             observer_syncs: Vec::new(),

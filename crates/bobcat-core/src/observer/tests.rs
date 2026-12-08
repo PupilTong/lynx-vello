@@ -1,27 +1,34 @@
-//! The observer thread's lifetime and its trap, without a view: a group
-//! handle, a detached outbox per attached view, and a test message that
-//! makes the thread panic.
+//! The observer thread's lifetime and its trap, without a view: a group's
+//! home, a detached outbox per attached view, and a test message that makes
+//! the thread panic.
 
 use std::sync::Arc;
 
-use super::{ObserverGroup, ToObserver};
+use super::{ObserverHome, ToObserver};
 use crate::EngineEvent;
 use crate::link::{ViewNotice, detached_outbox};
 use crate::view::NoWakeup;
 
 #[test]
 fn a_trap_is_reported_to_every_attached_view_and_refuses_later_ones() {
-    let group = ObserverGroup::default();
+    let home = ObserverHome::default();
     let (first, mut first_end) = detached_outbox(Arc::new(NoWakeup));
     let (second, mut second_end) = detached_outbox(Arc::new(NoWakeup));
-    let first = group
+    let first = home
+        .link()
+        .expect("the thread starts")
         .attach(first.host_outbox(first.token().clone()))
-        .expect("the thread starts");
-    let second = group
+        .expect("the view attaches");
+    let second = home
+        .link()
+        .expect("the thread is running")
         .attach(second.host_outbox(second.token().clone()))
-        .expect("the thread is running");
-    assert!(group.is_running());
-    group.send(ToObserver::Panic);
+        .expect("the view attaches");
+    assert!(home.is_running());
+    assert_eq!(home.spawns(), 1);
+    home.link()
+        .expect("the thread is running")
+        .send(ToObserver::Panic);
     for notices in [&mut first_end.notices, &mut second_end.notices] {
         match notices.blocking_recv() {
             Some(ViewNotice::Engine(EngineEvent::Panicked(error))) => {
@@ -36,18 +43,22 @@ fn a_trap_is_reported_to_every_attached_view_and_refuses_later_ones() {
     }
     let (third, _third_end) = detached_outbox(Arc::new(NoWakeup));
     assert!(
-        group
+        home.link()
+            .expect("the trapped thread's link is still held")
             .attach(third.host_outbox(third.token().clone()))
             .is_err()
     );
     drop(first);
-    assert!(group.is_running());
+    assert!(home.is_running());
     drop(second);
-    assert!(!group.is_running(), "joined once the last view let go");
+    assert!(!home.is_running(), "joined once the last view let go");
     let (fourth, _fourth_end) = detached_outbox(Arc::new(NoWakeup));
-    let fourth = group
+    let fourth = home
+        .link()
+        .expect("a later view starts a new thread")
         .attach(fourth.host_outbox(fourth.token().clone()))
-        .expect("a later view starts a new thread");
+        .expect("the view attaches");
+    assert_eq!(home.spawns(), 2);
     drop(fourth);
-    assert!(!group.is_running());
+    assert!(!home.is_running());
 }

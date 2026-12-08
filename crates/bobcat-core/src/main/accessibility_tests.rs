@@ -551,3 +551,42 @@ fn two_views_of_one_group_are_observed_independently() {
     activate(&second, false);
     assert!(!sync(&second), "the last view let go");
 }
+
+#[test]
+fn active_views_of_one_group_share_one_observer_thread() {
+    let group = block_on(LynxGroup::new(
+        std::sync::Arc::new(NoWakeup),
+        StyleThreads::Sequential,
+    ))
+    .expect("the group starts");
+    let mut first = spec().boot_in(&group);
+    let mut second = spec().boot_in(&group);
+    assert_eq!(first.view.observer_spawns(), 0);
+    activate(&first, true);
+    activate(&second, true);
+    let mut seen = Accessibility::default();
+    seen.wait(&mut first, "for the first view", |_| true);
+    let mut other = Accessibility::default();
+    other.wait(&mut second, "for the second view", |_| true);
+    assert_eq!(first.view.observer_spawns(), 1, "one thread for both views");
+
+    activate(&first, true);
+    assert!(sync(&first));
+    assert_eq!(
+        first.view.observer_spawns(),
+        1,
+        "a repeated activation spawns nothing"
+    );
+    assert_eq!(seen.take(&mut first), 0, "nor attaches again");
+
+    activate(&first, false);
+    assert!(sync(&first), "the second view keeps the thread");
+    activate(&second, false);
+    assert!(!sync(&second), "the thread ends with the last active view");
+
+    activate(&second, true);
+    let mut again = Accessibility::default();
+    again.wait(&mut second, "after a later activation", |_| true);
+    assert!(sync(&second));
+    assert_eq!(second.view.observer_spawns(), 2, "a new thread");
+}
