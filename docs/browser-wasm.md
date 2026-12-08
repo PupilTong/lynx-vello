@@ -628,7 +628,11 @@ it grows memory by at least 2 MiB at a time, not by the 64 KiB page an
 allocation needs. Page-at-a-time growth, with every other allocating thread
 spinning on the lock during each `memory.grow`, delayed first paint by 3–6%
 on the cards whose heap grows by tens of megabytes; with the 2 MiB step first
-paint and steady-state CPU were the same as with a fixed 128 MiB memory.
+paint and steady-state CPU were the same as with a fixed 128 MiB memory. The
+standard library's allocator over a 32 MiB initial memory, the alternative
+without an allocator of our own, made every page hold 32 MiB and still slowed
+the first paint of a 10,000-item list by 2.9% (28 runs, p = 0.007); the user
+kept this allocator (ruling of 2026-12-08).
 
 Each Worker core spawns takes its stack and its TLS block from that heap when
 it starts. The stack is sized per thread: core writes the size a thread asks

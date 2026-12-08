@@ -10,6 +10,11 @@
 //! megabytes (about 1,300 grows for 80 MB); with a 2 MiB step first paint was
 //! the same as with a fixed 128 MiB memory. The step leaves at most 2 MiB
 //! unused above the heap.
+//!
+//! The standard library's allocator over a 32 MiB initial memory was measured
+//! instead: every page then held 32 MiB, against 14–22 MB for most cards here,
+//! and the first paint of a 10,000-item list was 2.9% slower. The user kept
+//! this allocator (ruling of 2026-12-08).
 
 #![expect(unsafe_code, reason = "a global allocator over linear memory")]
 
