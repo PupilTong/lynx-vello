@@ -515,7 +515,7 @@ fn a_transformed_box_answers_its_transformed_bounding_rectangle() {
 }
 
 #[test]
-fn the_record_is_absent_while_off_and_shared_by_a_paint_only_commit() {
+fn the_record_is_absent_while_off_shared_by_a_paint_only_commit_and_dropped_by_the_next_build() {
     let mut doc = Doc::with_css("page { display: flex; width: 800px; height: 600px; }");
     let root = doc.root;
     doc.el(root, "view");
@@ -538,6 +538,13 @@ fn the_record_is_absent_while_off_and_shared_by_a_paint_only_commit() {
     assert!(Arc::ptr_eq(repainted.box_tree().expect("recorded"), &tree));
 
     doc.dom.set_box_tree_recorded(false);
+    assert!(!doc.dom.box_tree_recorded());
+    assert!(!doc.dom.needs_render());
+    let kept = doc.dom.commit();
+    assert_eq!(kept.commit_id(), repainted.commit_id());
+    assert!(Arc::ptr_eq(kept.box_tree().expect("kept"), &tree));
+
+    doc.dom.set_inline_style(root, "width: 600px");
     assert!(doc.dom.commit().box_tree().is_none());
 }
 

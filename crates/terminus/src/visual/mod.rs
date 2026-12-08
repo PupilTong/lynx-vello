@@ -969,7 +969,9 @@ impl<T> Document<T> {
         let painter = self.painter.get_mut();
         if painter.records_box_tree() != recorded {
             painter.set_records_box_tree(recorded);
-            self.note_visual_mutation();
+            if recorded {
+                self.note_visual_mutation();
+            }
         }
     }
 
