@@ -381,6 +381,7 @@ impl WindowGraphics {
     pub(super) fn forget_target(&mut self) {
         self.filters.forget();
         self.fragments.forget(&mut self.raster);
+        self.raster.forget();
         self.target = None;
         self.retained_valid = false;
     }

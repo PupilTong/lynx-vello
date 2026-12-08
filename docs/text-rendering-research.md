@@ -48,6 +48,28 @@ measurements and the vello-specific sections below were taken on vello 0.9
 and are kept as the record they are; read them as history, not as a
 description of the current code.
 
+Glyph atlas update, 2026-12: `glifo`'s glyph atlas is now enabled by default in
+`SparseBackend::render` in `crates/terminus/src/render/sparse.rs` via
+`vello_gpu::Scene::glyph_run(&mut resources, &font).atlas_cache(true)`. Each
+active `SparseBackend` checks out its own exclusive `(Renderer, Resources)` pair
+from `SharedRaster`'s per-format pool (returned on drop), so both replay and
+render run lock-free across concurrent targets. `vello_gpu`'s `AtlasConfig` uses
+a mobile-sized budget: `1024×1024` RGBA8 pages (4 MiB each),
+`initial_atlas_count: 0` (lazy allocation — zero VRAM on pages with no text),
+`auto_grow: true`, and `max_atlases` capped at 8 native (32 MiB) / 4 wasm32
+(16 MiB). Fonts with `sbix`/`CBDT` bitmap strikes (`has_bitmaps`),
+`ColorGlyphs::Mask` runs on `COLR` fonts (using per-font table flags cached in
+`Replay`), skewed (including synthetic oblique), rotated, mirrored, or
+non-uniformly-scaled transforms (preventing `glifo` 0.5's speculative cache
+lookup from aliasing upright cached glyphs), `> 128 ppem`/uncacheable
+fallbacks, and device-free replays
+(`StripScene` for CPU `strips_*` benches and `render::sparse::canvas::encode`
+for Canvas 2D) stay on `Glyphs` + `GlyphScene` with `GlyphPrepCache` and
+`GlyphBitmaps`. Because `glifo` 0.5 has no vertical subpixel buckets and places
+cached outline quads at `ty.floor()`, `replay_glyphs` pre-biases device Y by
+`+0.5 px` on eligible outline runs so `ty.floor()` becomes `⌊ty + 0.5⌋`
+round-half-up, matching Chromium/Skia's unhinted baseline rounding.
+
 ## Short answer
 
 Painting glyphs *correctly* is done: `terminus::paint::text` already drives

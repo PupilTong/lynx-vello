@@ -523,7 +523,14 @@ pub(crate) fn paint_silhouette(
     for line in layout.lines() {
         for item in line.items() {
             if let PositionedLayoutItem::GlyphRun(glyph_run) = item {
-                draw_glyph_run(scene, &glyph_run, transform, Fill::NonZero.into(), &fill);
+                draw_glyph_run(
+                    scene,
+                    &glyph_run,
+                    transform,
+                    Fill::NonZero.into(),
+                    &fill,
+                    false,
+                );
             }
         }
     }
@@ -603,17 +610,7 @@ fn paint_pass(
                 );
             }
 
-            draw_glyph_run(scene, &glyph_run, transform, Fill::NonZero.into(), fill);
-            if let Some((stroke_width, stroke_color)) = stroke {
-                let stroke_style = Stroke::new(stroke_width);
-                draw_glyph_run(
-                    scene,
-                    &glyph_run,
-                    transform,
-                    (&stroke_style).into(),
-                    &TextFill::Solid(stroke_color),
-                );
-            }
+            draw_glyphs_with_stroke(scene, &glyph_run, transform, fill, stroke);
 
             for deco in decorations.iter().rev().filter(|deco| deco.line_through) {
                 let band = band(
@@ -636,12 +633,41 @@ fn paint_pass(
     }
 }
 
+fn draw_glyphs_with_stroke(
+    scene: &mut DisplayList,
+    glyph_run: &GlyphRun<'_, ()>,
+    transform: Affine,
+    fill: &TextFill,
+    stroke: Option<(f64, Color)>,
+) {
+    draw_glyph_run(
+        scene,
+        glyph_run,
+        transform,
+        Fill::NonZero.into(),
+        fill,
+        stroke.is_some(),
+    );
+    if let Some((stroke_width, stroke_color)) = stroke {
+        let stroke_style = Stroke::new(stroke_width);
+        draw_glyph_run(
+            scene,
+            glyph_run,
+            transform,
+            (&stroke_style).into(),
+            &TextFill::Solid(stroke_color),
+            false,
+        );
+    }
+}
+
 fn draw_glyph_run(
     scene: &mut DisplayList,
     glyph_run: &GlyphRun<'_, ()>,
     transform: Affine,
     style: StyleRef<'_>,
     fill: &TextFill,
+    paired_with_stroke: bool,
 ) {
     let run = glyph_run.run();
     let normalized_coords: SmallVec<[i16; 4]> = run
@@ -660,6 +686,7 @@ fn draw_glyph_run(
         .font_embolden(embolden)
         .normalized_coords(&normalized_coords)
         .hint(false)
+        .paired_with_stroke(paired_with_stroke)
         .brush(fill.brush())
         .brush_transform(fill.brush_transform())
         .color_glyphs(fill.color_glyphs())

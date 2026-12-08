@@ -301,6 +301,7 @@ impl Headless {
         self.readback = None;
         self.filters.forget();
         self.fragments.forget(&mut self.raster);
+        self.raster.forget();
     }
 
     pub fn forget_filters(&mut self) {

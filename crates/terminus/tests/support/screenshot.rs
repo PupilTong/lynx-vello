@@ -14,10 +14,10 @@ use prime_radiant::{Image, capture_document, headless};
 
 use crate::html;
 
-pub(super) const ROBOTO: &[u8] =
+pub(super) static ROBOTO: &[u8] =
     include_bytes!("../../../seldon/tests/fixtures/Roboto-Regular.ttf");
 
-pub(super) const AHEM: &[u8] = include_bytes!("../../../seldon/tests/fixtures/Ahem.ttf");
+pub(super) static AHEM: &[u8] = include_bytes!("../../../seldon/tests/fixtures/Ahem.ttf");
 
 pub(super) fn capture(test: &str, fragment: &str, width: f32, height: f32) -> Image {
     let mut gpu = headless(test);

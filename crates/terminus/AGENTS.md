@@ -365,8 +365,11 @@ Subsystems:
   payload; `CustomElement::observed_events` gates the walk.
 - `render/` — the DOM-free floor absorbed from the former `pulsar` crate
   (2026-08-04): `FrameImages`, the `render::gpu` wgpu backend
-  (`SharedGpu`: one device, one `vello_gpu` renderer and one bitmap table
-  shared by every target in a process), `render::fragment_textures::FragmentTextures`
+  (`SharedGpu`: one device, one bitmap table, and a per-format checkout pool
+  of paired `(vello_gpu::Renderer, vello_gpu::Resources)` instances — each
+  active `SparseBackend` holds its own exclusive pair while alive and returns
+  it on drop, so both replay and render run lock-free across concurrent targets),
+  `render::fragment_textures::FragmentTextures`
   (per-target `2046×510` logical tile cache with 1-px apron — up to `2048×512`
   physical `Rgba8Unorm` textures — active on `renders_on_commit >= 2` for
   non-`blends_at_root` multi-item/text fragments under `0.5×..=1.05×` scale;
@@ -376,9 +379,15 @@ Subsystems:
   across commits and cleared on `forget`),
   and the rasterizer `render::raster::Raster`,
   which replays a display list into `vello_gpu` (`render::sparse`), drawing
-  glyphs as outlines (glifo's glyph atlas cache is off) and a PNG bitmap
-  glyph (`sbix`/`CBDT` color emoji) as a bitmap from the bitmap table, since
-  `vello_gpu` draws no pixmap image. A bitmap paint is an
+  eligible glyphs through `vello_gpu`'s `glifo` glyph atlas by default
+  (`1024×1024` RGBA8 pages, lazily allocated with `initial_atlas_count: 0`,
+  capped at `MAX_GLYPH_ATLAS_PAGES` — 8 native / 4 wasm32), while routing fonts
+  with `sbix`/`CBDT` bitmap strikes (`has_bitmaps`), `ColorGlyphs::Mask` runs
+  on `COLR` fonts (`GlyphMask`), `> 128 ppem`/uncacheable fallbacks, and
+  device-free replays (`StripScene` and
+  `render::sparse::canvas::encode`) to `Glyphs` / `GlyphScene` (`GlyphMask` and
+  `GlyphBitmaps` in the bitmap table, since `vello_gpu` draws no pixmap image),
+  with per-font table flags cached in `Replay`. A bitmap paint is an
   `ImageRef`: the `ImageDescriptor` an upload is keyed on, and pixels that are
   held, lent (a weak blob — what a painter's per-commit table hands a composed
   list and a filter bake, so neither keeps a bitmap alive) or only uploaded;
