@@ -321,8 +321,14 @@ Today every page-session domain runs on `bobcat-main`
   comparing a `Known` table with the document after each commit;
 - requests the observer forwards to the document thread and relays back: the
   `CSS` domain's matched styles, `Runtime` and `Console` (they read
-  JavaScript values on the realm's thread), DOM writes;
-- frame part: `Overlay` highlight and node picking, box-model quads.
+  JavaScript values on the realm's thread), DOM writes, `DOM.getBoxModel`
+  (the border box and the border, padding and margin edges are layout's; the
+  frame carries no edges, and recording them per box would be a cost on every
+  frame for a request about one node), and the `Overlay` highlight (the
+  document's painter draws it, so setting it is a write like the others);
+- frame part: node picking, a hit test on the committed frame's paint items.
+  It reads no box tree, so a devtools frontend alone does not turn the box
+  tree record on.
 
 This is a later stage; nothing in the earlier stages may assume devtools has
 moved.
@@ -352,7 +358,7 @@ moved.
    Lynx semantics over mirror nodes, the embedder API, end-to-end tests.
 5. `bobcat-cli`: the macOS adapter and the prompt commands.
 6. devtools: the `DOM` domain on the mirror, then the protocol on the observer
-   thread, then `Overlay` on the frame part.
+   thread, then node picking on the frame.
 7. `bobcat-wasm`: the DOM mirror for Chrome.
 
 ## Open items
