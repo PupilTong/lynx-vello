@@ -201,7 +201,7 @@ async fn group_task(context: Rc<GroupContext>, mut attach: mpsc::UnboundedReceiv
                     .with_worker_fonts(worker_fonts)
                     .with_canvases(canvases, to_main);
                     #[cfg(all(target_arch = "wasm32", panic = "abort"))]
-                    crate::threads::add_script_panic_reporter({
+                    let reporter = crate::threads::add_script_panic_reporter({
                         let outbox = outbox.clone();
                         Box::new(move |detail| {
                             outbox.engine_event((policy::main_thread_panic().event)(
@@ -215,11 +215,13 @@ async fn group_task(context: Rc<GroupContext>, mut attach: mpsc::UnboundedReceiv
                         viewport, sources, text_context, startup, native_modules, commands,
                         metrics, scroll, cancel,
                     };
-                    let handle = views.spawn_local(page::serve_view(
-                        Rc::clone(&context),
-                        view,
-                        outbox.clone(),
-                    ));
+                    let served = page::serve_view(Rc::clone(&context), view, outbox.clone());
+                    #[cfg(all(target_arch = "wasm32", panic = "abort"))]
+                    let served = async move {
+                        let _reporter = reporter;
+                        served.await;
+                    };
+                    let handle = views.spawn_local(served);
                     outboxes.insert(handle.id(), outbox);
                 }
                 Some(GroupCommand::WaitIdle(reply)) => {

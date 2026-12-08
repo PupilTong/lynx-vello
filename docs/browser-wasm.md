@@ -639,11 +639,17 @@ here is the most the thread may ever use. When a thread's work returns,
 and TLS block, before the Worker closes: every load ends the previous group's
 two Workers, and without the call each load kept their 4 MiB. Heap values
 the thread kept in thread-locals stay allocated, because the standard library
-runs no thread-local destructors on this target. Memory still rises slowly
-across loads: over 30 loads of the Explorer homepage, by 0.3–0.4 MB a load on
-average, in steps of the new group's stack size (1 MiB steps when those
-stacks were made 1 MiB), so the stacks each load allocates do not always fit
-the space the previous group's stacks left.
+runs no thread-local destructors on this target, so no engine thread may end
+with a thread-local that reaches page state. The trap reporters
+(`crates/bobcat-core/src/threads.rs`) are the case that did: each view's
+reporter on `bobcat-main` holds its outbox, from which the page's committed
+frames, image registry, performance records and resource scope are
+reachable, and it now leaves the list when the view's task ends, as the
+worker thread's does when that thread's loop returns. Before that, every load
+kept the previous page: 0.2 MB a load for the Explorer homepage, about 2 MB
+after a page of 5,000 list items. Over 30 loads of the homepage the live heap
+now stays at 12.0–12.1 MB and memory at 20.6 MB from the sixth load on; what
+an ended thread still leaves is about 1 KB of its own thread-locals.
 
 ## Build and isolation
 
