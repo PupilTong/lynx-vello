@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="564" viewBox="0 0 1240 564" font-family="sans-serif">
+<rect width="1240" height="564" fill="#ffffff"/>
+<text x="20" y="32" font-size="20" font-weight="bold" fill="#111">After: lifecycle events wait for the framework hook, not the import</text>
+<text x="40" y="62" font-size="14" font-weight="bold" fill="#333">Main thread (MTS)</text>
+<text x="650" y="62" font-size="14" font-weight="bold" fill="#333">Background thread (BTS)</text>
+<line x1="620" y1="70" x2="620" y2="484" stroke="#bbb" stroke-dasharray="4 4"/>
+<rect x="20" y="80" width="580" height="36" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1"/>
+<text x="32" y="103" font-size="13" fill="#111">1. boot: post initialize, renderPage, post rLynxFirstScreen (unchanged)</text>
+<rect x="640" y="126" width="580" height="36" rx="6" fill="#fef9c3" stroke="#ca8a04" stroke-width="2.5"/>
+<text x="652" y="149" font-size="13" fill="#111">2. rLynxFirstScreen bypasses the entry gate</text>
+<rect x="640" y="172" width="580" height="36" rx="6" fill="#fef9c3" stroke="#ca8a04" stroke-width="2.5"/>
+<text x="652" y="195" font-size="13" fill="#111">3. waitingLifecycleEvents holds it until OnLifecycleEvent is set</text>
+<rect x="640" y="218" width="580" height="36" rx="6" fill="#fef9c3" stroke="#ca8a04" stroke-width="2.5"/>
+<text x="652" y="241" font-size="13" fill="#111">4. ReactLynx injectTt sets hook -> setter queues ONE microtask</text>
+<rect x="640" y="264" width="580" height="36" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1"/>
+<text x="652" y="287" font-size="13" fill="#111">5. entry evaluates: root.render queues effects after that microtask</text>
+<rect x="640" y="310" width="580" height="36" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="2.5"/>
+<text x="652" y="333" font-size="13" fill="#111">6. microtask: deliver rLynxFirstScreen -> hydrate -> patch</text>
+<rect x="20" y="356" width="580" height="36" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="2.5"/>
+<text x="32" y="379" font-size="13" fill="#111">7. rLynxChange patch creates #dynamic-view</text>
+<rect x="640" y="402" width="580" height="36" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1"/>
+<text x="652" y="425" font-size="13" fill="#111">8. effects: setName -> patch; effect 2 -> nodeQuery</text>
+<rect x="20" y="448" width="580" height="36" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="2.5"/>
+<text x="32" y="471" font-size="13" fill="#111">9. nodeQuery finds #dynamic-view (code 0)</text>
+<text x="20" y="514" font-size="13" fill="#111">Yellow: new delivery path in background-thread-runtime.ts. Green: the order native Lynx and web-core give. MTS side unchanged.</text>
+<rect x="20" y="526" width="14" height="14" fill="#fef9c3" stroke="#ca8a04" stroke-width="2"/>
+<text x="42" y="538" font-size="12" fill="#333">review closely: hook setter + one queued microtask</text>
+</svg>
