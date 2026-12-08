@@ -49,9 +49,9 @@ fetched: its root module is the registered bootstrap `bobcat:bts`, which
 imports the worker's global scope and timers, installs a JS initializer and
 returns; the first Worker message, `initialize`,
 supplies inputs, the BTS entry's URL among them, before the application entry
-imports. Later messages wait on that import Promise and are delivered in order
-once it settles,
-success or failure. An entry that throws is reported
+loads. Later messages are held and delivered in order right after the entry
+has evaluated, before any job it queued, success or failure
+(`crates/bobcat-core/docs/workers.md`). An entry that throws is reported
 through `reportError` as a nonfatal `WorkerThrew` and leaves BTS running. The
 view's readiness is MTS boot finishing and does not involve BTS at all, so an
 entry whose top-level await never settles delays messages to BTS but not

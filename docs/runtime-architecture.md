@@ -1486,7 +1486,8 @@ literal, `undefined` when the view named none), the MTS realm's own
 `SystemInfo`, and the view's native module table as the record the MTS
 startup member `nativeModuleTable` answered. It initializes BTS inputs,
 `SystemInfo` and `NativeModules` included, before the loader runs; later
-messages wait on its Promise. XML takes exactly this path. Without an entry,
+messages are held and delivered right after the entry has evaluated, before any
+job it queued (`crates/bobcat-core/docs/workers.md`). XML takes exactly this path. Without an entry,
 the same initialization message supplies the Context and app/native-app
 environment, then BTS acknowledges it.
 

@@ -9,7 +9,7 @@
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use quickjs_rust_bridge::HostValue;
@@ -38,23 +38,6 @@ impl WorkerHome {
         let alignment = block_on_deadline(clock.answer(PATIENCE), ClockInstant::now() + PATIENCE)
             .expect("the worker thread runs");
         (home, alignment)
-    }
-
-    pub(crate) fn with_entry_for_test(entry: (String, String)) -> Self {
-        let (commands, receiver) = mpsc::unbounded_channel();
-        let trapped = Arc::new(AtomicBool::new(false));
-        let thread = super::ThreadBuilder::new()
-            .name("bobcat-test-workers".into())
-            .spawn({
-                let trapped = Arc::clone(&trapped);
-                move || super::thread::run_with_entry(receiver, entry, &trapped)
-            })
-            .unwrap();
-        Self {
-            commands,
-            trapped,
-            thread: crate::threads::ThreadJoin::new(thread),
-        }
     }
 }
 
@@ -540,12 +523,16 @@ fn an_initialize_posted_before_the_bts_starts_waits_for_bobcat_bts() {
             r#"({bobcat: "runtime", method: "initialize", entry: "app:///bts.js"})"#,
         ))],
     );
-    let (url, completion) = group.views[0].source();
-    assert_eq!(url, "app:///bts.js");
-    completion.complete(Ok(LoadedSource::Module {
-        source: "postMessage('entry ran');".into(),
-        url,
-    }));
+    // The text is not detected as a module, so the synchronous load does not
+    // evaluate it and the entry is imported: its source is asked for twice.
+    for _ in 0..2 {
+        let (url, completion) = group.views[0].source();
+        assert_eq!(url, "app:///bts.js");
+        completion.complete(Ok(LoadedSource::Module {
+            source: "postMessage('entry ran');".into(),
+            url,
+        }));
+    }
     assert_eq!(group.message(0), wire("entry ran"));
 }
 

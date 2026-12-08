@@ -200,9 +200,9 @@ module, so `__Card__` is that URL before the entry's body runs, and a
 does not keep `__Card__`. Boot then processes that argument and posts
 the result plus host props as the first BTS Worker message,
 before rendering. The BTS bootstrap returns after installing a JS receiver, and
-that message initializes its inputs before importing the entry. Later internal
-messages wait on the import Promise and are delivered in order once it settles,
-success or failure.
+that message initializes its inputs before loading the entry. Later internal
+messages are held and delivered in order right after the entry has evaluated,
+before any job it queued, success or failure (`workers.md`).
 
 Lifecycle hooks and engine listeners run synchronously, with no intervening
 Promise-job checkpoint. Boot awaits a `Promise.resolve().then` flush after

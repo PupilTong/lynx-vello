@@ -974,7 +974,7 @@ describe("runtime events and diagnostics", () => {
     } finally {
       scope.processData=oldProcess; scope.removeComponents=oldRemove; scope.updatePage=oldUpdate;
       if (oldReload) app.onAppReload=oldReload; else delete app.onAppReload;
-      app.OnLifecycleEvent=oldLifecycle;
+      if (oldLifecycle) app.OnLifecycleEvent=oldLifecycle; else delete app.OnLifecycleEvent;
     }
   });
 
@@ -1166,7 +1166,7 @@ describe("runtime events and diagnostics", () => {
     } finally {
       scope.processData=oldProcess; scope.removeComponents=oldRemove; scope.updatePage=oldUpdate;
       if(oldReload)app.onAppReload=oldReload;else delete app.onAppReload;
-      app.OnLifecycleEvent=oldLifecycle;
+      if(oldLifecycle)app.OnLifecycleEvent=oldLifecycle;else delete app.OnLifecycleEvent;
     }
   });
 
