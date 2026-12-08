@@ -48,6 +48,9 @@ use crate::kurbo::{Affine, BezPath, Point, Rect, Shape, Size};
 use crate::paint::display_list::{DisplayList, ImagePaint, ImageRef, Paint, Texture, may_reach};
 use crate::paint::shape::{BoxShape, with_shape};
 use crate::peniko::{BlendMode, Extend, Fill, ImageQuality, ImageSampler};
+use crate::render::fragment_textures::{
+    FragmentPlan, TILE_APRON_PX, fragment_admits_transform, is_pure_translation, visible_tile_grid,
+};
 use crate::render::image::{
     AspectAlign, AspectRatio, ImageSizeHint, MAX_RENDERABLE_DIMENSION, renders_at,
 };
@@ -64,7 +67,7 @@ pub(crate) enum CapturedShape {
 }
 
 impl CapturedShape {
-    fn bounding_box(&self) -> Rect {
+    pub(crate) fn bounding_box(&self) -> Rect {
         match self {
             Self::Rect(rect) => rect.abs(),
             Self::Box(shape) => shape.bounding_box().abs(),
@@ -814,6 +817,7 @@ pub(crate) fn replay(
     vectors: &[Option<Texture>],
     filter_groups: &[FilterGroup],
     filtered: &[Option<Texture>],
+    baked_fragments: FragmentPlan<'_>,
     samples: &SpaceSamples<'_>,
     seams: &[SeamPass],
 ) {
@@ -828,6 +832,7 @@ pub(crate) fn replay(
             vectors,
             filter_groups,
             filtered,
+            baked_fragments,
             spaces: samples.spaces,
             samples: samples.animations,
         },
@@ -1070,6 +1075,7 @@ pub(crate) struct Tables<'a> {
     pub(crate) vectors: &'a [Option<Texture>],
     pub(crate) filter_groups: &'a [FilterGroup],
     pub(crate) filtered: &'a [Option<Texture>],
+    pub(crate) baked_fragments: FragmentPlan<'a>,
     pub(crate) spaces: &'a [Space],
     pub(crate) samples: &'a AnimationSamples,
 }
@@ -1083,7 +1089,6 @@ pub(crate) fn replay_ops(
     riding: Option<u32>,
 ) {
     let Tables {
-        fragments,
         program,
         image_draws,
         images,
@@ -1093,6 +1098,7 @@ pub(crate) fn replay_ops(
         filtered,
         spaces,
         samples,
+        ..
     } = tables;
     let draws = |space: Option<u32>| riding.is_none_or(|slot| space::rides(spaces, space, slot));
     let end = ops.end.min(program.len());
@@ -1107,12 +1113,16 @@ pub(crate) fn replay_ops(
             ComposeOp::Fragment {
                 index: fragment,
                 space,
-            } => {
-                if draws(*space) {
-                    let transform = device_transform(*space);
-                    scene.append_visible(&fragments[*fragment as usize], transform, within);
-                }
+            } if draws(*space) => {
+                replay_fragment(
+                    scene,
+                    tables,
+                    *fragment as usize,
+                    device_transform(*space),
+                    within,
+                );
             }
+            ComposeOp::Fragment { .. } | ComposeOp::PopFilter => {}
             op @ ComposeOp::Push {
                 transform,
                 shape,
@@ -1163,7 +1173,6 @@ pub(crate) fn replay_ops(
                     continue;
                 }
             }
-            ComposeOp::PopFilter => {}
             ComposeOp::PushBackdrop { index: slot } => {
                 let slot = *slot as usize;
                 let entry = &filter_groups[slot];
@@ -1177,6 +1186,96 @@ pub(crate) fn replay_ops(
             }
         }
         index += 1;
+    }
+}
+
+fn replay_fragment(
+    scene: &mut DisplayList,
+    tables: Tables<'_>,
+    frag_index: usize,
+    transform: Affine,
+    within: Rect,
+) {
+    let Tables {
+        fragments,
+        baked_fragments,
+        ..
+    } = tables;
+    let Some(Some(baked)) = baked_fragments.fragments.get(frag_index) else {
+        scene.append_visible(&fragments[frag_index], transform, within);
+        return;
+    };
+    if !fragment_admits_transform(baked.total_cols, baked.total_rows, transform) {
+        scene.append_visible(&fragments[frag_index], transform, within);
+        return;
+    }
+    let Some((cols, rows)) = visible_tile_grid(baked.origin, baked.size, transform, within) else {
+        return;
+    };
+    let apron = f64::from(TILE_APRON_PX);
+    if is_pure_translation(transform) {
+        let [_, _, _, _, tx, ty] = transform.as_coeffs();
+        let quality = if tx.fract() == 0.0 && ty.fract() == 0.0 {
+            ImageQuality::Low
+        } else {
+            ImageQuality::Medium
+        };
+        for row in rows {
+            for col in cols.clone() {
+                let dev_rect = baked.device_tile_rect(col, row, tx, ty);
+                if dev_rect.width() <= 0.0 || dev_rect.height() <= 0.0 {
+                    continue;
+                }
+                let reach = within.intersect(dev_rect);
+                if reach.width() <= 0.0 || reach.height() <= 0.0 {
+                    continue;
+                }
+                if let Some(texture) = baked.lookup(baked_fragments.tiles, col, row) {
+                    let tile_rect = baked.tile_rect(col, row);
+                    scene.fill_paint(
+                        Fill::NonZero,
+                        Affine::IDENTITY,
+                        Paint::texture(
+                            texture,
+                            ImageSampler {
+                                x_extend: Extend::Pad,
+                                y_extend: Extend::Pad,
+                                quality,
+                                alpha: 1.0,
+                            },
+                        ),
+                        Some(Affine::translate((
+                            tile_rect.x0 - apron + tx,
+                            tile_rect.y0 - apron + ty,
+                        ))),
+                        &dev_rect,
+                    );
+                } else {
+                    scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &dev_rect);
+                    scene.append_visible(&fragments[frag_index], transform, reach);
+                    scene.pop_layer();
+                }
+            }
+        }
+    } else if let Some(texture) = baked.lookup(baked_fragments.tiles, 0, 0) {
+        let apron_rect = baked.apron_rect();
+        scene.fill_paint(
+            Fill::NonZero,
+            transform,
+            Paint::texture(
+                texture,
+                ImageSampler {
+                    x_extend: Extend::Pad,
+                    y_extend: Extend::Pad,
+                    quality: ImageQuality::Medium,
+                    alpha: 1.0,
+                },
+            ),
+            Some(Affine::translate((apron_rect.x0, apron_rect.y0))),
+            &apron_rect,
+        );
+    } else {
+        scene.append_visible(&fragments[frag_index], transform, within);
     }
 }
 
@@ -1207,6 +1306,14 @@ fn encode_push(
         with_captured!(shape, |s| scene
             .push_layer(*fill, *blend, alpha, transform, s));
     }
+}
+
+pub(crate) fn matching_pop_index(program: &[ComposeOp], push: usize, end: usize) -> Option<usize> {
+    matching_pop(program, push, end)
+}
+
+pub(crate) fn intersect_reach(within: Rect, bounds: Rect, transform: Affine) -> Rect {
+    cut_reach(within, bounds, transform)
 }
 
 fn matching_pop(program: &[ComposeOp], push: usize, end: usize) -> Option<usize> {
@@ -1502,6 +1609,7 @@ mod tests {
             &[],
             groups,
             filtered,
+            FragmentPlan::EMPTY,
             &SpaceSamples {
                 spaces: &SPACES,
                 slots: &[],
@@ -1562,6 +1670,7 @@ mod tests {
             &[],
             &[],
             &[],
+            FragmentPlan::EMPTY,
             &samples,
             &samples.seam_passes_with(&[], None),
         );
@@ -2047,6 +2156,7 @@ mod tests {
             vectors,
             &[],
             &[],
+            FragmentPlan::EMPTY,
             &SpaceSamples {
                 spaces: &SPACES,
                 slots: &[],
@@ -2319,6 +2429,7 @@ mod tests {
             &[],
             groups,
             filtered,
+            FragmentPlan::EMPTY,
             &samples,
             &samples.seam_passes_with(&[], None),
         );
@@ -2477,6 +2588,7 @@ mod tests {
                 vectors: &[],
                 filter_groups: &[],
                 filtered: &[],
+                baked_fragments: FragmentPlan::EMPTY,
                 spaces: &SPACES,
                 samples: &crate::visual::AnimationSamples::default(),
             },

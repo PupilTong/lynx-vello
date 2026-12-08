@@ -429,6 +429,59 @@ impl CommittedFrame {
         offset_of: &dyn Fn(&ScrollSlot) -> Option<Vector2D<f32>>,
         animations: &SampledAnimations,
     ) {
+        self.compose_target_with_fragments_into(
+            scene,
+            target,
+            images,
+            filtered,
+            vectors,
+            crate::render::fragment_textures::FragmentPlan::EMPTY,
+            offset_of,
+            animations,
+        );
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one composition's full inputs: the target, its size, the four texture tables, \
+                  live scroll offsets, and pre-sampled animations"
+    )]
+    pub(crate) fn compose_target_with_fragments_into(
+        &self,
+        scene: &mut DisplayList,
+        target: (u32, u32),
+        images: &[Option<ImageRef>],
+        filtered: &[Option<Texture>],
+        vectors: &[Option<Texture>],
+        baked_fragments: crate::render::fragment_textures::FragmentPlan<'_>,
+        offset_of: &dyn Fn(&ScrollSlot) -> Option<Vector2D<f32>>,
+        animations: &SampledAnimations,
+    ) {
+        self.with_space_samples(offset_of, animations, |samples| {
+            compose::replay(
+                scene,
+                crate::kurbo::Rect::new(0.0, 0.0, f64::from(target.0), f64::from(target.1)),
+                &self.presentation.fragments,
+                &self.presentation.program,
+                &self.presentation.image_draws,
+                images,
+                &self.presentation.vector_draws,
+                vectors,
+                &self.presentation.filter_groups,
+                filtered,
+                baked_fragments,
+                samples,
+                &animations.seam_passes,
+            );
+        });
+    }
+
+    pub(crate) fn with_space_samples<R>(
+        &self,
+        offset_of: &dyn Fn(&ScrollSlot) -> Option<Vector2D<f32>>,
+        animations: &SampledAnimations,
+        body: impl FnOnce(&space::SpaceSamples<'_>) -> R,
+    ) -> R {
         let wrapped = wrapped_offsets(offset_of);
         let offset_of: &dyn Fn(&ScrollSlot) -> Option<Vector2D<f32>> = &wrapped;
         let composed = &self.presentation.composed;
@@ -450,20 +503,15 @@ impl CommittedFrame {
             self.device_pixel_ratio,
             offset_of,
         );
-        compose::replay(
-            scene,
-            crate::kurbo::Rect::new(0.0, 0.0, f64::from(target.0), f64::from(target.1)),
-            &self.presentation.fragments,
-            &self.presentation.program,
-            &self.presentation.image_draws,
-            images,
-            &self.presentation.vector_draws,
-            vectors,
-            &self.presentation.filter_groups,
-            filtered,
-            &samples,
-            &animations.seam_passes,
-        );
+        body(&samples)
+    }
+
+    pub(crate) fn fragments(&self) -> &[DisplayList] {
+        &self.presentation.fragments
+    }
+
+    pub(crate) fn program(&self) -> &[ComposeOp] {
+        &self.presentation.program
     }
 
     #[must_use]
@@ -537,6 +585,7 @@ impl CommittedFrame {
                 vectors,
                 filter_groups: groups,
                 filtered,
+                baked_fragments: crate::render::fragment_textures::FragmentPlan::EMPTY,
                 spaces: self.order.spaces(),
                 samples: &animations,
             },

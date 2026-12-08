@@ -425,6 +425,30 @@ impl Output {
         Ok(())
     }
 
+    fn prepare_fragments(
+        &mut self,
+        frame: &CommittedFrame,
+        target: (u32, u32),
+        filtered: &[Option<Texture>],
+        offset_of: &dyn Fn(&crate::visual::ScrollSlot) -> Option<Vector2D<f32>>,
+        animations: &SampledAnimations,
+        out: &mut crate::render::fragment_textures::OwnedFragmentPlan,
+    ) -> Result<(), PainterError> {
+        out.clear();
+        let baked = match self {
+            #[cfg(feature = "painter-test-utils")]
+            Self::None => return Ok(()),
+            Self::Offscreen(gpu) => gpu
+                .prepare_fragments(frame, target, filtered, offset_of, animations)
+                .map_err(|error| PainterError::Gpu(error.to_string()))?,
+            Self::Window(graphics) => {
+                graphics.prepare_fragments(frame, target, filtered, offset_of, animations)?
+            }
+        };
+        out.copy_from(baked);
+        Ok(())
+    }
+
     fn render(&mut self, scene: &DisplayList, size: FrameSize) -> Result<(), PainterError> {
         match self {
             #[cfg(feature = "painter-test-utils")]
@@ -531,6 +555,7 @@ pub struct Painter {
     composed_scene: DisplayList,
     composed_filters: Vec<Option<Texture>>,
     composed_vectors: Vec<Option<Texture>>,
+    composed_fragments: crate::render::fragment_textures::OwnedFragmentPlan,
     images: images::PainterImages,
     lost_pixels: u64,
     paint_timing: PaintTiming,
@@ -1183,6 +1208,7 @@ fn prepare_and_compose(
     buffer: &mut DisplayList,
     filtered: &mut Vec<Option<Texture>>,
     vectors: &mut Vec<Option<Texture>>,
+    fragments: &mut crate::render::fragment_textures::OwnedFragmentPlan,
     intents: &ScrollIntents,
     frame: &CommittedFrame,
     images: &[Option<ImageRef>],
@@ -1205,30 +1231,36 @@ fn prepare_and_compose(
         filtered,
     )?;
     if intents.offsets.is_empty() && animation_now.is_none() && frame.scene().is_some() {
+        fragments.clear();
         Ok(true)
     } else {
-        buffer.reset();
-        if let Some(sampled) = sampled {
-            frame.compose_target_with_animations_into(
-                buffer,
-                (size.width, size.height),
-                images,
-                filtered,
-                vectors,
-                &|slot| intents.offset_for(slot.node),
-                sampled,
-            );
+        let offset_of = |slot: &crate::visual::ScrollSlot| intents.offset_for(slot.node);
+        let owned_sampled;
+        let sampled = if let Some(sampled) = sampled {
+            sampled
         } else {
-            frame.compose_target_into(
-                buffer,
-                (size.width, size.height),
-                images,
-                filtered,
-                vectors,
-                &|slot| intents.offset_for(slot.node),
-                animation_now,
-            );
-        }
+            owned_sampled = frame.sample_composed_animations(&offset_of, animation_now);
+            &owned_sampled
+        };
+        output.prepare_fragments(
+            frame,
+            (size.width, size.height),
+            filtered,
+            &offset_of,
+            sampled,
+            fragments,
+        )?;
+        buffer.reset();
+        frame.compose_target_with_fragments_into(
+            buffer,
+            (size.width, size.height),
+            images,
+            filtered,
+            vectors,
+            fragments.as_ref(),
+            &offset_of,
+            sampled,
+        );
         Ok(false)
     }
 }
@@ -1308,6 +1340,7 @@ impl Painter {
             composed_scene: DisplayList::new(),
             composed_filters: Vec::new(),
             composed_vectors: Vec::new(),
+            composed_fragments: crate::render::fragment_textures::OwnedFragmentPlan::default(),
             images: images::PainterImages::default(),
             lost_pixels: 0,
             paint_timing: PaintTiming::default(),
@@ -1684,6 +1717,7 @@ impl Painter {
             composed_scene,
             composed_filters,
             composed_vectors,
+            composed_fragments,
             scroll_intents,
             images,
             ..
@@ -1693,6 +1727,7 @@ impl Painter {
             composed_scene,
             composed_filters,
             composed_vectors,
+            composed_fragments,
             scroll_intents,
             frame,
             images.resolved(),

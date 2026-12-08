@@ -20,10 +20,12 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use euclid::default::Vector2D;
 
 use super::blur::FilterTextures;
+use super::fragment_textures::{FragmentPlan, FragmentTextures};
 use super::raster::Raster;
 use super::sparse::SharedRaster;
 use super::vector_textures::VectorTextures;
 use crate::paint::display_list::{DisplayList, ImageRef, Texture};
+use crate::visual::frame::SampledAnimations;
 use crate::visual::{CommittedFrame, ScrollSlot};
 
 pub struct Headless {
@@ -31,6 +33,7 @@ pub struct Headless {
     raster: Raster,
     filters: FilterTextures,
     vectors: VectorTextures,
+    fragments: FragmentTextures,
     target: Option<RenderTarget>,
     readback: Option<ReadbackBuffer>,
 }
@@ -287,6 +290,7 @@ impl Headless {
             raster,
             filters: FilterTextures::default(),
             vectors: VectorTextures::default(),
+            fragments: FragmentTextures::default(),
             target: None,
             readback: None,
         })
@@ -296,10 +300,29 @@ impl Headless {
         self.target = None;
         self.readback = None;
         self.filters.forget();
+        self.fragments.forget(&mut self.raster);
     }
 
     pub fn forget_filters(&mut self) {
         self.filters.forget();
+        self.fragments.forget(&mut self.raster);
+    }
+
+    pub(crate) fn prepare_fragments(
+        &mut self,
+        frame: &CommittedFrame,
+        target: (u32, u32),
+        filtered: &[Option<Texture>],
+        offset_of: &dyn Fn(&ScrollSlot) -> Option<Vector2D<f32>>,
+        animations: &SampledAnimations,
+    ) -> Result<FragmentPlan<'_>, GpuError> {
+        let Self {
+            gpu,
+            raster,
+            fragments,
+            ..
+        } = self;
+        fragments.prepare(raster, gpu, frame, target, filtered, offset_of, animations)
     }
 
     pub fn prepare_vectors(
@@ -364,9 +387,21 @@ impl Headless {
             gpu,
             filters: FilterTextures::default(),
             vectors: VectorTextures::default(),
+            fragments: FragmentTextures::default(),
             target: None,
             readback: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_fragment_budget(&mut self, bytes: u64) {
+        self.fragments.forget(&mut self.raster);
+        self.fragments = FragmentTextures::with_budget(bytes);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fragment_textures(&self) -> &FragmentTextures {
+        &self.fragments
     }
 
     #[cfg(test)]
