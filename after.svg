@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="300" viewBox="0 0 860 300" font-family="sans-serif" font-size="14">
+<rect width="860" height="300" fill="#ffffff"/>
+<text x="20" y="30" font-size="17" font-weight="bold" fill="#111">After: no section-length cap; depth bounds unchanged</text>
+<defs><marker id="a" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#444"/></marker></defs>
+<rect x="20" y="70" width="150" height="60" rx="6" fill="#eef2f7" stroke="#555"/><text x="95" y="96" text-anchor="middle">.web.bundle</text><text x="95" y="114" text-anchor="middle" font-size="12">section bytes</text>
+<rect x="210" y="60" width="190" height="80" rx="6" fill="#fff8e1" stroke="#f57c00" stroke-width="3"/><text x="305" y="88" text-anchor="middle" font-weight="bold">AlignedSection::new</text><text x="305" y="108" text-anchor="middle" font-size="12">infallible aligned copy</text><text x="305" y="126" text-anchor="middle" font-size="12">(linear in section size)</text>
+<rect x="440" y="70" width="180" height="60" rx="6" fill="#eef7ee" stroke="#555"/><text x="530" y="96" text-anchor="middle">check_archive</text><text x="530" y="114" text-anchor="middle" font-size="12">validator depth ≤ 72</text>
+<rect x="660" y="70" width="180" height="60" rx="6" fill="#eef7ee" stroke="#555"/><text x="750" y="96" text-anchor="middle">check_rule_depth</text><text x="750" y="114" text-anchor="middle" font-size="12">rule nesting ≤ 64</text>
+<line x1="170" y1="100" x2="208" y2="100" stroke="#444" stroke-width="2" marker-end="url(#a)"/>
+<line x1="400" y1="100" x2="438" y2="100" stroke="#444" stroke-width="2" marker-end="url(#a)"/>
+<line x1="620" y1="100" x2="658" y2="100" stroke="#444" stroke-width="2" marker-end="url(#a)"/>
+<rect x="440" y="180" width="400" height="56" rx="6" fill="#fff" stroke="#2e7d32" stroke-dasharray="5,4"/><text x="640" y="204" text-anchor="middle" fill="#2e7d32">Unchanged: these still refuse deep nesting</text><text x="640" y="222" text-anchor="middle" font-size="12" fill="#2e7d32">(8000-level archive on a 256 KiB stack, 65-level rejection)</text>
+<text x="20" y="275" font-size="12" fill="#555">Orange: the only changed node. Large valid sections (e.g. &gt; 2 MiB) now decode; callers in container.rs no longer map a length error.</text>
+</svg>

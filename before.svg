@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="300" viewBox="0 0 860 300" font-family="sans-serif" font-size="14">
+<rect width="860" height="300" fill="#ffffff"/>
+<text x="20" y="30" font-size="17" font-weight="bold" fill="#111">Before: StyleInfo / CustomSectionsStyleInfo decode (bobcat-source)</text>
+<defs><marker id="a" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#444"/></marker></defs>
+<rect x="20" y="70" width="150" height="60" rx="6" fill="#eef2f7" stroke="#555"/><text x="95" y="96" text-anchor="middle">.web.bundle</text><text x="95" y="114" text-anchor="middle" font-size="12">section bytes</text>
+<rect x="210" y="60" width="190" height="80" rx="6" fill="#fdecec" stroke="#d32f2f" stroke-width="3"/><text x="305" y="88" text-anchor="middle" font-weight="bold">AlignedSection::new</text><text x="305" y="108" text-anchor="middle" font-size="12">len &gt; 1 MiB → Err</text><text x="305" y="126" text-anchor="middle" font-size="12">else aligned copy</text>
+<rect x="440" y="70" width="180" height="60" rx="6" fill="#eef7ee" stroke="#555"/><text x="530" y="96" text-anchor="middle">check_archive</text><text x="530" y="114" text-anchor="middle" font-size="12">validator depth ≤ 72</text>
+<rect x="660" y="70" width="180" height="60" rx="6" fill="#eef7ee" stroke="#555"/><text x="750" y="96" text-anchor="middle">check_rule_depth</text><text x="750" y="114" text-anchor="middle" font-size="12">rule nesting ≤ 64</text>
+<line x1="170" y1="100" x2="208" y2="100" stroke="#444" stroke-width="2" marker-end="url(#a)"/>
+<line x1="400" y1="100" x2="438" y2="100" stroke="#444" stroke-width="2" marker-end="url(#a)"/>
+<line x1="620" y1="100" x2="658" y2="100" stroke="#444" stroke-width="2" marker-end="url(#a)"/>
+<line x1="305" y1="140" x2="305" y2="190" stroke="#d32f2f" stroke-width="2" marker-end="url(#a)"/>
+<rect x="190" y="192" width="230" height="44" rx="6" fill="#fff" stroke="#d32f2f" stroke-dasharray="5,4"/><text x="305" y="219" text-anchor="middle" fill="#d32f2f">DecodeError: valid &gt; 1 MiB section</text>
+<text x="20" y="275" font-size="12" fill="#555">The 1 MiB cap (red) once sized a decoder thread's stack (#140). That thread is gone; the green depth bounds are what stop stack overflow.</text>
+</svg>
