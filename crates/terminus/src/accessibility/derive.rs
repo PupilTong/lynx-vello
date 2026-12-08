@@ -24,9 +24,15 @@
 //! before they are hashed and emitted, so a node whose position relative to
 //! its scrolled ancestor did not change gets the same key at any offset.
 //!
-//! A paragraph's text is the mirror text of the text boxes it lays out,
-//! through its inline content, in box order. Text changes reach the frame as
-//! a new box tree, so its hash is computed once per box tree.
+//! A paragraph's text is the mirror text of the visible text boxes it lays
+//! out, through its inline content, in box order. Text and visibility changes
+//! reach the frame as a new box tree, so its hash is computed once per box
+//! tree.
+//!
+//! A box tree without boxes (the document element is `display: none`)
+//! derives the document element alone, so a consumer drops the nodes it was
+//! shown; it is sent once until boxes return, and the per-node records are
+//! dropped so that the next pass builds every node.
 
 use std::hash::{Hash as _, Hasher as _};
 use std::sync::Arc;
@@ -40,7 +46,7 @@ use super::ElementSemantics;
 use super::rules::{self, Context, Facts, Own, Placement, Scroll};
 use crate::editing::{InputType, makes_host};
 use crate::observe::{Interest, Mirror, MirrorNode, NodeKind};
-use crate::tree::document::NodeId;
+use crate::tree::document::{DOCUMENT_ELEMENT_NODE_ID, NodeId};
 use crate::visual::{BoxTree, CommittedFrame, RenderedBox, ScrollSlot};
 
 pub trait SemanticsHost {
@@ -137,8 +143,10 @@ impl AccessibilityTree {
         host: &dyn SemanticsHost,
     ) -> Option<TreeUpdate> {
         let tree = Arc::clone(frame.box_tree()?);
-        let root = tree.boxes().first()?.node();
         let first = self.boxes.is_none();
+        let Some(root) = tree.boxes().first().map(RenderedBox::node) else {
+            return self.update_empty(tree, mirror, first);
+        };
         let same_tree = self
             .boxes
             .as_ref()
@@ -172,6 +180,50 @@ impl AccessibilityTree {
         Some(TreeUpdate {
             nodes,
             tree: new_root.then(|| TreeInfo::new(node_id(root))),
+            tree_id: TreeId::ROOT,
+            focus,
+        })
+    }
+
+    fn update_empty(
+        &mut self,
+        tree: Arc<BoxTree>,
+        mirror: &Mirror,
+        first: bool,
+    ) -> Option<TreeUpdate> {
+        self.track_focus(mirror, first);
+        self.marked.clear();
+        let was_empty = self
+            .boxes
+            .replace(tree)
+            .is_some_and(|boxes| boxes.boxes().is_empty());
+        if was_empty {
+            return None;
+        }
+        self.records.clear();
+        self.offsets.clear();
+        self.ends.clear();
+        self.text_hashes.clear();
+        self.slot_boxes.clear();
+        self.placed.clear();
+        self.windows.clear();
+        let root = DOCUMENT_ELEMENT_NODE_ID;
+        let facts = Facts {
+            semantics: ElementSemantics::default(),
+            html_role: None,
+            is_root: true,
+            visible: true,
+            input_type: None,
+            modal: false,
+        };
+        let node = rules::semantic_node(facts, &Context::default(), String::new, || None);
+        let focus = node_id(root);
+        let new_root = self.root != Some(root);
+        self.focus = Some(focus);
+        self.root = Some(root);
+        Some(TreeUpdate {
+            nodes: vec![(focus, node)],
+            tree: new_root.then(|| TreeInfo::new(focus)),
             tree_id: TreeId::ROOT,
             focus,
         })
@@ -577,14 +629,18 @@ fn paragraph_pieces<'a>(
     while child < end {
         let entry = &boxes[child];
         if entry.is_text() {
-            if let Some(pieces) = tree.generated_pieces(child) {
-                pieces.for_each(&mut piece);
-            } else if let Some(text) = mirror.get(entry.node()).and_then(MirrorNode::text) {
-                piece(text);
+            if !entry.is_invisible() {
+                if let Some(pieces) = tree.generated_pieces(child) {
+                    pieces.for_each(&mut piece);
+                } else if let Some(text) = mirror.get(entry.node()).and_then(MirrorNode::text) {
+                    piece(text);
+                }
             }
             child += 1;
         } else if entry.is_inline() {
-            if let Some(pieces) = tree.generated_pieces(child) {
+            if !entry.is_invisible()
+                && let Some(pieces) = tree.generated_pieces(child)
+            {
                 pieces.for_each(&mut piece);
             }
             child += 1;

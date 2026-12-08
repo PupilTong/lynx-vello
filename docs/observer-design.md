@@ -243,7 +243,18 @@ bits of its `NodeId`. Structure and order are the box tree's, so a
 a node without bounds. The document
 element's box is the tree root; the other roots of the box tree (rendered
 top-layer elements) are its last children. A text-node box is not a node: its
-text belongs to the nearest ancestor box that is not inline content.
+text belongs to the nearest ancestor box that is not inline content. A box
+tree with no box (the document element is `display: none`) derives the
+document element alone, with role `Document`, no children and no bounds, and
+it has focus.
+
+**Paragraph text.** A paragraph's text leaves out the text boxes flagged
+invisible and the `content` strings of inline boxes flagged invisible; a
+`visibility: visible` box inside a hidden one is read. The paragraph's own
+`content` strings are read whatever its flag, since a paragraph whose
+`visibility` is not `visible` has its semantics dropped. Known limit: a
+paragraph whose `visibility` is not `visible` exposes no text, also when an
+inline descendant of it is visible.
 
 **Inputs that replace the document reads of PR #581.**
 
@@ -318,6 +329,11 @@ children, which the rebuild of marked nodes reads.
   listener, children-presentational role) falls back to the pass. A node
   touched only for its state (focus) is rebuilt with unchanged data.
 - Nothing touched, same box tree, same offsets: no work and no update.
+- A box tree with no box sends the document element alone when the last
+  update had boxes or no update was sent before (then with the `TreeInfo`),
+  and nothing while the box tree stays empty, also across new frames. It
+  drops every per-node record, so when boxes return the pass builds every
+  node again.
 
 The pass is linear in the boxes of the frame and runs on the observer thread;
 the paint-order build that produced the frame is linear in the same boxes on

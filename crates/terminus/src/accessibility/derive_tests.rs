@@ -1236,3 +1236,149 @@ fn a_contents_element_with_content_is_text_of_its_paragraph() {
         )
     );
 }
+
+fn value_of(harness: &Harness, id: NodeId) -> Option<String> {
+    harness
+        .node(id)
+        .expect("a node")
+        .data()
+        .value()
+        .map(Into::into)
+}
+
+#[test]
+fn a_root_that_stops_rendering_leaves_the_root_alone() {
+    let mut harness = Harness::new();
+    let root = harness.root;
+    harness.element(root, "button", &[("label", "Go")]);
+    harness.update().expect("a first update");
+    harness.doc.set_attribute(root, "class", "none");
+    let update = harness.update().expect("the emptied tree is sent");
+    assert!(update.tree.is_none());
+    assert_eq!(ids(&update), vec![root]);
+    assert_eq!(update.focus, accesskit::NodeId(root.to_bits()));
+    assert_eq!(harness.consumer().state().root().children().count(), 0);
+    assert_eq!(harness.dump(), "Document focused\n");
+}
+
+#[test]
+fn a_first_update_on_an_undisplayed_root_is_the_root_alone() {
+    let mut harness = Harness::new();
+    let root = harness.root;
+    let button = harness.element(root, "button", &[("label", "Go")]);
+    harness.doc.set_attribute(root, "class", "none");
+    let update = harness.update().expect("a first update");
+    assert_eq!(ids(&update), vec![root]);
+    assert_eq!(
+        update.tree.map(|info| info.root),
+        Some(accesskit::NodeId(root.to_bits()))
+    );
+    assert_eq!(harness.consumer().state().root().children().count(), 0);
+    assert_eq!(harness.dump(), "Document focused\n");
+
+    harness.doc.set_attribute(root, "class", "");
+    let update = harness.update().expect("the full tree");
+    assert!(update.tree.is_none());
+    assert_eq!(ids(&update), sorted(vec![root, button]));
+    assert_eq!(
+        harness.dump(),
+        dedent(
+            r#"
+            Document focused
+            +Button label="Go" click
+            "#
+        )
+    );
+    harness.check_rects();
+}
+
+#[test]
+fn an_unchanged_empty_tree_answers_none() {
+    let mut harness = Harness::new();
+    let root = harness.root;
+    harness.doc.set_attribute(root, "class", "none");
+    assert!(harness.update().is_some());
+    assert!(harness.update().is_none());
+    let before = harness.box_tree();
+    harness.element(root, "button", &[]);
+    assert!(harness.update().is_none());
+    let after = harness.box_tree();
+    assert_eq!(after.boxes(), []);
+    assert!(!Arc::ptr_eq(&before, &after), "another frame was committed");
+}
+
+#[test]
+fn a_descendant_replaced_by_content_is_not_paragraph_text() {
+    let mut harness = Harness::new();
+    harness.doc.add_stylesheet(
+        ".replaced { display: contents; content: '新'; }",
+        StylesheetOrigin::Author,
+    );
+    let root = harness.root;
+    let paragraph = harness.element(root, "p", &[]);
+    let replaced = harness.element(paragraph, "span", &[("class", "replaced")]);
+    let old = harness.element(replaced, "span", &[]);
+    harness.text(old, "旧");
+    harness.update();
+    assert_eq!(value_of(&harness, paragraph).as_deref(), Some("新"));
+    assert!(harness.node(old).is_none());
+}
+
+#[test]
+fn hidden_inline_text_is_not_paragraph_text() {
+    let mut harness = Harness::new();
+    let root = harness.root;
+    let paragraph = harness.element(root, "p", &[]);
+    harness.text(paragraph, "Seen");
+    let span = harness.element(paragraph, "span", &[("class", "hidden")]);
+    harness.text(span, " unseen");
+    harness.update();
+    assert_eq!(value_of(&harness, paragraph).as_deref(), Some("Seen"));
+}
+
+#[test]
+fn inline_text_that_becomes_hidden_leaves_the_paragraph_text() {
+    let mut harness = Harness::new();
+    let root = harness.root;
+    let paragraph = harness.element(root, "p", &[]);
+    harness.text(paragraph, "Seen");
+    let span = harness.element(paragraph, "span", &[]);
+    harness.text(span, " unseen");
+    harness.update();
+    assert_eq!(
+        value_of(&harness, paragraph).as_deref(),
+        Some("Seen unseen")
+    );
+    harness.doc.set_attribute(span, "class", "hidden");
+    assert!(harness.changed().contains(&paragraph));
+    assert_eq!(value_of(&harness, paragraph).as_deref(), Some("Seen"));
+}
+
+#[test]
+fn visible_text_inside_hidden_inline_text_is_paragraph_text() {
+    let mut harness = Harness::new();
+    let root = harness.root;
+    let paragraph = harness.element(root, "p", &[]);
+    harness.text(paragraph, "Seen");
+    let hidden = harness.element(paragraph, "span", &[("class", "hidden")]);
+    harness.text(hidden, " unseen");
+    let shown = harness.element(hidden, "span", &[("class", "visible")]);
+    harness.text(shown, " shown");
+    harness.update();
+    assert_eq!(value_of(&harness, paragraph).as_deref(), Some("Seen shown"));
+}
+
+#[test]
+fn hidden_generated_inline_content_is_not_paragraph_text() {
+    let mut harness = Harness::new();
+    harness
+        .doc
+        .add_stylesheet(".made { content: 'made'; }", StylesheetOrigin::Author);
+    let root = harness.root;
+    let paragraph = harness.element(root, "p", &[]);
+    harness.text(paragraph, "Seen ");
+    harness.element(paragraph, "span", &[("class", "made hidden")]);
+    harness.element(paragraph, "span", &[("class", "made")]);
+    harness.update();
+    assert_eq!(value_of(&harness, paragraph).as_deref(), Some("Seen made"));
+}

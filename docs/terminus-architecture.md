@@ -2285,7 +2285,12 @@ The rules:
   its descendants none, and a top-layer element's box is appended to the
   root's children after the document element's own. Inline content (an
   inline box, a nested Lynx text element) is a node without bounds. Text
-  boxes are not nodes. The document element's box is the root.
+  boxes are not nodes. The document element's box is the root. A box tree
+  with no box (the document element is `display: none`) derives the document
+  element alone: a `Document` node with no children, bounds or transform, and
+  focus. It is sent when the last update had boxes or no update was sent
+  before, and not again while the box tree stays empty; every per-node record
+  is dropped, so when boxes return every node is built again.
 - **Role.** The host's role; when it has none, the HTML default for the
   elements this crate defines (`dialog` is `Dialog`, `canvas` is `Canvas`,
   HTML elements only), and `Document` for the root. An editing host (a mirror
@@ -2331,7 +2336,11 @@ The rules:
   when CSS `content` strings replace its children (an inline box's
   generated text counts for the box that lays it out, and a text box
   recorded for a `display: contents` element with `content` reads its
-  `generated_pieces`). When that text is not white space only: a
+  `generated_pieces`). A text box flagged invisible and the generated text
+  of an inline box flagged invisible are left out; the node's own
+  `generated_pieces` are read whatever its flag, and a node whose own
+  `visibility` is not `visible` is suppressed, so it exposes no text even
+  when an inline descendant of it is visible. When that text is not white space only: a
   `GenericContainer` that is not suppressed becomes `Label`, with the text
   as its value unless the host gave one; a node with another role and no
   label takes the text as its label. An editing host's text is its value and
