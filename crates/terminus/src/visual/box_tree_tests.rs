@@ -6,10 +6,12 @@
 use std::sync::Arc;
 
 use euclid::default::{Point2D, Rect, Size2D, Vector2D};
+use seldon::style::Overflow;
 
 use super::{BoxTree, CommittedFrame, PaintItem, RenderedBox, ScrollSlot};
 use crate::test_common::Doc;
 use crate::tree::document::NodeId;
+use crate::tree::node::Node;
 use crate::tree::shadow::ShadowRootMode;
 
 fn recorded(css: &str) -> Doc {
@@ -374,6 +376,65 @@ fn a_box_records_its_computed_visibility() {
     assert!(entry(&frame, hidden).is_invisible());
     assert!(!entry(&frame, shown).is_invisible());
     assert!(entry(&frame, inherited).is_invisible());
+}
+
+#[test]
+fn a_box_that_clips_both_axes_records_it() {
+    let mut doc = recorded(
+        "page { display: flex; width: 800px; height: 600px; }
+         .clip { overflow: clip; width: 10px; height: 10px; }
+         .hidden { overflow: hidden; width: 10px; height: 10px; }
+         .scroll { overflow: scroll; width: 10px; height: 10px; }
+         .paint { contain: paint; width: 10px; height: 10px; }
+         .plain { width: 10px; height: 10px; }",
+    );
+    let root = doc.root;
+    let clip = doc.el(root, ".clip");
+    let hidden = doc.el(root, ".hidden");
+    let scroll = doc.el(root, ".scroll");
+    let paint = doc.el(root, ".paint");
+    let plain = doc.el(root, ".plain");
+    let frame = doc.dom.commit();
+    assert!(entry(&frame, clip).clips_children());
+    assert!(entry(&frame, hidden).clips_children());
+    assert!(entry(&frame, scroll).clips_children());
+    assert!(entry(&frame, paint).clips_children());
+    assert!(!entry(&frame, plain).clips_children());
+}
+
+#[test]
+fn a_box_that_clips_one_axis_is_not_recorded_as_clipping() {
+    let mut doc = recorded(
+        "page { display: flex; width: 800px; height: 600px; }
+         .one { overflow-x: clip; overflow-y: visible; width: 10px; height: 10px; }",
+    );
+    let root = doc.root;
+    let one = doc.el(root, ".one");
+    let frame = doc.dom.commit();
+    let style = doc
+        .dom
+        .get(one)
+        .and_then(Node::computed_style)
+        .expect("styled");
+    assert!(matches!(
+        (*style.get_overflow_x(), *style.get_overflow_y()),
+        (Overflow::Clip, Overflow::Visible)
+    ));
+    assert!(!entry(&frame, one).clips_children());
+}
+
+#[test]
+fn an_inline_box_is_not_recorded_as_clipping() {
+    let mut doc = recorded("page { display: flex; width: 800px; height: 600px; }");
+    doc.add_ua_css("p { display: block; width: 200px; } span { display: inline; overflow: clip; }");
+    let root = doc.root;
+    let paragraph = doc.el(root, "p");
+    let span = doc.el(paragraph, "span");
+    let text = doc.dom.create_text_node("inline", ());
+    doc.dom.append_child(span, text);
+    let frame = doc.dom.commit();
+    assert!(entry(&frame, span).is_inline());
+    assert!(!entry(&frame, span).clips_children());
 }
 
 #[test]

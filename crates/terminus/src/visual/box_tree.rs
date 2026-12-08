@@ -54,6 +54,7 @@ use seldon::tree::LayoutTree;
 use stylo::properties::ComputedValues;
 use stylo::servo_arc::Arc as StyleArc;
 
+use super::build::clipped_axes;
 use super::frame::wrapped_offsets;
 use super::hit::{OffsetSource, item_corners};
 use super::{OptIndex, PaintItemKind, PaintOrder, SampledSpaces};
@@ -71,6 +72,7 @@ const ANONYMOUS: u8 = 1;
 const INLINE: u8 = 2;
 const TEXT: u8 = 4;
 const INVISIBLE: u8 = 8;
+const CLIPS_CHILDREN: u8 = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RenderedBox {
@@ -110,6 +112,11 @@ impl RenderedBox {
     #[must_use]
     pub const fn is_invisible(&self) -> bool {
         self.flags & INVISIBLE != 0
+    }
+
+    #[must_use]
+    pub const fn clips_children(&self) -> bool {
+        self.flags & CLIPS_CHILDREN != 0
     }
 
     #[must_use]
@@ -259,11 +266,14 @@ impl BoxVisits for Visits {
         if inline {
             flags |= INLINE;
         }
-        if node
-            .layout_computed_style()
-            .is_some_and(|style| !matches!(*style.get_visibility(), visibility::T::Visible))
-        {
-            flags |= INVISIBLE;
+        if let Some(style) = node.layout_computed_style() {
+            if !matches!(*style.get_visibility(), visibility::T::Visible) {
+                flags |= INVISIBLE;
+            }
+            let clipped = clipped_axes(node, style);
+            if clipped.x && clipped.y {
+                flags |= CLIPS_CHILDREN;
+            }
         }
         let at = u32::try_from(self.entries.len()).expect("a frame cannot hold 2^32 boxes");
         self.push(node.id(), parent, (sibling, u32::MAX), flags);

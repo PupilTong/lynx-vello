@@ -1184,7 +1184,13 @@ strings take its place in the paragraph (Lynx's `raw-text`, whose UA rule is
 place, and its style goes into the side list below. Each `RenderedBox` (24 bytes) holds the node, its
 parent's index, its `ElementBox` item's index, its own scroll slot, and the
 anonymous, inline, text and invisible (computed `visibility` other than
-`visible`) flags. For each box whose CSS `content` strings replace its
+`visible`) flags, and a clips-children flag
+(`RenderedBox::clips_children`) set when `build::clipped_axes`, the predicate
+`enter_element` pushes a `ClipNode` from, clips both axes. A box clipped on one
+axis only is not flagged, because a consumer that leaves out a child lying
+wholly outside a flagged parent's rectangle would drop a child still visible
+along the other axis; `clip-path` is not flagged, because its shape can reach
+outside the border box. For each box whose CSS `content` strings replace its
 children, a side list sorted by box index holds the element's computed style
 (`Arc<ComputedValues>`), and `BoxTree::generated_pieces` visits those strings
 in place. On a Lynx page that is every `raw-text` and every `<text>` with a

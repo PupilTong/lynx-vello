@@ -182,8 +182,15 @@ flattened box tree it walks (`crates/terminus/src/visual/box_tree.rs`): for
 each box, in pre-order, its node, the index of its parent box, the index of its
 `ElementBox` item when it has one, its own scroll slot when it is a scroll
 container, and whether it is an anonymous block box, inline content (an
-inline box, or a Lynx text element nested in another), a text node, or has a
-computed `visibility` other than `visible`. Text nodes are boxes without an
+inline box, or a Lynx text element nested in another), a text node, has a
+computed `visibility` other than `visible`, or clips its descendants on both
+axes (`RenderedBox::clips_children`: `clipped_axes` in `visual/build.rs`, the
+predicate the build pushes a clip from, returns both axes; that is a
+box other than an inline box with `overflow` other than `visible` on both axes
+or with paint containment). A box
+clipped on one axis only is not flagged, since a child that lies outside the
+box along that axis can still be visible along the other, and `clip-path` is
+not flagged, since its shape can reach outside the border box. Text nodes are boxes without an
 item under the box that lays them out, in flat-tree order among its element
 children; for a box whose children are replaced by CSS `content` strings, a
 side list of the box tree holds the element's computed style, whose `content`
