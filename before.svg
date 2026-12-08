@@ -1,28 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="564" viewBox="0 0 1240 564" font-family="sans-serif">
-<rect width="1240" height="564" fill="#ffffff"/>
-<text x="20" y="32" font-size="20" font-weight="bold" fill="#111">Before: first-screen event held behind the entry gate</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="574" viewBox="0 0 1240 574" font-family="sans-serif">
+<rect width="1240" height="574" fill="#ffffff"/>
+<text x="20" y="32" font-size="20" font-weight="bold" fill="#111">Before: held messages wait for the import() promise, after the entry's jobs</text>
 <text x="40" y="62" font-size="14" font-weight="bold" fill="#333">Main thread (MTS)</text>
-<text x="650" y="62" font-size="14" font-weight="bold" fill="#333">Background thread (BTS)</text>
-<line x1="620" y1="70" x2="620" y2="484" stroke="#bbb" stroke-dasharray="4 4"/>
+<text x="650" y="62" font-size="14" font-weight="bold" fill="#333">Background thread (BTS) — bobcat-element background-thread-runtime.ts</text>
+<line x1="620" y1="70" x2="620" y2="474" stroke="#bbb" stroke-dasharray="4 4"/>
 <rect x="20" y="80" width="580" height="36" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1"/>
-<text x="32" y="103" font-size="13" fill="#111">1. boot: post initialize, renderPage, post rLynxFirstScreen</text>
-<rect x="640" y="126" width="580" height="36" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1"/>
-<text x="652" y="149" font-size="13" fill="#111">2. message listener: rLynxFirstScreen arrives while entry loads</text>
-<rect x="640" y="172" width="580" height="36" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="2.5"/>
-<text x="652" y="195" font-size="13" fill="#111">3. gate: held until import(entry) settles (entryReady)</text>
+<text x="32" y="103" font-size="13" fill="#111">1. boot: post initialize, renderPage, post rLynxFirstScreen / lynxml messages</text>
+<rect x="640" y="126" width="580" height="36" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="2.5"/>
+<text x="652" y="149" font-size="13" fill="#111">2. initialize: await import(entry) (bts.ts)</text>
+<rect x="640" y="172" width="580" height="36" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1"/>
+<text x="652" y="195" font-size="13" fill="#111">3. message arrives while the entry loads: held behind entryReady</text>
 <rect x="640" y="218" width="580" height="36" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1"/>
-<text x="652" y="241" font-size="13" fill="#111">4. entry evaluates: root.render queues effects (microtasks)</text>
+<text x="652" y="241" font-size="13" fill="#111">4. host evaluates the entry in a later job; root.render queues effects</text>
 <rect x="640" y="264" width="580" height="36" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1"/>
 <text x="652" y="287" font-size="13" fill="#111">5. effect 1: setName -> re-render, not hydrated, no patch sent</text>
 <rect x="640" y="310" width="580" height="36" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="2.5"/>
-<text x="652" y="333" font-size="13" fill="#111">6. effect 2: createSelectorQuery #dynamic-view -> nodeQuery</text>
+<text x="652" y="333" font-size="13" fill="#111">6. effect 2: selector query #dynamic-view -> nodeQuery</text>
 <rect x="20" y="356" width="580" height="36" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="2.5"/>
 <text x="32" y="379" font-size="13" fill="#111">7. nodeQuery: no node found (code 2)</text>
-<rect x="640" y="402" width="580" height="36" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1"/>
-<text x="652" y="425" font-size="13" fill="#111">8. import settles -> rLynxFirstScreen delivered -> hydrate</text>
+<rect x="640" y="402" width="580" height="36" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="2.5"/>
+<text x="652" y="425" font-size="13" fill="#111">8. import promise settles -> entryReady -> held messages delivered</text>
 <rect x="20" y="448" width="580" height="36" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1"/>
 <text x="32" y="471" font-size="13" fill="#111">9. rLynxChange patch creates #dynamic-view (too late)</text>
-<text x="20" y="514" font-size="13" fill="#111">Red: the gate and the query that overtakes the hydration patch. Other messages keep the gate in both diagrams.</text>
-<rect x="20" y="526" width="14" height="14" fill="#fee2e2" stroke="#dc2626" stroke-width="2"/>
-<text x="42" y="538" font-size="12" fill="#333">changed by this PR</text>
+<text x="20" y="514" font-size="13" fill="#111">Red: the import() gate and the query that reaches the MTS ahead of the hydration patch.</text>
+<rect x="20" y="530" width="14" height="14" fill="#fee2e2" stroke="#dc2626" stroke-width="2"/>
+<text x="42" y="542" font-size="12" fill="#333">replaced by this PR</text>
 </svg>
