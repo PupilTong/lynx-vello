@@ -36,6 +36,7 @@ const SHEET: &str = "* { display: block; font-family: Ahem; font-size: 10px; lin
                      .inner { display: flex; flex-direction: column; overflow: scroll; flex-shrink: 0; width: 80px; height: 20px; } \
                      .cell { flex-shrink: 0; width: 80px; height: 5px; } \
                      .fill { width: 100px; height: 20px; } \
+                     .clip { overflow: clip; } \
                      .fixed { position: fixed; left: 300px; top: 10px; width: 20px; height: 20px; }";
 
 const HOST_ATTRIBUTES: [&str; 8] = [
@@ -677,6 +678,58 @@ fn a_scroll_changes_only_the_scroller() {
         harness
             .scroll_consumer(scroller, Vector2D::new(0.0, 30.5))
             .is_none()
+    );
+}
+
+#[test]
+fn a_box_that_clips_without_scrolling_clips_its_children() {
+    let mut harness = Harness::new();
+    let root = harness.root;
+    let clip = harness.element(root, "div", &[("class", "fill clip")]);
+    harness.element(clip, "button", &[("label", "Inside")]);
+    let plain = harness.element(root, "div", &[("class", "fill")]);
+    harness.element(plain, "button", &[("label", "Free")]);
+    harness.update().expect("an update");
+    let node = harness.node(clip).expect("the clipping box");
+    assert!(node.data().clips_children());
+    assert_eq!(node.data().scroll_x(), None);
+    assert_eq!(node.data().scroll_y(), None);
+    assert_eq!(node.data().scroll_y_max(), None);
+    assert!(
+        !harness
+            .node(plain)
+            .expect("the plain box")
+            .data()
+            .clips_children()
+    );
+    harness.check_rects();
+}
+
+#[test]
+fn a_box_that_starts_to_clip_is_sent_again() {
+    let mut harness = Harness::new();
+    let root = harness.root;
+    let target = harness.element(root, "div", &[("class", "fill")]);
+    harness.element(target, "button", &[("label", "Inside")]);
+    harness.update().expect("an update");
+    assert!(
+        !harness
+            .node(target)
+            .expect("the box")
+            .data()
+            .clips_children()
+    );
+
+    harness.doc.set_attribute(target, "class", "fill clip");
+    let update = harness.update().expect("an update");
+    assert_eq!(ids(&update), vec![target]);
+    assert!(update.nodes[0].1.clips_children());
+    assert!(
+        harness
+            .node(target)
+            .expect("the box")
+            .data()
+            .clips_children()
     );
 }
 

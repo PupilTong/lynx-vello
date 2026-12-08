@@ -273,6 +273,19 @@ node with a rectangle, in that ancestor's unscrolled content coordinates, and
 its bounds start at its own scroll offset, so a scroll changes the geometry of
 the scroll container only.
 
+**Clipping.** A node gets `clips_children` when its box is a scroll container
+(it owns a scroll slot) or its box clips its descendants on both axes
+(`RenderedBox::clips_children`, "Frame part: the box tree"), which adds
+`overflow: clip` on both axes and paint containment. The flag is part of the
+node's key, so a node whose flag changes is sent again. Bounds stay unclipped:
+AccessKit's consumer and the platform adapters report a node's own rectangle
+and use the flag only to leave out children that lie wholly outside the
+flagged parent. Known limits: `clip-path` does not set the flag; a box clipped
+on one axis only does not set it; and a descendant the flagged box does not
+clip, because its containing block is further up (`position: absolute` or
+`fixed`), is still left out by AccessKit's filter when it lies wholly outside
+the box.
+
 **Scroll windows** (decided 2026-12-07 from the test in "Measurements of
 content outside the scroll windows"). A scroll slot's window is its
 container's rectangle grown by one scrollport length on each side of each
@@ -287,7 +300,8 @@ window is sent with the row's ancestors. The root is always sent.
 **Updates.** The derivation keeps, per node, a fixed-size record (16 bytes):
 a 64-bit key over what determines the node's placement and structure (parent,
 the ids of its children, the translation, bounds and scroll values on a
-1/64 CSS px grid, the inherited flags, the visibility flag, the hash of its
+1/64 CSS px grid, whether the node clips its children, the inherited flags,
+the visibility flag, the hash of its
 paragraph text), the box index, and the two flags the node's own semantics
 pass to its descendants. It keeps no `accesskit::Node` and no child list
 between updates. Per box tree it keeps the subtree ends and paragraph text

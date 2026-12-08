@@ -56,6 +56,7 @@ pub(super) struct Placement {
     translate: Option<[f64; 2]>,
     bounds: Option<[f64; 4]>,
     scroll: Option<[f64; 4]>,
+    clips_children: bool,
 }
 
 impl Facts {
@@ -197,7 +198,12 @@ pub(super) fn inner(
 }
 
 impl Placement {
-    pub(super) fn of(rect: Option<Rect<f32>>, context: &Context, scroll: Option<Scroll>) -> Self {
+    pub(super) fn of(
+        rect: Option<Rect<f32>>,
+        context: &Context,
+        scroll: Option<Scroll>,
+        clips_children: bool,
+    ) -> Self {
         let offset = scroll.map_or_else(Vector2D::zero, |scroll| scroll.offset);
         let (translate, bounds) = rect.map_or((None, None), |rect| {
             let x = f64::from(rect.origin.x) - f64::from(context.origin.x)
@@ -227,6 +233,7 @@ impl Placement {
                     f64::from(scroll.max.y),
                 ]
             }),
+            clips_children: clips_children || scroll.is_some(),
         }
     }
 
@@ -236,6 +243,7 @@ impl Placement {
             translate: self.translate.map(|values| values.map(snap)),
             bounds: self.bounds.map(|values| values.map(snap)),
             scroll: self.scroll.map(|values| values.map(snap)),
+            clips_children: self.clips_children,
         }
     }
 
@@ -250,6 +258,7 @@ impl Placement {
         self.scroll
             .map(|values| values.map(f64::to_bits))
             .hash(hasher);
+        self.clips_children.hash(hasher);
     }
 
     pub(super) fn apply(&self, node: &mut accesskit::Node, root_scale: Option<f32>) {
@@ -264,8 +273,10 @@ impl Placement {
         if let Some(transform) = transform {
             node.set_transform(transform);
         }
-        if let Some([x, y, max_x, max_y]) = self.scroll {
+        if self.clips_children {
             node.set_clips_children();
+        }
+        if let Some([x, y, max_x, max_y]) = self.scroll {
             node.set_scroll_x(x);
             node.set_scroll_x_min(0.0);
             node.set_scroll_x_max(max_x);

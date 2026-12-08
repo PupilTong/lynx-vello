@@ -269,7 +269,7 @@ impl AccessibilityTree {
             let context = self.context_of(boxes, at);
             let rect = self.placed[at].rect;
             let scroll = self.scroll_of(frame, entry);
-            let placement = Placement::of(rect, &context, scroll).snapped();
+            let placement = Placement::of(rect, &context, scroll, entry.clips_children()).snapped();
             collect_children(boxes, &self.ends, &self.placed, at, &mut self.children);
             let mut hasher = FxHasher::default();
             entry
@@ -477,6 +477,7 @@ impl AccessibilityTree {
                 self.placed[at].rect,
                 &context,
                 self.scroll_of(frame, boxes[at]),
+                boxes[at].clips_children(),
             )
             .snapped();
             collect_children(boxes, &self.ends, &self.placed, at, &mut self.children);
