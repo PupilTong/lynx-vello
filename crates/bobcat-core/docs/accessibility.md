@@ -105,8 +105,12 @@ attaches the view and, when the document exists, calls
 `Document::set_box_tree_recorded(true)`, and a snapshot for the next send.
 `create_document` does the same for a document created while the view is
 active. Deactivating drops the `ObservedView` (which sends `Detach`), calls
-`Document::unobserve` and turns the box tree off; a reactivation attaches a
-new view key, so its first update is a full tree. `LynxView::reload` keeps
+`Document::unobserve` and turns the box tree record off. Turning it off
+marks no visual change, so deactivating commits no frame; the committed
+frame keeps its tree until the document's next paint-order build. A
+reactivation attaches a new view key and turns the record on, which marks a
+full visual change, so its first update is a full tree over a newly built
+box tree. `LynxView::reload` keeps
 the document (it reruns the framework inside the same realm), so after a
 reload the updates go on from the tree before it.
 
