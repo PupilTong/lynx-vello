@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="460" viewBox="0 0 960 460">
+  <rect width="960" height="460" fill="#ffffff"/>
+  <style>
+    text { font-family: sans-serif; fill: #1f2937; }
+    .title { font-size: 18px; font-weight: 700; }
+    .sub { font-size: 12px; fill: #4b5563; }
+    .box-title { font-size: 13px; font-weight: 700; }
+    .mono { font-family: monospace; font-size: 11.5px; }
+    .ok { fill: #065f46; font-weight: 700; font-size: 12px; }
+    .attn { fill: #92400e; font-weight: 700; font-size: 12px; }
+  </style>
+  <text x="24" y="34" class="title">After: Default-On GPU Glyph Atlas + Per-Target Exclusive Paired Resource Pool</text>
+  <text x="24" y="54" class="sub">Every SparseBackend unconditionally uses glifo's GPU glyph atlas via its own exclusive Box&lt;Paired&gt; (no opt-in flags)</text>
+
+  <rect x="24" y="80" width="278" height="148" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+  <text x="40" y="104" class="box-title">Render Target A (Window / CLI / Wasm)</text>
+  <text x="40" y="124" class="mono">SparseBackend { rgba / surface: Box&lt;Paired&gt; }</text>
+  <text x="40" y="146" class="ok">✓ Always-on GPU glyph atlas</text>
+  <text x="40" y="166" class="sub">• replay(scene, Some(&amp;mut resources))</text>
+  <text x="40" y="184" class="sub">• zero lock wait (stats.wait == 0)</text>
+  <text x="40" y="202" class="sub">• text-card-32rows: 997 µs (3.78×)</text>
+
+  <rect x="24" y="248" width="278" height="148" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+  <text x="40" y="272" class="box-title">Render Target B (Server / Headless)</text>
+  <text x="40" y="292" class="mono">SparseBackend { rgba: Box&lt;Paired&gt; }</text>
+  <text x="40" y="314" class="ok">✓ Always-on GPU glyph atlas</text>
+  <text x="40" y="334" class="sub">• Parallel replay + render across threads</text>
+  <text x="40" y="352" class="sub">• zero lock wait (stats.wait == 0)</text>
+  <text x="40" y="370" class="sub">• Unified window &amp; headless text rendering</text>
+
+  <rect x="366" y="106" width="254" height="266" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="2"/>
+  <text x="382" y="132" class="box-title">SharedRaster Checkout Pool</text>
+  <text x="382" y="154" class="mono">renderers: Mutex&lt;Vec&lt;(Format, Box&lt;Paired&gt;)&gt;&gt;</text>
+  <text x="382" y="178" class="attn">★ Reviewer Attention</text>
+  <text x="382" y="198" class="sub">1. Strict Renderer↔Resources pairing</text>
+  <text x="382" y="214" class="sub">   preserved per wgpu::TextureFormat</text>
+  <text x="382" y="234" class="sub">2. Checked out lazily; recycled in Drop</text>
+  <text x="382" y="250" class="sub">   (no shader recompile on short targets)</text>
+  <text x="382" y="270" class="sub">3. initial_atlas_count: 0 (0 B VRAM on</text>
+  <text x="382" y="286" class="sub">   no-text pages; lazy 1024² pages on text)</text>
+  <text x="382" y="306" class="sub">4. Bitmap-strike, COLR mask, skewed/</text>
+  <text x="382" y="322" class="sub">   rotated/non-uniform &amp; &gt;128ppem bypass</text>
+  <text x="382" y="344" class="sub">5. +0.5px Y bias turns glifo's ty.floor()</text>
+  <text x="382" y="360" class="sub">   into ⌊ty+0.5⌋ (665/665 css_atlas ok)</text>
+
+  <rect x="684" y="128" width="252" height="222" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="700" y="154" class="box-title">GPU (wgpu Queue + Per-Target Atlas)</text>
+  <text x="700" y="178" class="sub">• Per-target glifo 1024×1024 RGBA8 pages</text>
+  <text x="700" y="196" class="sub">  (initial 0, max 8 native / 4 wasm32)</text>
+  <text x="700" y="216" class="sub">• Subpixel X/Y quantized glyph cache</text>
+  <text x="700" y="236" class="sub">• Parallel command encoders submitted</text>
+  <text x="700" y="254" class="sub">  without renderer mutex contention</text>
+  <text x="700" y="286" class="mono">VRAM: 0 MiB no-text / 4 MiB per page</text>
+  <text x="700" y="306" class="mono">Unchanged: DisplayList, Bitmaps, CSS</text>
+  <text x="700" y="326" class="mono">No embedder flags or public toggles</text>
+
+  <defs>
+    <marker id="arrg" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#059669"/>
+    </marker>
+    <marker id="arrb2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2563eb"/>
+    </marker>
+  </defs>
+  <line x1="302" y1="154" x2="362" y2="178" stroke="#059669" stroke-width="2" marker-end="url(#arrg)"/>
+  <line x1="302" y1="322" x2="362" y2="296" stroke="#059669" stroke-width="2" marker-end="url(#arrg)"/>
+  <line x1="620" y1="238" x2="680" y2="238" stroke="#2563eb" stroke-width="2" marker-end="url(#arrb2)"/>
+
+  <text x="24" y="432" class="sub">Invariant: every active SparseBackend holds its own Paired (Renderer + Resources) exclusively across replay + render; Drop recycles it to the pool.</text>
+</svg>
