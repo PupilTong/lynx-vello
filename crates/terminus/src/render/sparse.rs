@@ -268,10 +268,14 @@ pub(crate) fn replay(
                     continue;
                 }
                 stats.draws += 1;
-                scene.set_transform(list.transform(draw.transform));
+                let transform = list.transform(draw.transform);
+                scene.set_transform(transform);
                 scene.set_fill_rule(draw.rule);
                 match draw.shape {
                     Shape::Rect(rect) => scene.fill_rect(&rect),
+                    Shape::RoundedRect { rect, radii }
+                        if matches!(draw.paint, Paint::Solid(_))
+                            && try_fill_sdf_rounded_rect(scene, list, transform, rect, radii) => {}
                     shape => scene.fill_path(shape_path(path, list, shape, FILL_TOLERANCE)),
                 }
             }
@@ -357,6 +361,49 @@ pub(crate) fn replay(
         }
     }
     stats
+}
+
+const ROUNDED_RECT_AA_SIGMA_DEVICE: f64 = 0.25;
+const MIN_SDF_ROUNDED_RECT_DEVICE_SIDE: f64 = 4.0;
+
+fn try_fill_sdf_rounded_rect(
+    scene: &mut Scene,
+    list: &DisplayList,
+    transform: Affine,
+    rect: Rect,
+    radii: u32,
+) -> bool {
+    let rounded = list.rounded(rect, radii);
+    let Some(radius) = rounded.radii().as_single_radius() else {
+        return false;
+    };
+    if !radius.is_finite() || radius <= 0.0 {
+        return false;
+    }
+    let [a, b, c, d, _, _] = transform.as_coeffs();
+    let sx = a.hypot(b);
+    let sy = c.hypot(d);
+    let dot = a * c + b * d;
+    if !sx.is_finite()
+        || !sy.is_finite()
+        || sx <= 1e-4
+        || (sx - sy).abs() > 1e-4 * sx
+        || dot.abs() > 1e-4 * sx * sy
+    {
+        return false;
+    }
+    let bounds = rounded.rect().abs();
+    let min_dev = bounds.width().min(bounds.height()) * sx;
+    if !min_dev.is_finite() || min_dev < MIN_SDF_ROUNDED_RECT_DEVICE_SIDE {
+        return false;
+    }
+    scene.set_transform(transform.pre_translate(bounds.center().to_vec2()));
+    scene.fill_blurred_rounded_rect(
+        &Rect::from_center_size(Point::ORIGIN, bounds.size()),
+        radius as f32,
+        (ROUNDED_RECT_AA_SIGMA_DEVICE / sx) as f32,
+    );
+    true
 }
 
 fn blurred_rounded_rect(scene: &mut Scene, list: &DisplayList, blur: &BlurredRoundedRect) {
@@ -2862,5 +2909,64 @@ mod replay_tests {
         assert_eq!(pixel(&pixels, 16, 0, 0), GREEN, "the page outside the clip");
         assert_eq!(pixel(&pixels, 16, 3, 3), OPAQUE_RED, "the clip's fill");
         assert_eq!(pixel(&pixels, 16, 8, 8), GREEN, "the hole shows the page");
+    }
+
+    #[test]
+    fn solid_uniform_rounded_rect_matches_path_fill_interior_exterior_and_corners() {
+        let rrect = crate::kurbo::RoundedRect::new(8.0, 8.0, 56.0, 40.0, 10.0);
+        let mut sdf_scene = DisplayList::new();
+        sdf_scene.fill(Fill::NonZero, Affine::IDENTITY, RED, None, &rrect);
+
+        let path: BezPath = rrect.path_elements(FILL_TOLERANCE).collect();
+        let mut path_scene = DisplayList::new();
+        path_scene.fill(Fill::NonZero, Affine::IDENTITY, RED, None, &path);
+
+        let sdf_pixels = render(&sdf_scene, 64, 48);
+        let path_pixels = render(&path_scene, 64, 48);
+        assert_eq!(pixel(&sdf_pixels, 64, 32, 24), OPAQUE_RED);
+        assert_eq!(pixel(&sdf_pixels, 64, 0, 0), [255, 255, 255, 255]);
+        assert_eq!(pixel(&sdf_pixels, 64, 8, 8), [255, 255, 255, 255]);
+        let mut differed = 0usize;
+        for (a, b) in sdf_pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(path_pixels.as_chunks::<4>().0)
+        {
+            if a.iter().zip(b).any(|(x, y)| x.abs_diff(*y) > 48) {
+                differed += 1;
+            }
+        }
+        assert!(
+            differed <= 40,
+            "SDF rounded rect stays tightly aligned with path fill: {differed} pixels > 48 delta"
+        );
+    }
+
+    #[test]
+    fn non_uniform_radii_and_anisotropic_scale_fall_back_to_fill_path() {
+        let non_uniform = crate::kurbo::RoundedRect::from_rect(
+            Rect::new(4.0, 4.0, 28.0, 28.0),
+            crate::kurbo::RoundedRectRadii::new(10.0, 0.0, 10.0, 0.0),
+        );
+        let mut scene = DisplayList::new();
+        scene.fill(Fill::NonZero, Affine::IDENTITY, RED, None, &non_uniform);
+        let pixels = render(&scene, 32, 32);
+        assert_eq!(pixel(&pixels, 32, 16, 16), OPAQUE_RED);
+        assert_eq!(pixel(&pixels, 32, 4, 4), [255, 255, 255, 255]);
+        assert_eq!(pixel(&pixels, 32, 27, 4), OPAQUE_RED);
+
+        let uniform = crate::kurbo::RoundedRect::new(2.0, 4.0, 14.0, 28.0, 4.0);
+        let mut scaled = DisplayList::new();
+        scaled.fill(
+            Fill::NonZero,
+            Affine::scale_non_uniform(2.0, 1.0),
+            BLUE,
+            None,
+            &uniform,
+        );
+        let scaled_pixels = render(&scaled, 32, 32);
+        assert_eq!(pixel(&scaled_pixels, 32, 16, 16), [0, 0, 255, 255]);
+        assert_eq!(pixel(&scaled_pixels, 32, 0, 0), [255, 255, 255, 255]);
     }
 }
