@@ -180,7 +180,12 @@ worker carries a `HostOutbox` (`WorkerStart.sources`) that sends module
 requests, its own script's included, directly to the view's resource host.
 ESM completion and timers
 continue during entry TLA; posted messages wait for entry settlement, and each
-completion shares its worker's cancellation token. ReactLynx compiled module
+completion shares its worker's cancellation token. The BTS's `__OnLifecycleEvent`
+Context events are the exception: they wait for the framework to install
+`OnLifecycleEvent` instead, and the install queues one job that delivers them,
+which runs after the entry has evaluated and before the jobs its render queued.
+Native's `BTSRuntime::OnRuntimeReady` and web-core's `setCard` deliver them at
+that point, so ReactLynx hydrates before its first effects run. ReactLynx compiled module
 execution (`lynx.requireModule`, `lynx.requireModuleAsync` and the `{init}`
 factory ABI in `bobcat:lynx-modules`) and the lazy-bundle APIs (`lynx.fetchBundle`,
 `lynx.loadScript`) are a layer over this transport; bypassing `lynx_core.js`

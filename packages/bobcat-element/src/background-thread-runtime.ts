@@ -78,7 +78,7 @@ const app: {
   require?: Function;
   _nativeApp?: object;
   lynx?: object;
-  OnLifecycleEvent?: AppHook;
+  OnLifecycleEvent?: AppHook | undefined;
   publishEvent?: AppHook;
   publicComponentEvent?: AppHook;
   callDestroyLifetimeFun?: AppHook;
@@ -247,10 +247,49 @@ async function receiveLepusResult(
   return callback?.(message.result);
 }
 
+/**
+ * `__OnLifecycleEvent` delivered when native and web-core deliver it. Both
+ * hold the events that arrive while the entry loads and deliver them in
+ * order once the entry has evaluated, before any job the entry queued runs:
+ * native's `BTSRuntime::OnRuntimeReady` runs its cached tasks right after
+ * `LoadApp`, and web-core's `setCard` starts the Context right after
+ * lynx-core requires the entry. ReactLynx depends on that order. Its
+ * first-screen event hydrates the background tree, and an effect that runs
+ * before hydration sends selector queries ahead of the patch that creates the
+ * nodes they select.
+ *
+ * An ES module entry has no point between its evaluation and its jobs, so
+ * the framework's hook marks it. An event that arrives before
+ * `OnLifecycleEvent` is installed waits, and the install queues one job that
+ * delivers the waiting events. That job runs after the entry has evaluated
+ * and before the jobs the entry's render queued later. The events are not
+ * delivered during the install itself: ReactLynx installs the hook while its
+ * runtime module evaluates, before its root exists.
+ *
+ * These events therefore do not wait for the entry's import to settle, as the
+ * other messages do (see the `message` listener below).
+ */
+let lifecycleHook: AppHook | undefined;
+let waitingLifecycleEvents: unknown[] | undefined = [];
+function deliverLifecycleEvent(data: unknown) {
+  try { app.OnLifecycleEvent?.call(app, data); }
+  catch (error) { scope.reportError(error); }
+}
+Object.defineProperty(app, "OnLifecycleEvent", {
+  get() { return lifecycleHook; },
+  set(value: AppHook | undefined) {
+    lifecycleHook = value;
+    const waiting = waitingLifecycleEvents;
+    if (typeof value !== "function" || waiting === undefined) return;
+    waitingLifecycleEvents = undefined;
+    void Promise.resolve().then(() => waiting.forEach(deliverLifecycleEvent));
+  },
+});
 coreContext.addEventListener(
   "__OnLifecycleEvent",
   (event: { data: unknown }) => {
-    app.OnLifecycleEvent?.call(app, event.data);
+    if (waitingLifecycleEvents) waitingLifecycleEvents.push(event.data);
+    else app.OnLifecycleEvent?.call(app, event.data);
   },
 );
 
@@ -354,7 +393,11 @@ scope.addEventListener("message", (event: { data: FromMainThread }): void | Prom
     }
     return;
   }
-  if (entryReady) return entryReady.then(() => receiveMessage(message));
+  // A lifecycle event waits for the framework's hook instead (see
+  // `waitingLifecycleEvents`), which the entry installs before it settles.
+  if (entryReady && !(message?.bobcat !== "runtime" && message?.type === "__OnLifecycleEvent")) {
+    return entryReady.then(() => receiveMessage(message));
+  }
   return receiveMessage(message);
 });
 
