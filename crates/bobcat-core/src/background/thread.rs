@@ -68,7 +68,7 @@ fn serve(
 ) {
     let reporters = Reporters::default();
     #[cfg(all(target_arch = "wasm32", panic = "abort"))]
-    {
+    let _reporter = {
         crate::threads::install_script_panic_hook();
         let trapped = Arc::clone(trapped);
         let reporters = Rc::clone(&reporters);
@@ -78,8 +78,8 @@ fn serve(
                     "the worker thread {detail}"
                 )))
             });
-        }));
-    }
+        }))
+    };
     let thread = JsThread::new();
     let served = std::panic::catch_unwind(AssertUnwindSafe(|| {
         thread.run(serve_workers(

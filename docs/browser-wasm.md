@@ -287,8 +287,14 @@ so a site that wants the user's language names it. The default family is what th
 shape text that no family of its own `font-family` covers, in any script — the
 browser gives the engine no system fonts, so a script neither covers renders
 as missing glyphs. The Pages site registers Roboto as the default and, where
-the Local Font Access API exists and the user allows it, the system's Chinese
-family as a fallback. It asks before it builds the renderer, since fonts are
+the Local Font Access API exists and the user allows it, two faces of the
+system's Chinese family as a fallback: the upright face nearest weight 400 and
+the one nearest 700 (`packages/github-pages/src/system-fonts.ts`). Text of
+another weight uses the nearer of the two. A face that Local Font Access
+answers with a whole collection file is copied out into a font file of its
+own first: macOS's PingFang.ttc is 78 MB, while its SC Regular and Semibold
+faces are 13 MB each, and every registered byte stays in the Wasm memory,
+which never shrinks. It asks before it builds the renderer, since fonts are
 taken at construction, and after the Wasm module is loaded and instantiated,
 which does not wait for the answer. Author stylesheets
 reach core the way the entry module does — fetched and registered by the Render
@@ -607,6 +613,54 @@ an explicitly-created Render Worker does not have; the pinned implementation
 creates the nested module Worker directly. Core selects
 `wasm_thread::Builder` with `cfg(target_arch = "wasm32")`; native builds select
 `std::thread::Builder`.
+
+## Linear memory
+
+Every Worker of an instance runs on one shared `WebAssembly.Memory`: 32 MiB
+initial, 1 GiB maximum (`.cargo/config.toml`). A shared memory never shrinks,
+so the initial size is memory every page keeps whether it uses it or not. The
+allocator is the standard library's for this target, `dlmalloc` behind one
+spin lock: it takes the initial memory above the static data (about 2.2 MB
+with the Render Worker's 1 MiB stack) as its first chunk, and past it grows
+memory by the 64 KiB page an allocation needs, every other allocating thread
+spinning on the lock during each `memory.grow`.
+
+Measured on 2026-12-08 in Chrome at 390×844, device-pixel ratio 3: 32 MiB
+holds the Explorer homepage and 26 of the 32 showcase bundles without
+growing; the heaviest, ten-thousand-long-list, ends at 86.9 MB. With no
+initial size, page-at-a-time growth delayed first paint by 3–6% on the cards
+whose heap grows by tens of megabytes; with 32 MiB only the first paint of
+ten-thousand-long-list stayed slower than with a fixed 128 MiB, by 2.9% (28
+rotated runs, p = 0.007). An allocator of our own that grows memory 2 MiB at a
+time removed that difference and let light pages use 14–22 MB; by user ruling
+of 2026-12-08 the standard library's allocator was kept instead.
+
+Each Worker core spawns takes its stack and its TLS block from that heap when
+it starts. The stack is sized per thread: core writes the size a thread asks
+for into its Worker script's URL fragment (`#stack-size=<bytes>`), which
+`js/dom-worker.ts` passes to wasm-bindgen's `initSync`; a thread that asks for
+none gets wasm-bindgen's 2 MiB. Stylo's workers ask for the 512 KiB its
+traversal is written for (`STYLE_THREAD_STACK_SIZE_KB`, their native size too)
+and `bobcat-alarm` for 256 KiB. `bobcat-main` and `bobcat-workers` keep
+2 MiB, since QuickJS allows itself 1 MiB of stack below the point where its
+runtime was created. Linear memory has no guard page, so a thread that
+overflows its stack writes over the heap below it instead of faulting; a size
+here is the most the thread may ever use. When a thread's work returns,
+`js/dom-worker.ts` calls `__wbindgen_thread_destroy`, which frees its stack
+and TLS block, before the Worker closes: every load ends the previous group's
+two Workers, and without the call each load kept their 4 MiB. Heap values
+the thread kept in thread-locals stay allocated, because the standard library
+runs no thread-local destructors on this target, so no engine thread may end
+with a thread-local that reaches page state. The trap reporters
+(`crates/bobcat-core/src/threads.rs`) are the case that did: each view's
+reporter on `bobcat-main` holds its outbox, from which the page's committed
+frames, image registry, performance records and resource scope are
+reachable, and it now leaves the list when the view's task ends, as the
+worker thread's does when that thread's loop returns. Before that, every load
+kept the previous page: 0.2 MB a load for the Explorer homepage, about 2 MB
+after a page of 5,000 list items. Over 30 loads of the homepage the live heap
+now stays at 12.0–12.1 MB and memory at 32 MiB; what an ended thread still
+leaves is about 1 KB of its own thread-locals.
 
 ## Build and isolation
 

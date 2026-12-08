@@ -28,8 +28,13 @@ rustflags = [
     "target-feature=+atomics,+bulk-memory,+bulk-memory-opt,+extended-const,+multivalue,+mutable-globals,+nontrapping-fptoint,+reference-types,+relaxed-simd,+sign-ext,+simd128,+tail-call",
     "-C",
     "link-arg=--shared-memory",
+    # A shared memory never shrinks, so the initial size is memory every page
+    # keeps whether it uses it or not. 32 MiB holds the Explorer homepage and
+    # most showcase cards without growing; past it the standard library's
+    # allocator grows memory one 64 KiB page per `memory.grow`
+    # (docs/browser-wasm.md, "Linear memory").
     "-C",
-    "link-arg=--initial-memory=134217728",
+    "link-arg=--initial-memory=33554432",
     "-C",
     "link-arg=--max-memory=1073741824",
     "-C",

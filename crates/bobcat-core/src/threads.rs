@@ -8,11 +8,19 @@
 //! Parking is deliberately not here. Each runs a tokio runtime of its own and
 //! parks in its scheduler, so what is left in common is only [`ThreadJoin`] —
 //! how a thread is waited for — and how one reports having trapped.
+//!
+//! On wasm a trap is reported by reporters a thread keeps in a thread-local,
+//! each removed when its guard drops. The standard library runs no
+//! thread-local destructors on that target, so a reporter still listed when
+//! its thread ends stays allocated with all it captured; a view's reporter
+//! holds the view's outbox, through which the whole page stays reachable.
 
 #[cfg(all(target_arch = "wasm32", panic = "abort"))]
 use std::cell::RefCell;
 #[cfg(all(target_arch = "wasm32", panic = "abort"))]
 use std::sync::OnceLock;
+#[cfg(all(target_arch = "wasm32", panic = "abort"))]
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::script::{ScriptError, ScriptErrorKind, ScriptErrorPhase};
 
@@ -23,10 +31,26 @@ static WASM_SCRIPT_PANIC_HOOK: OnceLock<()> = OnceLock::new();
 pub(crate) type ScriptPanicReporter = Box<dyn Fn(&str)>;
 
 #[cfg(all(target_arch = "wasm32", panic = "abort"))]
+static NEXT_SCRIPT_PANIC_REPORTER: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(all(target_arch = "wasm32", panic = "abort"))]
 thread_local! {
-    static WASM_SCRIPT_PANIC_REPORTERS: RefCell<Vec<ScriptPanicReporter>> = const {
+    static WASM_SCRIPT_PANIC_REPORTERS: RefCell<Vec<(u64, ScriptPanicReporter)>> = const {
         RefCell::new(Vec::new())
     };
+}
+
+#[cfg(all(target_arch = "wasm32", panic = "abort"))]
+#[must_use = "the reporter is removed when this guard drops"]
+pub(crate) struct ScriptPanicReporterGuard(u64);
+
+#[cfg(all(target_arch = "wasm32", panic = "abort"))]
+impl Drop for ScriptPanicReporterGuard {
+    fn drop(&mut self) {
+        let _ = WASM_SCRIPT_PANIC_REPORTERS.try_with(|reporters| {
+            reporters.borrow_mut().retain(|(key, _)| *key != self.0);
+        });
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -91,7 +115,7 @@ pub(crate) fn install_script_panic_hook() {
                     "aborted after a panic{location}: {}",
                     panic_message(info.payload())
                 );
-                for reporter in reporters.borrow().iter() {
+                for (_, reporter) in reporters.borrow().iter() {
                     reporter(&detail);
                 }
             });
@@ -101,6 +125,8 @@ pub(crate) fn install_script_panic_hook() {
 }
 
 #[cfg(all(target_arch = "wasm32", panic = "abort"))]
-pub(crate) fn add_script_panic_reporter(reporter: ScriptPanicReporter) {
-    WASM_SCRIPT_PANIC_REPORTERS.with(|reporters| reporters.borrow_mut().push(reporter));
+pub(crate) fn add_script_panic_reporter(reporter: ScriptPanicReporter) -> ScriptPanicReporterGuard {
+    let key = NEXT_SCRIPT_PANIC_REPORTER.fetch_add(1, Ordering::Relaxed);
+    WASM_SCRIPT_PANIC_REPORTERS.with(|reporters| reporters.borrow_mut().push((key, reporter)));
+    ScriptPanicReporterGuard(key)
 }

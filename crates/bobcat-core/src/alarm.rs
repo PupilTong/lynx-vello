@@ -35,6 +35,8 @@ use terminus::link::clock::{AnswerWhenReady, alignment_channel};
 use crate::clock::{ALIGNMENT_PATIENCE, ClockInstant};
 use crate::view::EngineError;
 
+const STACK_SIZE: usize = 256 * 1024;
+
 const ARMED: u8 = 0;
 const FIRED: u8 = 1;
 const CANCELLED: u8 = 2;
@@ -105,7 +107,7 @@ pub(crate) fn start() -> Result<Option<AnswerWhenReady>, EngineError> {
     }
     let registry = registrations();
     let (clock, clock_end) = alignment_channel();
-    wasm_thread::Builder::new()
+    crate::main::wasm_thread_with_stack_size(STACK_SIZE)
         .name("bobcat-alarm".to_owned())
         .spawn(move || {
             clock_end.align_to_spawner();
