@@ -66,16 +66,21 @@ jobs:
         # instead, so a new crate is covered the moment it joins the workspace.
         run: ./.github/scripts/fmt-check.sh
 
+      # The steps below run whatever happened above, and `--keep-going` lints
+      # every crate past the first that fails, so one run reports every
+      # problem.
       - name: Clippy
         # On Linux, so this is also the gate for the headless embedders (the
         # CLI, the HTTP server and their source adapter) in the mode Linux
         # hosts run them.
-        run: cargo clippy --all-targets -- -D warnings
+        if: ${{ !cancelled() }}
+        run: cargo clippy --keep-going --all-targets -- -D warnings
 
       - name: Independent embedder features
         # Each feature set of bobcat-cli on its own, headless. `test` checks
         # `cli` alone on macOS as well, for the winit half that only exists
         # there.
+        if: ${{ !cancelled() }}
         run: |
           cargo clippy --locked -p bobcat-cli --no-default-features --all-targets --no-deps -- -D warnings
           cargo clippy --locked -p bobcat-cli --no-default-features --features cli --all-targets --no-deps -- -D warnings
@@ -88,6 +93,7 @@ jobs:
         # bobcat-core's implies the other two.
         # quickjs-rust-bridge's `bytecode-abi` is not enabled by any member
         # either, and is linted here beside them.
+        if: ${{ !cancelled() }}
         run: cargo clippy -p bobcat-core -p terminus -p quickjs-rust-bridge --features bobcat-core/devtools,terminus/devtools,quickjs-rust-bridge/devtools,quickjs-rust-bridge/bytecode-abi --all-targets --no-deps -- -D warnings
 
       - name: Benchmarks measure the shipped feature set
@@ -95,6 +101,7 @@ jobs:
         # `cargo codspeed build` can measure a library production never ships.
         # Two such deviations exist and are recorded in the script; this fails
         # on a third appearing, or on a recorded one going away unnoticed.
+        if: ${{ !cancelled() }}
         run: python3 .github/scripts/check-bench-feature-parity.py
 
       - name: Memory-benchmark shards build what the unsharded build built
@@ -105,9 +112,11 @@ jobs:
         # measures a different build. It also fails unless every bench target
         # belongs to exactly one shard. Only unit graphs are computed; nothing
         # is compiled.
+        if: ${{ !cancelled() }}
         run: python3 .github/scripts/ci-shards.py check
 
       - name: Stylo fork Lynx tests
+        if: ${{ !cancelled() }}
         run: |
           targets=""
           for file in vendor/stylo/style/tests/lynx_*.rs; do
@@ -119,6 +128,7 @@ jobs:
           cargo test --manifest-path vendor/stylo/Cargo.toml -p stylo --features lynx $targets
 
       - name: Doctests
+        if: ${{ !cancelled() }}
         run: cargo test --doc
 
   # Every workspace test with coverage, then what only macOS can check, in one
