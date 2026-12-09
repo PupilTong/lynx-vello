@@ -5,23 +5,21 @@
   <!-- self-hosted Mac -->
   <rect x="24" y="56" width="440" height="232" rx="8" fill="#f6f8fa" stroke="#1a7f37" stroke-width="3"/>
   <text x="40" y="82" font-size="15" font-weight="bold" fill="#1f2328">Self-hosted Mac VM · lynx-vello-macos-gpu</text>
-  <text x="40" y="100" font-size="12" fill="#57606a">push to main and same-repository PRs</text>
-  <rect x="40" y="112" width="150" height="58" rx="6" fill="#ffffff" stroke="#1a7f37" stroke-width="2"/>
-  <text x="115" y="136" font-size="13" text-anchor="middle" fill="#1f2328">checks</text>
-  <text x="115" y="156" font-size="12" text-anchor="middle" fill="#57606a">moved</text>
-  <rect x="202" y="112" width="252" height="58" rx="6" fill="#ffffff" stroke="#1a7f37" stroke-width="2"/>
-  <text x="328" y="136" font-size="13" text-anchor="middle" fill="#1f2328">test (one job, no shards)</text>
-  <text x="328" y="156" font-size="12" text-anchor="middle" fill="#57606a">cargo llvm-cov --workspace · 1 upload</text>
-  <text x="40" y="192" font-size="12" fill="#1f2328">CARGO_TARGET_DIR = ~/.cache/lynx-vello/target/$RUNNER_NAME</text>
-  <text x="40" y="210" font-size="12" fill="#1f2328">kept between jobs; no Actions cache (rust-cache removed)</text>
+  <text x="40" y="100" font-size="12" fill="#57606a">push to main and same-repository PRs · one job per run</text>
+  <rect x="40" y="110" width="414" height="70" rx="6" fill="#ffffff" stroke="#1a7f37" stroke-width="2"/>
+  <text x="247" y="132" font-size="13" font-weight="bold" text-anchor="middle" fill="#1f2328">test (one job, no shards)</text>
+  <text x="247" y="150" font-size="12" text-anchor="middle" fill="#57606a">cargo llvm-cov --workspace · 1 Codecov upload, then:</text>
+  <text x="247" y="168" font-size="12" text-anchor="middle" fill="#57606a">macOS clippy · cli feature · APFS hook · devtools (GPU)</text>
+  <text x="40" y="198" font-size="12" fill="#1f2328">CARGO_TARGET_DIR = ~/.cache/lynx-vello/target/$RUNNER_NAME</text>
+  <text x="40" y="214" font-size="12" fill="#1f2328">kept between jobs; no Actions cache</text>
   <rect x="36" y="222" width="416" height="56" rx="6" fill="#fff8c5" stroke="#bf8700" stroke-width="2"/>
-  <text x="48" y="244" font-size="12" font-weight="bold" fill="#7d4e00">A: same-repository PRs and main run macOS jobs only</text>
-  <text x="48" y="264" font-size="12" font-weight="bold" fill="#7d4e00">here. If the Mac is offline, they wait.</text>
+  <text x="48" y="244" font-size="12" font-weight="bold" fill="#7d4e00">A: main and same-repository PRs run macOS only</text>
+  <text x="48" y="264" font-size="12" font-weight="bold" fill="#7d4e00">here. If the Mac is offline, the job waits.</text>
 
   <!-- fork boundary -->
-  <rect x="24" y="306" width="440" height="96" rx="8" fill="#ffffff" stroke="#8c959f" stroke-width="1.5"/>
+  <rect x="24" y="306" width="440" height="80" rx="8" fill="#ffffff" stroke="#8c959f" stroke-width="1.5"/>
   <text x="40" y="332" font-size="15" font-weight="bold" fill="#57606a">GitHub-hosted macOS</text>
-  <text x="40" y="354" font-size="12" fill="#57606a">fork PRs only: checks + test, built from nothing</text>
+  <text x="40" y="354" font-size="12" fill="#57606a">fork PRs only: test, built from nothing</text>
   <text x="40" y="372" font-size="12" fill="#57606a">(no walltime job for a fork)</text>
   <line x1="244" y1="288" x2="244" y2="306" stroke="#bf8700" stroke-width="3"/>
   <rect x="268" y="290" width="186" height="22" rx="4" fill="#fff8c5" stroke="#bf8700"/>
@@ -41,11 +39,15 @@
   <text x="520" y="264" font-size="12" font-weight="bold" fill="#7d4e00">report compares a Linux head with a Mac base.</text>
 
   <!-- hosted Ubuntu -->
-  <rect x="496" y="306" width="440" height="160" rx="8" fill="#ffffff" stroke="#8c959f" stroke-width="1.5"/>
-  <text x="512" y="332" font-size="15" font-weight="bold" fill="#57606a">GitHub-hosted Ubuntu (unchanged)</text>
-  <text x="512" y="358" font-size="12" fill="#57606a">typescript · linux-embedders · browser</text>
-  <text x="512" y="378" font-size="12" fill="#57606a">memory benchmarks 1/3, 2/3, 3/3 · deploy-pages</text>
-  <text x="512" y="398" font-size="12" fill="#57606a">ci-shards.py now splits only these shards</text>
+  <rect x="496" y="306" width="440" height="168" rx="8" fill="#ffffff" stroke="#8c959f" stroke-width="1.5"/>
+  <text x="512" y="332" font-size="15" font-weight="bold" fill="#57606a">GitHub-hosted Ubuntu</text>
+  <rect x="512" y="344" width="408" height="56" rx="6" fill="#ffffff" stroke="#1a7f37" stroke-width="2"/>
+  <text x="716" y="366" font-size="13" font-weight="bold" text-anchor="middle" fill="#1f2328">checks (from macOS) + linux-embedders</text>
+  <text x="716" y="386" font-size="12" text-anchor="middle" fill="#57606a">fmt · Linux clippy · embedder features · stylo · doctests</text>
+  <text x="512" y="422" font-size="12" fill="#57606a">not changed: typescript · browser · deploy-pages</text>
+  <text x="512" y="442" font-size="12" fill="#57606a">memory benchmarks 1/3, 2/3, 3/3 (only shards left)</text>
+  <rect x="508" y="450" width="416" height="20" rx="4" fill="#fff8c5" stroke="#bf8700"/>
+  <text x="516" y="464" font-size="11" font-weight="bold" fill="#7d4e00">D: Linux clippy of every target has not run in CI before</text>
 
-  <text x="24" y="486" font-size="11" fill="#57606a">Green: jobs this PR moves. Yellow A–C: what reviewers should check, explained in the PR body.</text>
+  <text x="24" y="492" font-size="11" fill="#57606a">Green: jobs this PR moves. Yellow A–D: what reviewers should check, explained in the PR body.</text>
 </svg>
