@@ -26,8 +26,8 @@ same change.
 - The model follows browser engines, not Clay: the tree follows the flat tree,
   exposure is derived from semantics. Accepted differences from native Lynx:
   an element with a `tap` listener makes its exposed descendants clickable;
-  `accessibility-element="true"` forces exposure and does not make a leaf;
-  page config `enableAccessibilityElement` and `enableA11y` are not read; an
+  the `accessibility-*` attributes are not read (ruling 2026-12-09); authors
+  use WAI-ARIA `role` and `aria-*`, which `terminus` reads; page config `enableAccessibilityElement` and `enableA11y` are not read; an
   `image` without a label is exposed.
 - No parallel read of `Document` from other threads: the three threads
   exchange immutable data only.
@@ -104,8 +104,8 @@ Vocabulary (exact types are the implementer's; these are the facts carried):
 **Interest.** An observation carries what its consumers read: all attributes
 or a set of names, a set of listener names, a mask of state bits. An
 attribute, listener or state outside the interest produces no operation.
-Lynx names (`accessibility-label`, `tap`, …) are passed in by `bobcat-core`;
-`terminus` holds none. Changing the interest is a new observation: the caller
+The Lynx name passed in by `bobcat-core` is the `tap` listener; `terminus`
+holds no Lynx name. Changing the interest is a new observation: the caller
 calls `Document::observe` with the new interest, which replaces the old one
 and its log, and the next batch it takes is the new observation's snapshot.
 
@@ -446,9 +446,9 @@ moved.
   glyph origin and box size); their rectangles need the paragraph's range
   boxes (`text_range_boxes`), which the frame does not carry.
 - Text ranges (`Role::TextRun`, character geometry) and the part of the Lynx
-  surface that is not built (`accessibility-elements`,
-  `accessibility-exclusive-focus`, `accessibility-actions`, `a11y-id`,
-  `LynxAccessibilityModule`, the UI methods and events).
+  surface that is not built (`LynxAccessibilityModule`, the UI methods and
+  events). The `accessibility-*` attributes and `a11y-id` are not supported,
+  by ruling (2026-12-09).
 - A `display: contents` element has no box and so no node; a label or role on
   it is not exposed. Browsers keep a node for it.
 - The mirror takes 284 bytes per node against the snapshot's 178; nothing has

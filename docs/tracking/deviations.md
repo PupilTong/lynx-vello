@@ -4862,7 +4862,7 @@ consequential choice about whether to follow the spec or the quirk.
   ARIA role/state separation. The legacy Android virtual a11y tree is also
   reconstructed from flattened hit-testing rather than DOM reading order.
   These are the systemic AT-model differences to design around, not
-  individual prop quirks.
+  individual prop quirks. By ruling (2026-12-09) lynx-vello reads none of the `accessibility-*` attributes and exposes WAI-ARIA `role` and `aria-*` attributes instead; see `crates/bobcat-core/docs/accessibility.md`.
 
 *(Full per-row detail, including ~250 more narrowly-scoped items — mostly
 Lynx-only extension properties/APIs with no W3C equivalent to conflict with —

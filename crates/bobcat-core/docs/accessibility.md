@@ -9,7 +9,7 @@ backticks are relative to the repository root.
 `terminus` derives the accessibility tree from a mirror of the DOM and a
 committed frame (`crates/terminus/src/accessibility/`; its rules are
 `docs/terminus-architecture.md`, "Accessibility tree"). This crate supplies
-what Lynx tags and `accessibility-*` attributes mean
+what Lynx tags and the `tap` listener mean
 (`src/main/tree/accessibility.rs`, `LynxAccessibility` and `interest`), runs
 the derivation on the group's observer thread (`src/observer/`), sends it
 what the document recorded (`src/main/runtime/accessibility.rs`) and runs the
@@ -99,9 +99,9 @@ update that is `Some` is posted.
 `DocumentSlot::set_accessibility_active` (`src/main/runtime/accessibility.rs`)
 attaches the view and, when the document exists, calls
 `ObservedView::observe`: `Document::observe` with
-`AccessibilityTree::interest(tree::accessibility::interest())` (the eight
-`accessibility-*` attributes the table below reads and the `tap` listener;
-`terminus` adds `contenteditable`, `type`, focus and modal state),
+`AccessibilityTree::interest(tree::accessibility::interest())` (the `tap`
+listener; `terminus` adds `contenteditable`, `type`, the WAI-ARIA attributes
+it reads, focus and modal state),
 `Document::set_box_tree_recorded(true)`, and a snapshot for the next send.
 `create_document` does the same for a document created while the view is
 active. Deactivating drops the `ObservedView` (which sends `Detach`), calls
@@ -153,8 +153,8 @@ error and the view goes on.
 
 ## Lynx semantics
 
-Tags (`LynxAccessibility::semantics`, a `SemanticsHost` over a
-`MirrorNode`); a traits role or the heading attribute replaces the tag role:
+`LynxAccessibility::semantics`, a `SemanticsHost` over a `MirrorNode`,
+answers two things: the role of a Lynx tag and `activatable`.
 
 | Tag | Role |
 | --- | --- |
@@ -167,23 +167,18 @@ Tags (`LynxAccessibility::semantics`, a `SemanticsHost` over a
 `text`, the text fields (their shadow editing host) and `dialog` get their
 roles from `terminus`.
 
-Attributes, read as strings; "true" below means `""` or `"true"`, ASCII
-case-insensitive:
+`activatable` is true while the element has a `tap` listener
+(`MirrorNode::has_listener("tap")`; the document records the transitions of
+the `tap` listener count while observed). Every `__AddEvent` form and
+`__AddEventListener` register under the event name, so `bindtap`,
+`catchtap`, `capture-bindtap`, `capture-catchtap` and `global-bindtap` all
+count.
 
-| Attribute | Effect |
-| --- | --- |
-| `accessibility-label` | the label; with a non-empty `accessibility-status`, status + `", "` + label, and the status alone when the label is empty or absent (Android `CustomAccessibilityDelegateCompat.java:140-152`, iOS `LynxUI.m:2677-2695`) |
-| `accessibility-element` | absent: `Exposure::Auto`; true: `Force`; any other value: `Suppress` |
-| `accessibility-elements-hidden` | true: `hidden` |
-| `accessibility-traits` | split on `,`, exact lowercase tokens, unknown ones ignored (iOS `LynxConverter+UI.m:28-70`). The first token naming a role gives it: `button` `Button`, `link` `Link`, `image` `Image`, `header` `Heading`, `search` `SearchInput`, `text` `Label`, `adjustable` `Slider`, `tabbar` `TabList`. `selected`: `selected = Some(true)`; `disabled`: `disabled`. `none`, `playable`, `keyboard`, `summary` and `updating` change nothing |
-| `accessibility-heading` | true: `Heading` when the traits gave no role |
-| `accessibility-value` | `value` |
-| `accessibility-role-description` | `role_description` |
-| a `tap` listener | `activatable` (`MirrorNode::has_listener("tap")`; the document records the transitions of the `tap` listener count while observed); every `__AddEvent` form and `__AddEventListener` register under the event name, so `bindtap`, `catchtap`, `capture-bindtap`, `capture-catchtap` and `global-bindtap` all count |
-
-Not read, by ruling: the page config's `enableAccessibilityElement` and
-`enableA11y`, `accessibility-enable-tap`, and the `ios-*` and `android-*`
-attributes.
+Names, states and author roles are WAI-ARIA attributes (`role`,
+`aria-label`, `aria-hidden`, `aria-disabled`, `aria-selected`,
+`aria-valuetext`, `aria-roledescription`), which `terminus` reads from the
+mirror node itself (`docs/terminus-architecture.md`, "Accessibility tree");
+an ARIA role replaces the tag role.
 
 ## Actions
 
@@ -199,22 +194,29 @@ listeners it runs are reported as `ListenerFailed`.
 | `ScrollIntoView` | the `scrollIntoView` base method with `{"scrollIntoViewOptions":{}}`: instant, block `start`, inline `nearest`, the nearest scroll container |
 | any other | ignored |
 
+## Not supported
+
+By ruling (2026-12-09) the engine reads none of Lynx's `accessibility-*` attributes (`accessibility-label`, `accessibility-status`, `accessibility-element`, `accessibility-elements-hidden`, `accessibility-traits`, `accessibility-heading`, `accessibility-value`, `accessibility-role-description`, `accessibility-elements`, `accessibility-elements-a11y`, `accessibility-exclusive-focus`, `accessibility-actions`, `accessibility-enable-tap`) nor `a11y-id`; authors use WAI-ARIA `role` and `aria-*` attributes, which web-core passes to the browser's DOM unchanged (`lynx-stack/packages/web-platform/web-core/ts/client/mainthread/utils/setElementPropertyOrAttribute.ts`) while it reads no `accessibility-*` attribute.
+
+Not read, by ruling: the page config's `enableAccessibilityElement` and
+`enableA11y`, and the `ios-*` and `android-*` attributes.
+
 ## Not built
 
-`accessibility-elements`, `accessibility-elements-a11y`,
-`accessibility-exclusive-focus`, `accessibility-actions`, `a11y-id`,
 `LynxAccessibilityModule`, the UI methods `requestAccessibilityFocus`,
 `fetchAccessibilityTargets` and `innerText`, and the events `activeElement`,
 `a11y-mutations` and `accessibilityaction`.
 
 ## Tests
 
-`src/main/tree/accessibility.rs` tests every mapping row on mirror nodes
-taken from a document through a snapshot; `src/observer/tests.rs` tests the
+`src/main/tree/accessibility.rs` tests the tag roles, the `tap` listener and
+that `accessibility-*` attributes change nothing, on mirror nodes taken from a
+document through a snapshot; `src/observer/tests.rs` tests the
 thread's lifetime and its trap; `src/main/runtime/tests.rs` tests a document
 created after activation; `src/main/accessibility_tests.rs` boots a card and
 applies every update to an `accesskit_consumer::Tree`: no update while
-inactive, one full tree on activation, the mapping, `Click`, `ScrollIntoView`
+inactive, one full tree on activation, Lynx tags and ARIA attributes in the
+tree (and no label from `accessibility-label`), `Click`, `ScrollIntoView`
 (the scroller changes, nodes sent before change only in which children are in
 its window), `Focus`, activation before boot and a reload, deactivation and
 reactivation, the thread's lifetime, a painter scroll without a commit, and

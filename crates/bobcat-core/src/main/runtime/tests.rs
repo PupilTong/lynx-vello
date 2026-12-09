@@ -13287,7 +13287,7 @@ fn a_document_created_after_activation_is_observed() {
             globalThis.renderPage = function () {
                 const page = __CreatePage('card', 0);
                 const view = __CreateView(0);
-                __SetAttribute(view, 'accessibility-label', 'Made late');
+                __SetAttribute(view, 'aria-label', 'Made late');
                 __AppendElement(page, view);
                 __FlushElementTree();
             };

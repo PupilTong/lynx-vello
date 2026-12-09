@@ -35,40 +35,42 @@ globalThis.renderPage = function () {
   __AppendElement(page, row);
   text(row, 'Inside');
   __AddEventListener(row, 'tap', () => {
-    __SetAttribute(row, 'accessibility-label', 'Tapped');
+    __SetAttribute(row, 'aria-label', 'Tapped');
   }, {});
   text(page, 'Outside');
   const wifi = __CreateView(0);
-  __SetAttribute(wifi, 'accessibility-label', 'Wi-Fi');
-  __SetAttribute(wifi, 'accessibility-status', 'On');
+  __SetAttribute(wifi, 'aria-label', 'Wi-Fi');
   __AppendElement(page, wifi);
   const picture = __CreateImage(0);
   __SetInlineStyles(picture, 'width:10px;height:10px');
   __AppendElement(page, picture);
   const send = __CreateView(0);
-  __SetAttribute(send, 'accessibility-traits', 'button');
+  __SetAttribute(send, 'role', 'button');
   text(send, 'Send');
   __AppendElement(page, send);
-  const quiet = __CreateView(0);
-  __SetAttribute(quiet, 'accessibility-element', 'false');
-  __SetAttribute(quiet, 'accessibility-label', 'Quiet');
+  const quiet = __CreateImage(0);
+  __SetAttribute(quiet, 'role', 'none');
+  __SetInlineStyles(quiet, 'width:10px;height:10px');
   __AppendElement(page, quiet);
+  const legacy = __CreateView(0);
+  __SetAttribute(legacy, 'accessibility-label', 'Legacy');
+  __AppendElement(page, legacy);
   const title = __CreateView(0);
-  __SetAttribute(title, 'accessibility-heading', 'true');
-  __SetAttribute(title, 'accessibility-label', 'Title');
+  __SetAttribute(title, 'role', 'heading');
+  __SetAttribute(title, 'aria-label', 'Title');
   __AppendElement(page, title);
   const caption = __CreateView(0);
-  __SetAttribute(caption, 'accessibility-traits', 'text');
-  __SetAttribute(caption, 'accessibility-label', 'Caption');
+  __SetAttribute(caption, 'aria-label', 'Caption');
   __AppendElement(page, caption);
   const dial = __CreateView(0);
-  __SetAttribute(dial, 'accessibility-traits', 'adjustable,selected');
-  __SetAttribute(dial, 'accessibility-label', 'Volume');
-  __SetAttribute(dial, 'accessibility-value', '40%');
-  __SetAttribute(dial, 'accessibility-role-description', 'dial');
+  __SetAttribute(dial, 'role', 'slider');
+  __SetAttribute(dial, 'aria-selected', 'true');
+  __SetAttribute(dial, 'aria-label', 'Volume');
+  __SetAttribute(dial, 'aria-valuetext', '40%');
+  __SetAttribute(dial, 'aria-roledescription', 'dial');
   __AppendElement(page, dial);
   const gone = __CreateView(0);
-  __SetAttribute(gone, 'accessibility-elements-hidden', 'true');
+  __SetAttribute(gone, 'aria-hidden', 'true');
   text(gone, 'Gone');
   __AppendElement(page, gone);
   const scroller = __CreateScrollView(0);
@@ -84,11 +86,11 @@ globalThis.renderPage = function () {
   const field = __CreateElement('x-input', 0);
   __SetInlineStyles(field, 'width:100px;height:20px');
   __AppendElement(page, field);
-  globalThis.held = [page, row, wifi, picture, send, quiet, title, caption, dial, gone, scroller, field];
+  globalThis.held = [page, row, wifi, picture, send, quiet, title, caption, dial, gone, scroller, field, legacy];
   __FlushElementTree();
 };
 globalThis.updatePage = function () {
-  __SetAttribute(globalThis.held[2], 'accessibility-label', 'Reloaded');
+  __SetAttribute(globalThis.held[2], 'aria-label', 'Reloaded');
   __FlushElementTree();
 };
 ";
@@ -234,30 +236,37 @@ fn activation_publishes_one_full_tree() {
 }
 
 #[test]
-fn lynx_attributes_map_onto_the_tree() {
+fn lynx_tags_and_aria_attributes_reach_the_tree() {
     let (_engine, accessibility) = activated();
-    let wifi = accessibility.by_label("On, Wi-Fi");
+    let wifi = accessibility.by_label("Wi-Fi");
     assert_eq!(wifi.role(), Role::Group);
 
     let image = accessibility
         .find(|node| node.role() == Role::Image)
         .expect("an image without a label is exposed");
     assert!(image.data().label().is_none());
+    let mut images = 0;
+    let mut pending = vec![accessibility.tree().state().root()];
+    while let Some(node) = pending.pop() {
+        images += usize::from(node.role() == Role::Image);
+        pending.extend(node.children());
+    }
+    assert_eq!(images, 1, "an image with role none is no image");
+
+    assert!(!accessibility.has_label("Legacy"));
 
     let send = accessibility
         .find(|node| node.role() == Role::Button)
-        .expect("the traits button");
+        .expect("the role button");
     assert_eq!(send.label().as_deref(), Some("Send"));
     assert!(send.children().all(|child| child.data().is_hidden()));
     assert!(accessibility.by_value("Send").is_hidden());
 
-    assert!(!accessibility.has_label("Quiet"));
-
     assert_eq!(accessibility.by_label("Title").role(), Role::Heading);
 
     let caption = accessibility.by_label("Caption");
-    assert_eq!(caption.role(), Role::Label);
-    assert_eq!(caption.data().value(), Some("Caption"));
+    assert_eq!(caption.role(), Role::Group);
+    assert_eq!(caption.data().value(), None);
 
     let dial = accessibility.by_label("Volume");
     assert_eq!(dial.role(), Role::Slider);
@@ -406,7 +415,7 @@ fn activation_before_boot_and_reload_keep_one_consistent_tree() {
     wait_for_boot(&mut engine);
     let mut accessibility = Accessibility::default();
     accessibility.wait(&mut engine, "with the page", |accessibility| {
-        accessibility.has_label("On, Wi-Fi")
+        accessibility.has_label("Wi-Fi")
     });
     assert!(accessibility.updates[0].tree.is_some());
     assert!(
@@ -420,7 +429,7 @@ fn activation_before_boot_and_reload_keep_one_consistent_tree() {
         .reload("{}".to_owned(), String::new())
         .expect("a ready view reloads");
     accessibility.wait(&mut engine, "after the reload", |accessibility| {
-        accessibility.has_label("On, Reloaded")
+        accessibility.has_label("Reloaded")
     });
 }
 
@@ -435,7 +444,7 @@ fn deactivation_stops_updates_and_reactivation_sends_a_full_tree() {
         .probe_document(|document| {
             let page = document.document_element().id();
             let extra = document.create_element("view", ());
-            document.set_attribute(extra, "accessibility-label", "Late");
+            document.set_attribute(extra, "aria-label", "Late");
             document.append_child(page, extra);
         })
         .expect("a live view");
@@ -535,7 +544,7 @@ fn two_views_of_one_group_are_observed_independently() {
         .probe_document(|document| {
             let page = document.document_element().id();
             let extra = document.create_element("view", ());
-            document.set_attribute(extra, "accessibility-label", "Second only");
+            document.set_attribute(extra, "aria-label", "Second only");
             document.append_child(page, extra);
         })
         .expect("a live view");
