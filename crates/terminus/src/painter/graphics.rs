@@ -26,11 +26,13 @@ use euclid::default::Vector2D;
 use super::{CANVAS, FrameSize, PainterError};
 use crate::paint::display_list::{DisplayList, ImageRef, Texture};
 use crate::render::blur::FilterTextures;
+use crate::render::fragment_textures::{FragmentPlan, FragmentTextures};
 use crate::render::gpu::SharedGpu;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::render::gpu::read_texture;
 use crate::render::raster::Raster;
 use crate::render::vector_textures::VectorTextures;
+use crate::visual::frame::SampledAnimations;
 use crate::visual::{CommittedFrame, ScrollSlot};
 
 pub type WindowTarget = wgpu::SurfaceTarget<'static>;
@@ -53,6 +55,7 @@ pub(super) struct WindowGraphics {
     raster: Raster,
     filters: FilterTextures,
     vectors: VectorTextures,
+    fragments: FragmentTextures,
 }
 
 struct WindowSurface {
@@ -174,6 +177,7 @@ impl WindowGraphics {
             raster,
             filters: FilterTextures::default(),
             vectors: VectorTextures::default(),
+            fragments: FragmentTextures::default(),
         })
     }
 
@@ -333,6 +337,25 @@ impl WindowGraphics {
             .map_err(|error| PainterError::Gpu(error.to_string()))
     }
 
+    pub(super) fn prepare_fragments(
+        &mut self,
+        frame: &CommittedFrame,
+        target: (u32, u32),
+        filtered: &[Option<Texture>],
+        offset_of: &dyn Fn(&ScrollSlot) -> Option<Vector2D<f32>>,
+        animations: &SampledAnimations,
+    ) -> Result<FragmentPlan<'_>, PainterError> {
+        let Self {
+            gpu,
+            raster,
+            fragments,
+            ..
+        } = self;
+        fragments
+            .prepare(raster, gpu, frame, target, filtered, offset_of, animations)
+            .map_err(|error| PainterError::Gpu(error.to_string()))
+    }
+
     pub(super) fn gpu(&self) -> &Arc<SharedGpu> {
         &self.gpu
     }
@@ -343,6 +366,7 @@ impl WindowGraphics {
 
     pub(super) fn forget_filters(&mut self) {
         self.filters.forget();
+        self.fragments.forget(&mut self.raster);
     }
 
     #[cfg(all(test, target_os = "macos", feature = "painter-test-utils"))]
@@ -356,6 +380,7 @@ impl WindowGraphics {
 
     pub(super) fn forget_target(&mut self) {
         self.filters.forget();
+        self.fragments.forget(&mut self.raster);
         self.target = None;
         self.retained_valid = false;
     }

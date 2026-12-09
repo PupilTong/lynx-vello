@@ -362,7 +362,15 @@ Subsystems:
 - `render/` — the DOM-free floor absorbed from the former `pulsar` crate
   (2026-08-04): `FrameImages`, the `render::gpu` wgpu backend
   (`SharedGpu`: one device, one `vello_gpu` renderer and one bitmap table
-  shared by every target in a process), and the rasterizer `render::raster::Raster`,
+  shared by every target in a process), `render::fragment_textures::FragmentTextures`
+  (per-target `2046×510` logical tile cache with 1-px apron — up to `2048×512`
+  physical `Rgba8Unorm` textures — active on `renders_on_commit >= 2` for
+  non-`blends_at_root` multi-item/text fragments under `0.5×..=1.05×` scale;
+  `O(1)` inverse-viewport tile intersection with sparse `BakedTile` plan,
+  integer device-pixel quad splits for pure translations and single-tile guard
+  for rotations/scales, capped at 32 MiB native / 16 MiB wasm32, recycled
+  across commits and cleared on `forget`),
+  and the rasterizer `render::raster::Raster`,
   which replays a display list into `vello_gpu` (`render::sparse`), drawing
   glyphs as outlines (glifo's glyph atlas cache is off) and a PNG bitmap
   glyph (`sbix`/`CBDT` color emoji) as a bitmap from the bitmap table, since

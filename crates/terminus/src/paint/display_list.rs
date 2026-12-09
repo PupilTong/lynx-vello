@@ -1161,6 +1161,14 @@ impl DisplayList {
         self.ink = ink;
     }
 
+    pub(crate) fn sealed_ink(&self) -> Option<Rect> {
+        (!self.chunks.is_empty()
+            && self.ink.is_finite()
+            && self.ink.x1 > self.ink.x0
+            && self.ink.y1 > self.ink.y0)
+            .then_some(self.ink)
+    }
+
     #[cfg(test)]
     pub(crate) fn ink_bounds(&self) -> Option<Rect> {
         (!self.chunks.is_empty()).then_some(self.ink)

@@ -13,6 +13,7 @@
 
 pub(crate) mod blur;
 pub(crate) mod canvas;
+pub(crate) mod fragment_textures;
 pub(crate) mod gpu;
 pub(crate) mod image;
 pub(crate) mod picture;
