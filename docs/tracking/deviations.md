@@ -4072,6 +4072,24 @@ consequential choice about whether to follow the spec or the quirk.
 
 ## JS runtime & APIs (see [js-runtime.md](js-runtime.md), [accessibility.md](accessibility.md))
 
+- **A global event the main thread sends before the BTS listens for its
+  name is kept** (user ruling 2026-12-09;
+  `packages/bobcat-element/src/global-event-emitter.ts`). Native and
+  web-core hold what the main thread sends only until the BTS entry has
+  evaluated (native's `BTSRuntime::OnRuntimeReady` cached tasks,
+  `lynx/core/shell/runtime/bts/bts_runtime.cc:976-988`; web-core's RPC cache
+  replayed at lynx-core's `setCard`), as this engine does since #637; past
+  that point lynx-core's `EventEmitter.emit` drops an event no listener
+  hears (`lynx/js_libraries/lynx-core/src/modules/event/eventEmitter.ts:82-91`).
+  A ReactLynx card registers in `useEffect`, after hydration, so the first
+  `exposure` list could reach it before it listened. Here an event the main
+  thread sends (`sendGlobalEvent`) while no listener hears its name is kept,
+  at most 64 per name with the oldest dropped first, and the first
+  `addListener` for that name has the kept events emitted, in order, in one
+  job after it, to the listeners registered by then; events of that name
+  arriving meanwhile queue behind them, and a later listener hears none of
+  them. A card's own `emit`, `toggle` and `trigger` and the performance
+  entries are not kept.
 - **The Canvas 2D host members depart from HTML in these places**
   (2026-11-19; `crates/bobcat-core/docs/canvas.md`,
   `docs/terminus-architecture.md` "Canvas 2D context"). The engine gives

@@ -63,7 +63,6 @@ const LATE: &[(&str, u32)] = &[
     ("api-boundingclientrect-lynx-view-relative", 1),
     ("api-getJSModule", 1),
     ("basic-element-text-maxline-with-setData", 2),
-    ("basic-element-x-viewpager-ng-exposure", 2),
     ("config-splitchunk-split-by-experience", 4),
     ("config-splitchunk-split-by-module", 4),
 ];
