@@ -1,10 +1,12 @@
 //! The accessibility tree derived without the document: from a `Mirror` of
-//! the DOM, a committed frame's box tree, the consumer's scroll offsets, the
-//! WAI-ARIA attributes of the mirror nodes and a host's semantics over them
-//! (`docs/observer-design.md`, "Accessibility on the observer thread"). It
-//! holds only `Send` data, so it runs on whichever thread holds the mirror.
-//! The ARIA attributes are part of the interest it adds, so a change of one
-//! reaches it as a marked node like any other attribute the host reads.
+//! the DOM, a committed frame's box tree and scroll slots, the consumer's
+//! scroll offsets, and the WAI-ARIA attributes and listeners of the mirror
+//! nodes (`docs/observer-design.md`, "Accessibility on the observer
+//! thread"). It holds only `Send` data, so it runs on whichever thread holds
+//! the mirror. A host states once, at construction, the event names whose
+//! listeners make an element activatable; the interest it observes with
+//! records those listeners and the ARIA attributes, so a change of either
+//! reaches the derivation as a marked node.
 //!
 //! Nodes are the element and anonymous boxes of the box tree that lie in the
 //! scroll windows, so a long list sends the rows near its scrollport and not
@@ -12,7 +14,9 @@
 //!
 //! Between updates it keeps, per node, a fixed-size record: a hash of what
 //! places the node and shapes its structure, the node's box index, and the
-//! two flags its own semantics pass to its descendants. It keeps no
+//! two flags its own semantics pass to its descendants. The key also holds
+//! whether the box is user-scrollable, which decides the scroll view role
+//! and can change while the slot and the placement stay. It keeps no
 //! `accesskit::Node`, so the unchanged case allocates nothing and the
 //! retained memory does not grow with the size of a node's data. A new box
 //! tree or new scroll offsets run one pass over the boxes that recomputes
@@ -44,17 +48,12 @@ use euclid::default::{Box2D, Rect, Vector2D};
 use rustc_hash::{FxHashMap, FxHasher};
 use stylo_dom::ElementState;
 
-use super::ElementSemantics;
 use super::aria::{self, Aria};
 use super::rules::{self, Context, Facts, Own, Placement, Scroll};
 use crate::editing::{InputType, makes_host};
 use crate::observe::{Interest, Mirror, MirrorNode, NodeKind};
 use crate::tree::document::{DOCUMENT_ELEMENT_NODE_ID, NodeId};
 use crate::visual::{BoxTree, CommittedFrame, RenderedBox, ScrollSlot};
-
-pub trait SemanticsHost {
-    fn semantics(&self, node: &MirrorNode) -> ElementSemantics;
-}
 
 const SEEN: u8 = 1;
 const MARKED: u8 = 2;
@@ -90,8 +89,9 @@ struct Placed {
     inner: Context,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct AccessibilityTree {
+    activation: &'static [&'static str],
     records: FxHashMap<NodeId, Record>,
     seen: u8,
     marked: Vec<NodeId>,
@@ -119,13 +119,32 @@ fn to_index(value: usize) -> u32 {
 
 impl AccessibilityTree {
     #[must_use]
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(activation: &'static [&'static str]) -> Self {
+        Self {
+            activation,
+            records: FxHashMap::default(),
+            seen: 0,
+            marked: Vec::new(),
+            focus_candidate: None,
+            focus: None,
+            root: None,
+            boxes: None,
+            offsets: Vec::new(),
+            ends: Vec::new(),
+            text_hashes: Vec::new(),
+            slot_boxes: Vec::new(),
+            placed: Vec::new(),
+            windows: Vec::new(),
+            children: Vec::new(),
+            pending: Vec::new(),
+        }
     }
 
     #[must_use]
-    pub fn interest(host: Interest) -> Interest {
-        host.with_attributes(["contenteditable", "type"])
+    pub fn interest(activation: &[&str]) -> Interest {
+        Interest::new()
+            .with_listeners(activation.iter().copied())
+            .with_attributes(["contenteditable", "type"])
             .with_attributes(aria::ATTRIBUTES)
             .with_state(ElementState::FOCUS | ElementState::MODAL)
     }
@@ -144,7 +163,6 @@ impl AccessibilityTree {
         mirror: &Mirror,
         frame: &CommittedFrame,
         offset_of: &dyn Fn(&ScrollSlot) -> Option<Vector2D<f32>>,
-        host: &dyn SemanticsHost,
     ) -> Option<TreeUpdate> {
         let tree = Arc::clone(frame.box_tree()?);
         let first = self.boxes.is_none();
@@ -163,11 +181,10 @@ impl AccessibilityTree {
                 self.index(&tree, mirror, frame);
                 self.boxes = Some(Arc::clone(&tree));
             }
-            self.pass(&tree, mirror, frame, offset_of, host, &mut nodes);
-        } else if !self.marked.is_empty()
-            && !self.rebuild_marked(&tree, mirror, frame, host, &mut nodes)
+            self.pass(&tree, mirror, frame, offset_of, &mut nodes);
+        } else if !self.marked.is_empty() && !self.rebuild_marked(&tree, mirror, frame, &mut nodes)
         {
-            self.pass(&tree, mirror, frame, offset_of, host, &mut nodes);
+            self.pass(&tree, mirror, frame, offset_of, &mut nodes);
         }
         self.marked.clear();
         let focus = node_id(
@@ -213,7 +230,8 @@ impl AccessibilityTree {
         self.windows.clear();
         let root = DOCUMENT_ELEMENT_NODE_ID;
         let facts = Facts {
-            semantics: ElementSemantics::default(),
+            activatable: false,
+            scroller: false,
             aria: Aria::default(),
             html_role: None,
             is_root: true,
@@ -305,7 +323,6 @@ impl AccessibilityTree {
         mirror: &Mirror,
         frame: &CommittedFrame,
         offset_of: &dyn Fn(&ScrollSlot) -> Option<Vector2D<f32>>,
-        host: &dyn SemanticsHost,
         nodes: &mut Vec<(accesskit::NodeId, accesskit::Node)>,
     ) {
         let boxes = tree.boxes();
@@ -341,6 +358,7 @@ impl AccessibilityTree {
             }
             placement.hash_into(&mut hasher);
             (
+                user_scrollable(frame, entry),
                 context.activatable,
                 context.in_scroller,
                 context.presentational,
@@ -358,7 +376,7 @@ impl AccessibilityTree {
             let own = match record {
                 Some(record) if record.key == key && record.flags & MARKED == 0 => record.own(),
                 _ => {
-                    let facts = facts(tree, at, mirror, host);
+                    let facts = facts(tree, at, mirror, frame, self.activation);
                     let own = facts.own();
                     nodes.push((
                         node_id(id),
@@ -499,7 +517,6 @@ impl AccessibilityTree {
         tree: &BoxTree,
         mirror: &Mirror,
         frame: &CommittedFrame,
-        host: &dyn SemanticsHost,
         nodes: &mut Vec<(accesskit::NodeId, accesskit::Node)>,
     ) -> bool {
         let mut pending = std::mem::take(&mut self.pending);
@@ -513,7 +530,7 @@ impl AccessibilityTree {
             }
             record.flags &= !MARKED;
             let at = record.index as usize;
-            let facts = facts(tree, at, mirror, host);
+            let facts = facts(tree, at, mirror, frame, self.activation);
             inherited_change |= facts.own() != record.own();
             pending.push((*id, at, facts));
         }
@@ -584,7 +601,20 @@ fn collect_children(
     }
 }
 
-fn facts(tree: &BoxTree, at: usize, mirror: &Mirror, host: &dyn SemanticsHost) -> Facts {
+fn user_scrollable(frame: &CommittedFrame, entry: RenderedBox) -> bool {
+    entry.scroll_slot().is_some_and(|slot| {
+        let axes = frame.scroll_slots()[slot as usize].user_scrollable;
+        axes.x || axes.y
+    })
+}
+
+fn facts(
+    tree: &BoxTree,
+    at: usize,
+    mirror: &Mirror,
+    frame: &CommittedFrame,
+    activation: &[&str],
+) -> Facts {
     let entry = tree.boxes()[at];
     let element = if entry.is_anonymous() {
         None
@@ -596,7 +626,9 @@ fn facts(tree: &BoxTree, at: usize, mirror: &Mirror, host: &dyn SemanticsHost) -
         .filter(|node| makes_host(node.attribute("contenteditable")))
         .map(|node| InputType::parse(node.attribute("type")));
     Facts {
-        semantics: element.map_or_else(ElementSemantics::default, |node| host.semantics(node)),
+        activatable: element
+            .is_some_and(|node| activation.iter().any(|name| node.has_listener(name))),
+        scroller: user_scrollable(frame, entry),
         aria: element.map_or_else(Aria::default, |node| {
             Aria::read(|name| node.attribute(name), is_root, input_type.is_some())
         }),

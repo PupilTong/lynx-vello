@@ -346,15 +346,18 @@ Subsystems:
   (`has_pending_selectionchange`/`take_selectionchange`).
 - `accessibility/` — the accessibility tree as `accesskit::TreeUpdate`
   values (`link::accessibility`, `link::accesskit`). `AccessibilityTree`
-  with a `SemanticsHost` answering each mirror node's `ElementSemantics`
-  (`role`, the role of the host's tag, and `activatable`) derives it
-  without the document, from a `Mirror`, a committed frame's box tree and
-  the consumer's scroll offsets, sending only boxes inside the scroll
-  windows; it holds only `Send` data and runs on the consumer's thread. The
-  WAI-ARIA attributes (`role`, `aria-label`, `aria-hidden`,
-  `aria-disabled`, `aria-selected`, `aria-valuetext`,
+  derives it without the document, from a `Mirror`, a committed frame's box
+  tree and scroll slots and the consumer's scroll offsets, sending only
+  boxes inside the scroll windows; it holds only `Send` data and runs on the
+  consumer's thread. The WAI-ARIA attributes (`role`, `aria-label`,
+  `aria-hidden`, `aria-disabled`, `aria-selected`, `aria-valuetext`,
   `aria-roledescription`) are read by this crate from the mirror node
-  (`accessibility/aria.rs`), not by the host. The document keeps no accessibility state; its one accessibility
+  (`accessibility/aria.rs`). A host's vocabulary arrives as DOM data, with
+  no callback into the host: its default roles are `role` attributes its
+  element definitions write, and its activation event names are a list
+  given to `AccessibilityTree::new` and `interest`, matched against the
+  mirror node's listeners. A box whose scroll slot is user-scrollable is a
+  `ScrollView`. The document keeps no accessibility state; its one accessibility
   member is `accessibility_element`, the element an action on a node id runs
   at. The per-node rules are `accessibility/rules.rs`; the rules are in
   `docs/terminus-architecture.md`, "Accessibility tree".

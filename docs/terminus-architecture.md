@@ -2245,15 +2245,18 @@ mirror applying a batch.
 `accesskit::TreeUpdate` values (AccessKit 0.25, data only) without reading a
 `Document`. Platform adapters and the embedder side are not part of this
 crate. `AccessibilityTree` (`src/accessibility/derive.rs`, on
-`terminus::link::accessibility` with `SemanticsHost` and `ElementSemantics`)
-takes a `Mirror` (`terminus::link::observe`), a `CommittedFrame` whose box
-tree is recorded (`Document::set_box_tree_recorded`), the consumer's scroll
-offsets (`offset_of`, `None` for a slot's committed offset) and a
-`SemanticsHost` that answers `ElementSemantics` for a `MirrorNode`: `role`,
-the role of the host's tag, and `activatable`. It holds only `Send` data, so
-it runs on the thread that holds the mirror (`bobcat-core`'s observer
-thread, `docs/observer-design.md`). What a host's tags mean is the host's,
-and this crate holds no Lynx vocabulary.
+`terminus::link::accessibility`) is built with `AccessibilityTree::new`
+from the host's activation event names (a `&'static` list) and takes, per
+update, a `Mirror` (`terminus::link::observe`), a `CommittedFrame` whose
+box tree is recorded (`Document::set_box_tree_recorded`) and the
+consumer's scroll offsets (`offset_of`, `None` for a slot's committed
+offset). It holds only `Send` data, so it runs on the thread that holds the
+mirror (`bobcat-core`'s observer thread, `docs/observer-design.md`). A
+host's vocabulary reaches it as DOM data, as an element's semantics do on
+the web platform: a default role is a `role` attribute the host's element
+definitions write on their own elements, and an element is activatable
+when its mirror node has a listener of one of the activation names. There
+is no callback into the host, and this crate holds no Lynx vocabulary.
 
 Names, states and author roles come from WAI-ARIA 1.2, which this crate
 reads from the mirror node itself (`src/accessibility/aria.rs`): `role`,
@@ -2266,11 +2269,12 @@ every other `aria-*` attribute (`aria-labelledby`, `aria-checked`,
 (an orphaned `listitem` keeps its role), and name computation from
 `aria-labelledby`.
 
-`AccessibilityTree::interest` adds the attributes `contenteditable`, `type`
-and the seven ARIA attributes, and the state bits `FOCUS` and `MODAL`, to the
-host's `Interest`; the caller passes the ids each `Mirror::apply` touched to
-`mark` and calls `update` after it, so a changed ARIA attribute rebuilds its
-node through the mark. A frame without a box tree answers `None`. The
+`AccessibilityTree::interest(activation)` is an `Interest` of the
+listeners of the activation names, the attributes `contenteditable`, `type`
+and the seven ARIA attributes, and the state bits `FOCUS` and `MODAL`; the
+caller passes the ids each `Mirror::apply` touched to `mark` and calls
+`update` after it, so a changed ARIA attribute or an activation listener
+added or removed rebuilds its node through the mark. A frame without a box tree answers `None`. The
 per-node rules are `src/accessibility/rules.rs`.
 
 `Document::accessibility_element` stays on the document: it answers the
@@ -2320,9 +2324,12 @@ The rules:
   `progressbar` is `ProgressIndicator`, `deletion` and `insertion` are
   `ContentDeletion` and `ContentInsertion`.
 - **Role.** In order: an editing host's input role; `GenericContainer` for
-  a presentational ARIA role; the ARIA role; the host's role; the HTML
-  default for the elements this crate defines (`dialog` is `Dialog`,
-  `canvas` is `Canvas`, HTML elements only); `Document` for the root;
+  a presentational ARIA role; the ARIA role (a host's default role is a
+  `role` attribute, so it is read here); the HTML default for the elements
+  this crate defines (`dialog` is `Dialog`, `canvas` is `Canvas`, HTML
+  elements only); `Document` for the root; `ScrollView` for a box with a
+  scroll slot whose `user_scrollable` has an axis (`overflow: hidden` is a
+  scroll container that is not user-scrollable, and is not a scroll view);
   `Group` when the element has a label, `GenericContainer` otherwise. An
   editing host (a mirror node whose `contenteditable` makes a host,
   `editing::makes_host`) is `TextInput`, `PasswordInput`, `SearchInput`,
@@ -2331,8 +2338,8 @@ The rules:
   type, `TextInput` for `text` and any other value), with its value (the
   text of its text-node children in the mirror; none for a password host)
   and `Action::Focus`. The editing module has no single-line host, so no
-  host is `MultilineTextInput`. An anonymous block box is not asked of the
-  host and reads no attributes: it has no semantics of its own.
+  host is `MultilineTextInput`. An anonymous block box reads no attributes
+  and no listeners: it has no semantics of its own.
 - **Label, value, role description and states.** `aria-label` trimmed of
   white space is the label when it is not empty. A non-empty
   `aria-valuetext` is the node's `value`; `aria-roledescription`, trimmed
@@ -2343,8 +2350,6 @@ The rules:
   `aria-selected` equal to `true` or `false` sets `selected` (`Some(false)`
   included), and any other value leaves it unset. Every value comparison is
   ASCII case-insensitive. An editing host's value replaces `aria-valuetext`.
-  A `Label` node with a label and no value takes the label as its value as
-  well (AccessKit reads a `Label`'s text from `value`).
 - **Presentational.** A presentational node is `GenericContainer`, does not
   take `aria-selected` or `aria-valuetext`, and does not make its children
   presentational. The text rule still applies, so a presentational paragraph
@@ -2366,10 +2371,14 @@ The rules:
   descendants are not exposed. The nodes stay in the tree: AccessKit's
   consumer names a button with no label from its descendant `Label` and
   `Image` nodes (`NodeRef::labelled_by`), which does not test `hidden`.
-- **Activation.** A node gets `Action::Click` when its role is not
-  `GenericContainer` and its element or an ancestor node is `activatable`.
+- **Activation.** An element is activatable when its mirror node has a
+  listener of one of the activation names. A node gets `Action::Click` when
+  its role is not `GenericContainer` and its element or an ancestor node's
+  element is activatable.
 - **Scrolling into view.** A node gets `Action::ScrollIntoView` when its
-  role is not `GenericContainer` and an ancestor node is a scroll container.
+  role is not `GenericContainer` and an ancestor node is a scroll container
+  (any box with a scroll slot, user-scrollable or not; the scroll values and
+  `clips_children` below follow the slot in the same way).
 - **Text** of a node is the mirror text of the text boxes it lays out,
   through its inline content, in box order, or the box's `generated_pieces`
   when CSS `content` strings replace its children (an inline box's
@@ -2419,8 +2428,9 @@ Limits of this version: no `TextRun` nodes are built, so a paragraph's text
 has no character geometry, and inline content has no rectangle.
 
 An update keeps, per node, a 16-byte record: a 64-bit key over the parent,
-the child ids, the placement on the grid, the flags inherited from ancestors,
-the visibility flag and a hash of the paragraph text; the box index; and the
+the child ids, the placement on the grid, whether the box is
+user-scrollable, the flags inherited from ancestors, the visibility flag and
+a hash of the paragraph text; the box index; and the
 two flags the node's own semantics pass to its descendants (`activatable`,
 and whether its role presents its children when visible). It keeps no
 `accesskit::Node` and no child list. Per box tree it keeps subtree ends, the

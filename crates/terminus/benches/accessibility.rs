@@ -16,9 +16,9 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use divan::Bencher;
-use terminus::link::accessibility::{AccessibilityTree, ElementSemantics, SemanticsHost};
-use terminus::link::accesskit::Role;
-use terminus::link::observe::{Interest, Mirror, MirrorNode};
+use terminus::link::accessibility::AccessibilityTree;
+use terminus::link::event::{ListenerKey, ListenerKinds};
+use terminus::link::observe::Mirror;
 use terminus::link::{
     CommittedFrame, Device, Document, FontBlob, ScrollSlot, Size2D, StylesheetOrigin, Vector2D,
 };
@@ -34,18 +34,8 @@ cell { display: flex; width: 40px; height: 40px; }
 label { display: block; width: 120px; height: 20px; }
 ";
 
-struct Host;
-
-impl SemanticsHost for Host {
-    fn semantics(&self, node: &MirrorNode) -> ElementSemantics {
-        let mut semantics = ElementSemantics::default();
-        if node.tag() == Some("button") {
-            semantics.role = Some(Role::Button);
-            semantics.activatable = true;
-        }
-        semantics
-    }
-}
+const ACTIVATE: &str = "activate";
+const ACTIVATION: &[&str] = &[ACTIVATE];
 
 fn page() -> Document<()> {
     let mut document = Document::new(
@@ -62,6 +52,10 @@ fn page() -> Document<()> {
             "cell", "cell", "button", "cell", "cell", "cell", "cell", "cell",
         ] {
             let cell = document.create_element(tag, ());
+            if tag == "button" {
+                document.set_attribute(cell, "role", "button");
+                document.add_listener(cell, ACTIVATE, ListenerKinds::PATH_BUBBLE, ListenerKey(1));
+            }
             document.append_child(row, cell);
         }
         let label = document.create_element("label", ());
@@ -82,7 +76,7 @@ struct Observed {
 
 fn observed() -> Observed {
     let mut document = page();
-    document.observe(AccessibilityTree::interest(Interest::new()));
+    document.observe(AccessibilityTree::interest(ACTIVATION));
     document.set_box_tree_recorded(true);
     let frame = document.commit();
     let mut mirror = Mirror::new();
@@ -91,7 +85,7 @@ fn observed() -> Observed {
         document,
         mirror,
         frame,
-        tree: AccessibilityTree::new(),
+        tree: AccessibilityTree::new(ACTIVATION),
     }
 }
 
@@ -103,8 +97,8 @@ fn committed(_: &ScrollSlot) -> Option<Vector2D<f32>> {
 fn derived_first_update(bencher: Bencher) {
     let page = observed();
     bencher
-        .with_inputs(AccessibilityTree::new)
-        .bench_local_values(|mut tree| tree.update(&page.mirror, &page.frame, &committed, &Host));
+        .with_inputs(|| AccessibilityTree::new(ACTIVATION))
+        .bench_local_values(|mut tree| tree.update(&page.mirror, &page.frame, &committed));
 }
 
 #[divan::bench]
@@ -112,13 +106,10 @@ fn derived_unchanged_update(bencher: Bencher) {
     let mut page = observed();
     assert!(
         page.tree
-            .update(&page.mirror, &page.frame, &committed, &Host)
+            .update(&page.mirror, &page.frame, &committed)
             .is_some()
     );
-    bencher.bench_local(|| {
-        page.tree
-            .update(&page.mirror, &page.frame, &committed, &Host)
-    });
+    bencher.bench_local(|| page.tree.update(&page.mirror, &page.frame, &committed));
 }
 
 #[divan::bench]
@@ -126,7 +117,7 @@ fn derived_attribute_change(bencher: Bencher) {
     let mut page = observed();
     assert!(
         page.tree
-            .update(&page.mirror, &page.frame, &committed, &Host)
+            .update(&page.mirror, &page.frame, &committed)
             .is_some()
     );
     let root = page.document.document_element().id();
@@ -138,7 +129,7 @@ fn derived_attribute_change(bencher: Bencher) {
     bencher.bench_local(|| {
         page.tree.mark(&[button]);
         page.tree
-            .update(&page.mirror, &page.frame, &committed, &Host)
+            .update(&page.mirror, &page.frame, &committed)
             .expect("the marked node")
     });
 }
@@ -148,7 +139,7 @@ fn derived_scroll_step(bencher: Bencher) {
     let mut page = observed();
     assert!(
         page.tree
-            .update(&page.mirror, &page.frame, &committed, &Host)
+            .update(&page.mirror, &page.frame, &committed)
             .is_some()
     );
     let offset = Cell::new(0.0_f32);
@@ -156,7 +147,7 @@ fn derived_scroll_step(bencher: Bencher) {
     bencher.bench_local(|| {
         offset.set(if offset.get() == 0.0 { 40.0 } else { 0.0 });
         page.tree
-            .update(&page.mirror, &page.frame, &offset_of, &Host)
+            .update(&page.mirror, &page.frame, &offset_of)
             .expect("the scroller and the rows that enter")
     });
 }

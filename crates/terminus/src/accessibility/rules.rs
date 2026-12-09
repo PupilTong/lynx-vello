@@ -3,12 +3,15 @@
 //! `Context` inherited from the parent node, and builds the
 //! `accesskit::Node` from them here.
 //!
-//! `Facts` holds the host's answer for the element's tag and the WAI-ARIA
-//! attributes read from the mirror node side by side, and the role is
-//! decided here from both: an editing host's input role, then a
-//! presentational ARIA role, then the ARIA role, then the host's, then the
-//! HTML default. A presentational node keeps the text rule and does not
-//! make its own children presentational.
+//! `Facts` holds the WAI-ARIA attributes read from the mirror node, whether
+//! the element has a listener of an activation event, and whether its box
+//! is user-scrollable. The role is decided here: an editing host's input
+//! role, then a presentational ARIA role, then the ARIA role, then the HTML
+//! default, then the document role of the root, then a scroll view for a
+//! user-scrollable box, then a group when labelled. A host's default role
+//! is a `role` attribute its element definitions write, so it is the ARIA
+//! role here. A presentational node keeps the text rule and does not make
+//! its own children presentational.
 //!
 //! What a node passes to its descendants (`Own`) is split from the node
 //! itself, so the derivation can keep it in a fixed-size record and decide
@@ -20,7 +23,6 @@ use accesskit::{Action, Affine, Role};
 use euclid::default::{Point2D, Rect, Vector2D};
 use rustc_hash::FxHasher;
 
-use super::ElementSemantics;
 use super::aria::{Aria, AriaRole};
 use crate::editing::InputType;
 use crate::html::canvas::CANVAS_TAG;
@@ -38,8 +40,13 @@ pub(super) struct Context {
 }
 
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts read from the mirror node and the box, not states of one machine"
+)]
 pub(super) struct Facts {
-    pub(super) semantics: ElementSemantics,
+    pub(super) activatable: bool,
+    pub(super) scroller: bool,
     pub(super) aria: Aria,
     pub(super) html_role: Option<Role>,
     pub(super) is_root: bool,
@@ -78,10 +85,9 @@ impl Facts {
             Some(AriaRole::Role(role)) => return role,
             None => {}
         }
-        self.semantics
-            .role
-            .or(self.html_role)
+        self.html_role
             .or(self.is_root.then_some(Role::Document))
+            .or(self.scroller.then_some(Role::ScrollView))
             .unwrap_or(if self.aria.label.is_some() {
                 Role::Group
             } else {
@@ -91,7 +97,7 @@ impl Facts {
 
     pub(super) fn own(&self) -> Own {
         Own {
-            activatable: self.semantics.activatable,
+            activatable: self.activatable,
             presents_if_visible: presents_children(self.base_role()),
         }
     }
@@ -106,7 +112,7 @@ pub(super) fn semantic_node(
     let base_role = facts.base_role();
     let presentational = facts.aria.presentational();
     let Facts {
-        semantics,
+        activatable,
         aria,
         visible,
         input_type,
@@ -144,9 +150,6 @@ pub(super) fn semantic_node(
             label = Some(text);
         }
     }
-    if role == Role::Label && value.is_none() {
-        value.clone_from(&label);
-    }
 
     let mut node = accesskit::Node::new(role);
     if let Some(label) = label {
@@ -174,7 +177,7 @@ pub(super) fn semantic_node(
         node.add_action(Action::Focus);
     }
     if role != Role::GenericContainer {
-        if context.activatable || semantics.activatable {
+        if context.activatable || activatable {
             node.add_action(Action::Click);
         }
         if context.in_scroller {

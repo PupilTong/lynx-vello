@@ -1,6 +1,7 @@
 //! The WAI-ARIA 1.2 attributes the accessibility tree reads from a mirror
 //! node: `role` and six `aria-*` attributes. They are W3C vocabulary, so this
-//! crate reads them itself and a host answers only what its own tags mean.
+//! crate reads them itself; a host's default role is a `role` attribute its
+//! element carries, read here like an author's.
 //!
 //! `role` is a token list resolved as Chromium resolves it: the first token,
 //! compared ASCII case-insensitively, that names a non-abstract WAI-ARIA 1.2
