@@ -227,8 +227,9 @@ in `docs/css-paint-screenshot-matrix.md`.
 CI splits its two longest jobs across runners, and
 `.github/scripts/ci-shards.py` is the one place the split is written down.
 
-- **Tests and coverage** run as two macOS jobs (`test`). The `engine` shard
-  tests `terminus`, `seldon`, `prime-radiant` and `vant`; the `runtime` shard
+- **Tests and coverage** run as two macOS jobs (`test`) on the self-hosted
+  Mac; a fork's pull request runs them on hosted macOS runners. The `engine`
+  shard tests `terminus`, `seldon`, `prime-radiant` and `vant`; the `runtime` shard
   tests every other workspace member, so a new crate is tested there without
   being listed anywhere. Both set Cargo's unstable
   `resolver.feature-unification = "workspace"` (through
@@ -254,9 +255,13 @@ CI splits its two longest jobs across runners, and
   unsharded build, and the shards together must cover every test and bench
   target exactly once.
 
-Walltime benchmarks stay one job on the self-hosted runner. Formatting, clippy,
-the stylo fork's Lynx tests and doctests run in the `checks` job, which builds
-without coverage instrumentation.
+Walltime benchmarks stay one job, on the self-hosted Linux runner
+(`lynx-vello-linux-gpu`), which runs nothing else, so no other build or test
+shares the machine while a benchmark is timed. Formatting, clippy, the stylo
+fork's Lynx tests and doctests run in the `checks` job, which builds without
+coverage instrumentation, on the self-hosted Mac (`lynx-vello-macos-gpu`) like
+`test`. Both self-hosted runners keep Cargo's target directory between jobs,
+one per runner instance, and only take jobs from branches of this repository.
 
 No workspace member enables the `devtools` features of `bobcat-core`,
 `terminus` and `quickjs-rust-bridge`, nor `quickjs-rust-bridge`'s
