@@ -26,7 +26,6 @@
 
 pub(super) mod canvas;
 
-use std::borrow::Cow;
 use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -807,7 +806,6 @@ struct Pin {
 struct Bitmap {
     id: TextureId,
     view: wgpu::TextureView,
-    opaque: bool,
     bytes: u64,
     written: Option<(u64, ImageDescriptor)>,
     last_drawn: u64,
@@ -818,7 +816,7 @@ struct Bitmap {
 impl Bitmap {
     fn image(&self, sampler: ImageSampler) -> Image {
         Image {
-            image: ImageSource::external_texture(self.id, TextureRegion::Full, !self.opaque),
+            image: ImageSource::external_texture(self.id, TextureRegion::Full, true),
             sampler,
         }
     }
@@ -854,9 +852,109 @@ impl Bitmap {
 
 const PINNED_RENDERS: u64 = 4;
 
+struct PremultiplyPass {
+    source_layout: wgpu::BindGroupLayout,
+    pipeline: wgpu::RenderPipeline,
+}
+
+impl PremultiplyPass {
+    fn new(device: &wgpu::Device) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("terminus bitmap premultiply"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("premultiply.wgsl").into()),
+        });
+        let source_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("terminus bitmap premultiply source"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("terminus bitmap premultiply"),
+            bind_group_layouts: &[Some(&source_layout)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("terminus bitmap premultiply"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_full"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_premultiply"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        Self {
+            source_layout,
+            pipeline,
+        }
+    }
+
+    fn run(&self, gpu: &SharedGpu, source: &wgpu::TextureView, target: &wgpu::TextureView) {
+        let bind_group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("terminus bitmap premultiply source"),
+            layout: &self.source_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(source),
+            }],
+        });
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("terminus bitmap premultiply"),
+            });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("terminus bitmap premultiply"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &bind_group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        gpu.submit([encoder.finish()]);
+    }
+}
+
 pub(crate) struct SharedRaster {
     renderer: Mutex<Paired>,
     surface_renderer: Mutex<Option<(wgpu::TextureFormat, Paired)>>,
+    premultiply: PremultiplyPass,
     bitmaps: Mutex<Bitmaps>,
     uploads: AtomicU64,
 }
@@ -1081,14 +1179,8 @@ impl BitmapLeases {
         descriptor: ImageDescriptor,
         frame: &PictureFrame<W>,
     ) -> bool {
-        let SharedGpu {
-            device,
-            queue,
-            raster,
-            ..
-        } = &*self.gpu;
-        raster.write_picture(
-            device, queue, self.owner, picture, generation, descriptor, frame,
+        self.gpu.raster.write_picture(
+            &self.gpu, self.owner, picture, generation, descriptor, frame,
         )
     }
 
@@ -1100,13 +1192,9 @@ impl BitmapLeases {
         if self.lease(descriptor) {
             return true;
         }
-        let SharedGpu {
-            device,
-            queue,
-            raster,
-            ..
-        } = &*self.gpu;
-        raster.upload_frame(device, queue, self.owner, descriptor, frame)
+        self.gpu
+            .raster
+            .upload_frame(&self.gpu, self.owner, descriptor, frame)
     }
 
     pub(crate) fn uploads(&self) -> u64 {
@@ -1123,12 +1211,16 @@ impl Drop for BitmapLeases {
 const BITMAP_USAGE: wgpu::TextureUsages =
     wgpu::TextureUsages::TEXTURE_BINDING.union(wgpu::TextureUsages::COPY_DST);
 
+const PREMULTIPLY_TARGET_USAGE: wgpu::TextureUsages =
+    wgpu::TextureUsages::TEXTURE_BINDING.union(wgpu::TextureUsages::RENDER_ATTACHMENT);
+
 const FRAME_USAGE: wgpu::TextureUsages = BITMAP_USAGE.union(wgpu::TextureUsages::RENDER_ATTACHMENT);
 
 fn bitmap_texture(
     device: &wgpu::Device,
     width: u32,
     height: u32,
+    format: wgpu::TextureFormat,
     usage: wgpu::TextureUsages,
 ) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
@@ -1141,71 +1233,108 @@ fn bitmap_texture(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
+        format,
         usage,
         view_formats: &[],
     })
 }
 
-fn own_texture(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    texels: &[u8],
-    width: u32,
-    height: u32,
-    id: Option<TextureId>,
-) -> (TextureId, wgpu::TextureView) {
-    let texture = bitmap_texture(device, width, height, BITMAP_USAGE);
-    write_texels(queue, &texture, texels, width, height);
-    (
-        id.unwrap_or_else(|| TextureId(next_texture_id())),
-        texture.create_view(&wgpu::TextureViewDescriptor::default()),
-    )
+enum PixelUpload<'a> {
+    Direct {
+        texels: &'a [u8],
+        format: wgpu::TextureFormat,
+    },
+    StraightAlpha {
+        texels: &'a [u8],
+        src_format: wgpu::TextureFormat,
+    },
+}
+
+impl PixelUpload<'_> {
+    const fn target_format(&self) -> wgpu::TextureFormat {
+        match self {
+            Self::Direct { format, .. } => *format,
+            Self::StraightAlpha { .. } => wgpu::TextureFormat::Rgba8Unorm,
+        }
+    }
+
+    const fn usage(&self) -> wgpu::TextureUsages {
+        match self {
+            Self::Direct { .. } => BITMAP_USAGE,
+            Self::StraightAlpha { .. } => PREMULTIPLY_TARGET_USAGE,
+        }
+    }
+
+    const fn bytes(&self) -> u64 {
+        match self {
+            Self::Direct { texels, .. } | Self::StraightAlpha { texels, .. } => texels.len() as u64,
+        }
+    }
+
+    fn write(
+        &self,
+        gpu: &SharedGpu,
+        premultiply: &PremultiplyPass,
+        texture: &wgpu::Texture,
+        width: u32,
+        height: u32,
+    ) {
+        match self {
+            Self::Direct { texels, .. } => write_texels(&gpu.queue, texture, texels, width, height),
+            Self::StraightAlpha { texels, src_format } => {
+                let staging = bitmap_texture(&gpu.device, width, height, *src_format, BITMAP_USAGE);
+                write_texels(&gpu.queue, &staging, texels, width, height);
+                let src_view = staging.create_view(&wgpu::TextureViewDescriptor::default());
+                let dst_view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                premultiply.run(gpu, &src_view, &dst_view);
+            }
+        }
+    }
 }
 
 enum Content<'a, W> {
-    Texels { texels: Cow<'a, [u8]>, opaque: bool },
+    Pixels(PixelUpload<'a>),
     Frame(&'a W),
 }
 
 impl<W: FrameWriter> Content<'_, W> {
-    const fn usage(&self) -> wgpu::TextureUsages {
+    const fn target_format(&self) -> wgpu::TextureFormat {
         match self {
-            Self::Texels { .. } => BITMAP_USAGE,
-            Self::Frame(_) => FRAME_USAGE,
+            Self::Pixels(upload) => upload.target_format(),
+            Self::Frame(_) => wgpu::TextureFormat::Rgba8Unorm,
         }
     }
 
-    const fn opaque(&self) -> bool {
+    const fn usage(&self) -> wgpu::TextureUsages {
         match self {
-            Self::Texels { opaque, .. } => *opaque,
-            Self::Frame(_) => false,
+            Self::Pixels(upload) => upload.usage(),
+            Self::Frame(_) => FRAME_USAGE,
         }
     }
 
     fn bytes(&self, width: u32, height: u32) -> u64 {
         match self {
-            Self::Texels { texels, .. } => texels.len() as u64,
+            Self::Pixels(upload) => upload.bytes(),
             Self::Frame(_) => u64::from(width) * u64::from(height) * 4,
         }
     }
 
     fn write(
         &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        gpu: &SharedGpu,
+        premultiply: &PremultiplyPass,
         texture: &wgpu::Texture,
         width: u32,
         height: u32,
     ) -> bool {
         match self {
-            Self::Texels { texels, .. } => {
-                write_texels(queue, texture, texels, width, height);
+            Self::Pixels(upload) => {
+                upload.write(gpu, premultiply, texture, width, height);
                 true
             }
             Self::Frame(frame) => frame.write(&FrameTarget {
-                device,
-                queue,
+                device: &gpu.device,
+                queue: &gpu.queue,
                 texture,
                 size: (width, height),
             }),
@@ -1241,6 +1370,7 @@ impl SharedRaster {
         Self {
             renderer: Mutex::new(Paired::new(device, queue, wgpu::TextureFormat::Rgba8Unorm)),
             surface_renderer: Mutex::new(None),
+            premultiply: PremultiplyPass::new(device),
             bitmaps: Mutex::new(Bitmaps::new(MAX_BITMAP_BYTES)),
             uploads: AtomicU64::new(0),
         }
@@ -1269,8 +1399,7 @@ impl SharedRaster {
 
     fn bitmap(
         &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        gpu: &SharedGpu,
         image: &ImageRef,
         sampler: ImageSampler,
         drawing: &mut Drawing<'_>,
@@ -1279,23 +1408,30 @@ impl SharedRaster {
         if let Some(image) = self.bitmaps().hit(&key, sampler, drawing) {
             return Ok(image);
         }
-        let longest = device.limits().max_texture_dimension_2d;
+        let longest = gpu.device.limits().max_texture_dimension_2d;
         let descriptor = &image.descriptor;
         if descriptor.width > longest || descriptor.height > longest {
             return Err(Missing::Unreadable);
         }
         let pixels = image.pixels().ok_or(Missing::Lost)?;
-        let (texels, opaque) = premultiplied(&pixels).ok_or(Missing::Unreadable)?;
-        let (id, view) = own_texture(
-            device,
-            queue,
-            &texels,
+        let upload = pixel_upload(&pixels).ok_or(Missing::Unreadable)?;
+        let texture = bitmap_texture(
+            &gpu.device,
             descriptor.width,
             descriptor.height,
-            None,
+            upload.target_format(),
+            upload.usage(),
         );
-        let bytes = texels.len() as u64;
-        drop(texels);
+        upload.write(
+            gpu,
+            &self.premultiply,
+            &texture,
+            descriptor.width,
+            descriptor.height,
+        );
+        let id = TextureId(next_texture_id());
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let bytes = upload.bytes();
         drop(pixels);
         let mut bitmaps = self.bitmaps();
         if let Some(image) = bitmaps.hit(&key, sampler, drawing) {
@@ -1304,7 +1440,6 @@ impl SharedRaster {
         let bitmap = Bitmap {
             id,
             view,
-            opaque,
             bytes,
             written: None,
             last_drawn: 0,
@@ -1316,53 +1451,50 @@ impl SharedRaster {
         Ok(image)
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the device pair, the lease owner, and the frame with its three names"
-    )]
     fn write_picture<W: FrameWriter>(
         &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        gpu: &SharedGpu,
         owner: u64,
         picture: PictureId,
         generation: u64,
         descriptor: ImageDescriptor,
         frame: &PictureFrame<W>,
     ) -> bool {
-        let longest = device.limits().max_texture_dimension_2d;
+        let longest = gpu.device.limits().max_texture_dimension_2d;
         let (width, height) = (descriptor.width, descriptor.height);
         if width == 0 || height == 0 || width > longest || height > longest {
             return false;
         }
         let content = match frame {
             PictureFrame::Pixels(pixels) => {
-                let Some((texels, opaque)) = premultiplied(pixels) else {
+                let Some(upload) = pixel_upload(pixels) else {
                     return false;
                 };
-                Content::Texels { texels, opaque }
+                Content::Pixels(upload)
             }
             PictureFrame::Platform(frame) => Content::Frame(frame),
         };
         let key = BitmapKey::Picture(picture);
+        let target_format = content.target_format();
         let usage = content.usage();
         let held = self.bitmaps().entries.get(&key).map(|bitmap| {
             let texture = bitmap.view.texture();
             (
                 bitmap.id,
                 (texture.width(), texture.height()) == (width, height)
+                    && texture.format() == target_format
                     && texture.usage().contains(usage),
                 texture.clone(),
             )
         });
         let replaced = if let Some((_, true, texture)) = &held {
-            if !content.write(device, queue, texture, width, height) {
+            if !content.write(gpu, &self.premultiply, texture, width, height) {
                 return false;
             }
             None
         } else {
-            let texture = bitmap_texture(device, width, height, usage);
-            if !content.write(device, queue, &texture, width, height) {
+            let texture = bitmap_texture(&gpu.device, width, height, target_format, usage);
+            if !content.write(gpu, &self.premultiply, &texture, width, height) {
                 return false;
             }
             let id = held
@@ -1374,9 +1506,8 @@ impl SharedRaster {
             ))
         };
         let bytes = content.bytes(width, height);
-        let opaque = content.opaque();
         self.store_picture(
-            owner, picture, generation, descriptor, held, replaced, bytes, opaque,
+            owner, picture, generation, descriptor, held, replaced, bytes,
         );
         true
     }
@@ -1394,7 +1525,6 @@ impl SharedRaster {
         held: Option<(TextureId, bool, wgpu::Texture)>,
         replaced: Option<(TextureId, wgpu::TextureView)>,
         bytes: u64,
-        opaque: bool,
     ) {
         let key = BitmapKey::Picture(picture);
         let mut bitmaps = self.bitmaps();
@@ -1411,7 +1541,6 @@ impl SharedRaster {
             }
             *total = *total - bitmap.bytes + bytes;
             bitmap.bytes = bytes;
-            bitmap.opaque = opaque;
             bitmap.written = written;
         } else {
             let (id, view) = replaced.unwrap_or_else(|| {
@@ -1427,7 +1556,6 @@ impl SharedRaster {
                 Bitmap {
                     id,
                     view,
-                    opaque,
                     bytes,
                     written,
                     last_drawn: 0,
@@ -1450,20 +1578,25 @@ impl SharedRaster {
 
     fn upload_frame<W: FrameWriter>(
         &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        gpu: &SharedGpu,
         owner: u64,
         descriptor: &ImageDescriptor,
         frame: &W,
     ) -> bool {
-        let longest = device.limits().max_texture_dimension_2d;
+        let longest = gpu.device.limits().max_texture_dimension_2d;
         let (width, height) = (descriptor.width, descriptor.height);
         if width == 0 || height == 0 || width > longest || height > longest {
             return false;
         }
         let content = Content::Frame(frame);
-        let texture = bitmap_texture(device, width, height, content.usage());
-        if !content.write(device, queue, &texture, width, height) {
+        let texture = bitmap_texture(
+            &gpu.device,
+            width,
+            height,
+            content.target_format(),
+            content.usage(),
+        );
+        if !content.write(gpu, &self.premultiply, &texture, width, height) {
             return false;
         }
         let key = BitmapKey::of(descriptor);
@@ -1476,7 +1609,6 @@ impl SharedRaster {
                 Bitmap {
                     id: TextureId(next_texture_id()),
                     view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
-                    opaque: content.opaque(),
                     bytes,
                     written: None,
                     last_drawn: 0,
@@ -1586,36 +1718,28 @@ fn readable(image: &ImageData) -> bool {
     width != 0 && height != 0 && image.data.data().len() >= width * 4 * height
 }
 
-fn premultiplied(image: &ImageData) -> Option<(Cow<'_, [u8]>, bool)> {
+fn wgpu_image_format(format: ImageFormat) -> Option<wgpu::TextureFormat> {
+    match format {
+        ImageFormat::Rgba8 => Some(wgpu::TextureFormat::Rgba8Unorm),
+        ImageFormat::Bgra8 => Some(wgpu::TextureFormat::Bgra8Unorm),
+        _ => None,
+    }
+}
+
+fn pixel_upload(image: &ImageData) -> Option<PixelUpload<'_>> {
     if !readable(image) {
         return None;
     }
-    let bytes = image.data.data();
+    let src_format = wgpu_image_format(image.format)?;
     let (width, height) = (image.width as usize, image.height as usize);
-    let row = width * 4;
-    let bytes = &bytes[..row * height];
-    if image.format == ImageFormat::Rgba8 && image.alpha_type == ImageAlphaType::AlphaPremultiplied
-    {
-        let opaque = bytes.as_chunks::<4>().0.iter().all(|px| px[3] == 255);
-        return Some((Cow::Borrowed(bytes), opaque));
+    let texels = &image.data.data()[..width * 4 * height];
+    match image.alpha_type {
+        ImageAlphaType::AlphaPremultiplied => Some(PixelUpload::Direct {
+            texels,
+            format: src_format,
+        }),
+        ImageAlphaType::Alpha => Some(PixelUpload::StraightAlpha { texels, src_format }),
     }
-    let mut data = Vec::with_capacity(row * height);
-    let mut opaque = true;
-    for &[mut r, g, mut b, a] in bytes.as_chunks::<4>().0 {
-        if image.format == ImageFormat::Bgra8 {
-            std::mem::swap(&mut r, &mut b);
-        }
-        opaque &= a == 255;
-        let mut texel = [r, g, b, a];
-        if image.alpha_type == ImageAlphaType::Alpha {
-            let a = u16::from(a);
-            for c in &mut texel[..3] {
-                *c = ((u16::from(*c) * a + 127) / 255) as u8;
-            }
-        }
-        data.extend_from_slice(&texel);
-    }
-    Some((Cow::Owned(data), opaque))
 }
 
 fn next_target() -> u64 {
@@ -1681,12 +1805,7 @@ impl SparseBackend {
             last,
             lost,
         } = self;
-        let SharedGpu {
-            device,
-            queue,
-            raster: shared,
-            ..
-        } = &**gpu;
+        let shared = &gpu.raster;
 
         let started = ClockInstant::now();
         scene.reset_and_resize(w, h);
@@ -1715,9 +1834,7 @@ impl SparseBackend {
             list,
             kept,
             &mut Pictures {
-                bitmap: &mut |paint| {
-                    shared.bitmap(device, queue, &paint.image, paint.sampler, &mut drawing)
-                },
+                bitmap: &mut |paint| shared.bitmap(gpu, &paint.image, paint.sampler, &mut drawing),
                 bound: &|id| bound.contains_key(&id),
             },
         );
@@ -2569,6 +2686,126 @@ mod tests {
                 r.abs_diff(128) <= 1 && r == g && g == b && a == 255,
                 "half black over white at {y}: {:?}",
                 [r, g, b, a]
+            );
+        }
+    }
+
+    #[test]
+    fn all_four_pixel_format_and_alpha_combinations_upload_and_composite_correctly() {
+        let mut rig = Rig::new(8, 8);
+        let cases = [
+            (
+                ImageFormat::Rgba8,
+                ImageAlphaType::AlphaPremultiplied,
+                [100_u8, 20, 10, 128],
+            ),
+            (
+                ImageFormat::Bgra8,
+                ImageAlphaType::AlphaPremultiplied,
+                [10_u8, 20, 100, 128],
+            ),
+            (
+                ImageFormat::Rgba8,
+                ImageAlphaType::Alpha,
+                [200_u8, 40, 20, 128],
+            ),
+            (
+                ImageFormat::Bgra8,
+                ImageAlphaType::Alpha,
+                [20_u8, 40, 200, 128],
+            ),
+        ];
+        let expected = [227_u8, 147, 137, 255];
+        let mut results = Vec::new();
+        for (format, alpha_type, texel) in cases {
+            let image = ImageData {
+                data: Blob::new(Arc::new(texel.to_vec())),
+                format,
+                alpha_type,
+                width: 1,
+                height: 1,
+            };
+            let pixels = rig.render(&filling(&image));
+            let actual = pixels.at(4, 4);
+            assert!(
+                actual.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1),
+                "format={format:?} alpha={alpha_type:?}: got {actual:?}, expected ~{expected:?}"
+            );
+            results.push(actual);
+        }
+        for actual in &results[1..] {
+            assert!(
+                actual
+                    .iter()
+                    .zip(results[0])
+                    .all(|(a, b)| a.abs_diff(b) <= 1),
+                "all four upload paths agree: {results:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn write_picture_replaces_texture_when_pixel_format_or_alpha_changes() {
+        let mut rig = Rig::new(8, 8);
+        let leases = BitmapLeases::new(&rig.gpu);
+        let picture = super::PictureId::new();
+        let steps = [
+            (
+                1_u64,
+                ImageFormat::Bgra8,
+                ImageAlphaType::AlphaPremultiplied,
+                [0_u8, 0, 255, 255],
+                RED,
+            ),
+            (
+                2_u64,
+                ImageFormat::Bgra8,
+                ImageAlphaType::Alpha,
+                [255_u8, 0, 0, 255],
+                BLUE,
+            ),
+            (
+                3_u64,
+                ImageFormat::Rgba8,
+                ImageAlphaType::AlphaPremultiplied,
+                [0_u8, 255, 0, 255],
+                [0, 255, 0, 255],
+            ),
+        ];
+        let mut stable_id = None;
+        for (generation, format, alpha_type, texel, expected) in steps {
+            let data = ImageData {
+                data: Blob::new(Arc::new(texel.to_vec())),
+                format,
+                alpha_type,
+                width: 1,
+                height: 1,
+            };
+            let descriptor = ImageDescriptor::of(&data);
+            assert!(leases.write_picture::<std::convert::Infallible>(
+                picture,
+                generation,
+                descriptor,
+                &super::PictureFrame::Pixels(data),
+            ));
+            let (id, w, h) = rig
+                .gpu
+                .raster
+                .picture_texture(picture)
+                .expect("picture texture uploaded");
+            assert_eq!((w, h), (1, 1));
+            if let Some(prev) = stable_id {
+                assert_eq!(id, prev, "TextureId stays stable across format changes");
+            } else {
+                stable_id = Some(id);
+            }
+            let scene = filling_ref(crate::paint::display_list::ImageRef::written(
+                picture, descriptor,
+            ));
+            assert_eq!(
+                rig.render(&scene).at(4, 4),
+                expected,
+                "generation {generation} renders expected color"
             );
         }
     }

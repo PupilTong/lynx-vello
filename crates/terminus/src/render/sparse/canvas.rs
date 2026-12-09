@@ -90,7 +90,13 @@ impl SharedRaster {
             copy_into(texture);
             None
         } else {
-            let texture = bitmap_texture(&gpu.device, width, height, BITMAP_USAGE);
+            let texture = bitmap_texture(
+                &gpu.device,
+                width,
+                height,
+                wgpu::TextureFormat::Rgba8Unorm,
+                BITMAP_USAGE,
+            );
             copy_into(&texture);
             let id = held
                 .as_ref()
@@ -108,7 +114,6 @@ impl SharedRaster {
             held,
             replaced,
             u64::from(width) * u64::from(height) * 4,
-            false,
         );
     }
 }
@@ -199,7 +204,8 @@ pub(crate) fn encode(
 }
 
 pub(crate) fn transparent_view(device: &wgpu::Device) -> wgpu::TextureView {
-    bitmap_texture(device, 1, 1, BITMAP_USAGE).create_view(&wgpu::TextureViewDescriptor::default())
+    bitmap_texture(device, 1, 1, wgpu::TextureFormat::Rgba8Unorm, BITMAP_USAGE)
+        .create_view(&wgpu::TextureViewDescriptor::default())
 }
 
 pub(crate) struct Submitter {
@@ -243,12 +249,7 @@ impl Submitter {
             generation,
             scratch,
         } = self;
-        let SharedGpu {
-            device,
-            queue,
-            raster: shared,
-            ..
-        } = &**gpu;
+        let shared = &gpu.raster;
         let mut bindings = TextureBindings::new();
         for (&id, view) in sources {
             bindings.insert(TextureId(id), view.clone());
@@ -262,7 +263,7 @@ impl Submitter {
         let mut transparent = None;
         for (id, image) in &encoded.bitmaps {
             let upload = shared
-                .bitmap(device, queue, image, ImageSampler::new(), &mut drawing)
+                .bitmap(gpu, image, ImageSampler::new(), &mut drawing)
                 .ok()
                 .and_then(|drawn| match drawn.image {
                     ImageSource::ExternalTexture { id, .. } => Some(id),
@@ -273,7 +274,7 @@ impl Submitter {
                 .map_or_else(
                     || {
                         transparent
-                            .get_or_insert_with(|| transparent_view(device))
+                            .get_or_insert_with(|| transparent_view(&gpu.device))
                             .clone()
                     },
                     |(_, view)| view.clone(),
