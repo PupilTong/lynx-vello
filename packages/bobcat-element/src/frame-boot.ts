@@ -167,6 +167,8 @@ export function boot(
       backgroundThreadURL(url),
       __BobcatWorkerKey(background),
     );
+    // In the same job as the connect, so what the render sends reaches the
+    // BTS before the `start` the connect queued.
     __BobcatRenderPage(data);
     // Queued after the jobs the lifecycle hooks already scheduled, as the
     // page's boot queues its flush.

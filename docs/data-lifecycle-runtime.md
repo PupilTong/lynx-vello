@@ -26,11 +26,14 @@ copy, so the processed result must be one the serializer accepts; there is no
 native binding, JSON map or generated data-bearing BTS module for this data.
 The BTS bootstrap installs its receiver and returns, allowing the
 initialization message to arrive. JS initializes its inputs, SystemInfo and
-`NativeModules` included, and imports the entry the message names. An entry that throws is reported through the worker realm's
+`NativeModules` included, and imports the entry the message names when the
+`start` message arrives, which the MTS realm posts from a microtask after its
+render. An entry that throws is reported through the worker realm's
 `reportError`, which reaches the `Worker`'s `error` event and a nonfatal
 `WorkerThrew`, and leaves BTS running.
-Context/lifecycle messages received during that import wait on its Promise and
-are delivered in order once it settles, success or failure. Undefined object members, nonfinite numbers and negative zero all
+Context/lifecycle messages received from `initialize` on, the render's
+first-screen event among them, are held and delivered in order right after the
+entry has evaluated, before any job it queued, success or failure. Undefined object members, nonfinite numbers and negative zero all
 survive; own `__proto__` keys remain ordinary data. Rust
 carries opaque structured clones, not realm values or DOM handles. BTS receives the
 parsed data before its entry runs:

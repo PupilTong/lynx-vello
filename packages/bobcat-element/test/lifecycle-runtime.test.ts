@@ -503,7 +503,7 @@ describe("MTS/BTS lifecycle runtime", () => {
     }
   });
 
-  it("queues Context and publish calls together, then replays each late publish hook", () => {
+  it("queues Context and publish calls together, then replays each late publish hook", async () => {
     const seen: unknown[] = [];
     bts.getCoreContext().addEventListener("custom", (event: { data: unknown }) => {
       seen.push(["context", event.data]);
@@ -534,6 +534,18 @@ describe("MTS/BTS lifecycle runtime", () => {
       "publishEvent", "custom", "publicComponentEvent",
     ]);
     expect(toBackground[1]).toEqual({ type: "custom", data: 0, origin: "CoreContext" });
+    // What the rest of the connecting job sends — boot's render, whose
+    // first-screen event this stands for — goes ahead of `start`, which a
+    // microtask the connection queued posts.
+    mts.lynx.getJSContext().dispatchEvent({ type: "rendered", data: 1 });
+    await Promise.resolve();
+    expect(toBackground.map((message) => message.method ?? message.type)).toEqual([
+      "publishEvent", "custom", "publicComponentEvent", "rendered", "start",
+    ]);
+    expect(toBackground.splice(3)).toEqual([
+      { type: "rendered", data: 1, origin: "CoreContext" },
+      { bobcat: "runtime", method: "start" },
+    ]);
     deliverToBackground();
     deliverToBackground();
     deliverToBackground();
@@ -1412,15 +1424,17 @@ it("reports a BTS entry that throws and keeps taking messages after it", async (
   const received: unknown[] = [];
   const emitter = bts.getJSModule("GlobalEventEmitter") as globalEventEmitter.GlobalEventEmitter;
   emitter.addListener("after-failure", (value: unknown) => { received.push(value); });
-  // The entry's rejection must not stop the message behind it: both are
-  // delivered before either settles, as the Worker queue delivers them.
+  // The entry's rejection must not stop the message behind it: all three are
+  // delivered before the entry settles, as the Worker queue delivers them.
   const initializing = receiveInBackground({data: {
     bobcat: "runtime", method: "initialize", updateData: {},
   }});
+  const starting = receiveInBackground({data: {bobcat: "runtime", method: "start"}});
   const delivering = receiveInBackground({data: {
     bobcat: "runtime", method: "sendGlobalEvent", name: "after-failure", args: [1],
   }});
   await initializing;
+  await starting;
   await delivering;
   expect(reportError).toHaveBeenCalledExactlyOnceWith(failure);
   expect(received).toEqual([1]);
@@ -1444,6 +1458,8 @@ describe("a BTS Worker that ended", () => {
     rstest.resetModules();
     runtime = await import("../src/main-thread-runtime.ts");
     runtime.__BobcatConnectBackground(endedWorker as unknown as Worker, {});
+    // Past the `start` the connection queued.
+    await Promise.resolve();
     endedWorker.postMessage.mockClear();
     endedWorker.dispatchEvent({type: "__bobcat:close"});
   });

@@ -216,6 +216,8 @@ describe("the BTS NativeModules object", () => {
   // The one `initialize` a BTS is posted, delivered once for every test
   // below: the table the MTS realm posts for a view built with one module,
   // `Foo`, declaring one method, `bar`, beside that realm's own `SystemInfo`.
+  // Then the `start` the MTS realm posts after its render, which loads the
+  // entry.
   beforeAll(() => {
     evaluated = bts.lynx.getApp().NativeModules;
     keysBeforeInitialize = Object.keys(evaluated);
@@ -227,6 +229,7 @@ describe("the BTS NativeModules object", () => {
       systemInfo: systemInfo.createSystemInfo({ pixelRatio: 1.1, pixelWidth: 1287, pixelHeight: 2785 }),
       nativeModuleTable: "3:Foo3:bar0:",
     });
+    worker.__BobcatDeliverWorkerMessage({ bobcat: "runtime", method: "start" });
   });
 
   it("is empty until `initialize` arrives", () => {

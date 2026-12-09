@@ -198,11 +198,13 @@ module, so `__Card__` is that URL before the entry's body runs, and a
 `new Worker` URL resolves against it: the realm hands it to
 `createWorker(url, name, baseUrl)`, and Rust joins the two by URL rules and
 does not keep `__Card__`. Boot then processes that argument and posts
-the result plus host props as the first BTS Worker message,
-before rendering. The BTS bootstrap returns after installing a JS receiver, and
-that message initializes its inputs before loading the entry. Later internal
-messages are held and delivered in order right after the entry has evaluated,
-before any job it queued, success or failure (`workers.md`).
+the result plus host props as the first BTS Worker message, `initialize`,
+before rendering, and the connect queues a microtask that posts `start` after
+the render. The BTS bootstrap returns after installing a JS receiver;
+`initialize` initializes its inputs, and `start` loads the entry. The messages
+between them and after them, the render's first-screen event included, are
+held and delivered in order right after the entry has evaluated, before any
+job it queued, success or failure (`workers.md`).
 
 Lifecycle hooks and engine listeners run synchronously, with no intervening
 Promise-job checkpoint. Boot awaits a `Promise.resolve().then` flush after

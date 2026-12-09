@@ -149,10 +149,16 @@ JSON literal, `undefined` when the view named none), the MTS realm's own
 `SystemInfo`, and the view's native module table (the MTS startup member
 `nativeModuleTable`, posted unread). `bobcat:bts-runtime` fills `SystemInfo`
 (its live export, `lynx.SystemInfo` and the global) and `NativeModules` from
-it, and then `bobcat:bts` imports, one after another and each awaited, the ES
+it. The entry loads at the second message, `start`, which
+`__BobcatConnectBackground` posts from a microtask it queues: boot renders
+the page in the same job as the connect, so what the render sends — ReactLynx's
+first-screen event — reaches the BTS between `initialize` and `start`. That is
+web-core's order, which posts its worker's start message before `renderPage`
+and invokes `BackgroundThreadStartEndpoint` after it. At `start`,
+`bobcat:bts` imports, one after another and each awaited, the ES
 module `lynx:<name>` of every native module the table flags
 `esm-before-entry`, in the order the view was given its modules, and then
-the entry it names. A flagged module's rejection is the entry's: the entry is
+the entry `initialize` names. A flagged module's rejection is the entry's: the entry is
 not imported, and the rejection is reported as the BTS's uncaught exception,
 as an entry's own is. The flagged modules are imported whether or not the
 view named an entry. Any worker realm of the view loads a `lynx:<name>` the
@@ -176,7 +182,8 @@ does not fetch it in advance. A
 worker carries a `HostOutbox` (`WorkerStart.sources`) that sends module
 requests, its own script's included, directly to the view's resource host.
 ESM completion and timers
-continue during entry TLA. Posted messages are held while the entry loads and
+continue during entry TLA. Posted messages are held from `initialize` until the
+entry has evaluated, the render's first-screen event among them, and are
 delivered in order right after it has evaluated, before any job it queued, as
 native's `BTSRuntime::OnRuntimeReady` and web-core's `setCard` deliver them:
 the entry's source is requested ahead and evaluated by `loadModuleSync`, with

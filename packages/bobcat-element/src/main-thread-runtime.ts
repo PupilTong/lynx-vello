@@ -225,6 +225,15 @@ async function callLepusMethod(message: LepusMethodCall) {
  * listeners already exist; events it sent before Worker construction are
  * flushed in order through the same Worker transport as later events.
  *
+ * Two messages start the BTS, in web-core's order: `initialize`, posted
+ * here, carries the page's data as it is before the render; `start`, posted
+ * from a microtask queued here, tells the BTS to load its entry. Boot renders
+ * the page synchronously right after this call, so whatever the render
+ * sends — ReactLynx's first-screen event — reaches the BTS between the two,
+ * and the BTS holds it until its entry has evaluated. web-core posts its
+ * worker's start message before `renderPage` and invokes
+ * `BackgroundThreadStartEndpoint` after it.
+ *
  * `entry` is the BTS entry's URL as boot wrote it, already absolute, or
  * `undefined` for a view that named none. It is not this realm's to import:
  * the `initialize` message carries it to the BTS, which imports it.
@@ -296,6 +305,7 @@ export function __BobcatConnectBackground(worker: Worker, data: unknown, entry?:
   for (const message of queued) {
     worker.postMessage(message);
   }
+  void Promise.resolve().then(() => sendToBackground({bobcat: "runtime", method: "start"}));
 }
 
 export function __BobcatPublishEvent(

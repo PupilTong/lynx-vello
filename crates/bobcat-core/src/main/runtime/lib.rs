@@ -2672,11 +2672,14 @@ markLoadTiming("vmExecuteEnd");
 const {{ Worker, __BobcatWorkerKey }} = await import("bobcat-internal");
 data = __BobcatProcessInitData(data);
 // The BTS's own entry, by the URL the view named it by, is the BTS's to
-// import: this call posts that URL to the BTS in the `initialize` message.
+// import: this call posts that URL to the BTS in the `initialize` message,
+// and queues the `start` that has the BTS load it.
 const background = new Worker("{BTS_MODULE_SPECIFIER}", {{ name: "lynx-bg" }});
 __BobcatConnectBackground(background, data, {background_entry}, __BobcatWorkerKey(background));
 
-// Queue the flush after jobs already scheduled by the lifecycle hooks.
+// In the same job as the connect, so what the render sends reaches the BTS
+// before that `start`. Queue the flush after jobs already scheduled by the
+// lifecycle hooks.
 __BobcatRenderPage(data);
 await Promise.resolve().then(() => __FlushElementTree());
 "#
