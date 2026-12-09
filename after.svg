@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 540" width="980" height="540">
+  <rect width="980" height="540" fill="#ffffff"/>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#15803d"/>
+    </marker>
+  </defs>
+
+  <!-- Title -->
+  <text x="32" y="38" font-family="sans-serif" font-size="20" font-weight="700" fill="#0f172a">After: Defer determine_relevance While Queued CV Changes Await Delivery</text>
+  <text x="32" y="60" font-family="sans-serif" font-size="13" fill="#475569">DocumentSlot::create_document enables Document::set_defer_relevance_until_delivery(true) (default false for direct callers)</text>
+
+  <!-- Step 1: Boot Commit -->
+  <rect x="32" y="90" width="210" height="148" rx="10" fill="#f8fafc" stroke="#64748b" stroke-width="1.5"/>
+  <text x="48" y="116" font-family="sans-serif" font-size="13" font-weight="700" fill="#0f172a">1. Boot Commit</text>
+  <text x="48" y="138" font-family="monospace" font-size="11.5" fill="#334155">CV queue is empty</text>
+  <text x="48" y="158" font-family="sans-serif" font-size="12" fill="#334155">• determine_relevance runs</text>
+  <text x="48" y="178" font-family="sans-serif" font-size="12" fill="#334155">• Reveals placeholders 0..8</text>
+  <text x="48" y="198" font-family="sans-serif" font-size="12" fill="#334155">• Queues CV changes (0..8)</text>
+  <text x="48" y="218" font-family="sans-serif" font-size="12" fill="#334155">• Posts CV delivery job</text>
+
+  <!-- Step 2: Intermediate Layout Animation Commit (REVIEW FOCUS) -->
+  <rect x="278" y="84" width="332" height="162" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="2.5"/>
+  <text x="294" y="110" font-family="sans-serif" font-size="13" font-weight="700" fill="#1e40af">2. REVIEW FOCUS: Intermediate Commit</text>
+  <text x="294" y="130" font-family="monospace" font-size="11" fill="#1e3a8a">begin_frame → advance_animations → commit()</text>
+  <rect x="294" y="140" width="300" height="44" rx="6" fill="#ffffff" stroke="#93c5fd" stroke-width="1"/>
+  <text x="304" y="159" font-family="sans-serif" font-size="11.5" font-weight="700" fill="#15803d">✓ Layout animation lays out &amp; paints frame</text>
+  <text x="304" y="176" font-family="monospace" font-size="11" fill="#1e40af">defer &amp;&amp; has_pending_cv_changes() → skip loop</text>
+  <text x="294" y="204" font-family="monospace" font-size="11" font-weight="700" fill="#b45309">owed = relevance_owed || !auto_boxes.is_empty()</text>
+  <text x="294" y="224" font-family="sans-serif" font-size="11.5" fill="#1e3a8a">0px placeholders 0..8 do NOT reveal 9..14;</text>
+  <text x="294" y="239" font-family="sans-serif" font-size="11.5" fill="#1e3a8a">CommittedFrame::needs_main_ticks() stays true</text>
+
+  <!-- Step 3: CV Delivery -->
+  <rect x="646" y="90" width="302" height="148" rx="10" fill="#f0fdf4" stroke="#16a34a" stroke-width="2"/>
+  <text x="662" y="116" font-family="sans-serif" font-size="13" font-weight="700" fill="#166534">3. JobKind::ContentVisibility</text>
+  <text x="662" y="138" font-family="monospace" font-size="11.5" fill="#15803d">take_content_visibility_changes()</text>
+  <text x="662" y="158" font-family="sans-serif" font-size="12" fill="#166534">• Queue is now empty → hold lifts</text>
+  <text x="662" y="178" font-family="sans-serif" font-size="12" fill="#166534">• List listener builds cells 0..8 (60px)</text>
+  <text x="662" y="198" font-family="sans-serif" font-size="12" fill="#166534">• Entry commit runs determine_relevance</text>
+  <text x="662" y="218" font-family="sans-serif" font-size="12" font-weight="700" fill="#166534">  against real cell heights (9..14 stay skipped)</text>
+
+  <!-- Passive listener safety box (REVIEW FOCUS 2) -->
+  <rect x="278" y="278" width="670" height="106" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="2"/>
+  <text x="296" y="304" font-family="sans-serif" font-size="13" font-weight="700" fill="#92400e">REVIEW FOCUS: No-Stall Invariant for Passive Listeners</text>
+  <text x="296" y="326" font-family="sans-serif" font-size="12" fill="#78350f">If a contentvisibilityautostatechange listener mutates no DOM (so step 3's commit_if_dirty() is a no-op),</text>
+  <text x="296" y="346" font-family="sans-serif" font-size="12" fill="#78350f">the armed relevance_owed bit from step 2 guarantees the next begin_frame() → resume_relevance() runs</text>
+  <text x="296" y="366" font-family="sans-serif" font-size="12" fill="#78350f">determine_relevance() against the post-animation layout (revealing or skipping any moved auto boxes).</text>
+
+  <!-- Unchanged box -->
+  <rect x="32" y="410" width="916" height="102" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="52" y="436" font-family="sans-serif" font-size="13" font-weight="700" fill="#0f172a">Unchanged Architecture &amp; Compatibility</text>
+  <text x="52" y="458" font-family="sans-serif" font-size="12" fill="#475569">• Direct terminus::link::Document callers (prime-radiant, terminus &amp; tree unit tests) default to defer_relevance_until_delivery = false.</text>
+  <text x="52" y="478" font-family="sans-serif" font-size="12" fill="#475569">• Document::resume_relevance() and Document::build_frame_with_relevance() share the single defer guard in terminus.</text>
+  <text x="52" y="498" font-family="sans-serif" font-size="12" fill="#475569">• Scroll anchoring, RELEVANCE_PASSES = 4, and list placeholder UA CSS rules are unchanged.</text>
+
+  <!-- Arrows -->
+  <line x1="242" y1="164" x2="276" y2="164" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="610" y1="164" x2="644" y2="164" stroke="#15803d" stroke-width="2" marker-end="url(#arrow-green)"/>
+  <line x1="444" y1="246" x2="444" y2="276" stroke="#2563eb" stroke-width="2" marker-end="url(#arrow-blue)"/>
+</svg>

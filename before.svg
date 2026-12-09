@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 480" width="980" height="480">
+  <rect width="980" height="480" fill="#ffffff"/>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626"/>
+    </marker>
+  </defs>
+
+  <!-- Title -->
+  <text x="32" y="38" font-family="sans-serif" font-size="20" font-weight="700" fill="#0f172a">Before: Layout Animation Commit Runs determine_relevance Over Unbuilt 0px Placeholders</text>
+  <text x="32" y="60" font-family="sans-serif" font-size="13" fill="#475569">PR #626 guarded resume_relevance() in begin_frame, but an active layout animation still triggers Document::commit()</text>
+
+  <!-- Step 1: Boot Commit -->
+  <rect x="32" y="92" width="218" height="142" rx="10" fill="#f8fafc" stroke="#64748b" stroke-width="1.5"/>
+  <text x="48" y="118" font-family="sans-serif" font-size="13" font-weight="700" fill="#0f172a">1. Boot Commit</text>
+  <text x="48" y="140" font-family="monospace" font-size="11.5" fill="#334155">determine_relevance (4 passes)</text>
+  <text x="48" y="160" font-family="sans-serif" font-size="12" fill="#334155">• Reveals placeholders 0..8</text>
+  <text x="48" y="180" font-family="sans-serif" font-size="12" fill="#334155">• Queues CV changes (0..8)</text>
+  <text x="48" y="200" font-family="sans-serif" font-size="12" fill="#334155">• Posts JobKind::ContentVisibility</text>
+  <text x="48" y="220" font-family="monospace" font-size="11" fill="#b45309">0..8 now Relevant → 0px height</text>
+
+  <!-- Step 2: Frame tick arrives before CV job -->
+  <rect x="286" y="92" width="268" height="142" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="2"/>
+  <text x="302" y="118" font-family="sans-serif" font-size="13" font-weight="700" fill="#92400e">2. Frame Tick Before CV Delivery</text>
+  <text x="302" y="140" font-family="monospace" font-size="11.5" fill="#78350f">MainThreadRuntime::begin_frame</text>
+  <text x="302" y="162" font-family="monospace" font-size="11.5" fill="#15803d">✓ resume_relevance() skipped (#626)</text>
+  <text x="302" y="184" font-family="monospace" font-size="11.5" font-weight="700" fill="#dc2626">✗ advance_animations(now)</text>
+  <text x="302" y="204" font-family="sans-serif" font-size="12" fill="#78350f">Layout @keyframes dirties layout</text>
+  <text x="302" y="222" font-family="monospace" font-size="11" fill="#dc2626">→ document.needs_render() == true</text>
+
+  <!-- Step 3: Premature determination (BUG) -->
+  <rect x="590" y="84" width="358" height="158" rx="10" fill="#fef2f2" stroke="#dc2626" stroke-width="2.5"/>
+  <text x="606" y="110" font-family="sans-serif" font-size="13" font-weight="700" fill="#991b1b">3. BUG: Intermediate commit_if_dirty()</text>
+  <text x="606" y="132" font-family="monospace" font-size="11.5" fill="#7f1d1d">build_frame_with_relevance()</text>
+  <rect x="606" y="144" width="326" height="44" rx="6" fill="#ffffff" stroke="#fca5a5" stroke-width="1"/>
+  <text x="616" y="163" font-family="monospace" font-size="11.5" font-weight="700" fill="#991b1b">while self.determine_relevance(...)</text>
+  <text x="616" y="180" font-family="sans-serif" font-size="11.5" fill="#991b1b">runs 4 more passes over 0px placeholders 0..8</text>
+  <text x="606" y="208" font-family="sans-serif" font-size="12" font-weight="700" fill="#991b1b">→ Collapses &amp; reveals placeholders 9..14 early</text>
+  <text x="606" y="228" font-family="sans-serif" font-size="12" fill="#7f1d1d">→ Listener builds all 15 cells at boot (jank)</text>
+
+  <!-- Arrows -->
+  <line x1="250" y1="163" x2="284" y2="163" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="554" y1="163" x2="588" y2="163" stroke="#dc2626" stroke-width="2.5" marker-end="url(#arrow-red)"/>
+
+  <!-- Step 4: Late CV delivery -->
+  <rect x="32" y="280" width="916" height="168" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="52" y="308" font-family="sans-serif" font-size="13" font-weight="700" fill="#0f172a">Why #626 Was Bypassed</text>
+  <text x="52" y="332" font-family="sans-serif" font-size="12" fill="#334155">1. When a placeholder flips from Undetermined/Skipped to Relevant, CSS contain-intrinsic-size stops applying immediately.</text>
+  <text x="52" y="354" font-family="sans-serif" font-size="12" fill="#334155">2. Until JobKind::ContentVisibility runs the list listener to swap in real cells, revealed placeholders lay out at 0px.</text>
+  <text x="52" y="376" font-family="sans-serif" font-size="12" fill="#334155">3. Any intermediate commit (CSS layout animation, timer, ResizeObserver, or second flush) calls build_frame_with_relevance().</text>
+  <text x="52" y="398" font-family="sans-serif" font-size="12" font-weight="700" fill="#991b1b">4. Because build_frame_with_relevance() unconditionally runs determine_relevance(), offscreen placeholders collapse into the scrollport</text>
+  <text x="52" y="418" font-family="sans-serif" font-size="12" font-weight="700" fill="#991b1b">   and are built eagerly instead of staying virtualized until scroll.</text>
+</svg>
