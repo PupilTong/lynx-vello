@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="430" viewBox="0 0 960 430" font-family="sans-serif">
+  <rect width="960" height="430" fill="#ffffff"/>
+  <text x="24" y="34" font-size="20" font-weight="bold" fill="#1f2328">Before: what terminus_benches measures (main f98483fc7)</text>
+  <rect x="24" y="56" width="440" height="250" rx="8" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.5"/>
+  <text x="40" y="82" font-size="15" font-weight="bold" fill="#1f2328">CPU side (paint.rs and the other suites)</text>
+  <text x="40" y="108" font-size="12" fill="#1f2328">render_document · frame_* · strips_cards · strips_paragraphs</text>
+  <text x="40" y="128" font-size="12" fill="#57606a">strips_* = display list → vello_gpu Scene (CPU strips)</text>
+  <text x="40" y="148" font-size="12" fill="#57606a">strips_cards has 24 solid rounded chips, but no pair</text>
+  <text x="40" y="166" font-size="12" fill="#57606a">separates the analytic fill from the path fill</text>
+  <rect x="496" y="56" width="440" height="250" rx="8" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.5"/>
+  <text x="512" y="82" font-size="15" font-weight="bold" fill="#1f2328">GPU side</text>
+  <text x="512" y="108" font-size="12" fill="#57606a">no terminus bench renders on a device;</text>
+  <text x="512" y="126" font-size="12" fill="#57606a">bobcat-core's canvas_pixels is the only GPU-touching case</text>
+  <rect x="24" y="322" width="912" height="86" rx="8" fill="#ffffff" stroke="#d1242f" stroke-width="3" stroke-dasharray="8 5"/>
+  <text x="40" y="348" font-size="15" font-weight="bold" fill="#d1242f">Merged without a benchmark</text>
+  <text x="40" y="370" font-size="12" fill="#1f2328">#639 solid rounded rect → analytic SDF fill (CPU strips)</text>
+  <text x="40" y="390" font-size="12" fill="#1f2328">#628 BGRA swizzle + straight-alpha premultiply → GPU pass    ·    #636 per-target fragment textures for repeated renders of one commit</text>
+</svg>

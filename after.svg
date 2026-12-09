@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="470" viewBox="0 0 960 470" font-family="sans-serif">
+  <rect width="960" height="470" fill="#ffffff"/>
+  <text x="24" y="34" font-size="20" font-weight="bold" fill="#1f2328">After: the new cases and where they run</text>
+  <rect x="24" y="56" width="440" height="200" rx="8" fill="#f6f8fa" stroke="#1a7f37" stroke-width="3"/>
+  <text x="40" y="82" font-size="15" font-weight="bold" fill="#1f2328">paint.rs (CPU, every runner)</text>
+  <rect x="40" y="96" width="408" height="54" rx="6" fill="#ffffff" stroke="#1a7f37" stroke-width="2"/>
+  <text x="52" y="118" font-size="13" fill="#1f2328">strips_rounded_rects / _uneven   (#639)</text>
+  <text x="52" y="138" font-size="12" fill="#57606a">192 solid rounded rects: one radius vs unequal corners</text>
+  <text x="40" y="178" font-size="12" fill="#57606a">dev profile, M1 Max: 163 µs vs 20.8 ms</text>
+  <rect x="496" y="56" width="440" height="200" rx="8" fill="#f6f8fa" stroke="#1a7f37" stroke-width="3"/>
+  <text x="512" y="82" font-size="15" font-weight="bold" fill="#1f2328">gpu.rs (new module, needs an adapter)</text>
+  <rect x="512" y="96" width="408" height="54" rx="6" fill="#ffffff" stroke="#1a7f37" stroke-width="2"/>
+  <text x="524" y="118" font-size="13" fill="#1f2328">bitmap_upload[4 formats]   (#628)</text>
+  <text x="524" y="138" font-size="12" fill="#57606a">fresh 512² bitmap → Headless::render_frame → wait_idle</text>
+  <rect x="512" y="160" width="408" height="54" rx="6" fill="#ffffff" stroke="#1a7f37" stroke-width="2"/>
+  <text x="524" y="182" font-size="13" fill="#1f2328">scroll::scroll_frame[30, 120]   (#636)</text>
+  <text x="524" y="202" font-size="12" fill="#57606a">one commit, two offsets, offscreen Painter, forced draw</text>
+  <rect x="24" y="276" width="440" height="80" rx="8" fill="#fff8c5" stroke="#bf8700" stroke-width="2"/>
+  <text x="40" y="300" font-size="13" font-weight="bold" fill="#7d4e00">A: hosted Ubuntu (memory shards): no adapter</text>
+  <text x="40" y="322" font-size="12" fill="#7d4e00">the GPU cases time an empty body; ids stay the same</text>
+  <text x="40" y="340" font-size="12" fill="#7d4e00">on every shard, and those numbers mean nothing</text>
+  <rect x="496" y="276" width="440" height="80" rx="8" fill="#fff8c5" stroke="#bf8700" stroke-width="2"/>
+  <text x="512" y="300" font-size="13" font-weight="bold" fill="#7d4e00">B: scroll_frame needs painter-test-utils</text>
+  <text x="512" y="322" font-size="12" fill="#7d4e00">on in every workspace bench build; without it the case</text>
+  <text x="512" y="340" font-size="12" fill="#7d4e00">compiles out (recorded in the parity script)</text>
+  <rect x="24" y="372" width="912" height="72" rx="8" fill="#fff8c5" stroke="#bf8700" stroke-width="2"/>
+  <text x="40" y="396" font-size="13" font-weight="bold" fill="#7d4e00">C: walltime runs on the self-hosted Linux runner, whose adapter is not logged</text>
+  <text x="40" y="418" font-size="12" fill="#7d4e00">canvas_pixels' put cases there take µs, so some adapter is found; whether it is a real GPU is unchecked</text>
+  <text x="40" y="436" font-size="12" fill="#57606a">Unchanged: bench targets (still 5), shard split, the other suites</text>
+</svg>
