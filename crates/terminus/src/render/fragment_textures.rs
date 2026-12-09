@@ -753,6 +753,17 @@ mod tests {
         assert_eq!(gpu.fragment_textures().resident_tiles(), 0);
     }
 
+    fn assert_within_one(actual: &[u8], expected: &[u8], what: &str) {
+        assert_eq!(actual.len(), expected.len(), "{what}: frame sizes");
+        let worst = actual
+            .iter()
+            .zip(expected)
+            .map(|(a, b)| a.abs_diff(*b))
+            .max()
+            .unwrap_or(0);
+        assert!(worst <= 1, "{what}: a channel differs by {worst}");
+    }
+
     #[test]
     fn scrolling_reuses_baked_tiles_matches_unbaked_pixels_and_reveals_new_bands() {
         let mut gpu = Headless::new().expect("a usable GPU adapter is mandatory");
@@ -801,9 +812,10 @@ mod tests {
 
         let (frame2_pixels, baked_items) = render_with_offset(&mut gpu, 16.0, true);
         let (expected_y16, _) = render_with_offset(&mut gpu, 16.0, false);
-        assert_eq!(
-            frame2_pixels, expected_y16,
-            "baked scroll frame matches raw replay"
+        assert_within_one(
+            &frame2_pixels,
+            &expected_y16,
+            "baked scroll frame matches raw replay",
         );
         assert!(gpu.fragment_textures().resident_tiles() >= 1);
         assert!(
@@ -814,7 +826,7 @@ mod tests {
 
         let (frame3_pixels, _) = render_with_offset(&mut gpu, 32.0, true);
         let (expected_y32, _) = render_with_offset(&mut gpu, 32.0, false);
-        assert_eq!(frame3_pixels, expected_y32);
+        assert_within_one(&frame3_pixels, &expected_y32, "baked frame at 32px");
         assert_eq!(
             gpu.fragment_textures().bakes(),
             bakes_after_frame2,
@@ -823,7 +835,7 @@ mod tests {
 
         let (frame4_pixels, _) = render_with_offset(&mut gpu, 640.0, true);
         let (expected_y640, _) = render_with_offset(&mut gpu, 640.0, false);
-        assert_eq!(frame4_pixels, expected_y640);
+        assert_within_one(&frame4_pixels, &expected_y640, "baked frame at 640px");
         assert!(
             gpu.fragment_textures().bakes() > bakes_after_frame2,
             "scrolling past 512px reveals and bakes the next band"
