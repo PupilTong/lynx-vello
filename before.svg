@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="400" viewBox="0 0 960 400" font-family="sans-serif">
+  <rect width="960" height="400" fill="#ffffff"/>
+  <text x="24" y="34" font-size="20" font-weight="bold" fill="#1f2328">Before: the test's two paths, compared byte for byte (main f98483fc7)</text>
+  <rect x="24" y="60" width="912" height="80" rx="8" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.5"/>
+  <text x="40" y="86" font-size="14" font-weight="bold" fill="#1f2328">Raw replay</text>
+  <text x="40" y="110" font-size="12" fill="#1f2328">display list → card blended onto white in the target → rounded once to 8 bits</text>
+  <text x="40" y="128" font-size="12" fill="#57606a">translation-invariant for integer scroll offsets</text>
+  <rect x="24" y="156" width="912" height="96" rx="8" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.5"/>
+  <text x="40" y="182" font-size="14" font-weight="bold" fill="#1f2328">Baked tiles (#636)</text>
+  <text x="40" y="206" font-size="12" fill="#1f2328">fragment → card drawn into an Rgba8Unorm tile (rounding 1) → tile composited onto white (rounding 2)</text>
+  <text x="40" y="226" font-size="12" fill="#57606a">fragment_textures.rs:527</text>
+  <rect x="24" y="268" width="912" height="110" rx="8" fill="#ffffff" stroke="#d1242f" stroke-width="3" stroke-dasharray="8 5"/>
+  <text x="40" y="294" font-size="14" font-weight="bold" fill="#d1242f">assert_eq!(baked, raw) — fails since #639</text>
+  <text x="40" y="318" font-size="12" fill="#1f2328">path fill: coverage k/255 → white adds 255−k (an integer) → one rounding = two roundings → equal</text>
+  <text x="40" y="338" font-size="12" fill="#1f2328">analytic SDF fill (#639): continuous coverage → white adds a fraction → two roundings can end 1 off</text>
+  <text x="40" y="358" font-size="12" fill="#d1242f">result: 112 of 160000 pixels off by 1, all on antialiased card corners</text>
+</svg>

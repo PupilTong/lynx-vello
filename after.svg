@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="330" viewBox="0 0 960 330" font-family="sans-serif">
+  <rect width="960" height="330" fill="#ffffff"/>
+  <text x="24" y="34" font-size="20" font-weight="bold" fill="#1f2328">After: same paths, compared within one step per channel</text>
+  <rect x="24" y="60" width="440" height="110" rx="8" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.5"/>
+  <text x="40" y="86" font-size="14" font-weight="bold" fill="#57606a">Unchanged</text>
+  <text x="40" y="110" font-size="12" fill="#57606a">all production code: #636's tiles, #639's fill,</text>
+  <text x="40" y="128" font-size="12" fill="#57606a">the Rgba8Unorm tile format, the other 6 tests</text>
+  <rect x="496" y="60" width="440" height="110" rx="8" fill="#f6f8fa" stroke="#1a7f37" stroke-width="3"/>
+  <text x="512" y="86" font-size="14" font-weight="bold" fill="#1f2328">assert_within_one(baked, raw)</text>
+  <text x="512" y="110" font-size="12" fill="#1f2328">at 16, 32 and 640 px: equal sizes, and</text>
+  <text x="512" y="128" font-size="12" fill="#1f2328">no channel differs by more than 1</text>
+  <rect x="24" y="186" width="912" height="122" rx="8" fill="#fff8c5" stroke="#bf8700" stroke-width="2"/>
+  <text x="40" y="210" font-size="13" font-weight="bold" fill="#7d4e00">What the tolerance still catches, and what it gives up</text>
+  <text x="40" y="232" font-size="12" fill="#7d4e00">still fails: a tile drawn in the wrong place, a missing tile, a wrong band — each changes whole pixels by far more than 1</text>
+  <text x="40" y="252" font-size="12" fill="#7d4e00">gives up: proof that the two paths are bit-identical, which continuous coverage through an 8-bit tile cannot keep</text>
+  <text x="40" y="272" font-size="12" fill="#7d4e00">not taken: Rgba16Float tiles (half as many tiles under the 32/16 MiB caps) or 1/255-step coverage in vello_gpu (upstream)</text>
+</svg>
