@@ -18,13 +18,11 @@ env:
 jobs:
   # `checks` and `test` run on the self-hosted Mac, which keeps one Cargo target
   # directory per runner instance between jobs. The runner must not run a
-  # fork's code, so a fork's pull request has no macOS job.
+  # fork's code, so a fork's pull request gets a hosted macOS runner and builds
+  # from nothing.
   checks:
     name: fmt + clippy + doctests (macOS)
-    if: >-
-      github.event_name == 'push' ||
-      github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, macOS, ARM64, lynx-vello-macos-gpu]
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","lynx-vello-macos-gpu"]') || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,6 +32,7 @@ jobs:
         # Outside the checkout, which `actions/checkout` cleans, and one
         # directory per runner instance, so two instances on the machine never
         # wait on each other's build lock.
+        if: runner.environment == 'self-hosted'
         run: |
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
@@ -130,19 +129,18 @@ jobs:
 
   # Every workspace test with coverage, in one job. It ran as two shards while
   # it was on hosted runners; the self-hosted Mac runs the whole workspace in
-  # one instrumented build, and each test binary uses all its cores.
+  # one instrumented build, and each test binary uses all its cores. A fork's
+  # pull request runs the same job on a hosted runner, as in `checks`.
   test:
     name: test + coverage (macOS)
-    if: >-
-      github.event_name == 'push' ||
-      github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, macOS, ARM64, lynx-vello-macos-gpu]
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","lynx-vello-macos-gpu"]') || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
 
       - name: Keep Cargo's build output on the self-hosted runner
+        if: runner.environment == 'self-hosted'
         run: |
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           echo "/opt/homebrew/bin" >> "$GITHUB_PATH"

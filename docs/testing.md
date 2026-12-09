@@ -249,7 +249,8 @@ runner (`lynx-vello-linux-gpu`), which runs nothing else, so no other build or
 test shares the machine while a benchmark is timed. Both self-hosted runners
 keep Cargo's target directory between jobs, one per runner instance, and take
 jobs only from pushes to main and from pull requests whose branch is in this
-repository: a fork's pull request runs no macOS job and no walltime benchmark.
+repository. A fork's pull request runs `checks` and `test` on hosted macOS
+runners, built from nothing, and no walltime benchmark.
 
 CI's test build covers the whole workspace, so `terminus` is built with
 `layout-test-utils` and `painter-test-utils`, which other members'
