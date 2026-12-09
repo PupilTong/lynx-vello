@@ -1629,3 +1629,50 @@ fn skipped_and_hidden_paragraphs_return_none_from_text_queries_without_panicking
     assert_eq!(page.doc.dom.text_range_boxes(page.label, 0, 1), None);
     assert_eq!(page.target_height(), TALL);
 }
+
+#[test]
+fn defer_relevance_until_delivery_holds_intermediate_commits_and_stays_armed() {
+    let mut page = Page::new(".row { contain-intrinsic-size: 200px 100px; }");
+    page.doc.dom.set_defer_relevance_until_delivery(true);
+
+    assert!(page.doc.dom.render());
+    let after_boot = page.laid_out_rows();
+    assert!(
+        page.doc.dom.has_pending_content_visibility_changes(),
+        "boot commit queued initial reveals"
+    );
+    assert!(
+        page.doc.dom.committed_frame().unwrap().needs_main_ticks(),
+        "pass cap left relevance owed"
+    );
+
+    // An intermediate layout mutation before the queued changes are taken commits
+    // its own layout without running determine_relevance again.
+    page.doc.set_inline(page.scroller, "width: 180px");
+    page.doc.dom.resume_relevance();
+    assert!(page.doc.dom.render());
+    assert_eq!(
+        page.laid_out_rows(),
+        after_boot,
+        "intermediate commit must not reveal more rows while changes await delivery"
+    );
+    assert_eq!(
+        rect(&page.doc.dom, page.scroller).2,
+        180.0,
+        "the intermediate layout mutation itself still committed"
+    );
+    assert!(
+        page.doc.dom.committed_frame().unwrap().needs_main_ticks(),
+        "relevance stays owed until after delivery"
+    );
+
+    // Once the queued changes are taken, resume_relevance continues determination.
+    let first_batch = page.changes();
+    assert_eq!(first_batch.len(), after_boot.len());
+    page.doc.dom.resume_relevance();
+    assert!(page.doc.dom.render());
+    assert!(
+        page.laid_out_rows().len() > after_boot.len(),
+        "determination resumes after the pending batch is taken"
+    );
+}

@@ -923,7 +923,14 @@ once per commit. A frame published at the cap with a reveal still owed asks
 for main-thread ticks (`CommittedFrame::needs_main_ticks`), and the host's
 next frame tick calls `Document::resume_relevance` to continue it: a `<list>`
 whose cells have no size estimate reveals about three placeholder rows per
-pass, so filling the window can take several ticks. The bit
+pass, so filling the window can take several ticks. An event-loop host that
+delivers `contentvisibilityautostatechange` asynchronously enables
+`Document::set_defer_relevance_until_delivery(true)`: while queued changes
+await `take_content_visibility_changes`, `resume_relevance` is a no-op and an
+intermediate commit (for example, a CSS layout animation advancing before the
+delivery task runs) lays out and paints its frame without running
+`determine_relevance` over unbuilt `0px` placeholders, leaving `relevance_owed`
+armed for after the batch is taken. The bit
 itself is layout-side per-element state in a slot-keyed side table on
 `TreeArenas` (`layout/relevance.rs`) — never a Stylo `ElementState` and never a
 restyle trigger — read through `StyleView`'s `CoreStyle::skips_contents`

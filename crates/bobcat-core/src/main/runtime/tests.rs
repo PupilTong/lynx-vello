@@ -8028,6 +8028,202 @@ fn a_frame_begun_before_the_reveals_are_delivered_builds_what_delivering_first_b
 }
 
 #[test]
+fn a_layout_animation_frame_before_reveals_are_delivered_does_not_reveal_collapsed_placeholders() {
+    let built_cells = |tick_first: bool| {
+        let (mut js_runtime, mut runtime, elements) = runtime();
+        runtime
+            .run_main_thread_script(
+                &mut js_runtime,
+                r"
+                globalThis.renderPage = function () {
+                  const page = __CreatePage('card', 0);
+                  const banner = __CreateView(0);
+                  __SetID(banner, 'banner');
+                  __AppendElement(page, banner);
+                  const list = __CreateList(0, null, null);
+                  __SetID(list, 'cells');
+                  __SetInlineStyles(list, 'width:100px;height:100px');
+                  __AppendElement(page, list);
+                  __SetAttribute(list, 'update-list-info', {
+                    insertAction: Array.from({ length: 15 }, (_, position) => ({ position })),
+                    removeAction: [],
+                  });
+                  __UpdateListCallbacks(
+                    list,
+                    (element) => {
+                      const cell = __CreateElement('list-item', 0);
+                      __SetInlineStyles(cell, 'height:60px');
+                      __SetAttribute(cell, 'data-built', 'true');
+                      __AppendElement(element, cell);
+                      return __GetElementUniqueID(cell);
+                    },
+                    () => undefined,
+                    null,
+                  );
+                };
+                ",
+                "app:///list-layout-anim.js",
+            )
+            .expect("the list protocol");
+        elements.tree().add_stylesheet(
+            "@keyframes grow { from { height: 10px; } to { height: 50px; } }
+             #banner { width: 100px; height: 10px; animation: grow 32ms linear forwards; }",
+            terminus::link::StylesheetOrigin::Author,
+        );
+        runtime.commit_if_dirty();
+        if tick_first {
+            runtime.begin_frame(0.0);
+            runtime.commit_if_dirty();
+            runtime.begin_frame(0.016);
+            runtime.commit_if_dirty();
+            let banner_height = {
+                let tree = elements.tree();
+                let banner = tree
+                    .document_element()
+                    .children()
+                    .find(|node| node.attribute("id").as_deref() == Some("banner"))
+                    .expect("the animated banner")
+                    .id();
+                tree.rounded_layout(banner)
+                    .expect("banner is laid out")
+                    .size
+                    .height
+            };
+            assert!(
+                banner_height > 10.0,
+                "the layout animation committed an intermediate frame before reveals were delivered: {banner_height}"
+            );
+        }
+        assert!(
+            runtime
+                .dispatch_content_visibility_changes(&mut js_runtime)
+                .is_empty(),
+            "building the revealed cells throws nothing",
+        );
+        runtime.commit_if_dirty();
+        runtime.begin_frame(0.032);
+        runtime.commit_if_dirty();
+        let tree = elements.tree();
+        let list = tree
+            .document_element()
+            .children()
+            .find(|node| node.attribute("id").as_deref() == Some("cells"))
+            .expect("the list element");
+        list.children()
+            .filter(|cell| cell.attribute("data-built").as_deref() == Some("true"))
+            .count()
+    };
+    let delivered_first = built_cells(false);
+    assert!(
+        delivered_first < 15,
+        "the boot commit reveals only the placeholders near the scrollport: {delivered_first}"
+    );
+    assert_eq!(
+        built_cells(true),
+        delivered_first,
+        "a layout animation commit before the reveals are delivered must not reveal \
+         the placeholders the unbuilt ones collapsed onto"
+    );
+}
+
+#[test]
+fn a_layout_animation_commit_during_pending_reveals_still_determines_relevance_after_a_passive_listener()
+ {
+    let (mut js_runtime, mut runtime, elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            r"
+            globalThis.revealed = [];
+            globalThis.renderPage = function () {
+              const page = __CreatePage('card', 0);
+              const scroller = __CreateView(0);
+              __SetInlineStyles(
+                scroller,
+                'display:flex;flex-direction:column;overflow:hidden;width:100px;height:100px',
+              );
+              __AppendElement(page, scroller);
+
+              const first = __CreateView(0);
+              __SetID(first, 'first');
+              __SetInlineStyles(
+                first,
+                'flex-shrink:0;width:100px;height:20px;content-visibility:auto;contain-intrinsic-size:100px 20px',
+              );
+              __AddEventListener(first, 'contentvisibilityautostatechange', (event) => {
+                if (!event.skipped) globalThis.revealed.push('first');
+              }, {});
+              __AppendElement(scroller, first);
+
+              const spacer = __CreateView(0);
+              __SetID(spacer, 'spacer');
+              __AppendElement(scroller, spacer);
+
+              const second = __CreateView(0);
+              __SetID(second, 'second');
+              __SetInlineStyles(
+                second,
+                'flex-shrink:0;width:100px;height:20px;content-visibility:auto;contain-intrinsic-size:100px 20px',
+              );
+              __AddEventListener(second, 'contentvisibilityautostatechange', (event) => {
+                if (!event.skipped) globalThis.revealed.push('second');
+              }, {});
+              __AppendElement(scroller, second);
+            };
+            ",
+            "app:///passive-layout-anim.js",
+        )
+        .expect("the passive auto boxes");
+    elements.tree().add_stylesheet(
+        "@keyframes shrink { from { height: 400px; } to { height: 10px; } }
+         #spacer { flex-shrink: 0; width: 100px; height: 400px; animation: shrink 32ms linear forwards; }",
+        terminus::link::StylesheetOrigin::Author,
+    );
+    runtime.commit_if_dirty();
+
+    // Advance the spacer animation while `first`'s reveal event is still pending.
+    runtime.begin_frame(0.0);
+    runtime.commit_if_dirty();
+    runtime.begin_frame(0.032);
+    runtime.commit_if_dirty();
+    assert!(
+        elements
+            .tree()
+            .committed_frame()
+            .expect("frame committed")
+            .needs_main_ticks(),
+        "deferring relevance during the animation commit keeps main ticks armed"
+    );
+
+    // The passive listener drains `first` without mutating the DOM.
+    assert!(
+        runtime
+            .dispatch_content_visibility_changes(&mut js_runtime)
+            .is_empty(),
+    );
+    runtime.commit_if_dirty();
+
+    // The next frame tick resumes the owed determination and reveals `second`.
+    runtime.begin_frame(0.048);
+    runtime.commit_if_dirty();
+    assert!(
+        runtime
+            .dispatch_content_visibility_changes(&mut js_runtime)
+            .is_empty(),
+    );
+    runtime
+        .evaluate_module(
+            &mut js_runtime,
+            "if (globalThis.revealed.join(',') !== 'first,second') {
+               throw new Error('unexpected reveals: ' + globalThis.revealed.join(','));
+             }",
+            "app:///verify-passive.js",
+            "verifying passive reveal resumption",
+        )
+        .expect("second is revealed once the first batch is delivered");
+}
+
+#[test]
 fn empty_hydrated_list_item_keeps_its_own_size_without_snapping_to_estimate() {
     let (mut js_runtime, mut runtime, elements) = runtime();
     runtime

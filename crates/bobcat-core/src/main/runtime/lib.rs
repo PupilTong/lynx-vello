@@ -918,6 +918,7 @@ impl DocumentSlot {
                 document.set_shared_style_pool(pool);
             }
             document.adopt_text_context(text_context);
+            document.set_defer_relevance_until_delivery(true);
             document
         })?;
         self.document = Some(document);
@@ -1819,9 +1820,7 @@ impl MainThreadRuntime {
         slot.timeline_milliseconds = now * 1000.0;
         let document = slot.document_mut();
         let _ = document.advance_animations(now);
-        if !document.has_pending_content_visibility_changes() {
-            document.resume_relevance();
-        }
+        document.resume_relevance();
     }
 
     pub(crate) fn vsync(
