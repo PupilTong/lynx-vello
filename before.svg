@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="470" viewBox="0 0 960 470" font-family="sans-serif">
+  <rect width="960" height="470" fill="#ffffff"/>
+  <text x="24" y="34" font-size="20" font-weight="bold" fill="#1f2328">Before: where ci.yml jobs run (main e34a1b53d)</text>
+
+  <!-- hosted macOS -->
+  <rect x="24" y="56" width="440" height="196" rx="8" fill="#f6f8fa" stroke="#d1242f" stroke-width="3" stroke-dasharray="8 5"/>
+  <text x="40" y="82" font-size="15" font-weight="bold" fill="#1f2328">GitHub-hosted macOS (5 concurrent jobs per repo)</text>
+  <rect x="40" y="96" width="130" height="58" rx="6" fill="#ffffff" stroke="#57606a"/>
+  <text x="105" y="120" font-size="13" text-anchor="middle" fill="#1f2328">checks</text>
+  <text x="105" y="140" font-size="12" text-anchor="middle" fill="#57606a">12–15 min</text>
+  <rect x="182" y="96" width="130" height="58" rx="6" fill="#ffffff" stroke="#57606a"/>
+  <text x="247" y="120" font-size="13" text-anchor="middle" fill="#1f2328">test engine</text>
+  <text x="247" y="140" font-size="12" text-anchor="middle" fill="#57606a">6–14 min</text>
+  <rect x="324" y="96" width="130" height="58" rx="6" fill="#ffffff" stroke="#57606a"/>
+  <text x="389" y="120" font-size="13" text-anchor="middle" fill="#1f2328">test runtime</text>
+  <text x="389" y="140" font-size="12" text-anchor="middle" fill="#57606a">6–13 min</text>
+  <text x="40" y="180" font-size="12" fill="#1f2328">Rust build restored from the Actions cache each job</text>
+  <text x="40" y="198" font-size="12" fill="#1f2328">(cache 10.36 GB, over the 10 GB cap: entries evicted)</text>
+  <text x="40" y="222" font-size="12" font-weight="bold" fill="#d1242f">① PR bursts: these 3 jobs queued 17–18 min (run 48247485565)</text>
+  <text x="40" y="240" font-size="12" fill="#d1242f">3 of the 5 macOS slots per CI run</text>
+
+  <!-- self-hosted Mac -->
+  <rect x="496" y="56" width="440" height="196" rx="8" fill="#f6f8fa" stroke="#d1242f" stroke-width="3" stroke-dasharray="8 5"/>
+  <text x="512" y="82" font-size="15" font-weight="bold" fill="#1f2328">Self-hosted Mac VM · lynx-vello-macos-gpu</text>
+  <text x="512" y="100" font-size="12" fill="#57606a">one runner instance, one job at a time</text>
+  <rect x="512" y="112" width="200" height="58" rx="6" fill="#ffffff" stroke="#57606a"/>
+  <text x="612" y="136" font-size="13" text-anchor="middle" fill="#1f2328">walltime benchmarks</text>
+  <text x="612" y="156" font-size="12" text-anchor="middle" fill="#57606a">build ~5 min + run ~4.6 min</text>
+  <text x="512" y="196" font-size="12" font-weight="bold" fill="#d1242f">② results vary ±10–15% between runs of one commit</text>
+  <text x="512" y="216" font-size="12" font-weight="bold" fill="#d1242f">③ queue since 12-05: median 19, p90 116, max 978 min</text>
+  <text x="512" y="236" font-size="12" fill="#57606a">142 jobs: 110 from PRs, 32 from main</text>
+
+  <!-- hosted Ubuntu -->
+  <rect x="24" y="276" width="440" height="170" rx="8" fill="#ffffff" stroke="#8c959f" stroke-width="1.5"/>
+  <text x="40" y="302" font-size="15" font-weight="bold" fill="#57606a">GitHub-hosted Ubuntu (not changed by this PR)</text>
+  <text x="40" y="328" font-size="12" fill="#57606a">typescript · linux-embedders · browser</text>
+  <text x="40" y="348" font-size="12" fill="#57606a">memory benchmarks 1/3, 2/3, 3/3 (CodSpeed memory)</text>
+  <text x="40" y="368" font-size="12" fill="#57606a">deploy-pages</text>
+
+  <!-- self-hosted Linux -->
+  <rect x="496" y="276" width="440" height="170" rx="8" fill="#ffffff" stroke="#8c959f" stroke-width="1.5"/>
+  <text x="512" y="302" font-size="15" font-weight="bold" fill="#57606a">Self-hosted Linux VM · lynx-vello-linux-gpu</text>
+  <text x="512" y="322" font-size="12" fill="#57606a">8 cores / 16 threads, 48 GB, dedicated workstation</text>
+  <text x="512" y="352" font-size="13" fill="#57606a">no job targets this label yet</text>
+
+  <text x="24" y="462" font-size="11" fill="#57606a">Red dashed outline: jobs this PR moves. Numbers from gh run view on runs since 2026-12-05.</text>
+</svg>
