@@ -2,7 +2,7 @@
 <!--
   A page for the accessibility commands of the CLI (`show accessibility`,
   `accessibility ACTION ID`) and the macOS window's AccessKit adapter: two
-  texts, a labelled image, a traits button with a text child, a view with a
+  texts, a labelled image, a `role="button"` view with a text child, a view with a
   tap listener that relabels itself when tapped, a scroll view with four
   items, and an input.
 -->
@@ -30,18 +30,18 @@ lynx.getEngine().addEventListener('__RenderPage', function renderPage() {
   text(page, 'World');
   const image = __CreateImage(0);
   __SetClasses(image, 'image');
-  __SetAttribute(image, 'accessibility-label', 'Logo');
+  __SetAttribute(image, 'aria-label', 'Logo');
   __AppendElement(page, image);
   const button = __CreateView(0);
   __SetClasses(button, 'button');
-  __SetAttribute(button, 'accessibility-traits', 'button');
+  __SetAttribute(button, 'role', 'button');
   text(button, 'Send');
   __AppendElement(page, button);
   const tappable = __CreateView(0);
   __SetClasses(tappable, 'tappable');
-  __SetAttribute(tappable, 'accessibility-label', 'Tap me');
+  __SetAttribute(tappable, 'aria-label', 'Tap me');
   __AddEventListener(tappable, 'tap', function tapped() {
-    __SetAttribute(tappable, 'accessibility-label', 'Tapped');
+    __SetAttribute(tappable, 'aria-label', 'Tapped');
     __FlushElementTree();
   }, {});
   __AppendElement(page, tappable);
