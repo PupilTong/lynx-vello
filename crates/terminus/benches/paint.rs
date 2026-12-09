@@ -10,6 +10,11 @@
 //! contain. Warm-up runs the whole frame, so kept buffers have their capacity
 //! before timing and the peak-memory value is the frame's.
 //!
+//! `strips_rounded_rects` and its `_uneven` pair draw the same solid rounded
+//! rectangles: with one radius each takes the analytic rounded-rectangle fill
+//! (#639), with unequal corners the path fill every other shape takes, so the
+//! pair reads as what the analytic fill saves.
+//!
 //! Almost nothing is incremental yet: any visual mutation rebuilds the whole
 //! paint order and scene, so most `frame_*` numbers are the same constant.
 //! That constant is the baseline the tiered-damage work has to break, and the
@@ -68,6 +73,8 @@ const CANDIDATE_OFFSETS: f32 = 256.0;
 
 const TILES: usize = 64;
 
+const ROUNDED_RECTS: usize = 192;
+
 const TILE_PIXELS: u32 = 32;
 
 #[derive(Debug)]
@@ -106,9 +113,29 @@ fn device() -> terminus::link::Device {
     )
 }
 
-fn page_document(css: &str) -> Document<()> {
+pub(crate) fn page_document(css: &str) -> Document<()> {
     let mut dom = Document::new(device(), "page", ());
     dom.add_stylesheet(css, StylesheetOrigin::Author);
+    dom
+}
+
+const ROUNDED_CSS: &str = "page { display: flex; flex-wrap: wrap; align-content: flex-start;
+                width: 800px; height: 600px; }
+         .pill { width: 44px; height: 24px; margin: 3px; flex-shrink: 0;
+                 background-color: #3366ff; border-radius: 8px; }
+         .uneven { border-radius: 8px 2px; }";
+
+fn rounded_page(uneven: bool) -> Document<()> {
+    let mut dom = page_document(ROUNDED_CSS);
+    let root = dom.document_element().id();
+    for _ in 0..ROUNDED_RECTS {
+        let pill = dom.create_element("view", ());
+        dom.add_class(pill, "pill");
+        if uneven {
+            dom.add_class(pill, "uneven");
+        }
+        dom.append_child(root, pill);
+    }
     dom
 }
 
@@ -765,5 +792,21 @@ fn strips_paragraphs(bencher: divan::Bencher<'_, '_>) {
     bench_strips(
         bencher.counter(ItemsCount::new(PARAGRAPHS * PARAGRAPH_CHARS)),
         paragraph_page(true).0,
+    );
+}
+
+#[divan::bench]
+fn strips_rounded_rects(bencher: divan::Bencher<'_, '_>) {
+    bench_strips(
+        bencher.counter(ItemsCount::new(ROUNDED_RECTS)),
+        rounded_page(false),
+    );
+}
+
+#[divan::bench]
+fn strips_rounded_rects_uneven(bencher: divan::Bencher<'_, '_>) {
+    bench_strips(
+        bencher.counter(ItemsCount::new(ROUNDED_RECTS)),
+        rounded_page(true),
     );
 }

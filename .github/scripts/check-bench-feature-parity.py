@@ -50,8 +50,11 @@ ACCEPTED: dict[str, dict[str, str]] = {
             "a refusal check at the top of `capture`; and the doc-hidden test "
             "accessors (`Painter::without_output`, `clock_mut`, `scroll_intents_mut`, "
             "`ScrollIntentsTestUtils`, the two interval constants) are compiled in. "
-            "Nothing else on the compose or draw path changes. Dropping it means "
-            "moving bobcat-core's painter tests off the feature. See docs/testing.md, "
+            "Nothing else on the compose or draw path changes. terminus's own "
+            "`gpu::scroll::scroll_frame` bench writes scroll offsets through those "
+            "accessors and is compiled only with the feature. Dropping it means "
+            "moving bobcat-core's painter tests off the feature and that bench onto "
+            "another way to scroll. See docs/testing.md, "
             "'Benchmarks measure a debug-instrumented terminus'."
         ),
     },

@@ -88,6 +88,9 @@ painter tests) unifies that feature into `terminus` the same way; its cost is
 `FrameClock`'s pinned reading and branch in `now_seconds`, the test-only
 `Output::None` variant's match arms, and the doc-hidden test accessors in
 `crates/terminus/src/painter/mod.rs`, and it is accepted for the same reason.
+`terminus`'s own `gpu::scroll::scroll_frame` bench (`crates/terminus/benches/gpu.rs`)
+scrolls through those accessors and is compiled only where the feature is on,
+which every workspace bench build is.
 `.github/scripts/check-bench-feature-parity.py` runs in CI and holds the line:
 it diffs the two resolutions, prints the three recorded deviations, and fails on
 a new one appearing or on a recorded one silently going away. Any new entry needs
