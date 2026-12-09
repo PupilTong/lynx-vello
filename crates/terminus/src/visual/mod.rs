@@ -793,20 +793,27 @@ impl<T: Sync> Document<T> {
             frame = self.build_frame();
             self.clear_visual_dirty();
         }
-        let mut builds = 1;
-        let mut owed = false;
-        while self.determine_relevance(&mut scratch, &frame) {
-            let stale = std::mem::replace(&mut frame, PaintOrder::empty());
-            self.painter.get_mut().restore_spare_buffers(stale);
-            self.layout();
-            frame = self.build_frame();
-            self.clear_visual_dirty();
-            builds += 1;
-            if builds == relevance::RELEVANCE_PASSES {
-                owed = self.relevance_pending(&mut scratch, &frame);
-                break;
+        let owed = if self.defer_relevance_until_delivery
+            && self.has_pending_content_visibility_changes()
+        {
+            self.arenas().relevance_owed() || !frame.auto_boxes().is_empty()
+        } else {
+            let mut builds = 1;
+            let mut owed = false;
+            while self.determine_relevance(&mut scratch, &frame) {
+                let stale = std::mem::replace(&mut frame, PaintOrder::empty());
+                self.painter.get_mut().restore_spare_buffers(stale);
+                self.layout();
+                frame = self.build_frame();
+                self.clear_visual_dirty();
+                builds += 1;
+                if builds == relevance::RELEVANCE_PASSES {
+                    owed = self.relevance_pending(&mut scratch, &frame);
+                    break;
+                }
             }
-        }
+            owed
+        };
         self.settle_relevance();
         self.arenas_mut().set_relevance_owed(owed);
         self.painter.get_mut().restore_relevance_scratch(scratch);
@@ -1027,7 +1034,14 @@ impl<T> Document<T> {
         settled
     }
 
+    pub fn set_defer_relevance_until_delivery(&mut self, defer: bool) {
+        self.defer_relevance_until_delivery = defer;
+    }
+
     pub fn resume_relevance(&mut self) {
+        if self.defer_relevance_until_delivery && self.has_pending_content_visibility_changes() {
+            return;
+        }
         if self.arenas_mut().take_relevance_owed() {
             self.note_visual_mutation();
         }

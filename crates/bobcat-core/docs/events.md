@@ -231,16 +231,20 @@ Lynx `detail` is `{}`. `bubbles = true` is a recorded choice where the spec is
 silent (Chromium bubbles, WebKit and Gecko do not); `composed = false`; nothing
 cancelable.
 
-A commit that stops at `terminus`'s relevance pass cap leaves relevance owed,
-and `MainThreadRuntime::begin_frame` resumes it only once that entry has taken
-the queued changes. Until the list's listener has built the cells it revealed,
-those placeholders are empty and lay out at 0px, so a resumed determination
-would reveal every placeholder below them and build the whole list. Whether a
-frame tick or the entry reached the main thread first depended on thread
-timing; the `basic-element-list-estimated-main-axis-size-px` card failed on CI
-whenever the tick arrived first. The entry's own commit continues the
-determination after the build, and a later tick resumes whatever is still
-owed. The painting
+A commit that stops at `terminus`'s relevance pass cap leaves relevance owed.
+`DocumentSlot::create_document` enables
+`Document::set_defer_relevance_until_delivery(true)` so neither
+`MainThreadRuntime::begin_frame`'s `resume_relevance` nor an intermediate
+commit (such as a CSS layout animation advancing before the
+`contentvisibilityautostatechange` entry runs) re-determines relevance while
+queued changes await delivery. Until the list's listener has built the cells it
+revealed, those placeholders are empty and lay out at 0px, so another
+determination pass would reveal every placeholder below them and build the
+whole list. An intermediate commit still lays out and paints its own changes
+while keeping relevance owed; the delivery entry takes the queued changes, its
+own commit continues the determination after the build, and a later tick
+resumes whatever is still owed (including when a passive listener makes no DOM
+mutation). The painting
 side routes against the *name* set, and the painter is told whether a name
 is routed only when the name's document-wide registration count crosses
 zero — its first registration anywhere added and its last removed — which
