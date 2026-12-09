@@ -9,6 +9,7 @@ mod container_units;
 mod css;
 mod culling;
 mod custom_elements;
+mod gpu;
 mod hit_test;
 mod lifecycle;
 mod observe;
