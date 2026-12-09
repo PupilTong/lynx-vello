@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="580" viewBox="0 0 1120 580" font-family="sans-serif" font-size="13">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#333"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#c62828"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1120" height="580" fill="#ffffff"/>
+
+  <text x="20" y="34" font-size="18" font-weight="bold" fill="#111">Before: `initialize` starts the BTS entry while the MTS is still rendering</text>
+
+  <!-- lanes -->
+  <rect x="20" y="70" width="1080" height="130" fill="#f3f6fb" stroke="#9fb3d1"/>
+  <text x="32" y="92" font-weight="bold" fill="#1f3b63">MTS realm (boot job)</text>
+  <rect x="20" y="300" width="1080" height="170" fill="#f5f9f2" stroke="#a9c79a"/>
+  <text x="32" y="322" font-weight="bold" fill="#2e5420">BTS worker realm</text>
+  <line x1="20" y1="250" x2="1100" y2="250" stroke="#888" stroke-dasharray="6 4"/>
+  <text x="1090" y="244" fill="#555" text-anchor="end">Worker message channel (FIFO)</text>
+
+  <!-- MTS boxes -->
+  <rect x="150" y="110" width="210" height="64" rx="6" fill="#fff" stroke="#333"/>
+  <text x="162" y="134" font-weight="bold">__BobcatConnectBackground</text>
+  <text x="162" y="154">posts initialize (data + start)</text>
+
+  <rect x="400" y="110" width="250" height="64" rx="6" fill="#fff" stroke="#333"/>
+  <text x="412" y="134" font-weight="bold">__BobcatRenderPage (sync)</text>
+  <text x="412" y="154">posts rLynxFirstScreen</text>
+
+  <rect x="690" y="110" width="170" height="64" rx="6" fill="#fff" stroke="#333"/>
+  <text x="702" y="134" font-weight="bold">flush</text>
+  <text x="702" y="154">(microtask)</text>
+
+  <line x1="360" y1="142" x2="396" y2="142" stroke="#333" marker-end="url(#arrow)"/>
+  <line x1="650" y1="142" x2="686" y2="142" stroke="#333" marker-end="url(#arrow)"/>
+
+  <!-- BTS boxes -->
+  <rect x="40" y="345" width="160" height="70" rx="6" fill="#fff" stroke="#333"/>
+  <text x="52" y="369" font-weight="bold">initialize</text>
+  <text x="52" y="389">init inputs,</text>
+  <text x="52" y="405">start holding</text>
+
+  <rect x="225" y="345" width="170" height="70" rx="6" fill="#fff" stroke="#333"/>
+  <text x="237" y="369" font-weight="bold">request entry</text>
+  <text x="237" y="389">requestModule +</text>
+  <text x="237" y="405">await Future</text>
+
+  <rect x="420" y="345" width="180" height="70" rx="6" fill="#fff" stroke="#333"/>
+  <text x="432" y="369" font-weight="bold">source arrives</text>
+  <text x="432" y="389">loadModuleSync: entry</text>
+  <text x="432" y="405">evaluates, queues effects</text>
+
+  <rect x="625" y="345" width="190" height="70" rx="6" fill="#fff" stroke="#333"/>
+  <text x="637" y="369" font-weight="bold">effects run</text>
+  <text x="637" y="389">setState re-render (no patch),</text>
+  <text x="637" y="405">nodeQuery posted</text>
+
+  <rect x="840" y="345" width="240" height="70" rx="6" fill="#fff" stroke="#333"/>
+  <text x="852" y="369" font-weight="bold">rLynxFirstScreen arrives</text>
+  <text x="852" y="389">not held: hydrate,</text>
+  <text x="852" y="405">rLynxChange patch</text>
+
+  <line x1="200" y1="380" x2="221" y2="380" stroke="#333" marker-end="url(#arrow)"/>
+  <line x1="395" y1="380" x2="416" y2="380" stroke="#333" marker-end="url(#arrow)"/>
+  <line x1="600" y1="380" x2="621" y2="380" stroke="#333" marker-end="url(#arrow)"/>
+  <line x1="815" y1="380" x2="836" y2="380" stroke="#333" marker-end="url(#arrow)"/>
+
+  <!-- messages -->
+  <line x1="260" y1="174" x2="165" y2="341" stroke="#333" marker-end="url(#arrow)"/>
+  <text x="118" y="230" fill="#333">initialize</text>
+  <line x1="525" y1="174" x2="950" y2="341" stroke="#c62828" stroke-width="2" stroke-dasharray="7 4" marker-end="url(#arrow-red)"/>
+  <text x="840" y="272" fill="#c62828">rLynxFirstScreen: may arrive</text><text x="840" y="290" fill="#c62828">after the entry evaluated</text>
+
+  <!-- risk mark -->
+  <rect x="412" y="335" width="676" height="90" rx="10" fill="none" stroke="#c62828" stroke-width="3"/>
+  <text x="420" y="448" fill="#c62828" font-weight="bold">Race: the entry source and the render's first-screen event come from different threads;</text>
+  <text x="420" y="464" fill="#c62828" font-weight="bold">when the source wins, effects run before hydration.</text>
+
+  <text x="20" y="510" fill="#333">Measured on main in the web-core e2e corpus: basic-performance-div-10000 and x-overlay-ng counter test2 received the</text>
+  <text x="20" y="528" fill="#333">first-screen event un-held. Held messages that did arrive in time were delivered right after the entry evaluated (#637).</text>
+  <text x="20" y="556" fill="#555">web-core's order: start message (data) before renderPage, BackgroundThreadStartEndpoint after it.</text>
+</svg>
