@@ -124,8 +124,10 @@ background section's URL, where `bobcat-source` registered the section as the
 realm posts that URL to the BTS in the
 first message, `initialize`, beside the page data, its own `SystemInfo` and
 the view's native module table. The `bobcat:bts` bootstrap hands
-`bobcat:bts-runtime` a loader that imports the entry that message names once
-the message has initialized the runtime. The application entry has its
+`bobcat:bts-runtime` a loader that imports the entry that message names when
+the second message, `start`, arrives: the MTS realm posts it after its render,
+in web-core's order (start message before `renderPage`,
+`BackgroundThreadStartEndpoint` after it). The application entry has its
 bindings, `lynx` included, from `bobcat:bts-runtime`: a card body — a compiled
 body or an XML background script — through the `BTS_CHUNK_PREAMBLE`
 `bobcat-source` prepended, and a raw entry through its own import;

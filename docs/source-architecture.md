@@ -65,7 +65,8 @@ own first line, because the engine adds nothing to an entry; and they pass the
 background body's URL as `ViewSources.background_entry`. Core starts the page's BTS worker after
 the MTS entry import completes, and the MTS realm posts it that URL in its
 first message, `initialize`. Its `bobcat:bts` bootstrap initializes
-`lynx.getCoreContext()` and awaits an import of that URL, which the worker
+`lynx.getCoreContext()` and, at the `start` message posted after the MTS
+render, imports that URL, which the worker
 requests through the view's ResourceFetcher like any other import. An absent background body leaves the BTS worker with its
 built-in runtime only. Browser PageConfig remains host-owned.
 

@@ -281,7 +281,7 @@ QuickJS ESM graph — a worker realm, on bobcat-workers' runtime
           ├──▶ await import(lynx:<name>) for each module the table flags
           │     esm-before-entry, in order: completed by the worker driver
           │     from the view's bytecode, no host request
-          └──▶ await import(the entry URL `initialize` names), when the view
+          └──▶ at `start`, the entry URL `initialize` names, when the view
                 named one: HostOutbox → view resource host → worker
                 completion
   A realm in which bobcat:worker never ran has no global scope: a message
@@ -1485,9 +1485,11 @@ data, the view's `background_entry` (which boot's source names as a JSON
 literal, `undefined` when the view named none), the MTS realm's own
 `SystemInfo`, and the view's native module table as the record the MTS
 startup member `nativeModuleTable` answered. It initializes BTS inputs,
-`SystemInfo` and `NativeModules` included, before the loader runs; later
-messages are held and delivered right after the entry has evaluated, before any
-job it queued (`crates/bobcat-core/docs/workers.md`). XML takes exactly this path. Without an entry,
+`SystemInfo` and `NativeModules` included; the loader runs at the `start`
+message, which the MTS realm posts from a microtask after its render, so the
+render's first-screen event arrives before it. Later messages are held and
+delivered right after the entry has evaluated, before any job it queued
+(`crates/bobcat-core/docs/workers.md`). XML takes exactly this path. Without an entry,
 the same initialization message supplies the Context and app/native-app
 environment, then BTS acknowledges it.
 
@@ -1801,9 +1803,10 @@ The retained argument survives entry initialization replacing `lynx.__initData`.
 Processing, the BTS snapshot and MTS render run synchronously. Boot then awaits
 a flush queued with `Promise.resolve().then`, preserving the ordinary microtask
 boundary; it does not drain Promise jobs between lifecycle hooks.
-The first Worker message initializes BTS data before its entry imports. JS holds
-later messages on that import's Promise and delivers them in order once it
-settles, success or failure; import
+The first Worker message, `initialize`, initializes BTS data; the second,
+`start`, posted from a microtask after the render, loads the entry. JS holds
+the messages after `initialize` and delivers them in order right after the
+entry has evaluated, before any job it queued, success or failure; import
 failure reports through the same Worker channel. Host updates require observed
 MTS boot, with no caching or replay before it, and are accepted while the BTS
 entry still loads. See

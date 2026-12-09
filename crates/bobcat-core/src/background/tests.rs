@@ -47,6 +47,12 @@ fn wire(data: &str) -> HostValue {
     HostValue::String(data.to_owned())
 }
 
+/// The `start` a page's main thread posts after its render, behind
+/// `initialize`: what has the BTS load its entry.
+fn start() -> WorkerMessage {
+    WorkerMessage::post(wire_value(r#"({bobcat: "runtime", method: "start"})"#))
+}
+
 struct View {
     messages: FxHashMap<WorkerKey, mpsc::UnboundedSender<WorkerMessage>>,
     events: mpsc::UnboundedSender<WorkerEvent>,
@@ -204,6 +210,7 @@ impl Group {
                 r#"({{bobcat: "runtime", method: "initialize", entry: "{url}"}})"#
             ))),
         );
+        self.send(key, start());
         self.views[view]
             .request_for(&url)
             .complete(Ok(LoadedSource::Module {
@@ -503,6 +510,7 @@ fn a_bts_imports_its_entry_through_bobcat_bts_once_initialized() {
             r#"({bobcat: "runtime", method: "initialize", entry: "app:///bts.js"})"#,
         )),
     );
+    group.send(key, start());
     let (url, completion) = group.views[0].source();
     assert_eq!(url, "app:///bts.js");
     completion.complete(Ok(LoadedSource::Module {
@@ -519,9 +527,12 @@ fn an_initialize_posted_before_the_bts_starts_waits_for_bobcat_bts() {
     let mut group = Group::new();
     group.construct_background_after(
         0,
-        vec![WorkerMessage::post(wire_value(
-            r#"({bobcat: "runtime", method: "initialize", entry: "app:///bts.js"})"#,
-        ))],
+        vec![
+            WorkerMessage::post(wire_value(
+                r#"({bobcat: "runtime", method: "initialize", entry: "app:///bts.js"})"#,
+            )),
+            start(),
+        ],
     );
     // The text is not detected as a module, so the synchronous load does not
     // evaluate it and the entry is imported: its source is asked for twice.
@@ -534,6 +545,43 @@ fn an_initialize_posted_before_the_bts_starts_waits_for_bobcat_bts() {
         }));
     }
     assert_eq!(group.message(0), wire("entry ran"));
+}
+
+#[test]
+fn a_bts_asks_for_its_entry_at_start_and_hears_the_render_before_the_entry_jobs() {
+    // The main thread's order: `initialize`, the render's first-screen event,
+    // then `start`. An entry asked for at `initialize` could arrive and run
+    // its jobs before that event.
+    let mut group = Group::new();
+    let key = group.construct_background(0);
+    group.send(
+        key,
+        WorkerMessage::post(wire_value(
+            r#"({bobcat: "runtime", method: "initialize", entry: "app:///bts.js"})"#,
+        )),
+    );
+    assert!(
+        group.views[0]
+            .arriving(ClockInstant::now() + Duration::from_millis(100))
+            .is_none(),
+        "the BTS asked for its entry before `start`",
+    );
+    group.send(
+        key,
+        WorkerMessage::post(wire_value(r#"({type: "first", data: "rendered"})"#)),
+    );
+    group.send(key, start());
+    group.views[0]
+        .expect_request("app:///bts.js")
+        .complete(Ok(LoadedSource::Module {
+            source: "import { lynx } from 'bobcat:bts-runtime';\n\
+                     const heard = [];\n\
+                     lynx.getCoreContext().addEventListener('first', event => heard.push(event.data));\n\
+                     Promise.resolve().then(() => postMessage(JSON.stringify(heard)));"
+                .into(),
+            url: "app:///bts.js".to_owned(),
+        }));
+    assert_eq!(group.message(0), wire(r#"["rendered"]"#));
 }
 
 #[test]
@@ -553,6 +601,7 @@ fn a_bts_reads_its_screen_and_native_modules_from_initialize() {
                 nativeModuleTable: {table}}})"#
         ))),
     );
+    group.send(key, start());
     let (url, completion) = group.views[0].source();
     completion.complete(Ok(LoadedSource::Module {
         source: r"

@@ -78,8 +78,9 @@ once: a trap after that end was delivered is reported to no one. No BTS
 failure ends the view, and neither does a `lynx.reportError` of any level.
 Worker ESM loading is part of this layer: the bootstrap's application import
 requests its source from the view fetcher, including XML background entries.
-The first Worker message initializes BTS before that import; later messages
-wait on its Promise while imports and timers continue.
+The first Worker message initializes BTS, and the `start` the MTS realm posts
+after its render begins that import; later messages are held until the entry
+has evaluated while imports and timers continue.
 The remaining [compiled-module loading contract](worker-resources-runtime.md)
 is defined by ReactLynx callers, without lynx-core's source-text read APIs.
 

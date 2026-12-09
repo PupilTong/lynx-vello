@@ -16,12 +16,13 @@ import { __BobcatStartBTS } from "bobcat:bts-runtime";
 // root module.
 //
 // It loads nothing itself. It hands `bobcat:bts-runtime` the function that
-// loads the view's BTS entry, and the runtime calls it with the first
-// `initialize` message once that message has supplied the page data, the
-// screen and the native modules. So the evaluation of this module, and with it
-// the BTS's boot, finishes without waiting for anything: the host delivers no
-// posted message to a worker whose root module has not finished, and
-// `initialize` is one of them.
+// loads the view's BTS entry, and the runtime calls it when the `start`
+// message the main thread posts after its render arrives, with the first
+// `initialize` message, which has supplied the page data, the screen and the
+// native modules. So the evaluation of this module, and with it the BTS's
+// boot, finishes without waiting for anything: the host delivers no posted
+// message to a worker whose root module has not finished, and `initialize` is
+// one of them.
 //
 // Before the entry, it imports the ES modules of the native modules the view
 // flagged `import_before_entry` — `lynx:<name>`, which the worker driver
