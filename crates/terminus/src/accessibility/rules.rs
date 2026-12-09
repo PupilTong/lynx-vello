@@ -3,6 +3,13 @@
 //! `Context` inherited from the parent node, and builds the
 //! `accesskit::Node` from them here.
 //!
+//! `Facts` holds the host's answer for the element's tag and the WAI-ARIA
+//! attributes read from the mirror node side by side, and the role is
+//! decided here from both: an editing host's input role, then a
+//! presentational ARIA role, then the ARIA role, then the host's, then the
+//! HTML default. A presentational node keeps the text rule and does not
+//! make its own children presentational.
+//!
 //! What a node passes to its descendants (`Own`) is split from the node
 //! itself, so the derivation can keep it in a fixed-size record and decide
 //! from it whether a changed node changes its descendants. Geometry is split
@@ -13,7 +20,8 @@ use accesskit::{Action, Affine, Role};
 use euclid::default::{Point2D, Rect, Vector2D};
 use rustc_hash::FxHasher;
 
-use super::{ElementSemantics, Exposure};
+use super::ElementSemantics;
+use super::aria::{Aria, AriaRole};
 use crate::editing::InputType;
 use crate::html::canvas::CANVAS_TAG;
 use crate::html::dialog::DIALOG_TAG;
@@ -32,6 +40,7 @@ pub(super) struct Context {
 #[derive(Debug)]
 pub(super) struct Facts {
     pub(super) semantics: ElementSemantics,
+    pub(super) aria: Aria,
     pub(super) html_role: Option<Role>,
     pub(super) is_root: bool,
     pub(super) visible: bool,
@@ -64,30 +73,26 @@ impl Facts {
         if let Some(input_type) = self.input_type {
             return input_role(input_type);
         }
+        match self.aria.role {
+            Some(AriaRole::Presentational) => return Role::GenericContainer,
+            Some(AriaRole::Role(role)) => return role,
+            None => {}
+        }
         self.semantics
             .role
             .or(self.html_role)
             .or(self.is_root.then_some(Role::Document))
-            .unwrap_or(
-                if self.semantics.exposure == Exposure::Force
-                    || self
-                        .semantics
-                        .label
-                        .as_ref()
-                        .is_some_and(|label| !label.is_empty())
-                {
-                    Role::Group
-                } else {
-                    Role::GenericContainer
-                },
-            )
+            .unwrap_or(if self.aria.label.is_some() {
+                Role::Group
+            } else {
+                Role::GenericContainer
+            })
     }
 
     pub(super) fn own(&self) -> Own {
         Own {
             activatable: self.semantics.activatable,
-            presents_if_visible: self.semantics.exposure != Exposure::Suppress
-                && presents_children(self.base_role()),
+            presents_if_visible: presents_children(self.base_role()),
         }
     }
 }
@@ -99,22 +104,27 @@ pub(super) fn semantic_node(
     text: impl FnOnce() -> Option<String>,
 ) -> accesskit::Node {
     let base_role = facts.base_role();
+    let presentational = facts.aria.presentational();
     let Facts {
         semantics,
+        aria,
         visible,
         input_type,
         modal,
         ..
     } = facts;
-    let suppressed = semantics.exposure == Exposure::Suppress || !visible;
+    let suppressed = !visible;
     let editing = input_type.is_some();
-    let mut label = semantics.label.filter(|label| !label.is_empty());
-    let mut value = semantics.value.filter(|value| !value.is_empty());
-    let mut role_description = semantics
+    let mut label = aria.label;
+    let (mut value, mut selected) = if presentational {
+        (None, None)
+    } else {
+        (aria.value, aria.selected)
+    };
+    let mut role_description = aria
         .role_description
-        .filter(|description| !description.is_empty());
-    let mut disabled = semantics.disabled;
-    let mut selected = semantics.selected;
+        .filter(|_| base_role != Role::GenericContainer);
+    let mut disabled = aria.disabled;
     if let Some(input_type) = input_type {
         value = (input_type != InputType::Password).then(host_value);
     }
@@ -154,7 +164,7 @@ pub(super) fn semantic_node(
     if let Some(selected) = selected {
         node.set_selected(selected);
     }
-    if semantics.hidden || context.presentational {
+    if aria.hidden || context.presentational {
         node.set_hidden();
     }
     if role == Role::Dialog && modal {

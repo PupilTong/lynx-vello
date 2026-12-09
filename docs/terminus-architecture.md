@@ -2245,22 +2245,33 @@ mirror applying a batch.
 `accesskit::TreeUpdate` values (AccessKit 0.25, data only) without reading a
 `Document`. Platform adapters and the embedder side are not part of this
 crate. `AccessibilityTree` (`src/accessibility/derive.rs`, on
-`terminus::link::accessibility` with `SemanticsHost`, `ElementSemantics` and
-`Exposure`) takes a `Mirror` (`terminus::link::observe`), a
-`CommittedFrame` whose box tree is recorded
-(`Document::set_box_tree_recorded`), the consumer's scroll offsets
-(`offset_of`, `None` for a slot's committed offset) and a `SemanticsHost` that
-answers `ElementSemantics` (role, label, `value`, `role_description`,
-`disabled`, `selected`, `hidden`, `Exposure` `Auto`/`Force`/`Suppress`,
-`activatable`) for a `MirrorNode`. It holds only `Send` data, so it runs on the
-thread that holds the mirror (`bobcat-core`'s observer thread,
-`docs/observer-design.md`). What a host's tags and attributes mean is the
-host's, and this crate holds no Lynx vocabulary.
-`AccessibilityTree::interest` adds the attributes `contenteditable` and
-`type` and the state bits `FOCUS` and `MODAL` to the host's `Interest`; the
-caller passes the ids each `Mirror::apply` touched to `mark` and calls
-`update` after it. A frame without a box tree answers `None`. The per-node
-rules are `src/accessibility/rules.rs`.
+`terminus::link::accessibility` with `SemanticsHost` and `ElementSemantics`)
+takes a `Mirror` (`terminus::link::observe`), a `CommittedFrame` whose box
+tree is recorded (`Document::set_box_tree_recorded`), the consumer's scroll
+offsets (`offset_of`, `None` for a slot's committed offset) and a
+`SemanticsHost` that answers `ElementSemantics` for a `MirrorNode`: `role`,
+the role of the host's tag, and `activatable`. It holds only `Send` data, so
+it runs on the thread that holds the mirror (`bobcat-core`'s observer
+thread, `docs/observer-design.md`). What a host's tags mean is the host's,
+and this crate holds no Lynx vocabulary.
+
+Names, states and author roles come from WAI-ARIA 1.2, which this crate
+reads from the mirror node itself (`src/accessibility/aria.rs`): `role`,
+`aria-label`, `aria-hidden`, `aria-disabled`, `aria-selected`,
+`aria-valuetext` and `aria-roledescription`. The role table holds every
+non-abstract WAI-ARIA 1.2 role. Not read: ARIA 1.3 roles (`image`,
+`comment`, `mark`, `suggestion`), the `doc-*` and `graphics-*` role modules,
+every other `aria-*` attribute (`aria-labelledby`, `aria-checked`,
+`aria-expanded`, `aria-level`, `aria-valuenow`, …), required parent context
+(an orphaned `listitem` keeps its role), and name computation from
+`aria-labelledby`.
+
+`AccessibilityTree::interest` adds the attributes `contenteditable`, `type`
+and the seven ARIA attributes, and the state bits `FOCUS` and `MODAL`, to the
+host's `Interest`; the caller passes the ids each `Mirror::apply` touched to
+`mark` and calls `update` after it, so a changed ARIA attribute rebuilds its
+node through the mark. A frame without a box tree answers `None`. The
+per-node rules are `src/accessibility/rules.rs`.
 
 `Document::accessibility_element` stays on the document: it answers the
 element an accessibility node id stands for (the container for an anonymous
@@ -2291,32 +2302,60 @@ The rules:
   focus. It is sent when the last update had boxes or no update was sent
   before, and not again while the box tree stays empty; every per-node record
   is dropped, so when boxes return every node is built again.
-- **Role.** The host's role; when it has none, the HTML default for the
-  elements this crate defines (`dialog` is `Dialog`, `canvas` is `Canvas`,
-  HTML elements only), and `Document` for the root. An editing host (a mirror
-  node whose `contenteditable` makes a host, `editing::makes_host`) is then
-  `TextInput`, `PasswordInput`, `SearchInput`, `EmailInput`, `NumberInput`,
-  `PhoneNumberInput` or `UrlInput` for `InputType::parse` of its `type`
-  attribute (html-aam's role per input type, `TextInput` for `text` and any
-  other value), with its value (the text of its text-node children in the
-  mirror; none for a password host) and `Action::Focus`. The editing module
-  has no single-line host, so no host is `MultilineTextInput`. With no role
-  so far, an element is `GenericContainer`, or `Group` when its exposure is
-  `Force` or its label is non-empty. An anonymous block box is not asked of
-  the host: it has no semantics of its own.
-- **Value, role description and states.** The host's non-empty `value` and
-  `role_description` set the node's `value` and `role_description`, its
-  `disabled` sets `disabled`, and its `selected` sets `selected` (`Some(false)`
-  included). An editing host's value replaces the host's `value`. A `Label`
-  node with a label and no value takes the label as its value as well
-  (AccessKit reads a `Label`'s text from `value`).
-- **Suppress and hidden.** `Exposure::Suppress` makes the node a
+- **ARIA role.** The value of `role` is split on ASCII white space and the
+  first token that names a role in the table, compared ASCII
+  case-insensitively, applies; unknown tokens and the abstract roles are
+  skipped, and no such token means no ARIA role (WAI-ARIA 1.2 role
+  fallback; Chromium `AXObject::FirstValidRoleInRoleString`). `form` and
+  `region` are skipped as tokens unless `aria-label` is non-empty after
+  trimming. `none` and `presentation` are presentational, except on an
+  editing host or on an element that carries `aria-label`, `aria-hidden`,
+  `aria-disabled` or `aria-roledescription` with any value: there the
+  element has no ARIA role and later tokens are not tried (WAI-ARIA 1.2
+  §5.3.3; Chromium `AXObject::DetermineAriaRole`). The root reads neither
+  `role` nor `aria-hidden`. Table entries whose AccessKit role has another
+  name: `directory` is `List`, `subscript` and `superscript` are
+  `GenericContainer`, `option` is `ListBoxOption`, `separator` is
+  `Splitter`, `textbox` is `TextInput`, `searchbox` is `SearchInput`,
+  `progressbar` is `ProgressIndicator`, `deletion` and `insertion` are
+  `ContentDeletion` and `ContentInsertion`.
+- **Role.** In order: an editing host's input role; `GenericContainer` for
+  a presentational ARIA role; the ARIA role; the host's role; the HTML
+  default for the elements this crate defines (`dialog` is `Dialog`,
+  `canvas` is `Canvas`, HTML elements only); `Document` for the root;
+  `Group` when the element has a label, `GenericContainer` otherwise. An
+  editing host (a mirror node whose `contenteditable` makes a host,
+  `editing::makes_host`) is `TextInput`, `PasswordInput`, `SearchInput`,
+  `EmailInput`, `NumberInput`, `PhoneNumberInput` or `UrlInput` for
+  `InputType::parse` of its `type` attribute (html-aam's role per input
+  type, `TextInput` for `text` and any other value), with its value (the
+  text of its text-node children in the mirror; none for a password host)
+  and `Action::Focus`. The editing module has no single-line host, so no
+  host is `MultilineTextInput`. An anonymous block box is not asked of the
+  host and reads no attributes: it has no semantics of its own.
+- **Label, value, role description and states.** `aria-label` trimmed of
+  white space is the label when it is not empty. A non-empty
+  `aria-valuetext` is the node's `value`; `aria-roledescription`, trimmed
+  and non-empty, its `role_description`, except on a node whose role before the
+  text rule is `GenericContainer` (so a role-less paragraph that becomes a
+  `Label` through its text takes none, and a labelled role-less `Group`
+  keeps it). `aria-disabled` equal to `true` sets `disabled`;
+  `aria-selected` equal to `true` or `false` sets `selected` (`Some(false)`
+  included), and any other value leaves it unset. Every value comparison is
+  ASCII case-insensitive. An editing host's value replaces `aria-valuetext`.
+  A `Label` node with a label and no value takes the label as its value as
+  well (AccessKit reads a `Label`'s text from `value`).
+- **Presentational.** A presentational node is `GenericContainer`, does not
+  take `aria-selected` or `aria-valuetext`, and does not make its children
+  presentational. The text rule still applies, so a presentational paragraph
+  is a `Label` with its text as value.
+- **Invisible and hidden.** A computed `visibility` other than `visible` on
+  the box itself (its `is_invisible` flag) makes the node a
   `GenericContainer` with no label, no value, no role description, not
-  `disabled`, no `selected` and no `Focus`; its children are unaffected. A
-  computed `visibility` other than `visible` on the box itself (its
-  `is_invisible` flag) is treated as `Suppress`, so a `visibility: visible`
-  descendant stays exposed. `hidden` sets `hidden` on that node only;
-  AccessKit's consumer applies it to the subtree.
+  `disabled`, no `selected` and no `Focus`; its children are unaffected, so a
+  `visibility: visible` descendant stays exposed. `aria-hidden` equal to
+  `true` sets `hidden` on that node only; AccessKit's consumer applies it to
+  the subtree.
 - **Dialog.** A `Dialog` node is `modal` while its mirror node has
   `ElementState::MODAL` (`showModal()`).
 - **Children presentational.** Every direct child node of a node whose role
@@ -2339,11 +2378,11 @@ The rules:
   `generated_pieces`). A text box flagged invisible and the generated text
   of an inline box flagged invisible are left out; the node's own
   `generated_pieces` are read whatever its flag, and a node whose own
-  `visibility` is not `visible` is suppressed, so it exposes no text even
-  when an inline descendant of it is visible. When that text is not white space only: a
-  `GenericContainer` that is not suppressed becomes `Label`, with the text
-  as its value unless the host gave one; a node with another role and no
-  label takes the text as its label. An editing host's text is its value and
+  `visibility` is not `visible` drops its semantics, so it exposes no text
+  even when an inline descendant of it is visible. When that text is not
+  white space only: a visible `GenericContainer` becomes `Label`, with the
+  text as its value unless `aria-valuetext` gave one; a node with another
+  role and no label takes the text as its label. An editing host's text is its value and
   is not used here. Loose text that an anonymous block box lays out is that
   box's own paragraph: the box is a `Label` with the text as its value,
   among its container's element children in box order.

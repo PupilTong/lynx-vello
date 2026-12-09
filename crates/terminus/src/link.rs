@@ -73,7 +73,7 @@ pub use crate::visual::{
 };
 
 pub mod accessibility {
-    pub use crate::accessibility::{AccessibilityTree, ElementSemantics, Exposure, SemanticsHost};
+    pub use crate::accessibility::{AccessibilityTree, ElementSemantics, SemanticsHost};
 }
 
 pub mod clock {

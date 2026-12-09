@@ -261,7 +261,7 @@ inline descendant of it is visible.
 | Fact | PR #581 read | Now |
 | --- | --- | --- |
 | rendered children, their order | flat tree + computed `display` | box tree |
-| host semantics | `AccessibilityHost::semantics(&Document, NodeId)` | a host trait over a `MirrorNode` (tag, attributes, listener names) |
+| host semantics | `AccessibilityHost::semantics(&Document, NodeId)` | a host trait over a `MirrorNode` that answers the role of its tag and whether it is activatable; the WAI-ARIA attributes (`role`, `aria-label`, `aria-hidden`, `aria-disabled`, `aria-selected`, `aria-valuetext`, `aria-roledescription`) are read by `terminus` from the mirror node |
 | `visibility` | computed style | a flag on the box |
 | a paragraph's text | `paragraph_source_text` | the mirror text of the text-node boxes under the box, in box order; a box with CSS `content` text carries that text in the box tree |
 | editing host, its type, its value | `is_editing_host`, `InputType::parse`, `host_value` | mirror attributes `contenteditable` and `type`; the text of the mirror node's text-node children |
@@ -270,12 +270,12 @@ inline descendant of it is visible.
 | rectangle | `bounding_client_rect` | `CommittedFrame::box_rects` |
 | scroll offset and range | `scroll_box` | the box's `ScrollSlot` and the offsets the caller passes |
 
-`terminus` adds what it reads itself (`contenteditable`, `type`, the two state
-bits) to the interest the host asks for.
+`terminus` adds what it reads itself (`contenteditable`, `type`, the seven
+ARIA attributes, the two state bits) to the interest the host asks for.
 
 **Rules kept from PR #581.** Generic elements stay as `GenericContainer`;
-`Suppress` and `visibility` other than `visible` keep the node and drop its
-semantics; `hidden` hides the subtree; the children of children-presentational
+`visibility` other than `visible` keeps the node and drops its semantics;
+`aria-hidden="true"` hides the subtree; the children of children-presentational
 roles are hidden; an exposed node under an element with a `tap` listener gets
 `Click`; exposed nodes inside a scroll container get `ScrollIntoView`; a
 paragraph's text is the value of a `Label` or the label of a role-bearing

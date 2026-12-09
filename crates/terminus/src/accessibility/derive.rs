@@ -1,8 +1,10 @@
 //! The accessibility tree derived without the document: from a `Mirror` of
-//! the DOM, a committed frame's box tree, the consumer's scroll offsets and a
-//! host's semantics over mirror nodes (`docs/observer-design.md`,
-//! "Accessibility on the observer thread"). It holds only `Send` data, so it
-//! runs on whichever thread holds the mirror.
+//! the DOM, a committed frame's box tree, the consumer's scroll offsets, the
+//! WAI-ARIA attributes of the mirror nodes and a host's semantics over them
+//! (`docs/observer-design.md`, "Accessibility on the observer thread"). It
+//! holds only `Send` data, so it runs on whichever thread holds the mirror.
+//! The ARIA attributes are part of the interest it adds, so a change of one
+//! reaches it as a marked node like any other attribute the host reads.
 //!
 //! Nodes are the element and anonymous boxes of the box tree that lie in the
 //! scroll windows, so a long list sends the rows near its scrollport and not
@@ -43,6 +45,7 @@ use rustc_hash::{FxHashMap, FxHasher};
 use stylo_dom::ElementState;
 
 use super::ElementSemantics;
+use super::aria::{self, Aria};
 use super::rules::{self, Context, Facts, Own, Placement, Scroll};
 use crate::editing::{InputType, makes_host};
 use crate::observe::{Interest, Mirror, MirrorNode, NodeKind};
@@ -123,6 +126,7 @@ impl AccessibilityTree {
     #[must_use]
     pub fn interest(host: Interest) -> Interest {
         host.with_attributes(["contenteditable", "type"])
+            .with_attributes(aria::ATTRIBUTES)
             .with_state(ElementState::FOCUS | ElementState::MODAL)
     }
 
@@ -210,6 +214,7 @@ impl AccessibilityTree {
         let root = DOCUMENT_ELEMENT_NODE_ID;
         let facts = Facts {
             semantics: ElementSemantics::default(),
+            aria: Aria::default(),
             html_role: None,
             is_root: true,
             visible: true,
@@ -586,14 +591,19 @@ fn facts(tree: &BoxTree, at: usize, mirror: &Mirror, host: &dyn SemanticsHost) -
     } else {
         mirror.get(entry.node())
     };
+    let is_root = at == 0;
+    let input_type = element
+        .filter(|node| makes_host(node.attribute("contenteditable")))
+        .map(|node| InputType::parse(node.attribute("type")));
     Facts {
         semantics: element.map_or_else(ElementSemantics::default, |node| host.semantics(node)),
+        aria: element.map_or_else(Aria::default, |node| {
+            Aria::read(|name| node.attribute(name), is_root, input_type.is_some())
+        }),
         html_role: element.and_then(|node| rules::html_role(node.tag(), node.is_svg_element())),
-        is_root: at == 0,
+        is_root,
         visible: !entry.is_invisible(),
-        input_type: element
-            .filter(|node| makes_host(node.attribute("contenteditable")))
-            .map(|node| InputType::parse(node.attribute("type"))),
+        input_type,
         modal: element.is_some_and(|node| node.state().contains(ElementState::MODAL)),
     }
 }

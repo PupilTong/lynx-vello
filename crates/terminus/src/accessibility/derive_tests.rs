@@ -14,7 +14,7 @@ use euclid::default::Vector2D;
 use rustc_hash::FxHashMap;
 use seldon::text::FontBlob;
 
-use super::{AccessibilityTree, ElementSemantics, Exposure, SemanticsHost};
+use super::{AccessibilityTree, ElementSemantics, SemanticsHost};
 use crate::observe::{Interest, Mirror, MirrorNode};
 use crate::style::engine::StylesheetOrigin;
 use crate::tree::document::{Document, NodeId};
@@ -39,16 +39,7 @@ const SHEET: &str = "* { display: block; font-family: Ahem; font-size: 10px; lin
                      .clip { overflow: clip; } \
                      .fixed { position: fixed; left: 300px; top: 10px; width: 20px; height: 20px; }";
 
-const HOST_ATTRIBUTES: [&str; 8] = [
-    "label",
-    "ax-hidden",
-    "exposure",
-    "onactivate",
-    "ax-value",
-    "ax-roledesc",
-    "ax-disabled",
-    "ax-selected",
-];
+const HOST_ATTRIBUTES: [&str; 1] = ["onactivate"];
 
 struct Host;
 
@@ -64,20 +55,7 @@ impl SemanticsHost for Host {
             Some("tag") => semantics.role = Some(Role::Label),
             _ => {}
         }
-        semantics.label = node.attribute("label").map(Into::into);
-        semantics.hidden = node.attribute("ax-hidden").is_some();
-        semantics.exposure = match node.attribute("exposure") {
-            Some("force") => Exposure::Force,
-            Some("suppress") => Exposure::Suppress,
-            _ => Exposure::Auto,
-        };
         semantics.activatable |= node.attribute("onactivate").is_some();
-        semantics.value = node.attribute("ax-value").map(Into::into);
-        semantics.role_description = node.attribute("ax-roledesc").map(Into::into);
-        semantics.disabled = node.attribute("ax-disabled").is_some();
-        semantics.selected = node
-            .attribute("ax-selected")
-            .map(|selected| selected == "true");
         semantics
     }
 }
@@ -362,7 +340,7 @@ fn the_first_update_is_the_full_tree() {
     let mut harness = Harness::new();
     let root = harness.root;
     let section = harness.element(root, "div", &[]);
-    let button = harness.element(section, "button", &[("label", "Go")]);
+    let button = harness.element(section, "button", &[("aria-label", "Go")]);
     let note = harness.element(root, "div", &[]);
     harness.text(note, "Hello");
     let update = harness.update().expect("a first update");
@@ -401,14 +379,14 @@ fn nothing_changed_answers_none() {
 fn changes_emit_only_the_affected_nodes() {
     let mut harness = Harness::new();
     let root = harness.root;
-    let button = harness.element(root, "button", &[("label", "A")]);
+    let button = harness.element(root, "button", &[("aria-label", "A")]);
     let note = harness.element(root, "div", &[]);
     let text = harness.text(note, "One");
     let list = harness.element(root, "div", &[]);
     harness.update();
     let boxes = harness.box_tree();
 
-    harness.doc.set_attribute(button, "label", "B");
+    harness.doc.set_attribute(button, "aria-label", "B");
     assert_eq!(harness.changed(), vec![button]);
     assert!(
         Arc::ptr_eq(&harness.box_tree(), &boxes),
@@ -418,7 +396,7 @@ fn changes_emit_only_the_affected_nodes() {
     harness.doc.set_text_node_data(text, "Two");
     assert_eq!(harness.changed(), vec![note]);
 
-    let item = harness.element(list, "img", &[("label", "Cat")]);
+    let item = harness.element(list, "img", &[("aria-label", "Cat")]);
     assert_eq!(harness.changed(), sorted(vec![list, item]));
     assert_eq!(
         harness.dump(),
@@ -438,7 +416,7 @@ fn a_removed_element_leaves_through_its_parent() {
     let mut harness = Harness::new();
     let root = harness.root;
     let list = harness.element(root, "div", &[]);
-    let item = harness.element(list, "button", &[("label", "Gone")]);
+    let item = harness.element(list, "button", &[("aria-label", "Gone")]);
     let inner = harness.element(item, "img", &[]);
     harness.update();
 
@@ -457,7 +435,7 @@ fn display_none_subtrees_have_no_nodes() {
     let root = harness.root;
     let gone = harness.element(root, "div", &[("class", "none")]);
     let inner = harness.element(gone, "button", &[]);
-    harness.element(root, "button", &[("label", "Kept")]);
+    harness.element(root, "button", &[("aria-label", "Kept")]);
     let update = harness.update().expect("an update");
     let ids: Vec<_> = update.nodes.iter().map(|(id, _)| id.0).collect();
     assert!(!ids.contains(&gone.to_bits()) && !ids.contains(&inner.to_bits()));
@@ -471,7 +449,7 @@ fn display_none_subtrees_have_no_nodes() {
 fn skipped_contents_keep_the_element_only() {
     let mut harness = Harness::new();
     let root = harness.root;
-    let skipped = harness.element(root, "div", &[("class", "skip"), ("label", "Closed")]);
+    let skipped = harness.element(root, "div", &[("class", "skip"), ("aria-label", "Closed")]);
     harness.element(skipped, "button", &[]);
     let update = harness.update().expect("an update");
     assert_eq!(update.nodes.len(), 2);
@@ -493,9 +471,13 @@ fn visibility_hidden_suppresses_only_the_element() {
     let parent = harness.element(
         root,
         "button",
-        &[("class", "hidden"), ("label", "Invisible")],
+        &[("class", "hidden"), ("aria-label", "Invisible")],
     );
-    harness.element(parent, "img", &[("class", "visible"), ("label", "Shown")]);
+    harness.element(
+        parent,
+        "img",
+        &[("class", "visible"), ("aria-label", "Shown")],
+    );
     let quiet = harness.element(root, "div", &[("class", "hidden")]);
     harness.text(quiet, "Unseen");
     harness.update();
@@ -516,14 +498,14 @@ fn visibility_hidden_suppresses_only_the_element() {
 }
 
 #[test]
-fn exposure_and_hidden() {
+fn group_role_none_and_aria_hidden() {
     let mut harness = Harness::new();
     let root = harness.root;
-    harness.element(root, "div", &[("exposure", "force")]);
-    let suppressed = harness.element(root, "img", &[("exposure", "suppress"), ("label", "X")]);
-    harness.element(suppressed, "button", &[("label", "Inside")]);
-    let hidden = harness.element(root, "div", &[("ax-hidden", "")]);
-    harness.element(hidden, "button", &[("label", "Hidden")]);
+    harness.element(root, "div", &[("role", "group")]);
+    let presentational = harness.element(root, "img", &[("role", "none")]);
+    harness.element(presentational, "button", &[("aria-label", "Inside")]);
+    let hidden = harness.element(root, "div", &[("aria-hidden", "true")]);
+    harness.element(hidden, "button", &[("aria-label", "Hidden")]);
     harness.update();
     assert_eq!(
         harness.dump(),
@@ -552,7 +534,7 @@ fn html_elements_take_their_roles() {
         .doc
         .add_stylesheet(crate::html::dialog::UA_RULES, StylesheetOrigin::UserAgent);
     let dialog = harness.element(root, "dialog", &[]);
-    harness.element(dialog, "button", &[("class", "tall"), ("label", "OK")]);
+    harness.element(dialog, "button", &[("class", "tall"), ("aria-label", "OK")]);
     harness.element(root, "canvas", &[]);
     harness.update();
     assert_eq!(
@@ -584,8 +566,8 @@ fn display_contents_dissolves_into_its_children() {
     let mut harness = Harness::new();
     let root = harness.root;
     let outer = harness.element(root, "div", &[("class", "pad")]);
-    let contents = harness.element(outer, "div", &[("class", "contents"), ("label", "C")]);
-    let inner = harness.element(contents, "button", &[("class", "pad"), ("label", "B")]);
+    let contents = harness.element(outer, "div", &[("class", "contents"), ("aria-label", "C")]);
+    let inner = harness.element(contents, "button", &[("class", "pad"), ("aria-label", "B")]);
     harness.update();
     assert!(harness.node(contents).is_none());
     assert!(
@@ -627,7 +609,7 @@ fn a_scroll_changes_only_the_scroller() {
     for index in 0..4 {
         let item = harness.element(scroller, "div", &[("class", "tall pad")]);
         items.push(item);
-        buttons.push(harness.element(item, "button", &[("label", &format!("Item {index}"))]));
+        buttons.push(harness.element(item, "button", &[("aria-label", &format!("Item {index}"))]));
     }
     let update = harness.update().expect("an update");
     let (_, node) = update
@@ -686,9 +668,9 @@ fn a_box_that_clips_without_scrolling_clips_its_children() {
     let mut harness = Harness::new();
     let root = harness.root;
     let clip = harness.element(root, "div", &[("class", "fill clip")]);
-    harness.element(clip, "button", &[("label", "Inside")]);
+    harness.element(clip, "button", &[("aria-label", "Inside")]);
     let plain = harness.element(root, "div", &[("class", "fill")]);
-    harness.element(plain, "button", &[("label", "Free")]);
+    harness.element(plain, "button", &[("aria-label", "Free")]);
     harness.update().expect("an update");
     let node = harness.node(clip).expect("the clipping box");
     assert!(node.data().clips_children());
@@ -710,7 +692,7 @@ fn a_box_that_starts_to_clip_is_sent_again() {
     let mut harness = Harness::new();
     let root = harness.root;
     let target = harness.element(root, "div", &[("class", "fill")]);
-    harness.element(target, "button", &[("label", "Inside")]);
+    harness.element(target, "button", &[("aria-label", "Inside")]);
     harness.update().expect("an update");
     assert!(
         !harness
@@ -738,10 +720,10 @@ fn activatable_ancestors_give_exposed_descendants_click() {
     let mut harness = Harness::new();
     let root = harness.root;
     let row = harness.element(root, "div", &[("onactivate", "")]);
-    harness.element(row, "img", &[("label", "Icon")]);
+    harness.element(row, "img", &[("aria-label", "Icon")]);
     let plain = harness.element(row, "div", &[]);
-    harness.element(plain, "img", &[("label", "Deep")]);
-    let outside = harness.element(root, "img", &[("label", "Outside")]);
+    harness.element(plain, "img", &[("aria-label", "Deep")]);
+    let outside = harness.element(root, "img", &[("aria-label", "Outside")]);
     harness.update();
     assert_eq!(
         harness.dump(),
@@ -786,11 +768,11 @@ fn paragraph_text_names_or_labels() {
     let root = harness.root;
     let plain = harness.element(root, "div", &[]);
     harness.text(plain, "Plain ");
-    let span = harness.element(plain, "span", &[("label", "Inline")]);
+    let span = harness.element(plain, "span", &[("aria-label", "Inline")]);
     harness.text(span, "words");
     let send = harness.element(root, "button", &[]);
     harness.text(send, "Send");
-    let named = harness.element(root, "button", &[("label", "Named")]);
+    let named = harness.element(root, "button", &[("aria-label", "Named")]);
     harness.text(named, "Ignored");
     let blank = harness.element(root, "div", &[]);
     harness.text(blank, "   ");
@@ -888,20 +870,24 @@ fn a_new_tree_starts_with_the_full_tree() {
 }
 
 #[test]
-fn host_states_are_set_and_suppression_drops_them() {
+fn aria_states_are_set_and_invisibility_drops_them() {
     let mut harness = Harness::new();
     let root = harness.root;
     let states = [
-        ("ax-value", "3 of 5"),
-        ("ax-roledesc", "stepper"),
-        ("ax-disabled", ""),
-        ("ax-selected", "true"),
+        ("aria-valuetext", "3 of 5"),
+        ("aria-roledescription", "stepper"),
+        ("aria-disabled", "true"),
+        ("aria-selected", "true"),
     ];
     harness.element(root, "button", &states);
     let mut suppressed = states.to_vec();
-    suppressed.push(("exposure", "suppress"));
+    suppressed.push(("class", "hidden"));
     let quiet = harness.element(root, "button", &suppressed);
-    harness.element(root, "div", &[("ax-selected", "false"), ("label", "Off")]);
+    harness.element(
+        root,
+        "div",
+        &[("aria-selected", "false"), ("aria-label", "Off")],
+    );
     harness.update();
     assert_eq!(
         harness.dump(),
@@ -915,7 +901,7 @@ fn host_states_are_set_and_suppression_drops_them() {
     );
     let quiet = harness
         .node(quiet)
-        .expect("a suppressed node stays in the tree");
+        .expect("an invisible node stays in the tree");
     assert_eq!(quiet.role(), Role::GenericContainer);
     assert!(quiet.data().value().is_none() && quiet.data().role_description().is_none());
     assert!(!quiet.data().is_disabled() && quiet.data().is_selected().is_none());
@@ -925,8 +911,12 @@ fn host_states_are_set_and_suppression_drops_them() {
 fn a_label_role_reads_its_label_as_its_value() {
     let mut harness = Harness::new();
     let root = harness.root;
-    harness.element(root, "tag", &[("label", "Price")]);
-    harness.element(root, "tag", &[("label", "Name"), ("ax-value", "Kept")]);
+    harness.element(root, "tag", &[("aria-label", "Price")]);
+    harness.element(
+        root,
+        "tag",
+        &[("aria-label", "Name"), ("aria-valuetext", "Kept")],
+    );
     harness.update();
     assert_eq!(
         harness.dump(),
@@ -948,9 +938,9 @@ fn children_presentational_roles_hide_their_children_and_keep_their_names() {
     let row = harness.element(button, "div", &[]);
     let caption = harness.element(row, "div", &[]);
     harness.text(caption, "Send");
-    harness.element(row, "img", &[("label", "arrow")]);
-    let image = harness.element(root, "img", &[("label", "Cat")]);
-    let inner = harness.element(image, "button", &[("label", "Inside")]);
+    harness.element(row, "img", &[("aria-label", "arrow")]);
+    let image = harness.element(root, "img", &[("aria-label", "Cat")]);
+    let inner = harness.element(image, "button", &[("aria-label", "Inside")]);
     harness.update();
     assert_eq!(
         harness.dump(),
@@ -970,7 +960,7 @@ fn children_presentational_roles_hide_their_children_and_keep_their_names() {
     assert!(node(inner).data().is_hidden());
 
     let boxes = harness.box_tree();
-    harness.doc.set_attribute(button, "exposure", "suppress");
+    harness.doc.set_attribute(button, "role", "none");
     harness.update().expect("an update");
     assert!(Arc::ptr_eq(&harness.box_tree(), &boxes));
     assert!(!harness.node(row).expect("a node").data().is_hidden());
@@ -980,10 +970,10 @@ fn children_presentational_roles_hide_their_children_and_keep_their_names() {
 fn exposed_nodes_in_a_scroller_scroll_into_view() {
     let mut harness = Harness::new();
     let root = harness.root;
-    harness.element(root, "button", &[("label", "Outside")]);
+    harness.element(root, "button", &[("aria-label", "Outside")]);
     let scroller = harness.element(root, "div", &[("class", "scroll")]);
     let item = harness.element(scroller, "div", &[("class", "tall")]);
-    harness.element(item, "button", &[("label", "Deep")]);
+    harness.element(item, "button", &[("aria-label", "Deep")]);
     let note = harness.element(scroller, "div", &[("class", "tall")]);
     harness.text(note, "Note");
     harness.update();
@@ -1038,7 +1028,7 @@ fn loose_text_in_anonymous_boxes_is_exposed_in_box_order() {
     let root = harness.root;
     let row = harness.element(root, "div", &[("class", "flex"), ("onactivate", "")]);
     let head = harness.text(row, "Loose");
-    let button = harness.element(row, "button", &[("label", "Mid")]);
+    let button = harness.element(row, "button", &[("aria-label", "Mid")]);
     let contents = harness.element(row, "div", &[("class", "contents")]);
     harness.text(contents, "Tail");
     harness.update();
@@ -1082,7 +1072,7 @@ fn list(harness: &mut Harness, rows: usize) -> (NodeId, Vec<NodeId>) {
             harness.element(
                 row,
                 "img",
-                &[("class", "fill"), ("label", &format!("Row {index}"))],
+                &[("class", "fill"), ("aria-label", &format!("Row {index}"))],
             );
             row
         })
@@ -1134,7 +1124,11 @@ fn a_long_list_sends_only_the_rows_in_its_window() {
 fn a_fixed_box_under_a_far_row_is_still_a_node() {
     let mut harness = Harness::new();
     let (_, rows) = list(&mut harness, 300);
-    let fixed = harness.element(rows[250], "img", &[("class", "fixed"), ("label", "Pinned")]);
+    let fixed = harness.element(
+        rows[250],
+        "img",
+        &[("class", "fixed"), ("aria-label", "Pinned")],
+    );
     harness.update().expect("a first update");
     assert!(harness.node(fixed).is_some());
     assert!(harness.node(rows[250]).is_some());
@@ -1153,7 +1147,7 @@ fn nested_scrollers_each_apply_their_window() {
         let inner = harness.element(outer, "div", &[("class", "inner")]);
         inners.push(inner);
         let column = (0..50)
-            .map(|_| harness.element(inner, "img", &[("class", "cell"), ("label", "c")]))
+            .map(|_| harness.element(inner, "img", &[("class", "cell"), ("aria-label", "c")]))
             .collect::<Vec<_>>();
         cells.push(column);
     }
@@ -1250,7 +1244,7 @@ fn value_of(harness: &Harness, id: NodeId) -> Option<String> {
 fn a_root_that_stops_rendering_leaves_the_root_alone() {
     let mut harness = Harness::new();
     let root = harness.root;
-    harness.element(root, "button", &[("label", "Go")]);
+    harness.element(root, "button", &[("aria-label", "Go")]);
     harness.update().expect("a first update");
     harness.doc.set_attribute(root, "class", "none");
     let update = harness.update().expect("the emptied tree is sent");
@@ -1265,7 +1259,7 @@ fn a_root_that_stops_rendering_leaves_the_root_alone() {
 fn a_first_update_on_an_undisplayed_root_is_the_root_alone() {
     let mut harness = Harness::new();
     let root = harness.root;
-    let button = harness.element(root, "button", &[("label", "Go")]);
+    let button = harness.element(root, "button", &[("aria-label", "Go")]);
     harness.doc.set_attribute(root, "class", "none");
     let update = harness.update().expect("a first update");
     assert_eq!(ids(&update), vec![root]);
@@ -1381,4 +1375,344 @@ fn hidden_generated_inline_content_is_not_paragraph_text() {
     harness.element(paragraph, "span", &[("class", "made")]);
     harness.update();
     assert_eq!(value_of(&harness, paragraph).as_deref(), Some("Seen made"));
+}
+
+fn role_of(harness: &Harness, id: NodeId) -> Role {
+    harness.node(id).expect("a node").role()
+}
+
+#[test]
+fn role_tokens_fall_back_to_the_first_known_role() {
+    let mut harness = Harness::new();
+    let root = harness.root;
+    let fallback = harness.element(root, "div", &[("role", "foo button")]);
+    let upper = harness.element(root, "div", &[("role", "BUTTON")]);
+    let skipped = harness.element(root, "div", &[("role", "widget landmark link")]);
+    let unknown = harness.element(root, "div", &[("role", "widget foo")]);
+    let generic = harness.element(root, "img", &[("role", "generic")]);
+    harness.update();
+    assert_eq!(role_of(&harness, fallback), Role::Button);
+    assert_eq!(role_of(&harness, upper), Role::Button);
+    assert_eq!(role_of(&harness, skipped), Role::Link);
+    assert_eq!(role_of(&harness, unknown), Role::GenericContainer);
+    assert_eq!(role_of(&harness, generic), Role::GenericContainer);
+}
+
+#[test]
+fn form_and_region_count_only_with_a_label() {
+    let mut harness = Harness::new();
+    let root = harness.root;
+    let form = harness.element(root, "div", &[("role", "form")]);
+    let named_form = harness.element(root, "div", &[("role", "form"), ("aria-label", "Pay")]);
+    let blank_region = harness.element(root, "div", &[("role", "region"), ("aria-label", "  ")]);
+    let region = harness.element(root, "div", &[("role", "region"), ("aria-label", "Side")]);
+    let next = harness.element(root, "div", &[("role", "region navigation")]);
+    harness.update();
+    assert_eq!(role_of(&harness, form), Role::GenericContainer);
+    assert_eq!(role_of(&harness, named_form), Role::Form);
+    assert_eq!(role_of(&harness, blank_region), Role::GenericContainer);
+    assert_eq!(role_of(&harness, region), Role::Region);
+    assert_eq!(role_of(&harness, next), Role::Navigation);
+}
+
+#[test]
+fn an_aria_role_beats_the_host_role() {
+    let mut harness = Harness::new();
+    let root = harness.root;
+    harness.element(root, "img", &[("role", "button"), ("aria-label", "Cat")]);
+    harness.element(root, "button", &[("role", "link"), ("aria-label", "Go")]);
+    harness.update();
+    assert_eq!(
+        harness.dump(),
+        dedent(
+            r#"
+            Document focused
+            +Button label="Cat"
+            +Link label="Go" click
+            "#
+        )
+    );
+}
+
+#[test]
+fn role_none_drops_the_role_and_keeps_text() {
+    let mut harness = Harness::new();
+    let root = harness.root;
+    let button = harness.element(root, "button", &[("role", "presentation")]);
+    let inner = harness.element(button, "img", &[("aria-label", "Icon")]);
+    let paragraph = harness.element(root, "p", &[("role", "none")]);
+    harness.text(paragraph, "Hello");
+    let option = harness.element(
+        root,
+        "div",
+        &[
+            ("role", "none"),
+            ("aria-selected", "true"),
+            ("aria-valuetext", "Ignored"),
+        ],
+    );
+    harness.update();
+    assert_eq!(
+        harness.dump(),
+        dedent(
+            r#"
+            Document focused
+            +Image label="Icon" click
+            +Label value="Hello"
+            "#
+        )
+    );
+    assert_eq!(role_of(&harness, button), Role::GenericContainer);
+    assert!(!harness.node(inner).expect("a node").is_hidden());
+    let option = harness.node(option).expect("a node");
+    assert_eq!(option.role(), Role::GenericContainer);
+    assert!(option.data().is_selected().is_none() && option.data().value().is_none());
+}
+
+#[test]
+fn role_none_yields_to_a_conflicting_attribute() {
+    let mut harness = Harness::new();
+    let root = harness.root;
+    let labelled = harness.element(root, "img", &[("role", "none"), ("aria-label", "Cat")]);
+    let hidden = harness.element(root, "img", &[("role", "none"), ("aria-hidden", "false")]);
+    let disabled = harness.element(root, "img", &[("role", "none"), ("aria-disabled", "")]);
+    let described = harness.element(
+        root,
+        "img",
+        &[("role", "none"), ("aria-roledescription", "")],
+    );
+    let no_fallback = harness.element(
+        root,
+        "div",
+        &[("role", "none button"), ("aria-label", "Kept")],
+    );
+    let editing = harness.element(
+        root,
+        "div",
+        &[
+            ("role", "none"),
+            ("contenteditable", ""),
+            ("aria-selected", "true"),
+        ],
+    );
+    let image = harness.element(root, "img", &[("role", "none")]);
+    harness.element(image, "button", &[("aria-label", "Inside")]);
+    let protected = harness.element(root, "img", &[("role", "none"), ("aria-disabled", "")]);
+    let shielded = harness.element(protected, "button", &[("aria-label", "Shielded")]);
+    harness.update();
+    assert_eq!(role_of(&harness, labelled), Role::Image);
+    assert_eq!(role_of(&harness, hidden), Role::Image);
+    assert_eq!(role_of(&harness, disabled), Role::Image);
+    assert_eq!(role_of(&harness, described), Role::Image);
+    assert_eq!(role_of(&harness, no_fallback), Role::Group);
+    assert_eq!(role_of(&harness, editing), Role::TextInput);
+    assert_eq!(
+        harness.node(editing).expect("a node").data().is_selected(),
+        Some(true)
+    );
+    assert_eq!(role_of(&harness, image), Role::GenericContainer);
+    assert!(harness.node(shielded).expect("a node").is_hidden());
+}
+
+#[test]
+fn the_root_ignores_role_and_aria_hidden() {
+    let mut harness = Harness::new();
+    let root = harness.root;
+    harness.doc.set_attribute(root, "role", "button");
+    harness.doc.set_attribute(root, "aria-hidden", "true");
+    harness.doc.set_attribute(root, "aria-label", "Page");
+    harness.element(root, "button", &[("aria-label", "Go")]);
+    harness.update();
+    assert_eq!(
+        harness.dump(),
+        dedent(
+            r#"
+            Document label="Page" focused
+            +Button label="Go" click
+            "#
+        )
+    );
+    assert!(!harness.node(root).expect("the root").data().is_hidden());
+}
+
+#[test]
+fn aria_hidden_is_true_alone() {
+    let mut harness = Harness::new();
+    let root = harness.root;
+    let values = ["true", "TRUE", "false", "", "yes"];
+    let buttons: Vec<_> = values
+        .iter()
+        .map(|value| harness.element(root, "button", &[("aria-hidden", value)]))
+        .collect();
+    harness.update();
+    let hidden: Vec<_> = buttons
+        .iter()
+        .map(|id| harness.node(*id).expect("a node").data().is_hidden())
+        .collect();
+    assert_eq!(hidden, [true, true, false, false, false]);
+}
+
+#[test]
+fn a_blank_aria_label_is_no_label() {
+    let mut harness = Harness::new();
+    let root = harness.root;
+    let blank = harness.element(root, "div", &[("aria-label", " \n ")]);
+    let button = harness.element(root, "button", &[("aria-label", "  ")]);
+    harness.text(button, "Send");
+    let padded = harness.element(root, "img", &[("aria-label", "  Cat ")]);
+    harness.update();
+    assert_eq!(role_of(&harness, blank), Role::GenericContainer);
+    assert_eq!(
+        harness.node(button).expect("a node").data().label(),
+        Some("Send")
+    );
+    assert_eq!(
+        harness.node(padded).expect("a node").data().label(),
+        Some("Cat")
+    );
+}
+
+#[test]
+fn aria_selected_has_three_states() {
+    let mut harness = Harness::new();
+    let root = harness.root;
+    let values = ["true", "FALSE", "mixed"];
+    let options: Vec<_> = values
+        .iter()
+        .map(|value| harness.element(root, "div", &[("role", "option"), ("aria-selected", value)]))
+        .collect();
+    harness.update();
+    let selected: Vec<_> = options
+        .iter()
+        .map(|id| harness.node(*id).expect("a node").data().is_selected())
+        .collect();
+    assert_eq!(selected, [Some(true), Some(false), None]);
+}
+
+#[test]
+fn aria_disabled_and_valuetext() {
+    let mut harness = Harness::new();
+    let root = harness.root;
+    let on = harness.element(root, "button", &[("aria-disabled", "TRUE")]);
+    let off = harness.element(root, "button", &[("aria-disabled", "false")]);
+    let slider = harness.element(
+        root,
+        "div",
+        &[("role", "slider"), ("aria-valuetext", "Medium")],
+    );
+    let empty = harness.element(root, "div", &[("role", "slider"), ("aria-valuetext", "")]);
+    harness.update();
+    assert!(harness.node(on).expect("a node").data().is_disabled());
+    assert!(!harness.node(off).expect("a node").data().is_disabled());
+    assert_eq!(value_of(&harness, slider).as_deref(), Some("Medium"));
+    assert_eq!(value_of(&harness, empty), None);
+}
+
+#[test]
+fn aria_roledescription_needs_a_role() {
+    let mut harness = Harness::new();
+    let root = harness.root;
+    let toggle = harness.element(
+        root,
+        "div",
+        &[("role", "button"), ("aria-roledescription", " toggle ")],
+    );
+    let generic = harness.element(root, "div", &[("aria-roledescription", "box")]);
+    let paragraph = harness.element(root, "p", &[("aria-roledescription", "note")]);
+    harness.text(paragraph, "Words");
+    let group = harness.element(
+        root,
+        "div",
+        &[("aria-label", "Tools"), ("aria-roledescription", "toolbox")],
+    );
+    harness.update();
+    assert_eq!(
+        harness
+            .node(toggle)
+            .expect("a node")
+            .data()
+            .role_description(),
+        Some("toggle")
+    );
+    let generic = harness.node(generic).expect("a node");
+    assert_eq!(generic.role(), Role::GenericContainer);
+    assert!(generic.data().role_description().is_none());
+    let paragraph = harness.node(paragraph).expect("a node");
+    assert_eq!(paragraph.role(), Role::Label);
+    assert!(paragraph.data().role_description().is_none());
+    let group = harness.node(group).expect("a node");
+    assert_eq!(group.role(), Role::Group);
+    assert_eq!(group.data().role_description(), Some("toolbox"));
+}
+
+#[test]
+fn an_aria_attribute_set_later_rebuilds_its_node() {
+    let mut harness = Harness::new();
+    let root = harness.root;
+    let target = harness.element(root, "div", &[]);
+    harness.element(root, "button", &[("aria-label", "Other")]);
+    harness.update();
+    let boxes = harness.box_tree();
+
+    harness.doc.set_attribute(target, "aria-label", "Named");
+    assert_eq!(harness.changed(), vec![target]);
+    assert_eq!(role_of(&harness, target), Role::Group);
+
+    harness.doc.set_attribute(target, "role", "button");
+    assert_eq!(harness.changed(), vec![target]);
+    assert_eq!(role_of(&harness, target), Role::Button);
+
+    harness.doc.set_attribute(target, "aria-hidden", "true");
+    assert_eq!(harness.changed(), vec![target]);
+    assert!(harness.node(target).expect("a node").data().is_hidden());
+    assert!(Arc::ptr_eq(&harness.box_tree(), &boxes));
+}
+
+#[test]
+fn a_role_that_presents_its_children_rebuilds_them() {
+    let mut harness = Harness::new();
+    let root = harness.root;
+    let parent = harness.element(root, "div", &[]);
+    let child = harness.element(parent, "img", &[("aria-label", "Icon")]);
+    harness.update();
+    assert!(!harness.node(child).expect("a node").data().is_hidden());
+
+    harness.doc.set_attribute(parent, "role", "button");
+    assert_eq!(harness.changed(), sorted(vec![parent, child]));
+    assert!(harness.node(child).expect("a node").data().is_hidden());
+
+    harness.doc.set_attribute(parent, "role", "none button");
+    assert_eq!(harness.changed(), sorted(vec![parent, child]));
+    assert!(!harness.node(child).expect("a node").data().is_hidden());
+}
+
+#[test]
+fn the_interest_records_the_aria_attributes() {
+    let mut doc = Document::new(crate::tree::document::tests::device(), "page", ());
+    doc.observe(AccessibilityTree::interest(Interest::new()));
+    let root = doc.document_element().id();
+    let element = doc.create_element("div", ());
+    doc.append_child(root, element);
+    let mut mirror = Mirror::new();
+    mirror.apply(doc.snapshot_operations());
+    let names = [
+        "role",
+        "aria-label",
+        "aria-hidden",
+        "aria-disabled",
+        "aria-selected",
+        "aria-valuetext",
+        "aria-roledescription",
+    ];
+    for name in names {
+        doc.set_attribute(element, name, "x");
+    }
+    doc.set_attribute(element, "aria-checked", "x");
+    mirror.apply(doc.take_operations());
+    assert_eq!(mirror.touched(), [element]);
+    let node = mirror.get(element).expect("a mirror node");
+    for name in names {
+        assert_eq!(node.attribute(name), Some("x"), "{name}");
+    }
+    assert_eq!(node.attribute("aria-checked"), None);
 }

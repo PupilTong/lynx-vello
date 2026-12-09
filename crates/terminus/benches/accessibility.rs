@@ -1,7 +1,7 @@
 //! Accessibility tree benchmarks over one laid-out page of about 3,000
 //! elements whose root scrolls. The derivation over a mirror and a committed
 //! frame is measured for its first update, an unchanged update, the update
-//! after one marked node whose attribute changed with the same box tree, and
+//! after one marked node whose `aria-label` changed with the same box tree, and
 //! one scroll step of a row read through the offset callback; it sends only
 //! the rows in the root's scroll window. The two changing cases do their
 //! change inside the measured closure, so each iteration has one to derive.
@@ -43,7 +43,6 @@ impl SemanticsHost for Host {
             semantics.role = Some(Role::Button);
             semantics.activatable = true;
         }
-        semantics.label = node.attribute("label").map(Into::into);
         semantics
     }
 }
@@ -83,9 +82,7 @@ struct Observed {
 
 fn observed() -> Observed {
     let mut document = page();
-    document.observe(AccessibilityTree::interest(
-        Interest::new().with_attributes(["label"]),
-    ));
+    document.observe(AccessibilityTree::interest(Interest::new()));
     document.set_box_tree_recorded(true);
     let frame = document.commit();
     let mut mirror = Mirror::new();
@@ -135,7 +132,7 @@ fn derived_attribute_change(bencher: Bencher) {
     let root = page.document.document_element().id();
     let row = page.document.get(root).expect("the root").child_ids()[0];
     let button = page.document.get(row).expect("a row").child_ids()[2];
-    page.document.set_attribute(button, "label", "On");
+    page.document.set_attribute(button, "aria-label", "On");
     page.mirror.apply(page.document.take_operations());
     assert_eq!(page.mirror.touched(), [button]);
     bencher.bench_local(|| {

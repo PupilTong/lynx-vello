@@ -347,10 +347,14 @@ Subsystems:
 - `accessibility/` — the accessibility tree as `accesskit::TreeUpdate`
   values (`link::accessibility`, `link::accesskit`). `AccessibilityTree`
   with a `SemanticsHost` answering each mirror node's `ElementSemantics`
-  derives it without the document, from a `Mirror`, a committed frame's box
-  tree and the consumer's scroll offsets, sending only boxes inside the
-  scroll windows; it holds only `Send` data and runs on the consumer's
-  thread. The document keeps no accessibility state; its one accessibility
+  (`role`, the role of the host's tag, and `activatable`) derives it
+  without the document, from a `Mirror`, a committed frame's box tree and
+  the consumer's scroll offsets, sending only boxes inside the scroll
+  windows; it holds only `Send` data and runs on the consumer's thread. The
+  WAI-ARIA attributes (`role`, `aria-label`, `aria-hidden`,
+  `aria-disabled`, `aria-selected`, `aria-valuetext`,
+  `aria-roledescription`) are read by this crate from the mirror node
+  (`accessibility/aria.rs`), not by the host. The document keeps no accessibility state; its one accessibility
   member is `accessibility_element`, the element an action on a node id runs
   at. The per-node rules are `accessibility/rules.rs`; the rules are in
   `docs/terminus-architecture.md`, "Accessibility tree".
