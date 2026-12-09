@@ -1150,6 +1150,69 @@ authoritative paint limits are recorded in `crates/terminus/src/paint/painter.rs
 DOM-aware paint tests and the paint benchmark live under `crates/terminus/tests` and
 `crates/terminus/benches`.
 
+**The box tree record** (`visual/box_tree.rs`) is what a consumer on another
+thread reads for which boxes are rendered and where (`docs/observer-design.md`,
+"Frame part: the box tree"). `Document::set_box_tree_recorded(true)` sets a flag
+on the document's `FramePainter` and marks a full visual change;
+`set_box_tree_recorded(false)` clears the flag and marks nothing, so turning
+the record off owes no frame and the committed frame keeps its tree until the
+next paint-order build. While the flag is set, `build` instantiates the
+builder with a recorder, and with it unset with
+`()`, whose visits are empty, so the off path tests the flag once per build.
+The builder visits a box where `collect_child` resolves a flattened child of
+its box parent, and visits the document element and each rendered top-layer
+element as roots, a top-layer element after the document element's subtree
+with no parent; `::backdrop` boxes are not visited. A visit records the node,
+its box parent and the child's index among the parent's flattened children;
+because stacking-context members are built after their siblings in `z-index`
+order and in-flow children are ranked by `order`, the visits are in paint
+order, and `Visits::finish` sorts siblings by that index and writes the boxes
+in pre-order. The record is therefore the flat tree of rendered boxes in tree
+order: slots resolved, `display: contents` dissolved into the nearest box,
+`display: none`, hidden layout slots and skipped contents absent, anonymous
+block boxes present and flagged. A paragraph's layout hides the slots of
+inline boxes and nested Lynx text elements that carry no atomic box, so where
+the walk meets such a child the recorder visits that inline content and its
+inline descendants itself, leaving out a descendant with a flat-tree ancestor,
+up to its box parent, whose CSS `content` strings replace it in the paragraph
+(the rule `paragraph::paragraph_of` applies). Each visit of a box whose contents are laid out
+(not a `Leaf`, contents not skipped, children not replaced by CSS `content`)
+also records the text nodes among its children
+(`TreeArenas::for_each_flattened_child_with_text`, the layout children with
+text kept and `display: contents` dissolved), each sorted after the element
+children that precede it. A `display: contents` child whose CSS `content`
+strings take its place in the paragraph (Lynx's `raw-text`, whose UA rule is
+`content: attr(text)`) is not dissolved: it is recorded as a text box in its
+place, and its style goes into the side list below. Each `RenderedBox` (24 bytes) holds the node, its
+parent's index, its `ElementBox` item's index, its own scroll slot, and the
+anonymous, inline, text and invisible (computed `visibility` other than
+`visible`; for a text node, that of its flat-tree parent, whose style its text
+inherits, and for a `display: contents` text box, its own) flags, and a clips-children flag
+(`RenderedBox::clips_children`) set when `build::clipped_axes`, the predicate
+`enter_element` pushes a `ClipNode` from, clips both axes. A box clipped on one
+axis only is not flagged, because a consumer that leaves out a child lying
+wholly outside a flagged parent's rectangle would drop a child still visible
+along the other axis; `clip-path` is not flagged, because its shape can reach
+outside the border box. For each box whose CSS `content` strings replace its
+children, a side list sorted by box index holds the element's computed style
+(`Arc<ComputedValues>`), and `BoxTree::generated_pieces` visits those strings
+in place. On a Lynx page that is every `raw-text` and every `<text>` with a
+`text` attribute, so the build adds one reference count per such box instead
+of copying each string of the page; the style is immutable, so the frame keeps
+the strings it was built from after a restyle. Keeping the list apart from
+`RenderedBox` keeps every other box at its size. The record is an
+`Arc<BoxTree>` in `PaintOrder`, so a paint-only commit that reuses the order
+publishes the same `Arc`. `CommittedFrame::box_scrolled_by(index)` answers the
+slot that scrolls a box's item: the item's `slot`, which for a scroll container
+is its own slot, replaced by that slot's `parent` in that case.
+`CommittedFrame::box_rects(offset_of, animation_now)` samples the frame's
+animation, sticky and anchored nodes once (`PaintOrder::sample_spaces`, which
+hit testing also calls), and `BoxRects::rect(index)` maps the item's four
+corners through its committed matrix (`hit::item_corners`, which the hit
+chunks' bounds also use) and its space's `SpaceSamples::css` map, answering the
+axis-aligned bounding rectangle in viewport CSS pixels, or `None` for a box with
+no `ElementBox` item: a `visibility: hidden` box, inline content and text.
+
 With the `devtools` cargo feature, `Document::set_node_highlight` stores one
 `NodeHighlight` (a node and four colours) and marks the document as needing a
 render when the value changes. `walk_within` (`paint/walker.rs`), after it has

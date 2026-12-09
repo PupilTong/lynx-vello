@@ -182,8 +182,17 @@ flattened box tree it walks (`crates/terminus/src/visual/box_tree.rs`): for
 each box, in pre-order, its node, the index of its parent box, the index of its
 `ElementBox` item when it has one, its own scroll slot when it is a scroll
 container, and whether it is an anonymous block box, inline content (an
-inline box, or a Lynx text element nested in another), a text node, or has a
-computed `visibility` other than `visible`. Text nodes are boxes without an
+inline box, or a Lynx text element nested in another), a text node, has a
+computed `visibility` other than `visible` (a text box: the visibility its
+text inherits from its flat-tree parent, which can be a dissolved
+`display: contents` element; a `display: contents` text box: its own), or clips its descendants on both
+axes (`RenderedBox::clips_children`: `clipped_axes` in `visual/build.rs`, the
+predicate the build pushes a clip from, returns both axes; that is a
+box other than an inline box with `overflow` other than `visible` on both axes
+or with paint containment). A box
+clipped on one axis only is not flagged, since a child that lies outside the
+box along that axis can still be visible along the other, and `clip-path` is
+not flagged, since its shape can reach outside the border box. Text nodes are boxes without an
 item under the box that lays them out, in flat-tree order among its element
 children; for a box whose children are replaced by CSS `content` strings, a
 side list of the box tree holds the element's computed style, whose `content`
@@ -199,6 +208,8 @@ scroll container is its own slot and is then replaced by that slot's
 `parent`. This is where consumers
 get what is rendered and in which order: slots resolved, `display: contents`
 dissolved into the nearest box, `display: none` and skipped contents absent,
+a descendant under a flat-tree ancestor whose `content` strings replace it
+absent,
 anonymous text boxes present, a `visibility: hidden` box present without an
 item. The order is the flat tree's, not paint order and not `order`-modified;
 an absolutely positioned box hangs under its flat-tree parent box, not its
@@ -211,9 +222,14 @@ testing uses (`crates/terminus/src/visual/space.rs`,
 fixed positioning are included; a box without an `ElementBox` item, inline
 content included, has none.
 
-The record is absent while the switch is off, the build then tests the switch
-once and records nothing per box, `PaintItem` does not grow, and a paint-only
-commit that reuses the paint order publishes the same `Arc<BoxTree>`.
+A build with the switch off records nothing: it tests the switch once and
+does no work per box, and `PaintItem` does not grow. A paint-only commit that
+reuses the paint order publishes the same `Arc<BoxTree>`. Switching the record
+on marks a full visual change, so the next commit has the tree. Switching it
+off marks nothing and owes no frame: the committed frame keeps its tree,
+through paint-only commits as well, until the next paint-order build, which
+records none. A build only to leave the tree out would cost a whole frame
+for a record nothing reads any more.
 
 ## Accessibility on the observer thread
 
@@ -309,8 +325,14 @@ Today every page-session domain runs on `bobcat-main`
   comparing a `Known` table with the document after each commit;
 - requests the observer forwards to the document thread and relays back: the
   `CSS` domain's matched styles, `Runtime` and `Console` (they read
-  JavaScript values on the realm's thread), DOM writes;
-- frame part: `Overlay` highlight and node picking, box-model quads.
+  JavaScript values on the realm's thread), DOM writes, `DOM.getBoxModel`
+  (the border box and the border, padding and margin edges are layout's; the
+  frame carries no edges, and recording them per box would be a cost on every
+  frame for a request about one node), and the `Overlay` highlight (the
+  document's painter draws it, so setting it is a write like the others);
+- frame part: node picking, a hit test on the committed frame's paint items.
+  It reads no box tree, so a devtools frontend alone does not turn the box
+  tree record on.
 
 This is a later stage; nothing in the earlier stages may assume devtools has
 moved.
@@ -340,7 +362,7 @@ moved.
    Lynx semantics over mirror nodes, the embedder API, end-to-end tests.
 5. `bobcat-cli`: the macOS adapter and the prompt commands.
 6. devtools: the `DOM` domain on the mirror, then the protocol on the observer
-   thread, then `Overlay` on the frame part.
+   thread, then node picking on the frame.
 7. `bobcat-wasm`: the DOM mirror for Chrome.
 
 ## Open items

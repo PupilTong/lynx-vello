@@ -30,6 +30,7 @@ use stylo::values::computed::PointerEvents;
 use stylo::values::computed::transform::Transform as ComputedTransform;
 
 use super::anchored::AnchoredSlot;
+use super::box_tree::{BoxVisits, Visits};
 use super::curves::TransformTrack;
 use super::frame::MAX_MOVING_EXTENT_VIEWPORTS;
 use super::geometry::{inner_radii, resolve_corner_radii};
@@ -56,7 +57,25 @@ pub(crate) fn build<T: Sync>(
     document: &Document<T>,
     scratch: BuildScratch,
     buffers: FrameBuffers,
+    record_boxes: bool,
 ) -> (PaintOrder, BuildScratch) {
+    if record_boxes {
+        let (mut order, scratch, visits) =
+            build_with(document, scratch, buffers, Visits::default());
+        order.box_tree = Some(visits.finish(&order));
+        (order, scratch)
+    } else {
+        let (order, scratch, ()) = build_with(document, scratch, buffers, ());
+        (order, scratch)
+    }
+}
+
+fn build_with<T: Sync, R: BoxVisits>(
+    document: &Document<T>,
+    scratch: BuildScratch,
+    buffers: FrameBuffers,
+    visits: R,
+) -> (PaintOrder, BuildScratch, R) {
     buffers.assert_empty();
     let (tree, state) = document.visual_parts();
     let mut builder = Builder {
@@ -79,6 +98,7 @@ pub(crate) fn build<T: Sync>(
         current_layer: None,
         current_clip_path: OptIndex::NONE,
         scratch,
+        visits,
     };
     builder.scratch.assert_settled();
 
@@ -87,6 +107,7 @@ pub(crate) fn build<T: Sync>(
     if let Some(style) = StyleView::try_of(root)
         && style.display_mode() != DisplayMode::None
     {
+        builder.visits.visit(root, None, 0);
         let location = builder.rounded(root.id()).location;
         builder.build_stacking_context(
             root.id(),
@@ -144,10 +165,11 @@ pub(crate) fn build<T: Sync>(
         initial_targets: builder.initial_targets,
         auto_scroll_requests,
         inert_floor,
+        box_tree: None,
         commit_id,
     };
     order.bind_anchored(document);
-    (order, builder.scratch)
+    (order, builder.scratch, builder.visits)
 }
 
 #[derive(Debug, Default)]
@@ -296,7 +318,7 @@ enum MemberPayload {
     },
 }
 
-struct Builder<'doc, T> {
+struct Builder<'doc, T, R> {
     document: &'doc Document<T>,
     tree: &'doc TreeArenas<T>,
     state: &'doc DocumentLayoutState,
@@ -316,9 +338,10 @@ struct Builder<'doc, T> {
     current_layer: Option<usize>,
     current_clip_path: OptIndex,
     scratch: BuildScratch,
+    visits: R,
 }
 
-impl<'doc, T: Sync> Builder<'doc, T> {
+impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
     fn node(&self, id: NodeId) -> &'doc Node<T> {
         self.tree.live(id)
     }
@@ -501,13 +524,15 @@ impl<'doc, T: Sync> Builder<'doc, T> {
             "the root context closed its layer"
         );
         let mut floor = None;
-        for entry in self.tree.top_layer().entries() {
+        for (sequence, entry) in (1_u32..).zip(self.tree.top_layer().entries()) {
             if entry.blocks_document() {
                 floor = Some(self.items.len());
             }
             if !top_layer::is_rendered(self.tree, self.state, entry.element()) {
                 continue;
             }
+            self.visits
+                .visit(self.node(entry.element()), None, sequence);
             if top_layer::backdrop_generates_box(self.tree, entry.backdrop) {
                 let style = StyleView::try_of(self.node(entry.backdrop))
                     .expect("a backdrop that generates a box has a style");
@@ -895,9 +920,9 @@ impl<'doc, T: Sync> Builder<'doc, T> {
 
         let mut position = base;
         while position < end {
-            let child_slot = self.scratch.ranked[position].slot;
+            let RankedChild { slot, index, .. } = self.scratch.ranked[position];
             position += 1;
-            self.collect_child(child_slot, cursor, target, collection);
+            self.collect_child(slot, index, cursor, target, collection);
         }
         self.scratch.ranked.truncate(base);
     }
@@ -1033,6 +1058,7 @@ impl<'doc, T: Sync> Builder<'doc, T> {
     fn collect_child(
         &mut self,
         child_slot: NodeSlot,
+        sibling: u32,
         cursor: Cursor<'_>,
         target: StreamTarget,
         collection: &mut Collection<'_>,
@@ -1043,6 +1069,8 @@ impl<'doc, T: Sync> Builder<'doc, T> {
             return;
         }
         if self.state.slot_at(child_slot).is_hidden() {
+            self.visits
+                .visit_laid_out_by_parent(child_node, cursor.node, sibling);
             return;
         }
         if !child_node.is_element() {
@@ -1055,6 +1083,7 @@ impl<'doc, T: Sync> Builder<'doc, T> {
         let Some(child) = self.resolve_child(child_node, cursor) else {
             return;
         };
+        self.visits.visit(child_node, Some(cursor.node), sibling);
         if let Some(level) = child.level {
             let seq = collection.next_seq();
             self.scratch.members.push(Member {

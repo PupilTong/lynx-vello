@@ -31,7 +31,7 @@ use smallvec::SmallVec;
 use stylo::values::generics::position::PreferredRatio;
 
 use super::inline_flow::compute_inline_flow_layout;
-use super::paragraph::{establishes_paragraph, replaces_children};
+use super::paragraph::{establishes_paragraph, generated_content, replaces_children};
 use super::style::{DisplayMode, StyleView, box_parent, resolve_position};
 use super::text_block::compute_text_block_layout;
 use super::{anchors, committed_box, hoisted};
@@ -54,17 +54,9 @@ impl<T> LayoutTree for TreeArenas<T> {
         Self: 'tree;
 
     fn children(&self, node: NodeSlot) -> Self::ChildIter<'_> {
-        let node_ref = self.at(node);
-        let children = if node_ref.may_override_children()
-            && let Some(children) = self.anonymous().layout_children(node)
-        {
-            children
-        } else {
-            node_ref.flat_children()
-        };
         BoxChildren {
             tree: self,
-            children: children.iter(),
+            children: self.box_child_slots(node).iter(),
         }
     }
 
@@ -428,6 +420,35 @@ impl<T> Iterator for BoxChildren<'_, T> {
 }
 
 impl<T> TreeArenas<T> {
+    fn box_child_slots(&self, node: NodeSlot) -> &[NodeSlot] {
+        let node_ref = self.at(node);
+        if node_ref.may_override_children()
+            && let Some(children) = self.anonymous().layout_children(node)
+        {
+            children
+        } else {
+            node_ref.flat_children()
+        }
+    }
+
+    pub(crate) fn for_each_flattened_child_with_text(
+        &self,
+        node: NodeSlot,
+        each: &mut impl FnMut(NodeSlot),
+    ) {
+        for &child in self.box_child_slots(node) {
+            let child_ref = self.at(child);
+            if !child_ref.is_text_node()
+                && self.style(child).display().is_contents()
+                && generated_content(child_ref).is_none()
+            {
+                self.for_each_flattened_child_with_text(child, each);
+            } else {
+                each(child);
+            }
+        }
+    }
+
     fn is_protected_editing_text(&self, slot: NodeSlot, protected: Option<NodeId>) -> bool {
         let Some(host) = protected else {
             return false;

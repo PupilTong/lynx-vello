@@ -49,6 +49,9 @@
 //!   it does not list.
 
 pub(crate) mod anchored;
+mod box_tree;
+#[cfg(test)]
+mod box_tree_tests;
 mod build;
 pub(crate) mod container_timing;
 pub(crate) mod curves;
@@ -78,6 +81,7 @@ use euclid::default::{Point2D, Rect, Size2D, Transform3D, Vector2D};
 use rustc_hash::{FxHashMap, FxHashSet};
 use stylo::properties::animated_properties::AnimationValueMap;
 
+pub use self::box_tree::{BoxRects, BoxTree, RenderedBox};
 pub(crate) use self::build::BuildScratch;
 pub(crate) use self::frame::ScrollOffsets;
 pub use self::frame::{
@@ -116,6 +120,7 @@ pub(crate) struct PaintOrder {
     initial_targets: Vec<InitialTarget>,
     auto_scroll_requests: Vec<(NodeId, AutoScrollRequest)>,
     inert_floor: Option<usize>,
+    box_tree: Option<Arc<BoxTree>>,
     commit_id: u64,
 }
 
@@ -316,6 +321,7 @@ impl PaintOrder {
             initial_targets: Vec::new(),
             auto_scroll_requests: Vec::new(),
             inert_floor: None,
+            box_tree: None,
             commit_id: 0,
         }
     }
@@ -577,6 +583,22 @@ impl PaintOrder {
         self.commit_id
     }
 
+    pub(crate) fn sample_spaces(
+        &self,
+        now: Option<f64>,
+        ratio: f32,
+        offset_of: &dyn Fn(&ScrollSlot) -> Option<euclid::default::Vector2D<f32>>,
+    ) -> SampledSpaces {
+        let animations = self.sample_animations(now, offset_of);
+        let stickies = self.sample_stickies(ratio, offset_of);
+        let anchored = self.sample_anchored(&animations, &stickies, ratio, offset_of);
+        SampledSpaces {
+            animations,
+            stickies,
+            anchored,
+        }
+    }
+
     pub(crate) fn space_samples<'a>(
         &'a self,
         animations: &'a AnimationSamples,
@@ -594,6 +616,29 @@ impl PaintOrder {
             ratio,
             offset_of,
         }
+    }
+}
+
+pub(crate) struct SampledSpaces {
+    pub(crate) animations: AnimationSamples,
+    stickies: StickySamples,
+    anchored: anchored::AnchoredSamples,
+}
+
+impl SampledSpaces {
+    pub(crate) fn spaces<'a>(
+        &'a self,
+        order: &'a PaintOrder,
+        ratio: f32,
+        offset_of: &'a dyn Fn(&ScrollSlot) -> Option<euclid::default::Vector2D<f32>>,
+    ) -> SpaceSamples<'a> {
+        order.space_samples(
+            &self.animations,
+            &self.stickies,
+            &self.anchored,
+            ratio,
+            offset_of,
+        )
     }
 }
 
@@ -768,7 +813,8 @@ impl<T: Sync> Document<T> {
             let painter = self.painter.get_mut();
             (painter.take_build_scratch(), painter.take_spare_buffers())
         };
-        let (mut frame, scratch) = build::build(self, scratch, buffers);
+        let record_boxes = self.painter.get_mut().records_box_tree();
+        let (mut frame, scratch) = build::build(self, scratch, buffers, record_boxes);
         self.painter.get_mut().restore_build_scratch(scratch);
         frame.bind_scroll_timelines(&mut self.animations_mut().timelines.painted);
         self.note_paint_order_built();
@@ -919,6 +965,21 @@ impl std::ops::Deref for SceneRef {
 }
 
 impl<T> Document<T> {
+    pub fn set_box_tree_recorded(&mut self, recorded: bool) {
+        let painter = self.painter.get_mut();
+        if painter.records_box_tree() != recorded {
+            painter.set_records_box_tree(recorded);
+            if recorded {
+                self.note_visual_mutation();
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn box_tree_recorded(&self) -> bool {
+        self.painter.borrow().records_box_tree()
+    }
+
     #[must_use]
     pub fn committed_frame(&self) -> Option<Arc<CommittedFrame>> {
         self.painter.borrow().frame().cloned()

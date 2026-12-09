@@ -272,7 +272,11 @@ Subsystems:
   chunks (`OnceLock<Vec<HitChunk>>`, built lazily on first query) with cached
   space/transform inverses, and
   `content-visibility: auto` relevance determination (`relevance.rs`), which
-  runs inside `render` between the paint-order build and the walk.
+  runs inside `render` between the paint-order build and the walk, and the
+  box tree record (`box_tree.rs`, `Document::set_box_tree_recorded`): the
+  flat tree of rendered boxes the build walked, published in the frame with a
+  rectangle per box at a consumer's offsets (`docs/terminus-architecture.md`,
+  "Visual order, paint and the committed frame").
 - `paint/` — the document-owned private `FramePainter`, walker, fragment painters
   and the display list they record into (`paint/display_list.rs`: fills,
   strokes, clips, layers and glyph runs with their bounds), whose fragments a
