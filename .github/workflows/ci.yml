@@ -175,6 +175,15 @@ jobs:
         with:
           tool: cargo-llvm-cov
 
+      - name: Install gpg for the Codecov uploader
+        # codecov-action verifies the uploader it downloads with gpg and stops
+        # when gpg is missing. Hosted images have it; the self-hosted Mac gets
+        # it from Homebrew the first time.
+        if: runner.environment == 'self-hosted'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+        run: command -v gpg >/dev/null || brew install gnupg
+
       - name: Tests + coverage
         # Per-crate coverage is Codecov's job (`codecov.yml` names the
         # components); there is no coverage threshold in this workflow.
