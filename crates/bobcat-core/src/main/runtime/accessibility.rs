@@ -165,5 +165,5 @@ impl DocumentSlot {
 }
 
 fn accessibility_interest() -> terminus::link::observe::Interest {
-    terminus::link::accessibility::AccessibilityTree::interest(accessibility::interest())
+    terminus::link::accessibility::AccessibilityTree::interest(accessibility::ACTIVATION_EVENTS)
 }

@@ -259,8 +259,11 @@ for a record nothing reads any more.
 
 ## Accessibility on the observer thread
 
-A pure derivation over (`Mirror`, committed frame, scroll offsets, host
-semantics), built in stage 3. It never reads a `Document`.
+A pure derivation over (`Mirror`, committed frame, scroll offsets), built in
+stage 3. It never reads a `Document`. A host's vocabulary reaches it as DOM
+data (ruling 2026-12-09): its activation event names, given once to
+`AccessibilityTree::new`, and the `role` attribute its element definitions
+write on their own elements.
 
 **Nodes.** Every element box and anonymous block box of the frame's box tree
 that lies inside the scroll windows (below) is one node, identified by the
@@ -287,7 +290,8 @@ inline descendant of it is visible.
 | Fact | PR #581 read | Now |
 | --- | --- | --- |
 | rendered children, their order | flat tree + computed `display` | box tree |
-| host semantics | `AccessibilityHost::semantics(&Document, NodeId)` | a host trait over a `MirrorNode` that answers the role of its tag and whether it is activatable; the WAI-ARIA attributes (`role`, `aria-label`, `aria-hidden`, `aria-disabled`, `aria-selected`, `aria-valuetext`, `aria-roledescription`) are read by `terminus` from the mirror node |
+| host semantics | `AccessibilityHost::semantics(&Document, NodeId)` | DOM data on the mirror node, with no host callback: a default role is a `role` attribute the host's element definition writes on its element at construction, and an element is activatable when it has a listener of one of the activation names the host gives `AccessibilityTree::new`; the WAI-ARIA attributes (`role`, `aria-label`, `aria-hidden`, `aria-disabled`, `aria-selected`, `aria-valuetext`, `aria-roledescription`) are read by `terminus` from the mirror node |
+| scroll view | the tag `scroll-view` | a box whose `ScrollSlot` is user-scrollable on an axis (`overflow: hidden` is a scroll container that is not) |
 | `visibility` | computed style | a flag on the box |
 | a paragraph's text | `paragraph_source_text` | the mirror text of the text-node boxes under the box, in box order; a box with CSS `content` text carries that text in the box tree |
 | editing host, its type, its value | `is_editing_host`, `InputType::parse`, `host_value` | mirror attributes `contenteditable` and `type`; the text of the mirror node's text-node children |
@@ -296,8 +300,9 @@ inline descendant of it is visible.
 | rectangle | `bounding_client_rect` | `CommittedFrame::box_rects` |
 | scroll offset and range | `scroll_box` | the box's `ScrollSlot` and the offsets the caller passes |
 
-`terminus` adds what it reads itself (`contenteditable`, `type`, the seven
-ARIA attributes, the two state bits) to the interest the host asks for.
+`AccessibilityTree::interest` is the listeners of the activation names plus
+what `terminus` reads itself (`contenteditable`, `type`, the seven ARIA
+attributes, the two state bits).
 
 **Rules kept from PR #581.** Generic elements stay as `GenericContainer`;
 `visibility` other than `visible` keeps the node and drops its semantics;
@@ -337,7 +342,8 @@ window is sent with the row's ancestors. The root is always sent.
 **Updates.** The derivation keeps, per node, a fixed-size record (16 bytes):
 a 64-bit key over what determines the node's placement and structure (parent,
 the ids of its children, the translation, bounds and scroll values on a
-1/64 CSS px grid, whether the node clips its children, the inherited flags,
+1/64 CSS px grid, whether the node clips its children, whether its box is
+user-scrollable, the inherited flags,
 the visibility flag, the hash of its
 paragraph text), the box index, and the two flags the node's own semantics
 pass to its descendants. It keeps no `accesskit::Node` and no child list
@@ -415,7 +421,9 @@ moved.
 3. `terminus`: accessibility derivation over mirror and frame
    (`AccessibilityTree`) and its per-node rules.
 4. `bobcat-core`: the observer thread, sending batches and frames to it, the
-   Lynx semantics over mirror nodes, the embedder API, end-to-end tests.
+   Lynx semantics as DOM data (the activation event names and the `role`
+   attributes element definitions write), the embedder API, end-to-end
+   tests.
 5. `bobcat-cli`: the macOS adapter and the prompt commands.
 6. devtools: the `DOM` domain on the mirror, then the protocol on the observer
    thread, then node picking on the frame.

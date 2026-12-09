@@ -86,7 +86,38 @@ globalThis.renderPage = function () {
   const field = __CreateElement('x-input', 0);
   __SetInlineStyles(field, 'width:100px;height:20px');
   __AppendElement(page, field);
-  globalThis.held = [page, row, wifi, picture, send, quiet, title, caption, dial, gone, scroller, field, legacy];
+  const labelled = (tag, label, style) => {
+    const node = __CreateElement(tag, 0);
+    __SetAttribute(node, 'aria-label', label);
+    __SetInlineStyles(node, style || 'width:20px;height:10px');
+    return node;
+  };
+  const vector = labelled('svg', 'Vector');
+  __AppendElement(page, vector);
+  const list = labelled('list', 'Feed', 'width:100px;height:30px');
+  __AppendElement(page, list);
+  const cell = labelled('list-item', 'Cell', 'width:100px;height:10px');
+  __AppendElement(list, cell);
+  const clip = labelled('video', 'Clip');
+  __AppendElement(page, clip);
+  const clipped = labelled('view', 'Clipped', 'overflow:hidden;width:20px;height:10px');
+  __AppendElement(clipped, labelled('view', 'Tall', 'width:20px;height:40px;flex-shrink:0'));
+  __AppendElement(page, clipped);
+  const fixed = labelled('scroll-view', 'Fixed', 'width:20px;height:10px');
+  __SetAttribute(fixed, 'scroll-y', 'true');
+  __SetAttribute(fixed, 'enable-scroll', 'false');
+  __AppendElement(fixed, labelled('view', 'Long', 'width:20px;height:40px;flex-shrink:0'));
+  __AppendElement(page, fixed);
+  const bubble = labelled('view', 'Bubble');
+  __AddEvent(bubble, 'bindEvent', 'tap', 'onTap');
+  __AppendElement(page, bubble);
+  const captured = labelled('view', 'Captured');
+  __AddEvent(captured, 'capture-bind', 'tap', 'onTap');
+  __AppendElement(page, captured);
+  const pressed = labelled('view', 'Pressed');
+  __AddEvent(pressed, 'bindEvent', 'longpress', 'onPress');
+  __AppendElement(page, pressed);
+  globalThis.held = [page, row, wifi, picture, send, quiet, title, caption, dial, gone, scroller, field, legacy, vector, list, cell, clip, clipped, fixed, bubble, captured, pressed];
   __FlushElementTree();
 };
 globalThis.updatePage = function () {
@@ -241,17 +272,30 @@ fn lynx_tags_and_aria_attributes_reach_the_tree() {
     let wifi = accessibility.by_label("Wi-Fi");
     assert_eq!(wifi.role(), Role::Group);
 
-    let image = accessibility
-        .find(|node| node.role() == Role::Image)
+    accessibility
+        .find(|node| node.role() == Role::Image && node.data().label().is_none())
         .expect("an image without a label is exposed");
-    assert!(image.data().label().is_none());
     let mut images = 0;
     let mut pending = vec![accessibility.tree().state().root()];
     while let Some(node) = pending.pop() {
         images += usize::from(node.role() == Role::Image);
         pending.extend(node.children());
     }
-    assert_eq!(images, 1, "an image with role none is no image");
+    assert_eq!(
+        images, 2,
+        "the image and the svg are images, and an image with role none is not"
+    );
+    assert_eq!(accessibility.by_label("Vector").role(), Role::Image);
+    assert_eq!(accessibility.by_label("Feed").role(), Role::List);
+    assert_eq!(accessibility.by_label("Cell").role(), Role::ListItem);
+    assert_eq!(accessibility.by_label("Clip").role(), Role::Group);
+    assert!(
+        accessibility
+            .find(|node| node.role() == Role::Video)
+            .is_none()
+    );
+    assert_eq!(accessibility.by_label("Clipped").role(), Role::Group);
+    assert_eq!(accessibility.by_label("Fixed").role(), Role::Group);
 
     assert!(!accessibility.has_label("Legacy"));
 
@@ -317,6 +361,20 @@ fn a_tap_listener_makes_its_text_clickable_and_click_runs_it() {
     let row = accessibility.by_label("Tapped");
     assert_eq!(row.role(), Role::Group);
     assert!(row.data().supports_action(Action::Click));
+}
+
+#[test]
+fn a_tap_listener_of_any_form_makes_an_element_activatable() {
+    let (_engine, accessibility) = activated();
+    let clicks = |label: &str| {
+        accessibility
+            .by_label(label)
+            .data()
+            .supports_action(Action::Click)
+    };
+    assert!(clicks("Bubble"));
+    assert!(clicks("Captured"));
+    assert!(!clicks("Pressed"));
 }
 
 #[test]

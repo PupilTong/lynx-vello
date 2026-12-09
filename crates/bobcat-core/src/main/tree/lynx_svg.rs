@@ -29,9 +29,13 @@
 //! Only `load` is dispatched, as both references expose `bindload` alone. Its
 //! detail is the element's layout size, not the document's intrinsic size,
 //! following native (ruled 2026-10-08).
+//!
+//! Like `<image>`, it writes `role="img"` on itself at construction as its
+//! default accessibility role (`super::accessibility`).
 
 use terminus::link::{CustomElement, DocumentKind, NodeId};
 
+use super::accessibility::write_role;
 use super::image_sources::{ImageRole, ImageSources};
 use super::{ComponentEvents, LynxDocument};
 
@@ -66,6 +70,10 @@ struct Svg {
 impl CustomElement<()> for Svg {
     fn observed_attributes(&self) -> Vec<String> {
         vec![SRC_ATTRIBUTE.to_owned(), CONTENT_ATTRIBUTE.to_owned()]
+    }
+
+    fn constructed(&self, document: &mut LynxDocument, element: NodeId) {
+        write_role(document, element, "img");
     }
 
     fn attribute_changed_callback(
@@ -114,6 +122,11 @@ mod tests {
         apply_image_events,
     };
     use super::{CONTENT_ATTRIBUTE, SRC_ATTRIBUTE, SVG_TAG, is_svg};
+
+    #[test]
+    fn an_svg_writes_its_default_role() {
+        super::super::accessibility::assert_default_role(SVG_TAG, "img");
+    }
 
     const SOURCE: &str = "app:///a.svg";
     const OTHER_SOURCE: &str = "app:///b.svg";

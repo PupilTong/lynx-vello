@@ -46,6 +46,12 @@
 //! because `__SetAttribute` stringifies a boolean. Gaps are the author's own
 //! `row-gap`/`column-gap`: web-core's gap custom properties exist only to
 //! rename Lynx-only properties this engine's grammar does not have.
+//!
+//! The default accessibility roles are `role` attributes each element writes
+//! on itself at construction (`super::accessibility`): `list` on the list
+//! and `listitem` on a cell. A definition has no callback for an inserted
+//! child, so the list cannot write on its cells, and `list-item` has a
+//! definition of its own for that one write.
 
 use std::borrow::Cow;
 
@@ -58,6 +64,7 @@ use terminus::link::{
     CustomElement, MethodCall, MethodError, MethodOutcome, NodeId, Rect, Size2D, Vector2D,
 };
 
+use super::accessibility::write_role;
 use super::scroll_container::{
     LOWER_THRESHOLD, SCROLL_END_EVENT, SCROLL_EVENT, ScrollEdges, UPPER_THRESHOLD, Zones, along,
     auto_scroll, clamp_to_range, is_own_scroll, object, offset_px, parse_int, rect_in_scroller,
@@ -205,6 +212,15 @@ pub(super) fn define(document: &mut LynxDocument, events: ComponentEvents) {
             edges: ScrollEdges::default(),
         }),
     );
+    document.define(CELL_TAG, Box::new(Cell));
+}
+
+struct Cell;
+
+impl CustomElement<()> for Cell {
+    fn constructed(&self, document: &mut LynxDocument, element: NodeId) {
+        write_role(document, element, "listitem");
+    }
 }
 
 struct List {
@@ -215,6 +231,10 @@ struct List {
 impl CustomElement<()> for List {
     fn observed_events(&self) -> &'static [&'static str] {
         &[SCROLL_EVENT, SCROLL_END_EVENT]
+    }
+
+    fn constructed(&self, document: &mut LynxDocument, element: NodeId) {
+        write_role(document, element, "list");
     }
 
     fn connected_callback(&self, document: &mut LynxDocument, element: NodeId) {
@@ -586,9 +606,15 @@ mod tests {
     };
     use super::super::{ComponentEvents, Field, LynxDocument, PageConfig};
     use super::{
-        LIST_TAG, SNAP_EVENT, ScrollContainerInfo, VisibleCell, scroll_container_info,
+        CELL_TAG, LIST_TAG, SNAP_EVENT, ScrollContainerInfo, VisibleCell, scroll_container_info,
         scroll_to_position, visible_cells,
     };
+
+    #[test]
+    fn a_list_and_its_cells_write_their_default_roles() {
+        super::super::accessibility::assert_default_role(LIST_TAG, "list");
+        super::super::accessibility::assert_default_role(CELL_TAG, "listitem");
+    }
 
     const AHEM: &[u8] = include_bytes!("../../../../seldon/tests/fixtures/Ahem.ttf");
 

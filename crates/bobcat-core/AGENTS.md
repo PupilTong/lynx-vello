@@ -101,8 +101,10 @@ the messages it receives and its loop (`docs/accessibility.md`).
   `LynxView::set_accessibility_active`, `LynxView::accessibility_action` and
   `EngineEvent::AccessibilityUpdate`, the observer thread that derives the
   updates (`observer/`), the messages the document thread sends it and the
-  publishing point in `settle_entry`, what Lynx tags and the `tap` listener
-  mean (`main/tree/accessibility.rs`), the actions
+  publishing point in `settle_entry`, the Lynx vocabulary given to
+  `terminus` as DOM data (the `tap` activation name, the default `role`
+  attributes of `image`, `lynx-svg`, `list` and `list-item`;
+  `main/tree/accessibility.rs`), the actions
   (`main/runtime/accessibility.rs`), the `accessibility-*` attributes not
   supported by ruling, and what is not built.
 - [Devtools](docs/devtools.md) — the `devtools` cargo feature's CDP backend

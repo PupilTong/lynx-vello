@@ -42,9 +42,14 @@
 //! and its ink overflows the box, where native and web-core blur only the
 //! bitmap; ruled 2026-09-20 to stay so until bitmap-only blur exists in paint.
 //! Not built: `cap-insets`, which needs a 9-slice primitive paint lacks.
+//!
+//! The element's default accessibility role is a `role="img"` attribute it
+//! writes on itself at construction (`super::accessibility`), so an author's
+//! `role` replaces it as it would on the web platform.
 
 use terminus::link::{CustomElement, MethodCall, MethodOutcome, NodeId, PlaybackControl};
 
+use super::accessibility::write_role;
 use super::image_sources::{ImageRole, ImageSources};
 use super::{ComponentEvents, LynxDocument};
 use crate::main::record::write_record_field;
@@ -103,6 +108,10 @@ impl CustomElement<()> for Image {
             PLACEHOLDER_ATTRIBUTE.to_owned(),
             BLUR_RADIUS_ATTRIBUTE.to_owned(),
         ]
+    }
+
+    fn constructed(&self, document: &mut LynxDocument, element: NodeId) {
+        write_role(document, element, "img");
     }
 
     fn attribute_changed_callback(
@@ -180,6 +189,11 @@ mod tests {
     };
     use super::super::{LynxDocument, PageConfig};
     use super::{BLUR_RADIUS_ATTRIBUTE, IMAGE_TAG, PLACEHOLDER_ATTRIBUTE, SRC_ATTRIBUTE};
+
+    #[test]
+    fn an_image_writes_its_default_role() {
+        super::super::accessibility::assert_default_role(IMAGE_TAG, "img");
+    }
 
     const SOURCE: &str = "app:///a.png";
     const PLACEHOLDER: &str = "app:///holding.png";

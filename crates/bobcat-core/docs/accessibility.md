@@ -9,8 +9,9 @@ backticks are relative to the repository root.
 `terminus` derives the accessibility tree from a mirror of the DOM and a
 committed frame (`crates/terminus/src/accessibility/`; its rules are
 `docs/terminus-architecture.md`, "Accessibility tree"). This crate supplies
-what Lynx tags and the `tap` listener mean
-(`src/main/tree/accessibility.rs`, `LynxAccessibility` and `interest`), runs
+the Lynx vocabulary as DOM data: the activation event names
+(`src/main/tree/accessibility.rs`, `ACTIVATION_EVENTS`) and the `role`
+attribute some element definitions write on their own element, runs
 the derivation on the group's observer thread (`src/observer/`), sends it
 what the document recorded (`src/main/runtime/accessibility.rs`) and runs the
 actions an assistive technology requests on the document thread. Platform
@@ -91,7 +92,8 @@ The observer blocks on the channel, then takes everything already queued:
 each `Commit` is applied to the view's mirror (`Mirror::apply`, then
 `AccessibilityTree::mark` with `Mirror::touched`), and only the newest frame
 and offsets of a view are kept. Then each view that received a `Commit` is
-updated once (`AccessibilityTree::update` with `LynxAccessibility`), and an
+updated once (`AccessibilityTree::update`, on a tree built with
+`AccessibilityTree::new(ACTIVATION_EVENTS)`), and an
 update that is `Some` is posted.
 
 ## Activation and the publishing point
@@ -99,9 +101,9 @@ update that is `Some` is posted.
 `DocumentSlot::set_accessibility_active` (`src/main/runtime/accessibility.rs`)
 attaches the view and, when the document exists, calls
 `ObservedView::observe`: `Document::observe` with
-`AccessibilityTree::interest(tree::accessibility::interest())` (the `tap`
-listener; `terminus` adds `contenteditable`, `type`, the WAI-ARIA attributes
-it reads, focus and modal state),
+`AccessibilityTree::interest(tree::accessibility::ACTIVATION_EVENTS)` (the
+`tap` listener, and what `terminus` reads itself: `contenteditable`, `type`,
+the WAI-ARIA attributes, focus and modal state),
 `Document::set_box_tree_recorded(true)`, and a snapshot for the next send.
 `create_document` does the same for a document created while the view is
 active. Deactivating drops the `ObservedView` (which sends `Detach`), calls
@@ -153,32 +155,48 @@ error and the view goes on.
 
 ## Lynx semantics
 
-`LynxAccessibility::semantics`, a `SemanticsHost` over a `MirrorNode`,
-answers two things: the role of a Lynx tag and `activatable`.
+There is no callback from `terminus` into this crate (ruling 2026-12-09). On
+the web platform an element's semantics are DOM data read by one reader in
+the engine, so the Lynx vocabulary reaches `terminus` as data.
 
-| Tag | Role |
-| --- | --- |
-| `image`, `filter-image`, `inline-image`, `lynx-svg` | `Image`, exposed without a label too |
-| `scroll-view` | `ScrollView` |
-| `list` | `List` |
-| `list-item` | `ListItem` |
-| `video` | `Video` |
+**Default roles.** These element definitions write a `role` attribute on
+their own element in `constructed`, through
+`tree::accessibility::write_role`. `Document::create_element` runs
+`constructed` before it returns, so the element has no attribute yet:
 
-`text`, the text fields (their shadow editing host) and `dialog` get their
-roles from `terminus`.
+| Tag | `role` | Role |
+| --- | --- | --- |
+| `image` (`src/main/tree/image.rs`) | `img` | `Image`, exposed without a label too |
+| `lynx-svg` (`src/main/tree/lynx_svg.rs`) | `img` | `Image` |
+| `list` (`src/main/tree/list.rs`) | `list` | `List` |
+| `list-item` (`src/main/tree/list.rs`, a definition with only `constructed`) | `listitem` | `ListItem` |
 
-`activatable` is true while the element has a `tap` listener
-(`MirrorNode::has_listener("tap")`; the document records the transitions of
-the `tap` listener count while observed). Every `__AddEvent` form and
-`__AddEventListener` register under the event name, so `bindtap`,
-`catchtap`, `capture-bindtap`, `capture-catchtap` and `global-bindtap` all
-count.
+A custom element definition has no callback for an inserted child, so the
+list cannot write on its cells, and `list-item` has a definition of its own.
+The attribute is the author's to change: an author's `role` replaces it, and
+removing `role` leaves the element without a role. No definition observes
+`role`, and nothing restores it.
+
+`scroll-view` and `list` are scroll containers themselves, and `terminus`
+gives a box whose scroll slot is user-scrollable the role `ScrollView`, so
+`scroll-view` writes nothing. A `scroll-view` with `enable-scroll="false"`
+gets `overflow: hidden` and is not a scroll view, nor is a `view` with
+`overflow: hidden`. `list`'s own `role` comes first. `video`,
+`filter-image` and `inline-image` have no default role (`filter-image` and
+`inline-image` have no definition in this crate). `text`, the text fields
+(their shadow editing host) and `dialog` get their roles from `terminus`.
+
+**Activation.** `ACTIVATION_EVENTS` is `["tap"]`. `terminus` makes an
+element activatable while its mirror node has a listener of one of these
+names (the document records the transitions of the `tap` listener count
+while observed). Every `__AddEvent` form and `__AddEventListener` register
+under the event name, so `bindtap`, `catchtap`, `capture-bindtap`,
+`capture-catchtap` and `global-bindtap` all count.
 
 Names, states and author roles are WAI-ARIA attributes (`role`,
 `aria-label`, `aria-hidden`, `aria-disabled`, `aria-selected`,
 `aria-valuetext`, `aria-roledescription`), which `terminus` reads from the
-mirror node itself (`docs/terminus-architecture.md`, "Accessibility tree");
-an ARIA role replaces the tag role.
+mirror node itself (`docs/terminus-architecture.md`, "Accessibility tree").
 
 ## Actions
 
@@ -209,14 +227,18 @@ Not read, by ruling: the page config's `enableAccessibilityElement` and
 
 ## Tests
 
-`src/main/tree/accessibility.rs` tests the tag roles, the `tap` listener and
-that `accessibility-*` attributes change nothing, on mirror nodes taken from a
-document through a snapshot; `src/observer/tests.rs` tests the
+`src/main/tree/image.rs`, `lynx_svg.rs` and `list.rs` test that
+construction writes the default `role`, that an author's `role` replaces it
+and that removing it leaves none (`tree::accessibility::assert_default_role`);
+`src/observer/tests.rs` tests the
 thread's lifetime and its trap; `src/main/runtime/tests.rs` tests a document
 created after activation; `src/main/accessibility_tests.rs` boots a card and
 applies every update to an `accesskit_consumer::Tree`: no update while
 inactive, one full tree on activation, Lynx tags and ARIA attributes in the
-tree (and no label from `accessibility-label`), `Click`, `ScrollIntoView`
+tree (the default roles above, no `Video` role, no scroll view for
+`overflow: hidden` or `enable-scroll="false"`, an image with `role="none"`,
+and no label from `accessibility-label`), a `tap` listener of each form,
+`Click`, `ScrollIntoView`
 (the scroller changes, nodes sent before change only in which children are in
 its window), `Focus`, activation before boot and a reload, deactivation and
 reactivation, the thread's lifetime, a painter scroll without a commit, and

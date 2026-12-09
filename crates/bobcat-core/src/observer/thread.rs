@@ -20,7 +20,7 @@ use terminus::link::{CommittedFrame, NodeId, Vector2D};
 
 use super::{Commit, ToObserver, ViewKey};
 use crate::link::{HostOutbox, ViewNotice};
-use crate::main::tree::accessibility::LynxAccessibility;
+use crate::main::tree::accessibility::ACTIVATION_EVENTS;
 use crate::realm::policy;
 
 struct View {
@@ -36,7 +36,7 @@ impl View {
         Self {
             outbox,
             mirror: Mirror::new(),
-            accessibility: AccessibilityTree::new(),
+            accessibility: AccessibilityTree::new(ACTIVATION_EVENTS),
             frame: None,
             offsets: FxHashMap::default(),
         }
@@ -63,12 +63,9 @@ impl View {
             return;
         };
         let offsets = &self.offsets;
-        if let Some(update) = self.accessibility.update(
-            &self.mirror,
-            frame,
-            &|slot| offsets.get(&slot.node).copied(),
-            &LynxAccessibility,
-        ) {
+        if let Some(update) = self.accessibility.update(&self.mirror, frame, &|slot| {
+            offsets.get(&slot.node).copied()
+        }) {
             self.outbox
                 .notify(ViewNotice::AccessibilityUpdate(Box::new(update)));
         }
