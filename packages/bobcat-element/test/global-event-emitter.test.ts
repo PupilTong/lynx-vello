@@ -41,3 +41,61 @@ describe("Lynx GlobalEventEmitter", () => {
     expect(() => emitter.emit("event", [])).not.toThrow();
   });
 });
+
+describe("main-thread events with no listener yet", () => {
+  const settle = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+
+  it("are kept and reach the listeners of the first registration for their name, in order, a job later", async () => {
+    const emitter = new GlobalEventEmitter();
+    GlobalEventEmitter.emitOrKeep(emitter, "exposure", [["a"]]);
+    GlobalEventEmitter.emitOrKeep(emitter, "exposure", [["b"]]);
+    GlobalEventEmitter.emitOrKeep(emitter, "other", [1]);
+    const first = rstest.fn();
+    const second = rstest.fn();
+    emitter.addListener("exposure", first);
+    expect(first).not.toHaveBeenCalled();
+    emitter.addListener("exposure", second);
+    await settle();
+    expect(first.mock.calls).toEqual([[["a"]], [["b"]]]);
+    expect(second.mock.calls).toEqual([[["a"]], [["b"]]]);
+    const late = rstest.fn();
+    emitter.addListener("exposure", late);
+    await settle();
+    expect(late).not.toHaveBeenCalled();
+  });
+
+  it("queue behind the kept ones while those are being replayed", async () => {
+    const emitter = new GlobalEventEmitter();
+    const heard = rstest.fn();
+    GlobalEventEmitter.emitOrKeep(emitter, "event", [1]);
+    emitter.addListener("event", heard);
+    GlobalEventEmitter.emitOrKeep(emitter, "event", [2]);
+    await settle();
+    GlobalEventEmitter.emitOrKeep(emitter, "event", [3]);
+    expect(heard.mock.calls).toEqual([[1], [2], [3]]);
+  });
+
+  it("are emitted at once while a listener hears their name, and only the last 64 are kept", async () => {
+    const emitter = new GlobalEventEmitter();
+    const now = rstest.fn();
+    emitter.addListener("now", now);
+    GlobalEventEmitter.emitOrKeep(emitter, "now", [0]);
+    expect(now.mock.calls).toEqual([[0]]);
+    for (let index = 0; index < 65; index++) GlobalEventEmitter.emitOrKeep(emitter, "many", [index]);
+    const many = rstest.fn();
+    emitter.addListener("many", many);
+    await settle();
+    expect(many.mock.calls.map(([index]) => index)).toEqual(Array.from({length: 64}, (_, index) => index + 1));
+  });
+
+  it("leave a card's own emissions unkept", async () => {
+    const emitter = new GlobalEventEmitter();
+    emitter.emit("own", [1]);
+    emitter.toggle("own", 2);
+    emitter.trigger("own", 3);
+    const heard = rstest.fn();
+    emitter.addListener("own", heard);
+    await settle();
+    expect(heard).not.toHaveBeenCalled();
+  });
+});

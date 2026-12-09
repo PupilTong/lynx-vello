@@ -16,9 +16,16 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Formatting, clippy, doctests and the stylo fork's tests need neither macOS
+  # nor a GPU, so they run on a hosted Ubuntu runner. What only macOS can
+  # check, and the devtools tests that need a GPU adapter, run in `test` on
+  # the self-hosted Mac.
   checks:
-    name: fmt + clippy + doctests (macOS)
-    runs-on: macos-latest
+    name: fmt + clippy + doctests (Ubuntu)
+    runs-on: ubuntu-26.04
+    env:
+      CC: clang-22
+      CXX: clang++-22
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,17 +34,20 @@ jobs:
       - name: Set up workspace JavaScript
         uses: ./.github/actions/setup-javascript
         with:
-          # No corpus: only the `runtime` test shard reads it, and the
-          # `linux-embedders` job already shows that `cargo clippy
+          # No corpus: only the `test` job reads it, and `cargo clippy
           # --all-targets` compiles without it.
           fixtures: true
 
       - name: Install pinned toolchain
         run: rustup toolchain install
 
-      # No Homebrew LLVM: nothing here targets wasm32, and Apple's clang builds
-      # QuickJS for the host. The `browser` job installs LLVM 22 for the
-      # wasm32 C objects.
+      - name: Install system dependencies
+        # libfontconfig1-dev is a build-time dependency of parley's `system`
+        # font source, which the CLI reaches through terminus.
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang-22 llvm-22 libfontconfig1-dev
+
       - uses: Swatinem/rust-cache@v2
         with:
           # Seed reusable Rust build artifacts on main. PRs can restore the
@@ -56,45 +66,57 @@ jobs:
         # instead, so a new crate is covered the moment it joins the workspace.
         run: ./.github/scripts/fmt-check.sh
 
+      # The steps below run whatever happened above, and `--keep-going` lints
+      # every crate past the first that fails, so one run reports every
+      # problem.
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        # On Linux, so this is also the gate for the headless embedders (the
+        # CLI, the HTTP server and their source adapter) in the mode Linux
+        # hosts run them.
+        if: ${{ !cancelled() }}
+        run: cargo clippy --keep-going --all-targets -- -D warnings
+
+      - name: Independent embedder features
+        # Each feature set of bobcat-cli on its own, headless. `test` checks
+        # `cli` alone on macOS as well, for the winit half that only exists
+        # there.
+        if: ${{ !cancelled() }}
+        run: |
+          cargo clippy --locked -p bobcat-cli --no-default-features --all-targets --no-deps -- -D warnings
+          cargo clippy --locked -p bobcat-cli --no-default-features --features cli --all-targets --no-deps -- -D warnings
+          cargo clippy --locked -p bobcat-cli --no-default-features --features server --all-targets --no-deps -- -D warnings
 
       - name: Clippy (devtools feature)
         # No workspace member enables `devtools`, so the step above and the
-        # `test` shards never compile it. The three crates are named with
-        # their own feature each; bobcat-core's implies the other two.
+        # coverage build never compile it; `test` runs the feature's tests.
+        # The three crates are named with their own feature each;
+        # bobcat-core's implies the other two.
         # quickjs-rust-bridge's `bytecode-abi` is not enabled by any member
         # either, and is linted here beside them.
+        if: ${{ !cancelled() }}
         run: cargo clippy -p bobcat-core -p terminus -p quickjs-rust-bridge --features bobcat-core/devtools,terminus/devtools,quickjs-rust-bridge/devtools,quickjs-rust-bridge/bytecode-abi --all-targets --no-deps -- -D warnings
-
-      - name: APFS worktree cache hook
-        run: python3 .github/scripts/test-worktree-cow.py -v
-
-      - name: Independent `cli` embedder feature
-        # `cli` alone is the one feature set only macOS can check: it pulls in
-        # winit and `cli/macos.rs`. `server` alone, and no feature at all,
-        # compile the same everywhere; the `linux-embedders` job checks them.
-        run: cargo clippy --locked -p bobcat-cli --no-default-features --features cli --all-targets --no-deps -- -D warnings
 
       - name: Benchmarks measure the shipped feature set
         # Cargo unifies dev-dependency features into the library itself, so
         # `cargo codspeed build` can measure a library production never ships.
         # Two such deviations exist and are recorded in the script; this fails
         # on a third appearing, or on a recorded one going away unnoticed.
+        if: ${{ !cancelled() }}
         run: python3 .github/scripts/check-bench-feature-parity.py
 
-      - name: CI shards build what the unsharded jobs built
-        # The `test` and `memory-benchmarks` jobs each select part of the
-        # workspace. This compares Cargo's unit graph of every shard with the
-        # graph of the unsharded `cargo test --workspace` and `cargo build
-        # --benches` builds: a unit the unsharded build does not have, or one
-        # compiled with other features, would mean a shard tests or measures a
-        # different build. It also fails unless every test unit and every bench
-        # target belongs to exactly one shard. Only unit graphs are computed;
-        # nothing is compiled.
+      - name: Memory-benchmark shards build what the unsharded build built
+        # Each `memory-benchmarks` job builds part of the bench targets. This
+        # compares Cargo's unit graph of every shard with the graph of the
+        # unsharded `cargo build --benches`: a unit the unsharded build does
+        # not have, or one compiled with other features, would mean a shard
+        # measures a different build. It also fails unless every bench target
+        # belongs to exactly one shard. Only unit graphs are computed; nothing
+        # is compiled.
+        if: ${{ !cancelled() }}
         run: python3 .github/scripts/ci-shards.py check
 
       - name: Stylo fork Lynx tests
+        if: ${{ !cancelled() }}
         run: |
           targets=""
           for file in vendor/stylo/style/tests/lynx_*.rs; do
@@ -106,9 +128,114 @@ jobs:
           cargo test --manifest-path vendor/stylo/Cargo.toml -p stylo --features lynx $targets
 
       - name: Doctests
+        if: ${{ !cancelled() }}
         run: cargo test --doc
 
+  # Every workspace test with coverage, then what only macOS can check, in one
+  # job on the self-hosted Mac, which keeps one Cargo target directory per
+  # runner instance between jobs. The tests ran as two shards while they were
+  # on hosted runners; the Mac runs the whole workspace in one instrumented
+  # build, and each test binary uses all its cores. The runner must not run a
+  # fork's code, so a fork's pull request gets a hosted macOS runner and builds
+  # from nothing.
+  test:
+    name: test + coverage + macOS clippy (macOS)
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","lynx-vello-macos-gpu"]') || 'macos-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Keep Cargo's build output on the self-hosted runner
+        # Outside the checkout, which `actions/checkout` cleans, and one
+        # directory per runner instance, so two instances on the machine never
+        # wait on each other's build lock.
+        if: runner.environment == 'self-hosted'
+        run: |
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+          echo "CARGO_TARGET_DIR=$HOME/.cache/lynx-vello/target/$RUNNER_NAME" >> "$GITHUB_ENV"
+
+      - name: Set up workspace JavaScript
+        uses: ./.github/actions/setup-javascript
+        with:
+          fixtures: true
+          # `crates/bobcat-source/tests/web_core_e2e.rs` boots the corpus.
+          corpus: true
+
+      - name: Install pinned toolchain
+        run: rustup toolchain install
+
+      # No Homebrew LLVM: nothing here targets wasm32, and Apple's clang builds
+      # QuickJS for the host. The `browser` job installs LLVM 22 for the
+      # wasm32 C objects.
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+
+      - name: Install gpg for the Codecov uploader
+        # codecov-action verifies the uploader it downloads with gpg and stops
+        # when gpg is missing. Hosted images have it; the self-hosted Mac gets
+        # it from Homebrew the first time.
+        if: runner.environment == 'self-hosted'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+        run: command -v gpg >/dev/null || brew install gnupg
+
+      - name: Tests + coverage
+        # Per-crate coverage is Codecov's job (`codecov.yml` names the
+        # components); there is no coverage threshold in this workflow.
+        run: >-
+          cargo llvm-cov --workspace
+          --lcov --output-path lcov.info
+          --ignore-filename-regex '(^|/)vendor(/|$)'
+
+      # A golden that differs leaves `-expected`/`-actual`/`-diff` PNGs beside
+      # its golden directory (`crates/*/tests/artifacts`); keep them, so a
+      # rendering that differs only on this runner can be read.
+      - name: Upload golden diffs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-diffs
+          path: crates/*/tests/artifacts/
+          if-no-files-found: ignore
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: lcov.info
+          fail_ci_if_error: true
+
+      # The steps below run whatever happened above, so a failing test does
+      # not hide a lint, and the other way round.
+      - name: Clippy (macOS)
+        # The `checks` job lints on Linux, where the code behind
+        # `target_os = "macos"` is compiled out: `bobcat-cli`'s `cli/macos.rs`
+        # and the macOS paths in `bobcat-resources`, `terminus`, `seldon` and
+        # `bobcat-source`.
+        if: ${{ !cancelled() }}
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Independent `cli` embedder feature
+        # `cli` alone is the one feature set only macOS can check: it pulls in
+        # winit and `cli/macos.rs`. `server` alone, and no feature at all,
+        # compile the same everywhere; the `checks` job checks them.
+        if: ${{ !cancelled() }}
+        run: cargo clippy --locked -p bobcat-cli --no-default-features --features cli --all-targets --no-deps -- -D warnings
+
+      - name: APFS worktree cache hook
+        # The tests skip themselves anywhere but macOS.
+        if: ${{ !cancelled() }}
+        run: python3 .github/scripts/test-worktree-cow.py -v
+
       - name: Devtools feature tests
+        # Here rather than in `checks`: `gpu_pixels` needs a GPU adapter, which
+        # the hosted Ubuntu runner does not have.
+        #
         # Only the feature's own tests, not the crates' whole suites a second
         # time. Both invocations select the same packages and features, so the
         # second builds nothing the first did not. The first runs the unit
@@ -118,99 +245,13 @@ jobs:
         # quickjs-rust-bridge's `bytecode_abi::tests`) and the highlight case of
         # terminus's `tests/gpu_pixels.rs`; the second runs
         # quickjs-rust-bridge's `tests/devtools.rs` and terminus's
-        # `tests/matched_styles.rs` in full. No coverage: the `test` shards
-        # already measure these crates without the feature.
+        # `tests/matched_styles.rs` in full. No coverage: the coverage run
+        # above already measures these crates without the feature.
+        if: ${{ !cancelled() }}
         run: |
           select="-p bobcat-core -p terminus -p quickjs-rust-bridge --features bobcat-core/devtools,terminus/devtools,quickjs-rust-bridge/devtools,quickjs-rust-bridge/bytecode-abi"
           cargo test $select --lib --test gpu_pixels -- devtools highlight bytecode_abi
           cargo test $select --test devtools --test matched_styles
-
-  # One runner used to do the lint builds, the instrumented build and every
-  # test in sequence. The test run is dominated by two binaries, one in each
-  # shard: bobcat-source's `web_core_e2e` in `runtime` and terminus's lib
-  # tests in `engine`. `.github/scripts/ci-shards.py` holds the split.
-  #
-  # Each shard selects part of the workspace. With the two variables below
-  # Cargo resolves features over the whole workspace anyway, so `terminus`
-  # keeps `painter-test-utils`, which bobcat-core's dev-dependency turns on in
-  # a whole-workspace build. `ci-shards.py check` in the `checks` job verifies
-  # this from Cargo's unit graph.
-  test:
-    name: test + coverage (macOS, ${{ matrix.shard }})
-    runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [engine, runtime]
-    env:
-      CARGO_UNSTABLE_FEATURE_UNIFICATION: "true"
-      CARGO_RESOLVER_FEATURE_UNIFICATION: workspace
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Set up workspace JavaScript
-        uses: ./.github/actions/setup-javascript
-        with:
-          fixtures: true
-          # The `runtime` shard runs bobcat-source's tests, so it is the one
-          # that needs the corpus `crates/bobcat-source/tests/web_core_e2e.rs`
-          # boots.
-          corpus: ${{ matrix.shard == 'runtime' }}
-
-      - name: Install pinned toolchain
-        run: rustup toolchain install
-
-      # No Homebrew LLVM, as in `checks`.
-      - uses: Swatinem/rust-cache@v2
-        with:
-          # Both shards restore one cache, since matrix jobs share the
-          # job-based key. Only `runtime` saves it, because it compiles every
-          # dependency `engine` does, with the same features. Main only, as in
-          # `checks`.
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 'runtime' }}
-
-      - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-llvm-cov
-
-      - name: Tests + coverage
-        # One instrumented build and one run of this shard's tests. Per-crate
-        # coverage is Codecov's job (`codecov.yml` names the components); there
-        # is no coverage threshold in this workflow.
-        #
-        # The selection is assigned first: inside the cargo command a failed
-        # `$(...)` would leave no selection, and cargo-llvm-cov would then run
-        # the whole workspace in both shards.
-        run: |
-          select="$(python3 .github/scripts/ci-shards.py tests ${{ matrix.shard }})"
-          cargo llvm-cov $select \
-            --lcov --output-path lcov.info \
-            --ignore-filename-regex '(^|/)vendor(/|$)'
-
-      # A golden that differs leaves `-expected`/`-actual`/`-diff` PNGs beside
-      # its golden directory (`crates/*/tests/artifacts`); keep them, so a
-      # rendering that differs only on this runner can be read. One artifact
-      # per shard: two jobs cannot upload one artifact name.
-      - name: Upload golden diffs
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: golden-diffs-${{ matrix.shard }}
-          path: crates/*/tests/artifacts/
-          if-no-files-found: ignore
-
-      - name: Upload coverage to Codecov
-        # Codecov merges the uploads of one commit; `codecov.yml` waits for
-        # both shards before it reports.
-        uses: codecov/codecov-action@v5
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: lcov.info
-          name: ${{ matrix.shard }}
-          fail_ci_if_error: true
 
   browser:
     name: threaded Wasm + Pages build (Ubuntu)
@@ -352,62 +393,6 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@v5
 
-  linux-embedders:
-    name: native Bobcat embedders type-check + clippy (Ubuntu)
-    runs-on: ubuntu-26.04
-    env:
-      CC: clang-22
-      CXX: clang++-22
-    steps:
-      # The CLI, HTTP server, and their source adapter are the native workspace
-      # products no other job compiles on Linux. The macOS `checks` and `test`
-      # jobs build them there; the Ubuntu benchmark jobs build
-      # terminus/seldon/quickjs-rust-bridge through their bench targets but never
-      # reach these embedders, which nothing depends on. Without this job the
-      # headless runners — the modes Linux hosts actually run — have no gate
-      # compiling them at all.
-      #
-      # No tests: both native runners have end-to-end GPU screenshot cases,
-      # and a hosted runner has no adapter.
-      - uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Set up workspace JavaScript
-        uses: ./.github/actions/setup-javascript
-        with:
-          fixtures: true
-
-      - name: Install pinned toolchain
-        run: rustup toolchain install
-
-      - name: Install system dependencies
-        # libfontconfig1-dev is a build-time dependency of parley's `system`
-        # font source, which the CLI reaches through terminus.
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes clang-22 llvm-22 libfontconfig1-dev
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          shared-key: linux-embedders
-
-      - name: Clippy
-        run: >-
-          cargo clippy
-          -p bobcat-source
-          -p bobcat-cli
-          --all-targets --no-deps -- -D warnings
-
-      - name: Independent embedder features
-        # Each feature set on its own, headless. The `checks` job checks `cli`
-        # alone as well, for the winit half that only exists there.
-        run: |
-          cargo clippy --locked -p bobcat-cli --no-default-features --all-targets --no-deps -- -D warnings
-          cargo clippy --locked -p bobcat-cli --no-default-features --features cli --all-targets --no-deps -- -D warnings
-          cargo clippy --locked -p bobcat-cli --no-default-features --features server --all-targets --no-deps -- -D warnings
-
   typescript:
     name: TypeScript workspace type-check + emit + Element PAPI tests (Ubuntu)
     runs-on: ubuntu-latest
@@ -441,25 +426,40 @@ jobs:
       - name: Build the Lynx Explorer pages
         run: pnpm build:explorer
 
+  # The walltime series is measured on the self-hosted Linux runner and nowhere
+  # else: no other job targets its label, and it runs one job at a time, so
+  # nothing else runs on the machine while a benchmark is timed. It moved
+  # there from the self-hosted Mac, whose results varied too much between runs
+  # of one commit; the series restarted with the move.
   walltime-benchmarks:
-    name: bench (CodSpeed walltime, macOS)
+    name: bench (CodSpeed walltime, Linux)
+    # Same-repository branches only: the runner keeps state between jobs and
+    # must not run a fork's code.
     if: >-
       github.event_name == 'push' ||
       github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, macOS, ARM64, lynx-vello-macos-gpu]
+    runs-on: [self-hosted, Linux, X64, lynx-vello-linux-gpu]
     timeout-minutes: 180
     concurrency:
-      group: lynx-vello-macos-walltime-${{ github.event.pull_request.number || github.ref }}
+      group: lynx-vello-linux-walltime-${{ github.event.pull_request.number || github.ref }}
       cancel-in-progress: true
     env:
-      CARGO_TARGET_DIR: /Users/admin/.cache/lynx-vello-cargo-target
-      HOMEBREW_NO_AUTO_UPDATE: 1
-      PATH: /Users/admin/.cargo/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
-      WGPU_BACKEND: metal
+      # The runner has Ubuntu's clang-22, llvm-22 and libfontconfig1-dev
+      # installed, as the `memory-benchmarks` job installs them.
+      CC: clang-22
+      CXX: clang++-22
+      WGPU_BACKEND: vulkan
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      - name: Keep Cargo's build output on the self-hosted runner
+        # Outside the checkout, which `actions/checkout` cleans: each job
+        # rebuilds only what changed since the last one.
+        run: |
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "CARGO_TARGET_DIR=$HOME/.cache/lynx-vello/target/$RUNNER_NAME" >> "$GITHUB_ENV"
 
       - name: Set up workspace JavaScript
         uses: ./.github/actions/setup-javascript
@@ -469,21 +469,15 @@ jobs:
       - name: Install pinned toolchain
         run: rustup toolchain install
 
-      - name: Install LLVM 22 from Homebrew
-        # Kept on this runner alone: the compiler that builds QuickJS's C
-        # objects is part of what the walltime series has been measuring.
-        run: |
-          brew install llvm@22
-          echo "CC=$(brew --prefix llvm@22)/bin/clang" >> "$GITHUB_ENV"
-          echo "CXX=$(brew --prefix llvm@22)/bin/clang++" >> "$GITHUB_ENV"
-
       - name: Install cargo-codspeed 5
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-codspeed@5
 
       - name: Build benchmarks
-        run: cargo codspeed build -m walltime
+        # `-j8`: a fat-LTO bench link can take about 4 GiB (docs/lto.md), and
+        # eight at once fit in the runner's 48 GB where sixteen might not.
+        run: cargo codspeed build -m walltime -j8
 
       - name: Run benchmarks (CodSpeed, walltime)
         uses: CodSpeedHQ/action@v4

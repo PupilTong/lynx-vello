@@ -13,7 +13,6 @@ use bobcat_core::{
     MediaErrorKind, MediaEvent, MediaSettings, PictureFrame, PictureId, PictureKey, PlaybackReport,
     PlaybackRequest,
 };
-use url::Url;
 use vant::media::{Media, MediaError, MediaPlayer, MediaSink, MediaSource};
 use vant::{NoStore, Parts, Platform};
 
@@ -519,5 +518,4 @@ fn the_native_platform_plays_a_registered_clip() {
     let taken = view.take_frame(picture).expect("the first frame");
     let pixels = taken.frame.into_pixels();
     assert_eq!((pixels.width, pixels.height), (64, 48));
-    let _ = Url::parse(CLIP);
 }

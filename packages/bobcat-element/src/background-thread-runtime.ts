@@ -452,7 +452,7 @@ function receiveMessage(message: FromMainThread): void | Promise<void> {
       app[message.method]?.apply(app, message.args);
       break;
     case "sendGlobalEvent":
-      emitter.emit(message.name, message.args);
+      GlobalEventEmitter.emitOrKeep(emitter, message.name, message.args);
       break;
     case "callLepusMethodResult":
       return receiveLepusResult(message);
