@@ -7,6 +7,8 @@ use bobcat_core::ModuleBytecode;
 use super::*;
 use crate::ResourcesConfig;
 
+static FLUSHES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn compiled_module(name: &str, source: &str) -> ModuleBytecode {
     let runtime = quickjs_rust_bridge::Runtime::new().unwrap();
     let compiler = runtime.create_context().unwrap();
@@ -771,8 +773,6 @@ mod code_cache {
 
     use super::*;
     use crate::{DiskCacheConfig, NativePlatform, flush_code_cache};
-
-    static FLUSHES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     struct TempDir(PathBuf);
 
@@ -1596,8 +1596,7 @@ mod registered_text {
             ArtifactCache, ArtifactConfig, ArtifactKey, Artifacts, SourceDigest, Variant,
         };
 
-        static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-        let _guard = LOCK.lock().await;
+        let _flushes = FLUSHES.lock().await;
 
         let dir = std::env::temp_dir().join(format!(
             "bobcat-resources-text-code-cache-{}",
@@ -2275,6 +2274,7 @@ fn register_cancel_test_assets(resources: &Resources) {
 
 #[tokio::test]
 async fn cancelling_all_fetch_waiters_aborts_before_install_and_clears_entry() {
+    let _flushes = FLUSHES.lock().await;
     let installer = Arc::new(ScriptInstaller {
         installed: Mutex::new(Vec::new()),
     });
