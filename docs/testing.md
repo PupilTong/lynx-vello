@@ -242,15 +242,19 @@ down.
 
 **Tests and coverage** run in one job (`test`) on the self-hosted Mac
 (`lynx-vello-macos-gpu`): one `cargo llvm-cov --workspace` and one upload to
-Codecov. Formatting, clippy, the stylo fork's Lynx tests and doctests run in
-the `checks` job on the same machine, which builds without coverage
-instrumentation. Walltime benchmarks are one job on the self-hosted Linux
-runner (`lynx-vello-linux-gpu`), which runs nothing else, so no other build or
-test shares the machine while a benchmark is timed. Both self-hosted runners
-keep Cargo's target directory between jobs, one per runner instance, and take
-jobs only from pushes to main and from pull requests whose branch is in this
-repository. A fork's pull request runs `checks` and `test` on hosted macOS
-runners, built from nothing, and no walltime benchmark.
+Codecov. The same job then runs what only macOS can check: `cargo clippy` over
+the code behind `target_os = "macos"`, bobcat-cli's `cli` feature alone, the
+APFS hook tests, and the devtools feature tests, whose `gpu_pixels` case needs
+a GPU adapter. Those steps run even when a test fails. Formatting, the Linux
+`cargo clippy` (which is also the headless embedders' gate), the stylo fork's
+Lynx tests and doctests run in the `checks` job on a hosted Ubuntu runner,
+which builds without coverage instrumentation. Walltime benchmarks are one job
+on the self-hosted Linux runner (`lynx-vello-linux-gpu`), which runs nothing
+else, so no other build or test shares the machine while a benchmark is timed.
+Both self-hosted runners keep Cargo's target directory between jobs, one per
+runner instance, and take jobs only from pushes to main and from pull requests
+whose branch is in this repository. A fork's pull request runs `test` on a
+hosted macOS runner, built from nothing, and no walltime benchmark.
 
 CI's test build covers the whole workspace, so `terminus` is built with
 `layout-test-utils` and `painter-test-utils`, which other members'
@@ -261,8 +265,9 @@ for `terminus` alone and builds it without them; set
 
 No workspace member enables the `devtools` features of `bobcat-core`,
 `terminus` and `quickjs-rust-bridge`, nor `quickjs-rust-bridge`'s
-`bytecode-abi`, so the `test` job does not build them. The `checks` job lints the three
-crates with those features in one `cargo clippy` invocation, and runs only the feature's own tests in two `cargo test`
+`bytecode-abi`, so the coverage build does not build them. The `checks` job
+lints the three crates with those features in one `cargo clippy` invocation,
+and the `test` job runs only the feature's own tests in two `cargo test`
 invocations that select the same packages and features, so the second builds
 nothing the first did not. The first, `--lib --test gpu_pixels -- devtools
 highlight bytecode_abi`, runs the unit tests whose path contains `devtools`,
