@@ -224,25 +224,10 @@ in `docs/css-paint-screenshot-matrix.md`.
 
 ## CI shards
 
-CI splits its two longest jobs across runners, and
-`.github/scripts/ci-shards.py` is the one place the split is written down.
+`.github/scripts/ci-shards.py` splits the memory benchmarks, the one part of
+CI that still runs as several jobs, and is the one place the split is written
+down.
 
-- **Tests and coverage** run as two macOS jobs (`test`) on the self-hosted
-  Mac; a fork's pull request runs them on hosted macOS runners. The `engine`
-  shard tests `terminus`, `seldon`, `prime-radiant` and `vant`; the `runtime` shard
-  tests every other workspace member, so a new crate is tested there without
-  being listed anywhere. Both set Cargo's unstable
-  `resolver.feature-unification = "workspace"` (through
-  `CARGO_UNSTABLE_FEATURE_UNIFICATION` and
-  `CARGO_RESOLVER_FEATURE_UNIFICATION`), which resolves features over the whole
-  workspace whichever packages a command selects. Without it the `engine` shard
-  would compile `terminus` without `painter-test-utils`, the feature
-  `bobcat-core`'s dev-dependency turns on in a whole-workspace build. The
-  `runtime` shard keeps the `engine` crates in its coverage report, because
-  `bobcat-core`'s tests execute their code, and Codecov merges the two uploads.
-  Locally, a plain `cargo test -p terminus` resolves features for `terminus`
-  alone and builds it without `layout-test-utils` and `painter-test-utils`; set
-  the two variables to build what CI builds.
 - **Memory benchmarks** run as three Ubuntu jobs. `ci-shards.py benches`
   assigns each package's bench targets to a shard from `cargo metadata`, largest
   package first, so a new bench target lands in a shard without being listed,
@@ -252,20 +237,30 @@ CI splits its two longest jobs across runners, and
   run into one report and requires that each benchmark run exactly once.
 - `ci-shards.py check` runs in the `checks` job and compares Cargo's unit
   graphs: every unit a shard builds must exist with the same features in the
-  unsharded build, and the shards together must cover every test and bench
-  target exactly once.
+  unsharded build, and the shards together must cover every bench target
+  exactly once.
 
-Walltime benchmarks stay one job, on the self-hosted Linux runner
-(`lynx-vello-linux-gpu`), which runs nothing else, so no other build or test
-shares the machine while a benchmark is timed. Formatting, clippy, the stylo
-fork's Lynx tests and doctests run in the `checks` job, which builds without
-coverage instrumentation, on the self-hosted Mac (`lynx-vello-macos-gpu`) like
-`test`. Both self-hosted runners keep Cargo's target directory between jobs,
-one per runner instance, and only take jobs from branches of this repository.
+**Tests and coverage** run in one job (`test`) on the self-hosted Mac
+(`lynx-vello-macos-gpu`): one `cargo llvm-cov --workspace` and one upload to
+Codecov. Formatting, clippy, the stylo fork's Lynx tests and doctests run in
+the `checks` job on the same machine, which builds without coverage
+instrumentation. Walltime benchmarks are one job on the self-hosted Linux
+runner (`lynx-vello-linux-gpu`), which runs nothing else, so no other build or
+test shares the machine while a benchmark is timed. Both self-hosted runners
+keep Cargo's target directory between jobs, one per runner instance, and take
+jobs only from pushes to main and from pull requests whose branch is in this
+repository: a fork's pull request runs no macOS job and no walltime benchmark.
+
+CI's test build covers the whole workspace, so `terminus` is built with
+`layout-test-utils` and `painter-test-utils`, which other members'
+dev-dependencies turn on. A plain `cargo test -p terminus` resolves features
+for `terminus` alone and builds it without them; set
+`CARGO_UNSTABLE_FEATURE_UNIFICATION=true` and
+`CARGO_RESOLVER_FEATURE_UNIFICATION=workspace` to build what CI builds.
 
 No workspace member enables the `devtools` features of `bobcat-core`,
 `terminus` and `quickjs-rust-bridge`, nor `quickjs-rust-bridge`'s
-`bytecode-abi`, so neither shard builds them. The `checks` job lints the three
+`bytecode-abi`, so the `test` job does not build them. The `checks` job lints the three
 crates with those features in one `cargo clippy` invocation, and runs only the feature's own tests in two `cargo test`
 invocations that select the same packages and features, so the second builds
 nothing the first did not. The first, `--lib --test gpu_pixels -- devtools

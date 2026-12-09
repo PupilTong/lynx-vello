@@ -1,27 +1,20 @@
 #!/usr/bin/env python3
-"""Splits CI's tests and memory benchmarks into shards, and checks the split.
+"""Splits CI's memory benchmarks into shards, and checks the split.
 
-CI runs the workspace's tests in two jobs and its memory benchmarks in several,
-because one runner doing every instrumented build, every test binary or every
-thin-LTO bench link in sequence was the longest part of a run. This script is
-the one place the split is written down; the workflow asks it for the flags of
-a shard instead of listing crates or bench targets itself.
+CI builds and runs its memory benchmarks in several jobs, because one hosted
+runner doing every fat-LTO bench link in sequence was the longest part of a
+run. This script is the one place the split is written down; the workflow asks
+it for the flags of a shard instead of listing bench targets itself.
 
-A shard must compile what the unsharded job compiled. Cargo resolves features
-over the packages a command selects, so selecting part of the workspace can
-compile a library with fewer features than a whole-workspace build does: the
-shard would then test or measure a library CI never built before. Two
-mechanisms keep the units identical, and `check` verifies both from Cargo's
-unit graph:
-
-- Test shards set FEATURE_UNIFICATION_ENV (Cargo's unstable `feature-unification
-  = "workspace"`), which makes Cargo resolve features over every workspace
-  member whatever the package selection is.
-- Bench shards keep `--workspace` and only name `--bench` targets, so the
-  package selection, and with it the feature resolution, does not change.
+A shard must compile what the unsharded build compiled. Cargo resolves
+features over the packages a command selects, so selecting part of the
+workspace can compile a library with fewer features than a whole-workspace
+build does: the shard would then measure a library CI never built. Each shard
+therefore keeps `--workspace` and only names `--bench` targets, so the package
+selection, and with it the feature resolution, does not change; `check`
+verifies this from Cargo's unit graph.
 
 Usage:
-  ci-shards.py tests engine|runtime    cargo-llvm-cov selection flags
   ci-shards.py benches INDEX TOTAL     --bench flags for shard INDEX (0-based)
   ci-shards.py check [--bench-shards N]
                                        compare every shard's unit graph with
@@ -36,24 +29,6 @@ import os
 import subprocess
 import sys
 
-# The `engine` test shard: the layout, paint and resource crates. Every other
-# workspace member, including a crate added later, is tested by `runtime`.
-#
-# `engine` selects these with `--package`, so its coverage report holds only
-# these crates; their tests never execute the other crates' code, so the report
-# loses nothing. `runtime` excludes them from the test run but keeps them in its
-# report, because bobcat-core's tests execute their code.
-ENGINE_CRATES = ["terminus", "seldon", "prime-radiant", "vant"]
-
-TEST_SHARDS = ["engine", "runtime"]
-
-# Set in the environment of the `test` jobs. With both, Cargo resolves features
-# over the whole workspace even when the command selects only some packages.
-FEATURE_UNIFICATION_ENV = {
-    "CARGO_UNSTABLE_FEATURE_UNIFICATION": "true",
-    "CARGO_RESOLVER_FEATURE_UNIFICATION": "workspace",
-}
-
 DEFAULT_BENCH_SHARDS = 3
 
 
@@ -67,31 +42,6 @@ def run_cargo(args: list[str], env: dict[str, str]) -> str:
     if result.returncode != 0:
         fail(f"`cargo {' '.join(args)}` failed:\n{result.stderr}")
     return result.stdout
-
-
-# --- test shards ------------------------------------------------------------
-
-
-def llvm_cov_selection(shard: str) -> list[str]:
-    """Flags that select a test shard for `cargo llvm-cov`."""
-    if shard == "engine":
-        return [flag for crate in ENGINE_CRATES for flag in ("--package", crate)]
-    if shard == "runtime":
-        return ["--workspace"] + [
-            flag for crate in ENGINE_CRATES for flag in ("--exclude-from-test", crate)
-        ]
-    fail(f"unknown test shard {shard!r}; expected one of {', '.join(TEST_SHARDS)}")
-    raise AssertionError
-
-
-def cargo_test_selection(shard: str) -> list[str]:
-    """The same selection in Cargo's own flags, as cargo-llvm-cov passes it on."""
-    if shard == "engine":
-        return [flag for crate in ENGINE_CRATES for flag in ("--package", crate)]
-    if shard == "runtime":
-        return ["--workspace"] + [flag for crate in ENGINE_CRATES for flag in ("--exclude", crate)]
-    fail(f"unknown test shard {shard!r}; expected one of {', '.join(TEST_SHARDS)}")
-    raise AssertionError
 
 
 # --- bench shards -----------------------------------------------------------
@@ -159,16 +109,15 @@ def bench_flags(index: int, total: int) -> list[str]:
 UnitKey = tuple[str, str, tuple[str, ...], str, str | None, str]
 
 
-def unit_graph(args: list[str], unify: bool) -> dict[UnitKey, set[tuple[str, ...]]]:
+def unit_graph(args: list[str]) -> dict[UnitKey, set[tuple[str, ...]]]:
     """Unit key -> every feature set Cargo compiles that unit with.
 
     One key can carry several feature sets (a crate built for the host and for
     the target, or as a build dependency), so comparisons are subset tests.
     """
-    env = {key: value for key, value in os.environ.items() if key not in FEATURE_UNIFICATION_ENV}
-    if unify:
-        env.update(FEATURE_UNIFICATION_ENV)
-    graph = json.loads(run_cargo([*args, "--unit-graph", "-Z", "unstable-options", "--locked"], env))
+    graph = json.loads(
+        run_cargo([*args, "--unit-graph", "-Z", "unstable-options", "--locked"], dict(os.environ))
+    )
     units: dict[UnitKey, set[tuple[str, ...]]] = {}
     for unit in graph["units"]:
         key = (
@@ -222,27 +171,8 @@ def coverage(label: str, reference: set, shards: dict[str, set]) -> list[str]:
     return problems
 
 
-def check_tests() -> tuple[list[str], list[str]]:
-    reference = unit_graph(["test", "--no-run", "--workspace"], unify=False)
-    problems: list[str] = []
-    summary: list[str] = []
-    test_units: dict[str, set] = {}
-    for shard in TEST_SHARDS:
-        graph = unit_graph(["test", "--no-run", *cargo_test_selection(shard)], unify=True)
-        problems += compare(f"test shard {shard}", reference, graph)
-        test_units[shard] = {key for key in graph if key[3] == "test"}
-        summary.append(
-            f"test shard {shard}: {len(graph)} units, {len(test_units[shard])} test units"
-        )
-    reference_tests = {key for key in reference if key[3] == "test"}
-    # A shard test unit outside the reference is already reported by compare().
-    problems += coverage("test units", reference_tests, test_units)
-    summary.append(f"unsharded test build: {len(reference)} units, {len(reference_tests)} test units")
-    return problems, summary
-
-
 def check_benches(total: int) -> tuple[list[str], list[str]]:
-    reference = unit_graph(["build", "--profile", "bench", "--workspace", "--benches"], unify=False)
+    reference = unit_graph(["build", "--profile", "bench", "--workspace", "--benches"])
     problems: list[str] = []
     summary: list[str] = []
     bench_units: dict[str, set] = {}
@@ -252,7 +182,7 @@ def check_benches(total: int) -> tuple[list[str], list[str]]:
             problems.append(f"{label}: no bench target assigned")
             continue
         flags = [flag for name in names for flag in ("--bench", name)]
-        graph = unit_graph(["build", "--profile", "bench", "--workspace", *flags], unify=False)
+        graph = unit_graph(["build", "--profile", "bench", "--workspace", *flags])
         problems += compare(label, reference, graph)
         bench_units[label] = {key for key in graph if "bench" in key[2]}
         summary.append(f"{label}: {len(graph)} units, {len(names)} bench targets: {' '.join(names)}")
@@ -267,8 +197,6 @@ def check_benches(total: int) -> tuple[list[str], list[str]]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    tests = commands.add_parser("tests", help="cargo-llvm-cov flags for a test shard")
-    tests.add_argument("shard", choices=TEST_SHARDS)
     benches = commands.add_parser("benches", help="--bench flags for a bench shard")
     benches.add_argument("index", type=int, help="0-based shard index")
     benches.add_argument("total", type=int, help="number of shards")
@@ -276,18 +204,13 @@ def main() -> int:
     check.add_argument("--bench-shards", type=int, default=DEFAULT_BENCH_SHARDS)
     args = parser.parse_args()
 
-    if args.command == "tests":
-        print(" ".join(llvm_cov_selection(args.shard)))
-        return 0
     if args.command == "benches":
         print(" ".join(bench_flags(args.index, args.total)))
         return 0
 
-    test_problems, test_summary = check_tests()
-    bench_problems, bench_summary = check_benches(args.bench_shards)
-    for line in test_summary + bench_summary:
+    problems, summary = check_benches(args.bench_shards)
+    for line in summary:
         print(line)
-    problems = test_problems + bench_problems
     if problems:
         print()
         print("The shards do not build what the unsharded jobs build:")
@@ -295,9 +218,9 @@ def main() -> int:
             print(f"  {problem}")
         print()
         print(
-            "A shard compiling a unit with other features tests or measures a library the\n"
-            "unsharded build never compiled. Fix the split in .github/scripts/ci-shards.py,\n"
-            "or the feature setup that makes the selection matter."
+            "A shard compiling a unit with other features measures a library the unsharded\n"
+            "build never compiled. Fix the split in .github/scripts/ci-shards.py, or the\n"
+            "feature setup that makes the selection matter."
         )
         return 1
     print("every shard unit exists in the unsharded build with the same features")

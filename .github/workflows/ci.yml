@@ -17,11 +17,14 @@ env:
 
 jobs:
   # `checks` and `test` run on the self-hosted Mac, which keeps one Cargo target
-  # directory per runner instance between jobs. A fork's pull request must not
-  # run on it, so it gets a hosted macOS runner and builds from nothing.
+  # directory per runner instance between jobs. The runner must not run a
+  # fork's code, so a fork's pull request has no macOS job.
   checks:
     name: fmt + clippy + doctests (macOS)
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","lynx-vello-macos-gpu"]') || 'macos-latest' }}
+    if: >-
+      github.event_name == 'push' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, macOS, ARM64, lynx-vello-macos-gpu]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,7 +34,6 @@ jobs:
         # Outside the checkout, which `actions/checkout` cleans, and one
         # directory per runner instance, so two instances on the machine never
         # wait on each other's build lock.
-        if: runner.environment == 'self-hosted'
         run: |
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
@@ -40,7 +42,7 @@ jobs:
       - name: Set up workspace JavaScript
         uses: ./.github/actions/setup-javascript
         with:
-          # No corpus: only the `runtime` test shard reads it, and the
+          # No corpus: only the `test` job reads it, and the
           # `linux-embedders` job already shows that `cargo clippy
           # --all-targets` compiles without it.
           fixtures: true
@@ -85,15 +87,14 @@ jobs:
         # on a third appearing, or on a recorded one going away unnoticed.
         run: python3 .github/scripts/check-bench-feature-parity.py
 
-      - name: CI shards build what the unsharded jobs built
-        # The `test` and `memory-benchmarks` jobs each select part of the
-        # workspace. This compares Cargo's unit graph of every shard with the
-        # graph of the unsharded `cargo test --workspace` and `cargo build
-        # --benches` builds: a unit the unsharded build does not have, or one
-        # compiled with other features, would mean a shard tests or measures a
-        # different build. It also fails unless every test unit and every bench
-        # target belongs to exactly one shard. Only unit graphs are computed;
-        # nothing is compiled.
+      - name: Memory-benchmark shards build what the unsharded build built
+        # Each `memory-benchmarks` job builds part of the bench targets. This
+        # compares Cargo's unit graph of every shard with the graph of the
+        # unsharded `cargo build --benches`: a unit the unsharded build does
+        # not have, or one compiled with other features, would mean a shard
+        # measures a different build. It also fails unless every bench target
+        # belongs to exactly one shard. Only unit graphs are computed; nothing
+        # is compiled.
         run: python3 .github/scripts/ci-shards.py check
 
       - name: Stylo fork Lynx tests
@@ -120,41 +121,28 @@ jobs:
         # quickjs-rust-bridge's `bytecode_abi::tests`) and the highlight case of
         # terminus's `tests/gpu_pixels.rs`; the second runs
         # quickjs-rust-bridge's `tests/devtools.rs` and terminus's
-        # `tests/matched_styles.rs` in full. No coverage: the `test` shards
-        # already measure these crates without the feature.
+        # `tests/matched_styles.rs` in full. No coverage: the `test` job
+        # already measures these crates without the feature.
         run: |
           select="-p bobcat-core -p terminus -p quickjs-rust-bridge --features bobcat-core/devtools,terminus/devtools,quickjs-rust-bridge/devtools,quickjs-rust-bridge/bytecode-abi"
           cargo test $select --lib --test gpu_pixels -- devtools highlight bytecode_abi
           cargo test $select --test devtools --test matched_styles
 
-  # One runner used to do the lint builds, the instrumented build and every
-  # test in sequence. The test run is dominated by two binaries, one in each
-  # shard: bobcat-source's `web_core_e2e` in `runtime` and terminus's lib
-  # tests in `engine`. `.github/scripts/ci-shards.py` holds the split.
-  #
-  # Each shard selects part of the workspace. With the two variables below
-  # Cargo resolves features over the whole workspace anyway, so `terminus`
-  # keeps `painter-test-utils`, which bobcat-core's dev-dependency turns on in
-  # a whole-workspace build. `ci-shards.py check` in the `checks` job verifies
-  # this from Cargo's unit graph.
+  # Every workspace test with coverage, in one job. It ran as two shards while
+  # it was on hosted runners; the self-hosted Mac runs the whole workspace in
+  # one instrumented build, and each test binary uses all its cores.
   test:
-    name: test + coverage (macOS, ${{ matrix.shard }})
-    # The self-hosted Mac, with a hosted fallback for forks, as in `checks`.
-    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","lynx-vello-macos-gpu"]') || 'macos-latest' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [engine, runtime]
-    env:
-      CARGO_UNSTABLE_FEATURE_UNIFICATION: "true"
-      CARGO_RESOLVER_FEATURE_UNIFICATION: workspace
+    name: test + coverage (macOS)
+    if: >-
+      github.event_name == 'push' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, macOS, ARM64, lynx-vello-macos-gpu]
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
 
       - name: Keep Cargo's build output on the self-hosted runner
-        if: runner.environment == 'self-hosted'
         run: |
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
@@ -164,10 +152,8 @@ jobs:
         uses: ./.github/actions/setup-javascript
         with:
           fixtures: true
-          # The `runtime` shard runs bobcat-source's tests, so it is the one
-          # that needs the corpus `crates/bobcat-source/tests/web_core_e2e.rs`
-          # boots.
-          corpus: ${{ matrix.shard == 'runtime' }}
+          # `crates/bobcat-source/tests/web_core_e2e.rs` boots the corpus.
+          corpus: true
 
       - name: Install pinned toolchain
         run: rustup toolchain install
@@ -180,39 +166,29 @@ jobs:
           tool: cargo-llvm-cov
 
       - name: Tests + coverage
-        # One instrumented build and one run of this shard's tests. Per-crate
-        # coverage is Codecov's job (`codecov.yml` names the components); there
-        # is no coverage threshold in this workflow.
-        #
-        # The selection is assigned first: inside the cargo command a failed
-        # `$(...)` would leave no selection, and cargo-llvm-cov would then run
-        # the whole workspace in both shards.
-        run: |
-          select="$(python3 .github/scripts/ci-shards.py tests ${{ matrix.shard }})"
-          cargo llvm-cov $select \
-            --lcov --output-path lcov.info \
-            --ignore-filename-regex '(^|/)vendor(/|$)'
+        # Per-crate coverage is Codecov's job (`codecov.yml` names the
+        # components); there is no coverage threshold in this workflow.
+        run: >-
+          cargo llvm-cov --workspace
+          --lcov --output-path lcov.info
+          --ignore-filename-regex '(^|/)vendor(/|$)'
 
       # A golden that differs leaves `-expected`/`-actual`/`-diff` PNGs beside
       # its golden directory (`crates/*/tests/artifacts`); keep them, so a
-      # rendering that differs only on this runner can be read. One artifact
-      # per shard: two jobs cannot upload one artifact name.
+      # rendering that differs only on this runner can be read.
       - name: Upload golden diffs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: golden-diffs-${{ matrix.shard }}
+          name: golden-diffs
           path: crates/*/tests/artifacts/
           if-no-files-found: ignore
 
       - name: Upload coverage to Codecov
-        # Codecov merges the uploads of one commit; `codecov.yml` waits for
-        # both shards before it reports.
         uses: codecov/codecov-action@v5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: lcov.info
-          name: ${{ matrix.shard }}
           fail_ci_if_error: true
 
   browser:

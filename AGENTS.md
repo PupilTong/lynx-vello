@@ -357,6 +357,6 @@ The rest is in `docs/testing.md`; read the part that matches the work:
 - **Benchmarks measure a debug-instrumented terminus** and **Benchmarks are
   only the `benches/` targets** — before changing a bench target, a `bench`
   key in a manifest, or a dev-dependency feature.
-- **CI shards** — before adding a crate, a bench target or a CI job.
+- **CI shards** — before adding a bench target or a CI job.
 - **Restricted-environment troubleshooting** — when a GPU adapter, a Git
   operation or the wasm32 target fails inside a sandbox.

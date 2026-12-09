@@ -1560,7 +1560,7 @@ Decisions the standard leaves open, or where this differs from it:
 The tests are `tests/canvas_draw.rs` and `tests/canvas_text.rs`, against the
 link. The text tests use the Ahem font from `crates/seldon/tests/fixtures`;
 both need a GPU adapter, as every screenshot test does, and run in CI's
-`engine` shard with the rest of terminus's tests.
+`test` job with the rest of terminus's tests.
 
 ## Canvas surfaces
 
