@@ -3,19 +3,20 @@
 //! Built on the thread that owns the window, because creating a surface
 //! from a window handle is a main-thread-only call on macOS; that thread
 //! also draws, so the stack is never handed anywhere. Every frame renders
-//! straight into the acquired swap-chain image, a redraw of an unchanged
-//! composition included, and a capture renders into a texture made for its
-//! readback and dropped after it, so the window holds no window-sized
-//! texture of its own. A kept copy would turn those redraws into blits, but
-//! it would stay allocated for the window's life after the first one, and
-//! discarding an acquired image instead of presenting it is not supported on
-//! every backend.
+//! straight into the acquired swap-chain image, and a capture renders into a
+//! texture made for its readback and dropped after it, so the window holds no
+//! window-sized texture of its own. The painter acquires no image for a frame
+//! whose composition the window already shows; a redraw for a drawable that
+//! may be lost or stale renders the composed list again. A kept copy would
+//! turn those redraws into blits, but it would stay allocated for the
+//! window's life after the first one.
 //!
-//! A frame acquires its swap-chain image first. On `PresentMode::AutoVsync`
-//! the swap chain hands over an image only once one is free, so acquiring
-//! is where back-pressure lands; waiting up front puts the whole frame, the
-//! clock reading included, on the near side of that pipeline, so what is
-//! sampled is the frame being produced for the next refresh.
+//! A frame that renders acquires its swap-chain image first. On
+//! `PresentMode::AutoVsync` the swap chain hands over an image only once one
+//! is free, so acquiring is where back-pressure lands; waiting up front puts
+//! the whole frame, the clock reading included, on the near side of that
+//! pipeline, so what is sampled is the frame being produced for the next
+//! refresh.
 //!
 //! The surface is created on the instance of the process's [`SharedGpu`]
 //! and drawn with its device, so a window renders on the features and limits
@@ -62,6 +63,8 @@ pub(super) struct WindowGraphics {
     filters: FilterTextures,
     vectors: VectorTextures,
     fragments: FragmentTextures,
+    #[cfg(all(test, target_os = "macos", feature = "painter-test-utils"))]
+    pub(super) presents: u64,
 }
 
 struct WindowSurface {
@@ -131,6 +134,8 @@ impl WindowGraphics {
             filters: FilterTextures::default(),
             vectors: VectorTextures::default(),
             fragments: FragmentTextures::default(),
+            #[cfg(all(test, target_os = "macos", feature = "painter-test-utils"))]
+            presents: 0,
         })
     }
 
@@ -201,6 +206,10 @@ impl WindowGraphics {
             .render_to_texture(scene, &output_view, width, height, CANVAS)
             .map_err(|error| PainterError::Render(error.to_string()))?;
         self.gpu.present(surface_texture);
+        #[cfg(all(test, target_os = "macos", feature = "painter-test-utils"))]
+        {
+            self.presents += 1;
+        }
         if reconfigure_after {
             self.reconfigure();
         }

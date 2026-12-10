@@ -13,9 +13,20 @@
 //!
 //! Becoming visible asks for a frame only after being occluded: a host
 //! reports the occlusion state on every change of it, showing a window
-//! included, and a window that was never occluded held no frame back. A
-//! window keeps no copy of what it presented, so a redraw of an unchanged
-//! composition and a capture render the composed list again.
+//! included, and a window that was never occluded held no frame back.
+//!
+//! A window frame whose compose key and animation samples equal what the
+//! window last presented takes no swap-chain image and renders nothing: it
+//! only samples, so an animation's delay or a `steps()` hold costs no render.
+//! Leaving an acquired image unpresented would not do the same, because
+//! wgpu's Vulkan swap chain keeps a discarded image acquired. The check reads
+//! the clock without waiting on the swap chain, and is skipped while a scroll
+//! moves, since that frame's own ticks change the key; a frame that renders
+//! acquires first and reads the clock after. A redraw that exists because the
+//! drawable may be lost or stale (an attach, `refresh`, a resize, the end of an
+//! occlusion, lost pixels, a capture that composed what the window has not
+//! presented) still renders, and since the window keeps no copy of what it
+//! presented, such a redraw and a capture render the composed list again.
 
 mod gesture;
 mod graphics;
@@ -557,6 +568,7 @@ pub struct Painter {
     scroll_intents: ScrollIntents,
     composed: Option<(ComposeKey, FrameSize)>,
     composed_animations: Option<SampledAnimations>,
+    shows_composed: Cell<bool>,
     composed_uses_frame_scene: bool,
     composed_scene: DisplayList,
     composed_filters: Vec<Option<Texture>>,
@@ -581,7 +593,7 @@ impl fmt::Debug for Painter {
 
 #[must_use = "a window frame is presented by `Painter::finish_draw`"]
 pub struct WindowFrame {
-    acquired: AcquiredFrame,
+    acquired: Option<AcquiredFrame>,
     frame: Arc<CommittedFrame>,
     now: f64,
 }
@@ -1342,6 +1354,7 @@ impl Painter {
             scroll_intents: ScrollIntents::new(),
             composed: None,
             composed_animations: None,
+            shows_composed: Cell::new(false),
             composed_uses_frame_scene: false,
             composed_scene: DisplayList::new(),
             composed_filters: Vec::new(),
@@ -1484,6 +1497,7 @@ impl Painter {
     pub fn forget_target(&mut self) {
         self.composed = None;
         self.composed_animations = None;
+        self.shows_composed.set(false);
         self.composed_uses_frame_scene = false;
         self.composed_filters.clear();
         self.composed_vectors.clear();
@@ -1537,7 +1551,7 @@ impl Painter {
             .on_input(event, target, at, host, &mut decisions);
         self.apply_decisions(&mut decisions, frame, at, emits);
         if self.gesture.needs_frame() || self.scroll_intents.generation != generation {
-            self.refresh();
+            self.redraw_pending.set(true);
         }
         at
     }
@@ -1622,6 +1636,7 @@ impl Painter {
     }
 
     pub fn refresh(&self) {
+        self.shows_composed.set(false);
         self.redraw_pending.set(true);
     }
 
@@ -1668,7 +1683,7 @@ impl Painter {
             self.lost_pixels = lost;
             if !self.images.is_stale() {
                 self.images.mark_stale();
-                self.redraw_pending.set(true);
+                self.refresh();
             }
         }
     }
@@ -1712,6 +1727,7 @@ impl Painter {
                 let scene =
                     cached_scene(self.composed_uses_frame_scene, &self.composed_scene, frame);
                 let rendered = graphics.render_and_present(scene, acquired);
+                self.shows_composed.set(rendered.is_ok());
                 self.sync_lost_pixels();
                 rendered?;
             }
@@ -1750,6 +1766,7 @@ impl Painter {
             }
         };
         let scene = cached_scene(uses_frame_scene, composed_scene, frame);
+        let presents = acquired.is_some();
         let rendered = match acquired {
             Some(acquired) => {
                 let Output::Window(graphics) = output else {
@@ -1759,6 +1776,7 @@ impl Painter {
             }
             None => output.render(scene, size),
         };
+        self.shows_composed.set(presents && rendered.is_ok());
         self.sync_lost_pixels();
         match rendered {
             Ok(()) => {
@@ -1778,31 +1796,69 @@ impl Painter {
         }
     }
 
+    fn key_of(&self, frame: &CommittedFrame) -> ComposeKey {
+        (
+            frame.commit_id(),
+            self.scroll_intents.generation,
+            self.images.revision(),
+        )
+    }
+
+    fn shows(&self, frame: &CommittedFrame, now: f64) -> bool {
+        if !self.shows_composed.get()
+            || self.composed != Some((self.key_of(frame), self.frame_size))
+        {
+            return false;
+        }
+        !frame.has_live_curves()
+            || self.composed_animations.as_ref()
+                == Some(&frame.sample_composed_animations(
+                    &|slot| self.scroll_intents.offset_for(slot.node),
+                    Some(now),
+                ))
+    }
+
+    fn acquire(&mut self) -> Result<Option<AcquiredFrame>, PainterError> {
+        let size = self.frame_size;
+        let Output::Window(graphics) = &mut self.output else {
+            return Ok(None);
+        };
+        match graphics.acquire(size) {
+            Ok(FrameAcquisition::Ready(acquired)) => Ok(Some(acquired)),
+            Ok(FrameAcquisition::Retry) => {
+                self.refresh();
+                Ok(None)
+            }
+            Err(error) => {
+                self.render_failed = true;
+                Err(error)
+            }
+        }
+    }
+
     pub fn begin_draw(&mut self) -> Result<Option<WindowFrame>, PainterError> {
-        if self.occluded {
+        if self.occluded || !self.presents_to_window() {
             return Ok(None);
         }
         let Some(frame) = self.frame.clone() else {
             return Ok(None);
         };
-        let size = self.frame_size;
-        let Output::Window(graphics) = &mut self.output else {
+        if !self.scroll_intents.moves(&frame) {
+            let now = self.clock.now_seconds();
+            if self.shows(&frame, now) {
+                return Ok(Some(WindowFrame {
+                    acquired: None,
+                    frame,
+                    now,
+                }));
+            }
+        }
+        let Some(acquired) = self.acquire()? else {
             return Ok(None);
-        };
-        let acquired = match graphics.acquire(size) {
-            Ok(FrameAcquisition::Ready(acquired)) => acquired,
-            Ok(FrameAcquisition::Retry) => {
-                self.refresh();
-                return Ok(None);
-            }
-            Err(error) => {
-                self.render_failed = true;
-                return Err(error);
-            }
         };
         let now = self.clock.now_seconds();
         Ok(Some(WindowFrame {
-            acquired,
+            acquired: Some(acquired),
             frame,
             now,
         }))
@@ -1814,11 +1870,17 @@ impl Painter {
             frame,
             now,
         } = window_frame;
-        let key: ComposeKey = (
-            frame.commit_id(),
-            self.scroll_intents.generation,
-            self.images.revision(),
-        );
+        let key = self.key_of(&frame);
+        let acquired = match acquired {
+            Some(acquired) => acquired,
+            None if self.shows_composed.get() && self.composed == Some((key, self.frame_size)) => {
+                return Ok(());
+            }
+            None => match self.acquire()? {
+                Some(acquired) => acquired,
+                None => return Ok(()),
+            },
+        };
         let animation_now = frame.has_live_curves().then_some(now);
         let rendered =
             match self.render_frame_with(&frame, key, animation_now, false, Some(acquired)) {
@@ -1841,11 +1903,7 @@ impl Painter {
         let Some(frame) = self.frame.clone() else {
             return Ok(false);
         };
-        let key: ComposeKey = (
-            frame.commit_id(),
-            self.scroll_intents.generation,
-            self.images.revision(),
-        );
+        let key = self.key_of(&frame);
         let animation_now = frame.has_live_curves().then_some(now);
         let Some(rendered) = self.render_frame(&frame, key, animation_now, force)? else {
             return Ok(false);
@@ -1897,11 +1955,7 @@ impl Painter {
             return Err(awaited());
         }
         if let Some(frame) = self.frame.clone() {
-            let key: ComposeKey = (
-                frame.commit_id(),
-                self.scroll_intents.generation,
-                self.images.revision(),
-            );
+            let key = self.key_of(&frame);
             let animation_now = frame.has_live_curves().then_some(now);
             self.render_frame(&frame, key, animation_now, false)?;
         }
@@ -2332,44 +2386,139 @@ mod painter_tests {
     }
 
     #[cfg(target_os = "macos")]
+    fn window_painter(layer: &objc2_quartz_core::CAMetalLayer, size: super::FrameSize) -> Painter {
+        use objc2_quartz_core::CAMetalLayer;
+
+        use super::graphics::WindowGraphics;
+        use super::{Output, Viewport};
+        use crate::render::gpu::SharedGpu;
+
+        let shared = SharedGpu::offscreen().expect("a usable GPU adapter is mandatory");
+        let instance = shared.instance().clone();
+        #[expect(
+            unsafe_code,
+            reason = "wgpu takes a bare CAMetalLayer as a raw pointer"
+        )]
+        // SAFETY: `layer` outlives the returned painter, which owns the surface.
+        let surface = unsafe {
+            instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(
+                std::ptr::from_ref::<CAMetalLayer>(layer).cast_mut().cast(),
+            ))
+        }
+        .expect("wgpu builds a surface over a CAMetalLayer");
+        let gpu = pollster::block_on(SharedGpu::presenting(Some(shared), instance, &surface))
+            .expect("the shared adapter presents to the layer");
+        let graphics = WindowGraphics::from_surface_for_test(gpu, surface, size)
+            .expect("the window stack builds over the layer");
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a test window is a few hundred pixels wide"
+        )]
+        let viewport = Viewport::new(size.width as f32, size.height as f32);
+        Painter::with_output(viewport, size, Output::Window(Box::new(graphics)), POLICY)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn presents(painter: &Painter) -> u64 {
+        match &painter.output {
+            super::Output::Window(graphics) => graphics.presents,
+            _ => unreachable!("a window painter"),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn draw(painter: &mut Painter) {
+        let window_frame = painter
+            .begin_draw()
+            .expect("begin_draw succeeds")
+            .expect("a window frame");
+        painter
+            .finish_draw(window_frame)
+            .expect("finish_draw succeeds");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_window_draws_nothing_on_an_animation_plateau_and_a_stale_drawable_still_draws() {
+        use objc2_quartz_core::CAMetalLayer;
+
+        use super::FrameSize;
+
+        let mut document: Document<()> = Document::new(device(), "page", ());
+        document.add_stylesheet(
+            "page { width: 200px; height: 200px; }
+             .mover { position: absolute; left: 0; top: 0; width: 40px; height: 40px;
+                      background-color: blue;
+                      animation: step-slide 2s steps(2, end) 1s infinite; }
+             @keyframes step-slide {
+                 from { transform: translateX(20px); }
+                 to { transform: translateX(100px); }
+             }",
+            crate::style::engine::StylesheetOrigin::Author,
+        );
+        let root = document.document_element().id();
+        let mover = document.create_element("view", ());
+        document.add_class(mover, "mover");
+        document.append_child(root, mover);
+        document.render();
+        document.advance_animations(0.0);
+        let frame = document.commit();
+        assert!(frame.has_live_curves());
+
+        let layer = CAMetalLayer::new();
+        let mut painter = window_painter(
+            &layer,
+            FrameSize {
+                width: 200,
+                height: 200,
+            },
+        );
+        assert!(painter.adopt(Some(frame), Some(&NoImages)));
+        let draws_at = |painter: &mut Painter, at: f64| {
+            painter.clock_mut().pin(at);
+            let before = presents(painter);
+            draw(painter);
+            presents(painter) > before
+        };
+        assert!(draws_at(&mut painter, 0.1), "the first frame draws");
+        assert!(
+            !draws_at(&mut painter, 0.5),
+            "the delay plateau draws nothing"
+        );
+        assert!(
+            painter.is_animating(|| false),
+            "and the painter keeps sampling"
+        );
+        painter.refresh();
+        assert!(draws_at(&mut painter, 0.6), "refresh draws on a plateau");
+        assert!(!draws_at(&mut painter, 0.7));
+        assert!(draws_at(&mut painter, 1.1), "entering step 0 draws");
+        assert!(
+            !draws_at(&mut painter, 1.5),
+            "the step 0 hold draws nothing"
+        );
+        painter.set_occluded(true);
+        painter.set_occluded(false);
+        assert!(draws_at(&mut painter, 1.6), "the end of an occlusion draws");
+        assert!(painter.resize(150.0, 150.0, 1.0).expect("a valid viewport"));
+        assert!(draws_at(&mut painter, 1.7), "a resize draws");
+        assert!(!draws_at(&mut painter, 1.8));
+        assert!(draws_at(&mut painter, 2.1), "entering step 1 draws");
+        drop(painter);
+        drop(layer);
+    }
+
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_window_redraws_and_captures_its_composition_and_forget_view_leaves_none() {
         use objc2_quartz_core::CAMetalLayer;
 
-        use super::graphics::WindowGraphics;
-        use super::{FrameSize, Output, Viewport};
-        use crate::render::gpu::SharedGpu;
+        use super::FrameSize;
 
         let size = FrameSize {
             width: 80,
             height: 60,
         };
-        let window_painter = |layer: &CAMetalLayer| {
-            let shared = SharedGpu::offscreen().expect("a usable GPU adapter is mandatory");
-            let instance = shared.instance().clone();
-            #[expect(
-                unsafe_code,
-                reason = "wgpu takes a bare CAMetalLayer as a raw pointer"
-            )]
-            // SAFETY: `layer` outlives the returned painter, which owns the surface.
-            let surface = unsafe {
-                instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(
-                    std::ptr::from_ref::<CAMetalLayer>(layer).cast_mut().cast(),
-                ))
-            }
-            .expect("wgpu builds a surface over a CAMetalLayer");
-            let gpu = pollster::block_on(SharedGpu::presenting(Some(shared), instance, &surface))
-                .expect("the shared adapter presents to the layer");
-            let graphics = WindowGraphics::from_surface_for_test(gpu, surface, size)
-                .expect("the window stack builds over the layer");
-            Painter::with_output(
-                Viewport::new(80.0, 60.0),
-                size,
-                Output::Window(Box::new(graphics)),
-                POLICY,
-            )
-        };
-
         let mut document: Document<()> = Document::new(device(), "page", ());
         document.add_stylesheet(
             "page { display: block; width: 80px; height: 60px; background-color: rgb(20, 140, 220); }",
@@ -2378,23 +2527,19 @@ mod painter_tests {
         document.render();
         let frame = document.commit();
 
-        let draw = |painter: &mut Painter| {
-            let wf = painter
-                .begin_draw()
-                .expect("begin_draw succeeds")
-                .expect("window frame acquired");
-            painter.finish_draw(wf).expect("finish_draw succeeds");
-        };
-
         let layer_a = CAMetalLayer::new();
-        let mut attached = window_painter(&layer_a);
+        let mut attached = window_painter(&layer_a, size);
         assert!(attached.adopt(Some(frame.clone()), Some(&NoImages)));
         draw(&mut attached);
         let presented = attached
             .last_presented()
             .expect("the first frame presented");
+        assert_eq!(presents(&attached), 1);
+        draw(&mut attached);
+        assert_eq!(presents(&attached), 1, "an unchanged frame draws nothing");
         attached.refresh();
         draw(&mut attached);
+        assert_eq!(presents(&attached), 2, "a refresh redraws");
         assert_eq!(
             attached.last_presented().map(|frame| frame.presented),
             Some(presented.presented),
@@ -2411,7 +2556,7 @@ mod painter_tests {
         drop(layer_a);
 
         let layer_b = CAMetalLayer::new();
-        let mut detached = window_painter(&layer_b);
+        let mut detached = window_painter(&layer_b, size);
         assert!(detached.adopt(Some(frame), Some(&NoImages)));
         draw(&mut detached);
         detached.forget_view();

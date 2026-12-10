@@ -515,17 +515,24 @@ Subsystems:
   the first straight-alpha upload the premultiply pass. Every frame renders
   straight into the acquired swap-chain texture (`render_and_present`) —
   during live resize, an acquired image with stale dimensions renders unscaled
-  (cropped or clear-padded) until surface reconfiguration — and a redraw of an
-  unchanged composition renders the composed list again; a capture renders it
-  into a texture made for its readback and dropped after it, so a window holds
-  no window-sized texture of its own (5,266,560 bytes for 390 × 844 CSS px at
-  scale 2). `set_occluded(false)` asks for a frame only when the window was
-  occluded. Its compose key is
+  (cropped or clear-padded) until surface reconfiguration — and a redraw for
+  a drawable that may be lost or stale renders the composed list again; a
+  capture renders it into a texture made for its readback and dropped after
+  it, so a window holds no window-sized texture of its own (5,266,560 bytes
+  for 390 × 844 CSS px at scale 2). `set_occluded(false)` asks for a frame
+  only when the window was occluded. Its compose key is
   the commit, the scroll generation and the revision of what the commit's
   image draws resolve to, plus equality of the sampled `SampledAnimations`
   when `animation_now` is active (delay phases, `steps()` plateaus, and
-  clamped scroll timelines: a plateau frame skips the composition and renders
-  the composed list into its swap-chain texture); and a
+  clamped scroll timelines). A window frame whose key and samples equal what
+  the window last presented (`shows_composed`) acquires no swap-chain image,
+  renders nothing and presents nothing: `begin_draw` reads the clock without
+  waiting and samples, unless a fling, glide, bounce or auto-scroll moves
+  during the frame, and a frame that will render acquires first and reads the
+  clock after, as before. `refresh`, a resize, the end of an occlusion, lost
+  pixels, an attach (`forget_target`) and a capture that composed what the
+  window has not presented clear `shows_composed`, so those redraws render;
+  `route_input` asks for a frame without clearing it. And a
   `filter`/`backdrop-filter` bake keys on the
   bitmaps its own range draws (`FilterGroup::pictures`), so a picture's new
   frame or a restore recomposes with no commit and re-bakes only the bakes

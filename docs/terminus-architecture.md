@@ -1315,16 +1315,23 @@ here makes an indirect call. Window presents
 acquired swap-chain texture (rendering unscaled — cropped or clear-padded —
 during live resize until surface reconfiguration). When `animation_now` is
 active, `Painter` compares sampled `SampledAnimations` alongside the compose
-key, and a frame whose key and samples are unchanged (a delay phase, a
-`steps()` plateau, a clamped scroll timeline) skips the composition and
-renders the composed list into its swap-chain texture, as a redraw after the
-window was occluded does. A capture renders the composed list into a texture
-of the window's format made for its readback and dropped after it. A window
-therefore holds no window-sized texture of its own; keeping one would turn a plateau
-frame into a blit, but would keep 5,266,560 bytes (390 × 844 CSS px at scale
-2) for the window's life after the first such frame, and discarding an
-acquired image instead of presenting it is a no-op on wgpu's Vulkan swap
-chain. The stack is held weakly and goes with the last target; a native one is
+key. A window frame whose key and samples equal what the window last
+presented (a delay phase, a `steps()` plateau, a clamped scroll timeline, a
+rAF wait that changed nothing) acquires no swap-chain image and renders and
+presents nothing: `begin_draw` reads the clock without waiting on the swap
+chain and samples, and only a frame that will render acquires first and reads
+the clock after it. The check is skipped while a fling, glide, bounce or
+auto-scroll moves, because that frame's own scroll tick changes the key after
+`begin_draw`. Leaving an acquired image unpresented would not take its place:
+discarding one is a no-op on wgpu's Vulkan swap chain, so the image would stay
+acquired. A redraw for a drawable that may be lost or stale — `refresh`, a
+resize, the end of an occlusion, lost pixels, an attach, or a capture that
+composed what the window has not presented — renders the composed list
+again. A capture renders the composed list into a texture of the window's
+format made for its readback and dropped after it. A window therefore holds
+no window-sized texture of its own; keeping one would turn those redraws into
+blits, but would keep 5,266,560 bytes (390 × 844 CSS px at scale 2) for the
+window's life after the first such redraw. The stack is held weakly and goes with the last target; a native one is
 process-wide, a wasm32 one per thread. A window whose surface the shared
 adapter cannot present to gets a stack of its own. Each target's `Raster`
 keeps its own scene, replay caches, bound textures, and an exclusive
