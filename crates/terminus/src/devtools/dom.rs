@@ -5,10 +5,19 @@
 //! The agent keeps, per node it described, what it told the frontend (the
 //! text, the attributes, the shadow root, the child list or only its length),
 //! and finds the changes by comparing that record with the document when the
-//! embedder asks, rather than recording mutations as they happen: the tree
-//! funnels stay free of devtools work, and a comparison costs nothing while no
-//! frontend has requested the document. Removals are found top-down before
-//! insertions, so a moved node is reported removed and then inserted.
+//! embedder asks. Removals are found top-down before insertions, so a moved
+//! node is reported removed and then inserted.
+//!
+//! The document's record of touched ids (`touched.rs`) bounds the comparison:
+//! it visits only the known nodes noted since the last comparison and the
+//! nodes above them, top-down in the known tree as a comparison of the whole
+//! known tree would, so the events come in that order. A node that left its
+//! known parent is found because unlinking or freeing it notes that parent.
+//! The record holds ids rather than the changes themselves, because the
+//! comparison at commit reports one event for several writes to one node and
+//! reads the values in place, so the tree records nothing but an id. The
+//! record is on only between `get_document` and `disable`: a document no
+//! frontend has requested costs the tree one `Option` test per change.
 //!
 //! `get_box_model` and `get_node_for_location` read only the document, so
 //! they are free functions that do not need the agent.
@@ -17,7 +26,7 @@ use std::borrow::Cow;
 use std::num::NonZeroU32;
 
 use euclid::default::Point2D;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{Error, connected};
 use crate::observe::NodeKind;
@@ -116,16 +125,21 @@ impl DomAgent {
         self.0.get_or_insert_default();
     }
 
-    pub fn disable(&mut self) {
+    pub fn disable<T>(&mut self, document: Option<&mut Document<T>>) {
+        if let Some(document) = document {
+            document.record_touched(false);
+        }
         self.0 = None;
     }
 
     pub fn get_document<'d, T>(
         &mut self,
-        document: &'d Document<T>,
+        document: &'d mut Document<T>,
         depth: NonZeroU32,
         pierce: bool,
     ) -> Node<'d> {
+        document.record_touched(true);
+        let document: &'d Document<T> = document;
         self.0.insert(Known::default()).describe(
             document,
             document.root_node(),
@@ -177,11 +191,20 @@ impl DomAgent {
             .is_some_and(|known| known.0.contains_key(&node))
     }
 
-    pub fn document_changed<T>(&mut self, document: &Document<T>, events: &mut Events<'_>) {
+    pub fn document_changed<T>(&mut self, document: &mut Document<T>, events: &mut Events<'_>) {
+        let touched = document.take_touched();
+        if touched.is_empty() {
+            return;
+        }
+        let document: &Document<T> = document;
         let root = document.root_node().id();
-        if let Some(known) = self.0.as_mut().filter(|known| known.0.contains_key(&root)) {
-            known.remove_changed(document, events, root);
-            known.insert_changed(document, events, root);
+        let Some(known) = self.0.as_mut().filter(|known| known.0.contains_key(&root)) else {
+            return;
+        };
+        let visit = known.paths(document, &touched);
+        if visit.contains(&root) {
+            known.remove_changed(document, events, root, &visit);
+            known.insert_changed(document, events, root, &visit);
         }
     }
 }
@@ -381,6 +404,22 @@ impl Known {
         self.0.contains_key(&id).then_some(id)
     }
 
+    fn paths<T>(&self, document: &Document<T>, touched: &[NodeId]) -> FxHashSet<NodeId> {
+        let mut visit = FxHashSet::default();
+        for &id in touched {
+            if !self.0.contains_key(&id) {
+                continue;
+            }
+            let mut at = Some(id);
+            while let Some(node) = at
+                && visit.insert(node)
+            {
+                at = document.get(node).and_then(TreeNode::parent_id);
+            }
+        }
+        visit
+    }
+
     fn forget(&mut self, id: NodeId) {
         if let Some(entry) = self.0.remove(&id) {
             for child in descendants(&entry) {
@@ -389,7 +428,13 @@ impl Known {
         }
     }
 
-    fn remove_changed<T>(&mut self, document: &Document<T>, events: &mut Events<'_>, id: NodeId) {
+    fn remove_changed<T>(
+        &mut self,
+        document: &Document<T>,
+        events: &mut Events<'_>,
+        id: NodeId,
+        visit: &FxHashSet<NodeId>,
+    ) {
         let (Some(node), Some(mut entry)) = (document.get(id), self.0.remove(&id)) else {
             return;
         };
@@ -471,11 +516,19 @@ impl Known {
         let descend = descendants(&entry);
         self.0.insert(id, entry);
         for child in descend {
-            self.remove_changed(document, events, child);
+            if visit.contains(&child) {
+                self.remove_changed(document, events, child, visit);
+            }
         }
     }
 
-    fn insert_changed<T>(&mut self, document: &Document<T>, events: &mut Events<'_>, id: NodeId) {
+    fn insert_changed<T>(
+        &mut self,
+        document: &Document<T>,
+        events: &mut Events<'_>,
+        id: NodeId,
+        visit: &FxHashSet<NodeId>,
+    ) {
         let (Some(node), Some(mut entry)) = (document.get(id), self.0.remove(&id)) else {
             return;
         };
@@ -514,7 +567,9 @@ impl Known {
         }
         self.0.insert(id, entry);
         for child in descend {
-            self.insert_changed(document, events, child);
+            if visit.contains(&child) {
+                self.insert_changed(document, events, child, visit);
+            }
         }
     }
 }

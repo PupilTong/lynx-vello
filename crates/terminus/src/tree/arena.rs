@@ -131,6 +131,8 @@ pub(crate) struct TreeArenas<T> {
     anonymous: AnonymousBoxes,
     live_elements: usize,
     observation: Option<Box<Observation>>,
+    #[cfg(feature = "devtools")]
+    touched: Option<crate::devtools::touched::Touched>,
 }
 
 pub(crate) struct ArenaPtr<T>(NonNull<TreeArenas<T>>);
@@ -246,6 +248,8 @@ impl<T> TreeArenas<T> {
             anonymous: AnonymousBoxes::default(),
             live_elements: 0,
             observation: None,
+            #[cfg(feature = "devtools")]
+            touched: None,
         }
     }
 
@@ -266,6 +270,24 @@ impl<T> TreeArenas<T> {
 
     pub(crate) fn set_observation(&mut self, observation: Option<Box<Observation>>) {
         self.observation = observation;
+    }
+
+    #[cfg(feature = "devtools")]
+    pub(crate) fn set_touched(&mut self, touched: Option<crate::devtools::touched::Touched>) {
+        self.touched = touched;
+    }
+
+    #[cfg(feature = "devtools")]
+    pub(crate) fn touched_mut(&mut self) -> Option<&mut crate::devtools::touched::Touched> {
+        self.touched.as_mut()
+    }
+
+    #[cfg(feature = "devtools")]
+    #[inline]
+    pub(crate) fn note_touched(&mut self, id: NodeId) {
+        if let Some(touched) = self.touched.as_mut() {
+            touched.note(id);
+        }
     }
 
     #[inline]
@@ -479,6 +501,8 @@ impl<T> TreeArenas<T> {
         if let Some(observation) = self.observation.as_deref_mut() {
             observation.inserted(parent, index, child);
         }
+        #[cfg(feature = "devtools")]
+        self.note_touched(parent);
     }
 
     pub(crate) fn remove_child(&mut self, parent: NodeId, child: NodeId) -> usize {
@@ -506,6 +530,8 @@ impl<T> TreeArenas<T> {
         if let Some(observation) = self.observation.as_deref_mut() {
             observation.removed(parent, child);
         }
+        #[cfg(feature = "devtools")]
+        self.note_touched(parent);
         index
     }
 
@@ -583,6 +609,10 @@ impl<T> TreeArenas<T> {
         );
         if let Some(observation) = self.observation.as_deref_mut() {
             observation.destroyed(&self.nodes[id.arena_key()]);
+        }
+        #[cfg(feature = "devtools")]
+        if let Some(parent) = self.nodes[id.arena_key()].parent_id() {
+            self.note_touched(parent);
         }
         let node = self
             .nodes

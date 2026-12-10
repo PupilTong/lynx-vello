@@ -454,6 +454,8 @@ impl<T> Document<T> {
         if let Some(observation) = self.arenas_mut().observation_mut() {
             observation.attribute(id, &name, Some(&value));
         }
+        #[cfg(feature = "devtools")]
+        self.arenas_mut().note_touched(id);
         let node = self.live_node_mut(id);
         let svg_name = (keep_svg_name && node.in_svg_namespace()).then(|| name.clone());
         node.set_attr_local_name(name, value);
@@ -469,6 +471,8 @@ impl<T> Document<T> {
         if let Some(observation) = self.arenas_mut().observation_mut() {
             observation.attribute(id, name, None);
         }
+        #[cfg(feature = "devtools")]
+        self.arenas_mut().note_touched(id);
         let node = self.live_node_mut(id);
         node.remove_attr_local_name(name);
         node
@@ -603,6 +607,8 @@ impl<T> Document<T> {
         if self.arenas().is_observed() {
             self.record_text(id);
         }
+        #[cfg(feature = "devtools")]
+        self.arenas_mut().note_touched(id);
         if let Some(element) = affected_element
             && self.live(element).in_svg_namespace()
         {

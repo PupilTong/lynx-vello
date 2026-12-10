@@ -9,7 +9,7 @@ use super::css::{
 };
 use super::dom::{DomAgent, Event, Node, get_box_model, get_node_for_location};
 use super::overlay::{self, HighlightConfig, INSPECT_EVENTS, InspectMode, OverlayAgent};
-use crate::observe::NodeKind;
+use crate::observe::{Interest, NodeKind};
 use crate::paint::highlight::NodeHighlight;
 use crate::peniko::Color;
 use crate::style::matched::MatchedDeclaration;
@@ -77,7 +77,7 @@ fn recorded<R>(run: impl FnOnce(&mut dyn FnMut(Event<'_>)) -> R) -> (R, Vec<Seen
     (result, events)
 }
 
-fn changes(agent: &mut DomAgent, document: &Document<()>) -> Vec<Seen> {
+fn changes(agent: &mut DomAgent, document: &mut Document<()>) -> Vec<Seen> {
     recorded(|events| agent.document_changed(document, events)).1
 }
 
@@ -91,8 +91,8 @@ fn child<'n, 'd>(node: &'n Node<'d>, at: usize) -> &'n Node<'d> {
     &node.children.as_ref().expect("the children were sent")[at]
 }
 
-fn whole(agent: &mut DomAgent, doc: &Doc) {
-    let _ = agent.get_document(&doc.dom, ALL, true);
+fn whole(agent: &mut DomAgent, doc: &mut Doc) {
+    let _ = agent.get_document(&mut doc.dom, ALL, true);
 }
 
 #[test]
@@ -127,12 +127,13 @@ fn get_document_describes_the_tree_to_the_depth_asked() {
     let label = doc.el(a, "text");
     let data = text(&mut doc, label, "hello");
     doc.el(a, "view");
+    let document = doc.dom.root_node().id();
     let mut agent = DomAgent::default();
 
-    let root = agent.get_document(&doc.dom, ONE, false);
+    let root = agent.get_document(&mut doc.dom, ONE, false);
     assert_eq!(root.kind, NodeKind::Document);
     assert_eq!(root.node_name, "#document");
-    assert_eq!(root.node_id, doc.dom.root_node().id());
+    assert_eq!(root.node_id, document);
     assert_eq!(root.parent_id, None);
     assert_eq!(root.child_node_count, Some(1));
     assert_eq!(root.attributes, None);
@@ -143,7 +144,7 @@ fn get_document_describes_the_tree_to_the_depth_asked() {
     assert_eq!(page.children, None);
     assert_eq!(page.attributes, Some(Vec::new()));
 
-    let root = agent.get_document(&doc.dom, ALL, false);
+    let root = agent.get_document(&mut doc.dom, ALL, false);
     let a_node = child(child(&root, 0), 0);
     assert_eq!(a_node.node_id, a);
     assert_eq!(
@@ -161,7 +162,7 @@ fn get_document_describes_the_tree_to_the_depth_asked() {
     assert_eq!(child(a_node, 1).children, Some(Vec::new()));
 
     let two = NonZeroU32::new(2).unwrap();
-    let root = agent.get_document(&doc.dom, two, false);
+    let root = agent.get_document(&mut doc.dom, two, false);
     let a_node = child(child(&root, 0), 0);
     assert_eq!(a_node.child_node_count, Some(2));
     assert_eq!(a_node.children, None);
@@ -173,7 +174,7 @@ fn a_lone_text_child_is_sent_whatever_the_depth() {
     let label = doc.el(doc.root, "text");
     let data = text(&mut doc, label, "only");
     let mut agent = DomAgent::default();
-    let root = agent.get_document(&doc.dom, NonZeroU32::new(2).unwrap(), false);
+    let root = agent.get_document(&mut doc.dom, NonZeroU32::new(2).unwrap(), false);
     let label_node = child(child(&root, 0), 0);
     assert_eq!(label_node.node_id, label);
     assert_eq!(child(label_node, 0).node_id, data);
@@ -187,7 +188,7 @@ fn a_shadow_root_is_described_under_its_host_and_pierced_on_request() {
     let inner = doc.el(shadow, "view");
     let mut agent = DomAgent::default();
 
-    let root = agent.get_document(&doc.dom, NonZeroU32::new(2).unwrap(), false);
+    let root = agent.get_document(&mut doc.dom, NonZeroU32::new(2).unwrap(), false);
     let host_node = child(child(&root, 0), 0);
     let [shadow_node] = host_node.shadow_roots.as_slice() else {
         panic!("one shadow root: {host_node:?}");
@@ -199,7 +200,7 @@ fn a_shadow_root_is_described_under_its_host_and_pierced_on_request() {
     assert_eq!(shadow_node.attributes, None);
     assert_eq!(shadow_node.children, None);
 
-    let root = agent.get_document(&doc.dom, ALL, true);
+    let root = agent.get_document(&mut doc.dom, ALL, true);
     let shadow_node = &child(child(&root, 0), 0).shadow_roots[0];
     assert_eq!(child(shadow_node, 0).node_id, inner);
 }
@@ -215,15 +216,15 @@ fn enable_and_disable_decide_whether_changes_are_found() {
         Err(Error::DocumentNotRequested)
     );
 
-    whole(&mut agent, &doc);
+    whole(&mut agent, &mut doc);
     assert!(agent.knows(doc.root));
     agent.enable();
     assert!(agent.knows(doc.root), "enable keeps what was sent");
 
-    agent.disable();
+    agent.disable(Some(&mut doc.dom));
     assert!(!agent.knows(doc.root));
     doc.el(doc.root, "view");
-    assert_eq!(changes(&mut agent, &doc.dom), Vec::new());
+    assert_eq!(changes(&mut agent, &mut doc.dom), Vec::new());
 }
 
 #[test]
@@ -233,7 +234,7 @@ fn request_child_nodes_sends_set_child_nodes() {
     let b = doc.el(a, "view");
     let c = doc.el(b, "view");
     let mut agent = DomAgent::default();
-    let _ = agent.get_document(&doc.dom, ONE, false);
+    let _ = agent.get_document(&mut doc.dom, ONE, false);
 
     let (answer, events) =
         recorded(|events| agent.request_child_nodes(&doc.dom, doc.root, ONE, false, events));
@@ -257,13 +258,13 @@ fn request_child_nodes_refuses_a_node_it_did_not_send() {
         recorded(|events| agent.request_child_nodes(&doc.dom, doc.root, ONE, false, events)).0,
         Err(Error::NodeNotFound)
     );
-    let _ = agent.get_document(&doc.dom, ONE, false);
+    let _ = agent.get_document(&mut doc.dom, ONE, false);
     assert_eq!(
         recorded(|events| agent.request_child_nodes(&doc.dom, b, ONE, false, events)).0,
         Err(Error::NodeNotFound)
     );
 
-    whole(&mut agent, &doc);
+    whole(&mut agent, &mut doc);
     doc.dom.remove_element(a);
     assert_eq!(
         recorded(|events| agent.request_child_nodes(&doc.dom, a, ONE, false, events)),
@@ -280,7 +281,7 @@ fn push_nodes_by_backend_ids_sends_the_path_top_down() {
     let detached = doc.el(doc.root, "view");
     doc.dom.remove_element(detached);
     let mut agent = DomAgent::default();
-    let _ = agent.get_document(&doc.dom, ONE, false);
+    let _ = agent.get_document(&mut doc.dom, ONE, false);
 
     let (answer, events) = recorded(|events| {
         agent.push_nodes_by_backend_ids_to_frontend(&doc.dom, &[c, detached, a], events)
@@ -301,20 +302,20 @@ fn attribute_changes_are_modified_and_removed_events() {
     let mut doc = Doc::new();
     let a = doc.el(doc.root, "view[title=one][lang=en]");
     let mut agent = DomAgent::default();
-    whole(&mut agent, &doc);
+    whole(&mut agent, &mut doc);
 
     doc.dom.set_attribute(a, "title", "two");
     doc.dom.remove_attribute(a, "lang");
     doc.dom.set_attribute(a, "role", "button");
     assert_eq!(
-        changes(&mut agent, &doc.dom),
+        changes(&mut agent, &mut doc.dom),
         vec![
             Seen::AttributeRemoved(a, "lang".to_owned()),
             Seen::AttributeModified(a, "title".to_owned(), "two".to_owned()),
             Seen::AttributeModified(a, "role".to_owned(), "button".to_owned()),
         ]
     );
-    assert_eq!(changes(&mut agent, &doc.dom), Vec::new());
+    assert_eq!(changes(&mut agent, &mut doc.dom), Vec::new());
 }
 
 #[test]
@@ -323,11 +324,11 @@ fn a_text_change_is_character_data_modified() {
     let label = doc.el(doc.root, "text");
     let data = text(&mut doc, label, "before");
     let mut agent = DomAgent::default();
-    whole(&mut agent, &doc);
+    whole(&mut agent, &mut doc);
 
     doc.dom.set_text_node_data(data, "after");
     assert_eq!(
-        changes(&mut agent, &doc.dom),
+        changes(&mut agent, &mut doc.dom),
         vec![Seen::CharacterDataModified(data, "after".to_owned())]
     );
 }
@@ -338,11 +339,11 @@ fn an_unsent_child_list_reports_its_count() {
     let a = doc.el(doc.root, "view");
     doc.el(a, "view");
     let mut agent = DomAgent::default();
-    let _ = agent.get_document(&doc.dom, NonZeroU32::new(2).unwrap(), false);
+    let _ = agent.get_document(&mut doc.dom, NonZeroU32::new(2).unwrap(), false);
 
     doc.el(a, "view");
     assert_eq!(
-        changes(&mut agent, &doc.dom),
+        changes(&mut agent, &mut doc.dom),
         vec![Seen::ChildNodeCountUpdated(a, 2)]
     );
 }
@@ -354,14 +355,14 @@ fn a_sent_child_list_reports_insertions_and_removals() {
     let b = doc.el(doc.root, "view");
     let c = doc.el(doc.root, "view");
     let mut agent = DomAgent::default();
-    whole(&mut agent, &doc);
+    whole(&mut agent, &mut doc);
 
     doc.dom.remove_element(b);
     let d = doc.el(doc.root, "view");
     let first = doc.dom.create_element("view", ());
     doc.dom.insert_before(doc.root, first, Some(a));
     assert_eq!(
-        changes(&mut agent, &doc.dom),
+        changes(&mut agent, &mut doc.dom),
         vec![
             Seen::ChildNodeRemoved(doc.root, b),
             Seen::ChildNodeInserted(doc.root, None, first),
@@ -372,7 +373,7 @@ fn a_sent_child_list_reports_insertions_and_removals() {
 
     doc.dom.insert_before(doc.root, c, Some(a));
     assert_eq!(
-        changes(&mut agent, &doc.dom),
+        changes(&mut agent, &mut doc.dom),
         vec![
             Seen::ChildNodeRemoved(doc.root, c),
             Seen::ChildNodeInserted(doc.root, Some(first), c),
@@ -385,11 +386,11 @@ fn an_attached_shadow_root_is_shadow_root_pushed() {
     let mut doc = Doc::new();
     let host = doc.el(doc.root, "view");
     let mut agent = DomAgent::default();
-    whole(&mut agent, &doc);
+    whole(&mut agent, &mut doc);
 
     let shadow = doc.dom.attach_shadow(host, ShadowRootMode::Open);
     assert_eq!(
-        changes(&mut agent, &doc.dom),
+        changes(&mut agent, &mut doc.dom),
         vec![Seen::ShadowRootPushed(host, shadow)]
     );
     assert!(agent.knows(shadow));
@@ -401,7 +402,159 @@ fn no_changes_are_found_before_the_document_is_requested() {
     let mut agent = DomAgent::default();
     agent.enable();
     doc.el(doc.root, "view");
-    assert_eq!(changes(&mut agent, &doc.dom), Vec::new());
+    assert_eq!(changes(&mut agent, &mut doc.dom), Vec::new());
+}
+
+#[test]
+fn the_comparison_visits_only_the_noted_nodes() {
+    let mut doc = Doc::new();
+    let a = doc.el(doc.root, "view");
+    let b = doc.el(doc.root, "view");
+    let mut agent = DomAgent::default();
+    whole(&mut agent, &mut doc);
+
+    doc.dom.set_attribute(a, "title", "one");
+    assert_eq!(doc.dom.take_touched(), vec![a]);
+    assert_eq!(changes(&mut agent, &mut doc.dom), Vec::new());
+
+    doc.dom.set_attribute(b, "title", "two");
+    assert_eq!(
+        changes(&mut agent, &mut doc.dom),
+        vec![Seen::AttributeModified(
+            b,
+            "title".to_owned(),
+            "two".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn a_freed_child_is_child_node_removed() {
+    let mut doc = Doc::new();
+    let a = doc.el(doc.root, "view");
+    let b = doc.el(a, "view");
+    let label = doc.el(doc.root, "text");
+    let data = text(&mut doc, label, "x");
+    let mut agent = DomAgent::default();
+    whole(&mut agent, &mut doc);
+
+    let _ = doc.dom.drop_subtree(a);
+    assert_eq!(
+        changes(&mut agent, &mut doc.dom),
+        vec![Seen::ChildNodeRemoved(doc.root, a)]
+    );
+    assert!(!agent.knows(a));
+    assert!(!agent.knows(b));
+
+    doc.dom.drop_element(label);
+    assert_eq!(
+        changes(&mut agent, &mut doc.dom),
+        vec![Seen::ChildNodeRemoved(doc.root, label)]
+    );
+    assert!(!agent.knows(data));
+}
+
+#[test]
+fn class_list_and_declaration_writes_are_attribute_modified() {
+    let mut doc = Doc::new();
+    let a = doc.el(doc.root, "view");
+    let mut agent = DomAgent::default();
+    whole(&mut agent, &mut doc);
+
+    doc.dom.add_class(a, "big");
+    doc.dom.set_inline_style_property(a, "width", "1px");
+    let style = doc
+        .dom
+        .get(a)
+        .and_then(|node| node.attribute("style"))
+        .expect("a style attribute")
+        .into_owned();
+    assert_eq!(
+        changes(&mut agent, &mut doc.dom),
+        vec![
+            Seen::AttributeModified(a, "class".to_owned(), "big".to_owned()),
+            Seen::AttributeModified(a, "style".to_owned(), style),
+        ]
+    );
+}
+
+#[test]
+fn a_change_inside_a_shadow_tree_is_found() {
+    let mut doc = Doc::new();
+    let host = doc.el(doc.root, "view");
+    let shadow = doc.dom.attach_shadow(host, ShadowRootMode::Open);
+    let inner = doc.el(shadow, "view");
+    let mut agent = DomAgent::default();
+    whole(&mut agent, &mut doc);
+    assert!(agent.knows(inner));
+
+    doc.dom.set_attribute(inner, "title", "inside");
+    let added = doc.el(shadow, "view");
+    assert_eq!(
+        changes(&mut agent, &mut doc.dom),
+        vec![
+            Seen::AttributeModified(inner, "title".to_owned(), "inside".to_owned()),
+            Seen::ChildNodeInserted(shadow, Some(inner), added),
+        ]
+    );
+}
+
+#[test]
+fn nothing_is_noted_before_get_document_or_after_disable() {
+    let mut doc = Doc::new();
+    let a = doc.el(doc.root, "view");
+    doc.dom.set_attribute(a, "title", "one");
+    assert_eq!(doc.dom.take_touched(), Vec::new());
+
+    let mut agent = DomAgent::default();
+    whole(&mut agent, &mut doc);
+    doc.dom.set_attribute(a, "title", "two");
+    agent.disable(Some(&mut doc.dom));
+    assert_eq!(doc.dom.take_touched(), Vec::new());
+    doc.dom.set_attribute(a, "title", "three");
+    doc.el(a, "view");
+    assert_eq!(doc.dom.take_touched(), Vec::new());
+}
+
+#[test]
+fn the_record_and_the_observation_are_independent() {
+    let mut doc = Doc::new();
+    let a = doc.el(doc.root, "view");
+    let b = doc.el(doc.root, "view");
+    let mut agent = DomAgent::default();
+    whole(&mut agent, &mut doc);
+
+    doc.dom.set_attribute(a, "title", "one");
+    assert!(!doc.dom.is_observed());
+    assert!(doc.dom.take_operations().is_none());
+
+    doc.dom.observe(Interest::new().with_all_attributes());
+    assert!(doc.dom.take_operations().is_some());
+    doc.dom.set_attribute(b, "title", "two");
+    assert!(doc.dom.take_operations().is_some());
+    doc.dom.unobserve();
+    assert_eq!(doc.dom.take_touched(), vec![a, b]);
+}
+
+#[test]
+fn several_writes_to_one_node_give_one_event_per_attribute() {
+    let mut doc = Doc::new();
+    let a = doc.el(doc.root, "view[title=zero]");
+    let mut agent = DomAgent::default();
+    whole(&mut agent, &mut doc);
+
+    doc.dom.set_attribute(a, "title", "one");
+    doc.dom.set_attribute(a, "lang", "en");
+    doc.dom.set_attribute(a, "title", "two");
+    doc.dom.set_attribute(a, "lang", "fr");
+    doc.dom.set_attribute(a, "title", "three");
+    assert_eq!(
+        changes(&mut agent, &mut doc.dom),
+        vec![
+            Seen::AttributeModified(a, "title".to_owned(), "three".to_owned()),
+            Seen::AttributeModified(a, "lang".to_owned(), "fr".to_owned()),
+        ]
+    );
 }
 
 #[test]

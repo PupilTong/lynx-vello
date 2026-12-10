@@ -1,13 +1,14 @@
 # Observer thread: accessibility and devtools
 
-Design specification for accessibility and for the part of devtools that
-shares its inputs. It replaces a first accessibility implementation, PR #581,
-which was closed without being merged: a walk of the whole flat tree on the
-document thread after every entry, compared against a retained copy of every
-node. Where this file names PR #581 it means that implementation, which was
-never on `main`. This file is the shared reference for the stages listed at
-the end; a stage that finds a statement here wrong corrects this file in the
-same change.
+Design specification for accessibility. It was also the plan for the part of
+devtools that shares accessibility's inputs; that part was withdrawn by ruling
+on 2026-12-10 ("devtools stays on `bobcat-main`", below). It replaces a first
+accessibility implementation, PR #581, which was closed without being merged:
+a walk of the whole flat tree on the document thread after every entry,
+compared against a retained copy of every node. Where this file names PR #581
+it means that implementation, which was never on `main`. This file is the
+shared reference for the stages listed at the end; a stage that finds a
+statement here wrong corrects this file in the same change.
 
 ## Rulings (user, 2026-12-01 and 2026-12-07)
 
@@ -18,7 +19,9 @@ same change.
   is not produced by rebuilding and comparing.
 - Accessibility and devtools share one part that needs only the document. It
   runs on its own thread, the **observer thread**. The code under the
-  `devtools` cargo feature moves to that thread as well.
+  `devtools` cargo feature moves to that thread as well. (Withdrawn for
+  devtools on 2026-12-10: the observer thread and the mirror are
+  accessibility's alone; "devtools stays on `bobcat-main`", below.)
 - Each of the two also has a part that depends on what the painter reads: the
   committed frame.
 - Accessibility and devtools keep their own intermediate data; neither is
@@ -64,11 +67,11 @@ adapter in process, local walltime:
 | Thread | Owns | Does for this feature |
 | --- | --- | --- |
 | document (`bobcat-main`) | `Document`, the realm | pushes DOM operations at the change funnels while observed; sends the batch, a newly committed frame and changed scroll offsets at the end of each settled entry; one snapshot on attach; holds the observer thread's link while a view is observed; answers requests that need the document or JavaScript (today: the accessibility actions) |
-| observer (`bobcat-observer`) | one `Mirror` per observed view, the consumers' state | applies batches; joins the mirror with the committed frame; derives accessibility updates; later, hosts the devtools protocol |
+| observer (`bobcat-observer`) | one `Mirror` per observed view, the consumers' state | applies batches; joins the mirror with the committed frame; derives accessibility updates |
 | embedder | `Painter`, the platform adapters | starts the observer thread when a view gets its first consumer and the group has none; applies `accesskit::TreeUpdate`s; forwards assistive-technology actions |
 
 The observer thread exists only while a view of its group has a consumer
-(accessibility active; later, a devtools frontend attached). With no
+(accessibility active). With no
 consumer there is no thread, no channel, no mirror, and the document does no
 observation work beyond one branch at each funnel and one `Option` test in
 `settle_entry`. As built in stage 4 (`crates/bobcat-core/src/observer/`,
@@ -376,28 +379,46 @@ The embedder-facing API is the one PR #581 proposed:
 `LynxView::accessibility_action`, with the first update after activation a
 full tree.
 
-## devtools on the observer thread
+## devtools stays on `bobcat-main`
 
-Today every page-session domain runs on `bobcat-main`
+Ruling 2026-12-10 (user), which withdraws the 2026-12-07 item that devtools
+shares the mirror and moves to the observer thread. Every page-session domain
+runs on `bobcat-main` over the `Document`
 (`crates/bobcat-core/src/main/runtime/devtools.rs`), and worker sessions on
-`bobcat-workers`. After the move:
+`bobcat-workers`. The observer thread and the `Mirror` serve accessibility
+alone.
 
-- on the observer thread: protocol parsing, routing and encoding; the `DOM`
-  domain, answered from the mirror (interest: all attributes) instead of by
-  comparing a `Known` table with the document after each commit;
-- requests the observer forwards to the document thread and relays back: the
-  `CSS` domain's matched styles, `Runtime` and `Console` (they read
-  JavaScript values on the realm's thread), DOM writes, `DOM.getBoxModel`
-  (the border box and the border, padding and margin edges are layout's; the
-  frame carries no edges, and recording them per box would be a cost on every
-  frame for a request about one node), and the `Overlay` highlight (the
-  document's painter draws it, so setting it is a write like the others);
-- frame part: node picking, a hit test on the committed frame's paint items.
-  It reads no box tree, so a devtools frontend alone does not turn the box
-  tree record on.
+The move was built once and not merged: the session's envelope and routing,
+and the `DOM` domain's tree reads and change events, on the observer thread
+over the view's mirror. Compared with keeping the domain on the document
+thread:
 
-This is a later stage; nothing in the earlier stages may assume devtools has
-moved.
+- What the move bought: `DOM.getDocument`, `DOM.requestChildNodes` and
+  `DOM.pushNodesByBackendIdsToFrontend` were answered while `bobcat-main` ran
+  a long task. Change events were not sooner: they came from what
+  `bobcat-main` sent at the end of an entry.
+- What it cost: a copy of every live DOM node on the observer thread (284
+  bytes per node, "Open items") and, with accessibility off, the thread
+  itself; a snapshot of the whole document at attach and at every change of
+  interest; answers written by two threads with no order between them, so a
+  `CSS` or box-model answer could describe a document newer than the change
+  events the frontend had received; a mirror restart, and with it a full
+  accessibility tree, at every attach and detach while accessibility was
+  active; mirror requests held back while the mirror awaited a snapshot.
+- The other domains could not follow: `Runtime` and `Console` need the realm,
+  `CSS` the cascade's rule nodes and computed values, `Overlay` the
+  document's painter, `DOM.getBoxModel` and node picking the layout and the
+  hit test.
+
+What is built instead: with the `devtools` feature, `terminus` notes the ids
+of the nodes whose children, attributes, text or shadow root changed, while a
+frontend holds a document, and the `DOM` comparison after a commit visits
+only those and their known ancestors (`docs/terminus-architecture.md`,
+"Devtools domains"). The comparison of every known node after each commit,
+the cost the move was meant to take off the document thread, is gone without
+the move. Browser engines place these agents the same way: Chromium's
+`InspectorDOMAgent` runs on the renderer main thread and is told at the
+mutation points.
 
 ## Verification
 
@@ -501,8 +522,8 @@ the headed macOS adapter with VoiceOver.
    attributes element definitions write), the embedder API, end-to-end
    tests.
 5. `bobcat-cli`: the macOS adapter and the prompt commands.
-6. devtools: the `DOM` domain on the mirror, then the protocol on the observer
-   thread, then node picking on the frame.
+6. Not built: devtools on the observer thread, withdrawn by ruling on
+   2026-12-10 ("devtools stays on `bobcat-main`").
 7. `bobcat-wasm`: the DOM mirror for Chrome.
 
 Stages 1 to 5 are built.

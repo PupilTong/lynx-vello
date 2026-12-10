@@ -298,6 +298,8 @@ impl<T> Document<T> {
         if let Some(observation) = self.arenas_mut().observation_mut() {
             observation.attached_shadow(host, root);
         }
+        #[cfg(feature = "devtools")]
+        self.arenas_mut().note_touched(host);
         self.note_container_timing_inserted(host, root);
         self.note_shadow_root_added();
         self.assign_slots(root);

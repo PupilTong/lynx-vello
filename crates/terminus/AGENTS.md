@@ -367,7 +367,13 @@ Subsystems:
   results and events are Rust values; the crate takes no `serde` dependency
   for them, and the protocol text (JSON parameters and shapes, error codes)
   is the embedder's (`crates/bobcat-core/docs/devtools.md`). A host's
-  vocabulary, such as a tag rename, is not part of the interface.
+  vocabulary, such as a tag rename, is not part of the interface. The `DOM`
+  comparison is bounded by `devtools/touched.rs`, a list of touched node ids
+  that `TreeArenas` holds while a frontend has a document: a new place that
+  changes a node's children, attributes, text or shadow root notes the node
+  there, beside its observation record, or the change is never reported.
+  Devtools reads the `Document` on its thread and does not use `observe/`'s
+  `Mirror` (user ruling 2026-12-10).
   `docs/terminus-architecture.md`, "Devtools domains".
 - `observe/` — DOM operations for a consumer on another thread
   (`link::observe`, `docs/observer-design.md`): while `Document::observe`
