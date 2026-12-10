@@ -420,7 +420,9 @@ Subsystems:
   `O(1)` inverse-viewport tile intersection with sparse `BakedTile` plan,
   integer device-pixel quad splits for pure translations and single-tile guard
   for rotations/scales, capped at 32 MiB native / 16 MiB wasm32, recycled
-  across commits and cleared on `forget`),
+  across commits and cleared on `forget`; eviction never takes a tile the
+  render being prepared shows, so visible tiles past the cap draw as vectors
+  rather than being baked again on every render, one GPU submission per bake),
   and the rasterizer `render::raster::Raster`,
   which replays a display list into `vello_gpu` (`render::sparse`), drawing
   eligible glyphs through `vello_gpu`'s `glifo` glyph atlas by default

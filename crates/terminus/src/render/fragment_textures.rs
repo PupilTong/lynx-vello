@@ -19,6 +19,12 @@
 //! extra passes, keeping static pages and one-shot screenshot captures free.
 //! Tiles are capped per render target (`32 MiB` native / `16 MiB` wasm32),
 //! recycled across commits by dimension, and released on `forget`.
+//!
+//! Making room never evicts a tile the render being prepared shows. When the
+//! visible tiles do not fit the cap, the ones left out draw as vectors on
+//! every render instead of evicting each other: each bake is a GPU submission
+//! of its own, and re-baking tiles on every render of an unchanged frame
+//! would submit one command buffer per tile and frame.
 
 #![allow(
     clippy::cast_possible_truncation,
@@ -422,9 +428,13 @@ impl FragmentTextures {
     ) -> Result<(), GpuError> {
         let tick = self.tick;
         for tile in visible_tiles {
-            let key = (tile.fragment, tile.col, tile.row);
-            if let Some(entry) = self.entries.get_mut(&key) {
+            if let Some(entry) = self.entries.get_mut(&(tile.fragment, tile.col, tile.row)) {
                 entry.last_used = tick;
+            }
+        }
+        for tile in visible_tiles {
+            let key = (tile.fragment, tile.col, tile.row);
+            if self.entries.contains_key(&key) {
                 continue;
             }
             let tex_width = tile.width + 2 * TILE_APRON_PX;
@@ -893,6 +903,95 @@ mod tests {
             .render(&raw_scene, 400, 400, Color::WHITE)
             .expect("render");
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn an_unchanged_frame_over_the_budget_rebakes_no_tile_it_still_shows() {
+        let mut gpu = Headless::new().expect("a usable GPU adapter is mandatory");
+        let mut doc = Doc::with_css(
+            "page { display: flex; flex-direction: column; width: 400px; height: 400px;
+                    background: white; }
+             .clip { display: flex; flex-shrink: 0; overflow: hidden; margin-bottom: 4px; }
+             .dot { width: 20px; height: 10px; background: #2563eb; }
+             .wide { width: 150px; height: 60px; background: #0f172a; }
+             .tall { width: 150px; height: 50px; background: #dc2626; }",
+        );
+        let root = doc.root;
+        let pairs = [
+            "dot", "wide", "tall", "dot", "dot", "dot", "dot", "dot", "dot",
+        ];
+        for child in pairs {
+            let clip = doc.el(root, "view.clip");
+            for _ in 0..2 {
+                doc.el(clip, &format!("view.{child}"));
+            }
+        }
+        doc.dom.render();
+        let frame = doc.dom.commit();
+        let sampled = frame.sample_composed_animations(&|_| None, None);
+        let visible =
+            super::collect_visible_tiles(&frame, (400, 400), &[], &|_| None, &sampled, 8192);
+        assert_eq!(visible.len(), pairs.len(), "each clipped pair is one tile");
+        let tile_bytes = |tile: &super::VisibleTile| {
+            u64::from(tile.width + 2 * super::TILE_APRON_PX)
+                * u64::from(tile.height + 2 * super::TILE_APRON_PX)
+                * super::BYTES_PER_TEXEL
+        };
+        let tall = tile_bytes(&visible[2]);
+        let budget = visible.iter().map(tile_bytes).sum::<u64>() - tall;
+        assert!(
+            tile_bytes(&visible[0]) + tile_bytes(&visible[1]) + tall > budget,
+            "the third tile cannot fit behind the first two"
+        );
+        gpu.set_fragment_budget(budget);
+
+        let mut plan = None;
+        let mut bakes = Vec::new();
+        for _ in 0..4 {
+            plan = Some(
+                gpu.prepare_fragments(&frame, (400, 400), &[], &|_| None, &sampled)
+                    .expect("prepare")
+                    .to_owned_plan(),
+            );
+            bakes.push(gpu.fragment_textures().bakes());
+        }
+        assert_eq!(
+            bakes,
+            [0, 8, 8, 8],
+            "the second render bakes every tile that fits and later renders bake none"
+        );
+        assert_eq!(gpu.fragment_textures().resident_tiles(), 8);
+        assert_eq!(gpu.fragment_textures().resident_bytes(), budget);
+
+        let plan = plan.expect("four renders ran");
+        let mut baked_scene = DisplayList::new();
+        frame.compose_target_with_fragments_into(
+            &mut baked_scene,
+            (400, 400),
+            &[],
+            &[],
+            &[],
+            plan.as_ref(),
+            &|_| None,
+            &sampled,
+        );
+        let mut raw_scene = DisplayList::new();
+        frame.compose_target_with_animations_into(
+            &mut raw_scene,
+            (400, 400),
+            &[],
+            &[],
+            &[],
+            &|_| None,
+            &sampled,
+        );
+        let actual = gpu
+            .render(&baked_scene, 400, 400, Color::WHITE)
+            .expect("baked render");
+        let expected = gpu
+            .render(&raw_scene, 400, 400, Color::WHITE)
+            .expect("raw render");
+        assert_within_one(&actual, &expected, "the tile left out draws as vectors");
     }
 
     #[test]
