@@ -640,13 +640,13 @@ impl CullPlan {
         let Some(cull) = self.cull else {
             return Admitted::Everything;
         };
-        if let Some(layer) = layer
-            && let Some(plane) = self.layer_plane[layer]
-        {
+        let Some(layer) = layer else {
+            return admitted_region(self, frame, space, clip);
+        };
+        if let Some(plane) = self.layer_plane[layer] {
             return self.admitted_in_plane(frame, clip, space, layer, plane);
         }
-        let Some((layer, root)) = layer.and_then(|layer| Some((layer, self.blur_roots[layer]?)))
-        else {
+        let Some(root) = self.blur_roots[layer] else {
             return admitted_region(self, frame, space, clip);
         };
         let clips = self.chain_below(frame, clip, space, Some(layer));
@@ -2297,69 +2297,97 @@ fn plan_frame<T>(scratch: &mut Scratch, document: &Document<T>, frame: &PaintOrd
             scratch.open_layers.push(next_open);
             next_open += 1;
         }
-        let top = scratch.open_layers.last().copied();
-        let plan = &scratch.plan;
-        let Some(local) = plan.geometry(frame, plan.context(top), item.transform, item.size) else {
+        if let Some(&top) = scratch.open_layers.last() {
+            plan_group_layer_item(scratch, document, frame, (index, item), top);
+            continue;
+        }
+        let Some(local) = convert::item_affine(&frame.matrix(item.transform), item.size) else {
             continue;
         };
         let admitted = scratch
             .plan
-            .admitted_for(frame, item.clip.get(), item.space, top);
+            .admitted_for(frame, item.clip.get(), item.space, None);
 
-        if top.is_none() && admitted.reached_by(box_bounds(local, item.size, 0.0)) {
+        if admitted.reached_by(box_bounds(local, item.size, 0.0)) {
             scratch.item_plan[index] = Some(local);
             continue;
         }
 
         let reach = extents(document, item);
         let bounds = item_bounds(item, local, reach.layer);
-        if let Some(top) = top {
-            let group = layers[top].space;
-            let within = moves_within(frame, item.space, group);
-            let moves = scratch.layer_moves[top] || within;
-            if let Some(bounds) = held(
-                scratch,
-                frame,
-                moves,
-                (item.clip.get(), item.space),
-                top,
-                bounds,
-            ) && let Some(bounds) = into_group(
-                scratch,
-                frame,
-                within,
-                bounds,
-                (item.space, item.clip.get()),
-                (group, top),
-            ) {
-                scratch.bounds_acc[top] =
-                    Some(scratch.bounds_acc[top].map_or(bounds, |united| united.union(bounds)));
-            }
-        }
-        let reachable = match admitted {
-            Admitted::Everything => true,
-            _ if reach.cull.is_finite() => {
-                let inflated = if reach.cull > reach.layer {
-                    item_bounds(item, local, reach.cull)
-                } else {
-                    bounds
-                };
-                admitted.reached_by(inflated)
-            }
-            Admitted::Region(_) => true,
-            Admitted::Nothing => false,
-        };
-        if reachable {
+        if item_reaches(admitted, item, local, reach, bounds) {
             scratch.item_plan[index] = Some(local);
-            if let Some(top) = top {
-                scratch.layer_live[top] = true;
-            }
         }
     }
     while !scratch.open_layers.is_empty() {
         close(scratch);
     }
     plan_clip_pushes(scratch, document, frame);
+}
+
+#[inline(never)]
+fn plan_group_layer_item<T>(
+    scratch: &mut Scratch,
+    document: &Document<T>,
+    frame: &PaintOrder,
+    (index, item): (usize, &PaintItem),
+    top: usize,
+) {
+    let plan = &scratch.plan;
+    let Some(local) = plan.geometry(frame, plan.context(Some(top)), item.transform, item.size)
+    else {
+        return;
+    };
+    let admitted = plan.admitted_for(frame, item.clip.get(), item.space, Some(top));
+    let reach = extents(document, item);
+    let bounds = item_bounds(item, local, reach.layer);
+    let group = frame.layers()[top].space;
+    let within = moves_within(frame, item.space, group);
+    let moves = scratch.layer_moves[top] || within;
+    if let Some(bounds) = held(
+        scratch,
+        frame,
+        moves,
+        (item.clip.get(), item.space),
+        top,
+        bounds,
+    ) && let Some(bounds) = into_group(
+        scratch,
+        frame,
+        within,
+        bounds,
+        (item.space, item.clip.get()),
+        (group, top),
+    ) {
+        scratch.bounds_acc[top] =
+            Some(scratch.bounds_acc[top].map_or(bounds, |united| united.union(bounds)));
+    }
+    if item_reaches(admitted, item, local, reach, bounds) {
+        scratch.item_plan[index] = Some(local);
+        scratch.layer_live[top] = true;
+    }
+}
+
+fn item_reaches(
+    admitted: Admitted,
+    item: &PaintItem,
+    local: Affine,
+    reach: Extents,
+    bounds: Rect,
+) -> bool {
+    match admitted {
+        Admitted::Everything => true,
+        _ if reach.cull.is_finite() => {
+            let inflated = if reach.cull > reach.layer {
+                item_bounds(item, local, reach.cull)
+            } else {
+                bounds
+            };
+            admitted.reached_by(inflated)
+        }
+        Admitted::Region(_) => true,
+        Admitted::Nothing => false,
+    }
 }
 
 fn plan_clip_pushes<T>(scratch: &mut Scratch, document: &Document<T>, frame: &PaintOrder) {
