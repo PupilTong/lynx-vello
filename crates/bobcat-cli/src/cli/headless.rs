@@ -9,7 +9,9 @@
 //! The wait between a frame's post and its draw is this loop's own because
 //! the view may need this thread during it — a script parked on a stylesheet
 //! or a module is parked on an answer `LynxView::pump` gives — so the wait
-//! pumps on every wakeup.
+//! pumps on every wakeup. Its last pump comes after the frame was serviced:
+//! what `bobcat-main` sent before servicing it, the image requests of the
+//! commit to be drawn among them, reaches the fetcher before the draw.
 //!
 //! The wakeup channel and the resource system, with its disk caches open,
 //! exist before the page is decoded ([`Setup`]): a measured run builds them
@@ -397,8 +399,9 @@ fn timed_frame(
     let deadline = Instant::now() + FRAME_DEADLINE;
     let mut finished = false;
     loop {
+        let serviced = painter.frame_serviced(&posted);
         finished |= check_script(host)?;
-        if painter.frame_serviced(&posted) {
+        if serviced {
             break;
         }
         match host.receiver.recv_deadline(deadline) {

@@ -38,13 +38,18 @@ next other window event, or in `about_to_wait`) cancels the composition.
 
 The window it hands `Painter::new` is the draw target and nothing else: frames
 and lifecycle events wake the event loop through the injected `EventRequester`,
-and that turn ends in `about_to_wait`, taking both turns in order —
-`painter.pump()` draws the frame owed, then `view.pump()` services resources
-and returns what the realm had to say. Winit's `RedrawRequested` is not
+and that turn ends in `about_to_wait`, in this order: `view.pump()` services
+resources and returns what the realm had to say, `painter.pump()` draws the
+frame owed, and `view.pump()` runs again for what that draw reported (a
+present's paint and pipeline entries). The first pump hands a commit's image
+and module requests to the fetcher before the commit is drawn, so a card
+whose first contentful frame needs pictures starts decoding them before its
+first draw rather than after it. Winit's `RedrawRequested` is not
 relayed. Drawing there coalesces a turn's events into one frame and keeps the
-vsync wait out of winit's proxy-event drain, which iterates until empty. The
-painter goes first deliberately: the frame a view committed before a fatal
-event reaches the screen on the turn that reports it. The loop always waits —
+vsync wait out of winit's proxy-event drain, which iterates until empty. A
+fatal event the first pump returns still lets the painter draw before the run
+ends: the frame a view committed before a fatal event reaches the screen on
+the turn that reports it. The loop always waits —
 a realm timer is not its deadline to keep — and what wakes it for a *frame* is
 the window's own display: while `Painter::owes_frame` holds, a `CVDisplayLink`
 on the window's monitor posts one wakeup per refresh and stops when nothing is
@@ -71,8 +76,9 @@ begin `[worker <id> bobcat:bts]`.
 Headed mode builds its painter over the window; headless builds one over
 `DrawTarget::Offscreen` and turns each synthetic vsync tick into one frame
 (`Painter::post_frame`, the view's `pump` on every wakeup until
-`Painter::frame_serviced`, then `Painter::draw_posted`), whether a frame
-becomes GPU work being the engine's decision. Fields drop in the
+`Painter::frame_serviced`, the last pump after the frame was serviced, then
+`Painter::draw_posted`), whether a frame becomes GPU work being the engine's
+decision. Fields drop in the
 order `vsync, painter, view, …, adapter, window`, so the display link stops before what
 it wakes goes away and the surface is released before the last window handle.
 

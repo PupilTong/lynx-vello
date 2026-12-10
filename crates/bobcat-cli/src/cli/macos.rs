@@ -1,8 +1,15 @@
 //! The macOS windowed embedder.
 //!
 //! Because this is the thread that built both halves, the frames are drawn
-//! here, and every turn ends in [`MacApplication::about_to_wait`]: the painter
-//! draws the frame it owes, then the view services its host's resources.
+//! here, and every turn ends in [`MacApplication::about_to_wait`]. The view
+//! services its host's resources first, so the image and module requests of
+//! a commit reach the fetcher before that commit is drawn: a page whose first
+//! contentful frame needs pictures starts decoding them before its first
+//! draw. The painter then draws the frame it owes, and the view is serviced
+//! once more for what the draw reported, a present's paint and pipeline
+//! entries. A fatal event from the first service still lets the painter
+//! draw, so the frame a view committed before it reaches the screen on the
+//! turn that reports it.
 //!
 //! The turn ends there and nowhere else. A frame asks `bobcat-main` for the
 //! commit behind the next one, and `bobcat-main` answers through this very
@@ -653,18 +660,23 @@ impl MacApplication {
     }
 
     fn serve(&mut self, event_loop: &ActiveEventLoop) {
-        let mut fatal = None;
+        let mut fatal = self.pump_view();
         if let Some(painter) = self.painter.as_mut()
             && let Err(error) = painter.pump()
         {
-            fatal = Some(CliError::Engine(error));
+            fatal.get_or_insert(CliError::Engine(error));
         }
-        let Some(view) = self.view.as_mut() else {
-            if let Some(error) = fatal {
-                self.fail(event_loop, error);
-            }
-            return;
-        };
+        if let Some(error) = self.pump_view() {
+            fatal.get_or_insert(error);
+        }
+        if let Some(error) = fatal {
+            self.fail(event_loop, error);
+        }
+    }
+
+    fn pump_view(&mut self) -> Option<CliError> {
+        let view = self.view.as_mut()?;
+        let mut fatal = None;
         let mut text_input = None;
         let mut updates = Vec::new();
         for event in view.pump() {
@@ -721,9 +733,7 @@ impl MacApplication {
         if let Some(state) = text_input {
             self.text_input_changed(state);
         }
-        if let Some(error) = fatal {
-            self.fail(event_loop, error);
-        }
+        fatal
     }
 }
 
