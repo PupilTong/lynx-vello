@@ -1479,20 +1479,30 @@ export function __ReplaceElement(
   return undefined;
 }
 
+const hyphenated = new Map<string, string>();
+
 /**
  * For an ordinary React-shaped property name, an uppercase letter becomes
  * `-` plus its lowercase form, so `backgroundColor` reaches CSS as
  * `background-color`. Custom-property names are case-sensitive CSS idents,
  * so an authored `--accentColor` must pass through unchanged.
+ *
+ * A page sets the same few property names on many elements, so each name's
+ * result is computed once and kept for the realm's life.
  */
 function hyphenate(name: string): string {
   if (name.startsWith("--")) {
     return name;
   }
-  return name.replace(
-    /[A-Z]/g,
-    (character) => `-${character.toLowerCase()}`,
-  );
+  let result = hyphenated.get(name);
+  if (result === undefined) {
+    result = name.replace(
+      /[A-Z]/g,
+      (character) => `-${character.toLowerCase()}`,
+    );
+    hyphenated.set(name, result);
+  }
+  return result;
 }
 
 /**

@@ -1488,6 +1488,20 @@ describe("__SetInlineStyles", () => {
     ]);
   });
 
+  it("hyphenates a name the same way every time it is set", () => {
+    const view = __CreateView(0);
+    for (let round = 0; round < 2; round += 1) {
+      mock.calls.length = 0;
+      __SetInlineStyles(view, { marginInlineStart: "1px", "--marginTop": "2px" });
+      expect(mock.calls).toEqual([
+        ["setInlineStyles", 3, [
+          ["margin-inline-start", "1px"],
+          ["--marginTop", "2px"],
+        ]],
+      ]);
+    }
+  });
+
   it("preserves the case-sensitive name of a custom property", () => {
     const view = __CreateView(0);
     mock.calls.length = 0;
