@@ -6,6 +6,10 @@ mod common;
 
 use common::{Doc, device};
 use euclid::default::Vector2D;
+use stylo::properties::PropertyDeclarationBlock;
+use stylo::rule_tree::CascadeOrigin;
+use stylo::servo_arc::Arc;
+use stylo::shared_lock::Locked;
 
 fn animated(css: &str, spec: &str) -> (Doc, terminus::link::NodeId) {
     let mut doc = Doc::with_css(css);
@@ -334,6 +338,62 @@ fn an_infinite_animation_keeps_iterating() {
     assert!(
         doc.dom.advance_animations(9.0).needs_next_frame,
         "and never stops asking for frames"
+    );
+}
+
+fn animation_block(doc: &Doc, id: terminus::link::NodeId) -> Arc<Locked<PropertyDeclarationBlock>> {
+    let style = doc.style(id);
+    let node = style
+        .rules()
+        .self_and_ancestors()
+        .find(|node| node.cascade_level().origin() == CascadeOrigin::Animations)
+        .expect("a running animation has a rule node");
+    node.style_source()
+        .expect("an animation rule node has a declaration block")
+        .get()
+        .clone()
+}
+
+#[test]
+fn animation_ticks_free_the_rule_nodes_they_replace() {
+    const SPINNERS: usize = 100;
+    const TICKS: u32 = 20;
+    let mut doc = Doc::with_css(
+        "@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+         .spinner { animation: spin 1s linear infinite; width: 20px; height: 20px; }",
+    );
+    let root = doc.root;
+    let spinners: Vec<_> = (0..SPINNERS)
+        .map(|_| doc.el(root, "view.spinner"))
+        .collect();
+    doc.flush();
+
+    let mut ticks = Vec::new();
+    for tick in 0..TICKS {
+        doc.dom.advance_animations(f64::from(tick) / 100.0);
+        let blocks: Vec<_> = spinners
+            .iter()
+            .map(|&id| animation_block(&doc, id))
+            .collect();
+        ticks.push(blocks);
+    }
+
+    let (early, late) = ticks.split_at(ticks.len() / 2);
+    let current = late.last().expect("the last tick");
+    assert!(
+        current.iter().all(|block| !block.is_unique()),
+        "the current styles keep their rule nodes"
+    );
+    let held = early
+        .iter()
+        .flatten()
+        .filter(|block| !block.is_unique())
+        .count();
+    assert_eq!(
+        held,
+        0,
+        "the rule tree frees the nodes of the first {} ticks",
+        early.len()
     );
 }
 

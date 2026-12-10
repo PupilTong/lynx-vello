@@ -341,6 +341,23 @@ of mutations pays one spine walk. Equivalence tests
 root-reaching — to the geometry of a fresh document built directly in the final
 state.
 
+Stylo does not free a rule node once nothing references it: the node goes on
+the rule tree's free list, and `RuleTree::maybe_gc` frees the list once more
+than 300 nodes are on it. Servo's layout thread calls it after each restyle
+in `restyle_and_build_trees`, also when no traversal was needed, and Gecko at
+the end of `RestyleManager::DoProcessPendingRestyles`, which its
+animation-only `UpdateOnlyAnimationStyles` also runs. Here the flush calls it after a
+traversal (`style/flush.rs`), and the animation recascade
+(`recascade_animated_elements` in `style/animation.rs`) at the end of every
+pass; CSS animation and transition ticks, cancellations, scroll-timeline
+samples and script-animation updates all run through that recascade. A tick
+restyles each animated element with a new animation or transition
+declaration block, hence new rule nodes, and ticks run with no flush between
+them, so without the recascade's call the replaced nodes of every tick would
+stay on the free list. `tests/animation_driver.rs`
+(`animation_ticks_free_the_rule_nodes_they_replace`) checks that they are
+freed.
+
 With the `devtools` cargo feature, `Document::matched_styles(element)`
 (`src/style/matched.rs`) answers what the cascade applied to an element for a
 developer-tools backend: the element's inline block, its presentational hints,
