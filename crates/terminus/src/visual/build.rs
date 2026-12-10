@@ -613,18 +613,28 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
             let layout = self.rounded(root);
             Size2D::new(layout.size.width, layout.size.height)
         };
-        let context = ContextMatrix::of(values, size, offset_in_parent, parent_perspective);
-        let world = context
-            .with_list(&values.get_box().transform)
-            .then(parent_world);
+        let untransformed = if self.node(root).animates_transform() {
+            None
+        } else {
+            ContextMatrix::untransformed(values, size, offset_in_parent, parent_perspective)
+        };
+        let (context, world) = if let Some(local) = untransformed {
+            (None, local.then(parent_world))
+        } else {
+            let context = ContextMatrix::of(values, size, offset_in_parent, parent_perspective);
+            let world = context
+                .with_list(&values.get_box().transform)
+                .then(parent_world);
+            (Some(context), world)
+        };
         let own_animation = {
             let layout = self.rounded(root);
             allocate_animation_slot(
                 self.document,
                 self.node(root),
                 Mover {
-                    track: Some(TrackInputs {
-                        context: &context,
+                    track: context.as_ref().map(|context| TrackInputs {
+                        context,
                         parent_world,
                         world: &world,
                         committed: &values.get_box().transform,
@@ -667,8 +677,11 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
         );
         let own_scroll =
             own_slot.map(|slot| (slot, self.push_space(box_space, SpaceKind::Scroll(slot))));
-        if *values.get_content_visibility() == ContentVisibility::Auto {
-            let transform = intern(&mut self.matrices, world);
+        let auto = *values.get_content_visibility() == ContentVisibility::Auto;
+        let (visible, hit_testable) = item_flags(values);
+        let visible = visible && !is_inline_box(self.node(root));
+        let transform = (auto || visible).then(|| intern(&mut self.matrices, world));
+        if let Some(transform) = transform.filter(|_| auto) {
             self.auto_boxes.push(AutoBox {
                 node: root,
                 transform,
@@ -678,10 +691,7 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
                 layer: OptIndex::from_option(self.current_layer),
             });
         }
-        let (visible, hit_testable) = item_flags(values);
-        let visible = visible && !is_inline_box(self.node(root));
-        if visible {
-            let transform = intern(&mut self.matrices, world);
+        if let Some(transform) = transform.filter(|_| visible) {
             self.items.push(PaintItem {
                 node: root,
                 kind: PaintItemKind::ElementBox,

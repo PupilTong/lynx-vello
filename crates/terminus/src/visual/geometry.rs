@@ -2,6 +2,7 @@
 
 use euclid::default::{Point2D, Rect, Size2D};
 use seldon::geometry::Edges;
+use stylo::Zero;
 use stylo::properties::ComputedValues;
 use stylo::values::computed::CSSPixelLength;
 use stylo::values::computed::border::BorderCornerRadius;
@@ -10,6 +11,17 @@ use super::CornerRadii;
 
 pub(crate) fn resolve_corner_radii(style: &ComputedValues, size: Size2D<f32>) -> CornerRadii {
     let border = style.get_border();
+    if [
+        &border.border_top_left_radius,
+        &border.border_top_right_radius,
+        &border.border_bottom_right_radius,
+        &border.border_bottom_left_radius,
+    ]
+    .into_iter()
+    .all(Zero::is_zero)
+    {
+        return CornerRadii::ZERO;
+    }
     let resolve = |radius: &BorderCornerRadius| {
         Size2D::new(
             radius
