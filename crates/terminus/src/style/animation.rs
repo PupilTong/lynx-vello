@@ -56,6 +56,7 @@ use stylo_atoms::Atom;
 use crate::layout::skips_contents;
 use crate::style::damage::StyleDamage;
 use crate::style::flush::{LayoutThreadStateGuard, NO_PAINTERS, RecalcStyle};
+use crate::style::script_animation::ScriptAnimations;
 use crate::style::timeline::ScrollTimelines;
 use crate::tree::document::{Document, NodeId};
 use crate::tree::node::{ANIMATES_OPACITY, ANIMATES_TRANSFORM, Node};
@@ -119,7 +120,7 @@ fn transition_has_side_effects(transition: &Transition) -> bool {
     )
 }
 
-fn composite_bit(property: PropertyDeclarationId<'_>) -> u8 {
+pub(crate) fn composite_bit(property: PropertyDeclarationId<'_>) -> u8 {
     COMPOSITES
         .iter()
         .find(|(longhand, _)| property.as_longhand() == Some(*longhand))
@@ -284,6 +285,7 @@ pub(crate) struct AnimationDriver {
     held: Vec<(NodeId, Animation)>,
     owed: FxHashSet<NodeId>,
     pub(crate) timelines: ScrollTimelines,
+    pub(crate) script: ScriptAnimations,
 }
 
 impl AnimationDriver {
@@ -326,7 +328,7 @@ impl AnimationDriver {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.sets.sets.read().is_empty() && !self.timelines.has_definers()
+        self.sets.sets.read().is_empty() && !self.timelines.has_definers() && self.script.is_empty()
     }
 
     pub(crate) fn forget(&mut self, ids: &[NodeId]) {
@@ -403,7 +405,7 @@ impl<T: Sync> Document<T> {
                     ticking += 1;
                 }
             }
-            let covered = frame.map_or(0, |frame| {
+            let mut covered = frame.map_or(0, |frame| {
                 frame
                     .animations()
                     .iter()
@@ -416,6 +418,30 @@ impl<T: Sync> Document<T> {
                     })
                     .count()
             });
+            let mut scripted: Vec<NodeId> = self.animations().script.ticking_nodes().collect();
+            scripted.sort_unstable_by_key(|id| id.arena_key());
+            scripted.dedup();
+            for id in scripted {
+                if !self.is_connected(id) {
+                    continue;
+                }
+                if self.in_skipped_subtree(id) {
+                    frozen = true;
+                    continue;
+                }
+                let key = AnimationSetKey::new_for_non_pseudo(OpaqueNode(id.arena_key()));
+                if sets
+                    .get(&key)
+                    .is_some_and(ElementAnimationSet::needs_animation_ticks)
+                {
+                    continue;
+                }
+                ticking += 1;
+                if frame.is_some_and(|frame| frame.animations().iter().any(|slot| slot.node == id))
+                {
+                    covered += 1;
+                }
+            }
             (ticking > 0, frozen, frame.is_some() && ticking > covered)
         };
         let driver = self.animations_mut();
@@ -439,7 +465,8 @@ impl<T: Sync> Document<T> {
     fn step_timeline(&mut self, now: f64, pass: Pass) -> AnimationTick {
         let was_active = self.animations().is_active();
         let owed = pass == Pass::Tick && !self.animations().owed.is_empty();
-        if !was_active && !self.animations().has_frozen_animations() && !owed {
+        let scripted = self.animations().script.needs_steps();
+        if !was_active && !self.animations().has_frozen_animations() && !owed && !scripted {
             let driver = self.animations_mut();
             driver.now = driver.now.max(now);
             return AnimationTick::default();
@@ -454,8 +481,13 @@ impl<T: Sync> Document<T> {
         let Stepped {
             mut hinted,
             mut moved,
-            finished,
+            mut finished,
         } = self.step_animation_states(now, now - previous, pass);
+        let script = self.step_script_animations(now, now - previous, pass == Pass::Tick);
+        hinted.extend(script.hinted);
+        moved |= script.moved;
+        finished |= script.finished;
+        self.refresh_script_samples();
         if pass == Pass::Sync && !finished {
             self.animations_mut().owed.extend(hinted);
             return AnimationTick::default();
@@ -491,6 +523,7 @@ impl<T: Sync> Document<T> {
         let handle = self.animations().context_handle();
         let mut held = std::mem::take(&mut self.animations_mut().held);
         let mut animated = Vec::new();
+        let mut scripted = self.animations().script.animates_bits();
         let mut progress_driven =
             std::mem::take(&mut self.animations_mut().timelines.progress_driven);
         progress_driven.clear();
@@ -513,7 +546,7 @@ impl<T: Sync> Document<T> {
                     }) {
                         progress_driven.insert(id);
                     }
-                    let bits = self.animates(node, set);
+                    let bits = self.animates(node, set) | scripted.remove(&id).unwrap_or(0);
                     let changed = node.replace_animates(bits) ^ bits;
                     if changed != 0 {
                         flipped.push((id, changed));
@@ -524,9 +557,19 @@ impl<T: Sync> Document<T> {
                 }
             }
             sets.retain(|_, set| !set.is_empty());
+            for (&id, &bits) in &scripted {
+                if let Some(node) = self.get(id) {
+                    let changed = node.replace_animates(bits) ^ bits;
+                    if changed != 0 {
+                        flipped.push((id, changed));
+                    }
+                    animated.push(id);
+                }
+            }
             for &id in &self.animations().flagged {
                 let key = AnimationSetKey::new_for_non_pseudo(OpaqueNode(id.arena_key()));
                 if !sets.contains_key(&key)
+                    && !scripted.contains_key(&id)
                     && let Some(node) = self.get(id)
                 {
                     let changed = node.replace_animates(0);

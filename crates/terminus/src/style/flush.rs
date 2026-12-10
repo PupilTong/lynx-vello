@@ -132,6 +132,9 @@ impl<T: Sync> Document<T> {
             }
             self.rebuild_anonymous_boxes();
             self.resolve_pending_style_dirty();
+            if self.settle_script_animations(false) {
+                self.sync_animation_state();
+            }
             return;
         }
         let root = root.id();
@@ -177,6 +180,7 @@ impl<T: Sync> Document<T> {
         self.restyle_backdrops();
         self.rebuild_anonymous_boxes();
         self.resolve_pending_style_dirty();
+        self.settle_script_animations(true);
         self.sync_animation_state();
         self.style_engine().stylist().rule_tree().maybe_gc();
     }

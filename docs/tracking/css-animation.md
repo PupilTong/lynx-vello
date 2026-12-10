@@ -352,7 +352,73 @@ concretely, so the tables above are read as "the target" and this section as
   the driver knows the state transitions, nothing relays them to the realm.
   Transitions are wired (`transition_rule`, `has_css_transitions`) and their
   timeline start is covered by a test, but nothing else about them is.
-  `element.animate()` has no producer and is out of scope.
+- **Script animations** (landed 2026-12-10). web-animations-1's
+  `Element.animate()` and the `play()`, `pause()`, `cancel()` and `finish()`
+  of its `Animation` are `terminus::link::Document::{animate, play_animation,
+  pause_animation, cancel_animation, finish_animation}`, built as browsers
+  build them (Blink's `Element::animate` → `KeyframeEffect::Create` →
+  `Timeline().Play`; WebKit's `KeyframeEffect::create` + `WebAnimation`):
+  `crates/terminus/src/style/script_animation.rs` keeps terminus's own
+  `Animation` (start time, hold time, a pending play) and
+  `crates/terminus/src/style/keyframe_effect.rs` its `KeyframeEffect` (the
+  timing model of web-animations-1 §4 and the effect value of §5). No
+  `@keyframes` rule and no stylo `Animation` is involved; stylo's set keeps
+  the CSS animations alone. The producers are Lynx's: the main-thread PAPI
+  `__ElementAnimate(element, [operation, name, keyframes?, options?])` and
+  the background thread's `lynx.getElementById(id).animate(keyframes,
+  options)`, both in `packages/bobcat-element` (operations START 0, PLAY 1,
+  PAUSE 2, CANCEL 3, FINISH 4, one animation per name, web-core's
+  per-caller tables).
+  - **Effect.** Keyframes are read as web-animations-1 reads them: IDL
+    attribute names (`backgroundColor`; a hyphenated name such as
+    `animation-timing-function` is not a property there, and an animation
+    longhand is not animatable), computed offsets (missing ones spaced
+    evenly, a decreasing or out-of-range one a `TypeError`), keyframes at one
+    offset kept apart, an easing per keyframe interval, and the effect's
+    `easing` over the whole iteration, whose transformed progress outside
+    `[0, 1]` extrapolates from the first or last interval. Timing: `delay`,
+    `duration` (zero and infinite included), `iterations` (`Infinity`),
+    `direction`, `fill`. Interpolation is stylo's `Animate` on
+    `AnimationValue`, easing stylo's `calculate_output`. Keyframe values are
+    computed as stylo computes a CSS animation's: each keyframe's
+    declarations cascaded at the animations level over the element's rules,
+    with its own animations and transitions taken out, at the first style
+    flush after the call.
+  - **Cascade.** `TElement::animation_rule` returns the CSS animations'
+    values and then the script effects', per property, in creation order —
+    web-animations-1's composite order. The effects' values at the driver's
+    clock sit in one table on the document node, which the driver writes
+    whenever the clock or an animation changes; the traversal never sees an
+    `Animation`.
+  - **Driver.** A play waits for the next `advance_animations` tick for its
+    start time (the pending play task). Each tick re-cascades the elements
+    whose script effects move and requests frames while any does; an element
+    in skipped contents is frozen as a CSS animation is. Animations survive
+    `display: none` and removal from the tree, as in browsers, and go when
+    the element is freed. An animation that finished without a fill is let
+    go of, and a finished one that fills is removed once later finished
+    animations on its element fill every property it animates (§5.5).
+  - **Compositor.** An `opacity`/`transform` script effect exports with its
+    element's curve beside the CSS animations (`CompositeCurve::scripts`),
+    and the painter samples it with `KeyframeEffect::sample`, the function
+    the cascade's table is written with. A pending play refuses the export
+    until the tick that starts it, which commits; so does an effect easing
+    that leaves `[0, 1]` on a transform track, whose reach bounds only
+    interpolation inside each keyframe interval.
+  - **Deviations from web-animations-1.** Keyframe values, and the implicit
+    first and last keyframes, are computed once, when the effect is built:
+    they do not follow a later change of the element's style, and an
+    implicit keyframe holds the element's value without animations, not the
+    underlying value a CSS animation on the same property would give. A
+    pause takes the current time at the driver's clock when it is asked
+    (no pending pause task). An id names nothing after `cancel()`, after a
+    finish without a fill and after its replacement, so `play()` then does
+    nothing (browsers keep the `Animation` object while script holds it).
+    Custom properties, `endDelay`, `iterationStart`, `composite`
+    (`add`/`accumulate`), `playbackRate` and an `offset` list in the
+    property-indexed form are not read. A keyframe interval's easing reads
+    no before flag. No animation event and no `finished` promise is
+    delivered, as for CSS animations here.
 - **SVG.** CSS animations and transitions run on SVG elements (`fill`,
   `stroke`, `stroke-dashoffset`, `opacity`, `transform` and every other
   animatable SVG property stylo has), through the same driver: an inline

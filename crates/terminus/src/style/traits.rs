@@ -225,11 +225,27 @@ impl<'a, T: Sync> TElement for &'a Node<T> {
         &self,
         context: &SharedStyleContext,
     ) -> Option<Arc<Locked<PropertyDeclarationBlock>>> {
-        context.animations.get_animation_declarations(
-            &animation_key(self, None)?,
-            context.current_time_for_animations,
-            self.document_lock(),
-        )
+        let key = animation_key(self, None)?;
+        let css = context.animations.sets.read().get(&key).and_then(|set| {
+            set.get_value_map_for_active_animations(context.current_time_for_animations)
+        });
+        let samples = self
+            .script_samples()
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let values = match (css, samples.get(&Node::id(self))) {
+            (css, None) => css?,
+            (css, Some(script)) => {
+                let mut values = css.unwrap_or_default();
+                for (property, value) in script {
+                    values.insert(property.clone(), value.clone());
+                }
+                values
+            }
+        };
+        Some(Arc::new(self.document_lock().wrap(
+            PropertyDeclarationBlock::from_animation_value_map(&values),
+        )))
     }
 
     fn transition_rule(
@@ -388,6 +404,11 @@ impl<'a, T: Sync> TElement for &'a Node<T> {
         };
         context.animations.has_active_animations(&key)
             || context.animations.has_active_transitions(&key)
+            || self
+                .script_samples()
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains_key(&Node::id(self))
     }
 
     fn has_css_animations(

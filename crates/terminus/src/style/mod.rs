@@ -14,9 +14,11 @@ pub(crate) mod device;
 pub(crate) mod engine;
 pub(crate) mod flush;
 pub(crate) mod invalidation;
+pub(crate) mod keyframe_effect;
 #[cfg(feature = "devtools")]
 pub(crate) mod matched;
 pub(crate) mod pool;
 pub(crate) mod query;
+pub(crate) mod script_animation;
 pub(crate) mod timeline;
 mod traits;

@@ -75,6 +75,7 @@ struct DocumentNodeData {
     lock: StdArc<SharedRwLock>,
     url_data: UrlExtraData,
     in_flush: StdArc<AtomicBool>,
+    script_samples: crate::style::script_animation::ScriptSamples,
 }
 
 enum NodeData {
@@ -238,6 +239,7 @@ impl<T> Node<T> {
                 lock,
                 url_data,
                 in_flush: StdArc::new(AtomicBool::new(false)),
+                script_samples: crate::style::script_animation::ScriptSamples::default(),
             })),
             None,
             None,
@@ -499,6 +501,10 @@ impl<T> Node<T> {
 
     pub(crate) fn flush_flag(&self) -> &StdArc<AtomicBool> {
         &self.document_data().in_flush
+    }
+
+    pub(crate) fn script_samples(&self) -> &crate::style::script_animation::ScriptSamples {
+        &self.document_data().script_samples
     }
 
     pub(crate) fn in_flush(&self) -> bool {
