@@ -10,6 +10,10 @@
 //! The frame is baked unscrolled, as fragments plus a compose program, and
 //! the painter composes it flat at its own offsets, so a scroll recomposes
 //! and re-hit-tests without a commit.
+//!
+//! Becoming visible asks for a frame only after being occluded: a host
+//! reports the occlusion state on every change of it, showing a window
+//! included, and a window that was never occluded held no frame back.
 
 mod gesture;
 mod graphics;
@@ -1624,8 +1628,9 @@ impl Painter {
     }
 
     pub fn set_occluded(&mut self, occluded: bool) {
+        let shown = self.occluded && !occluded;
         self.occluded = occluded;
-        if !occluded {
+        if shown {
             self.refresh();
         }
     }
@@ -2116,6 +2121,22 @@ mod painter_tests {
         painter.set_occluded(false);
         assert!(!painter.is_occluded());
         assert!(painter.take_redraw(), "un-occluding asks for a frame");
+    }
+
+    #[test]
+    fn a_visible_report_for_a_window_never_occluded_asks_for_nothing() {
+        let mut painter = painter();
+        painter.set_occluded(false);
+        assert!(!painter.is_occluded());
+        assert!(!painter.redraw_pending(), "nothing was held back");
+        painter.set_occluded(true);
+        painter.set_occluded(false);
+        assert!(painter.take_redraw(), "the transition asks for a frame");
+        painter.set_occluded(false);
+        assert!(
+            !painter.redraw_pending(),
+            "a repeated report asks for nothing"
+        );
     }
 
     #[test]

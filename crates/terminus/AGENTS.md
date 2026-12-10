@@ -507,7 +507,8 @@ Subsystems:
   offscreen/bake/canvas renderer, avoiding an `11.85 MB` (`1170 × 2532 × 4` @ 3x)
   `RetainedTarget` texture per window and the per-frame full-screen blit;
   `RetainedTarget` and its `TextureBlitter` allocate lazily only for cached
-  re-presents or CPU readback. Its compose key is
+  re-presents or CPU readback. `set_occluded(false)` asks for a frame only when
+  the window was occluded. Its compose key is
   the commit, the scroll generation and the revision of what the commit's
   image draws resolve to, plus equality of the sampled `SampledAnimations`
   when `animation_now` is active (delay phases, `steps()` plateaus, and
