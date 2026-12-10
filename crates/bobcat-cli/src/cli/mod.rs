@@ -154,7 +154,7 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<(), CliError
             let program = page::Program::load(&options.input)?;
             if options.headless {
                 let setup = headless::Setup::open(program.url());
-                headless::run(setup, &program, &options, None)
+                headless::run(setup, program, &options, None)
             } else {
                 run_headed(Page::Decoded(program), &options, None)
             }
@@ -183,7 +183,7 @@ pub fn run_measured(
     meter.report("caches");
     meter.report("decode-start");
     let program = page::Program::decode(input)?;
-    headless::run(setup, &program, &options, Some(&meter))
+    headless::run(setup, program, &options, Some(&meter))
 }
 
 #[cfg_attr(

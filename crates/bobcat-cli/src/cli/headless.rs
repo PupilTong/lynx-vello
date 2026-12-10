@@ -75,7 +75,7 @@ impl Setup {
 
 pub(crate) fn run(
     setup: Setup,
-    program: &Program,
+    program: Program,
     options: &Options,
     meter: Option<&Meter>,
 ) -> Result<(), CliError> {
@@ -86,7 +86,7 @@ pub(crate) fn run(
 
 fn run_session(
     setup: Setup,
-    program: &Program,
+    program: Program,
     options: &Options,
     meter: Option<&Meter>,
 ) -> Result<(), CliError> {
@@ -104,7 +104,8 @@ fn run_session(
         &program.input,
     )?;
     measure::report(meter, "group");
-    let (mut view, mut painter) = open_view(program, options, &group, &resources, meter)?;
+    let (mut view, mut painter) = open_view(&program, options, &group, &resources, meter)?;
+    let input = program.into_input();
 
     let mut script = ScriptGate::default();
     let mut held = VecDeque::new();
@@ -112,7 +113,7 @@ fn run_session(
         view: &mut view,
         receiver: &receiver,
         held: &mut held,
-        input: &program.input,
+        input: &input,
         text_input: None,
         accessibility: AccessibilityTree::default(),
     };

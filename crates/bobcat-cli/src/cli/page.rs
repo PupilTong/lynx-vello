@@ -82,6 +82,10 @@ impl Program {
     pub(crate) fn register(&self, resources: &Resources) {
         self.source.register_in_background(resources);
     }
+
+    pub(crate) fn into_input(self) -> String {
+        self.input
+    }
 }
 
 pub(crate) fn open_resources(

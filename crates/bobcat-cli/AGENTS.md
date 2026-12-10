@@ -90,7 +90,12 @@ base every relative `url(…)` resolves against, and a disk tier under
 the user's cache directory, so a page's images — beside the input, inline as
 `data:`, or on the network — load and decode through the platform. A load
 completing on the fetcher's driver thread wakes the event loop exactly as a
-commit does.
+commit does. The input's bytes are held only until the view is open: the
+install `Program::register` spawns keeps its own reference until the decode
+is done, a headless session gives its `Program` up after `open_view`
+(`Program::into_input`), and a headed one drops it at the end of
+`start_view`. Nothing reads them again, since the registry holds what the
+decode made.
 
 Headed mode uses a native winit window with display-backed vsync and tracks
 both logical viewport size and device-pixel ratio; headless mode uses a
