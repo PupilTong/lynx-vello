@@ -220,6 +220,104 @@ const sendQuery: SendQuery = (operation, token, params, callback) => {
   catch (error) { if (id !== undefined) callbacks.delete(id); throw error; }
 };
 
+/**
+ * lynx-core's `KeyframeEffect` (`src/modules/animation/effect.ts`): what an
+ * element's `animate` was asked for, kept on the `Animation` it answers.
+ */
+class KeyframeEffect {
+  readonly target: AnimationElement;
+  readonly keyframes: unknown;
+  readonly options: unknown;
+
+  constructor(target: AnimationElement, keyframes: unknown, options: unknown) {
+    this.target = target;
+    this.keyframes = keyframes;
+    this.options = options;
+  }
+}
+
+/**
+ * lynx-core's `Animation` (`src/modules/animation/animation.ts`): its
+ * effect, and the name every later operation on it gives the main thread,
+ * numbered in this realm from `__lynx-inner-js-animation-0`. Its methods
+ * are its element's.
+ */
+class Animation {
+  static count = 0;
+  readonly effect: KeyframeEffect;
+  readonly id: string;
+
+  constructor(effect: KeyframeEffect) {
+    this.effect = effect;
+    this.id = `__lynx-inner-js-animation-${Animation.count++}`;
+  }
+
+  cancel(): void {
+    this.effect.target.cancelAnimate(this);
+  }
+
+  pause(): void {
+    this.effect.target.pauseAnimate(this);
+  }
+
+  play(): void {
+    this.effect.target.playAnimate(this);
+  }
+}
+
+/** What `lynx.createElement` answers: web-core's native element. */
+interface NativeElement {
+  animate(operation: number, id: string, keyframes?: unknown, timingOptions?: unknown): void;
+}
+
+/**
+ * lynx-core's `Element` (`src/modules/element/element.ts`), which
+ * `lynx.getElementById(id)` answers: the selector `#<id>`, which the main
+ * thread resolves at each call, so the element need not exist when this is
+ * made. Each method posts one operation and returns at once: START (0) from
+ * `animate`, then PLAY (1), PAUSE (2), CANCEL (3) and FINISH (4), each
+ * naming the animation by its `id`. web-core's native element has
+ * `animate` alone, so lynx-core's `setProperty` is not here either.
+ */
+class AnimationElement {
+  readonly #root: string;
+  readonly #selector: string;
+  #element: NativeElement | undefined;
+
+  constructor(root: string, id: string) {
+    this.#root = root;
+    this.#selector = `#${id}`;
+  }
+
+  #native(): NativeElement {
+    this.#element ??= lynx.createElement(this.#root, this.#selector);
+    return this.#element;
+  }
+
+  animate(keyframes: unknown, timingOptions: unknown): Animation {
+    const element = this.#native();
+    const animation = new Animation(new KeyframeEffect(this, keyframes, timingOptions));
+    element.animate(0, animation.id, keyframes, timingOptions);
+    return animation;
+  }
+
+  playAnimate(animation: Animation): void {
+    this.#native().animate(1, animation.id, undefined, undefined);
+  }
+
+  pauseAnimate(animation: Animation): void {
+    this.#native().animate(2, animation.id, undefined, undefined);
+  }
+
+  cancelAnimate(animation: Animation): void {
+    this.#native().animate(3, animation.id, undefined, undefined);
+  }
+
+  finishAnimate(animation: Animation): void {
+    this.#native().animate(4, animation.id, undefined, undefined);
+  }
+}
+
 const nativeApp = {
   nativeModuleProxy: nativeModules,
   /**
@@ -633,6 +731,30 @@ export const lynx = {
   reportError,
 
   createSelectorQuery(component?: string) { return new SelectorQuery(sendQuery, error => lynx.reportError(error), component); },
+  /**
+   * lynx-core's `getElementById`: an element whose animations run on the
+   * main thread, found there by `#<id>` (`AnimationElement`).
+   */
+  getElementById(id: string): AnimationElement {
+    return new AnimationElement("", id);
+  },
+  /**
+   * lynx-core's `createElement`, which its element calls once: web-core's
+   * native element (`background-apis/createElement.ts`), whose `animate`
+   * posts the operation to the main thread as a node query of `selector`
+   * over the page, the one transport every element call of this realm
+   * takes. Nothing answers it: the call is done when it is posted, as
+   * web-core's `triggerElementMethod` is. `root` is not read, as web-core
+   * reads none.
+   */
+  createElement(_root: string, selector: string): NativeElement {
+    const token = { type: 0, identifier: selector, component_id: "", first_only: true, root_unique_id: undefined };
+    return {
+      animate(operation: number, id: string, keyframes?: unknown, timingOptions?: unknown) {
+        sendQuery("animate", token, { operation, id, keyframes, timingOptions });
+      },
+    };
+  },
   getApp() {
     return app;
   },

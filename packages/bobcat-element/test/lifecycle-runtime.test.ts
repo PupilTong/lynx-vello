@@ -603,6 +603,43 @@ describe("MTS/BTS lifecycle runtime", () => {
     expect(toMain).toHaveLength(before);
   });
 
+  it("posts an element's animations to the main thread as node queries, answering lynx-core's shapes", () => {
+    const before = toMain.length;
+    const element = bts.getElementById("view1");
+    const keyframes = [
+      { transform: "translate(0%, 0%) rotate(0deg)", "animation-timing-function": "linear" },
+      { transform: "translate(200px, 0%) rotate(90deg)" },
+    ];
+    const options = { name: "js-animation-1", duration: 5000, iterations: Infinity, easing: "linear" };
+    const animation = element.animate(keyframes, options);
+    const second = element.animate([], {});
+    // lynx-core's numbering, per realm.
+    const first = Number(animation.id.replace("__lynx-inner-js-animation-", ""));
+    expect(second.id).toBe(`__lynx-inner-js-animation-${first + 1}`);
+    expect(animation.effect.target).toBe(element);
+    expect(animation.effect.keyframes).toBe(keyframes);
+    expect(animation.effect.options).toBe(options);
+    animation.pause();
+    animation.play();
+    animation.cancel();
+    element.finishAnimate(second);
+    const token = { type: 0, identifier: "#view1", component_id: "", first_only: true, root_unique_id: undefined };
+    expect(toMain.slice(before)).toEqual([
+      { bobcat: "runtime", method: "nodeQuery", operation: "animate", token, id: undefined,
+        params: { operation: 0, id: animation.id, keyframes, timingOptions: options } },
+      { bobcat: "runtime", method: "nodeQuery", operation: "animate", token, id: undefined,
+        params: { operation: 0, id: second.id, keyframes: [], timingOptions: {} } },
+      ...[[2, animation.id], [1, animation.id], [3, animation.id], [4, second.id]].map(([operation, id]) => ({
+        bobcat: "runtime", method: "nodeQuery", operation: "animate", token, id: undefined,
+        params: { operation, id, keyframes: undefined, timingOptions: undefined },
+      })),
+    ]);
+    toMain.length = before;
+    // A keyframe the transport cannot copy throws at the call, as any post does.
+    expect(() => element.animate([{ opacity: () => 1 }], {})).toThrow();
+    expect(toMain).toHaveLength(before);
+  });
+
   it("answers a query whose result the transport refuses with status 1", async () => {
     // A function, not a BigInt: the transport carries a BigInt, so what a
     // reply can still fail on is a value the serializer has no encoding for.

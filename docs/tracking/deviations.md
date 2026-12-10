@@ -569,6 +569,51 @@ consequential choice about whether to follow the spec or the quirk.
   scroll-driven animations (a W3C extension native Lynx does not have; see
   [css-animation.md](css-animation.md#scroll-driven-animations)) fill their
   range with it. On the document timeline it still means `0s`.
+- **Script animations** (`__ElementAnimate`, the background thread's
+  `lynx.getElementById(id).animate(…)`; 2026-12-10, `terminus`'s
+  `Document::animate`, see [css-animation.md](css-animation.md)). Where
+  web-core and native Lynx differ, this follows web-core:
+  - **Keyframe property names.** web-core hands the keyframes to the
+    browser's `Element.animate()`, which reads IDL attribute names
+    (`backgroundColor`) and never an animation longhand. Native reads each
+    keyframe as a CSS style map (`CSSStyleUtils::UpdateCSSKeyframes`,
+    `lynx/core/renderer/css/css_style_utils.cc:1431-1476`), so its
+    `animation-timing-function` key is that interval's timing function.
+    Here: web-core's. `@lynx-example/animation`'s `animate` card writes the
+    key per keyframe, so its two `cubic-bezier(.91,.03,.94,.11)` intervals
+    move linearly here, as on web-core, where native eases them.
+  - **Offsets.** Native spaces an array's keyframes evenly and ignores
+    `offset`, or reads a `{"<percent>": {…}}` table; web-core reads `offset`
+    and the property-indexed form. Here: web-core's; the percent table is not
+    read.
+  - **Main-thread options.** web-core's `__ElementAnimate` reads `duration`,
+    `delay`, `direction`, `iterationCount`, `fillMode` and `timingFunction`
+    (`mapTimingOptions`, `web-core/ts/client/mainthread/elementAPIs/createElementAPI.ts`)
+    and drops `iterations`, `easing` and `fill`; native reads `duration`,
+    `delay`, `iterations`, `fill`, `easing`, `direction` and `play-state`
+    (`lynx/core/renderer/css/css_property.h:38-45`). Here: web-core's, so a
+    ReactLynx main-thread `element.animate(keyframes, {iterations: Infinity})`
+    runs once, as on web-core. The background thread's options are read with
+    web-animations-1's names, as web-core passes them to the browser
+    unchanged, which are native's names too but for `play-state`.
+  - **`name`.** Native's `name` option names the keyframes, reusing an
+    `@keyframes` of that name; web-core ignores it. Here: ignored.
+  - **`easing`.** Native writes it as `animation-timing-function`, which
+    eases each keyframe interval; web-core's browser eases the whole
+    iteration with it. Here: web-core's (web-animations-1). The two agree
+    for `linear` and for two keyframes.
+  - **One name, two animations.** web-core's main-thread PAPI cancels the
+    animation a START's name already files; its background handler
+    overwrites the entry and leaves the old animation running. Here both
+    cancel it; lynx-core's names are unique per realm, so the background
+    path never meets the case.
+  - **PLAY after a natural finish.** web-core's main-thread PAPI forgets a
+    finished name (`onfinish`), so PLAY does nothing; its background handler
+    keeps it, so PLAY restarts it. Here an animation that finished without a
+    fill is let go of, so PLAY does nothing on either path, as on web-core's
+    main thread; one that fills is kept until a later animation fills every
+    property it animates, and PLAY restarts it, as on web-core's background
+    handler.
 
 - **W3C Container Timing** (`containertiming`, `containertimingignore`,
   `container` entries; 2026-10-26; `crates/terminus/src/visual/container_timing.rs`,
