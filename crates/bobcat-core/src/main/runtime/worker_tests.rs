@@ -2030,7 +2030,7 @@ fn an_ordinary_worker_can_install_bts_through_its_own_import() {
     );
     pair.deliver();
     pair.check(
-        "if (JSON.stringify(result) !== '{\"type\":\"reply\",\"data\":[\"ordinary\",42,[\"platform\",\"runtimeType\",\"lynxSdkVersion\"],[]],\"origin\":\"JSContext\"}') throw Error(JSON.stringify(result));",
+        "if (JSON.stringify(result) !== '{\"type\":\"reply\",\"data\":[\"ordinary\",42,[\"platform\",\"runtimeType\",\"lynxSdkVersion\"],[\"IntersectionObserverModule\"]],\"origin\":\"JSContext\"}') throw Error(JSON.stringify(result));",
     );
 }
 
@@ -2071,7 +2071,7 @@ fn the_bts_reports_the_mts_system_info_and_has_its_native_modules_before_its_ent
         const [system, modules, ping] = results[0];
         if (system !== mtsSystemInfo) throw Error(system + ' !== ' + mtsSystemInfo);
         if (JSON.parse(system).pixelRatio !== 1.1) throw Error(system);
-        if (JSON.stringify(modules) !== '["Echo"]' || ping !== 'function') throw Error(JSON.stringify(results));
+        if (JSON.stringify(modules) !== '["IntersectionObserverModule","Echo"]' || ping !== 'function') throw Error(JSON.stringify(results));
         "#,
     );
 }
@@ -2848,7 +2848,7 @@ fn exposure_records_check(index: usize, kind: &str) -> String {
     )
 }
 
-fn deliver_exposure(pair: &mut Pair) -> bool {
+fn deliver_intersections(pair: &mut Pair) -> bool {
     let runtime = pair.runtime.as_mut().unwrap();
     let queued = runtime.update_intersection_observations() || runtime.has_pending_exposure();
     let failures = runtime.notify_intersection_observers(&mut pair.js);
@@ -2866,7 +2866,7 @@ fn deliver_exposure(pair: &mut Pair) -> bool {
 #[test]
 fn exposure_records_reach_the_bts_emitter_as_one_list() {
     let mut pair = Pair::with_background(EXPOSURE_MTS_ENTRY, Some(EXPOSURE_BTS_ENTRY));
-    assert!(deliver_exposure(&mut pair), "both rows were exposed");
+    assert!(deliver_intersections(&mut pair), "both rows were exposed");
     pair.deliver();
     pair.check(&exposure_records_check(0, "exposure"));
 }
@@ -2874,7 +2874,7 @@ fn exposure_records_reach_the_bts_emitter_as_one_list() {
 #[test]
 fn a_bts_stop_exposure_sends_the_disexposure_list_back_to_the_bts() {
     let mut pair = Pair::with_background(EXPOSURE_MTS_ENTRY, Some(EXPOSURE_BTS_ENTRY));
-    assert!(deliver_exposure(&mut pair));
+    assert!(deliver_intersections(&mut pair));
     pair.deliver();
     pair.check(&exposure_records_check(0, "exposure"));
 
@@ -2887,12 +2887,245 @@ fn a_bts_stop_exposure_sends_the_disexposure_list_back_to_the_bts() {
         pair.runtime.as_ref().unwrap().has_pending_exposure(),
         "the stop queued a disexposure per exposed row",
     );
-    assert!(deliver_exposure(&mut pair));
+    assert!(deliver_intersections(&mut pair));
     pair.deliver();
     pair.check(&exposure_records_check(1, "disexposure"));
     assert!(
-        !deliver_exposure(&mut pair),
+        !deliver_intersections(&mut pair),
         "a stopped page detects nothing more",
+    );
+}
+
+const INTERSECTION_MTS_HEAD: &str = r"
+globalThis.results = [];
+lynx.getJSContext().addEventListener('heard', (event) => results.push(event.data));
+";
+
+const INTERSECTION_BTS_HEAD: &str = r"
+import { lynx, NativeModules } from 'bobcat:bts-runtime';
+const heard = (name) => (entry) =>
+  lynx.getCoreContext().dispatchEvent({ type: 'heard', data: [name, entry] });
+";
+
+fn intersection_pair(render: &str, background: &str) -> Pair {
+    let mut pair = Pair::unbooted_over(
+        Some(&format!("{INTERSECTION_BTS_HEAD}{background}")),
+        RealmStartup::default(),
+        crate::main::tree::PageConfig::default(),
+        crate::view::Viewport::new(400.0, 300.0),
+    );
+    pair.boot(&format!(
+        "{INTERSECTION_MTS_HEAD}globalThis.renderPage = function () {{
+            const page = __CreatePage('card', 0);
+            {render}
+        }};"
+    ))
+    .unwrap();
+    pair
+}
+
+fn deliver_messages(pair: &mut Pair, count: usize) {
+    for _ in 0..count {
+        pair.deliver();
+    }
+}
+
+#[test]
+fn an_observer_relative_to_the_viewport_reports_web_cores_entry() {
+    let mut pair = intersection_pair(
+        "const target = __CreateView(0);
+        __SetID(target, 't');
+        __SetInlineStyles(target, 'width:100px;height:80px');
+        __AppendElement(page, target);",
+        "const observer = lynx.createIntersectionObserver(
+          { componentId: '' }, { initialRatio: -1, thresholds: [0] });
+        observer.relativeToViewport();
+        observer.observe('#t', heard('t'));",
+    );
+    deliver_messages(&mut pair, 3);
+    assert!(
+        deliver_intersections(&mut pair),
+        "the first update reports the target"
+    );
+    pair.deliver();
+    pair.check(
+        r"
+        if (results.length !== 1 || results[0][0] !== 't') throw Error(JSON.stringify(results));
+        const entry = results[0][1];
+        const keys = 'relativeRect,boundingClientRect,intersectionRect,intersectionRatio,isIntersecting,time,observerId';
+        if (Object.keys(entry).join(',') !== keys) throw Error(Object.keys(entry).join(','));
+        const rect = entry.boundingClientRect;
+        if (entry.isIntersecting !== true || entry.intersectionRatio !== 1 || entry.observerId !== 't'
+          || entry.time !== 0 || rect.right - rect.left !== 100 || rect.bottom - rect.top !== 80
+          || JSON.stringify(entry.intersectionRect) !== JSON.stringify(rect)
+          || JSON.stringify(entry.relativeRect) !== JSON.stringify({ left: 0, right: 400, top: 0, bottom: 300 })) {
+          throw Error(JSON.stringify(entry));
+        }
+        ",
+    );
+}
+
+#[test]
+fn leaving_an_exact_threshold_upwards_is_reported() {
+    let mut pair = intersection_pair(
+        "const root = __CreateView(0);
+        __SetID(root, 'root');
+        __SetInlineStyles(root, 'position:relative;width:100px;height:100px;overflow:hidden');
+        globalThis.target = __CreateView(0);
+        __SetID(target, 'moving');
+        __SetInlineStyles(target, 'position:absolute;left:50px;width:100px;height:100px');
+        __AppendElement(root, target);
+        __AppendElement(page, root);",
+        "const observer = lynx.createIntersectionObserver(
+          { componentId: '' }, { initialRatio: -1, thresholds: [0.5] });
+        observer.relativeTo('#root');
+        observer.observe('#moving', heard('moving'));",
+    );
+    deliver_messages(&mut pair, 3);
+    assert!(deliver_intersections(&mut pair));
+    pair.deliver();
+    pair.check(
+        r"
+        const entry = results[0][1];
+        if (results.length !== 1 || entry.intersectionRatio !== 0.5 || !entry.isIntersecting
+          || JSON.stringify(entry.relativeRect) !== JSON.stringify({ left: 0, right: 100, top: 0, bottom: 100 })) {
+          throw Error(JSON.stringify(results));
+        }
+        ",
+    );
+    pair.check(
+        r"
+        import { __FlushElementTree, __SetInlineStyles } from 'bobcat:element';
+        __SetInlineStyles(globalThis.target, 'position:absolute;left:40px;width:100px;height:100px');
+        __FlushElementTree();
+        ",
+    );
+    assert!(
+        deliver_intersections(&mut pair),
+        "the target crossed 0.5 + 1e-7"
+    );
+    pair.deliver();
+    pair.check(
+        r"
+        const entry = results[1][1];
+        if (results.length !== 2 || Math.abs(entry.intersectionRatio - 0.6) > 1e-9) {
+          throw Error(JSON.stringify(results));
+        }
+        ",
+    );
+}
+
+#[test]
+fn the_default_initial_ratio_keeps_a_hidden_targets_first_entry() {
+    let mut pair = intersection_pair(
+        "for (const [id, top] of [['hidden', 1000], ['shown', 0]]) {
+          const view = __CreateView(0);
+          __SetID(view, id);
+          __SetInlineStyles(view, `position:absolute;top:${top}px;width:50px;height:50px`);
+          __AppendElement(page, view);
+        }",
+        "const observer = lynx.createIntersectionObserver({});
+        observer.relativeToViewport();
+        observer.observe('#hidden', heard('hidden'));
+        observer.observe('#shown', heard('shown'));",
+    );
+    deliver_messages(&mut pair, 4);
+    assert!(deliver_intersections(&mut pair));
+    pair.deliver();
+    pair.check(
+        r#"
+        if (JSON.stringify(results.map(([name]) => name)) !== '["shown"]') {
+          throw Error(JSON.stringify(results));
+        }
+        "#,
+    );
+}
+
+#[test]
+fn a_disconnected_observer_drops_its_host_observer_and_reports_nothing() {
+    let mut pair = intersection_pair(
+        "globalThis.target = __CreateView(0);
+        __SetID(target, 't');
+        __SetInlineStyles(target, 'position:absolute;top:0;width:50px;height:50px');
+        __AppendElement(page, target);",
+        "const observer = lynx.createIntersectionObserver({ componentId: '' }, { initialRatio: -1 });
+        observer.relativeToViewport();
+        observer.observe('#t', heard('t'));
+        lynx.getCoreContext().addEventListener('disconnect', () => observer.disconnect());",
+    );
+    deliver_messages(&mut pair, 3);
+    assert!(deliver_intersections(&mut pair));
+    pair.deliver();
+    pair.check("if (results.length !== 1) throw Error(JSON.stringify(results));");
+    pair.check(
+        "import { lynx } from 'bobcat:runtime';
+        lynx.getJSContext().dispatchEvent({ type: 'disconnect', data: null });",
+    );
+    pair.deliver();
+    assert!(
+        pair.runtime
+            .as_ref()
+            .unwrap()
+            .slot
+            .borrow()
+            .intersections
+            .is_empty(),
+        "the disconnect dropped the realm's host observer"
+    );
+    pair.check(
+        r"
+        import { __FlushElementTree, __SetInlineStyles } from 'bobcat:element';
+        __SetInlineStyles(globalThis.target, 'position:absolute;top:1000px;width:50px;height:50px');
+        __FlushElementTree();
+        ",
+    );
+    assert!(
+        !deliver_intersections(&mut pair),
+        "nothing observes the target any more"
+    );
+}
+
+#[test]
+fn the_bts_has_the_built_in_intersection_observer_module() {
+    let mut pair = intersection_pair(
+        "",
+        "const app = lynx.getApp();
+        heard('module')([
+          Object.keys(NativeModules.IntersectionObserverModule),
+          lynx.createIntersectionObserver === app._apiList.createIntersectionObserver,
+          typeof app.onIntersectionObserverEvent,
+        ]);",
+    );
+    pair.deliver();
+    pair.check(
+        r"
+        const expected = JSON.stringify([['module', [
+          ['createIntersectionObserver', 'relativeTo', 'relativeToViewport', 'relativeToScreen', 'observe', 'disconnect'],
+          true,
+          'function',
+        ]]]);
+        if (JSON.stringify(results) !== expected) throw Error(JSON.stringify(results));
+        ",
+    );
+}
+
+#[test]
+fn an_embedder_module_of_the_same_name_replaces_the_built_in_one() {
+    let mut pair = Pair::with_native_modules(
+        INTERSECTION_MTS_HEAD,
+        &format!(
+            "{INTERSECTION_BTS_HEAD}
+            heard('module')(Object.keys(NativeModules.IntersectionObserverModule));"
+        ),
+        &[("IntersectionObserverModule", &["observe"])],
+    );
+    pair.deliver();
+    pair.check(
+        r"
+        if (JSON.stringify(results) !== JSON.stringify([['module', ['observe']]])) {
+          throw Error(JSON.stringify(results));
+        }
+        ",
     );
 }
 

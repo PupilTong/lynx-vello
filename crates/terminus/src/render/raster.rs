@@ -53,4 +53,8 @@ impl Raster {
     pub(crate) fn lost_pixels(&self) -> u64 {
         self.sparse.lost()
     }
+
+    pub(crate) fn forget(&mut self) {
+        self.sparse.forget();
+    }
 }

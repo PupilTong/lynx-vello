@@ -1522,6 +1522,7 @@ fn text_extends_the_bounds_of_the_layer_around_it() {
         &crate::paint::display_list::Paint::Solid(Color::BLACK),
         None,
         Fill::NonZero.into(),
+        false,
     );
     expected.pop_layer();
     assert_scenes_identical(&scene, &expected);

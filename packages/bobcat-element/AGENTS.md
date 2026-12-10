@@ -7,12 +7,23 @@ toolchain and testing. Read this file before reading or changing code under
 
 The dependency-free TypeScript sources of the ESMs `bobcat-core` preloads into
 its QuickJS realms, one file per module. Both of a group's runtimes register
-all twenty-six, as `esm.rs`'s `BUILTIN_MODULES` lists them in the order of
+all twenty-eight, as `esm.rs`'s `BUILTIN_MODULES` lists them in the order of
 `src/tsconfig.json`'s `paths` (a unit test holds the two equal):
 `src/lynx-modules.ts` as `bobcat:lynx-modules`, `src/global-event-emitter.ts`
 as `bobcat:global-event-emitter`, `src/selector-query.ts` as
-`bobcat:selector-query`, `src/element-papi.ts` as `bobcat:element`,
-`src/main-thread-runtime.ts` as `bobcat:runtime`, `src/frame.ts` as
+`bobcat:selector-query`, `src/intersection-observer-module.ts` as
+`bobcat:intersection-observer-module` (`lynx.createIntersectionObserver`'s
+BTS half, importing nothing: web-core's built-in
+`NativeModules.IntersectionObserverModule` and lynx-core's
+`IntersectionObserverManager`/`IntersectionObserver` over it),
+`src/element-papi.ts` as `bobcat:element`,
+`src/main-thread-runtime.ts` as `bobcat:runtime`,
+`src/intersection-observer.ts` as `bobcat:intersection-observer` (the MTS
+half, web-core's `IntersectionObserverService` over the realm's
+`createIntersectionObserver`, `observeIntersection` and
+`dropIntersectionObserver` host members, with the `__BobcatIntersections`
+export the host delivers entries to; see
+`crates/bobcat-core/docs/events.md`), `src/frame.ts` as
 `bobcat:frame` (what a `frame`'s `src` does in the realm that wrote it: the
 fetch, the `ShadowRealm`, the call into the child), `src/frame-boot.ts` as
 `bobcat:frame-boot` (a nested card's boot inside that child, its BTS Worker

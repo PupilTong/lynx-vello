@@ -28,6 +28,8 @@ import * as bundleFetch from "../src/bundle-fetch.ts";
 import * as diagnostics from "../src/diagnostics.ts";
 rstest.mockRequire("bobcat:global-event-emitter", () => globalEventEmitter);
 rstest.mockRequire("bobcat:selector-query", () => selectorQuery);
+import * as intersectionObserverModule from "../src/intersection-observer-module.ts";
+rstest.mockRequire("bobcat:intersection-observer-module", () => intersectionObserverModule);
 rstest.mockRequire("bobcat:event-target", () => eventTarget);
 rstest.mockRequire("bobcat:cross-thread-context", () => crossThreadContext);
 rstest.mockRequire("bobcat:timers", () => ({}));
@@ -232,16 +234,16 @@ describe("the BTS NativeModules object", () => {
     worker.__BobcatDeliverWorkerMessage({ bobcat: "runtime", method: "start" });
   });
 
-  it("is empty until `initialize` arrives", () => {
+  it("holds the built-in module alone until `initialize` arrives", () => {
     // Which is all a plain `Worker` that imports the runtime ever sees:
     // nothing posts one an `initialize`.
-    expect(keysBeforeInitialize).toEqual([]);
+    expect(keysBeforeInitialize).toEqual(["IntersectionObserverModule"]);
   });
 
   it("is built out of the table `initialize` carries, before the entry runs", () => {
     // The entry ran with both in place, and the object it saw is the one
     // every name for `NativeModules` already held.
-    expect(seen).toEqual([["Foo"], 1.1, []]);
+    expect(seen).toEqual([["IntersectionObserverModule", "Foo"], 1.1, []]);
     expect(bts.NativeModules).toBe(evaluated);
     expect(bts.lynx.SystemInfo).toBe(bts.SystemInfo);
     expect((globalThis as { SystemInfo?: unknown }).SystemInfo).toBe(bts.SystemInfo);
@@ -249,7 +251,7 @@ describe("the BTS NativeModules object", () => {
 
   it("carries exactly the methods the embedder declared", () => {
     const modules = bts.lynx.getApp().NativeModules as Record<string, Record<string, Function>>;
-    expect(Object.keys(modules)).toEqual(["Foo"]);
+    expect(Object.keys(modules)).toEqual(["IntersectionObserverModule", "Foo"]);
     invokeNativeModule.mockClear();
     expect(modules["Foo"]!["bar"]!("x")).toBeUndefined();
     expect(lastInvocation().slice(1)).toEqual(["Foo", "bar", '["x"]', ""]);

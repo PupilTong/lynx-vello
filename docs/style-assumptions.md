@@ -2152,16 +2152,20 @@ and §D.16 with what the wire format actually permits.)*
     (`web-core/ts/client/mainthread/IntersectionObserverService.ts`), and
     native Lynx re-implements the same rect/threshold algorithm per platform
     with a 50 ms poll. The primitive is the spec; the Lynx API shape is a
-    bucket-2 adapter for a later change.
-    - **Implemented, Rust-only.** `crates/terminus/src/visual/intersection/`
+    bucket-2 adapter over it.
+    - **Implemented.** `crates/terminus/src/visual/intersection/`
       (`docs/terminus-architecture.md` "Intersection observations"): the
       registry, §3.2.10's update after each commit or adopted scroll,
       §3.2.7's geometry, and §3.2.5's notify loop run from a posted task,
       calling each observer's boxed `IntersectionEventHandler` —
       `ElementHandler` to `CustomElement::intersections_changed` for the
-      engine's components; the realm binding will add a handler of its own.
-      No script surface: neither an `IntersectionObserver` global nor
-      `lynx.createIntersectionObserver` exists yet.
+      engine's components, and the MTS realms' binding's handler
+      (`crates/bobcat-core/src/main/intersection.rs`, 2026-12-10), which
+      queues what the realms hear after the loop.
+    - **Script surface (2026-12-10).** `lynx.createIntersectionObserver`,
+      web-core's adapter over that binding
+      (`crates/bobcat-core/docs/events.md`). There is no `IntersectionObserver`
+      global.
     - **Rulings.** Geometry includes transforms (the painter's own matrix),
       as a browser's does, while `invoke('boundingClientRect')` keeps its
       transform-free engine walk (`docs/tracking/deviations.md`).
@@ -2189,8 +2193,7 @@ and §D.16 with what the wire format actually permits.)*
       screen, so its margins reach an element a scrollport or a clipping
       page has cut, with the ratio over the grown rect. A root margin moves
       the root's edges after every clip below the root has cut, and cannot.
-      No script reaches it; the MTS binding, once it exists, passes the zero
-      target margin.
+      No script reaches it: the MTS binding passes the zero target margin.
     - **Out, with the reason.** `clip-path`, masks and rounded corners (no
       clip shapes in the frame either), `overflow-clip-margin` (the frame
       clips to the padding box), `scrollMargin` (it dilates scroll

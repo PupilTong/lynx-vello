@@ -21,6 +21,7 @@
 //! synchronous stylesheet.
 
 mod exposure;
+mod intersection;
 mod layout_change;
 mod page;
 pub(crate) mod quickjs;

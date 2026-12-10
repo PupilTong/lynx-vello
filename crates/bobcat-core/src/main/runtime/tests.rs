@@ -8710,7 +8710,7 @@ fn a_frame_realm_declares_the_page_members() {
         .unwrap();
 }
 
-const MTS_HOST_MEMBERS: [&str; 66] = [
+const MTS_HOST_MEMBERS: [&str; 69] = [
     "adoptStyleSheet",
     "attributeNames",
     "bindPipelineTimingFlag",
@@ -8722,11 +8722,13 @@ const MTS_HOST_MEMBERS: [&str; 66] = [
     "connectBackground",
     "createDocument",
     "createElement",
+    "createIntersectionObserver",
     "createPage",
     "createRawText",
     "createWorker",
     "dispatchEvent",
     "dropElement",
+    "dropIntersectionObserver",
     "fetchResource",
     "flushElementTree",
     "framePage",
@@ -8745,6 +8747,7 @@ const MTS_HOST_MEMBERS: [&str; 66] = [
     "markLoadTiming",
     "markPipelineTiming",
     "nativeModuleTable",
+    "observeIntersection",
     "onPipelineStart",
     "openNativePipeline",
     "parentNode",

@@ -689,7 +689,7 @@ async fn flagged_es_modules_run_in_order_before_the_entry_and_others_do_not_run(
     .await;
     assert_eq!(
         first_console_message(&mut view),
-        r#"order ["Second:Second+Lazy+First","First:Second+Lazy+First"]"#,
+        r#"order ["Second:IntersectionObserverModule+Second+Lazy+First","First:IntersectionObserverModule+Second+Lazy+First"]"#,
         "the flagged modules ran in the given order, before the entry, and `Lazy` did not"
     );
     assert!(!requested_a_native_esm());

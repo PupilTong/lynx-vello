@@ -661,6 +661,16 @@ function createMockBobcat(issuedIds?: number[]): MockBobcat {
     clearTimer: (id: number) => {
       calls.push(["clearTimer", id]);
     },
+    createIntersectionObserver: () => {
+      calls.push(["createIntersectionObserver"]);
+      return 1;
+    },
+    observeIntersection: (observer: number, nodeId: number) => {
+      calls.push(["observeIntersection", observer, nodeId]);
+    },
+    dropIntersectionObserver: (observer: number) => {
+      calls.push(["dropIntersectionObserver", observer]);
+    },
     initData: () => undefined,
     globalProps: () => undefined,
     nativeModuleTable: () => "",

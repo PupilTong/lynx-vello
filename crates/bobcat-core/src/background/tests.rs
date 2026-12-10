@@ -623,7 +623,7 @@ fn a_bts_reads_its_screen_and_native_modules_from_initialize() {
     }));
     assert_eq!(
         wire_json(&group.message(0)),
-        r#"[3,1170,2532,true,true,["Echo","Bare"],["ping","pong"],[],true]"#
+        r#"[3,1170,2532,true,true,["IntersectionObserverModule","Echo","Bare"],["ping","pong"],[],true]"#
     );
 }
 

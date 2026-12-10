@@ -222,26 +222,30 @@ fn draw_text(scene: &mut DisplayList, text: &TextItem, transform: Affine) {
                 .stroke
                 .as_ref()
                 .and_then(|(style, paint)| resolve(paint).map(|brush| (style, brush)));
-            let draw =
-                |scene: &mut DisplayList, style: StyleRef<'_>, brush: &(Brush, Option<Affine>)| {
-                    draw_shaped_line(
-                        scene,
-                        line,
-                        run_transform,
-                        &Paint::from(&brush.0),
-                        brush.1,
-                        style,
-                    );
-                };
+            let has_both = fill.is_some() && stroke.is_some();
+            let draw = |scene: &mut DisplayList,
+                        style: StyleRef<'_>,
+                        brush: &(Brush, Option<Affine>),
+                        paired_with_stroke: bool| {
+                draw_shaped_line(
+                    scene,
+                    line,
+                    run_transform,
+                    &Paint::from(&brush.0),
+                    brush.1,
+                    style,
+                    paired_with_stroke,
+                );
+            };
             let draw_fill = |scene: &mut DisplayList| {
                 if let Some(brush) = &fill {
-                    draw(scene, Fill::NonZero.into(), brush);
+                    draw(scene, Fill::NonZero.into(), brush, has_both);
                 }
             };
             let draw_stroke = |scene: &mut DisplayList| {
                 if let Some((style, brush)) = &stroke {
                     let style: &Stroke = style;
-                    draw(scene, style.into(), brush);
+                    draw(scene, style.into(), brush, false);
                 }
             };
             if span.fill_first {

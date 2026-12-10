@@ -11,6 +11,13 @@ import {
   createCrossThreadContext,
 } from "bobcat:cross-thread-context";
 import { SelectorQuery, type SendQuery } from "bobcat:selector-query";
+import {
+  createIntersectionObserverModule,
+  type IntersectionObserver,
+  IntersectionObserverManager,
+  type IntersectionObserverOptions,
+  type IntersectionObserverPayload,
+} from "bobcat:intersection-observer-module";
 import { createLynxModules, type RequireModuleCallback } from "bobcat:lynx-modules";
 import { type BundleHandle, createBundleFetches } from "bobcat:bundle-fetch";
 import { GlobalEventEmitter } from "bobcat:global-event-emitter";
@@ -49,24 +56,44 @@ const emitter = new GlobalEventEmitter();
 const pipelineHooks = createPipelineHooks({ generatePipelineId, onPipelineStart, markPipelineTiming, bindPipelineTimingFlag });
 const performanceObservers = createPerformanceObservers({ observePerformance, takePerformanceEntries }, emitter, splitRecord);
 const jsModules = new Map<string, unknown>([["GlobalEventEmitter", emitter]]);
-// The embedder's `NativeModule`s, as the objects a card calls: one property
-// per module the view was built with, filled in by `__BobcatInitializeBTS`
-// out of the table the `initialize` message carries, before the entry
-// imports. A plain `Worker` is posted no `initialize`, so its object stays
-// empty. A module the host does not have is `undefined` — web-core's answer,
-// a missing key on the object `createNativeModules` builds, where native
-// answers `null`.
+// The `NativeModule`s, as the objects a card calls. The one built in,
+// `IntersectionObserverModule`, is here from the start, web-core's: each of
+// its calls is a message to the main thread. The embedder's are one property
+// per module the view was built with, assigned over it by
+// `__BobcatInitializeBTS` out of the table the `initialize` message carries,
+// before the entry imports, so an embedder module of that name replaces the
+// built-in one, as web-core's custom modules do (`createNativeModules.ts`). A
+// plain `Worker` is posted no `initialize`, so its object holds the built-in
+// module alone. A module the host does not have is `undefined` — web-core's
+// answer, a missing key on the object `createNativeModules` builds, where
+// native answers `null`.
 //
 // The property name `nativeModuleProxy` stays although nothing is a Proxy any
 // more: it is the name ReactLynx reads (`nativeApp.nativeModuleProxy
 // .LynxUIMethodModule`), and renaming it would only break that lookup.
-const nativeModules: Record<string, object> = {};
+const nativeModules: Record<string, object> = {
+  IntersectionObserverModule: createIntersectionObserverModule(command =>
+    scope.postMessage({ bobcat: "runtime", method: "intersectionObserver", command })),
+};
+// lynx-core's manager, which reads `IntersectionObserverModule` out of
+// `nativeModules` at each creation; `lynx.createIntersectionObserver` and
+// `app.onIntersectionObserverEvent` below are lynx-core's `App` members over it.
+const intersectionObservers = new IntersectionObserverManager(nativeModules);
+
+function createIntersectionObserver(
+  component: { componentId?: string },
+  options?: IntersectionObserverOptions,
+): IntersectionObserver {
+  // A missing `component` throws here, as lynx-core's destructuring does.
+  const { componentId = "" } = component;
+  return intersectionObservers.createIntersectionObserver(componentId, options);
+}
 // The `lynx:<name>` specifiers `initialize`'s table flags to be imported
 // before the BTS entry, in table order: empty until it arrives.
 let nativeModulesBeforeEntry: readonly string[] = [];
 const app: {
   NativeModules: object;
-  _apiList: object;
+  _apiList: Record<string, unknown>;
   // Names web-core's chunk wrapper passes off the app object
   // (`createBundleInitReturnObj`). Nothing in this realm ever sets one — a
   // card's `Card`/`Component` come from lynx-core, which this engine does not
@@ -93,13 +120,17 @@ const app: {
   GlobalEventEmitter: GlobalEventEmitter;
   registerModule(name: string, value: unknown): void;
   getJSModule(name: string): unknown;
+  onIntersectionObserverEvent(observerId: number, callbackId: number, data: IntersectionObserverPayload): void;
 } = {
   NativeModules: nativeModules,
-  _apiList: {},
+  _apiList: { createIntersectionObserver },
   _params: {initData: null, updateData: undefined, processorName: "", cacheData: []},
   GlobalEventEmitter: emitter,
   registerModule(name, value) { jsModules.set(name, value); },
   getJSModule(name) { return jsModules.get(name); },
+  onIntersectionObserverEvent(observerId, callbackId, data) {
+    intersectionObservers.getObserver(observerId)?.invokeCallback(callbackId, data);
+  },
 };
 const destructionRegistry = new FinalizationRegistry<() => unknown>(callback => callback());
 
@@ -130,6 +161,13 @@ type FromMainThread =
     }
   | { bobcat: "runtime"; method: "nodeQueryResult" | "reloadResult"; id?: number; result?: unknown }
   | { bobcat: "runtime"; method: "sendGlobalEvent"; name: string; args: unknown[] }
+  | {
+      bobcat: "runtime";
+      method: "intersectionObserverEvent";
+      observerId: number;
+      callbackId: number;
+      payload: IntersectionObserverPayload;
+    }
   | (ContextEvent & { bobcat?: never });
 
 /**
@@ -454,6 +492,9 @@ function receiveMessage(message: FromMainThread): void | Promise<void> {
     case "sendGlobalEvent":
       GlobalEventEmitter.emitOrKeep(emitter, message.name, message.args);
       break;
+    case "intersectionObserverEvent":
+      app.onIntersectionObserverEvent(message.observerId, message.callbackId, message.payload);
+      break;
     case "callLepusMethodResult":
       return receiveLepusResult(message);
   }
@@ -558,6 +599,8 @@ export const lynx = {
   __globalProps: {} as unknown,
   getJSModule: app.getJSModule,
   registerModule: app.registerModule,
+  // lynx-core sets the same function on `lynx` and in `app._apiList`.
+  createIntersectionObserver,
   /**
    * lynx-core's members over the group's store: a set stores the value
    * itself and calls every observer of the group, this view's or another's,

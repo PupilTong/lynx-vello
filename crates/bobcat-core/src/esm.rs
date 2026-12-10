@@ -75,6 +75,11 @@ pub(crate) const RUNTIME_MODULE_SPECIFIER: &str = "bobcat:runtime";
 
 pub(crate) const FRAME_MODULE_SPECIFIER: &str = "bobcat:frame";
 
+pub(crate) const INTERSECTION_OBSERVER_MODULE_SPECIFIER: &str = "bobcat:intersection-observer";
+
+pub(crate) const INTERSECTION_OBSERVER_BTS_MODULE_SPECIFIER: &str =
+    "bobcat:intersection-observer-module";
+
 pub(crate) const FRAME_BOOT_MODULE_SPECIFIER: &str = "bobcat:frame-boot";
 
 pub(crate) const WORKER_CLASS_MODULE_SPECIFIER: &str = "bobcat-internal";
@@ -99,10 +104,11 @@ pub(crate) enum Export {
     LoadMetrics,
     SocketEvent,
     EventSourceEvent,
+    IntersectionEntries,
 }
 
 impl Export {
-    pub(crate) const COUNT: usize = Self::EventSourceEvent as usize + 1;
+    pub(crate) const COUNT: usize = Self::IntersectionEntries as usize + 1;
 
     pub(crate) const fn specifier(self) -> &'static str {
         match self {
@@ -122,6 +128,7 @@ impl Export {
             Self::LoadMetrics => FRAME_BOOT_MODULE_SPECIFIER,
             Self::SocketEvent => WEBSOCKET_MODULE_SPECIFIER,
             Self::EventSourceEvent => EVENT_SOURCE_MODULE_SPECIFIER,
+            Self::IntersectionEntries => INTERSECTION_OBSERVER_MODULE_SPECIFIER,
         }
     }
 
@@ -143,6 +150,7 @@ impl Export {
             Self::LoadMetrics => "__BobcatLoadMetrics",
             Self::SocketEvent => "__BobcatSocketEvent",
             Self::EventSourceEvent => "__BobcatEventSourceEvent",
+            Self::IntersectionEntries => "__BobcatIntersections",
         }
     }
 }
@@ -314,8 +322,16 @@ pub(crate) const BUILTIN_MODULES: &[BuiltinModule] = &[
     builtin_module!(LYNX_MODULES_SPECIFIER, "lynx-modules"),
     builtin_module!(GLOBAL_EVENT_MODULE_SPECIFIER, "global-event-emitter"),
     builtin_module!(SELECTOR_QUERY_SPECIFIER, "selector-query"),
+    builtin_module!(
+        INTERSECTION_OBSERVER_BTS_MODULE_SPECIFIER,
+        "intersection-observer-module"
+    ),
     builtin_module!(ELEMENT_MODULE_SPECIFIER, "element-papi"),
     builtin_module!(RUNTIME_MODULE_SPECIFIER, "main-thread-runtime"),
+    builtin_module!(
+        INTERSECTION_OBSERVER_MODULE_SPECIFIER,
+        "intersection-observer"
+    ),
     builtin_module!(FRAME_MODULE_SPECIFIER, "frame"),
     builtin_module!(FRAME_BOOT_MODULE_SPECIFIER, "frame-boot"),
     builtin_module!(TIMER_MODULE_SPECIFIER, "timers"),
