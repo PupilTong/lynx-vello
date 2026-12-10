@@ -1,26 +1,26 @@
-//! The `Overlay` domain of the page session: the node highlight, which the
-//! document's next commit draws, and inspect mode, which takes every input
-//! event that reaches the main thread while it is on.
+//! The `Overlay` domain of the page session: the JSON parameters and the
+//! input-event routing over terminus's typed `Overlay` domain
+//! (`terminus::link::devtools::overlay`), which owns the node highlight and
+//! the inspect-mode state. The routing stays here because the painter's
+//! listener-name set is the document slot's, and `Routes` lives in that slot
+//! so that `routes_given` can read it while the agent is borrowed.
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use terminus::link::devtools::overlay::{
+    self, Event, HighlightConfig, INSPECT_EVENTS, InspectMode, OverlayAgent,
+};
 use terminus::link::peniko::Color;
-use terminus::link::{NodeHighlight, NodeId};
+use terminus::link::{NodeId, devtools as typed};
 
 use super::Frontend;
+use super::dom::{node, server};
 use super::protocol::{Error, Request};
 use crate::link::InputEventPayload;
 use crate::main::runtime::devtools::DevtoolsDocument;
 
-const INSPECT_NAMES: [&str; 3] = ["pointerdown", "pointermove", "pointerup"];
-
-#[derive(Default)]
-pub(crate) struct OverlayState {
-    inspect: Option<HighlightConfig>,
-}
-
 pub(crate) fn dispatch(
-    state: &mut OverlayState,
+    state: &mut OverlayAgent,
     document: &mut DevtoolsDocument<'_>,
     frontend: &Frontend,
     request: &Request,
@@ -32,7 +32,9 @@ pub(crate) fn dispatch(
             Ok(())
         }
         "Overlay.hideHighlight" => {
-            hide(document);
+            if let Some(document) = document.document() {
+                overlay::hide_highlight(document);
+            }
             Ok(())
         }
         "Overlay.highlightNode" => request
@@ -47,36 +49,28 @@ pub(crate) fn dispatch(
 }
 
 pub(crate) fn input_event(
-    state: &mut OverlayState,
+    state: &mut OverlayAgent,
     document: &mut DevtoolsDocument<'_>,
     frontend: &Frontend,
     target: NodeId,
     name: &str,
     _payload: &InputEventPayload,
 ) -> bool {
-    let Some(config) = state.inspect else {
-        return false;
-    };
-    match name {
-        "pointerdown" | "pointermove" => {
-            if let Some(document) = document.document() {
-                document.set_node_highlight(Some(config.highlight(target)));
-            }
-        }
-        "pointerup" => frontend.event(
+    let (taken, event) = state.input_event(document.document(), target, name);
+    if let Some(Event::InspectNodeRequested { backend_node_id }) = event {
+        frontend.event(
             "Overlay.inspectNodeRequested",
             &InspectNodeRequested {
-                backend_node_id: target.to_bits(),
+                backend_node_id: backend_node_id.to_bits(),
             },
-        ),
-        _ => {}
+        );
     }
-    true
+    taken
 }
 
-pub(crate) fn detach(state: &mut OverlayState, document: &mut DevtoolsDocument<'_>) {
-    set_inspect(state, document, None);
-    hide(document);
+pub(crate) fn detach(state: &mut OverlayAgent, document: &mut DevtoolsDocument<'_>) {
+    state.disable(document.document());
+    route(state, document);
 }
 
 #[derive(Default)]
@@ -87,14 +81,15 @@ pub(crate) struct Routes {
 impl Routes {
     #[inline]
     pub(crate) fn routes(&self, name: &str) -> bool {
-        self.inspecting && INSPECT_NAMES.contains(&name)
+        self.inspecting && INSPECT_EVENTS.contains(&name)
     }
 }
 
-fn hide(document: &mut DevtoolsDocument<'_>) {
-    if let Some(document) = document.document() {
-        document.set_node_highlight(None);
-    }
+fn route(state: &OverlayAgent, document: &mut DevtoolsDocument<'_>) {
+    let inspecting = state.is_inspecting();
+    document.route_names(&INSPECT_EVENTS, |routes| {
+        routes.inspecting = inspecting;
+    });
 }
 
 fn highlight_node(
@@ -105,52 +100,37 @@ fn highlight_node(
         .node_id
         .or(params.backend_node_id)
         .ok_or_else(|| Error::invalid_params("Either nodeId or backendNodeId must be specified"))?;
-    let document = document.document().ok_or_else(|| Error::server(NO_NODE))?;
-    let node = NodeId::from_bits(id)
-        .filter(|&node| document.get(node).is_some())
-        .ok_or_else(|| Error::server(NO_NODE))?;
-    document.set_node_highlight(Some(params.highlight_config.highlight(node)));
-    Ok(())
+    let node = node(id)?;
+    let document = document
+        .document()
+        .ok_or_else(|| server(typed::Error::NodeNotFound))?;
+    overlay::highlight_node(document, node, params.highlight_config.typed()).map_err(server)
 }
 
-const NO_NODE: &str = "Could not find node with given id";
-
 fn set_inspect_mode(
-    state: &mut OverlayState,
+    state: &mut OverlayAgent,
     document: &mut DevtoolsDocument<'_>,
     params: &SetInspectMode,
 ) -> Result<(), Error> {
-    let inspect = match params.mode.as_str() {
-        "searchForNode" | "searchForUAShadowDOM" => Some(params.highlight_config),
-        "none" => None,
+    let mode = match params.mode.as_str() {
+        "searchForNode" => InspectMode::SearchForNode,
+        "searchForUAShadowDOM" => InspectMode::SearchForUaShadowDom,
+        "none" => InspectMode::None,
         mode => {
             return Err(Error::invalid_params(format!(
                 "unsupported inspect mode `{mode}`"
             )));
         }
     };
-    if inspect.is_none() && state.inspect.is_some() {
-        hide(document);
-    }
-    set_inspect(state, document, inspect);
+    state.set_inspect_mode(document.document(), mode, params.highlight_config.typed());
+    route(state, document);
     Ok(())
-}
-
-fn set_inspect(
-    state: &mut OverlayState,
-    document: &mut DevtoolsDocument<'_>,
-    inspect: Option<HighlightConfig>,
-) {
-    state.inspect = inspect;
-    document.route_names(&INSPECT_NAMES, |routes| {
-        routes.inspecting = inspect.is_some();
-    });
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct HighlightNode {
-    highlight_config: HighlightConfig,
+    highlight_config: HighlightParams,
     node_id: Option<u64>,
     backend_node_id: Option<u64>,
 }
@@ -160,11 +140,11 @@ struct HighlightNode {
 struct SetInspectMode {
     mode: String,
     #[serde(default)]
-    highlight_config: HighlightConfig,
+    highlight_config: HighlightParams,
 }
 
 #[derive(Clone, Copy, Default, Deserialize)]
-struct HighlightConfig {
+struct HighlightParams {
     #[serde(rename = "contentColor")]
     content: Option<Rgba>,
     #[serde(rename = "paddingColor")]
@@ -175,15 +155,14 @@ struct HighlightConfig {
     margin: Option<Rgba>,
 }
 
-impl HighlightConfig {
-    fn highlight(self, node: NodeId) -> NodeHighlight {
+impl HighlightParams {
+    fn typed(self) -> HighlightConfig {
         let color = |rgba: Option<Rgba>| rgba.map_or(Color::TRANSPARENT, Rgba::color);
-        NodeHighlight {
-            node,
-            content: color(self.content),
-            padding: color(self.padding),
-            border: color(self.border),
-            margin: color(self.margin),
+        HighlightConfig {
+            content_color: color(self.content),
+            padding_color: color(self.padding),
+            border_color: color(self.border),
+            margin_color: color(self.margin),
         }
     }
 }

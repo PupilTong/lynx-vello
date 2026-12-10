@@ -6,6 +6,8 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use terminus::link::NodeId;
+use terminus::link::devtools::dom::DomAgent;
+use terminus::link::devtools::overlay::OverlayAgent;
 
 use super::{DocumentSlot, MainThreadRuntime};
 use crate::devtools::protocol::{self, Error, Request};
@@ -18,10 +20,9 @@ use crate::script::ScriptError;
 pub(crate) struct PageSession {
     frontend: Frontend,
     runtime: RefCell<runtime::RuntimeState>,
-    dom: RefCell<dom::DomState>,
+    dom: RefCell<DomAgent>,
     dom_pending: Cell<bool>,
-    css: RefCell<css::CssState>,
-    overlay: RefCell<overlay::OverlayState>,
+    overlay: RefCell<OverlayAgent>,
     attachment: Attachment,
 }
 
@@ -72,7 +73,6 @@ impl MainThreadRuntime {
             runtime: RefCell::default(),
             dom: RefCell::default(),
             dom_pending: Cell::new(false),
-            css: RefCell::default(),
             overlay: RefCell::default(),
             attachment,
         });
@@ -157,7 +157,7 @@ impl MainThreadRuntime {
                 dom::dispatch(&mut session.dom.borrow_mut(), document, frontend, request);
             }),
             "CSS" => self.devtools_document(frontend, request, |document| {
-                css::dispatch(&mut session.css.borrow_mut(), document, frontend, request);
+                css::dispatch(document, frontend, request);
             }),
             "Overlay" => overlay::dispatch(
                 &mut session.overlay.borrow_mut(),

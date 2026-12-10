@@ -85,6 +85,31 @@ pub mod clock {
     };
 }
 
+#[cfg(feature = "devtools")]
+pub mod devtools {
+    pub use crate::devtools::Error;
+
+    pub mod dom {
+        pub use crate::devtools::dom::{
+            BoxModel, DomAgent, Event, Node, get_box_model, get_node_for_location,
+        };
+    }
+
+    pub mod css {
+        pub use crate::devtools::css::{
+            MatchedStylesForNode, get_computed_style_for_node, get_inline_styles_for_node,
+            get_matched_styles_for_node,
+        };
+    }
+
+    pub mod overlay {
+        pub use crate::devtools::overlay::{
+            Event, HighlightConfig, INSPECT_EVENTS, InspectMode, OverlayAgent, hide_highlight,
+            highlight_node,
+        };
+    }
+}
+
 pub mod editing {
     pub use crate::editing::{
         Command, Direction, DocumentSelection, EditEvent, EditEventKind, EditOutcome, EnterKeyHint,

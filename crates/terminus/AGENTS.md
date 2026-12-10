@@ -19,7 +19,7 @@ integration tests, benchmarks and examples — names an item as
 `terminus::link::…` (`terminus::link::Document`,
 `terminus::link::painter::Painter`, `terminus::link::html::dialog::show_modal`).
 The link re-exports each item by name, in submodules that keep the crate's
-module names (`accessibility`, `editing`, `event`, `input`, `layout`,
+module names (`accessibility`, `devtools`, `editing`, `event`, `input`, `layout`,
 `observe`, `render`, `scroll`, `html`, `painter`) with everything else at its top, and
 `#![deny(unreachable_pub)]` keeps it curated: a `pub` item the link does not
 reach fails the build, so it is on the link (a consumer names it, or a link
@@ -361,6 +361,14 @@ Subsystems:
   member is `accessibility_element`, the element an action on a node id runs
   at. The per-node rules are `accessibility/rules.rs`; the rules are in
   `docs/terminus-architecture.md`, "Accessibility tree".
+- `devtools/` — behind the `devtools` feature, the Chrome DevTools Protocol
+  domains `DOM`, `CSS` and `Overlay` as typed Rust (`link::devtools`; user
+  ruling 2026-12-10). The methods carry the protocol's names, and parameters,
+  results and events are Rust values; the crate takes no `serde` dependency
+  for them, and the protocol text (JSON parameters and shapes, error codes)
+  is the embedder's (`crates/bobcat-core/docs/devtools.md`). A host's
+  vocabulary, such as a tag rename, is not part of the interface.
+  `docs/terminus-architecture.md`, "Devtools domains".
 - `observe/` — DOM operations for a consumer on another thread
   (`link::observe`, `docs/observer-design.md`): while `Document::observe`
   holds an `Interest`, the arena funnels (`file_node`, `remove_node`,

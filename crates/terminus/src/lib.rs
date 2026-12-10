@@ -33,6 +33,8 @@ mod test_common;
 
 mod accessibility;
 mod clock;
+#[cfg(feature = "devtools")]
+mod devtools;
 mod editing;
 mod event;
 mod html;

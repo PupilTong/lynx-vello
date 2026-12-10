@@ -1,24 +1,21 @@
-//! The `CSS` domain of the page session: computed styles and the matched
-//! rules of an element, read from the document on request. Rules are
-//! reported without a style sheet id or a source range, so none of them is
-//! editable.
+//! The `CSS` domain of the page session: the JSON parameters and shapes over
+//! terminus's typed `CSS` domain (`terminus::link::devtools::css`), which
+//! reads computed styles and matched rules from the document on request.
+//! Rules are reported without a style sheet id or a source range, so none of
+//! them is editable.
 
 #[cfg(test)]
 mod tests;
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use terminus::link::devtools::css;
 use terminus::link::{MatchedDeclaration, MatchedRule, MatchedStyles, StylesheetOrigin};
 
 use super::Frontend;
-use super::dom::{find, no_node};
-use super::protocol::{Error, Request};
+use super::dom::{node, server};
+use super::protocol::Request;
 use crate::main::tree::LynxDocument;
-
-type Node = terminus::link::Node<()>;
-
-#[derive(Default)]
-pub(crate) struct CssState {}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -95,50 +92,43 @@ struct Inherited<'a> {
     rules: Vec<RuleMatch<'a>>,
 }
 
-pub(crate) fn dispatch(
-    _state: &mut CssState,
-    document: &mut LynxDocument,
-    frontend: &Frontend,
-    request: &Request,
-) {
+pub(crate) fn dispatch(document: &mut LynxDocument, frontend: &Frontend, request: &Request) {
     let document: &LynxDocument = document;
     let id = request.id;
-    let element = || {
+    let node = || {
         let params: NodeParams = request.params()?;
-        let node = find(document, params.node_id).ok_or_else(no_node)?;
-        node.is_element()
-            .then_some(node)
-            .ok_or_else(|| Error::server("Node is not an Element"))
+        node(params.node_id)
     };
     match request.method.as_str() {
         "CSS.enable" | "CSS.disable" => frontend.result(id, &json!({})),
         "CSS.getComputedStyleForNode" => frontend.reply(
             id,
-            element().map(|node| {
-                let computed: Vec<_> = document
-                    .computed_style_entries(node.id(), &[], true)
+            node().and_then(|node| {
+                let computed: Vec<_> = css::get_computed_style_for_node(document, node)
+                    .map_err(server)?
                     .into_iter()
                     .map(|(name, value)| json!({ "name": name, "value": value }))
                     .collect();
-                json!({ "computedStyle": computed })
+                Ok(json!({ "computedStyle": computed }))
             }),
         ),
         "CSS.getInlineStylesForNode" => frontend.reply(
             id,
-            element().map(|node| json!(inline(document.matched_styles(node.id()).as_ref()))),
+            node().and_then(|node| {
+                let matched = css::get_inline_styles_for_node(document, node).map_err(server)?;
+                Ok(json!(inline(matched.as_ref())))
+            }),
         ),
         "CSS.getMatchedStylesForNode" => frontend.reply(
             id,
-            element().map(|node| {
-                let matched = document.matched_styles(node.id());
-                let ancestors: Vec<Option<MatchedStyles>> = ancestor_elements(document, node)
-                    .map(|ancestor| document.matched_styles(ancestor.id()))
-                    .collect();
-                json!(Matched {
-                    inline: inline(matched.as_ref()),
-                    rules: rule_matches(matched.as_ref()),
+            node().and_then(|node| {
+                let matched = css::get_matched_styles_for_node(document, node).map_err(server)?;
+                Ok(json!(Matched {
+                    inline: inline(matched.element.as_ref()),
+                    rules: rule_matches(matched.element.as_ref()),
                     pseudo_elements: [],
-                    inherited: ancestors
+                    inherited: matched
+                        .inherited
                         .iter()
                         .map(|matched| Inherited {
                             inline_style: matched
@@ -148,22 +138,11 @@ pub(crate) fn dispatch(
                             rules: rule_matches(matched.as_ref()),
                         })
                         .collect(),
-                })
+                }))
             }),
         ),
         _ => frontend.not_found(request),
     }
-}
-
-fn ancestor_elements<'d>(
-    document: &'d LynxDocument,
-    node: &'d Node,
-) -> impl Iterator<Item = &'d Node> {
-    std::iter::successors(Some(node), |node| {
-        node.parent_id().and_then(|id| document.get(id))
-    })
-    .skip(1)
-    .filter(|node| node.is_element())
 }
 
 fn inline(matched: Option<&MatchedStyles>) -> Inline<'_> {

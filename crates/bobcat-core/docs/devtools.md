@@ -12,10 +12,23 @@ in backticks are relative to `crates/bobcat-core/src/` unless they start with
 Everything here is behind the cargo feature `devtools`
 (`[features] devtools = ["serde_json/raw_value", "terminus/devtools",
 "quickjs-rust-bridge/devtools"]`), which turns on the `devtools` features of
-`terminus` (`Document::matched_styles`, `Document::set_node_highlight`) and of
+`terminus` (the typed `DOM`, `CSS` and `Overlay` domains of
+`terminus::link::devtools`, over `Document::matched_styles` and
+`Document::set_node_highlight`) and of
 `quickjs-rust-bridge` (value reflection, `function_with_values`). With the
 feature off, no item, field, variant or branch of it is compiled. No embedder
 crate enables it.
+
+The `DOM`, `CSS` and `Overlay` domains are answered by `terminus` in typed
+Rust (user ruling 2026-12-10, `docs/devtools-design.md` §2 item 9): the nodes
+the frontend was told about, the comparison that finds change events, the box
+model, the node at a location, the matched-style lookups and the inspect-mode
+state are `terminus::link::devtools`'s
+(`crates/terminus/src/devtools/{mod,dom,css,overlay}.rs`, tests in
+`crates/terminus/src/devtools/tests.rs`). This crate keeps the protocol text
+of the three domains: it parses the JSON parameters, calls the typed method
+and writes the typed result or event as JSON. `terminus` has no `serde`
+dependency.
 
 - **Public surface** (exported from the crate root):
   - `ViewSources::devtools: bool`, `false` in `ViewSources::new`. The runtime switch.
@@ -41,7 +54,9 @@ crate enables it.
     `DOM.pushNodesByBackendIdsToFrontend`, `DOM.getBoxModel`, `DOM.getNodeForLocation`, and the
     events `DOM.setChildNodes`, `DOM.childNodeInserted`, `DOM.childNodeRemoved`,
     `DOM.childNodeCountUpdated`, `DOM.attributeModified`, `DOM.attributeRemoved`,
-    `DOM.characterDataModified`, `DOM.shadowRootPushed` and `DOM.shadowRootPopped`.
+    `DOM.characterDataModified` and `DOM.shadowRootPushed`. `DOM.shadowRootPopped` is never
+    sent: a host keeps its shadow root for as long as it lives
+    (`Document::attach_shadow` refuses a second one and nothing detaches one).
   - `CSS.enable`, `CSS.disable`, `CSS.getComputedStyleForNode`, `CSS.getMatchedStylesForNode`
     and `CSS.getInlineStylesForNode`.
   - `Overlay.enable`, `Overlay.disable`, `Overlay.highlightNode`, `Overlay.hideHighlight`,
@@ -59,9 +74,9 @@ crate enables it.
 | `devtools/target.rs` | `Target` domain, `AutoAttach`, `LiveWorker` |
 | `devtools/runtime.rs` | `Runtime` domain: `dispatch`, `detach`, `RuntimeState`, `ConsoleTap`, `ConsoleCall`, the console install and hook; tests in `devtools/runtime/tests.rs` |
 | `devtools/runtime/remote.rs` | RemoteObjects, previews, property descriptors, the object table (`Mirror`, `ObjectTable`, `RemoteObject`, `by_value`) |
-| `devtools/dom.rs` | `DOM` domain, `DomState` and its known-node table, `FRAME_ID`, the commit hook body (`document_changed`), `find` and `no_node` (also used by `css.rs`); tests in `devtools/dom/tests.rs` |
-| `devtools/css.rs` | `CSS` domain, `CssState`; tests in `devtools/css/tests.rs` |
-| `devtools/overlay.rs` | `Overlay` domain: `OverlayState`, `dispatch`, the input hook body `input_event`, `detach`, `Routes` and `INSPECT_NAMES`; tests in `devtools/overlay/tests.rs` |
+| `devtools/dom.rs` | `DOM` domain: the parameters, the JSON writers of terminus's `dom::Node`, `dom::Event` and `dom::BoxModel`, `FRAME_ID`, the commit hook body (`document_changed`), `node` and `server` (also used by `css.rs` and `overlay.rs`); tests in `devtools/dom/tests.rs` |
+| `devtools/css.rs` | `CSS` domain: the parameters and the protocol's style and rule shapes; tests in `devtools/css/tests.rs` |
+| `devtools/overlay.rs` | `Overlay` domain: the parameters, `dispatch`, the input hook body `input_event`, `detach` and `Routes`; tests in `devtools/overlay/tests.rs` |
 | `devtools/worker.rs` | `WorkerDevtools`/`WorkerOp` (the `WorkerMessage::Devtools` payload), `WorkerSession`, `handle` |
 | `main/runtime/devtools.rs` | `PageSession`, `DevtoolsDocument`, the page routing, the `MainThreadRuntime` and `DocumentSlot` hook methods |
 | `devtools/test_support.rs` | `#[cfg(test)]` helpers every devtools test uses (below) |
@@ -162,52 +177,56 @@ returns that error; `MainThreadRuntime::devtools_message` returns it.
 
 ```rust
 pub(crate) const FRAME_ID: &str = "page";
-#[derive(Default)]
-pub(crate) struct DomState(Option<Known>); // None while disabled
-pub(crate) fn dispatch(state: &mut DomState, document: &mut LynxDocument,
+pub(crate) fn dispatch(state: &mut DomAgent, document: &mut LynxDocument,
                        frontend: &Frontend, request: &Request);
-pub(crate) fn document_changed(state: &mut DomState, document: &mut LynxDocument,
+pub(crate) fn document_changed(state: &mut DomAgent, document: &mut LynxDocument,
                                frontend: &Frontend);
-pub(super) fn find(document: &LynxDocument, bits: u64) -> Option<&Node<()>>;
-pub(super) fn no_node() -> Error; // -32000 Could not find node with given id
+pub(super) fn node(bits: u64) -> Result<NodeId, Error>; // -32000 Could not find node with given id
+pub(super) fn server(error: terminus::link::devtools::Error) -> Error; // -32000 with the error's text
 ```
+
+`DomAgent` is `terminus::link::devtools::dom::DomAgent`, `None` inside while
+disabled. A `dom::Node` is written through `Described`, a wrapper with a
+hand-written `Serialize`, so no second tree of values is built. It writes the
+keys sorted, the order every reply that goes through `serde_json::Value` has,
+adds `backendNodeId`, `nodeType`, `localName` and, on the `getDocument` root,
+`frameId`, and applies `lynx_tag` to an element's name.
 
 `devtools/css.rs`:
 
 ```rust
-#[derive(Default)]
-pub(crate) struct CssState {}
-pub(crate) fn dispatch(state: &mut CssState, document: &mut LynxDocument,
-                       frontend: &Frontend, request: &Request);
+pub(crate) fn dispatch(document: &mut LynxDocument, frontend: &Frontend, request: &Request);
 ```
 
 `devtools/overlay.rs`:
 
 ```rust
-pub(crate) struct OverlayState { inspect: Option<HighlightConfig> /* Default */ }
-pub(crate) fn dispatch(state: &mut OverlayState, document: &mut DevtoolsDocument<'_>,
+pub(crate) fn dispatch(state: &mut OverlayAgent, document: &mut DevtoolsDocument<'_>,
                        frontend: &Frontend, request: &Request);
-pub(crate) fn input_event(state: &mut OverlayState, document: &mut DevtoolsDocument<'_>,
+pub(crate) fn input_event(state: &mut OverlayAgent, document: &mut DevtoolsDocument<'_>,
                           frontend: &Frontend, target: NodeId, name: &str,
                           payload: &InputEventPayload) -> bool;
-pub(crate) fn detach(state: &mut OverlayState, document: &mut DevtoolsDocument<'_>);
+pub(crate) fn detach(state: &mut OverlayAgent, document: &mut DevtoolsDocument<'_>);
 pub(crate) struct Routes { inspecting: bool /* Default */ }
 impl Routes { pub(crate) fn routes(&self, name: &str) -> bool; } // #[inline]
 ```
 
-`HighlightConfig` is private to the file: four `Option<Rgba>` fields read from
-`contentColor`, `paddingColor`, `borderColor` and `marginColor`. `Routes::routes`
-answers `self.inspecting && INSPECT_NAMES.contains(&name)`, where
-`INSPECT_NAMES` is `["pointerdown", "pointermove", "pointerup"]`, the one list
-of the names the mode routes.
+`OverlayAgent` is `terminus::link::devtools::overlay::OverlayAgent`.
+`HighlightParams` is private to the file: four `Option<Rgba>` fields read from
+`contentColor`, `paddingColor`, `borderColor` and `marginColor`, turned into
+terminus's `HighlightConfig`. `Routes::routes` answers
+`self.inspecting && INSPECT_EVENTS.contains(&name)`, where
+`terminus::link::devtools::overlay::INSPECT_EVENTS` is
+`["pointerdown", "pointermove", "pointerup"]`, the one list of the names the
+mode routes.
 
 `DevtoolsDocument` (`main/runtime/devtools.rs`):
 `document(&mut self) -> Option<&mut LynxDocument>` and
 `route_names(&mut self, names: &[&str], change: impl FnOnce(&mut overlay::Routes))`, which
 applies the listener table's pending last removals and then goes through
 `DocumentSlot::change_names`, so the painter's name set moves only for a name no
-other side routes. `Routes` lives in the document slot, not in `OverlayState`,
-because `routes_given` reads it while the overlay state may be borrowed.
+other side routes. `Routes` lives in the document slot, not beside the overlay
+agent, because `routes_given` reads it while the agent may be borrowed.
 
 DOM, CSS and Overlay dispatches run with the document slot mutably borrowed:
 they run no script.
@@ -236,8 +255,8 @@ they run no script.
 | --- | --- | --- |
 | `DocumentSlot::commit_flush`, right after its first `commit()`; `commit_if_dirty`, right after `commit()` in the `needs_render` branch → `devtools_document_changed` → `dom::document_changed` | one `Option` check (`DocumentSlot::devtools`) | the `Weak` upgrade, a `try_borrow_mut` of the DOM state, and the comparison of "Changes" below, which runs only while `DOM` is enabled and a document was sent |
 | start of every page message job → the same function | no job runs | the same |
-| `MainThreadRuntime::deliver_input_event` entry → `devtools_takes_input` → `overlay::input_event`; `true` returns with no delivery | one `Option` check (`MainThreadRuntime::devtools`) | inspect mode off: the `Option` check, `try_borrow_mut` of the overlay state and of the document slot, and one `Option` check of `OverlayState::inspect`, which answers `false` |
-| `DocumentSlot::routes_given` → `Routes::routes` | one inlined `bool` read (`Routes::inspecting`), which answers `false` | inspect mode off: the same; on: the name compared with the three entries of `INSPECT_NAMES` |
+| `MainThreadRuntime::deliver_input_event` entry → `devtools_takes_input` → `overlay::input_event`; `true` returns with no delivery | one `Option` check (`MainThreadRuntime::devtools`) | inspect mode off: the `Option` check, `try_borrow_mut` of the overlay agent and of the document slot, and one `Option` check in `OverlayAgent::input_event`, which answers `false` |
+| `DocumentSlot::routes_given` → `Routes::routes` | one inlined `bool` read (`Routes::inspecting`), which answers `false` | inspect mode off: the same; on: the name compared with the three entries of `INSPECT_EVENTS` |
 | `logScriptMessage` / `reportScriptError` (`realm/mod.rs`, `install_diagnostics`) → `ConsoleTap::message` | one `Cell<bool>` read per call | the same until `Runtime.enable`; then `ConsoleTap::message` |
 | `policy::report` (`realm/policy.rs`), its first statement → `RealmOwner::console` → `ConsoleTap::exception` | per reported error: one `OnceCell` read (`Page::console`) or one field read (`Worker::console`), and one `Cell<bool>` read | the same until `Runtime.enable`; then `ConsoleTap::exception` |
 | the realm's `Rc<ConsoleTap>`, which exists from realm creation on: `Worker::console` (created in `Worker::new`, handed to `RealmNames::console` in `Worker::boot`) and `Page::console` (set from `MainThreadRuntime::core().console` when `Page` stores its opened realm) | one `Rc` per realm and one field on `Page` and on `Worker`; no function registered; nothing per call | the console replacements, installed at the realm's first `Runtime.enable` |
@@ -400,12 +419,12 @@ counter. The embedder's event is unchanged.
 Files: `devtools/dom.rs`, `devtools/dom/tests.rs`.
 
 - `nodeId` and `backendNodeId` are both `NodeId::to_bits()`, written as a JSON integer; there is
-  no id table. A node is found (`find`) when its id decodes, `Document::get` answers it and
-  `Document::is_connected` answers `true`; a shadow root's parent is its host, so nodes in a
-  shadow tree are found too. Otherwise the answer is `-32000 Could not find node with given id`
-  (`no_node`).
-- `DomState` is `Option<Known>`: `None` while disabled. `Known` maps each node the frontend was
-  told about to what it was sent: a text node its data; every other node its attributes, its
+  no id table. A node is found when its id decodes (`node`, in this crate) and, in `terminus`,
+  `Document::get` answers it and `Document::is_connected` answers `true`; a shadow root's parent
+  is its host, so nodes in a shadow tree are found too. Otherwise the answer is `-32000 Could
+  not find node with given id` (`devtools::Error::NodeNotFound`).
+- The state is terminus's `DomAgent`, an `Option<Known>`: `None` while disabled. `Known` maps
+  each node the frontend was told about to what it was sent: a text node its data; every other node its attributes, its
   shadow root, and either the list of child ids sent (`Children::Sent`) or, when the children
   were not sent, their count (`Children::Count`). `DOM.enable` creates an empty `Known`;
   `DOM.getDocument` replaces it with a new one, so it also enables; `DOM.disable` drops it.
@@ -417,7 +436,8 @@ Methods:
   provide a positive integer as a depth or -1 for entire subtree`, for this method and for
   `requestChildNodes`.
 - `DOM.requestChildNodes {nodeId, depth = 1, pierce}`: only for a known node, else `-32000 Could
-  not find node with given id`. Answers `{}` after emitting `DOM.setChildNodes {parentId, nodes}`;
+  not find node with given id`. The depth is checked after the id decodes and before the node is
+  looked up. Answers `{}` after emitting `DOM.setChildNodes {parentId, nodes}`;
   when the node's children were already sent, it recurses into them with `depth - 1`. A text node
   answers `{}` and sends nothing.
 - `DOM.pushNodesByBackendIdsToFrontend {backendNodeIds}`: for each id, emits `setChildNodes`
@@ -438,12 +458,12 @@ with `pierce` and at 0 without, so without `pierce` its children are not sent.
 Changes:
 
 - Found only in `document_changed`, which runs after the commit of `commit_flush` and of
-  `commit_if_dirty` and at the start of every page message job, only while enabled and after a
-  document was sent, by comparing `Known` with the document. Nothing is added to tree mutation,
+  `commit_if_dirty` and at the start of every page message job, and calls
+  `DomAgent::document_changed`: only while enabled and after a document was sent, it compares
+  `Known` with the document and hands each difference to this crate's writer as a `dom::Event`. Nothing is added to tree mutation,
   the Element PAPI or the realm epilogue.
 - Pass 1, top-down over the known tree: `attributeRemoved` then `attributeModified` for an
-  element's attribute changes; `characterDataModified` for a text change; `shadowRootPopped
-  {hostId, rootId}` when a known host's shadow root is no longer the one sent;
+  element's attribute changes; `characterDataModified` for a text change;
   `childNodeCountUpdated` for a parent whose children were not sent and whose count changed. For
   a parent whose children were sent, `childNodeRemoved {parentNodeId, nodeId}` for each child
   that left; the children that stayed are walked in their old order, a child is kept when its new
@@ -478,9 +498,9 @@ Geometry (reads of the last layout; nothing flushes):
 
 Files: `devtools/css.rs`, `devtools/css/tests.rs`.
 
-- `CSS.enable`, `CSS.disable`: `{}`. No style sheet is announced; `CssState` holds nothing, and
+- `CSS.enable`, `CSS.disable`: `{}`. No style sheet is announced; the domain keeps no state, and
   the other methods answer without `CSS.enable`.
-- Each other method takes `{nodeId}`: a node found by `dom::find`, else `-32000 Could not find
+- Each other method takes `{nodeId}`: a node found as in the `DOM` domain, else `-32000 Could not find
   node with given id`; a node that is not an element is `-32000 Node is not an Element`.
 - `CSS.getComputedStyleForNode`: `computedStyle: [{name, value}]` from
   `Document::computed_style_entries(id, &[], true)`, every author-facing longhand and custom
@@ -526,11 +546,13 @@ Files: `devtools/css.rs`, `devtools/css/tests.rs`.
   - `none` switches the mode off. If the mode was on, it also removes the
     highlight.
   - Any other mode answers `-32602` and changes nothing.
-  - Switching the mode on or off calls `set_inspect`. It writes
-    `OverlayState::inspect` and, through `DevtoolsDocument::route_names` with
-    `INSPECT_NAMES`, `Routes::inspecting`. Only `set_inspect` writes either
-    field. The painter's name set changes only for a name that no other side
-    routes. The editing route (`RouteAccount::Pointer`) routes `pointerdown`
+  - Switching the mode on or off goes through
+    `OverlayAgent::set_inspect_mode` (or `disable`), which writes the agent's
+    inspect state, and then `route`, which copies
+    `OverlayAgent::is_inspecting` to `Routes::inspecting` through
+    `DevtoolsDocument::route_names` with `INSPECT_EVENTS`. Nothing else
+    writes either. The painter's name set changes only for a name that no
+    other side routes. The editing route (`RouteAccount::Pointer`) routes `pointerdown`
     whenever the page has a document (`sync_editing_routes`), so in practice
     the mode adds only `pointermove` and `pointerup`.
 - **While the mode is on**, `input_event` answers `true` for every event that

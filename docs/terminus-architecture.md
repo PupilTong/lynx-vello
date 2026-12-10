@@ -2493,6 +2493,41 @@ and cover the windows; the `accessibility` suite of the `terminus_benches`
 binary (`benches/accessibility.rs`) measures the first update, an unchanged
 update, one marked node and one scroll step on a 3,001-element page.
 
+## Devtools domains
+
+With the `devtools` cargo feature, `src/devtools/` answers the Chrome DevTools
+Protocol domains `DOM`, `CSS` and `Overlay` as typed Rust
+(`terminus::link::devtools`; user ruling 2026-12-10): methods named after the
+protocol's, typed parameters, results and events, and one `Error` whose
+`Display` is the protocol's message text. The crate has no JSON code: an
+embedder parses the protocol's parameters, calls these methods and writes what
+they return (`crates/bobcat-core/docs/devtools.md`).
+
+- `dom::DomAgent` keeps, for every node a frontend was told about, what it was
+  told: a text node's data; any other node's attributes, its shadow root, and
+  either the child ids sent or only their count. `get_document`,
+  `request_child_nodes` and `push_nodes_by_backend_ids_to_frontend` describe
+  nodes as `dom::Node` values that borrow the document's strings, and record
+  them. `document_changed` compares the record with the document in two
+  top-down passes, removals and then insertions, and hands each difference to
+  the caller's sink as a `dom::Event`; a moved child is therefore removed and
+  then inserted. Nothing is recorded in the tree's mutation functions, and the
+  comparison does nothing until a document was requested.
+  `dom::get_box_model` and `dom::get_node_for_location` read the last layout
+  and the retained frame and need no agent.
+- `css` is three stateless lookups over `Document::computed_style_entries` and
+  `Document::matched_styles`; the matched-styles one adds the ancestor
+  elements, nearest first.
+- `overlay::OverlayAgent` holds the inspect-mode colours. While the mode is
+  on, `input_event` takes every event it is given, sets the node highlight on
+  `pointerdown` and `pointermove` and answers `InspectNodeRequested` on
+  `pointerup`. Its methods take the document as an `Option`, because an
+  embedder's page may have none yet and a mode change must still take effect.
+  `overlay::highlight_node` and `overlay::hide_highlight` call
+  `Document::set_node_highlight`.
+
+The tests are `src/devtools/tests.rs`.
+
 ## Text
 
 `DocumentLayoutState` lazily boxes the shared Parley `TextContext`; each
