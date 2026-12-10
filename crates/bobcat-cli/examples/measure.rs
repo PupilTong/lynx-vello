@@ -1,16 +1,21 @@
-//! The `bobcat` headless CLI with a memory probe: a counting global allocator
-//! over `std::alloc::System` and the process footprint the OS reports, passed
-//! to `bobcat_cli::cli::run_measured`, which prints a reading at each point of
+//! The `bobcat` CLI with a memory probe: a counting global allocator over
+//! `std::alloc::System`, and the process footprint, its peak, CPU time and
+//! instruction and cycle counts the OS reports, passed to
+//! `bobcat_cli::cli::run_measured`, which prints a reading at each point of
 //! the run and on `show memory`.
 
 #![allow(
     unsafe_code,
-    reason = "measurement program: a counting global allocator and an OS memory query"
+    reason = "measurement program: a counting global allocator and OS process queries"
 )]
 #![warn(clippy::undocumented_unsafe_blocks)]
 
 use std::alloc::{GlobalAlloc, Layout, System};
+#[cfg(target_os = "macos")]
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+#[cfg(target_os = "macos")]
+use std::time::Duration;
 
 use bobcat_cli::cli::MemoryReading;
 
@@ -84,18 +89,36 @@ fn read_memory() -> MemoryReading {
     let allocations = ALLOCATIONS.swap(0, Ordering::Relaxed);
     let heap_live_bytes = LIVE.load(Ordering::Relaxed);
     let heap_peak_bytes = PEAK.load(Ordering::Relaxed).max(heap_live_bytes);
-    let footprint_bytes = footprint_bytes();
+    let process = process_reading();
     PEAK.store(LIVE.load(Ordering::Relaxed), Ordering::Relaxed);
     MemoryReading {
         heap_live_bytes,
         heap_peak_bytes,
         allocations,
-        footprint_bytes,
+        ..process
     }
 }
 
 #[cfg(target_os = "macos")]
-fn footprint_bytes() -> Option<u64> {
+fn process_reading() -> MemoryReading {
+    let Some(info) = rusage() else {
+        return MemoryReading::default();
+    };
+    let counted = |count: u64| Some(count).filter(|&count| count > 0);
+    MemoryReading {
+        footprint_bytes: Some(info.ri_phys_footprint),
+        footprint_peak_bytes: Some(info.ri_lifetime_max_phys_footprint),
+        cpu_time: Some(mach_ticks(
+            info.ri_user_time.saturating_add(info.ri_system_time),
+        )),
+        instructions: counted(info.ri_instructions),
+        cycles: counted(info.ri_cycles),
+        ..MemoryReading::default()
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn rusage() -> Option<libc::rusage_info_v4> {
     let pid = libc::c_int::try_from(std::process::id()).ok()?;
     let mut info = std::mem::MaybeUninit::<libc::rusage_info_v4>::uninit();
     // SAFETY: `info` is writable storage of the size and alignment of
@@ -107,8 +130,38 @@ fn footprint_bytes() -> Option<u64> {
         return None;
     }
     // SAFETY: `proc_pid_rusage` returned 0, so it filled the whole struct.
-    let info = unsafe { info.assume_init() };
-    Some(info.ri_phys_footprint)
+    Some(unsafe { info.assume_init() })
+}
+
+#[cfg(target_os = "macos")]
+#[expect(
+    deprecated,
+    reason = "libc points its mach timebase items at the `mach2` crate, which this workspace \
+              does not depend on"
+)]
+fn mach_ticks(ticks: u64) -> Duration {
+    static TIMEBASE: OnceLock<(u32, u32)> = OnceLock::new();
+    let &(numer, denom) = TIMEBASE.get_or_init(|| {
+        let mut timebase = libc::mach_timebase_info { numer: 0, denom: 0 };
+        // SAFETY: `timebase` is a writable `mach_timebase_info` that
+        // `mach_timebase_info` fills; the pointer is not kept past the call.
+        let status = unsafe { libc::mach_timebase_info(&raw mut timebase) };
+        if status == 0 && timebase.numer != 0 && timebase.denom != 0 {
+            (timebase.numer, timebase.denom)
+        } else {
+            (1, 1)
+        }
+    });
+    let nanos = u128::from(ticks) * u128::from(numer) / u128::from(denom);
+    Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
+}
+
+#[cfg(target_os = "linux")]
+fn process_reading() -> MemoryReading {
+    MemoryReading {
+        footprint_bytes: footprint_bytes(),
+        ..MemoryReading::default()
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -126,8 +179,8 @@ fn footprint_bytes() -> Option<u64> {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-const fn footprint_bytes() -> Option<u64> {
-    None
+fn process_reading() -> MemoryReading {
+    MemoryReading::default()
 }
 
 fn main() {

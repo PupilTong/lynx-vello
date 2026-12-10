@@ -155,17 +155,19 @@ technology.
 
 ## Measuring a card
 
-`examples/measure.rs` is the headless CLI with a memory probe. It installs a
-counting global allocator over `std::alloc::System` and passes
-`cli::run_measured` a `MemoryProbe`, a function returning a `MemoryReading`.
-The allocator, every `unsafe` block and every OS memory call are in the
-example: the library and the `bobcat` binary have neither, and `bobcat`
-behaves as before. `run_measured` takes the same arguments as `bobcat` but
-only a `--headless` run, and scans the system fonts on the calling thread
-(`bobcat_core::preload_system_fonts`) instead of on the `bobcat-fonts` thread,
-so the scan is inside the `fonts` reading.
+`examples/measure.rs` is the CLI with a probe. It installs a counting global
+allocator over `std::alloc::System` and passes `cli::run_measured` a
+`MemoryProbe`, a function returning a `MemoryReading`. The allocator, every
+`unsafe` block and every OS call are in the example: the library and the
+`bobcat` binary have neither, and `bobcat` behaves as before.
+`run_measured` takes the same arguments as `bobcat`. A `--headless` run scans
+the system fonts on the calling thread (`bobcat_core::preload_system_fonts`)
+instead of on the `bobcat-fonts` thread, so the scan is inside the `fonts`
+reading. A headed run (macOS) keeps the product's order and spawns the
+`bobcat-fonts` thread as `bobcat` does; its one difference from `bobcat`'s
+window is the level, floating (`WindowLevel::AlwaysOnTop`, below).
 
-The run prints one line on standard output at `start` (before anything else),
+A headless run prints one line on standard output at `start` (before anything else),
 `fonts` (after the font scan), `loaded` (after `Program::load`), `group`
 (after `start_group`), `view` (after `create_lynx_view`), `painter` (after
 `Painter::new`, which creates the GPU device, and `attach`), `first-frame`
@@ -174,21 +176,54 @@ dropped, in the order the headless session always drops them), and one more
 on each `show memory`:
 
 ```text
-memory label=<label> elapsed_ms=<ms since start> heap_live=<bytes> heap_peak=<bytes> allocations=<count> footprint=<bytes>
+memory label=<label> elapsed_ms=<ms since start> heap_live=<bytes> heap_peak=<bytes> allocations=<count> footprint=<bytes> footprint_peak=<bytes> cpu_us=<µs> instructions=<count> cycles=<count>
 ```
 
 `heap_live` is the bytes allocated and not freed; `heap_peak` the highest
 `heap_live` since the previous reading; `allocations` the calls to `alloc`,
 `alloc_zeroed` and `realloc` since the previous reading; `footprint` the
 process footprint the OS reports (macOS `ri_phys_footprint` from
-`proc_pid_rusage`, Linux `VmRSS`), absent on other platforms. Every value is
-an integer, so two runs compare with standard text tools.
+`proc_pid_rusage`, Linux `VmRSS`), absent on other platforms. The last four
+are macOS only, from the same `rusage_info_v4`: `footprint_peak` the highest
+footprint of the process's life (`ri_lifetime_max_phys_footprint`), `cpu_us`
+the user and system CPU time of all its threads (`ri_user_time` and
+`ri_system_time`, which count Mach absolute time units, converted with
+`mach_timebase_info`), `instructions` and `cycles` its retired instructions
+and CPU cycles (`ri_instructions`, `ri_cycles`; absent when the OS reports
+0). On 2026-12-10 all four matched what `/usr/bin/time -l` reported for the
+same process. Every value is an integer, so two runs compare with standard
+text tools.
+
+A headed run prints `start`, `decode-start` (just before `Program::load`,
+which reads the bundle; it is decoded on the resource system's blocking pool
+from `Program::resources` on), `loaded`, `window` (the window created and
+shown), `group`, `view`, `painter`, and `first-paint` and
+`first-contentful-paint`. The view is asked for its `paint`, `loadBundle`
+and pipeline entries (`LynxView::observe_performance`) as soon as it exists,
+and the two paint readings take their elapsed time from the entry's start:
+the instant `terminus`'s painter takes right after the window's frame was
+rendered and `Queue::present` returned (`note_presented` in
+`crates/terminus/src/painter/mod.rs`), not the turn that delivers the entry.
+A card that paints no text, image or SVG has no `first-contentful-paint`.
+Observing `paint` also turns on the paint walk's contentful-paint detection
+until the first contentful frame, which `bobcat` leaves off. The `loadBundle`
+entry and the first pipeline entry print one line per timing mark, in time
+order, named as `PerformanceEntry::lynx_fields` names them
+(`loadBundleStart`, `mtsRenderEnd`, `layoutEnd`,
+`hostPlatformTiming.composeStart`, `paintEnd`, the framework's marks, …):
+
+```text
+stage entry=<entry name> name=<mark> elapsed_us=<µs since start>
+```
+
+and a change of the window's occlusion prints `window occluded=<bool>
+elapsed_ms=<ms>`: an occluded window draws nothing.
 
 The three console commands, in either binary:
 
 - `show memory [LABEL]` prints a reading labelled `LABEL` (default `memory`;
-  one word, no `=`). In `bobcat` it prints a line saying that binary has no
-  probe.
+  one word, no `=`), headless or headed. In `bobcat` it prints a line saying
+  that binary has no probe.
 - `frames N` (1..10000) renders N frames one after another through the
   headless `frame` path and prints
   `frames count=<n> draw_us_median=.. draw_us_min=.. draw_us_max=.. turn_us_median=.. turn_us_min=.. turn_us_max=..`:
@@ -222,6 +257,45 @@ the showcase build:
 ```sh
 python3 crates/bobcat-cli/scripts/measure-cards.py [--binary PATH] [--cards DIR] [--viewport WxH] [--dpr RATIO] [CARD_ID ...]
 ```
+
+`--headed` (macOS) measures the window's startup instead. The script copies
+the binary into a new empty temporary directory and runs it from there:
+CoreText walks the executable's directory when its font registry starts, and
+`target/release` holds many files. Each card gets one warm-up run, which
+fills the disk code cache under `~/Library/Caches/bobcat` and is discarded,
+then `--runs` runs (default 5), each a new process with
+`-i CARD --viewport WxH`. A run waits for `first-contentful-paint` (or uses
+`first-paint` when none arrived `--fcp-grace` seconds after it, default 5),
+waits `--settle` seconds (default 2), then sends `show memory steady` and
+`quit`; a run with no paint after `--timeout` seconds (default 30) is stopped
+and noted. A locked screen shows no window, so the script stops when `ioreg`
+reports `CGSSessionScreenIsLocked` before a run. One row per card, medians
+over the runs that reached a paint: startup (that paint's reading less
+`decode-start`, median and minimum, ms), the same for `first-paint`, process
+CPU time (ms) and instructions (millions) at the paint, the footprint there,
+at `steady` and its peak up to `steady`, the heap at `steady` (MB), the runs
+that reached a paint, and notes. `--json PATH` writes every reading, stage
+and window line of every run, the warm-up included, with the one-minute load
+average when it started.
+
+```sh
+python3 crates/bobcat-cli/scripts/measure-cards.py --headed [--runs N] [--settle S] [--timeout S] [--fcp-grace S] [--json PATH] [CARD_ID ...]
+```
+
+A window's first frame is presented only once the window is on screen. On
+2026-12-10, in 144 runs with the window at the normal level while the machine
+was in use (load average 14 to 55): in the 136 runs that presented, macOS
+reported the window unoccluded a median 133 ms after `painter` (95 % within
+148 ms) and the first compose began a median 7 ms after that; 7 runs' windows
+were never reported unoccluded and presented nothing for 30 s (a warm-up
+presented 46 ms after its window was reported unoccluded 25.7 s in); and 73
+windows were covered again 0.05–4.9 s after showing. winit activates the app
+when it launches and `set_visible` orders the window front;
+`Window::focus_window` makes the same two calls (`activateIgnoringOtherApps`,
+`makeKeyAndOrderFront`), and macOS 14 and later may decline the activation. A
+measured run therefore creates its window at the floating level, above every
+normal window whether or not the app was activated. No window is shown while
+the screen is locked.
 
 Measured on 2026-12-03 on an Apple-silicon Mac, release build, 390x844 at
 device-pixel ratio 3, 24 cards, two runs:

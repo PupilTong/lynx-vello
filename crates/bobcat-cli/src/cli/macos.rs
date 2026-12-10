@@ -21,6 +21,11 @@
 //! still hidden, hands the view's tree to `AppKit`. An initial tree request
 //! turns the view's accessibility off and on, which makes the next relevant
 //! update a full tree.
+//!
+//! A measured run's window floats above other applications' windows. Its
+//! first frame is presented only once the window is on screen, and macOS may
+//! decline to activate a process started from a script while someone uses
+//! another application, which leaves a normal window behind theirs.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -28,6 +33,7 @@ use std::sync::Arc;
 use bobcat_core::accesskit::{ActionRequest, TreeId, TreeUpdate};
 use bobcat_core::editing::{Command as EditCommand, TextInputState};
 use bobcat_core::input::{InputEvent, KeyPhase, Modifiers, Point2D, PointerKind, PointerPhase};
+use bobcat_core::performance::EntryTypes;
 use bobcat_core::{
     DeviceSize, DrawTarget, EngineEvent, EventRequester, LynxView, Painter, ScreenMetrics,
 };
@@ -41,14 +47,14 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::keyboard::ModifiersState;
 use winit::monitor::MonitorHandle;
 use winit::platform::macos::MonitorHandleExtMacOS;
-use winit::window::{Window, WindowId};
+use winit::window::{Window, WindowId, WindowLevel};
 
 use crate::cli::CliError;
 use crate::cli::accessibility::{AccessibilityTree, PlatformAdapter};
 use crate::cli::args::Options;
 use crate::cli::command::{COMMAND_HELP, Command, Console, describe_text_input};
 use crate::cli::ime::ImeBridge;
-use crate::cli::measure::NO_PROBE_MESSAGE;
+use crate::cli::measure::{self, Meter, NO_PROBE_MESSAGE};
 use crate::cli::page::Program;
 use crate::cli::screenshot::save_screenshot;
 use crate::cli::vsync::DisplayLink;
@@ -73,7 +79,11 @@ const TAP_POINTER_ID: u32 = 1;
 
 const WHEEL_LINE_CSS_PX: f32 = 40.0;
 
-pub(crate) fn run(program: Program, options: &Options) -> Result<(), CliError> {
+pub(crate) fn run(
+    program: Program,
+    options: &Options,
+    meter: Option<Meter>,
+) -> Result<(), CliError> {
     let event_loop = EventLoop::<UserEvent>::with_user_event()
         .build()
         .map_err(|error| CliError::Window(error.to_string()))?;
@@ -85,7 +95,7 @@ pub(crate) fn run(program: Program, options: &Options) -> Result<(), CliError> {
     println!("bobcat: macOS window starting; enter `help` for commands");
     console.prompt();
 
-    let mut application = MacApplication::new(program, options, console, event_requester);
+    let mut application = MacApplication::new(program, options, console, event_requester, meter);
     event_loop
         .run_app(&mut application)
         .map_err(|error| CliError::Window(error.to_string()))?;
@@ -126,6 +136,8 @@ struct MacApplication {
     text_input: Option<TextInputState>,
     accessibility: AccessibilityTree,
     print_accessibility: bool,
+    meter: Option<Meter>,
+    pipeline_staged: bool,
     error: Option<CliError>,
 }
 
@@ -138,6 +150,7 @@ impl std::fmt::Debug for MacApplication {
             .field("initial_height", &self.initial_height)
             .field("locale", &self.locale)
             .field("preload_scripts", &self.preload_scripts)
+            .field("meter", &self.meter)
             .field("has_error", &self.error.is_some())
             .finish_non_exhaustive()
     }
@@ -149,6 +162,7 @@ impl MacApplication {
         options: &Options,
         console: Console,
         event_requester: Arc<ProxyWakeup>,
+        meter: Option<Meter>,
     ) -> Self {
         Self {
             input: program.input.clone(),
@@ -172,6 +186,8 @@ impl MacApplication {
             text_input: None,
             accessibility: AccessibilityTree::default(),
             print_accessibility: false,
+            meter,
+            pipeline_staged: false,
             error: None,
         }
     }
@@ -184,9 +200,15 @@ impl MacApplication {
         if self.window().is_some() {
             return Ok(());
         }
+        let level = if self.meter.is_some() {
+            WindowLevel::AlwaysOnTop
+        } else {
+            WindowLevel::Normal
+        };
         let attributes = Window::default_attributes()
             .with_title("Bobcat")
             .with_visible(false)
+            .with_window_level(level)
             .with_inner_size(LogicalSize::new(
                 f64::from(self.initial_width),
                 f64::from(self.initial_height),
@@ -202,6 +224,7 @@ impl MacApplication {
             self.event_requester.0.clone(),
         ));
         os.set_visible(true);
+        measure::report(self.meter.as_ref(), "window");
         let physical_size = non_empty_size(os.inner_size());
         let (css_width, css_height, scale_factor) =
             viewport_metrics(physical_size, os.scale_factor());
@@ -221,6 +244,7 @@ impl MacApplication {
             &self.preload_scripts,
             &program.input,
         )?;
+        measure::report(self.meter.as_ref(), "group");
         let monitor = window
             .current_monitor()
             .or_else(|| event_loop.primary_monitor())
@@ -240,6 +264,12 @@ impl MacApplication {
                 input: program.input.clone(),
                 source,
             })?;
+        if self.meter.is_some() {
+            view.observe_performance(
+                EntryTypes::PAINT | EntryTypes::LOAD_BUNDLE | EntryTypes::PIPELINE,
+            );
+        }
+        measure::report(self.meter.as_ref(), "view");
         let mut painter = pollster::block_on(Painter::new(
             DrawTarget::window(Arc::clone(window)),
             css_width,
@@ -248,6 +278,7 @@ impl MacApplication {
         ))
         .map_err(CliError::Engine)?;
         painter.attach(&view).map_err(CliError::Engine)?;
+        measure::report(self.meter.as_ref(), "painter");
 
         self.painter = Some(painter);
         self.view = Some(view);
@@ -340,7 +371,10 @@ impl MacApplication {
                      display's vsync"
                 );
             }
-            Command::ShowMemory(_) => println!("{NO_PROBE_MESSAGE}"),
+            Command::ShowMemory(label) => match &self.meter {
+                Some(meter) => meter.report(&label),
+                None => println!("{NO_PROBE_MESSAGE}"),
+            },
             Command::Key { key, text } => {
                 let key = Arc::<str>::from(key);
                 for (phase, text) in [(KeyPhase::Down, text), (KeyPhase::Up, None)] {
@@ -617,6 +651,12 @@ impl MacApplication {
                 }
                 EngineEvent::TextInputStateChanged(state) => text_input = Some(*state),
                 EngineEvent::AccessibilityUpdate(update) => updates.push(*update),
+                EngineEvent::Performance(entry) => {
+                    if let Some(meter) = &self.meter {
+                        let origin = view.time_origin();
+                        meter.report_entry(&entry, &origin, &mut self.pipeline_staged);
+                    }
+                }
                 _ => {}
             }
         }
@@ -674,6 +714,9 @@ impl ApplicationHandler<UserEvent> for MacApplication {
             }
             WindowEvent::Moved(_) => self.follow_monitor(),
             WindowEvent::Occluded(occluded) => {
+                if let Some(meter) = &self.meter {
+                    meter.window_occluded(occluded);
+                }
                 if let Some(painter) = self.painter.as_mut() {
                     painter.set_occluded(occluded);
                 }
