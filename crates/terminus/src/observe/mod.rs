@@ -20,8 +20,16 @@
 //! Anonymous block boxes and `::backdrop` nodes are layout's, not the DOM's:
 //! they are filtered at creation and free by their node flags and never reach
 //! the link funnels. A snapshot is the same operations for every live DOM node,
-//! creations first, then links, so a mirror applies it from empty; taking one
-//! discards the log, which the snapshot already contains.
+//! creations first, then links, so a mirror applies it from empty.
+//!
+//! A mirror equals the document only if it starts from a snapshot of the same
+//! observation and then applies every later batch once, in order. Both are
+//! carried by the batches rather than left to the caller: the first batch
+//! taken after `observe` is the snapshot, which replaces whatever was logged
+//! before it, and each batch names its observation, numbered from a process
+//! counter so that two documents never share one, and its place in that
+//! observation. `Mirror::apply` refuses a batch that does not continue what
+//! the mirror holds.
 
 mod mirror;
 mod snapshot;
@@ -29,12 +37,13 @@ mod snapshot;
 mod tests;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rustc_hash::FxHashSet;
 use stylo::LocalName;
 use stylo_dom::ElementState;
 
-pub use self::mirror::{Mirror, MirrorNode, NodeKind};
+pub use self::mirror::{Mirror, MirrorError, MirrorNode, NodeKind};
 use crate::tree::document::{Document, NodeId};
 use crate::tree::node::{AttrText, CLASS, Node, STYLE};
 
@@ -169,20 +178,31 @@ pub(crate) enum Op {
     },
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Operations(pub(crate) Vec<Op>);
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Operations {
+    observation: u64,
+    sequence: u64,
+    ops: Vec<Op>,
+}
 
 impl Operations {
     #[must_use]
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.ops.len()
     }
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.ops.is_empty()
+    }
+
+    #[must_use]
+    pub const fn is_snapshot(&self) -> bool {
+        self.sequence == 0
     }
 }
+
+static OBSERVATIONS: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Derived {
@@ -203,6 +223,8 @@ pub(crate) struct Observation {
     interest: Interest,
     operations: Vec<Op>,
     derived: Vec<(NodeId, Derived)>,
+    number: u64,
+    sequence: u64,
 }
 
 impl Observation {
@@ -211,6 +233,18 @@ impl Observation {
             interest,
             operations: Vec::new(),
             derived: Vec::new(),
+            number: OBSERVATIONS.fetch_add(1, Ordering::Relaxed),
+            sequence: 0,
+        }
+    }
+
+    fn batch(&mut self, operations: Vec<Op>) -> Operations {
+        let sequence = self.sequence;
+        self.sequence += 1;
+        Operations {
+            observation: self.number,
+            sequence,
+            ops: operations,
         }
     }
 
@@ -350,49 +384,51 @@ impl<T> Document<T> {
         self.arenas().is_observed()
     }
 
-    pub fn take_operations(&mut self) -> Operations {
-        let Some(observation) = self.arenas_mut().observation_mut() else {
-            return Operations::default();
-        };
+    pub fn take_operations(&mut self) -> Option<Operations> {
+        let observation = self.arenas_mut().observation_mut()?;
+        if observation.sequence == 0 {
+            observation.operations.clear();
+            observation.derived.clear();
+            let snapshot = self.build_snapshot();
+            return self
+                .arenas_mut()
+                .observation_mut()
+                .map(|observation| observation.batch(snapshot));
+        }
         let mut operations = std::mem::take(&mut observation.operations);
-        if observation.derived.is_empty() {
-            return Operations(operations);
+        if !observation.derived.is_empty() {
+            let mut derived = std::mem::take(&mut observation.derived);
+            derived.sort_unstable_by_key(|&(node, which)| (node.to_bits(), which));
+            derived.dedup();
+            let tree = self.arenas();
+            for &(id, which) in &derived {
+                let Some(node) = tree.get(id) else {
+                    continue;
+                };
+                let name = which.name();
+                operations.push(match derived_value(node, name) {
+                    Some(value) => Op::SetAttribute {
+                        node: id,
+                        name: name.clone(),
+                        value,
+                    },
+                    None => Op::RemoveAttribute {
+                        node: id,
+                        name: name.clone(),
+                    },
+                });
+            }
+            derived.clear();
+            if let Some(observation) = self.arenas_mut().observation_mut() {
+                observation.derived = derived;
+            }
         }
-        let mut derived = std::mem::take(&mut observation.derived);
-        derived.sort_unstable_by_key(|&(node, which)| (node.to_bits(), which));
-        derived.dedup();
-        let tree = self.arenas();
-        for &(id, which) in &derived {
-            let Some(node) = tree.get(id) else {
-                continue;
-            };
-            let name = which.name();
-            operations.push(match derived_value(node, name) {
-                Some(value) => Op::SetAttribute {
-                    node: id,
-                    name: name.clone(),
-                    value,
-                },
-                None => Op::RemoveAttribute {
-                    node: id,
-                    name: name.clone(),
-                },
-            });
+        let observation = self.arenas_mut().observation_mut()?;
+        if operations.is_empty() {
+            observation.operations = operations;
+            return None;
         }
-        derived.clear();
-        if let Some(observation) = self.arenas_mut().observation_mut() {
-            observation.derived = derived;
-        }
-        Operations(operations)
-    }
-
-    pub fn snapshot_operations(&mut self) -> Operations {
-        let Some(observation) = self.arenas_mut().observation_mut() else {
-            return Operations::default();
-        };
-        observation.operations.clear();
-        observation.derived.clear();
-        Operations(self.build_snapshot())
+        Some(observation.batch(operations))
     }
 
     #[cold]

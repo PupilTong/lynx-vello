@@ -3,6 +3,11 @@
 //! one observes; the snapshot of a page of a few thousand nodes; and a mirror
 //! applying the batch a burst of mutations recorded. Both cases of a pair
 //! take the operations every iteration, as an owner does at each commit.
+//!
+//! A snapshot is only produced as the first batch of an observation, so each
+//! iteration of `snapshot` starts an observation of the page and takes that
+//! batch; the time includes allocating the observation and cloning the
+//! interest.
 
 use divan::{Bencher, black_box};
 use terminus::link::observe::{Interest, Mirror, Operations};
@@ -26,13 +31,13 @@ fn document(observed: bool) -> Document<()> {
     );
     if observed {
         document.observe(interest());
-        document.snapshot_operations();
+        document.take_operations();
     }
     document
 }
 
-fn page(observed: bool) -> Document<()> {
-    let mut document = document(observed);
+fn page() -> Document<()> {
+    let mut document = document(false);
     let root = document.document_element().id();
     for index in 0..ROWS {
         let row = document.create_element("row", ());
@@ -45,7 +50,6 @@ fn page(observed: bool) -> Document<()> {
         let text = document.create_text_node(format!("Row {index}"), ());
         document.append_child(row, text);
     }
-    document.take_operations();
     document
 }
 
@@ -121,8 +125,12 @@ fn text_write_observed(bencher: Bencher) {
 
 #[divan::bench]
 fn snapshot(bencher: Bencher) {
-    let mut document = page(true);
-    bencher.bench_local(|| black_box(document.snapshot_operations()));
+    let mut document = page();
+    let interest = interest();
+    bencher.bench_local(|| {
+        document.observe(interest.clone());
+        black_box(document.take_operations())
+    });
 }
 
 fn burst(document: &mut Document<()>) -> Operations {
@@ -137,20 +145,31 @@ fn burst(document: &mut Document<()>) -> Operations {
         let cell = document.create_element("cell", ());
         document.append_child(row, cell);
     }
-    document.take_operations()
+    document
+        .take_operations()
+        .expect("the burst records operations")
 }
 
 #[divan::bench]
 fn mirror_apply_batch(bencher: Bencher) {
-    let mut document = page(true);
+    let mut document = page();
+    document.observe(interest());
     let mut mirror = Mirror::new();
-    mirror.apply(document.snapshot_operations());
+    mirror
+        .apply(
+            document
+                .take_operations()
+                .expect("an observed document owes its snapshot"),
+        )
+        .expect("a snapshot is always accepted");
     let batch = burst(&mut document);
     let base = mirror.clone();
     bencher
         .with_inputs(|| (base.clone(), batch.clone()))
         .bench_local_values(|(mut mirror, batch)| {
-            mirror.apply(batch);
+            mirror
+                .apply(batch)
+                .expect("the burst continues the mirror's snapshot");
             black_box(mirror)
         });
 }

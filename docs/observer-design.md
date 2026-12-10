@@ -102,7 +102,7 @@ attribute, listener or state outside the interest produces no operation.
 Lynx names (`accessibility-label`, `tap`, …) are passed in by `bobcat-core`;
 `terminus` holds none. Changing the interest is a new observation: the caller
 calls `Document::observe` with the new interest, which replaces the old one
-and its log, and takes a snapshot.
+and its log, and the next batch it takes is the new observation's snapshot.
 
 **Attribute values.** An operation carries the text an attribute read returns.
 `class` and `style` are stored derived when written through the class-list or
@@ -133,26 +133,47 @@ Anonymous block boxes and `::backdrop` nodes are not DOM nodes and produce no
 operation; they reach consumers through the frame part. Both are created and
 freed through `file_node` and `remove_node`, which drop them by their node
 flags (`Node::is_generated_box`); neither is ever linked through
-`insert_child` or `remove_child` (an anonymous box's `parent` and `children`
-are written directly, and a backdrop has no links).
+`insert_child` or `remove_child` (an anonymous box's `parent` is written
+directly and its `children` through `TreeArenas::set_generated_box_children`,
+which records nothing; a backdrop has no links).
+
+**Child lists.** A node's child list is a `ChildList` defined in
+`crates/terminus/src/tree/arena.rs` with its vector private to that file;
+elsewhere it reads as a slice. So `insert_child` and `remove_child`, which
+record, are the only ways to change a DOM node's list, and the compiler
+rejects any other.
 
 Every live DOM node is mirrored, connected or not, so no funnel walks a
 subtree. Slot assignment, computed style, layout, scroll offsets and
 `content-visibility` relevance are not operations: a consumer that needs their
 effect reads the frame.
 
-**Snapshot.** Attaching, or changing the interest, serialises every live DOM
-node as the same operations in an order a mirror can apply from empty:
-creations with text and state, then attributes and listeners, then child
-lists and shadow roots. Taking a snapshot discards the log, whose contents the
-snapshot already reflects. A snapshot is the only page-proportional work on
-the document thread.
+**Snapshot.** The first `Document::take_operations` after `observe` returns
+the snapshot: every live DOM node as the same operations in an order a mirror
+can apply from empty, creations with text and state, then attributes and
+listeners, then child lists and shadow roots. It discards what was logged
+since `observe`, which the snapshot already reflects. Later calls return what
+was recorded since the previous call, or `None` when nothing was; a returned
+batch is never empty. There is no separate snapshot call, so a caller cannot
+take an increment before the snapshot it continues. A snapshot is the only
+page-proportional work on the document thread.
+
+**Batch order.** Each batch carries its observation's number, unique in the
+process (a counter read at each `observe`), and its sequence in that
+observation: 0 for the snapshot, then 1, 2, …, with no number used by a call
+that returns `None`. `Mirror::apply` returns `Result<(), MirrorError>`. A
+snapshot empties the mirror and is accepted in any state. An increment is
+applied only when its observation is the one the mirror holds and its
+sequence is the next one; otherwise the mirror returns
+`MirrorError::NotContinuous` and is unchanged. An `Insert` past the end of the
+mirrored child list returns `MirrorError::Impossible`, after which the mirror
+refuses increments until the next snapshot.
 
 **Sending.** The owner sends at the end of each entry whose document is
 settled (`settle_entry`, after `commit_if_dirty`; skipped while a startup
 stylesheet is pending or failed, or while the document `needs_render`), so
 operations stay in the log until the frame that shows them is committed. One
-message carries the log (or the snapshot after an attach), the
+message carries the batch (the snapshot, after an attach), the
 `Arc<CommittedFrame>` when the document's committed frame is not the one
 last sent (whichever call of `Document::commit` produced it, also a frame
 held while no painter is bound), and the scroll offsets the document adopted

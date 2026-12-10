@@ -80,7 +80,13 @@ fn observed() -> Observed {
     document.set_box_tree_recorded(true);
     let frame = document.commit();
     let mut mirror = Mirror::new();
-    mirror.apply(document.snapshot_operations());
+    mirror
+        .apply(
+            document
+                .take_operations()
+                .expect("an observed document owes its snapshot"),
+        )
+        .expect("a snapshot is always accepted");
     Observed {
         document,
         mirror,
@@ -124,7 +130,13 @@ fn derived_attribute_change(bencher: Bencher) {
     let row = page.document.get(root).expect("the root").child_ids()[0];
     let button = page.document.get(row).expect("a row").child_ids()[2];
     page.document.set_attribute(button, "aria-label", "On");
-    page.mirror.apply(page.document.take_operations());
+    page.mirror
+        .apply(
+            page.document
+                .take_operations()
+                .expect("the attribute change is recorded"),
+        )
+        .expect("the change continues the mirror's snapshot");
     assert_eq!(page.mirror.touched(), [button]);
     bencher.bench_local(|| {
         page.tree.mark(&[button]);

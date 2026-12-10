@@ -162,7 +162,7 @@ pub mod html {
 }
 
 pub mod observe {
-    pub use crate::observe::{Interest, Mirror, MirrorNode, NodeKind, Operations};
+    pub use crate::observe::{Interest, Mirror, MirrorError, MirrorNode, NodeKind, Operations};
 }
 
 pub mod painter {

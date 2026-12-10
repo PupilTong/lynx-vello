@@ -7,6 +7,15 @@
 //! fields here. Everything else goes through [`TreeArenas::slot`], which is
 //! what makes "an id names one node forever" an enforced property instead of
 //! a convention.
+//!
+//! The same holds for a node's child list. [`ChildList`] is defined here with
+//! its vector private to this file, and outside it the list reads as a slice:
+//! every change goes through `insert_child` and `remove_child`, which keep the
+//! stored child indexes and append to the `observation` log beside them, so a
+//! mirror applying that log keeps the same lists as the document. A generated
+//! box's own list is set through `set_generated_box_children`, which refuses
+//! any other node and records nothing, because generated boxes are not part of
+//! the record.
 
 use core::fmt;
 use std::hint::likely;
@@ -85,6 +94,24 @@ impl NodeId {
 impl fmt::Display for NodeId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.to_bits())
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct ChildList(Vec<NodeSlot>);
+
+impl ChildList {
+    pub(super) const fn new() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl Deref for ChildList {
+    type Target = [NodeSlot];
+
+    #[inline]
+    fn deref(&self) -> &[NodeSlot] {
+        &self.0
     }
 }
 
@@ -429,7 +456,7 @@ impl<T> TreeArenas<T> {
 
     pub(crate) fn insert_child(&mut self, parent: NodeId, index: usize, child: NodeId) {
         let parent_node = self.live_mut(parent);
-        let mut children = std::mem::take(&mut parent_node.children);
+        let mut children = std::mem::take(&mut parent_node.children.0);
         let mut base = parent_node.child_index_base;
         if index < children.len() - index {
             base = base.wrapping_sub(1);
@@ -447,7 +474,7 @@ impl<T> TreeArenas<T> {
         child_node.parent = Some(parent);
         child_node.child_index = base.wrapping_add(position);
         let parent_node = self.live_mut(parent);
-        parent_node.children = children;
+        parent_node.children.0 = children;
         parent_node.child_index_base = base;
         if let Some(observation) = self.observation.as_deref_mut() {
             observation.inserted(parent, index, child);
@@ -463,7 +490,7 @@ impl<T> TreeArenas<T> {
             "child must appear in its parent's child list"
         );
         let parent_node = self.live_mut(parent);
-        let mut children = std::mem::take(&mut parent_node.children);
+        let mut children = std::mem::take(&mut parent_node.children.0);
         let mut base = parent_node.child_index_base;
         children.remove(index);
         if index < children.len() - index {
@@ -474,12 +501,26 @@ impl<T> TreeArenas<T> {
         }
         self.live_mut(child).parent = None;
         let parent_node = self.live_mut(parent);
-        parent_node.children = children;
+        parent_node.children.0 = children;
         parent_node.child_index_base = base;
         if let Some(observation) = self.observation.as_deref_mut() {
             observation.removed(parent, child);
         }
         index
+    }
+
+    pub(super) fn set_generated_box_children(&mut self, id: NodeId, sources: &[NodeId]) -> bool {
+        let node = self.live_mut(id);
+        assert!(
+            node.is_generated_box(),
+            "only a generated box's child list is set without a record"
+        );
+        if *node.children == *sources {
+            return false;
+        }
+        node.children.0.clear();
+        node.children.0.extend_from_slice(sources);
+        true
     }
 
     fn shift_child_indexes(&mut self, children: &[NodeId], by: u32) {
