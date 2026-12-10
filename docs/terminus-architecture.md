@@ -1260,9 +1260,11 @@ adapter cannot present to gets a stack of its own. Each target's `Raster`
 keeps its own scene, replay caches and bound textures, and replays its list —
 the CPU strip generation — on its own thread without the renderer's lock; the
 lock covers the bitmap uploads, the render and the submit. Every submit on a
-stack goes through `SharedGpu::submit`, and a window's surface configuration
-holds the same lock, because wgpu fails a configuration when another thread
-submits while it waits for the device to go idle. A bitmap is pinned
+stack goes through `SharedGpu::submit` and every window present through
+`SharedGpu::present`, and a window's surface configuration holds the same
+lock, because wgpu fails a configuration when another thread submits while it
+waits for the device to go idle, and wgpu's `Queue::present` makes a
+submission of its own. A bitmap is pinned
 while a live target drew it in one of that target's last four bitmap-drawing
 renders, and a target going away drops its pins. A painter also leases the
 uploads of the bitmaps its adopted commit draws (`render::sparse::BitmapLeases`):

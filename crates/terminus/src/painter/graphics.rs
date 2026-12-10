@@ -285,7 +285,7 @@ impl WindowGraphics {
         self.raster
             .render_to_texture(scene, &output_view, width, height, CANVAS)
             .map_err(|error| PainterError::Render(error.to_string()))?;
-        self.gpu.queue.present(surface_texture);
+        self.gpu.present(surface_texture);
         if reconfigure_after {
             self.reconfigure();
         }
@@ -395,7 +395,7 @@ impl WindowGraphics {
             .as_ref()
             .filter(|_| self.retained_valid)
             .expect("present requires a rendered retained target");
-        let SharedGpu { device, queue, .. } = &*self.gpu;
+        let device = &self.gpu.device;
         let output_view = surface_texture
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -409,7 +409,7 @@ impl WindowGraphics {
             .get_or_insert_with(|| wgpu::util::TextureBlitter::new(device, format));
         blitter.copy(device, &mut encoder, &target.view, &output_view);
         self.gpu.submit([encoder.finish()]);
-        queue.present(surface_texture);
+        self.gpu.present(surface_texture);
         if reconfigure_after {
             self.reconfigure();
         }
@@ -669,6 +669,60 @@ mod tests {
                 let _ = present_and_capture(&mut window, size);
             }
         });
+        drop(window);
+        drop(layer);
+    }
+
+    #[test]
+    fn a_window_resizes_while_another_window_presents() {
+        let layer = CAMetalLayer::new();
+        let mut window = window_over(
+            &layer,
+            FrameSize {
+                width: 40,
+                height: 40,
+            },
+        );
+        let presenting = std::sync::atomic::AtomicBool::new(true);
+        let presents = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let size = FrameSize {
+                    width: 64,
+                    height: 64,
+                };
+                let layer = CAMetalLayer::new();
+                let mut other = window_over(&layer, size);
+                other
+                    .render_to_target(&scene(size), size)
+                    .expect("the second window target renders");
+                while presenting.load(std::sync::atomic::Ordering::Relaxed) {
+                    let acquired = match other
+                        .acquire(size)
+                        .expect("the layer's swap chain hands out images")
+                    {
+                        FrameAcquisition::Ready(acquired) => acquired,
+                        FrameAcquisition::Retry => continue,
+                    };
+                    other.present(acquired);
+                    presents.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                drop(other);
+                drop(layer);
+            });
+            let _stop = Stop(&presenting);
+            for step in 0..200 {
+                let size = FrameSize {
+                    width: 4 + step % 9,
+                    height: 12 - step % 7,
+                };
+                let _ = present_and_capture(&mut window, size);
+            }
+        });
+        assert!(
+            presents.load(std::sync::atomic::Ordering::Relaxed) > 0,
+            "the second window presented while the first resized"
+        );
         drop(window);
         drop(layer);
     }

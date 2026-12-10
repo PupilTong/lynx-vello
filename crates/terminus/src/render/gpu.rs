@@ -11,6 +11,14 @@
 //! place this crate creates a device, so a window and a headless target run
 //! the rasterizer on the same features and limits.
 //!
+//! One lock covers [`SharedGpu::submit`], [`SharedGpu::present`] and
+//! [`SharedGpu::configure`]. wgpu refuses to reconfigure a surface when a
+//! submission arrives on the device while it waits for the device to go
+//! idle, and wgpu creates a submission in `Queue::present` as well as in
+//! `Queue::submit`, so with two windows or a window and a headless target on
+//! one device, every submission and every reconfiguration has to pass
+//! through that lock.
+//!
 //! Where a frame owes both vector textures and filter bakes, the vector
 //! textures come first: a filter bake replays ops that may draw them.
 
@@ -218,6 +226,11 @@ impl SharedGpu {
     ) {
         let _held = self.submits.lock().unwrap_or_else(PoisonError::into_inner);
         surface.configure(&self.device, config);
+    }
+
+    pub(crate) fn present(&self, texture: wgpu::SurfaceTexture) {
+        let _held = self.submits.lock().unwrap_or_else(PoisonError::into_inner);
+        self.queue.present(texture);
     }
 
     #[cfg(test)]
