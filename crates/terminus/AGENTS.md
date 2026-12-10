@@ -409,7 +409,10 @@ Subsystems:
   of paired `(vello_gpu::Renderer, vello_gpu::Resources)` instances — each
   active `SparseBackend` holds its own exclusive pair while alive and returns
   it on drop, so both replay and render run lock-free across concurrent targets;
-  a release build clears wgpu's `VALIDATION_INDIRECT_CALL`),
+  the pool starts empty, a target checks out the pair for its own format when
+  it is built and a pair for another format at its first use, and the
+  premultiply pass is built at the first straight-alpha upload; a release
+  build clears wgpu's `VALIDATION_INDIRECT_CALL`),
   `render::fragment_textures::FragmentTextures`
   (per-target `2046×510` logical tile cache with 1-px apron — up to `2048×512`
   physical `Rgba8Unorm` textures — active on `renders_on_commit >= 2` for
@@ -498,13 +501,13 @@ Subsystems:
   scroll intents (`inertia.rs`), the pixels an adopted frame draws
   (`images.rs`) and the window target (`graphics.rs`). `WindowGraphics::from_surface`
   picks the swap chain's first preferred `Rgba8Unorm` or `Bgra8Unorm` format
-  (on macOS `CAMetalLayer`, `Bgra8Unorm`). `WindowGraphics::render_and_present`
-  renders newly composed scenes directly into the swap-chain texture —
-  during live resize, an acquired image with stale dimensions renders unscaled
-  (cropped or clear-padded) until surface reconfiguration — using
-  `SharedRaster`'s `Rgba8Unorm` renderer or its lazily initialized single
-  non-`Rgba8Unorm` `(TextureFormat, Paired)` renderer alongside the `Rgba8Unorm`
-  offscreen/bake/canvas renderer, avoiding an `11.85 MB` (`1170 × 2532 × 4` @ 3x)
+  (on macOS `CAMetalLayer`, `Bgra8Unorm`) and checks out the renderer for that
+  format then, so the first draw compiles no shader; its bakes and its
+  retained target take an `Rgba8Unorm` renderer at their first use.
+  `WindowGraphics::render_and_present` renders newly composed scenes directly
+  into the swap-chain texture — during live resize, an acquired image with
+  stale dimensions renders unscaled (cropped or clear-padded) until surface
+  reconfiguration — avoiding an `11.85 MB` (`1170 × 2532 × 4` @ 3x)
   `RetainedTarget` texture per window and the per-frame full-screen blit;
   `RetainedTarget` and its `TextureBlitter` allocate lazily only for cached
   re-presents or CPU readback. `set_occluded(false)` asks for a frame only when

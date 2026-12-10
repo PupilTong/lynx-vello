@@ -14,10 +14,12 @@
 //! sampled is the frame being produced for the next refresh.
 //!
 //! The surface is created on the instance of the process's [`SharedGpu`]
-//! and drawn with its device and renderer, so a window renders on the
-//! features and limits a headless target does and compiles no shader
-//! another target already has. A window whose surface the shared adapter
-//! cannot present to gets a stack of its own.
+//! and drawn with its device, so a window renders on the features and limits
+//! a headless target does. The window takes the renderer for its surface
+//! format when it is built, so its first draw compiles no shader; the
+//! `Rgba8Unorm` renderer of its bakes and of its retained target is taken at
+//! their first use. A window whose surface the shared adapter cannot present
+//! to gets a stack of its own.
 
 use std::sync::Arc;
 
@@ -164,7 +166,7 @@ impl WindowGraphics {
             view_formats: vec![],
         };
         gpu.configure(&surface, &config);
-        let raster = Raster::new(&gpu);
+        let raster = Raster::new(&gpu, format);
         Ok(Self {
             gpu,
             surface: WindowSurface {

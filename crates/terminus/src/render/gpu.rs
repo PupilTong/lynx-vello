@@ -193,14 +193,6 @@ impl SharedGpu {
         instance: wgpu::Instance,
         compatible_surface: Option<&wgpu::Surface<'_>>,
     ) -> Option<Self> {
-        Self::build_with(instance, compatible_surface, SharedRaster::new).await
-    }
-
-    async fn build_with(
-        instance: wgpu::Instance,
-        compatible_surface: Option<&wgpu::Surface<'_>>,
-        raster: impl FnOnce(&wgpu::Device, &wgpu::Queue) -> SharedRaster,
-    ) -> Option<Self> {
         let adapter =
             wgpu::util::initialize_adapter_from_env_or_default(&instance, compatible_surface)
                 .await
@@ -214,13 +206,12 @@ impl SharedGpu {
             })
             .await
             .ok()?;
-        let raster = raster(&device, &queue);
         Some(Self {
             instance,
             adapter,
             device,
             queue,
-            raster,
+            raster: SharedRaster::new(),
             canvases: super::canvas::Textures::default(),
             submits: RwLock::new(()),
         })
@@ -252,11 +243,9 @@ impl SharedGpu {
     }
 
     #[cfg(test)]
-    pub(crate) fn private(
-        raster: impl FnOnce(&wgpu::Device, &wgpu::Queue) -> SharedRaster,
-    ) -> Arc<Self> {
+    pub(crate) fn private() -> Arc<Self> {
         Arc::new(
-            pollster::block_on(Self::build_with(instance(), None, raster))
+            pollster::block_on(Self::build(instance(), None))
                 .expect("a usable GPU adapter is mandatory"),
         )
     }
@@ -313,9 +302,11 @@ impl fmt::Display for GpuError {
 impl std::error::Error for GpuError {}
 
 impl Headless {
+    const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
     pub fn new() -> Result<Self, GpuError> {
         let gpu = SharedGpu::offscreen()?;
-        let raster = Raster::new(&gpu);
+        let raster = Raster::new(&gpu, Self::FORMAT);
         Ok(Self {
             gpu,
             raster,
@@ -415,7 +406,7 @@ impl Headless {
     #[cfg(test)]
     pub(crate) fn on(gpu: Arc<SharedGpu>) -> Self {
         Self {
-            raster: Raster::new(&gpu),
+            raster: Raster::new(&gpu, Self::FORMAT),
             gpu,
             filters: FilterTextures::default(),
             vectors: VectorTextures::default(),
@@ -593,7 +584,7 @@ impl Headless {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
+            format: Self::FORMAT,
             usage: Raster::TARGET_USAGE.union(wgpu::TextureUsages::COPY_SRC),
             view_formats: &[],
         });
@@ -705,7 +696,6 @@ mod tests {
     use crate::kurbo::{Affine, Rect};
     use crate::paint::display_list::DisplayList;
     use crate::peniko::{Color, Fill};
-    use crate::render::sparse::SharedRaster;
 
     #[test]
     fn a_target_built_while_another_is_live_shares_its_stack() {
@@ -730,7 +720,7 @@ mod tests {
 
     #[test]
     fn the_stack_goes_with_the_last_target() {
-        let gpu = SharedGpu::private(SharedRaster::new);
+        let gpu = SharedGpu::private();
         let held = Arc::downgrade(&gpu);
         let mut targets = [Headless::on(Arc::clone(&gpu)), Headless::on(gpu)];
         let mut scene = DisplayList::new();

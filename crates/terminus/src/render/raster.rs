@@ -3,8 +3,9 @@
 //!
 //! It answers two calls, render a list into a texture view and bind or
 //! unbind a texture, so the targets and the bakes are written once. Every
-//! one on a device draws through that device's [`SharedGpu`] renderer and
-//! bitmaps, and keeps its own scene and bound textures.
+//! one on a device draws through that device's [`SharedGpu`] renderers and
+//! bitmaps, and keeps its own scene and bound textures. It is built for the
+//! format of the target it draws, whose renderer it takes then.
 
 use std::sync::Arc;
 
@@ -27,9 +28,9 @@ impl Raster {
 
     pub(crate) const BOUND_USAGE: wgpu::TextureUsages = wgpu::TextureUsages::TEXTURE_BINDING;
 
-    pub(crate) fn new(gpu: &Arc<SharedGpu>) -> Self {
+    pub(crate) fn new(gpu: &Arc<SharedGpu>, format: wgpu::TextureFormat) -> Self {
         Self {
-            sparse: super::sparse::SparseBackend::new(gpu),
+            sparse: super::sparse::SparseBackend::new(gpu, format),
         }
     }
 

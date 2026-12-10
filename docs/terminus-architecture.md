@@ -1236,15 +1236,17 @@ render-to-texture/readback backend (`gpu::Headless`, plus the
 against), over the one rasterizer `render::raster::Raster` (`vello_gpu`'s
 sparse strips, `render::sparse`). Every target in a process — each `Headless`
 and each painter window — draws through one `render::gpu::SharedGpu`: one wgpu
-device and queue, an `Rgba8Unorm` `vello_gpu::Renderer` with its paired
-`Resources` (used for offscreen targets, filter/vector bakes, and canvases) plus
-one lazily initialized non-`Rgba8Unorm` `(TextureFormat, Paired)` slot in
-`render::sparse::SharedRaster` (used on macOS `Bgra8Unorm` `CAMetalLayer`
-surfaces when `WindowGraphics::from_surface` selects the swap chain's preferred
-format, weighed against avoiding an `11.85 MB` `RetainedTarget` texture at
-`1170 × 2532` @ 3x per window and the per-frame full-screen blit), and one table
-of uploaded bitmaps (`render::sparse::SharedRaster`), so the
-shaders are compiled once and a bitmap two views draw is uploaded once. A
+device and queue, a per-format pool of `vello_gpu::Renderer`s with their paired
+`Resources` in `render::sparse::SharedRaster`, and one table of uploaded
+bitmaps, so a format's shaders are compiled once and a bitmap two views draw is
+uploaded once. The pool starts empty. A target checks out the pair for its
+own format when it is built — `Rgba8Unorm` for a `Headless`, the surface
+format `WindowGraphics::from_surface` picks for a window (`Bgra8Unorm` on a
+macOS `CAMetalLayer`, which offers no `Rgba8Unorm`) — so a window's first
+draw compiles no shader; a pair for another format (a window's `Rgba8Unorm`
+filter, vector and fragment bakes and its retained target) is checked out at its
+first use, and a canvas surface checks one out per render. The premultiply
+pass for straight-alpha uploads is built at the first such upload. A
 release build clears wgpu's `InstanceFlags::VALIDATION_INDIRECT_CALL`, whose
 two compute pipelines every device request would otherwise compile; nothing
 here makes an indirect call. Window presents

@@ -1740,7 +1740,7 @@ mod tests {
 
         let headless = Headless::new().expect("a usable GPU adapter is mandatory");
         let gpu = headless.gpu().clone();
-        let mut raster = Raster::new(&gpu);
+        let mut raster = Raster::new(&gpu, wgpu::TextureFormat::Rgba8Unorm);
         let mut filters = FilterTextures::default();
 
         let mut doc = Doc::with_css(
@@ -1822,7 +1822,7 @@ mod tests {
 
         let headless = Headless::new().expect("a usable GPU adapter is mandatory");
         let gpu = headless.gpu().clone();
-        let mut raster = Raster::new(&gpu);
+        let mut raster = Raster::new(&gpu, wgpu::TextureFormat::Rgba8Unorm);
         let mut filters = FilterTextures::default();
 
         let mut doc = Doc::with_css(
