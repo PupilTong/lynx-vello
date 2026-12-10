@@ -404,11 +404,15 @@ package's whole `dist/` but its `.lynx.bundle` files to `showcase/<category>/`
 itself, which only resolve if the tree is published as the package ships it. The category list is
 read from the showcase's own dependencies, and the packages are located with a
 `createRequire` rooted at its manifest, because pnpm's strict layout keeps them
-under its `node_modules`. A local path names `.lynx.bundle`, which is what a
-native Explorer loads; Bobcat loads only the `.web.bundle` beside it, so a demo
-whose package ships no web bundle (`fetch`, `lazy-bundle`, `animation/animate`,
-`layout/relative`) fails and the upload status reports it. The query is kept on
-that URL.
+under its `node_modules`. The demos whose packages ship no web bundle,
+`animation/animate`, `layout/relative` and `lazy-bundle` (its `main` and
+`standalone` pages and the `standalone` page's producer bundle), are compiled
+from the packages' own sources by the showcase's `rsbuild.examples.config.ts`
+into `dist-examples/<category>/` and published at `showcase/<category>/` too;
+`fetch` is not, since its `lynx.fetch` is not implemented. A local path names
+`.lynx.bundle`, which is what a native Explorer loads; Bobcat loads only the
+`.web.bundle` beside it, so `fetch` fails and the upload status reports it. The query is kept
+on that URL.
 
 A `store` request writes `localStorage` under a `bobcat-explorer:` prefix, and
 nothing reads it back. The `emptySchema` notice shows "The page asked to open

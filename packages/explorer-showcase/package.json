@@ -6,7 +6,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
-    "build": "rsbuild build",
+    "build": "rsbuild build && rsbuild build --config rsbuild.examples.config.ts",
     "build:dev": "rsbuild build --mode=development",
     "dev": "rsbuild dev"
   },
@@ -27,6 +27,7 @@
   "devDependencies": {
     "@lynx-js/qrcode-rsbuild-plugin": "catalog:",
     "@lynx-js/react-rsbuild-plugin": "catalog:",
+    "@lynx-js/rsbuild-plugin": "catalog:",
     "@lynx-js/types": "catalog:",
     "@rsbuild/core": "catalog:",
     "@rsbuild/plugin-sass": "2.0.1",

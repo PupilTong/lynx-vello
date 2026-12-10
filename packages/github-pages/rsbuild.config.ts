@@ -114,6 +114,14 @@ export default defineConfig({
             noErrorOnMissing: true,
             info: { minimized: true },
           })),
+          {
+            // The web bundles of the demos whose packages ship none, built by
+            // the showcase's `rsbuild.examples.config.ts` from the packages'
+            // own sources, laid out as `<category>/…` like the copies above.
+            from: path.join(showcaseDirectory, 'dist-examples'),
+            to: 'showcase',
+            info: { minimized: true },
+          },
           ...browserFiles.map((file) => ({
             from: path.join(packageDirectory, file),
             to: path.posix.join('bobcat-wasm', file),

@@ -336,11 +336,12 @@ paths have targets because the Pages build also publishes
 its `.lynx.bundle` files under `showcase/<category>/`, the web bundles and the
 `static/` assets a demo names relative to itself; the category list comes from the showcase's
 dependencies and the packages are found through a `createRequire` rooted at
-its manifest, pnpm's layout keeping them under its own `node_modules`. A
-`.lynx.bundle` local path is loaded as the `.web.bundle` beside it and nothing
-else, so a demo whose package ships no web bundle (`fetch`, `lazy-bundle`,
-`animation/animate`, `layout/relative`) fails and the upload status reports
-it. A `store`
+its manifest, pnpm's layout keeping them under its own `node_modules`; the
+showcase's `rsbuild.examples.config.ts` adds web bundles it compiles for
+`animation/animate`, `layout/relative` and `lazy-bundle`, whose packages ship
+none. A `.lynx.bundle` local path is loaded as the `.web.bundle` beside it and
+nothing else, so a demo that still has no web bundle (`fetch`) fails and the
+upload status reports it. A `store`
 request writes `localStorage` under a `bobcat-explorer:` prefix, and the two
 notices set the upload status. The page passes the `initData` and
 `globalProps` typed into its source panel (`docs/browser-wasm.md`); an
