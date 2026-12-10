@@ -20,6 +20,13 @@ sibling's own next drain and is freed with that realm; a caller that has
 reported one realm's failure can drop what that realm still has queued, since
 one throw rejects a module's evaluation promise and everything awaiting it.
 
+A runtime's collector starts on QuickJS's own schedule: an object allocation
+that would take the heap past a threshold collects, and the threshold, 256
+KiB at first, is set to 1.5 times the heap after each such collection.
+`RuntimeOptions::gc_threshold` sets the first threshold instead and
+`Runtime::set_gc_threshold` sets it at any time (`JS_SetGCThreshold`);
+`Runtime::run_gc` collects and leaves the threshold as it was.
+
 It owns the QuickJS C build and the narrow unsafe FFI shim, realm/value
 lifetime and affinity checks, exact ECMAScript string conversion, exception
 sanitization, pending-job pump, synchronous preloaded source/native-module

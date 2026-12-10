@@ -104,14 +104,20 @@ pub(crate) fn install_pipeline_members(
     Ok(())
 }
 
+pub(crate) struct WorkerPerformance {
+    pub(crate) observed: Rc<Cell<bool>>,
+    pub(crate) background_loaded: Rc<Cell<bool>>,
+}
+
 pub(crate) fn install_worker_members(
     engine: &mut ScriptEngine,
     host: &HostOutbox,
     key: WorkerKey,
-) -> Result<Rc<Cell<bool>>, ScriptError> {
+) -> Result<WorkerPerformance, ScriptError> {
     let registry = host.registry();
     install_pipeline_members(engine, registry, Opener::Worker(key))?;
     let observed = Rc::new(Cell::new(false));
+    let background_loaded = Rc::new(Cell::new(false));
     let pipelines = Arc::clone(registry);
     let setting = Rc::clone(&observed);
     register(engine, "observePerformance", 3, move |arguments| {
@@ -135,17 +141,24 @@ pub(crate) fn install_worker_members(
     })?;
     let pipelines = Arc::clone(registry);
     let waking = host.clone();
+    let loaded = Rc::clone(&background_loaded);
     register(engine, "markLoadTiming", 1, move |arguments| {
         const NAME: &str = "bobcat-internal:host.markLoadTiming";
         let Some(mark) = WorkerLoadMark::from_realm_key(string_argument(NAME, arguments, 0)?)
         else {
             return Ok(HostValue::Boolean(false));
         };
+        if mark == WorkerLoadMark::BackgroundEnd {
+            loaded.set(true);
+        }
         let completion = pipelines.mark_worker_load(key, mark);
         if completion.completed {
             waking.wake();
         }
         Ok(HostValue::Boolean(completion.owed_to_caller))
     })?;
-    Ok(observed)
+    Ok(WorkerPerformance {
+        observed,
+        background_loaded,
+    })
 }

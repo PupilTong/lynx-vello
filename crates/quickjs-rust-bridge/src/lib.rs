@@ -115,6 +115,7 @@ mod implementation {
         pub max_stack_size: Option<usize>,
         pub execution_timeout: Option<Duration>,
         pub strip_source: bool,
+        pub gc_threshold: Option<usize>,
     }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1288,6 +1289,9 @@ mod implementation {
                 if options.strip_source {
                     ffi::qjs_runtime_set_strip_info(raw.as_ptr(), JS_STRIP_SOURCE);
                 }
+                if let Some(threshold) = options.gc_threshold {
+                    ffi::qjs_runtime_set_gc_threshold(raw.as_ptr(), threshold);
+                }
                 let interrupt = Rc::new(InterruptState::new(options.execution_timeout));
                 ffi::qjs_runtime_set_interrupt_handler(
                     raw.as_ptr(),
@@ -1462,6 +1466,10 @@ mod implementation {
             unsafe { ffi::qjs_runtime_run_gc(self.inner.rt().as_ptr()) };
             self.inner.reclaim();
             self.inner.hosts.trim_return_bytes();
+        }
+
+        pub fn set_gc_threshold(&mut self, threshold: usize) {
+            unsafe { ffi::qjs_runtime_set_gc_threshold(self.inner.rt().as_ptr(), threshold) };
         }
 
         #[must_use]
@@ -3415,6 +3423,27 @@ mod implementation {
                 after.array_count > before.array_count,
                 "{before:?} {after:?}"
             );
+        }
+
+        #[test]
+        fn the_gc_threshold_is_the_heap_size_an_allocation_collects_at() {
+            let mut runtime = Runtime::with_options(RuntimeOptions {
+                gc_threshold: Some(usize::MAX),
+                ..RuntimeOptions::default()
+            })
+            .expect("runtime should initialize");
+            let realm = runtime.create_context().expect("realm should initialize");
+            let run = |source: &str| {
+                realm
+                    .evaluate(EvalSource::new(source), EvalOptions::default())
+                    .map(drop)
+                    .expect("the script runs");
+            };
+            run("{ const cycle = {}; cycle.self = cycle; globalThis.ref = new WeakRef(cycle); }");
+            run("for (let i = 0; i < 100000; i += 1) ({ i });
+                 if (ref.deref() === undefined) throw Error('collected above the threshold');");
+            runtime.set_gc_threshold(0);
+            run("({}); if (ref.deref() !== undefined) throw Error('not collected');");
         }
 
         fn timed_realm() -> (Runtime, Context) {

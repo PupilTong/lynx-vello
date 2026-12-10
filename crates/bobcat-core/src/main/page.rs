@@ -59,7 +59,7 @@ use terminus::link::html::canvas::update_placeholders;
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
-use super::quickjs::{ScriptRuntime, SharedRuntime};
+use super::quickjs::{DEFERRED_COLLECTION_DELAY, ScriptRuntime, SharedRuntime};
 use super::runtime::{
     Deliveries, DocumentIngredients, MainThreadRuntime, RealmStartup, SOFT_WATERMARK_REMOVALS,
 };
@@ -621,7 +621,12 @@ impl RealmOwner for Page {
             owner::spawn(page, load_font_face(Rc::clone(page), request));
         }
         runtime.sync_gc_epoch(js);
-        let pending = runtime.pending_removals();
+        if page.booted() {
+            js.end_boot();
+        }
+        let pending = runtime
+            .pending_removals()
+            .max(u32::from(js.boot_collection_owed()));
         let frame_busy = page.frame_activity.replace(false)
             || page.frame_due.get().is_some()
             || page.pending_begin_frame.get().is_some()
@@ -876,7 +881,6 @@ async fn request_source(
     owner::await_source(outbox.request_source(request)).await
 }
 
-pub(super) const DEFERRED_COLLECTION_DELAY: Duration = Duration::from_millis(32);
 pub(super) const DEFERRED_COLLECTION_MAX_AGE: Duration = Duration::from_millis(250);
 
 struct PendingPage {
@@ -1061,7 +1065,7 @@ impl DeferredGc {
                 && let Err(error) = runtime.collect_garbage(js)
                 && let Some(page) = report_page.upgrade()
             {
-                policy::report(&page, Scene::HostCall, error.into_script_error());
+                policy::report(&page, Scene::Collect, error.into_script_error());
             }
         });
         drop(page);

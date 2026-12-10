@@ -5003,6 +5003,50 @@ async fn live_elements(page: &Rc<Page>) -> usize {
     .expect("the page is live")
 }
 
+fn boot_collection_owed(context: &GroupContext) -> bool {
+    context
+        .js
+        .borrow()
+        .as_ref()
+        .expect("the group's runtime was built")
+        .boot_collection_owed()
+}
+
+#[test]
+fn a_booted_page_owes_one_idle_collection() {
+    on_a_js_thread(|thread| async move {
+        let (context, _workers) = group(&thread);
+        let t0 = ClockInstant::now();
+        context.gc.pause_clock(t0);
+        let mut owned = OwnedPage::new(Rc::clone(&context));
+        owned.boot(ONE_BOX).await;
+        let epoch = gc_epoch(&context);
+        assert!(
+            boot_collection_owed(&context),
+            "the first boot leaves one collection owed"
+        );
+        assert_eq!(
+            context.gc.armed_deadline(),
+            Some(t0 + DEFERRED_COLLECTION_DELAY)
+        );
+        assert!(!context.gc.step_if_due().await, "it waits for idle");
+
+        context.gc.advance_clock(DEFERRED_COLLECTION_DELAY);
+        assert!(context.gc.step_if_due().await);
+        assert_eq!(gc_epoch(&context), epoch + 1);
+        assert!(!boot_collection_owed(&context));
+        assert_eq!(context.gc.armed_deadline(), None);
+
+        let mut second = OwnedPage::new(Rc::clone(&context));
+        second.boot(ONE_BOX).await;
+        assert!(
+            !boot_collection_owed(&context),
+            "a later view boots on QuickJS's schedule"
+        );
+        assert_eq!(context.gc.armed_deadline(), None);
+    });
+}
+
 #[test]
 fn normal_row_update_publishes_without_synchronous_gc_and_reclaims_when_idle() {
     on_a_js_thread(|thread| async move {

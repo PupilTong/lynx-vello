@@ -205,6 +205,7 @@ unsafe extern "C" {
     );
     pub(crate) fn qjs_runtime_set_memory_limit(runtime: *mut QjsRuntime, limit: usize);
     pub(crate) fn qjs_runtime_set_max_stack_size(runtime: *mut QjsRuntime, size: usize);
+    pub(crate) fn qjs_runtime_set_gc_threshold(runtime: *mut QjsRuntime, threshold: usize);
     pub(crate) fn qjs_runtime_set_interrupt_handler(
         runtime: *mut QjsRuntime,
         callback: Option<InterruptCallback>,

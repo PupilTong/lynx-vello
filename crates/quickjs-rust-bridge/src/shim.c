@@ -2942,6 +2942,10 @@ void qjs_runtime_set_max_stack_size(QjsRuntime *runtime, size_t size) {
     JS_SetMaxStackSize(runtime->raw, size);
 }
 
+void qjs_runtime_set_gc_threshold(QjsRuntime *runtime, size_t threshold) {
+    JS_SetGCThreshold(runtime->raw, threshold);
+}
+
 void qjs_runtime_set_interrupt_handler(QjsRuntime *runtime,
                                        QjsInterruptCallback *callback,
                                        void *opaque) {

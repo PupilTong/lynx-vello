@@ -41,7 +41,9 @@ use crate::esm::{Export, build_runtime};
 use crate::jobs::{JobKind, JsThread, JsThreadHandle, JsThreadName};
 use crate::lifetime::{Lifetime, run_job, serve_clock};
 use crate::link::HostOutbox;
-use crate::main::quickjs::{ScriptRuntime, SharedRuntime, mark_checkpoint_later};
+use crate::main::quickjs::{
+    DEFERRED_COLLECTION_DELAY, ScriptRuntime, SharedRuntime, mark_checkpoint_later,
+};
 use crate::network::{ConnectionEvent, Connections};
 use crate::performance::{MemoryCategory, MemoryItem, WorkerLoadMark};
 use crate::realm::owner::{self, RealmOwner};
@@ -203,6 +205,7 @@ struct WorkerRealm {
     scope_installed: Rc<Cell<bool>>,
     closing: Rc<Cell<bool>>,
     performance_observed: Rc<Cell<bool>>,
+    background_loaded: Rc<Cell<bool>>,
     connections: Rc<Connections>,
 }
 
@@ -305,17 +308,16 @@ impl Worker {
                         Ok((flags, performance, connections))
                     },
                 )
-                .map(
-                    |(core, (flags, performance_observed, connections))| WorkerRealm {
-                        #[cfg(feature = "devtools")]
-                        devtools: None,
-                        core,
-                        scope_installed: flags.scope_installed,
-                        closing: flags.closing,
-                        performance_observed,
-                        connections,
-                    },
-                )
+                .map(|(core, (flags, performance, connections))| WorkerRealm {
+                    #[cfg(feature = "devtools")]
+                    devtools: None,
+                    core,
+                    scope_installed: flags.scope_installed,
+                    closing: flags.closing,
+                    performance_observed: performance.observed,
+                    background_loaded: performance.background_loaded,
+                    connections,
+                })
                 .map(|realm| {
                     if let Err(error) = realm.core.engine.load_root_module(js, &self.url) {
                         policy::report(self, Scene::Boot, error);
@@ -439,6 +441,24 @@ impl RealmOwner for Worker {
     fn mark_booted(&self) {
         self.boot_finished.send_replace(true);
     }
+
+    fn after_settles(worker: &Rc<Self>, realm: &mut WorkerRealm, js: &ScriptRuntime) {
+        if realm.background_loaded.take() && js.end_boot() {
+            owner::spawn(worker, collect_after_boot(Rc::clone(worker)));
+        }
+    }
+}
+
+async fn collect_after_boot(worker: Rc<Worker>) {
+    crate::clock::sleep_until(ClockInstant::now() + DEFERRED_COLLECTION_DELAY).await;
+    let reporting = Rc::clone(&worker);
+    owner::queue(&worker, JobKind::GarbageCollect, move |realm, js| {
+        if js.boot_collection_owed()
+            && let Err(error) = realm.core.engine.collect_garbage(js)
+        {
+            policy::report(&reporting, Scene::Collect, error);
+        }
+    });
 }
 
 async fn serve_worker(js: SharedRuntime, start: WorkerStart, thread: JsThreadHandle) {
@@ -997,6 +1017,42 @@ mod tests {
             );
             first.collect();
             assert!(first.messages().is_empty(), "a target finalizes once");
+        });
+    }
+
+    #[test]
+    fn a_worker_that_marks_its_entry_loaded_collects_once_a_moment_later() {
+        on_a_js_thread(|thread| async move {
+            let js = worker_runtime();
+            let first = start(&js, &thread, 1).await;
+            assert!(until(|| first.worker.is_booted()).await);
+            let runtime = |read: fn(&ScriptRuntime) -> u64| {
+                js.borrow()
+                    .as_ref()
+                    .map(read)
+                    .expect("the runtime was built")
+            };
+            let owed = |js: &ScriptRuntime| u64::from(js.boot_collection_owed());
+            let epoch = runtime(ScriptRuntime::gc_epoch);
+            assert_eq!(runtime(owed), 0);
+
+            first.execute(
+                "import { markLoadTiming } from 'bobcat-internal:host';
+                 markLoadTiming('loadBackgroundEnd');",
+            );
+            assert_eq!(
+                runtime(owed),
+                1,
+                "the entry's load leaves one collection owed"
+            );
+            assert_eq!(runtime(ScriptRuntime::gc_epoch), epoch, "not at once");
+
+            tokio::time::sleep(DEFERRED_COLLECTION_DELAY).await;
+            assert!(
+                until(|| runtime(ScriptRuntime::gc_epoch) == epoch + 1).await,
+                "the owed collection runs once the delay is over"
+            );
+            assert_eq!(runtime(owed), 0);
         });
     }
 
