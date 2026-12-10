@@ -24,6 +24,7 @@ use euclid::default::{Point2D, Rect, Size2D, Transform3D, Vector2D};
 use seldon::style::containment::effective_containment;
 use seldon::style::{Contain, ContentVisibility, Overflow, PositionProperty, visibility};
 use seldon::tree::{Layout, LayoutTree};
+use smallvec::SmallVec;
 use stylo::computed_values::scroll_initial_target;
 use stylo::properties::ComputedValues;
 use stylo::values::computed::PointerEvents;
@@ -177,7 +178,7 @@ pub(crate) struct BuildScratch {
     ranked: Vec<RankedChild>,
     members: Vec<Member>,
     stream: Vec<ItemRecord>,
-    pseudo_pool: Vec<Vec<ItemRecord>>,
+    pseudo_pool: Vec<SmallVec<[ItemRecord; 1]>>,
     pseudo_free: Vec<u32>,
     scroll_stickies: Vec<Option<u32>>,
 }
@@ -191,7 +192,7 @@ impl BuildScratch {
             self.stream.capacity(),
             self.pseudo_pool.len(),
         ];
-        out.extend(self.pseudo_pool.iter().map(Vec::capacity));
+        out.extend(self.pseudo_pool.iter().map(SmallVec::capacity));
         out
     }
 
@@ -1212,7 +1213,7 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
             debug_assert!(self.scratch.pseudo_pool[index as usize].is_empty());
             return index;
         }
-        self.scratch.pseudo_pool.push(Vec::new());
+        self.scratch.pseudo_pool.push(SmallVec::new());
         u32::try_from(self.scratch.pseudo_pool.len() - 1)
             .expect("a document cannot hold 2^32 open pseudo-stacking contexts")
     }

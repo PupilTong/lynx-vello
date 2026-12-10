@@ -997,7 +997,13 @@ publish, the presenting painter until it adopts the next frame) waits as the
 painter's retiring frame, and the next build or paint reclaims it once that
 reader has let go; a frame still shared is never cleared. So at rest the
 document keeps the storage of two frames, the committed one and the one
-before it, not a third set of spare tables beside them.
+before it, not a third set of spare tables beside them. The build's own
+scratch stacks are kept between builds the same way. A positioned box that
+forms no stacking context collects its records into a pooled stream until its
+stacking context emits them, and a stream holds its first record inline: the
+Lynx UA sheet makes every element `position: relative`, and most such streams
+hold one record, so a heap block per stream would be one allocation per
+element.
 
 **The frame is baked unscrolled** and carried split — per-space scene fragments
 plus a compose program — so a consumer composes at its own current offsets per
