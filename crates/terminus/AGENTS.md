@@ -408,7 +408,8 @@ Subsystems:
   (`SharedGpu`: one device, one bitmap table, and a per-format checkout pool
   of paired `(vello_gpu::Renderer, vello_gpu::Resources)` instances — each
   active `SparseBackend` holds its own exclusive pair while alive and returns
-  it on drop, so both replay and render run lock-free across concurrent targets),
+  it on drop, so both replay and render run lock-free across concurrent targets;
+  a release build clears wgpu's `VALIDATION_INDIRECT_CALL`),
   `render::fragment_textures::FragmentTextures`
   (per-target `2046×510` logical tile cache with 1-px apron — up to `2048×512`
   physical `Rgba8Unorm` textures — active on `renders_on_commit >= 2` for

@@ -1244,8 +1244,11 @@ surfaces when `WindowGraphics::from_surface` selects the swap chain's preferred
 format, weighed against avoiding an `11.85 MB` `RetainedTarget` texture at
 `1170 × 2532` @ 3x per window and the per-frame full-screen blit), and one table
 of uploaded bitmaps (`render::sparse::SharedRaster`), so the
-shaders are compiled once and a bitmap two views draw is uploaded once. Window
-presents (`WindowGraphics::render_and_present`) draw newly composed scenes
+shaders are compiled once and a bitmap two views draw is uploaded once. A
+release build clears wgpu's `InstanceFlags::VALIDATION_INDIRECT_CALL`, whose
+two compute pipelines every device request would otherwise compile; nothing
+here makes an indirect call. Window presents
+(`WindowGraphics::render_and_present`) draw newly composed scenes
 directly into the acquired swap-chain texture (rendering unscaled — cropped or
 clear-padded — during live resize until surface reconfiguration) and allocate
 `RetainedTarget` and `TextureBlitter` lazily only for cached re-presents or CPU

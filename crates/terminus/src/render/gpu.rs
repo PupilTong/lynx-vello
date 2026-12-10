@@ -14,6 +14,11 @@
 //! Where a frame owes both vector textures and filter bakes, the vector
 //! textures come first: a filter bake replays ops that may draw them.
 //!
+//! A release build clears `InstanceFlags::VALIDATION_INDIRECT_CALL`, which
+//! wgpu sets by default and which makes every device request compile two
+//! compute pipelines for checking indirect draws: neither this crate nor
+//! `vello_gpu` makes an indirect call. Debug builds keep wgpu's flags.
+//!
 //! wgpu fails a surface configuration when another thread submits while it
 //! waits for the device to go idle, and submits are not only this crate's
 //! own: presenting a surface texture submits its transition, and a
@@ -51,10 +56,19 @@ pub(crate) fn instance() -> wgpu::Instance {
     wgpu::Instance::new(wgpu::InstanceDescriptor {
         display: None,
         backends: wgpu::Backends::from_env().unwrap_or_default(),
-        flags: wgpu::InstanceFlags::from_build_config().with_env(),
+        flags: instance_flags().with_env(),
         memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
         backend_options: wgpu::BackendOptions::from_env_or_default(),
     })
+}
+
+fn instance_flags() -> wgpu::InstanceFlags {
+    let flags = wgpu::InstanceFlags::from_build_config();
+    if cfg!(debug_assertions) {
+        flags
+    } else {
+        flags.difference(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL)
+    }
 }
 
 pub(crate) struct SharedGpu {
