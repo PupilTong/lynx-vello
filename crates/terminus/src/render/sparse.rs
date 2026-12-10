@@ -10,15 +10,14 @@
 //! `glifo` glyph atlas with a mobile-sized [`AtlasConfig`] (`512×512` pages,
 //! lazily allocated with `initial_atlas_count: 0`, capped at
 //! [`MAX_GLYPH_ATLAS_PAGES`]). A page is allocated whole at the first glyph
-//! cached on it, so the side sets what a target with little text pays: 1 MiB
-//! where a `1024×1024` page was 4 MiB, under the same cap in bytes. A glyph
-//! too large for a page draws as an outline, as one past 128 ppem does.
-//! Fonts with `sbix`/`CBDT` bitmap strikes,
-//! [`ColorGlyphs::Mask`] runs on `COLR` fonts, skewed (including synthetic
-//! oblique), rotated, mirrored, or non-uniformly-scaled transforms, large
-//! (`> 128 ppem`) or uncacheable fallbacks, and device-free replays
-//! (`StripScene` and [`canvas::encode`]) use [`Glyphs`] and [`GlyphScene`]
-//! with `glifo`'s outline cache kept across renders.
+//! cached on it, so a small page keeps the memory of a target with little text
+//! small; a glyph too large for a page draws as an outline. Fonts with
+//! `sbix`/`CBDT` bitmap strikes, [`ColorGlyphs::Mask`] runs on `COLR` fonts,
+//! skewed (including synthetic oblique), rotated, mirrored, or
+//! non-uniformly-scaled transforms, large (`> 128 ppem`) or uncacheable
+//! fallbacks, and device-free replays (`StripScene` and [`canvas::encode`]) use
+//! [`Glyphs`] and [`GlyphScene`] with `glifo`'s outline cache kept across
+//! renders.
 //!
 //! A PNG bitmap glyph (`sbix`, `CBDT`) is drawn as a bitmap because
 //! `vello_gpu` draws no pixmap image; its pixels are kept across renders
@@ -30,11 +29,11 @@
 //! render execute lock-free on the target's thread without serializing
 //! concurrent offscreen captures or windows. A pair compiles its shaders for
 //! one target format. The pool starts empty and a target checks out the pair
-//! for its own format when it is built, so a window's first draw compiles
-//! nothing and no format a process never draws is compiled; a pair for
-//! another format (a window's `Rgba8Unorm` bakes and captures) is checked out
-//! at its first use. The premultiply pass is built at the first
-//! straight-alpha upload, which premultiplied pixels never need.
+//! for its own format when it is built, so no renderer for a window's surface
+//! format is built in its first draw and no format a process never draws is
+//! compiled; a pair for another format (a window's `Rgba8Unorm` bakes and
+//! captures) is checked out at its first use. The premultiply pass is built at
+//! the first straight-alpha upload, which premultiplied pixels never need.
 
 #![allow(
     clippy::cast_possible_truncation,

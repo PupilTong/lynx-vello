@@ -507,8 +507,10 @@ Subsystems:
   (`images.rs`) and the window target (`graphics.rs`). `WindowGraphics::from_surface`
   picks the swap chain's first preferred `Rgba8Unorm` or `Bgra8Unorm` format
   (on macOS `CAMetalLayer`, `Bgra8Unorm`) and checks out the renderer for that
-  format then, so the first draw compiles no shader; its bakes and captures
-  take an `Rgba8Unorm` renderer at their first use. Every frame renders
+  format then, so no renderer for the surface format is built in the first
+  draw; its bakes and captures take an `Rgba8Unorm` renderer at their first
+  use, the first blur builds the blur pipelines and the first straight-alpha
+  upload the premultiply pass. Every frame renders
   straight into the acquired swap-chain texture (`render_and_present`) —
   during live resize, an acquired image with stale dimensions renders unscaled
   (cropped or clear-padded) until surface reconfiguration — and a redraw of an

@@ -69,8 +69,8 @@ Measured on 2026-12-10 (headless `measure` example, release, 390x844 at DPR
 3, six interleaved runs per side, Apple M1 Max under load): the steady
 footprint fell from 55.0 to 51.7 MB on hello-world and from 147.5 to
 136.2 MB on complicated-text, and complicated-text's still frames retired
-8.5 % more instructions (1061 M to 1151 M for 60 frames; draw median 2045 to
-2208 µs); cards with less text showed no change in frame cost. Glyph
+8.5 % more instructions (1061 M to 1151 M for 60 frames); cards with less
+text showed no change in frame cost. Glyph
 placement moved inside the pages, and renders of the 27 terminus text
 goldens differed from `1024×1024` renders in 24 anti-aliased edge pixels
 over 5 images, each by one level in each colour channel; every golden still

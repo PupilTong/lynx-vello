@@ -3,10 +3,11 @@
 //! (the test and screenshot surface; the painter's window stack is
 //! `crate::painter::graphics`).
 //!
-//! Every target in a process draws through one [`SharedGpu`], so the
-//! shaders are compiled once and a bitmap two views draw is uploaded once.
-//! It is held weakly and goes with the last target that holds it; a native
-//! one is process-wide, a wasm32 one per thread, since a WebGPU device
+//! Every target in a process draws through one [`SharedGpu`], so a bitmap
+//! two views draw is uploaded once. A target returns its renderer on drop, one
+//! idle renderer per format is kept, and the next target of that format reuses
+//! it. The stack is held weakly and goes with the last target that holds it; a
+//! native one is process-wide, a wasm32 one per thread, since a WebGPU device
 //! belongs to the Worker that requested it. [`SharedGpu::build`] is the one
 //! place this crate creates a device, so a window and a headless target run
 //! the rasterizer on the same features and limits.

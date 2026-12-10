@@ -28,8 +28,11 @@ per document — rebases the frame clock onto the view's timeline
 epoch, seeds the frame-post sequence past what has been serviced, and writes
 its metrics into the seat's watch: **the painter owns device metrics**, and
 that write is also what binds the view. Detaching resets the same minus the
-target and leaves the watch alone, so the last frame stays up and capturable
-while the next page loads and no later flush parks.
+target and leaves the watch alone, so the last frame stays up while the next
+page loads and no later flush parks. An offscreen painter still captures that
+frame, which its target keeps. A window painter renders a capture from its
+adopted frame, and detaching drops that frame, so a detached window painter
+refuses a capture until it is attached and adopts a frame again.
 
 Every entry point first polls the link, adopting the newest `Published` with
 the bitmaps it draws before noticing a view that has gone, so a commit published
@@ -47,7 +50,9 @@ only past a slot's `ScrollSlot::encode_window` or when the committed slot finds
 the offset `recenter_due`. Embedders provide input, device metrics, OS initialization, a draw
 target and IO primitives, and relay OS facts in
 (`Painter::{dispatch_input, resize, set_occluded, refresh, pump, tick, capture}`
-and `LynxView::pump`); they never start or steer the pipeline. Engine events are
+and `LynxView::pump`); they never start or steer the pipeline. Occlusion only
+gates drawing, so a host whose platform drops a window's contents calls
+`refresh()` to have them drawn again. Engine events are
 enqueued and wake the host through the group's `EventRequester` for the next
 `LynxView::pump`: `ScriptFinished` (entry-module boot), `StartupFailed`
 (source/configuration/boot failure), `ScriptRunError` (main-thread app code
