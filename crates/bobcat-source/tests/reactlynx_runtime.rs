@@ -673,6 +673,158 @@ impl LoggedCard {
     }
 }
 
+impl LoggedCard {
+    fn animate_frame(&mut self) {
+        self.turn();
+        if !self.painter.is_animating() {
+            return;
+        }
+        let posted = self.painter.post_frame().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !self.painter.frame_serviced(&posted) {
+            assert!(
+                Instant::now() < deadline,
+                "a posted frame was never serviced"
+            );
+            self.turn();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        self.painter.draw_posted(posted, false).unwrap();
+    }
+
+    async fn until_animated(&mut self, what: &str, done: impl Fn(&mut Self) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            self.animate_frame();
+            if done(self) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{what} never happened; logged {:?}",
+                self.logged
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    async fn idle_animated(&mut self, duration: Duration) {
+        let until = Instant::now() + duration;
+        while Instant::now() < until {
+            self.animate_frame();
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    fn tap(&mut self, x: f32, y: f32) {
+        use bobcat_core::input::{InputEvent, Point2D, PointerKind, PointerPhase};
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            self.painter.dispatch_input(InputEvent::pointer(
+                Point2D::new(x, y),
+                1,
+                PointerKind::Touch,
+                phase,
+            ));
+        }
+    }
+
+    fn green_left(&mut self, row: usize) -> Option<usize> {
+        self.pixel((0, row))?;
+        let shot = self.painter.capture().ok()?;
+        (0..240).find(|&x| {
+            let at = (row * 240 + x) * 4;
+            near(
+                shot.pixels[at..at + 4].try_into().unwrap(),
+                [0, 128, 0, 255],
+            )
+        })
+    }
+}
+
+#[tokio::test]
+async fn compiled_background_element_animate_moves_pauses_and_cancels_the_box() {
+    use bobcat_core::{DrawTarget, Painter};
+    const ROW: usize = 40;
+
+    let page = PageSource::from_bytes(
+        &Url::parse("app:///element-animate.web.bundle").unwrap(),
+        fixtures::fixture("react-element-animate").page,
+    )
+    .unwrap();
+    let resources = Resources::new(ResourcesConfig::default(), || {});
+    page.register_with(&resources);
+    let group = LynxGroup::new(Arc::new(NoWakeup), StyleThreads::Auto)
+        .await
+        .unwrap();
+    let view = group
+        .create_lynx_view(
+            240.0,
+            240.0,
+            1.0,
+            resources.builder(),
+            Vec::new(),
+            page.view_sources(SCREEN, DEVICE, "en-US"),
+        )
+        .unwrap();
+    let mut painter = Painter::new(DrawTarget::Offscreen, 240.0, 240.0, 1.0)
+        .await
+        .unwrap();
+    painter.attach(&view).unwrap();
+    let mut card = LoggedCard {
+        view,
+        painter,
+        prefix: "element-animate ",
+        booted: false,
+        logged: Vec::new(),
+    };
+
+    card.until_animated("the box drawn at x 0", |card| {
+        card.green_left(ROW) == Some(0)
+    })
+    .await;
+    card.idle_animated(Duration::from_millis(300)).await;
+    assert_eq!(card.green_left(ROW), Some(0), "nothing moves before a tap");
+
+    card.tap(40.0, 160.0);
+    card.until_animated("the box moving", |card| {
+        !card.of("start").is_empty() && card.green_left(ROW).is_some_and(|left| left > 4)
+    })
+    .await;
+    let id = card.of("start").pop().expect("the start is logged");
+    assert!(id.starts_with("__lynx-inner-js-animation-"), "{id}");
+    let first = card.green_left(ROW).unwrap();
+    card.idle_animated(Duration::from_millis(600)).await;
+    let second = card.green_left(ROW).unwrap();
+    assert!(
+        second >= first + 10,
+        "the box moves on: {first} then {second}"
+    );
+
+    card.tap(120.0, 160.0);
+    card.until_animated("the pause logged", |card| !card.of("pause").is_empty())
+        .await;
+    card.idle_animated(Duration::from_millis(300)).await;
+    let held = card.green_left(ROW).unwrap();
+    card.idle_animated(Duration::from_millis(600)).await;
+    assert_eq!(card.green_left(ROW), Some(held), "a paused box holds");
+
+    card.tap(40.0, 160.0);
+    card.until_animated("the box moving again", |card| {
+        !card.of("play").is_empty() && card.green_left(ROW).is_some_and(|left| left > held + 4)
+    })
+    .await;
+    assert_eq!(card.of("play"), std::slice::from_ref(&id));
+
+    card.tap(200.0, 160.0);
+    card.until_animated("the box back at x 0", |card| {
+        !card.of("cancel").is_empty() && card.green_left(ROW) == Some(0)
+    })
+    .await;
+    assert_eq!(card.of("cancel"), [id]);
+    card.idle_animated(Duration::from_millis(300)).await;
+    assert_eq!(card.green_left(ROW), Some(0), "a cancelled box stays");
+}
+
 #[tokio::test]
 async fn compiled_scroll_coordinator_folds_its_header_before_the_content() {
     use bobcat_core::input::{InputEvent, Point2D, PointerKind, PointerPhase};

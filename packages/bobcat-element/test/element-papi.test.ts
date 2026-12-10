@@ -11,9 +11,13 @@
 import { beforeEach, describe, expect, it, rstest } from "@rstest/core";
 import type * as elementPapi from "../src/element-papi.ts";
 import * as record from "../src/record.ts";
+import * as eventTarget from "../src/event-target.ts";
 
 // The reader of every record the mock answers with, as the realm has it.
 rstest.mockRequire("bobcat:record", () => record);
+// Pure: `domError` is what the runtime throws a `DOMException`-named error
+// with.
+rstest.mockRequire("bobcat:event-target", () => eventTarget);
 
 rstest.mockRequire("bobcat-internal:host", () => {
   const native = globalThis.__bobcatTestHost;
@@ -36,6 +40,12 @@ rstest.mockRequire("bobcat-internal:host", () => {
     tagName: native.tagName,
     attributeNames: native.attributeNames,
     callElementMethod: native.callElementMethod,
+    animateElement: native.animateElement,
+    playAnimation: native.playAnimation,
+    pauseAnimation: native.pauseAnimation,
+    cancelAnimation: native.cancelAnimation,
+    finishAnimation: native.finishAnimation,
+    releaseAnimation: native.releaseAnimation,
     canvasTransferControl: (native as MockBobcat).canvasTransferControl,
     canvasDetach: (native as MockBobcat).canvasDetach,
     getComputedStyleMap: native.getComputedStyleMap,
@@ -194,6 +204,13 @@ type MockBobcat = BobcatNative & {
   ) => void;
   /** What `timelineMilliseconds` answers, which a test sets. */
   timeline: number;
+  /**
+   * What `animateElement` answers after recording the call: the next
+   * animation id from 1, unless a test sets the message of a refusal.
+   */
+  animationRefusal: string | undefined;
+  /** What `finishAnimation` answers, which a test sets. */
+  finishRefusal: string | undefined;
 };
 
 /**
@@ -272,9 +289,32 @@ function createMockBobcat(issuedIds?: number[]): MockBobcat {
   // enforces it: the ingredients a construction spends are never restored.
   let documentSpent = false;
 
+  let nextAnimationId = 1;
   const host: MockBobcat = {
     calls,
     named,
+    animationRefusal: undefined,
+    finishRefusal: undefined,
+    animateElement: (node: unknown, ...rest: unknown[]) => {
+      calls.push(["animateElement", nodeId("animateElement", node), ...rest]);
+      return host.animationRefusal ?? nextAnimationId++;
+    },
+    playAnimation: (id: number) => {
+      calls.push(["playAnimation", id]);
+    },
+    pauseAnimation: (id: number) => {
+      calls.push(["pauseAnimation", id]);
+    },
+    cancelAnimation: (id: number) => {
+      calls.push(["cancelAnimation", id]);
+    },
+    finishAnimation: (id: number) => {
+      calls.push(["finishAnimation", id]);
+      return host.finishRefusal;
+    },
+    releaseAnimation: (id: number) => {
+      calls.push(["releaseAnimation", id]);
+    },
     // Arguments are recorded rather than ignored: a test asserts the five
     // switches arrive as booleans, in `PageConfig`'s order.
     createDocument: (...args: unknown[]) => {
@@ -746,6 +786,7 @@ describe("installation", () => {
       ["__QuerySelectorAll", 3],
       ["__InvokeUIMethod", 4],
       ["__GetComputedStyleByKey", 2],
+      ["__ElementAnimate", 2],
       ["__FlushElementTree", 0],
     ];
     for (const [name, arity] of arities) {
@@ -6909,5 +6950,175 @@ describe("layout events", () => {
     dispatch([inner], "load", { width: 40, height: 20 }, undefined, false);
 
     expect(seen).toEqual([{ width: 40, height: 20 }]);
+  });
+});
+
+describe("element animations", () => {
+  const animateCalls = () => mock.named("animateElement");
+  const operations = () => mock.calls.filter(call => [
+    "animateElement", "playAnimation", "pauseAnimation", "cancelAnimation", "finishAnimation",
+    "releaseAnimation",
+  ].includes(call[0] as string)).map(call => call[0] === "animateElement" ? ["animateElement", call[1]] : call);
+
+  it("reads web-core's main-thread timing names and flattens the keyframes", () => {
+    const view = __CreateView(0);
+    elementModule.__ElementAnimate(view, [
+      0,
+      "fade",
+      [{ opacity: 0, offset: 0.25, easing: "ease-in" }, { opacity: "1", composite: "add" }],
+      { duration: "500", delay: 10, iterationCount: "infinite", fillMode: "forwards",
+        timingFunction: "ease", direction: "alternate", iterations: 7, easing: "steps(2)" },
+    ]);
+    expect(animateCalls()).toEqual([[
+      "animateElement", 3, 500, 10, Infinity, "alternate", "forwards", "ease",
+      0.25, "ease-in", 1, "opacity", "0",
+      null, null, 1, "opacity", "1",
+    ]]);
+    // Without options every member takes its default.
+    elementModule.__ElementAnimate(view, [0, "plain", null]);
+    expect(animateCalls()[1]).toEqual(["animateElement", 3, 0, 0, 1, "normal", "auto", "linear"]);
+  });
+
+  it("files one animation per name: a second START cancels the first", () => {
+    const view = __CreateView(0);
+    elementModule.__ElementAnimate(view, [0, "spin", [], { duration: 100 }]);
+    elementModule.__ElementAnimate(view, [2, "spin"]);
+    elementModule.__ElementAnimate(view, [1, "spin"]);
+    elementModule.__ElementAnimate(view, [0, "spin", [], { duration: 100 }]);
+    elementModule.__ElementAnimate(view, [3, "spin"]);
+    elementModule.__ElementAnimate(view, [2, "spin"]);
+    elementModule.__ElementAnimate(view, [1, "nothing"]);
+    expect(operations()).toEqual([
+      ["animateElement", 3],
+      ["pauseAnimation", 1],
+      ["playAnimation", 1],
+      ["cancelAnimation", 1],
+      ["animateElement", 3],
+      ["cancelAnimation", 2],
+    ]);
+  });
+
+  it("throws the TypeError and InvalidStateError the host answers with", () => {
+    const view = __CreateView(0);
+    mock.animationRefusal = "an easing is not a valid <easing-function>";
+    expect(() => elementModule.__ElementAnimate(view, [0, "bad", [], { timingFunction: "nope" }]))
+      .toThrow(TypeError);
+    mock.animationRefusal = undefined;
+    elementModule.__ElementAnimate(view, [0, "endless", [], { duration: 1, iterationCount: "infinite" }]);
+    mock.finishRefusal = "an animation that repeats forever cannot be finished";
+    let thrown: unknown;
+    try { elementModule.__ElementAnimate(view, [4, "endless"]); } catch (error) { thrown = error; }
+    expect((thrown as Error).name).toBe("InvalidStateError");
+    mock.finishRefusal = undefined;
+    elementModule.__ElementAnimate(view, [4, "endless"]);
+    elementModule.__ElementAnimate(view, [3, "endless"]);
+    expect(mock.named("finishAnimation")).toEqual([["finishAnimation", 1], ["finishAnimation", 1]]);
+    expect(mock.named("cancelAnimation")).toEqual([]);
+  });
+
+  it("tells the host when FINISH lets go of a name, and keeps it after a natural finish", () => {
+    const view = __CreateView(0);
+    elementModule.__ElementAnimate(view, [0, "fade", [], { duration: 100 }]);
+    // The animation finishing on its own deletes no name: PLAY runs it again.
+    elementModule.__ElementAnimate(view, [1, "fade"]);
+    elementModule.__ElementAnimate(view, [4, "fade"]);
+    elementModule.__ElementAnimate(view, [1, "fade"]);
+    expect(operations()).toEqual([
+      ["animateElement", 3],
+      ["playAnimation", 1],
+      ["finishAnimation", 1],
+      ["releaseAnimation", 1],
+    ]);
+  });
+
+  it("merges a property-indexed object by position and sends null offsets", () => {
+    const view = __CreateView(0);
+    elementModule.__ElementAnimate(view, [0, "indexed",
+      { opacity: [0, 0.5, 1], transform: ["none", "scale(2)"], easing: ["ease-in", "linear"] }]);
+    expect(animateCalls()[0]!.slice(8)).toEqual([
+      null, "ease-in", 2, "opacity", "0", "transform", "none",
+      null, "linear", 1, "opacity", "0.5",
+      null, "ease-in", 2, "opacity", "1", "transform", "scale(2)",
+    ]);
+  });
+
+  it("gives a property-indexed object's offset list to the keyframes position by position", () => {
+    const view = __CreateView(0);
+    const keyframes = (indexed: Record<string, unknown>) => {
+      elementModule.__ElementAnimate(view, [0, "indexed", indexed]);
+      return animateCalls().at(-1)!.slice(8);
+    };
+    // The peak sits at 20 %, not halfway.
+    expect(keyframes({ opacity: [0, 1, 0], offset: [0, 0.2, 1] })).toEqual([
+      0, null, 1, "opacity", "0",
+      0.2, null, 1, "opacity", "1",
+      1, null, 1, "opacity", "0",
+    ]);
+    // A null in the list leaves that keyframe's offset for the host to compute.
+    expect(keyframes({ opacity: [0, 1, 0], offset: [0, null, 1] })).toEqual([
+      0, null, 1, "opacity", "0",
+      null, null, 1, "opacity", "1",
+      1, null, 1, "opacity", "0",
+    ]);
+    // A single value is a one-item list; the keyframes past it stay null.
+    expect(keyframes({ opacity: [0, 1, 0], offset: 0.3 })).toEqual([
+      0.3, null, 1, "opacity", "0",
+      null, null, 1, "opacity", "1",
+      null, null, 1, "opacity", "0",
+    ]);
+  });
+
+  it("repeats a property-indexed object's shorter easing list in order", () => {
+    const view = __CreateView(0);
+    elementModule.__ElementAnimate(view, [0, "eased",
+      { opacity: [0, 1, 0, 1], easing: ["ease-in", "steps(2)"] }]);
+    elementModule.__ElementAnimate(view, [0, "one", { opacity: [0, 1, 0], easing: "ease-out" }]);
+    const easings = (call: unknown[]) => call.slice(8).filter((_, index) => index % 5 === 1);
+    expect(easings(animateCalls()[0]!)).toEqual(["ease-in", "steps(2)", "ease-in", "steps(2)"]);
+    expect(easings(animateCalls()[1]!)).toEqual(["ease-out", "ease-out", "ease-out"]);
+  });
+
+  it("hands offsets out of order or out of range to the host unchanged and throws its TypeError", () => {
+    const view = __CreateView(0);
+    mock.animationRefusal = "keyframe offsets must be in order and between 0 and 1";
+    for (const offset of [[0.5, 0.2], [0, 1.5]]) {
+      expect(() => elementModule.__ElementAnimate(view, [0, "bad", { opacity: [0, 1], offset }]))
+        .toThrow(TypeError);
+      expect(animateCalls().at(-1)!.slice(8)).toEqual([
+        offset[0], null, 1, "opacity", "0",
+        offset[1], null, 1, "opacity", "1",
+      ]);
+    }
+    mock.animationRefusal = undefined;
+  });
+
+  it("runs a background request through the query's element, with its own table", () => {
+    const view = __CreateView(0);
+    __AppendElement(__CreatePage("0", 0), view);
+    mock.answerQuery = () => new Float64Array([3]).buffer;
+    const request = (operation: number, id: string, keyframes?: unknown, timingOptions?: unknown) =>
+      elementModule.__BobcatQueryNodes({
+        bobcat: "runtime",
+        method: "nodeQuery",
+        operation: "animate",
+        token: { type: 0, identifier: "#view1", component_id: "", first_only: true, root_unique_id: undefined },
+        params: { operation, id, keyframes, timingOptions },
+      });
+    expect(request(0, "__lynx-inner-js-animation-0", [{ transform: "rotate(0deg)" }, { transform: "rotate(90deg)" }],
+      { name: "js-animation-1", duration: 5000, iterations: Infinity, easing: "linear" })).toBeUndefined();
+    // The main thread's table does not hold the background's name.
+    elementModule.__ElementAnimate(view, [2, "__lynx-inner-js-animation-0"]);
+    request(2, "__lynx-inner-js-animation-0");
+    expect(mock.named("queryElementIds").at(-1)).toEqual(["queryElementIds", 2, "#view1", 1, 1]);
+    expect(operations()).toEqual([["animateElement", 3], ["pauseAnimation", 1]]);
+    expect(animateCalls()[0]).toEqual([
+      "animateElement", 3, 5000, 0, Infinity, "normal", "auto", "linear",
+      null, null, 1, "transform", "rotate(0deg)",
+      null, null, 1, "transform", "rotate(90deg)",
+    ]);
+    // Nothing found: nothing runs and nothing answers.
+    mock.answerQuery = () => new Float64Array([]).buffer;
+    expect(request(1, "__lynx-inner-js-animation-0")).toBeUndefined();
+    expect(mock.named("playAnimation")).toEqual([]);
   });
 });

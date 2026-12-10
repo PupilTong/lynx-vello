@@ -147,6 +147,10 @@ fast-paths `datasetOf` to `{}` without scanning attributes or calling
 over the existing Worker messages; MTS resolves those through the document's
 selector engine, including the query root, and returns fields/path data, while
 `setNativeProps` applies CSS/attributes and commits before the next request.
+BTS `lynx.getElementById(id)` answers lynx-core's element over the selector
+`#<id>`; its `animate` and the four operations after it travel as an
+`animate` node query with no answer, which MTS runs as `__ElementAnimate`'s
+own operation (`elementAnimate`) over a table of its own.
 `invoke` answers `boundingClientRect` — the last layout pass's border box,
 plus the element's `id` and `dataset` as native reports them —
 `scrollIntoView` and CSSOM-View's `scrollTo`/`scrollBy` on every element, a pager's

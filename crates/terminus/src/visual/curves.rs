@@ -16,6 +16,11 @@
 //! the delta is the identity to f64 rounding at the commit instant, and
 //! composed geometry agrees with a commit to f32 rounding.
 //!
+//! A script animation's effect (web-animations-1's `Element.animate()`) is
+//! sampled with [`KeyframeEffect::sample`](crate::style::keyframe_effect::KeyframeEffect::sample),
+//! the function whose results the main thread's cascade places at the
+//! animations origin, after the CSS animations, as the cascade orders them.
+//!
 //! An animation on a scroll progress timeline reads its progress from its
 //! source's slot at the offset compose uses, through the same
 //! [`iteration_progress`] the main thread uses, so it is sampled with no
@@ -35,6 +40,7 @@ use super::ScrollOffsets;
 use super::reach::{Interval, Reach, Segment, eased_range};
 use super::transform::{ContextMatrix, planar};
 use crate::kurbo::Affine;
+use crate::style::script_animation::ScriptCurve;
 use crate::style::timeline::{Axis, ProgressKind, ProgressTiming, iteration_progress};
 use crate::tree::document::NodeId;
 
@@ -46,6 +52,7 @@ const TRANSFORM: OwnedPropertyDeclarationId =
 #[derive(Debug, Clone)]
 pub(crate) struct CompositeCurve {
     pub(crate) animations: Box<[(Animation, Timeline)]>,
+    pub(crate) scripts: Box<[ScriptCurve]>,
     pub(crate) transitions: Box<[Transition]>,
     pub(crate) committed_at: f64,
     pub(crate) expires_at: Option<f64>,
@@ -206,6 +213,9 @@ impl CompositeCurve {
                 animation.sample_at(at, values);
             }
         }
+        for script in &self.scripts {
+            script.sample(now, values);
+        }
         for transition in &self.transitions {
             let value = transition.calculate_value(now);
             values.insert(value.id().to_owned(), value);
@@ -262,11 +272,31 @@ impl CompositeCurve {
                         Segment { from, to, eased }
                     })
             });
-        animations.chain(transitions)
+        let scripts = self.scripts.iter().flat_map(|script| {
+            script
+                .effect
+                .track(LonghandId::Transform)
+                .into_iter()
+                .flat_map(|track| track.keyframes.windows(2))
+                .map(|pair| {
+                    let (AnimationValue::Transform(from), AnimationValue::Transform(to)) =
+                        (&pair[0].value, &pair[1].value)
+                    else {
+                        unreachable!("a transform keyframe holds a transform list");
+                    };
+                    Segment {
+                        from,
+                        to,
+                        eased: eased_range(&pair[0].easing),
+                    }
+                })
+        });
+        animations.chain(scripts).chain(transitions)
     }
 
     pub(crate) fn reads_clock(&self) -> bool {
         !self.transitions.is_empty()
+            || self.scripts.iter().any(ScriptCurve::reads_clock)
             || self
                 .animations
                 .iter()
@@ -288,6 +318,7 @@ impl CompositeCurve {
     pub(crate) fn inert(transform: Option<TransformTrack>) -> Self {
         Self {
             animations: Box::new([]),
+            scripts: Box::new([]),
             transitions: Box::new([]),
             committed_at: 0.0,
             expires_at: None,
@@ -301,6 +332,11 @@ impl CompositeCurve {
             animation
                 .animating_properties()
                 .any(|(_, animated)| animated == property)
+        }) || self.scripts.iter().any(|script| {
+            script
+                .effect
+                .properties()
+                .any(|animated| PropertyDeclarationId::Longhand(animated) == property)
         }) || self
             .transitions
             .iter()

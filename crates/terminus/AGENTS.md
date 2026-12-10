@@ -662,6 +662,26 @@ Rulings and limits to know before touching it:
   style is not skipped, so an animation that *starts* while skipped is created
   and frozen at its start rather than not created — is in
   `docs/style-assumptions.md` §19.
+- **Script animations** (web-animations-1's `Element.animate()`) are
+  terminus's own `Animation` (`style/script_animation.rs`: start time, hold
+  time, pending play) over a `KeyframeEffect` (`style/keyframe_effect.rs`:
+  the timing model and the effect value), as Blink and WebKit build
+  `Element.animate()`; stylo's `DocumentAnimationSet` holds the CSS
+  animations alone. `TElement::animation_rule` returns the CSS animations'
+  values and then the script effects' from the document node's sample
+  table, which the driver writes whenever its clock or an animation
+  changes, so the traversal never reads an `Animation`. The painter samples
+  an exported script effect with the same `KeyframeEffect::sample`
+  (`CompositeCurve::scripts`). Keyframe values are computed once, at the
+  first style flush after the call, by cascading each keyframe's
+  declarations at the animations level, as stylo computes a CSS animation's;
+  the deviations from web-animations-1 are in the module headers and
+  `docs/tracking/css-animation.md`. An animation lives while its caller
+  holds the id, as a browser keeps an `Animation` script holds:
+  `release_animation` is how the caller lets go, and one that finished
+  without a fill or was replaced (§5.5) waits outside the set the driver
+  steps and samples, so it costs nothing per frame until a `play()` or the
+  release.
 - The css-sizing-4 **last remembered size** is `terminus`'s in the same way, in a
   second slot-keyed side table on `TreeArenas`
   (`crates/terminus/src/layout/committed_box.rs`): the layout host records a box's

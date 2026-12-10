@@ -640,6 +640,7 @@ fn encode_detail<'a>(detail: &'a EventDetail, arguments: &mut Arguments<'a>) {
 
 const INLINE_DECLARATIONS: usize = 16;
 
+mod animations;
 #[cfg(feature = "devtools")]
 pub(crate) mod devtools;
 mod editing;
@@ -3191,6 +3192,7 @@ fn install_host_module(
     install_attribute_members(engine, handle)?;
     install_exposure_members(engine, handle)?;
     install_readback_members(engine, handle)?;
+    animations::install_animation_members(engine, handle)?;
 
     let tree = Rc::clone(handle);
     let closed = retired.clone();

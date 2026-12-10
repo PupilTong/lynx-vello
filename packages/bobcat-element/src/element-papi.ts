@@ -1,6 +1,8 @@
 import {
+  animateElement,
   attributeNames,
   callElementMethod,
+  cancelAnimation,
   canvasDetach,
   canvasTransferControl,
   childElementIds,
@@ -11,6 +13,7 @@ import {
   createRawText,
   dispatchEvent,
   dropElement,
+  finishAnimation,
   flushElementTree,
   getAttribute,
   getComputedStyleMap,
@@ -18,6 +21,9 @@ import {
   listenerClosed,
   listenerOpened,
   parentNode,
+  pauseAnimation,
+  playAnimation,
+  releaseAnimation,
   removeAttribute,
   removeElement,
   replaceElement,
@@ -34,7 +40,8 @@ import {
   tagName,
   timelineMilliseconds,
 } from "bobcat-internal:host";
-import type { NodeQueryRequest, QueryNode } from "bobcat:selector-query";
+import type { ElementAnimationRequest, NodeQueryRequest, QueryNode } from "bobcat:selector-query";
+import { domError } from "bobcat:event-target";
 import { __BobcatPublishEvent, __BobcatSendExposureRecords } from "bobcat:runtime";
 import { splitRecord } from "bobcat:record";
 // Read only when a frame's `src`, `data` or `global-props` is written, or its
@@ -101,17 +108,20 @@ import { frameConnectionChanged, frameDataChanged, frameSourceChanged } from "bo
 // | `__QuerySelectorAll(element, selector, params)` | native `queryElementIds` export + this runtime's handle index |
 // | `__InvokeUIMethod(element, method, params, callback)` | native `callElementMethod` + `getAttribute` exports + this runtime's dataset store; a `canvas`'s `transferControlToOffscreen`, native `canvasTransferControl` + `canvasDetach` |
 // | `__GetComputedStyleByKey(element, key)` | native `getComputedStyleMap` export |
+// | `__ElementAnimate(element, [operation, name, keyframes?, options?])` | native `animateElement` / `playAnimation` / `pauseAnimation` / `cancelAnimation` / `finishAnimation` / `releaseAnimation` exports + this runtime's per-name table |
 // | `__FlushElementTree(element?, options?)` | native `flushElementTree` export, with `options.pipelineOptions.pipelineID` and `options.__lynx_timing_flag`; a list cell's flush (`options.listID`) commits nothing |
 //
 // Everything else — `__DropElement` (absent from every web-core
 // generation), `__AddClass`,
-// component-info, config, template-part and animation members, the rest of
+// component-info, config and template-part members, the rest of
 // tree querying (`__GetParent`, `__FirstElement`, `__LastElement`,
 // `__NextElement`, `__ElementIsEqual`, `__GetAttributes`), and list cell
 // recycling — is not implemented. A bundle that reaches for another member
 // fails at the missing global, not silently.
-// BTS SelectorQuery uses the internal `__BobcatQueryNodes` export below;
-// it resolves through the document's existing selector engine.
+// BTS SelectorQuery, and the BTS element `lynx.getElementById` answers, use
+// the internal `__BobcatQueryNodes` export below; it resolves through the
+// document's existing selector engine. An element animation the BTS asks for
+// runs the same operation `__ElementAnimate` runs (`elementAnimate`).
 //
 // `__SetCSSId` writes web-core's `l-css-id` attribute
 // (`packages/web-platform/web-core/src/main_thread/client/element_apis/style_apis.rs:16-52`).
@@ -2940,6 +2950,226 @@ export function __InvokeUIMethod(
   return undefined;
 }
 
+// web-core's `AnimationOperation`: what an element animation call does with
+// the animation its name files.
+const ANIMATION_START = 0;
+const ANIMATION_PLAY = 1;
+const ANIMATION_PAUSE = 2;
+const ANIMATION_CANCEL = 3;
+const ANIMATION_FINISH = 4;
+
+/**
+ * The animations each caller started, by the name it gave: the main thread's
+ * `__ElementAnimate`, and the background thread's element (lynx-core's
+ * `Element.animate`). Two tables, as web-core keeps two
+ * (`createElementAPI.ts`'s and `registerTriggerElementMethodEndpointHandler`'s):
+ * ReactLynx's main-thread `Animation` and lynx-core's each number their
+ * names from `__lynx-inner-js-animation-0`, each in its own realm, so one
+ * table would let either thread's call reach the other's animation. Each
+ * holds the host's animation id, never a handle, so it keeps no element
+ * alive.
+ */
+const mainThreadAnimations = new Map<unknown, number>();
+const backgroundAnimations = new Map<unknown, number>();
+
+type EffectTimingArguments = [
+  duration: number,
+  delay: number,
+  iterations: number,
+  direction: string,
+  fill: string,
+  easing: string,
+];
+
+/**
+ * WebIDL's conversion of `Element.animate()`'s `options`, a duration or a
+ * `KeyframeAnimationOptions` dictionary, to the six members the host reads.
+ * A `duration` string other than `"auto"` is NaN, which the host refuses as
+ * web-animations-1 does; `id`, `endDelay`, `iterationStart`, `composite` and
+ * anything else the dictionary carries are not read.
+ */
+function effectTimingArguments(options: unknown): EffectTimingArguments {
+  if (options === undefined || options === null) return [0, 0, 1, "normal", "auto", "linear"];
+  if (typeof options !== "object" && typeof options !== "function") {
+    return [Number(options), 0, 1, "normal", "auto", "linear"];
+  }
+  const read = (name: string): unknown => Reflect.get(options, name);
+  const duration = read("duration");
+  const delay = read("delay");
+  const iterations = read("iterations");
+  const direction = read("direction");
+  const fill = read("fill");
+  const easing = read("easing");
+  return [
+    duration === undefined || duration === "auto" ? 0
+      : typeof duration === "number" ? duration : NaN,
+    delay === undefined ? 0 : Number(delay),
+    iterations === undefined ? 1 : Number(iterations),
+    direction === undefined ? "normal" : String(direction),
+    fill === undefined ? "auto" : String(fill),
+    easing === undefined ? "linear" : String(easing),
+  ];
+}
+
+/** A keyframe object's members other than its property values. */
+const KEYFRAME_MEMBERS = new Set(["offset", "easing", "composite"]);
+
+/**
+ * The keyframes argument as the host takes it: per keyframe its offset (a
+ * number, or `null`), its easing (a string, or `null`), the count of its
+ * property pairs and the pairs, each value `String`-converted. The array
+ * form crosses as it is written. A property-indexed object (`{opacity: [0,
+ * 1]}`) follows web-animations-1's "process a keyframes argument": each
+ * property's values are spaced evenly over `[0, 1]` (a single value at 1)
+ * only to order and merge them into one keyframe per distinct position, and
+ * every keyframe crosses with a `null` offset; then the `offset` member (a
+ * list, or one value) gives the keyframes their offsets position by
+ * position, and the `easing` member (a list, or one string) gives them
+ * their easings, repeated in order when it is shorter. Which property names
+ * count, how `null` offsets are computed over the merged keyframes, and the
+ * `TypeError` for offsets out of order or outside `[0, 1]` are the host's
+ * (`terminus`'s processing). Easings past the last keyframe are not read,
+ * where the standard parses them and throws for a malformed one.
+ */
+function keyframeArguments(keyframes: unknown): (number | string | null)[] {
+  const flat: (number | string | null)[] = [];
+  if (keyframes === undefined || keyframes === null) return flat;
+  if (typeof keyframes !== "object") throw new TypeError("keyframes must be an object");
+  const push = (offset: unknown, easing: unknown, pairs: string[]) => {
+    flat.push(offset === undefined || offset === null ? null : Number(offset),
+      easing === undefined || easing === null ? null : String(easing), pairs.length / 2, ...pairs);
+  };
+  if (Symbol.iterator in keyframes) {
+    for (const keyframe of keyframes as Iterable<unknown>) {
+      if (keyframe === undefined || keyframe === null) {
+        push(null, null, []);
+        continue;
+      }
+      if (typeof keyframe !== "object") throw new TypeError("a keyframe must be an object");
+      const record = keyframe as Record<string, unknown>;
+      const pairs: string[] = [];
+      for (const name of Object.keys(record)) {
+        if (!KEYFRAME_MEMBERS.has(name)) pairs.push(name, String(record[name]));
+      }
+      push(record["offset"], record["easing"], pairs);
+    }
+    return flat;
+  }
+  const record = keyframes as Record<string, unknown>;
+  const byPosition = new Map<number, string[]>();
+  for (const name of Object.keys(record)) {
+    if (KEYFRAME_MEMBERS.has(name)) continue;
+    const value = record[name];
+    const values: unknown[] = Array.isArray(value) ? value : [value];
+    values.forEach((entry, index) => {
+      const position = values.length === 1 ? 1 : index / (values.length - 1);
+      const pairs = byPosition.get(position) ?? [];
+      pairs.push(name, String(entry));
+      byPosition.set(position, pairs);
+    });
+  }
+  const list = (member: unknown): unknown[] =>
+    member === undefined ? [] : Array.isArray(member) ? member : [member];
+  const offsets = list(record["offset"]);
+  const easings = list(record["easing"]);
+  [...byPosition.keys()].sort((a, b) => a - b).forEach((position, index) => {
+    push(index < offsets.length ? offsets[index] : null,
+      easings.length === 0 ? null : easings[index % easings.length], byPosition.get(position)!);
+  });
+  return flat;
+}
+
+/**
+ * The one main-thread element animation operation, which `__ElementAnimate`
+ * and the background thread's element both run, each over its own table:
+ * web-core's `__ElementAnimate` (`createElementAPI.ts`). START cancels the
+ * animation the name already files and starts a new one,
+ * `Element.animate(keyframes, options)` on the document timeline; PLAY,
+ * PAUSE, CANCEL and FINISH act on the one the name files, and CANCEL and
+ * FINISH let go of the name, after which the host is told the id is no
+ * longer held. A natural finish keeps the name, so a PLAY runs the
+ * animation again. A name that files nothing does nothing.
+ *
+ * It throws what the standard throws: the `TypeError` of keyframes or
+ * timing `Element.animate()` refuses, and the `InvalidStateError` of
+ * finishing an animation that repeats forever. Nothing here waits or
+ * flushes; the animation starts at the next style flush.
+ */
+function elementAnimate(
+  animations: Map<unknown, number>,
+  element: unknown,
+  operation: unknown,
+  name: unknown,
+  keyframes: unknown,
+  options: unknown,
+): undefined {
+  const current = animations.get(name);
+  switch (operation) {
+    case ANIMATION_START: {
+      if (current !== undefined) cancelAnimation(current);
+      animations.delete(name);
+      const answer = animateElement(nodeIdOf(element), ...effectTimingArguments(options),
+        ...keyframeArguments(keyframes));
+      if (typeof answer === "string") throw new TypeError(answer);
+      animations.set(name, answer);
+      break;
+    }
+    case ANIMATION_PLAY:
+      if (current !== undefined) playAnimation(current);
+      break;
+    case ANIMATION_PAUSE:
+      if (current !== undefined) pauseAnimation(current);
+      break;
+    case ANIMATION_CANCEL:
+      if (current !== undefined) cancelAnimation(current);
+      animations.delete(name);
+      break;
+    case ANIMATION_FINISH: {
+      if (current === undefined) break;
+      const refusal = finishAnimation(current);
+      if (refusal !== undefined) throw domError("InvalidStateError", refusal);
+      releaseAnimation(current);
+      animations.delete(name);
+      break;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * web-core's `mapTimingOptions`: the main-thread PAPI reads the CSS-shaped
+ * names `iterationCount`, `fillMode` and `timingFunction`, and passes
+ * `duration`, `delay` and `direction` through, before `Element.animate()`
+ * sees them. Every other name, `iterations` and `easing` among them, is not
+ * read, as web-core reads none.
+ */
+function mapTimingOptions(options: unknown): Record<string, unknown> | undefined {
+  if (!options) return undefined;
+  const source = options as Record<string, unknown>;
+  const result: Record<string, unknown> = {};
+  if ("duration" in source) result["duration"] = Number(source["duration"]);
+  if ("delay" in source) result["delay"] = Number(source["delay"]);
+  if ("direction" in source) result["direction"] = source["direction"];
+  if ("iterationCount" in source) {
+    result["iterations"] = source["iterationCount"] === "infinite" ? Infinity
+      : Number(source["iterationCount"]);
+  }
+  if ("fillMode" in source) result["fill"] = source["fillMode"];
+  if ("timingFunction" in source) result["easing"] = source["timingFunction"];
+  return result;
+}
+
+/**
+ * The main-thread element animation PAPI, as ReactLynx's worklet
+ * `Animation` calls it: `args` is `[operation, name, keyframes?, options?]`,
+ * `options` in web-core's main-thread vocabulary (`mapTimingOptions`).
+ */
+export function __ElementAnimate(element: unknown, args: unknown): undefined {
+  const [operation, name, keyframes, options] = args as unknown[];
+  return elementAnimate(mainThreadAnimations, element, operation, name, keyframes,
+    mapTimingOptions(options));
+}
+
 function nodeFields(element: Handle, fields: string[]): QueryNode {
   const id = nodeIdOf(element);
   const values = element[attributeValuesSymbol];
@@ -3028,6 +3258,15 @@ export function __BobcatQueryNodes(request: NodeQueryRequest) {
     if (code) return status;
     const { method, params: methodParams } = params as { method: unknown; params: unknown };
     return invokeUIMethod(elements[0]!, String(method), methodParams);
+  }
+  if (operation === "animate") {
+    // web-core's `triggerElementMethod('animate', …)` handler: the operation
+    // is the main thread's own, over the background thread's table, with its
+    // `timingOptions` read as `Element.animate()` reads them. No answer goes
+    // back; an element the selector finds nothing for does nothing.
+    if (code) return;
+    const { operation: step, id, keyframes, timingOptions } = params as ElementAnimationRequest;
+    return elementAnimate(backgroundAnimations, elements[0], step, id, keyframes, timingOptions);
   }
   if (operation === "setNativeProps") {
     if (code || params === null || typeof params !== "object" || Array.isArray(params)) return;

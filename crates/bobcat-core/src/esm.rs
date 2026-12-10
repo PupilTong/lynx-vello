@@ -172,8 +172,8 @@ pub const MTS_CHUNK_PREAMBLE: &str = concat!(
     "__GetEvents, __SetEvents, __AddEventListener, __RemoveEventListener, ",
     "__StopPropagation, __StopImmediatePropagation, __CreateEvent, __DispatchEvent, ",
     "__GetPageElement, __QuerySelector, ",
-    "__QuerySelectorAll, __InvokeUIMethod, __GetComputedStyleByKey, __FlushElementTree ",
-    "} from \"bobcat:element\"; ",
+    "__QuerySelectorAll, __InvokeUIMethod, __GetComputedStyleByKey, __ElementAnimate, ",
+    "__FlushElementTree } from \"bobcat:element\"; ",
 );
 
 pub const MTS_CHUNK_IMPORTS: &[(&str, &[&str])] = &[
@@ -245,6 +245,7 @@ pub const MTS_CHUNK_IMPORTS: &[(&str, &[&str])] = &[
             "__QuerySelectorAll",
             "__InvokeUIMethod",
             "__GetComputedStyleByKey",
+            "__ElementAnimate",
             "__FlushElementTree",
         ],
     ),

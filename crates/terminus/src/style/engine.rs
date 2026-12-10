@@ -30,6 +30,8 @@ use stylo::stylesheets::{
 };
 use stylo::stylist::Stylist;
 use stylo::substitution::AttrTaint;
+use stylo::values::computed::easing::TimingFunction as ComputedTimingFunction;
+use stylo::values::specified::easing::TimingFunction;
 use stylo::values::{KeyframesName, SourceLocation};
 use stylo_atoms::Atom;
 use stylo_traits::ParsingMode;
@@ -357,6 +359,29 @@ impl StyleEngine {
 
     pub(crate) fn supports_property(&self, property: &str) -> bool {
         PropertyId::parse(property, &self.parser_context(CssRuleType::Style)).is_ok()
+    }
+
+    pub(crate) fn is_animatable_property(&self, property: &str) -> bool {
+        PropertyId::parse(property, &self.parser_context(CssRuleType::Keyframe))
+            .is_ok_and(|property| property.is_animatable())
+    }
+
+    pub(crate) fn parse_easing(&self, text: &str) -> Option<ComputedTimingFunction> {
+        let context = self.parser_context(CssRuleType::Style);
+        Parser::new(text)
+            .parse_entirely(|input| TimingFunction::parse(&context, input))
+            .ok()
+            .map(|easing| easing.to_computed_value_without_context())
+    }
+
+    pub(crate) fn keyframe_block<'d>(
+        &self,
+        declarations: impl IntoIterator<Item = CssDeclaration<'d>>,
+    ) -> Arc<Locked<PropertyDeclarationBlock>> {
+        Arc::new(
+            self.lock
+                .wrap(self.parse_declaration_block(declarations, CssRuleType::Keyframe)),
+        )
     }
 
     pub(crate) fn parse_style_update(

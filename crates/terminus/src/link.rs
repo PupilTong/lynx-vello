@@ -46,6 +46,9 @@ pub use crate::style::engine::{
 pub use crate::style::matched::{MatchedDeclaration, MatchedRule, MatchedSelector, MatchedStyles};
 pub use crate::style::pool::{MAX_STYLE_THREADS, StylePool, StylePoolError, StyleWorker};
 pub use crate::style::query::InvalidSelector;
+pub use crate::style::script_animation::{
+    AnimationError, EffectTiming, FillMode, PlaybackDirection, ScriptAnimationId, ScriptKeyframe,
+};
 pub use crate::svg::image::VectorDocument;
 pub use crate::tree::custom::{CustomElement, MethodCall, MethodError, MethodOutcome};
 pub use crate::tree::document::{Document, NodeId};

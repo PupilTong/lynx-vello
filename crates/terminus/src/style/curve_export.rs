@@ -1,8 +1,13 @@
 //! Exports one element's animation state as a curve the painter samples.
 //!
-//! The export is the element's whole stylo set, all or nothing, sampled with
-//! stylo's own code, so the painter cannot drift from the main thread's
-//! cascade.
+//! The export is the element's whole stylo set and all its script
+//! animations, all or nothing, each sampled with the code the main thread's
+//! cascade reads (stylo's for the CSS animations and transitions, the
+//! keyframe effect's for the script animations), so the painter cannot drift
+//! from the main thread's cascade. A script animation whose play waits for
+//! its start time is refused as an unanchored CSS animation is, and one whose
+//! easing leaves `[0, 1]` with a transform track is refused because the
+//! transform reach bounds only interpolation inside each keyframe interval.
 //!
 //! The curve is exact whenever, per exported property, either nothing
 //! contributed at the commit instant and offsets (the committed value is then
@@ -52,31 +57,46 @@ impl<T: Sync> Document<T> {
         let handle = driver.context_handle();
         let sets = handle.sets.read();
         let key = AnimationSetKey::new_for_non_pseudo(OpaqueNode(node.id().arena_key()));
-        let set = sets.get(&key)?;
+        let set = sets.get(&key);
         let live = |state: &AnimationState| {
             matches!(state, AnimationState::Pending | AnimationState::Running)
         };
+        let now = driver.now();
+        let scripts = driver.script.export(node.id(), now)?;
         if driver.carries(node.id())
-            && (set
-                .animations
-                .iter()
-                .any(|animation| live(&animation.state))
-                || set
-                    .transitions
-                    .iter()
-                    .any(|transition| live(&transition.state)))
+            && (!scripts.curves.is_empty()
+                || set.is_some_and(|set| {
+                    set.animations
+                        .iter()
+                        .any(|animation| live(&animation.state))
+                        || set
+                            .transitions
+                            .iter()
+                            .any(|transition| live(&transition.state))
+                }))
         {
             return None;
         }
 
-        let now = driver.now();
         let Animations {
             entries: animations,
             animated: [mut opacity, mut transform],
-            committed,
+            mut committed,
             mut steady,
-        } = exported_animations(driver, &key, node.id(), &set.animations, now)?;
-        let transitions = exported_transitions(driver, &key, &set.transitions)?;
+        } = match set {
+            Some(set) => exported_animations(driver, &key, node.id(), &set.animations, now)?,
+            None => Animations::default(),
+        };
+        let transitions = match set {
+            Some(set) => exported_transitions(driver, &key, &set.transitions)?,
+            None => Vec::new(),
+        };
+        opacity |= scripts.animated[0];
+        transform |= scripts.animated[1];
+        for property in 0..2 {
+            committed[property] |= scripts.contributes[property];
+            steady[property] |= scripts.contributes[property];
+        }
         let transitioned = |longhand: LonghandId| {
             transitions.iter().any(|transition| {
                 transition.property_animation.property_id()
@@ -116,10 +136,12 @@ impl<T: Sync> Document<T> {
             .iter()
             .filter_map(|(animation, _)| animation.expires_at())
             .chain(transitions.iter().map(transition_end))
+            .chain(scripts.expires_at)
             .reduce(f64::min);
         Some(ExportedComposite {
             curve: CompositeCurve {
                 animations: animations.into_boxed_slice(),
+                scripts: scripts.curves.into_boxed_slice(),
                 transitions: transitions.into_boxed_slice(),
                 committed_at: now,
                 expires_at,
@@ -131,6 +153,7 @@ impl<T: Sync> Document<T> {
     }
 }
 
+#[derive(Default)]
 struct Animations {
     entries: Vec<(Animation, Timeline)>,
     animated: [bool; 2],

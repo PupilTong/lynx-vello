@@ -810,6 +810,7 @@ impl<T> Document<T> {
             .remove(&OpaqueNode(id.arena_key()))
             .is_some();
         self.animations.forget(&[id]);
+        self.forget_script_animations(&[id]);
         if !self.intersections.is_empty() {
             self.intersections.forget_node(id);
         }
