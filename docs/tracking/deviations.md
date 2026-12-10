@@ -4090,6 +4090,62 @@ consequential choice about whether to follow the spec or the quirk.
   arriving meanwhile queue behind them, and a later listener hears none of
   them. A card's own `emit`, `toggle` and `trigger` and the performance
   entries are not kept.
+- **`lynx.createIntersectionObserver` follows web-core** (2026-12-10;
+  `crates/bobcat-core/docs/events.md`). The main thread runs web-core's
+  `IntersectionObserverService`
+  (`packages/web-platform/web-core/ts/client/mainthread/IntersectionObserverService.ts`)
+  over the engine's W3C observers, and the background thread lynx-core's
+  `IntersectionObserverManager`/`IntersectionObserver`
+  (`lynx/js_libraries/lynx-core/src/modules/nativeModules/intersectionObserver.ts`)
+  over web-core's built-in `NativeModules.IntersectionObserverModule`
+  (`background-apis/createIntersectionObserverModule.ts`): its threshold
+  normalization and `+1e-7` thresholds, its `initialRatio` and
+  `hasCrossedThreshold` notify rule, an intersection only with a positive
+  area, its margin grammar (`rpx` is 0), its selector rule and its payload.
+  Where native Lynx (Android `LynxIntersectionObserver.java`, iOS
+  `LynxUIIntersectionObserver.mm`) differs from web-core, and so from this
+  engine:
+  - *Selectors.* Native matches `#id` as an exact id string, or an integer
+    UI sign; web-core takes any CSS selector that starts with `#`, or
+    `^\d+$` as a unique id. Native's `relativeTo` ignores the whole call,
+    margins included, for a selector without `#`.
+  - *Scope.* Native resolves the component container once, at creation, and
+    skips nested components; its global fallback with duplicate ids follows
+    hash-map order. web-core scopes at each `observe`, nested components
+    included, and falls back in document order.
+  - *`observeAll`* is unimplemented on native (first match only); web-core
+    observes every match under one `callbackId`.
+  - *Margins.* Native reads `px`, `rpx` and `ppx`; a bare number is physical
+    pixels on Android and points on iOS, and `%` is misread (Android N/100,
+    iOS N pt). web-core takes `px` and `%` of the root only; `rpx` is 0.
+  - *Thresholds.* Native uses the array as given, so `[]` never notifies
+    again; web-core filters to [0, 1], sorts, dedupes, and turns `[]` into
+    `[0]`. iOS truncates `initialRatio` to an integer.
+  - *Root.* Native uses the root's full bounds and clips against it only
+    when the target's ancestor walk reaches it; `relativeToScreen` is
+    sticky there, so a later `relativeToViewport` still uses the screen.
+    web-core uses the W3C root rectangle and replaces the root at each call.
+  - *Coordinates.* Android reports screen-absolute physical pixels in every
+    mode; iOS LynxView-relative points truncated to integers, plus a
+    `relativeToId` key; web-core LynxView-relative CSS px.
+  - *Visibility and clipping.* Native treats a hidden, alpha < 0.01 or
+    detached target or ancestor as not intersecting, and clips only by
+    ancestors hidden on both axes; web-core ignores opacity and visibility
+    and clips by every W3C clipping ancestor.
+  - *Timing.* Native checks synchronously at `observe`, then after each
+    layout and on `scroll`/`scrolltoupper`/`scrolltolower` events (or a
+    50 ms poll under `enableNewIntersectionObserver`); web-core, and this
+    engine, at every rendering update.
+  - *Native only.* The `__enableGlobalEvent` option (a global
+    `onIntersectionObserver` event instead of the callback) and the
+    element-level `intersection-observers` attribute with the `intersection`
+    event. Neither is built.
+- **`relativeToScreen` observes against the view's viewport** (2026-12-10;
+  `packages/bobcat-element/src/intersection-observer.ts`). The engine does
+  not know where its view sits on a screen, so `relativeToScreen` takes the
+  implicit root, the view's viewport, as `relativeToViewport` does. web-core
+  roots it at the browser's viewport, where a `<lynx-view>` smaller than the
+  page or scrolled with it sees a different rect.
 - **The Canvas 2D host members depart from HTML in these places**
   (2026-11-19; `crates/bobcat-core/docs/canvas.md`,
   `docs/terminus-architecture.md` "Canvas 2D context"). The engine gives
@@ -4201,8 +4257,11 @@ consequential choice about whether to follow the spec or the quirk.
   `invoke('boundingClientRect')` does not** (user-directed 2026-10-08). The
   observer is bucket 1 — web-core delegates to the browser's
   `IntersectionObserver`, whose rects are `getBoundingClientRect()`'s and so
-  transformed — and native's platform observers ignore transforms unless
-  `enableTransformForPositionCalculation` is on. **Decision: follow the
+  transformed — and native's Android observer ignores transforms unless
+  `enableTransformForPositionCalculation` is on
+  (`LynxObserverManager.java:371-383`); iOS measures with UIKit's
+  `convertRect:toView:` (`LynxUI.m:1398`), whose handling of transforms the
+  Lynx sources do not show. **Decision: follow the
   browser** for the observer (a 100px target under `translateX(500px)` in a
   300px viewport is not intersecting) and keep the earlier engine-path
   decision for `boundingClientRect`, so the two readbacks of one element can

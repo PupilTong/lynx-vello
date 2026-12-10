@@ -41,6 +41,7 @@ use crate::esm::{
 };
 use crate::link::{ACTIVE_ROUTE, BOUNDARY_ROUTE, InputEventPayload, ViewNotice, ViewOutbox};
 use crate::main::exposure::{Exposure, is_exposure_attribute};
+use crate::main::intersection::{self, RealmIntersections};
 use crate::main::layout_change::{
     LAYOUT_CHANGE_EVENT, LayoutChangeObserver, LayoutEventRegistration, TEXT_LAYOUT_EVENT,
 };
@@ -779,6 +780,7 @@ struct DocumentSlot {
     videos: Videos,
     autoplays: Autoplays,
     exposure: Exposure,
+    intersections: RealmIntersections,
     layout_change: LayoutChangeObserver,
     text_selection_reports: SelectionReports,
     removals: u32,
@@ -849,6 +851,7 @@ impl DocumentSlot {
             videos: Videos::default(),
             autoplays: Autoplays::default(),
             exposure: Exposure::new(),
+            intersections: RealmIntersections::default(),
             layout_change: LayoutChangeObserver::default(),
             text_selection_reports: SelectionReports::default(),
             removals: 0,
@@ -1043,6 +1046,7 @@ impl DocumentSlot {
         let Some(document) = self.document.as_mut() else {
             return;
         };
+        self.intersections.forget_realm(document, key);
         let changes: SmallVec<[(Arc<str>, RegistrationChange); 4]> = document
             .remove_listeners_of(key)
             .into_iter()
@@ -1235,6 +1239,69 @@ impl DocumentSlot {
             on,
             send_event,
             nodes,
+        )
+    }
+
+    fn create_intersection_observer(
+        &mut self,
+        function: &str,
+        realm: ListenerKey,
+        root: Option<terminus::link::NodeId>,
+        root_margin: terminus::link::IntersectionMargin,
+        thresholds: Vec<f64>,
+    ) -> Result<u32, String> {
+        let Self {
+            document,
+            intersections,
+            ..
+        } = self;
+        intersections.create(
+            function,
+            document.as_mut().expect(DOCUMENT_EXISTS),
+            realm,
+            root,
+            root_margin,
+            thresholds,
+        )
+    }
+
+    fn observe_intersection(
+        &mut self,
+        function: &str,
+        realm: ListenerKey,
+        observer: u32,
+        target: terminus::link::NodeId,
+    ) -> Result<(), String> {
+        let Self {
+            document,
+            intersections,
+            ..
+        } = self;
+        intersections.observe(
+            function,
+            document.as_mut().expect(DOCUMENT_EXISTS),
+            realm,
+            observer,
+            target,
+        )
+    }
+
+    fn drop_intersection_observer(
+        &mut self,
+        function: &str,
+        realm: ListenerKey,
+        observer: u32,
+    ) -> Result<(), String> {
+        let Self {
+            document,
+            intersections,
+            ..
+        } = self;
+        intersections.drop_observer(
+            function,
+            document.as_mut().expect(DOCUMENT_EXISTS),
+            realm,
+            observer,
         )
     }
 
@@ -2423,16 +2490,21 @@ impl MainThreadRuntime {
         &mut self,
         js: &mut ScriptRuntime,
     ) -> Vec<MainThreadError> {
-        self.slot
-            .borrow_mut()
-            .document_mut()
-            .notify_intersection_observers();
+        let deliveries = {
+            let mut slot = self.slot.borrow_mut();
+            slot.document_mut().notify_intersection_observers();
+            slot.intersections.take_deliveries()
+        };
+        let mut failures = Vec::new();
+        let delivered = self.deliver_intersections(js, deliveries, &mut failures);
         let mut changes = self.slot.borrow().exposure.take_changes();
         if changes.is_empty() {
-            return Vec::new();
+            if delivered && let Err(error) = self.finish_batch(js, failures.is_empty()) {
+                failures.push(error);
+            }
+            return failures;
         }
         let timestamp = self.timeline_milliseconds();
-        let mut failures = Vec::new();
         for change in changes.iter().filter(|change| change.element_event) {
             let name = if change.appeared {
                 APPEAR_EVENT
@@ -2491,6 +2563,52 @@ impl MainThreadRuntime {
             failures.push(error);
         }
         failures
+    }
+
+    fn deliver_intersections(
+        &mut self,
+        js: &mut ScriptRuntime,
+        deliveries: Vec<(u32, Vec<terminus::link::IntersectionObserverEntry>)>,
+        failures: &mut Vec<MainThreadError>,
+    ) -> bool {
+        let mut called: SmallVec<[RealmId; 2]> = SmallVec::new();
+        for (observer, entries) in deliveries {
+            let Some(key) = self.slot.borrow().intersections.owner(observer) else {
+                continue;
+            };
+            let realm = RealmId::from_listener_key(key);
+            let bytes = intersection::encode_entries(&entries);
+            let arguments = [
+                HostArgument::Number(f64::from(observer)),
+                HostArgument::Bytes(&bytes),
+            ];
+            let Some(result) = self.core.call_module_export_before_operation(
+                js,
+                realm,
+                Export::IntersectionEntries,
+                &arguments,
+            ) else {
+                continue;
+            };
+            if !called.contains(&realm) {
+                called.push(realm);
+            }
+            if let Err(error) = result {
+                failures.push(MainThreadError::from_engine(
+                    "delivering intersection observer entries",
+                    error,
+                ));
+            }
+        }
+        for &realm in &called {
+            if let Some(Err(error)) = self.core.checkpoint_after_calls(js, realm) {
+                failures.push(MainThreadError::from_engine(
+                    "delivering intersection observer entries",
+                    error,
+                ));
+            }
+        }
+        !called.is_empty()
     }
 
     #[cfg(test)]
@@ -2933,6 +3051,7 @@ impl DocumentHost {
             timing,
         )?;
         pipelines::install_realm_members(engine, &self.slot, timing)?;
+        install_intersection_members(engine, &self.slot, key, retired.clone())?;
         install_event_members(engine, &self.slot, key, retired, &self.realms, &self.outbox)?;
         style_sheets::install_styles(engine, &self.slot, &self.outbox, self.thread.clone())?;
         install_startup_strings(engine, startup)
@@ -3755,6 +3874,57 @@ fn install_exposure_members(
     Ok(())
 }
 
+fn install_intersection_members(
+    engine: &mut ScriptEngine,
+    handle: &Rc<RefCell<DocumentSlot>>,
+    key: ListenerKey,
+    retired: Option<Rc<Cell<bool>>>,
+) -> Result<(), MainThreadError> {
+    let tree = Rc::clone(handle);
+    let closed = retired.clone();
+    install(engine, "createIntersectionObserver", 3, move |arguments| {
+        const NAME: &str = "bobcat-internal:host.createIntersectionObserver";
+        let root = match argument(arguments, 0) {
+            HostArgument::Number(-1.0) => None,
+            _ => Some(node_id_argument(NAME, arguments, 0)?),
+        };
+        let margin = intersection::root_margin(NAME, bytes_argument(NAME, arguments, 1)?)?;
+        let thresholds = intersection::thresholds(NAME, bytes_argument(NAME, arguments, 2)?)?;
+        if closed.as_ref().is_some_and(|closed| closed.get()) {
+            return Ok(HostValue::Number(0.0));
+        }
+        let observer = borrow_slot(NAME, &tree)?
+            .create_intersection_observer(NAME, key, root, margin, thresholds)?;
+        Ok(HostValue::Number(f64::from(observer)))
+    })?;
+
+    let tree = Rc::clone(handle);
+    let closed = retired.clone();
+    install(engine, "observeIntersection", 2, move |arguments| {
+        const NAME: &str = "bobcat-internal:host.observeIntersection";
+        if closed.as_ref().is_some_and(|closed| closed.get()) {
+            return Ok(HostValue::Undefined);
+        }
+        let observer = intersection_observer_argument(NAME, arguments, 0)?;
+        let target = node_id_argument(NAME, arguments, 1)?;
+        borrow_slot(NAME, &tree)?.observe_intersection(NAME, key, observer, target)?;
+        Ok(HostValue::Undefined)
+    })?;
+
+    let tree = Rc::clone(handle);
+    install(engine, "dropIntersectionObserver", 1, move |arguments| {
+        const NAME: &str = "bobcat-internal:host.dropIntersectionObserver";
+        if retired.as_ref().is_some_and(|retired| retired.get()) {
+            return Ok(HostValue::Undefined);
+        }
+        let observer = intersection_observer_argument(NAME, arguments, 0)?;
+        borrow_slot(NAME, &tree)?.drop_intersection_observer(NAME, key, observer)?;
+        Ok(HostValue::Undefined)
+    })?;
+
+    Ok(())
+}
+
 fn style_declarations_from_args<'a>(
     function: &str,
     arguments: &'a [HostArgument<'a>],
@@ -3826,7 +3996,7 @@ fn borrow_slot<'a>(
         .map_err(|_| format!("{function} cannot re-enter the element tree"))
 }
 
-fn validate_live_element<'a>(
+pub(crate) fn validate_live_element<'a>(
     document: &'a LynxDocument,
     function: &str,
     node: terminus::link::NodeId,
@@ -3930,7 +4100,7 @@ const MAX_EXACT_INTEGER: f64 = 9_007_199_254_740_992.0;
     clippy::cast_precision_loss,
     reason = "a packed handle is built to stay inside f64's exact-integer range"
 )]
-fn packed_node_id(node: terminus::link::NodeId) -> f64 {
+pub(crate) fn packed_node_id(node: terminus::link::NodeId) -> f64 {
     node.to_bits() as f64
 }
 
@@ -4009,6 +4179,41 @@ fn node_ids_argument(
         ids.push(parse_node_id_f64(function, value, index)?);
     }
     Ok(ids)
+}
+
+fn bytes_argument<'a>(
+    function: &str,
+    arguments: &[HostArgument<'a>],
+    index: usize,
+) -> Result<&'a [u8], String> {
+    match argument(arguments, index) {
+        HostArgument::Bytes(bytes) => Ok(bytes),
+        _ => Err(format!(
+            "{function} expects an ArrayBuffer for argument {index}"
+        )),
+    }
+}
+
+fn intersection_observer_argument(
+    function: &str,
+    arguments: &[HostArgument<'_>],
+    index: usize,
+) -> Result<u32, String> {
+    match argument(arguments, index) {
+        HostArgument::Number(value)
+            if value.fract() == 0.0 && (1.0..=f64::from(u32::MAX)).contains(&value) =>
+        {
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "an integer in 1..=u32::MAX"
+            )]
+            Ok(value as u32)
+        }
+        _ => Err(format!(
+            "{function} expects an intersection observer number for argument {index}"
+        )),
+    }
 }
 
 fn flag_argument(

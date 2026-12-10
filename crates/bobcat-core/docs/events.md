@@ -248,9 +248,9 @@ the listener table's `RegistrationChange::{FirstAdded, LastRemoved}` are
 (`DocumentSlot::publish_route_changes`, `ViewOutbox::set_name_routed`).
 
 A second engine-decided path is the **W3C IntersectionObserver primitive**
-(`crates/terminus/src/visual/intersection/`, user-directed 2026-10-08, Rust-only:
-no `IntersectionObserver` global and no `lynx.createIntersectionObserver`
-yet). The page's epilogue runs `Document::update_intersection_observations`
+(`crates/terminus/src/visual/intersection/`, user-directed 2026-10-08; no
+`IntersectionObserver` global). The page's epilogue runs
+`Document::update_intersection_observations`
 right after its commit — whether or not that commit built a frame, because a
 scroll adopted inside the encode window commits nothing and still moves every
 answer — and, when a registration crossed a threshold, posts one fresh entry
@@ -259,12 +259,62 @@ each observer's boxed `IntersectionEventHandler` is called in creation order
 (`dyn`, user ruling 2026-10-10, for simplicity). An engine component's
 observer carries `ElementHandler(node)`, which calls its
 `CustomElement::intersections_changed` hook, one reaction scope per call, and
-is bound to the element; the MTS binding's handler will queue
-`(observer, entries)` on a runtime queue the same entry drains into the realm
-after the loop. The update is the spec's §3.2.10 pass — threshold index and
+is bound to the element; a realm's observer carries the binding's handler
+below. The update is the spec's §3.2.10 pass — threshold index and
 `isIntersecting` compared with the registration's previous pair — over
 transform-aware, clip-aware geometry; see `docs/terminus-architecture.md`
 "Intersection observations".
+
+**The realm binding** (`crates/bobcat-core/src/main/intersection.rs`) gives
+every MTS realm, the page's and each `frame` card's, observers of its own over
+that primitive, W3C-shaped and with nothing of Lynx in it: three
+`bobcat-internal:host` members, `createIntersectionObserver(root, margins,
+thresholds)` (root a node id or `-1` for the implicit root, the view's
+viewport; the root margin as eight `f64`s, a length and a unit, `0` px or `1`
+%, per side in top, right, bottom, left order; the thresholds as `f64`s; the
+target margin stays zero), `observeIntersection(observer, node)` and
+`dropIntersectionObserver(observer)`. `DocumentSlot` keeps them in a
+`RealmIntersections`, each under the `ListenerKey` of the realm that created
+it: a member refuses an observer of another realm, an unknown or dropped
+one, a root or target that is not a live element and a threshold outside 0
+to 1 with an error the realm throws, before any `terminus` assertion is
+reached, and `DocumentSlot::forget_realm` drops every observer of the realm
+it forgets; in a retired card realm the members do nothing. The handler only
+queues `(observer, entries)`; the intersection delivery entry
+(`MainThreadRuntime::notify_intersection_observers`) drains that queue right
+after the primitive's loop and before exposure, and makes one
+`__BobcatIntersections(observer, entries)` call (`Export::IntersectionEntries`,
+`bobcat:intersection-observer`) per delivery in the realm that owns the
+observer — `entries` an `ArrayBuffer` of sixteen `f64`s per entry: the
+target's node id, `isIntersecting`, the ratio, the time, then the root
+bounds, the bounding client rect and the intersection rect, each as x, y,
+width, height. A delivery whose observer was dropped meanwhile, or whose
+realm is gone, is skipped. The calls run without a checkpoint of their own,
+and the entry then checkpoints each realm it called once, as it does for the
+exposure records; a call that throws is collected as the entry's
+`ListenerFailed`.
+
+**`lynx.createIntersectionObserver`** is a bucket-2 adapter over the binding,
+web-core's: `bobcat:intersection-observer-module` on the BTS holds web-core's
+built-in `NativeModules.IntersectionObserverModule`, there before the
+embedder's table is assigned over it, so an embedder module of that name
+replaces it, and lynx-core's `IntersectionObserverManager` and
+`IntersectionObserver` classes, which `lynx.createIntersectionObserver` (also
+`app._apiList`'s) and `app.onIntersectionObserverEvent` are written over.
+Each module call is posted to the main thread as an `intersectionObserver`
+runtime message, which `bobcat:runtime` hands `bobcat:intersection-observer`,
+the port of web-core's `IntersectionObserverService`: threshold
+normalization with the `+1e-7` thresholds it observes with, `initialRatio`
+against a target's first entry, `hasCrossedThreshold` for the rest, an
+intersection only with a positive area, web-core's margin grammar, selector
+resolution through `bobcat:element`'s `__BobcatQueryNodes` (a `#` selector
+over the page, any other a unique id), a host observer built at the first
+`observe` that finds a target and rebuilt by a later `relativeTo*`, and one
+`intersectionObserverEvent` runtime message to the BTS per entry its rule
+lets through, with web-core's payload. `relativeToViewport` and
+`relativeToScreen` both observe against the implicit root, every
+`componentId` scopes to the page, and the realm's `__DestroyLifetime` drops
+every host observer; the deviations are in `docs/tracking/deviations.md`.
 
 **Lynx exposure** (`crates/bobcat-core/src/main/exposure.rs`, user-directed
 2026-10-11) is the first consumer of that primitive, and a bucket-2 adapter

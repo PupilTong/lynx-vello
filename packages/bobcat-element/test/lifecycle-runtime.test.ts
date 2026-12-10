@@ -32,6 +32,21 @@ rstest.mockRequire("bobcat:element", () => ({
 
 rstest.mockRequire("bobcat:event-target", () => eventTarget);
 rstest.mockRequire("bobcat:cross-thread-context", () => crossThreadContext);
+// The BTS half is pure, so the real module stands in for itself; the main
+// thread's service is stood in for, since this suite pins only what crosses
+// between the two runtimes: the commands it is handed, and the entries its
+// sink sends back.
+import * as intersectionObserverModule from "../src/intersection-observer-module.ts";
+import type { IntersectionSink } from "../src/intersection-observer.ts";
+rstest.mockRequire("bobcat:intersection-observer-module", () => intersectionObserverModule);
+const handleIntersectionCommand = rstest.fn();
+const disposeIntersectionObservers = rstest.fn();
+let intersectionSink: IntersectionSink | undefined;
+rstest.mockRequire("bobcat:intersection-observer", () => ({
+  handleIntersectionCommand,
+  disposeIntersectionObservers,
+  installIntersectionSink: (send: IntersectionSink) => { intersectionSink = send; },
+}));
 // The BTS runtime imports the worker realm's global scope for its effect,
 // which this suite stands in for on the global itself.
 rstest.mockRequire("bobcat:worker", () => ({}));
@@ -1269,6 +1284,49 @@ describe("runtime events and diagnostics", () => {
     ]);
   });
 
+  it("routes lynx.createIntersectionObserver's commands to the main thread and its entries back", async () => {
+    const start = toMain.length;
+    const heard = rstest.fn();
+    const created = bts.createIntersectionObserver({componentId: "card"}, {thresholds: [0.5]});
+    expect(created.relativeToViewport({top: 10})).toBe(created);
+    created.observe("#t", heard);
+    expect(toMain.slice(start)).toEqual([
+      {bobcat: "runtime", method: "intersectionObserver", command: {type: "create", observerId: 0,
+        componentId: "card", options: {thresholds: [0.5], initialRatio: 0, observeAll: false}}},
+      {bobcat: "runtime", method: "intersectionObserver", command: {type: "relativeToViewport",
+        observerId: 0, margins: {left: 0, right: 0, top: 10, bottom: 0}}},
+      {bobcat: "runtime", method: "intersectionObserver", command: {type: "observe",
+        observerId: 0, selector: "#t", callbackId: 0}},
+    ]);
+    for (let index = 0; index < 3; index++) await deliverToMain();
+    expect(handleIntersectionCommand.mock.calls.map(([command]) => command.type))
+      .toEqual(["create", "relativeToViewport", "observe"]);
+
+    const payload = {
+      relativeRect: {left: 0, right: 400, top: 0, bottom: 300},
+      boundingClientRect: {left: 0, right: 100, top: 0, bottom: 80},
+      intersectionRect: {left: 0, right: 100, top: 0, bottom: 80},
+      intersectionRatio: 1, isIntersecting: true, time: 0, observerId: "t",
+    };
+    intersectionSink!(0, 0, payload);
+    const event = toBackground.pop();
+    expect(event).toEqual({bobcat: "runtime", method: "intersectionObserverEvent",
+      observerId: 0, callbackId: 0, payload});
+    await receiveInBackground({data: event});
+    expect(heard).toHaveBeenCalledExactlyOnceWith(payload);
+
+    created.disconnect();
+    expect(toMain.at(-1)).toEqual({bobcat: "runtime", method: "intersectionObserver",
+      command: {type: "disconnect", observerId: 0}});
+    await deliverToMain();
+    expect(handleIntersectionCommand.mock.calls.at(-1)).toEqual([{type: "disconnect", observerId: 0}]);
+    intersectionSink!(0, 0, payload);
+    await receiveInBackground({data: toBackground.pop()});
+    expect(heard).toHaveBeenCalledTimes(1);
+    expect(bts.getApp()._apiList["createIntersectionObserver"]).toBe(bts.createIntersectionObserver);
+    expect(() => Reflect.apply(bts.createIntersectionObserver, undefined, [])).toThrow(TypeError);
+  });
+
   it("reports both realms' diagnostics directly, with severity, values and Error stacks", async () => {
     reportedErrors.mockClear();
     consoleMessages.mockClear();
@@ -1384,6 +1442,7 @@ it("waits for the JS disposal acknowledgement before terminating the Worker", as
     throw Error("BTS destroy");
   };
   const disposing = mts.__BobcatDispose();
+  expect(disposeIntersectionObservers).toHaveBeenCalled();
   mts.lynx.getEngine().dispatchEvent({type: "__DestroyLifetime"});
   expect(toBackground).toEqual([{bobcat: "runtime", method: "dispose"}]);
   expect(worker.terminate).not.toHaveBeenCalled();
