@@ -675,7 +675,12 @@ Rulings and limits to know before touching it:
   never a Stylo `ElementState`, never a restyle trigger. `seldon` sees it only
   as `CoreStyle::skips_contents`. A relevance flip reveals inside the same
   commit (`crates/terminus/src/visual/relevance.rs`, at most four build passes
-  under one commit id), so no frame is published with a reveal pending.
+  under one commit id), so no frame is published with a reveal pending. A flip
+  of a box skipping cannot change — size-contained by its own style with no
+  remembered size, empty, an unsized flex, linear or relative box, `overflow:
+  clip`, no transform animation (`skipping_moves_nothing`) — queues its event
+  and invalidates nothing, so it costs no pass (`docs/terminus-architecture.md`,
+  "Visual order, paint and the committed frame").
 - Animations and transitions inside **skipped contents** are frozen
   (css-contain-2 §4): the driver carries their start times by each tick's
   interval rather than stepping them, the skipping element's own animations are

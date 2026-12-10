@@ -511,7 +511,7 @@ impl<T> TreeArenas<T> {
 }
 
 #[inline]
-fn lays_out_as_empty_leaf<T>(tree: &TreeArenas<T>, node: NodeSlot) -> bool {
+pub(crate) fn lays_out_as_empty_leaf<T>(tree: &TreeArenas<T>, node: NodeSlot) -> bool {
     tree.children(node).next().is_none()
         && matches!(tree.style(node).aspect_ratio().ratio, PreferredRatio::None)
 }

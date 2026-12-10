@@ -935,7 +935,26 @@ reaches, independently of the item list: a `visibility: hidden` element emits
 no item and still has to be determined, or its `visibility: visible` contents
 would never lay out. A flip invalidates layout through the ordinary relayout
 machinery and the frame is rebuilt under the same commit id, at most four
-times. A later pass asks the elements no pass has decided yet and asks again
+times. The exception is a flip of a box that skipping cannot change
+(`skipping_moves_nothing`): its change is still queued, but it invalidates
+nothing, and a pass whose flips are all of that kind ends the loop. Such a box
+is size-contained by its own `contain` or `container-type` and has no last
+remembered size, so its `contain-intrinsic-size` lengths size it whether it
+skips or not. It is not replaced, and it is a flex, linear or relative box
+the layout host lays out as an empty leaf when it does not skip
+(`lays_out_as_empty_leaf`: no box children, no `aspect-ratio`), with no
+`width` or `height`, no non-zero minimum and no maximum, so nothing inside
+lays out or paints and the host's skipped-contents path and its empty-leaf
+path give it the same border box. The two paths can still
+disagree on its content box when a stretch or a flex size is below its
+intrinsic size, so its overflow must be `clip` on both axes and it must run no
+transform animation: then no reader sees the content box (a parent adds a
+child's content box to its scrollable overflow only for `overflow: visible`,
+and only a scroll container or a transform curve's extent reads its own). The
+frame built before such a flip is the frame the next build would make, but for
+the empty clip scope that a box which does not skip enters. A lazy `<list>`'s
+placeholders are such boxes (`crates/bobcat-core/src/main/tree/list.rs`).
+A later pass asks the elements no pass has decided yet and asks again
 the ones an earlier pass confirmed skipped — a reveal swaps a box's
 `contain-intrinsic-size` for its real size and moves every box after it — but
 only whether they are now relevant, so each element's bit still moves at most

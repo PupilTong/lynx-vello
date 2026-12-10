@@ -28,6 +28,7 @@ use seldon::tree::LayoutSlot;
 use stylo::properties::ComputedValues;
 use stylo::servo_arc::Arc;
 
+pub(crate) use self::host::lays_out_as_empty_leaf;
 pub(crate) use self::style::{
     DisplayMode, StyleView, box_parent, converts_tail_color, display_mode,
     establishes_absolute_containing_block, establishes_fixed_containing_block, generates_no_box,

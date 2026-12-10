@@ -811,6 +811,18 @@ impl CornerRadii {
     }
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static FRAME_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn frame_builds_during(pass: impl FnOnce()) -> usize {
+    FRAME_BUILDS.with(|count| count.set(0));
+    pass();
+    FRAME_BUILDS.with(std::cell::Cell::get)
+}
+
 impl<T: Sync> Document<T> {
     #[cfg(test)]
     pub(crate) fn build_paint_order(&mut self) -> PaintOrder {
@@ -821,6 +833,8 @@ impl<T: Sync> Document<T> {
     }
 
     fn build_frame(&mut self) -> PaintOrder {
+        #[cfg(test)]
+        FRAME_BUILDS.with(|count| count.set(count.get() + 1));
         self.record_svg_roots();
         let (scratch, buffers) = {
             let painter = self.painter.get_mut();

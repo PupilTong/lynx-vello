@@ -33,14 +33,14 @@
 //! `terminus`; when one arrives it belongs beside the geometric test in
 //! [`Document::determine_relevance`], never instead of it.
 //!
-//! A pass that flips nothing ends the render, so an idle document builds
-//! once. A reveal moves every box after it, so a later pass asks the skipped
-//! boxes again, but nothing this render revealed or newly skipped is asked
-//! again ([`Freshness`]): each bit moves at most once per commit and the loop
-//! ends. [`RELEVANCE_PASSES`] caps the builds; a frame published at the cap
-//! says so ([`Document::relevance_pending`]) and the next frame tick
-//! continues, as HTML's rendering update lets a determination "take[s] effect
-//! at the next rendering opportunity".
+//! A pass that flips nothing ends the render, so an idle document builds once, and so does a
+//! pass whose flips are all of boxes skipping cannot change (sized by their own containment,
+//! empty, clipped: `skipping_moves_nothing`), which queue their changes and invalidate nothing.
+//! A reveal moves every box after it, so a later pass asks the skipped boxes again, but nothing
+//! this render revealed or newly skipped is asked again ([`Freshness`]): each bit moves at most
+//! once per commit and the loop ends. [`RELEVANCE_PASSES`] caps the builds; a frame published at
+//! the cap says so ([`Document::relevance_pending`]) and the next frame tick continues, as HTML's
+//! rendering update lets a determination "take[s] effect at the next rendering opportunity".
 //!
 //! The `contentvisibilityautostatechange` event (§4.4) reports a change in
 //! skipping, not in relevance, which makes the spec's initial state fall out
@@ -48,11 +48,14 @@
 //! are queued for the host and never delivered inside the commit that
 //! produced them, because the spec dispatches the event "by posting a task".
 
+use seldon::style::containment::effective_containment;
+use seldon::style::{Contain, MaxSize, Overflow, StyleSize};
 use smallvec::SmallVec;
 
 use crate::layout::relevance::{Freshness, Relevance};
+use crate::layout::{DisplayMode, StyleView, lays_out_as_empty_leaf};
 use crate::paint::walker::CullPlan;
-use crate::tree::document::{Document, NodeId};
+use crate::tree::document::{Document, NodeId, NodeSlot, TreeArenas};
 use crate::visual::{AutoBox, PaintOrder};
 
 pub(crate) const RELEVANCE_PASSES: u32 = 4;
@@ -98,7 +101,9 @@ impl<T: Sync> Document<T> {
             }
             let state = Relevance::of(relevant);
             if self.arenas_mut().determine_relevance(slot, state) {
-                scratch.flips.push(auto.node);
+                if !skipping_moves_nothing(self.arenas(), slot) {
+                    scratch.flips.push(auto.node);
+                }
                 self.content_visibility_changes
                     .push(ContentVisibilityChange {
                         node: auto.node,
@@ -159,6 +164,47 @@ impl<T: Sync> Document<T> {
     pub(crate) fn settle_relevance(&mut self) {
         self.arenas_mut().settle_relevance();
     }
+}
+
+fn skipping_moves_nothing<T>(tree: &TreeArenas<T>, slot: NodeSlot) -> bool {
+    let node = tree.at(slot);
+    let Some(view) = StyleView::try_of(node) else {
+        return false;
+    };
+    let style = view.values();
+    let position = style.get_position();
+    let auto = |size: &StyleSize| matches!(size, StyleSize::Auto);
+    let floorless = |size: &StyleSize| match size {
+        StyleSize::Auto => true,
+        StyleSize::LengthPercentage(length) => length
+            .0
+            .to_length()
+            .is_some_and(|length| length.px() == 0.0),
+        _ => false,
+    };
+    !node.is_replaced()
+        && !node.animates_transform()
+        && matches!(
+            view.display_mode(),
+            DisplayMode::Flex | DisplayMode::Linear | DisplayMode::Relative
+        )
+        && lays_out_as_empty_leaf(tree, slot)
+        && auto(&position.width)
+        && auto(&position.height)
+        && floorless(&position.min_width)
+        && floorless(&position.min_height)
+        && matches!(position.max_width, MaxSize::None)
+        && matches!(position.max_height, MaxSize::None)
+        && *style.get_overflow_x() == Overflow::Clip
+        && *style.get_overflow_y() == Overflow::Clip
+        && effective_containment(
+            *style.get_contain(),
+            *style.get_content_visibility(),
+            false,
+            *style.get_container_type(),
+        )
+        .contains(Contain::SIZE)
+        && tree.committed_box(slot).remembered.is_empty()
 }
 
 impl<T> Document<T> {
