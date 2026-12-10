@@ -131,7 +131,10 @@ type and depends only on `bytes`, `http`, `url`, `serde_json`, `thiserror`,
   and inserts what it compiled into; and the persistence a resource system
   puts behind it — `preload(SourceDigest)` admits every stored variant of a
   source before its text is delivered, `flush` writes what was inserted
-  since. Two drivers share the tier's IO-free decisions (one index type
+  since. An admitted artifact is read once: the first `get` of it takes it
+  out of memory, because the engine copies what it reads, and the store
+  keeps it, so the next delivery of the text preloads it again. One an
+  engine `insert`s stays until the budget trims it. Two drivers share the tier's IO-free decisions (one index type
   whose methods answer the IO to do and take its result): both
   `ArtifactCache<S: Store>` and `AsyncArtifactCache<A: AsyncStore>` release
   the index lock across every `Store`/`AsyncStore` IO call (and across

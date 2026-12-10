@@ -102,6 +102,7 @@ struct State {
 struct Resident {
     artifact: Bytes,
     last_used: u64,
+    once: bool,
 }
 
 impl State {
@@ -110,7 +111,7 @@ impl State {
         self.clock
     }
 
-    fn keep(&mut self, name: Name, artifact: Bytes) -> bool {
+    fn keep(&mut self, name: Name, artifact: Bytes, once: bool) -> bool {
         if let Some(previous) = self.entries.remove(&name) {
             self.used -= previous.artifact.len();
         }
@@ -125,6 +126,7 @@ impl State {
             Resident {
                 artifact,
                 last_used,
+                once,
             },
         );
         self.trim(Some(name));
@@ -221,6 +223,11 @@ impl Artifacts {
         let mut state = self.state();
         let stamp = state.tick();
         let resident = state.entries.get_mut(&(engine, key))?;
+        if resident.once {
+            let artifact = resident.artifact.clone();
+            state.remove((engine, key));
+            return Some(artifact);
+        }
         resident.last_used = stamp;
         Some(resident.artifact.clone())
     }
@@ -233,7 +240,7 @@ impl Artifacts {
     pub fn insert(&self, engine: EngineId, key: ArtifactKey, artifact: Bytes) {
         let name = (engine, key);
         let mut state = self.state();
-        if state.keep(name, artifact) && !state.pending.contains(&name) {
+        if state.keep(name, artifact, false) && !state.pending.contains(&name) {
             if state.pending.len() == PENDING_LIMIT {
                 state.pending.pop_front();
             }
@@ -249,7 +256,7 @@ impl Artifacts {
     fn admitted(&self, engine: EngineId, key: ArtifactKey, artifact: Bytes) -> bool {
         let name = (engine, key);
         let mut state = self.state();
-        let kept = state.keep(name, artifact);
+        let kept = state.keep(name, artifact, true);
         state.pending.retain(|pending| *pending != name);
         self.sync_pending(&state);
         kept
@@ -1330,6 +1337,30 @@ mod tests {
     }
 
     #[test]
+    fn an_admitted_artifact_leaves_on_its_first_read_and_an_inserted_one_stays() {
+        let artifacts = Artifacts::new(1024);
+        let (admitted, inserted) = (key_of("a", "m"), key_of("b", "m"));
+        artifacts.admit(ENGINE, admitted, bytes(b"aa"));
+        artifacts.insert(ENGINE, inserted, bytes(b"bbb"));
+        assert_eq!(artifacts.get(ENGINE, admitted).as_deref(), Some(&b"aa"[..]));
+        assert!(artifacts.get(ENGINE, admitted).is_none());
+        assert_eq!((artifacts.len(), artifacts.used_bytes()), (1, 3));
+        for _ in 0..2 {
+            assert_eq!(
+                artifacts.get(ENGINE, inserted).as_deref(),
+                Some(&b"bbb"[..])
+            );
+        }
+        artifacts.admit(ENGINE, admitted, bytes(b"aa"));
+        artifacts.insert(ENGINE, admitted, bytes(b"aa"));
+        assert!(artifacts.get(ENGINE, admitted).is_some());
+        assert!(
+            artifacts.contains(ENGINE, admitted),
+            "a compile's artifact replaces the admitted one and stays"
+        );
+    }
+
+    #[test]
     fn eviction_takes_the_least_recently_used_and_drops_it_from_the_queue() {
         let artifacts = Artifacts::new(10);
         let (a, b, c) = (key_of("a", "m"), key_of("b", "m"), key_of("c", "m"));
@@ -1412,12 +1443,21 @@ mod tests {
         assert_eq!(reopened.len(), 1);
         assert!(reopened.memory().is_empty());
         assert_eq!(reopened.preload(key.source, at(3)), 1);
+        assert!(!reopened.memory().has_pending(), "preloaded, not queued");
+        assert_eq!(reopened.preload(key.source, at(4)), 0, "already resident");
         assert_eq!(
             reopened.memory().get(ENGINE, key).as_deref(),
             Some(&b"bytecode"[..])
         );
-        assert!(!reopened.memory().has_pending(), "preloaded, not queued");
-        assert_eq!(reopened.preload(key.source, at(4)), 0, "already resident");
+        assert!(
+            !reopened.memory().contains(ENGINE, key),
+            "a preloaded artifact leaves memory once it is read"
+        );
+        assert_eq!(
+            reopened.preload(key.source, at(5)),
+            1,
+            "and the store still has it"
+        );
     }
 
     #[test]
@@ -1916,16 +1956,22 @@ mod async_tests {
         let reopened = open(&store, 1 << 20, at(2));
         assert_eq!(reopened.len(), 1);
         assert_eq!(block_on(reopened.preload(key.source, at(3))), 1);
-        assert_eq!(
-            reopened.memory().get(ENGINE, key).as_deref(),
-            Some(&b"bytecode"[..])
-        );
         assert!(!reopened.memory().has_pending(), "preloaded, not queued");
         assert_eq!(block_on(reopened.preload(key.source, at(4))), 0);
         assert_eq!(
             store.gets.load(Ordering::Relaxed),
             1,
             "a resident one is not read"
+        );
+        assert_eq!(
+            reopened.memory().get(ENGINE, key).as_deref(),
+            Some(&b"bytecode"[..])
+        );
+        assert_eq!(block_on(reopened.preload(key.source, at(5))), 1);
+        assert_eq!(
+            store.gets.load(Ordering::Relaxed),
+            2,
+            "one that was read once is read from the store again"
         );
     }
 
