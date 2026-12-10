@@ -532,7 +532,10 @@ Subsystems:
   clock after, as before. `refresh`, a resize, the end of an occlusion, lost
   pixels, an attach (`forget_target`) and a capture that composed what the
   window has not presented clear `shows_composed`, so those redraws render;
-  `route_input` asks for a frame without clearing it. And a
+  `route_input` asks for a frame without clearing it. Such a redraw records a
+  `PresentedFrame` only when no present of its commit was recorded yet, so a
+  capture between adoption and the first window draw does not lose the
+  commit's first paint marks. And a
   `filter`/`backdrop-filter` bake keys on the
   bitmaps its own range draws (`FilterGroup::pictures`), so a picture's new
   frame or a restore recomposes with no commit and re-bakes only the bakes

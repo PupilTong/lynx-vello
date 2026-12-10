@@ -1720,18 +1720,28 @@ impl Painter {
                 Some(sampled) => self.composed_animations.as_ref() == Some(sampled),
             };
         if unchanged {
-            if let Some(acquired) = acquired {
-                let Output::Window(graphics) = &mut self.output else {
-                    unreachable!("a window frame is only begun on a window");
-                };
-                let scene =
-                    cached_scene(self.composed_uses_frame_scene, &self.composed_scene, frame);
-                let rendered = graphics.render_and_present(scene, acquired);
-                self.shows_composed.set(rendered.is_ok());
-                self.sync_lost_pixels();
-                rendered?;
-            }
-            return Ok(None);
+            let Some(acquired) = acquired else {
+                return Ok(None);
+            };
+            let start = self.paint_timing.enabled.then(ClockInstant::now);
+            let Output::Window(graphics) = &mut self.output else {
+                unreachable!("a window frame is only begun on a window");
+            };
+            let scene = cached_scene(self.composed_uses_frame_scene, &self.composed_scene, frame);
+            let rendered = graphics.render_and_present(scene, acquired);
+            self.shows_composed.set(rendered.is_ok());
+            self.sync_lost_pixels();
+            rendered?;
+            let recorded = self
+                .paint_timing
+                .last_presented
+                .is_some_and(|last| last.commit_id == frame.commit_id());
+            return Ok((!recorded).then(|| Rendered {
+                span: start.map(|start| ComposeSpan {
+                    start,
+                    end: ClockInstant::now(),
+                }),
+            }));
         }
         let start = self.paint_timing.enabled.then(ClockInstant::now);
         let Self {
@@ -2504,6 +2514,62 @@ mod painter_tests {
         assert!(draws_at(&mut painter, 1.7), "a resize draws");
         assert!(!draws_at(&mut painter, 1.8));
         assert!(draws_at(&mut painter, 2.1), "entering step 1 draws");
+        drop(painter);
+        drop(layer);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_capture_before_the_first_draw_leaves_that_draw_to_present_and_record_the_commit() {
+        use objc2_quartz_core::CAMetalLayer;
+
+        use super::FrameSize;
+
+        let size = FrameSize {
+            width: 80,
+            height: 60,
+        };
+        let mut document: Document<()> = Document::new(device(), "page", ());
+        document.add_stylesheet(
+            "page { display: block; width: 80px; height: 60px; background-color: rgb(20, 140, 220); }",
+            crate::style::engine::StylesheetOrigin::Author,
+        );
+        document.render();
+        let frame = document.commit();
+
+        let layer = CAMetalLayer::new();
+        let mut painter = window_painter(&layer, size);
+        assert!(painter.adopt(Some(frame.clone()), Some(&NoImages)));
+        let shot = painter
+            .capture(0.0)
+            .expect("a capture composes the adopted frame and renders it");
+        assert_eq!(shot.pixels[..4], [20, 140, 220, 255]);
+        assert_eq!(presents(&painter), 0, "a capture presents nothing");
+        assert!(painter.first_paint().is_none());
+
+        draw(&mut painter);
+        assert_eq!(
+            presents(&painter),
+            1,
+            "the first draw presents what the capture composed"
+        );
+        assert_eq!(
+            painter.first_paint().map(|paint| paint.commit_id),
+            Some(frame.commit_id()),
+            "and records the first paint"
+        );
+        let presented = painter.last_presented().expect("a present is recorded");
+        painter.refresh();
+        draw(&mut painter);
+        assert_eq!(presents(&painter), 2);
+        assert_eq!(
+            painter.last_presented().map(|paint| paint.presented),
+            Some(presented.presented),
+            "a commit's present is recorded once"
+        );
+
+        let again = painter.capture(0.0).expect("a capture after the draw");
+        assert!(again.pixels == shot.pixels, "the two captures differ");
         drop(painter);
         drop(layer);
     }
