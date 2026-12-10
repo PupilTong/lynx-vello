@@ -13,7 +13,9 @@
 //!
 //! Becoming visible asks for a frame only after being occluded: a host
 //! reports the occlusion state on every change of it, showing a window
-//! included, and a window that was never occluded held no frame back.
+//! included, and a window that was never occluded held no frame back. A
+//! window keeps no copy of what it presented, so a redraw of an unchanged
+//! composition and a capture render the composed list again.
 
 mod gesture;
 mod graphics;
@@ -460,7 +462,7 @@ impl Output {
             Self::Offscreen(gpu) => gpu
                 .render_frame(scene, size.width, size.height, CANVAS)
                 .map_err(|error| PainterError::Gpu(error.to_string())),
-            Self::Window(graphics) => graphics.render_to_target(scene, size),
+            Self::Window(_) => Ok(()),
         }
     }
 
@@ -1707,12 +1709,11 @@ impl Painter {
                 let Output::Window(graphics) = &mut self.output else {
                     unreachable!("a window frame is only begun on a window");
                 };
-                if !graphics.has_retained_target(size) {
-                    let scene =
-                        cached_scene(self.composed_uses_frame_scene, &self.composed_scene, frame);
-                    graphics.render_to_target(scene, size)?;
-                }
-                graphics.present(acquired);
+                let scene =
+                    cached_scene(self.composed_uses_frame_scene, &self.composed_scene, frame);
+                let rendered = graphics.render_and_present(scene, acquired);
+                self.sync_lost_pixels();
+                rendered?;
             }
             return Ok(None);
         }
@@ -1903,13 +1904,6 @@ impl Painter {
             );
             let animation_now = frame.has_live_curves().then_some(now);
             self.render_frame(&frame, key, animation_now, false)?;
-            if let Output::Window(ref mut graphics) = self.output
-                && !graphics.has_retained_target(size)
-            {
-                let scene =
-                    cached_scene(self.composed_uses_frame_scene, &self.composed_scene, &frame);
-                graphics.render_to_target(scene, size)?;
-            }
         }
         if self.images.awaits() {
             return Err(awaited());
@@ -1925,7 +1919,16 @@ impl Painter {
             Output::Offscreen(gpu) => gpu
                 .read_pixels()
                 .map_err(|error| PainterError::Gpu(error.to_string()))?,
-            Output::Window(graphics) => graphics.capture_frame(size)?,
+            Output::Window(graphics) => {
+                let Some(frame) = self.frame.as_deref() else {
+                    return Err(PainterError::Render(
+                        "the window has no adopted frame to capture".to_owned(),
+                    ));
+                };
+                let scene =
+                    cached_scene(self.composed_uses_frame_scene, &self.composed_scene, frame);
+                graphics.capture_frame(scene, size)?
+            }
         };
         Ok(Screenshot { size, pixels })
     }
@@ -2325,7 +2328,7 @@ mod painter_tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn window_capture_while_attached_populates_retained_target_and_forget_view_does_not() {
+    fn a_window_redraws_and_captures_its_composition_and_forget_view_leaves_none() {
         use objc2_quartz_core::CAMetalLayer;
 
         use super::graphics::WindowGraphics;
@@ -2370,45 +2373,49 @@ mod painter_tests {
         document.render();
         let frame = document.commit();
 
+        let draw = |painter: &mut Painter| {
+            let wf = painter
+                .begin_draw()
+                .expect("begin_draw succeeds")
+                .expect("window frame acquired");
+            painter.finish_draw(wf).expect("finish_draw succeeds");
+        };
+
         let layer_a = CAMetalLayer::new();
         let mut attached = window_painter(&layer_a);
         assert!(attached.adopt(Some(frame.clone()), Some(&NoImages)));
-        let wf = attached
-            .begin_draw()
-            .expect("begin_draw succeeds")
-            .expect("window frame acquired");
-        attached.finish_draw(wf).expect("finish_draw succeeds");
-        assert!(
-            matches!(&attached.output, Output::Window(g) if !g.has_retained_target(size)),
-            "direct swapchain present leaves RetainedTarget unallocated"
+        draw(&mut attached);
+        let presented = attached
+            .last_presented()
+            .expect("the first frame presented");
+        attached.refresh();
+        draw(&mut attached);
+        assert_eq!(
+            attached.last_presented().map(|frame| frame.presented),
+            Some(presented.presented),
+            "a redraw of an unchanged composition records no present"
         );
-        let shot = attached
-            .capture(0.0)
-            .expect("capture while attached lazily populates RetainedTarget");
-        assert!(
-            matches!(&attached.output, Output::Window(g) if g.has_retained_target(size)),
-            "capture populates RetainedTarget from the cached display list"
-        );
-        assert_eq!(shot.pixels[..4], [20, 140, 220, 255]);
+        for _ in 0..2 {
+            let shot = attached
+                .capture(0.0)
+                .expect("a capture renders the composition into a texture of its own");
+            assert_eq!(shot.size, size);
+            assert_eq!(shot.pixels[..4], [20, 140, 220, 255]);
+        }
         drop(attached);
         drop(layer_a);
 
         let layer_b = CAMetalLayer::new();
         let mut detached = window_painter(&layer_b);
         assert!(detached.adopt(Some(frame), Some(&NoImages)));
-        let wf = detached
-            .begin_draw()
-            .expect("begin_draw succeeds")
-            .expect("window frame acquired");
-        detached.finish_draw(wf).expect("finish_draw succeeds");
+        draw(&mut detached);
         detached.forget_view();
         assert!(
-            matches!(&detached.output, Output::Window(g) if !g.has_retained_target(size)),
-            "forget_view does not allocate or render RetainedTarget"
-        );
-        assert!(
-            detached.capture(0.0).is_err(),
-            "capture after forget_view without a retained target fails"
+            matches!(
+                detached.capture(0.0),
+                Err(super::PainterError::Render(message)) if message.contains("no adopted frame")
+            ),
+            "a window with no frame has nothing to render a capture from"
         );
         drop(detached);
         drop(layer_b);

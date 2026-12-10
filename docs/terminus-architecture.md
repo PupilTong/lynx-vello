@@ -1244,22 +1244,26 @@ own format when it is built — `Rgba8Unorm` for a `Headless`, the surface
 format `WindowGraphics::from_surface` picks for a window (`Bgra8Unorm` on a
 macOS `CAMetalLayer`, which offers no `Rgba8Unorm`) — so a window's first
 draw compiles no shader; a pair for another format (a window's `Rgba8Unorm`
-filter, vector and fragment bakes and its retained target) is checked out at its
+filter, vector and fragment bakes and its captures) is checked out at its
 first use, and a canvas surface checks one out per render. The premultiply
 pass for straight-alpha uploads is built at the first such upload. A
 release build clears wgpu's `InstanceFlags::VALIDATION_INDIRECT_CALL`, whose
 two compute pipelines every device request would otherwise compile; nothing
 here makes an indirect call. Window presents
-(`WindowGraphics::render_and_present`) draw newly composed scenes
-directly into the acquired swap-chain texture (rendering unscaled — cropped or
-clear-padded — during live resize until surface reconfiguration) and allocate
-`RetainedTarget` and `TextureBlitter` lazily only for cached re-presents or CPU
-readback. When `animation_now` is active, `Painter` compares sampled
-`SampledAnimations` alongside the compose key: for a plateau of `k` identical
-vsyncs after a direct present, `k = 2` saves 1 blit and 0 renders (lazily
-populating `RetainedTarget` once from the cached display list), and render
-savings begin at `k >= 3` while vsync wakeups, animation sampling, and blits
-still occur. The stack is held weakly and goes with the last target; a native one is
+(`WindowGraphics::render_and_present`) draw every frame directly into the
+acquired swap-chain texture (rendering unscaled — cropped or clear-padded —
+during live resize until surface reconfiguration). When `animation_now` is
+active, `Painter` compares sampled `SampledAnimations` alongside the compose
+key, and a frame whose key and samples are unchanged (a delay phase, a
+`steps()` plateau, a clamped scroll timeline, a redraw after the window was
+occluded) skips the composition and renders the composed list into its
+swap-chain texture. A capture renders the composed list into an `Rgba8Unorm`
+texture made for its readback and dropped after it. A window therefore holds
+no window-sized texture between frames; keeping one would turn a plateau
+frame into a blit, but would keep 5,266,560 bytes (390 × 844 CSS px at scale
+2) for the window's life after the first such frame, and discarding an
+acquired image instead of presenting it is a no-op on wgpu's Vulkan swap
+chain. The stack is held weakly and goes with the last target; a native one is
 process-wide, a wasm32 one per thread. A window whose surface the shared
 adapter cannot present to gets a stack of its own. Each target's `Raster`
 keeps its own scene, replay caches, bound textures, and an exclusive

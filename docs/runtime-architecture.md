@@ -341,7 +341,7 @@ Every pass also writes its reading into the view's scroll mailbox as the
 painter's clock, which every job on the main thread starts at (below).
 
 **Where the reading is taken.** A window frame is `WindowGraphics::acquire`,
-then `render_to_target`, then `present`. Acquiring first is deliberate: under
+then `render_and_present`. Acquiring first is deliberate: under
 `AutoVsync` the swap chain hands over an image only once one is free, so
 `acquire` is the call that blocks, and every image in flight is another display
 refresh between that wait and scan-out. Sampling the clock after it puts the

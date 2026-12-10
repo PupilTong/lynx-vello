@@ -502,23 +502,21 @@ Subsystems:
   (`images.rs`) and the window target (`graphics.rs`). `WindowGraphics::from_surface`
   picks the swap chain's first preferred `Rgba8Unorm` or `Bgra8Unorm` format
   (on macOS `CAMetalLayer`, `Bgra8Unorm`) and checks out the renderer for that
-  format then, so the first draw compiles no shader; its bakes and its
-  retained target take an `Rgba8Unorm` renderer at their first use.
-  `WindowGraphics::render_and_present` renders newly composed scenes directly
-  into the swap-chain texture — during live resize, an acquired image with
-  stale dimensions renders unscaled (cropped or clear-padded) until surface
-  reconfiguration — avoiding an `11.85 MB` (`1170 × 2532 × 4` @ 3x)
-  `RetainedTarget` texture per window and the per-frame full-screen blit;
-  `RetainedTarget` and its `TextureBlitter` allocate lazily only for cached
-  re-presents or CPU readback. `set_occluded(false)` asks for a frame only when
-  the window was occluded. Its compose key is
+  format then, so the first draw compiles no shader; its bakes and captures
+  take an `Rgba8Unorm` renderer at their first use. Every frame renders
+  straight into the acquired swap-chain texture (`render_and_present`) —
+  during live resize, an acquired image with stale dimensions renders unscaled
+  (cropped or clear-padded) until surface reconfiguration — and a redraw of an
+  unchanged composition renders the composed list again; a capture renders it
+  into a texture made for its readback and dropped after it, so a window holds
+  no window-sized texture of its own (5,266,560 bytes for 390 × 844 CSS px at
+  scale 2). `set_occluded(false)` asks for a frame only when the window was
+  occluded. Its compose key is
   the commit, the scroll generation and the revision of what the commit's
   image draws resolve to, plus equality of the sampled `SampledAnimations`
   when `animation_now` is active (delay phases, `steps()` plateaus, and
-  clamped scroll timelines: across a plateau of `k` identical vsyncs after a
-  direct present, `k = 2` saves 1 blit and 0 renders while lazily building
-  `RetainedTarget` once, and render savings begin at `k >= 3` while vsync
-  wakeups, sampling, and blits still occur); and a
+  clamped scroll timelines: a plateau frame skips the composition and renders
+  the composed list into its swap-chain texture); and a
   `filter`/`backdrop-filter` bake keys on the
   bitmaps its own range draws (`FilterGroup::pictures`), so a picture's new
   frame or a restore recomposes with no commit and re-bakes only the bakes
