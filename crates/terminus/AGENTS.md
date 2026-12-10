@@ -271,7 +271,8 @@ Subsystems:
   `TextLineReport { start, end, ellipsis_count }` (source UTF-16 units, from
   `TextBlock::lines`). The host side (listener gate, component event, detail)
   is not built yet.
-- `visual/` — stacking contexts, CSS2 Appendix E paint order, transforms,
+- `visual/` — stacking contexts, CSS2 Appendix E paint order, transforms
+  and 3D rendering contexts (planes ordered by `depth.rs`),
   `RenderLayer` group effects, CSS `clip-path` hit-test containment
   (`ClipPathNode` chains indexed alongside overflow `clip` via 4-byte
   `OptIndex` on `PaintItem`), reverse-paint-order hit testing over spatial AABB

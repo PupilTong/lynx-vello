@@ -531,6 +531,68 @@ consequential choice about whether to follow the spec or the quirk.
   with one three-corner map for the whole plane rather than one per item, is
   what a consumer with no GPU, `Document::scene()`, and a plane past the
   shared filter area budget draw.
+- **`transform-style`, `backface-visibility` and `perspective-origin` are
+  W3C additions native Lynx lacks** — native Lynx has none of the three: no
+  property id, no define (of the transform properties
+  `tools/css_generator/css_defines/` holds only `63-transform`,
+  `77-transform-origin` and `190-perspective`) and no platform code. web-core
+  rewrites only the properties its rules name
+  (`lynx-stack` `packages/web-platform/web-core/src/style_transformer/rules.rs`,
+  `query_transform_rules`) and passes these to the browser, which applies
+  them. **Decision: implement them with CSS Transforms 2 behaviour** (user
+  ruling 2026-12-10), the browser's on the web target: 3D rendering contexts
+  whose planes paint back to front (`crates/terminus/src/visual/build.rs`,
+  `crates/terminus/src/visual/depth.rs`), back faces culled from paint and
+  hit testing, and the vanishing point of `perspective` placed by
+  `perspective-origin` (`crates/terminus/src/visual/transform.rs`). The
+  stylo fork enables the three under the `lynx` grammar without their
+  `-webkit-`/`-moz-` spellings.
+- **`overflow: clip` makes `transform-style` `flat`** — CSS Transforms 2
+  lists `overflow` "any value other than `visible` or `clip`" among the
+  grouping property values that force a used `flat`, so the specification
+  lets an `overflow: clip` element keep `preserve-3d`. Chromium
+  (`ComputedStyle::HasGroupingPropertyForUsedTransformStyle3D`:
+  `!IsOverflowVisibleAlongBothAxes()`) and WebKit (`Style::Adjuster`: any
+  `overflowX()`/`overflowY()` other than `Visible`) flatten it as well.
+  **Decision: follow Chromium and WebKit** (user ruling 2026-12-10): any
+  `overflow` other than `visible` on either axis, `clip` included, forces a
+  used `flat` (`crates/terminus/src/visual/stacking.rs`,
+  `used_preserve_3d`). The same function also flattens under
+  `backdrop-filter`, which the specification's list leaves out and both
+  engines include.
+- **`perspective` applies to the children here, to the element itself in
+  native Lynx** — native applies an element's `perspective` to that
+  element's own transform: Android sets the camera distance of the element's
+  own view (`platform/android/lynx_android/src/main/java/com/lynx/tasm/behavior/ui/LynxUI.java:1452-1486`,
+  `updatePerspectiveToView`, `setCameraDistance`), and iOS writes
+  `-1 / perspective` into the `m34` of the element's own `CATransform3D`
+  (`platform/darwin/ios/lynx/base/LynxConverter+Transform.m:180-184`,
+  `toCATransform3D`). CSS Transforms 2 applies it to the element's
+  children, as web-core gets from the browser. **Decision: W3C** (user
+  ruling 2026-12-10): the perspective matrix of a box joins the local
+  matrix of each of its box children (`crates/terminus/src/visual/build.rs`,
+  `emit_member`), about its `perspective-origin`.
+- **Intersecting planes of a 3D rendering context are not split** — CSS
+  Transforms 2 sorts a context's planes with Newell's algorithm, and
+  browsers split a plane that crosses another (Chromium's
+  `viz::BspTree`/`DrawPolygon::SplitPolygon`), so each shows in front along
+  its own part of the intersection. Here the planes are ordered with the
+  same BSP order and no split (user ruling 2026-12-10): a plane that crosses
+  the node's plane is classed whole by the side its centroid lies on, as
+  coplanar when the centroid is within 0.05 px of it, so of two intersecting
+  planes one paints entirely over the other
+  (`crates/terminus/src/visual/depth.rs`). A card that stands on the far
+  half of a floor and comes before the floor in painting order is covered by
+  the whole floor; after the floor, it is drawn over it.
+- **Transform animations inside a 3D rendering context run on the main
+  thread** — an element that establishes or participates in a context
+  exports no compositor transform curve, since one affine per compose space
+  node cannot express a matrix that composes onto its parent's unflattened;
+  its transform animation recommits every tick, as a 3D keyframe already
+  does (user ruling 2026-12-10; `crates/terminus/src/visual/build.rs`,
+  `build_stacking_context`). An `opacity` animation forces a used `flat` on
+  its own element and still exports, unless the same element also animates
+  `transform` inside a context.
 - **`background-clip: border-area`** — a genuine Lynx-only value with no CSS
   equivalent (distinct from `border-box`); needs its own behavioral
   spec-mining rather than mapping to any standard box.

@@ -203,7 +203,9 @@ concretely, so the tables above are read as "the target" and this section as
   so the export follows it); a keyframe or transition value some
   interpolation takes out of the plane — a perspective term in its matrix, or
   any 3D function under a parent `perspective` — or a committed world that is
-  not 2D invertible; a property contributed at the commit that some offset of
+  not 2D invertible; a `transform` animation on an element that establishes
+  or participates in a 3D rendering context (`transform-style: preserve-3d`,
+  whose matrices compose unflattened; `deviations.md`); a property contributed at the commit that some offset of
   a scroll timeline would leave with no contribution (the base-value rule under
   "Scroll-driven animations"); pseudo-element sets; and the structural
   refusals below.
