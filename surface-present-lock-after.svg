@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 640" width="1080" height="640">
+<defs><marker id="head" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0,0 L9,4 L0,8 z" fill="#1f2328"/></marker><marker id="headred" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0,0 L9,4 L0,8 z" fill="#cf222e"/></marker></defs>
+<rect x="0" y="0" width="1080" height="640" fill="#ffffff"/>
+<text x="24" y="34" font-family="sans-serif" font-size="18" fill="#1f2328" font-weight="bold" text-anchor="start">After: submit, present and configure hold the same lock</text>
+<rect x="20" y="52" width="500" height="396" rx="6" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.2"/>
+<text x="36" y="76" font-family="sans-serif" font-size="13" fill="#57606a" font-weight="bold" text-anchor="start">thread of window A: a resize</text>
+<rect x="560" y="52" width="500" height="396" rx="6" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.2"/>
+<text x="576" y="76" font-family="sans-serif" font-size="13" fill="#57606a" font-weight="bold" text-anchor="start">thread of window B: a frame</text>
+<rect x="20" y="468" width="1040" height="110" rx="6" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.2"/>
+<text x="36" y="492" font-family="sans-serif" font-size="13" fill="#57606a" font-weight="bold" text-anchor="start">wgpu-core 30, one device shared by every target (unchanged)</text>
+<text x="36" y="516" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start">Device::configure_surface: wait for the last submission N, then require that no newer one is active;</text>
+<text x="36" y="534" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start">otherwise ConfigureSurfaceError::GpuWaitTimeout (a validation error, which panics by default).</text>
+<text x="36" y="558" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start">Queue::submit creates a submission.  Queue::present creates one too (prepare_surface_texture_for_present).</text>
+<rect x="40" y="96" width="460" height="150" rx="6" fill="#ddf4ff" stroke="#0969da" stroke-width="1.6"/>
+<text x="56" y="118" font-family="sans-serif" font-size="12.5" fill="#0969da" font-weight="bold" text-anchor="start">holds SharedGpu::submits</text>
+<rect x="56" y="130" width="428" height="100" rx="6" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+<text x="68" y="152" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start">SharedGpu::configure</text>
+<text x="68" y="174" font-family="sans-serif" font-size="12.5" fill="#1f2328" font-weight="normal" text-anchor="start">wgpu waits until submission N is finished,</text>
+<text x="68" y="192" font-family="sans-serif" font-size="12.5" fill="#1f2328" font-weight="normal" text-anchor="start">then checks that nothing newer is active.</text>
+<rect x="580" y="96" width="460" height="96" rx="6" fill="#ddf4ff" stroke="#0969da" stroke-width="1.6"/>
+<text x="596" y="118" font-family="sans-serif" font-size="12.5" fill="#0969da" font-weight="bold" text-anchor="start">holds SharedGpu::submits</text>
+<rect x="596" y="130" width="428" height="46" rx="6" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+<text x="608" y="150" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start">SharedGpu::submit(frame)</text>
+<text x="608" y="168" font-family="sans-serif" font-size="12" fill="#57606a" font-weight="normal" text-anchor="start">submission N</text>
+<rect x="580" y="212" width="460" height="96" rx="6" fill="#ddf4ff" stroke="#cf222e" stroke-width="2"/>
+<circle cx="580" cy="212" r="11" fill="#cf222e"/><text x="580" y="216.5" font-family="sans-serif" font-size="13" fill="#ffffff" font-weight="bold" text-anchor="middle">1</text>
+<text x="604" y="234" font-family="sans-serif" font-size="12.5" fill="#0969da" font-weight="bold" text-anchor="start">holds SharedGpu::submits</text>
+<rect x="596" y="246" width="428" height="46" rx="6" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+<text x="608" y="266" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start">SharedGpu::present(surface_texture)</text>
+<text x="608" y="284" font-family="sans-serif" font-size="12" fill="#57606a" font-weight="normal" text-anchor="start">submission N+1, made inside wgpu</text>
+<rect x="40" y="266" width="460" height="96" rx="6" fill="#ffffff" stroke="#cf222e" stroke-width="2"/>
+<circle cx="40" cy="266" r="11" fill="#cf222e"/><text x="40" y="270.5" font-family="sans-serif" font-size="13" fill="#ffffff" font-weight="bold" text-anchor="middle">2</text>
+<text x="64" y="290" font-family="sans-serif" font-size="13" fill="#1f2328" font-weight="bold" text-anchor="start">B's present waits until A's configure returns</text>
+<text x="64" y="312" font-family="sans-serif" font-size="12.5" fill="#1f2328" font-weight="normal" text-anchor="start">No submission of terminus's or of wgpu's present</text>
+<text x="64" y="330" font-family="sans-serif" font-size="12.5" fill="#1f2328" font-weight="normal" text-anchor="start">arrives during the wait. A new test runs two windows</text>
+<text x="64" y="348" font-family="sans-serif" font-size="12.5" fill="#1f2328" font-weight="normal" text-anchor="start">this way; without the lock it fails in 8 of 10 runs.</text>
+<rect x="580" y="328" width="460" height="104" rx="6" fill="#ffffff" stroke="#8c959f" stroke-width="1.2" stroke-dasharray="5 4"/>
+<text x="596" y="350" font-family="sans-serif" font-size="13" fill="#1a7f37" font-weight="bold" text-anchor="start">Not changed by this PR</text>
+<text x="596" y="372" font-family="sans-serif" font-size="12.5" fill="#1f2328" font-weight="normal" text-anchor="start">What a frame draws and when it is presented;</text>
+<text x="596" y="390" font-family="sans-serif" font-size="12.5" fill="#1f2328" font-weight="normal" text-anchor="start">the reconfigure after a suboptimal present;</text>
+<text x="596" y="408" font-family="sans-serif" font-size="12.5" fill="#1f2328" font-weight="normal" text-anchor="start">buffer maps and queue writes (no submission).</text>
+<text x="24" y="606" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start">Red outline and number: what this PR changed (Review focus 1 and 2).</text>
+<text x="24" y="624" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start">Blue: code that runs while holding the one lock of the shared device.</text>
+</svg>
