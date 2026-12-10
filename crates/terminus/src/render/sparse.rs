@@ -28,12 +28,12 @@
 //! (returned on drop), so both replay (including glyph-atlas caching) and
 //! render execute lock-free on the target's thread without serializing
 //! concurrent offscreen captures or windows. A pair compiles its shaders for
-//! one target format. The pool starts empty and a target checks out the pair
-//! for its own format when it is built, so no renderer for a window's surface
-//! format is built in its first draw and no format a process never draws is
-//! compiled; a pair for another format (a window's `Rgba8Unorm` bakes and
-//! captures) is checked out at its first use. The premultiply pass is built at
-//! the first straight-alpha upload, which premultiplied pixels never need.
+//! one target format, so a target renders everything in its own format: its
+//! frames, its bakes and its captures. The pool starts empty and a target
+//! checks out its pair when it is built, so no renderer is built in a window's
+//! first draw, a window builds no second one for its bakes, and no format a
+//! process never draws is compiled. The premultiply pass is built at the first
+//! straight-alpha upload, which premultiplied pixels never need.
 
 #![allow(
     clippy::cast_possible_truncation,
@@ -96,8 +96,8 @@ pub(crate) struct SparseBackend {
     generation: u64,
     scene: Scene,
     replay: Replay,
-    rgba: Option<Box<Paired>>,
-    surface: Option<(wgpu::TextureFormat, Box<Paired>)>,
+    format: wgpu::TextureFormat,
+    paired: Option<Box<Paired>>,
     bound: FxHashMap<u64, wgpu::TextureView>,
     textures: Vec<(TextureId, wgpu::TextureView)>,
     pub(crate) last: Stats,
@@ -2048,28 +2048,23 @@ fn next_target() -> u64 {
 
 impl SparseBackend {
     pub(crate) fn new(gpu: &Arc<SharedGpu>, format: wgpu::TextureFormat) -> Self {
-        let mut backend = Self {
+        Self {
             gpu: Arc::clone(gpu),
             target: next_target(),
             generation: 0,
             scene: Scene::new(1, 1),
             replay: Replay::default(),
-            rgba: None,
-            surface: None,
+            format,
+            paired: Some(gpu.raster.checkout(&gpu.device, &gpu.queue, format)),
             bound: FxHashMap::default(),
             textures: Vec::new(),
             last: Stats::default(),
             lost: 0,
-        };
-        Self::paired_for_format(
-            &gpu.raster,
-            &gpu.device,
-            &gpu.queue,
-            &mut backend.rgba,
-            &mut backend.surface,
-            format,
-        );
-        backend
+        }
+    }
+
+    pub(crate) const fn format(&self) -> wgpu::TextureFormat {
+        self.format
     }
 
     pub(crate) fn lost(&self) -> u64 {
@@ -2077,13 +2072,8 @@ impl SparseBackend {
     }
 
     pub(crate) fn forget(&mut self) {
-        if let Some(paired) = self.rgba.take() {
-            self.gpu
-                .raster
-                .checkin(wgpu::TextureFormat::Rgba8Unorm, paired);
-        }
-        if let Some((format, paired)) = self.surface.take() {
-            self.gpu.raster.checkin(format, paired);
+        if let Some(paired) = self.paired.take() {
+            self.gpu.raster.checkin(self.format, paired);
         }
         self.replay = Replay::default();
     }
@@ -2102,32 +2092,6 @@ impl SparseBackend {
         }
     }
 
-    fn paired_for_format<'a>(
-        shared: &SharedRaster,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        rgba: &'a mut Option<Box<Paired>>,
-        surface: &'a mut Option<(wgpu::TextureFormat, Box<Paired>)>,
-        format: wgpu::TextureFormat,
-    ) -> &'a mut Paired {
-        if format == wgpu::TextureFormat::Rgba8Unorm {
-            return rgba
-                .get_or_insert_with(|| shared.checkout(device, queue, format))
-                .as_mut();
-        }
-        if surface
-            .as_ref()
-            .is_some_and(|(existing, _)| *existing != format)
-            && let Some((old_format, old_paired)) = surface.take()
-        {
-            shared.checkin(old_format, old_paired);
-        }
-        surface
-            .get_or_insert_with(|| (format, shared.checkout(device, queue, format)))
-            .1
-            .as_mut()
-    }
-
     pub(crate) fn render(
         &mut self,
         list: &DisplayList,
@@ -2142,15 +2106,21 @@ impl SparseBackend {
             "a target view covers the whole target",
         );
         let (w, h) = (width as u16, height as u16);
-        let format = view.texture().format();
+        if view.texture().format() != self.format {
+            return Err(format!(
+                "a {:?} target cannot render into a {:?} texture",
+                self.format,
+                view.texture().format()
+            ));
+        }
         let Self {
             gpu,
             target,
             generation,
             scene,
             replay: kept,
-            rgba,
-            surface,
+            format,
+            paired,
             bound,
             textures,
             last,
@@ -2163,7 +2133,9 @@ impl SparseBackend {
             ..
         } = &**gpu;
 
-        let paired = Self::paired_for_format(shared, device, queue, rgba, surface, format);
+        let paired = paired
+            .get_or_insert_with(|| shared.checkout(device, queue, *format))
+            .as_mut();
         let started = ClockInstant::now();
         scene.reset_and_resize(w, h);
         let underlay = base_color.components[3] > 0.0 && list.blends_at_root();
@@ -2229,13 +2201,8 @@ impl SparseBackend {
 
 impl Drop for SparseBackend {
     fn drop(&mut self) {
-        if let Some(paired) = self.rgba.take() {
-            self.gpu
-                .raster
-                .checkin(wgpu::TextureFormat::Rgba8Unorm, paired);
-        }
-        if let Some((format, paired)) = self.surface.take() {
-            self.gpu.raster.checkin(format, paired);
+        if let Some(paired) = self.paired.take() {
+            self.gpu.raster.checkin(self.format, paired);
         }
         self.gpu.raster.bitmaps().targets.remove(&self.target);
     }
@@ -2257,7 +2224,7 @@ mod tests {
         BlendMode, Blob, BrushRef, Color, Extend, Fill, FontData, Gradient, ImageAlphaType,
         ImageBrush, ImageData, ImageFormat, ImageQuality, ImageSampler,
     };
-    use crate::render::gpu::SharedGpu;
+    use crate::render::gpu::{SharedGpu, readback_target};
     use crate::render::image::ImageDescriptor;
 
     const RED: [u8; 4] = [255, 0, 0, 255];
@@ -3937,11 +3904,38 @@ mod tests {
             "its first frame builds none"
         );
 
-        let window = SparseBackend::new(&gpu, wgpu::TextureFormat::Bgra8Unorm);
+        let mut window = SparseBackend::new(&gpu, wgpu::TextureFormat::Bgra8Unorm);
         assert_eq!(
             gpu.raster.built_renderers(),
             2,
             "another format, another one"
+        );
+        let target = |format| readback_target(&gpu.device, (8, 8), format, "sparse test target").1;
+        window
+            .render(
+                &scene,
+                &target(wgpu::TextureFormat::Bgra8Unorm),
+                8,
+                8,
+                Color::WHITE,
+            )
+            .expect("a Bgra8Unorm target renders into its own format");
+        assert!(
+            window
+                .render(
+                    &scene,
+                    &target(wgpu::TextureFormat::Rgba8Unorm),
+                    8,
+                    8,
+                    Color::WHITE
+                )
+                .is_err(),
+            "and into no other"
+        );
+        assert_eq!(
+            gpu.raster.built_renderers(),
+            2,
+            "a target renders with the one renderer it was built with"
         );
         drop(window);
         assert_eq!(

@@ -574,8 +574,12 @@ impl Headless {
             return;
         }
 
-        let (texture, view) =
-            readback_target(&self.gpu.device, width, height, "dom headless target");
+        let (texture, view) = readback_target(
+            &self.gpu.device,
+            (width, height),
+            Self::FORMAT,
+            "dom headless target",
+        );
         self.target = Some(RenderTarget {
             width,
             height,
@@ -609,8 +613,8 @@ impl Headless {
 
 pub(crate) fn readback_target(
     device: &wgpu::Device,
-    width: u32,
-    height: u32,
+    (width, height): (u32, u32),
+    format: wgpu::TextureFormat,
     label: &str,
 ) -> (wgpu::Texture, wgpu::TextureView) {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -623,7 +627,7 @@ pub(crate) fn readback_target(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: Headless::FORMAT,
+        format,
         usage: Raster::TARGET_USAGE.union(wgpu::TextureUsages::COPY_SRC),
         view_formats: &[],
     });
@@ -694,6 +698,11 @@ pub(crate) fn read_texture(
     let mut pixels = Vec::with_capacity(tight_bytes_per_row as usize * height as usize);
     for row in mapped.chunks_exact(padded_bytes_per_row as usize) {
         pixels.extend_from_slice(&row[..tight_bytes_per_row as usize]);
+    }
+    if texture.format() == wgpu::TextureFormat::Bgra8Unorm {
+        for texel in pixels.as_chunks_mut::<4>().0 {
+            texel.swap(0, 2);
+        }
     }
     Ok(pixels)
 }

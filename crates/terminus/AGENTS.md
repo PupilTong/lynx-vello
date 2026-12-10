@@ -413,12 +413,13 @@ Subsystems:
   active `SparseBackend` holds its own exclusive pair while alive and returns
   it on drop, so both replay and render run lock-free across concurrent targets;
   the pool starts empty, a target checks out the pair for its own format when
-  it is built and a pair for another format at its first use, and the
-  premultiply pass is built at the first straight-alpha upload; a release
+  it is built and renders its frames, bakes and captures in that format with
+  it, and the premultiply pass is built at the first straight-alpha upload; a
+  release
   build clears wgpu's `VALIDATION_INDIRECT_CALL`),
   `render::fragment_textures::FragmentTextures`
   (per-target `2046×510` logical tile cache with 1-px apron — up to `2048×512`
-  physical `Rgba8Unorm` textures — active on `renders_on_commit >= 2` for
+  physical textures in the target's format — active on `renders_on_commit >= 2` for
   non-`blends_at_root` multi-item/text fragments under `0.5×..=1.05×` scale;
   `O(1)` inverse-viewport tile intersection with sparse `BakedTile` plan,
   integer device-pixel quad splits for pure translations and single-tile guard
@@ -507,10 +508,11 @@ Subsystems:
   (`images.rs`) and the window target (`graphics.rs`). `WindowGraphics::from_surface`
   picks the swap chain's first preferred `Rgba8Unorm` or `Bgra8Unorm` format
   (on macOS `CAMetalLayer`, `Bgra8Unorm`) and checks out the renderer for that
-  format then, so no renderer for the surface format is built in the first
-  draw; its bakes and captures take an `Rgba8Unorm` renderer at their first
-  use, the first blur builds the blur pipelines and the first straight-alpha
-  upload the premultiply pass. Every frame renders
+  format then. Its filter, vector and fragment bakes are textures of that
+  format and its captures render into one (read back as RGBA), so the one
+  renderer serves them all: no renderer is built in the first draw or in the
+  first frame that bakes, while the first blur builds the blur pipelines and
+  the first straight-alpha upload the premultiply pass. Every frame renders
   straight into the acquired swap-chain texture (`render_and_present`) —
   during live resize, an acquired image with stale dimensions renders unscaled
   (cropped or clear-padded) until surface reconfiguration — and a redraw of an

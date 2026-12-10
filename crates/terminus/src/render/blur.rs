@@ -431,8 +431,8 @@ impl Plane {
     fn new(
         device: &wgpu::Device,
         label: &str,
-        width: u32,
-        height: u32,
+        (width, height): (u32, u32),
+        format: wgpu::TextureFormat,
         usage: wgpu::TextureUsages,
     ) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -445,7 +445,7 @@ impl Plane {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
+            format,
             usage,
             view_formats: &[],
         });
@@ -476,6 +476,7 @@ impl Plane {
 struct Bank {
     width: u32,
     height: u32,
+    format: wgpu::TextureFormat,
     target: Option<Plane>,
     levels: Vec<Plane>,
     pong: Option<Plane>,
@@ -494,13 +495,16 @@ const OUTPUT_USAGE: wgpu::TextureUsages = wgpu::TextureUsages::RENDER_ATTACHMENT
 
 impl Bank {
     fn new(raster: &mut Raster, device: &wgpu::Device, width: u32, height: u32) -> Self {
-        let target = Plane::new(device, "dom filter bake", width, height, BAKE_USAGE);
-        let output = Plane::new(device, "dom filter output", width, height, OUTPUT_USAGE);
+        let format = raster.format();
+        let size = (width, height);
+        let target = Plane::new(device, "dom filter bake", size, format, BAKE_USAGE);
+        let output = Plane::new(device, "dom filter output", size, format, OUTPUT_USAGE);
         let handle = Texture::new(output.width, output.height, output.width, output.height);
         raster.bind_texture(&handle, Some(output.texture.clone()));
         Self {
             width: output.width,
             height: output.height,
+            format,
             target: Some(target),
             levels: Vec::new(),
             pong: None,
@@ -514,8 +518,8 @@ impl Bank {
             Plane::new(
                 device,
                 "dom filter bake",
-                self.width,
-                self.height,
+                (self.width, self.height),
+                self.format,
                 BAKE_USAGE,
             )
         });
@@ -526,9 +530,14 @@ impl Bank {
         let wanted = deepest as usize + 1;
         while self.levels.len() < wanted {
             let level = self.levels.len() as u32;
-            let (w, h) = level_size(self.width, self.height, level);
-            self.levels
-                .push(Plane::new(device, "dom filter level", w, h, LEVEL_USAGE));
+            let size = level_size(self.width, self.height, level);
+            self.levels.push(Plane::new(
+                device,
+                "dom filter level",
+                size,
+                self.format,
+                LEVEL_USAGE,
+            ));
         }
     }
 
@@ -543,8 +552,8 @@ impl Bank {
         self.pong = Some(Plane::new(
             device,
             "dom filter pong",
-            width,
-            height,
+            (width, height),
+            self.format,
             LEVEL_USAGE,
         ));
     }
@@ -597,7 +606,7 @@ struct Pipelines {
 }
 
 impl Pipelines {
-    fn new(device: &wgpu::Device) -> Self {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("dom filter blur"),
             source: wgpu::ShaderSource::Wgsl(include_str!("blur.wgsl").into()),
@@ -659,7 +668,7 @@ impl Pipelines {
                     entry_point: Some(entry),
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                     targets: &[Some(wgpu::ColorTargetState {
-                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        format,
                         blend: None,
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
@@ -888,7 +897,7 @@ impl FilterTextures {
             .extend(groups.iter().map(|group| reading(group, readings)));
         self.pictures.clone_from(&self.pictures_now);
         if self.pipelines.is_none() {
-            self.pipelines = Some(Pipelines::new(&gpu.device));
+            self.pipelines = Some(Pipelines::new(&gpu.device, raster.format()));
         }
         self.bake_all(
             raster,
@@ -1917,5 +1926,85 @@ mod tests {
         assert_eq!(empty, []);
         assert_eq!(filters.banks.len(), 0);
         assert!(filters.uniforms.gpu.is_none());
+    }
+
+    #[test]
+    fn a_bgra8_target_bakes_its_blurs_in_its_own_format_and_draws_what_rgba8_draws() {
+        use std::sync::Arc;
+
+        use crate::paint::display_list::{DisplayList, Texture};
+        use crate::peniko::Color;
+        use crate::render::fragment_textures::FragmentPlan;
+        use crate::render::gpu::{Headless, SharedGpu, read_texture, readback_target};
+        use crate::render::raster::Raster;
+        use crate::test_common::Doc;
+
+        const BGRA: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
+        let gpu = SharedGpu::private();
+        let mut rgba = Headless::on(Arc::clone(&gpu));
+        let mut bgra = Raster::new(&gpu, BGRA);
+        let mut filters = FilterTextures::default();
+        let (target, view) = readback_target(&gpu.device, (200, 200), BGRA, "bgra8 blur target");
+        let built = gpu.raster.built_renderers();
+
+        let mut doc = Doc::with_css(
+            "page { display: flex; position: relative; width: 200px; height: 200px; }
+             .box { display: flex; width: 96px; height: 96px; margin: 24px;
+                    background-color: #0d9488; filter: blur(6px); }
+             .glass { position: absolute; left: 60px; top: 60px; width: 100px; height: 100px;
+                      background-color: rgba(255, 255, 255, 0.25); backdrop-filter: blur(4px); }",
+        );
+        let root = doc.root;
+        let _ = doc.el(root, "view.box");
+        let _ = doc.el(root, "view.glass");
+        let frame = doc.dom.commit();
+        assert_eq!(frame.filter_groups().len(), 2, "a blur and a backdrop");
+        let sampled = frame.sample_composed_animations(&|_| None, None);
+        let compose = |filtered: &[Option<Texture>]| {
+            let mut scene = DisplayList::new();
+            frame.compose_target_with_fragments_into(
+                &mut scene,
+                (200, 200),
+                &[],
+                filtered,
+                &[],
+                FragmentPlan::EMPTY,
+                &|_| None,
+                &sampled,
+            );
+            scene
+        };
+        let filtered = rgba
+            .prepare_filters(&frame, &[], &[], &|_| None, 0, None, Color::WHITE)
+            .expect("bake the Rgba8Unorm filters")
+            .to_vec();
+        assert!(filtered.iter().all(Option::is_some), "both baked");
+        let expected = rgba
+            .render(&compose(&filtered), 200, 200, Color::WHITE)
+            .expect("render the Rgba8Unorm frame");
+        let filtered = filters
+            .prepare(
+                &mut bgra,
+                &gpu,
+                &frame,
+                &[],
+                &[],
+                &|_| None,
+                0,
+                None,
+                Color::WHITE,
+            )
+            .expect("bake the Bgra8Unorm filters")
+            .to_vec();
+        assert!(filtered.iter().all(Option::is_some), "both baked");
+        bgra.render_to_texture(&compose(&filtered), &view, 200, 200, Color::WHITE)
+            .expect("render the Bgra8Unorm frame");
+        let drawn = read_texture(&gpu, &target, 200, 200).expect("read back");
+        assert!(drawn == expected, "the Bgra8Unorm frame differs");
+        assert_eq!(
+            gpu.raster.built_renderers(),
+            built,
+            "its bakes built no renderer of another format"
+        );
     }
 }

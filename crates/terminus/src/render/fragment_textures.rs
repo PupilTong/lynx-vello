@@ -3,9 +3,10 @@
 //! When a committed frame renders more than once (scrolling or composited
 //! transform/opacity animations), eligible immutable `ComposeOp::Fragment`
 //! slices are baked into `2046×510` logical device-pixel tiles with a 1-px
-//! apron (up to `2048×512` physical `Rgba8Unorm` textures) on demand and
-//! replayed as textured quads, offloading per-frame vector flattening and
-//! strip generation from the CPU to the GPU.
+//! apron (up to `2048×512` physical textures in the target's own format, so
+//! the target's one renderer bakes them) on demand and replayed as textured
+//! quads, offloading per-frame vector flattening and strip generation from the
+//! CPU to the GPU.
 //!
 //! Visible tile ranges are computed in `O(1)` by projecting the clip rect
 //! through the inverse fragment transform, and `FragmentPlan` stores only the
@@ -446,7 +447,8 @@ impl FragmentTextures {
             if !self.make_room(raster, bytes) {
                 continue;
             }
-            let texture = self.acquire_texture(&gpu.device, tex_width, tex_height, bytes);
+            let texture =
+                self.acquire_texture(&gpu.device, raster.format(), tex_width, tex_height, bytes);
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             let apron = f64::from(TILE_APRON_PX);
             self.bake_scene.reset();
@@ -512,6 +514,7 @@ impl FragmentTextures {
     fn acquire_texture(
         &mut self,
         device: &wgpu::Device,
+        format: wgpu::TextureFormat,
         width: u32,
         height: u32,
         bytes: u64,
@@ -534,7 +537,7 @@ impl FragmentTextures {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
+            format,
             usage: Raster::TARGET_USAGE.union(Raster::BOUND_USAGE),
             view_formats: &[],
         })
@@ -1284,5 +1287,67 @@ mod tests {
                 "no red diagonal seam at y={y}"
             );
         }
+    }
+
+    #[test]
+    fn a_bgra8_target_bakes_its_tiles_in_its_own_format_and_draws_what_rgba8_draws() {
+        use std::sync::Arc;
+
+        use super::FragmentTextures;
+        use crate::render::gpu::{SharedGpu, read_texture, readback_target};
+        use crate::render::raster::Raster;
+
+        const BGRA: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
+        let gpu = SharedGpu::private();
+        let mut rgba = Headless::on(Arc::clone(&gpu));
+        let mut bgra = Raster::new(&gpu, BGRA);
+        let mut tiles = FragmentTextures::default();
+        let (target, view) = readback_target(&gpu.device, (400, 400), BGRA, "bgra8 test target");
+        let built = gpu.raster.built_renderers();
+        assert_eq!(built, 2, "one renderer for each target");
+
+        let (mut doc, scroller) = scrollable_card_list(30);
+        let frame = doc.dom.commit();
+        for y in [0.0, 16.0, 640.0] {
+            let offset = move |slot: &crate::visual::ScrollSlot| {
+                (slot.node == scroller).then_some(Vector2D::new(0.0, y))
+            };
+            let sampled = frame.sample_composed_animations(&offset, None);
+            let compose = |plan: super::FragmentPlan<'_>| {
+                let mut scene = DisplayList::new();
+                frame.compose_target_with_fragments_into(
+                    &mut scene,
+                    (400, 400),
+                    &[],
+                    &[],
+                    &[],
+                    plan,
+                    &offset,
+                    &sampled,
+                );
+                scene
+            };
+            let plan = rgba
+                .prepare_fragments(&frame, (400, 400), &[], &offset, &sampled)
+                .expect("prepare the Rgba8Unorm tiles")
+                .to_owned_plan();
+            let expected = rgba
+                .render(&compose(plan.as_ref()), 400, 400, Color::WHITE)
+                .expect("render the Rgba8Unorm frame");
+            let plan = tiles
+                .prepare(&mut bgra, &gpu, &frame, (400, 400), &[], &offset, &sampled)
+                .expect("prepare the Bgra8Unorm tiles")
+                .to_owned_plan();
+            bgra.render_to_texture(&compose(plan.as_ref()), &view, 400, 400, Color::WHITE)
+                .expect("render the Bgra8Unorm frame");
+            let drawn = read_texture(&gpu, &target, 400, 400).expect("read back");
+            assert!(drawn == expected, "at {y} px the Bgra8Unorm frame differs");
+        }
+        assert!(tiles.resident_tiles() >= 1, "the Bgra8Unorm target baked");
+        assert_eq!(
+            gpu.raster.built_renderers(),
+            built,
+            "its bakes built no renderer of another format"
+        );
     }
 }

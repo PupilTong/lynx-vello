@@ -1300,13 +1300,15 @@ pair on drop, one idle pair per format is kept, and the next target of that
 format reuses it. The pool starts empty. A target checks out the pair for its
 own format when it is built — `Rgba8Unorm` for a `Headless`, the surface
 format `WindowGraphics::from_surface` picks for a window (`Bgra8Unorm` on a
-macOS `CAMetalLayer`, which offers no `Rgba8Unorm`) — so no renderer for the
-surface format is built in a window's first draw. Bakes, blur and
-straight-alpha uploads still build theirs at first use: a window's
-`Rgba8Unorm` filter, vector and fragment bakes and its captures check out a
-pair for that format, the blur pipelines are built at the first blur, and the
-premultiply pass at the first straight-alpha upload. A canvas surface checks
-a pair out per render. A release build clears wgpu's `InstanceFlags::VALIDATION_INDIRECT_CALL`, whose
+macOS `CAMetalLayer`, which offers no `Rgba8Unorm`) — and renders everything
+in that format with it: a window's filter, vector and fragment bakes are
+textures of its surface format, and a capture renders into one and is read
+back as RGBA. `vello_gpu` samples a `Bgra8Unorm` bake as it samples an
+`Rgba8Unorm` one, so no renderer is built in a window's first draw or in its
+first frame that bakes; a second renderer would compile its shaders inside
+that frame and stay allocated for the window's life. The blur pipelines are
+built at the first blur, and the premultiply pass at the first straight-alpha
+upload. A canvas surface checks a pair out per render. A release build clears wgpu's `InstanceFlags::VALIDATION_INDIRECT_CALL`, whose
 two compute pipelines every device request would otherwise compile; nothing
 here makes an indirect call. Window presents
 (`WindowGraphics::render_and_present`) draw every frame directly into the
@@ -1316,8 +1318,8 @@ active, `Painter` compares sampled `SampledAnimations` alongside the compose
 key, and a frame whose key and samples are unchanged (a delay phase, a
 `steps()` plateau, a clamped scroll timeline) skips the composition and
 renders the composed list into its swap-chain texture, as a redraw after the
-window was occluded does. A capture renders the composed list into an
-`Rgba8Unorm` texture made for its readback and dropped after it. A window
+window was occluded does. A capture renders the composed list into a texture
+of the window's format made for its readback and dropped after it. A window
 therefore holds no window-sized texture of its own; keeping one would turn a plateau
 frame into a blit, but would keep 5,266,560 bytes (390 × 844 CSS px at scale
 2) for the window's life after the first such frame, and discarding an
