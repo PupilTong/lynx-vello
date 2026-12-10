@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1300" height="1000" viewBox="0 0 1300 1000" font-family="sans-serif" font-size="13">
+  <rect x="0" y="0" width="1300" height="1000" fill="#ffffff"/>
+  <text x="20" y="32" font-size="20" font-weight="bold" fill="#111">After: Element.animate() as browsers build it; script effects sit on top of CSS animations</text>
+
+  <!-- BTS -->
+  <rect x="20" y="60" width="300" height="520" rx="8" fill="#f3f6fb" stroke="#7a8aa6"/>
+  <text x="34" y="84" font-weight="bold" fill="#223">bobcat-workers: BTS realm</text>
+  <rect x="38" y="100" width="264" height="56" rx="6" fill="#ffffff" stroke="#555"/>
+  <text x="50" y="122" font-family="monospace" font-size="12" fill="#111">lynx.getElementById("view1")</text>
+  <text x="50" y="142" fill="#111">lynx-core element over "#view1"</text>
+  <rect x="38" y="172" width="264" height="56" rx="6" fill="#ffffff" stroke="#555"/>
+  <text x="50" y="194" fill="#111">.animate() → Animation (id, effect)</text>
+  <text x="50" y="214" fill="#111">play/pause/cancel/finish: ops 1..4</text>
+  <rect x="38" y="244" width="264" height="70" rx="6" fill="#e8f1ff" stroke="#2f6fd6" stroke-width="2"/>
+  <text x="50" y="266" font-weight="bold" fill="#173f7a">(A) existing transport</text>
+  <text x="50" y="286" font-family="monospace" font-size="11" fill="#173f7a">sendQuery("animate", token, {...})</text>
+  <text x="50" y="304" fill="#173f7a">no reply, as triggerElementMethod</text>
+  <line x1="170" y1="156" x2="170" y2="170" stroke="#555" marker-end="url(#grey)"/>
+  <line x1="170" y1="228" x2="170" y2="242" stroke="#555" marker-end="url(#grey)"/>
+  <text x="38" y="350" fill="#555" font-size="12">unchanged since the first</text>
+  <text x="38" y="366" fill="#555" font-size="12">revision of this PR</text>
+
+  <!-- MTS -->
+  <rect x="340" y="60" width="300" height="520" rx="8" fill="#f3f6fb" stroke="#7a8aa6"/>
+  <text x="354" y="84" font-weight="bold" fill="#223">bobcat-main: MTS realm</text>
+  <rect x="358" y="100" width="264" height="56" rx="6" fill="#ffffff" stroke="#555"/>
+  <text x="370" y="122" fill="#111">__ElementAnimate(el, [op, name, ...])</text>
+  <text x="370" y="142" fill="#111">web-core mapTimingOptions</text>
+  <rect x="358" y="244" width="264" height="70" rx="6" fill="#e8f1ff" stroke="#2f6fd6" stroke-width="2"/>
+  <text x="370" y="266" fill="#173f7a">__BobcatQueryNodes "animate"</text>
+  <text x="370" y="286" fill="#173f7a">queryElementIds(page, "#view1")</text>
+  <line x1="302" y1="280" x2="356" y2="280" stroke="#2f6fd6" stroke-width="2" marker-end="url(#blue)"/>
+  <rect x="358" y="172" width="264" height="56" rx="6" fill="#ffffff" stroke="#555"/>
+  <text x="370" y="194" fill="#111">elementAnimate: one operation,</text>
+  <text x="370" y="214" fill="#111">two per-name tables (web-core's two)</text>
+  <line x1="490" y1="156" x2="490" y2="170" stroke="#555" marker-end="url(#grey)"/>
+  <line x1="490" y1="244" x2="490" y2="230" stroke="#2f6fd6" stroke-width="2" marker-end="url(#blue)"/>
+  <rect x="358" y="334" width="264" height="88" rx="6" fill="#ffffff" stroke="#555"/>
+  <text x="370" y="356" fill="#111">host members (bobcat-core):</text>
+  <text x="370" y="374" font-family="monospace" font-size="11" fill="#111">animateElement → id | message</text>
+  <text x="370" y="392" font-family="monospace" font-size="11" fill="#111">play/pause/cancel/finishAnimation</text>
+  <text x="370" y="410" font-family="monospace" font-size="11" font-weight="bold" fill="#6b2d91">releaseAnimation (G, new)</text>
+  <path d="M 624 200 C 650 200, 650 368, 624 368" fill="none" stroke="#555" marker-end="url(#grey)"/>
+  <rect x="358" y="438" width="264" height="128" rx="6" fill="#f4ecfa" stroke="#7b3fa0" stroke-width="2"/>
+  <text x="370" y="460" font-weight="bold" fill="#6b2d91">(G) this revision, elementAnimate</text>
+  <text x="370" y="480" fill="#6b2d91">FINISH: finishAnimation, then</text>
+  <text x="370" y="498" fill="#6b2d91">releaseAnimation, then the name goes;</text>
+  <text x="370" y="516" fill="#6b2d91">a natural finish keeps the name,</text>
+  <text x="370" y="534" fill="#6b2d91">so PLAY runs it again (both threads);</text>
+  <text x="370" y="552" fill="#6b2d91">property-indexed offset list is read</text>
+
+  <!-- terminus -->
+  <rect x="660" y="60" width="620" height="920" rx="8" fill="#f1f8f1" stroke="#6a9a6a"/>
+  <text x="674" y="84" font-weight="bold" fill="#223">terminus (crates/terminus/src/style)</text>
+  <rect x="680" y="100" width="580" height="74" rx="6" fill="#ffffff" stroke="#555"/>
+  <text x="692" y="122" font-weight="bold" fill="#111">Document::animate (script_animation.rs, new)</text>
+  <text x="692" y="142" fill="#111">terminus Animation: start time, hold time, pending play</text>
+  <text x="692" y="160" fill="#111">keyframes processed (IDL names, computed offsets, easings)</text>
+  <line x1="624" y1="368" x2="678" y2="137" stroke="#555" marker-end="url(#grey)"/>
+  <rect x="680" y="192" width="580" height="74" rx="6" fill="#fff4e0" stroke="#d4880f" stroke-width="2"/>
+  <text x="692" y="214" font-weight="bold" fill="#7a4a00">(B) KeyframeEffect built at the next style flush</text>
+  <text x="692" y="234" fill="#7a4a00">each keyframe cascaded at the animations level over the element's rules</text>
+  <text x="692" y="252" fill="#7a4a00">minus its animations and transitions (as stylo's DeclaredKeyframes); once</text>
+  <rect x="680" y="284" width="580" height="74" rx="6" fill="#ffffff" stroke="#555"/>
+  <text x="692" y="306" font-weight="bold" fill="#111">AnimationDriver (animation.rs)</text>
+  <text x="692" y="326" fill="#111">tick resolves a pending start; a finish without a fill and a §5.5 removal</text>
+  <text x="692" y="344" fill="#111">move the animation to (H); re-cascades moving script elements</text>
+  <rect x="680" y="376" width="580" height="74" rx="6" fill="#fde8e8" stroke="#c0392b" stroke-width="2"/>
+  <text x="692" y="398" font-weight="bold" fill="#8e1b10">(C) KeyframeEffect::sample (keyframe_effect.rs, new)</text>
+  <text x="692" y="418" fill="#8e1b10">timing model + effect value; stylo Animate and calculate_output;</text>
+  <text x="692" y="436" fill="#8e1b10">the one function both the cascade table and the painter call</text>
+  <rect x="680" y="468" width="280" height="74" rx="6" fill="#ffffff" stroke="#555"/>
+  <text x="692" y="490" fill="#111">sample table on the document node</text>
+  <text x="692" y="510" fill="#111">node → values at the driver clock</text>
+  <text x="692" y="528" fill="#111">(written outside traversals)</text>
+  <rect x="980" y="468" width="280" height="74" rx="6" fill="#ffffff" stroke="#555"/>
+  <text x="992" y="490" fill="#111">stylo DocumentAnimationSet</text>
+  <text x="992" y="510" fill="#111">CSS animations only</text>
+  <text x="992" y="528" fill="#111">(unchanged)</text>
+  <rect x="680" y="562" width="580" height="88" rx="6" fill="#fde8e8" stroke="#c0392b" stroke-width="2"/>
+  <text x="692" y="584" font-weight="bold" fill="#8e1b10">(D) TElement::animation_rule: the effect stack merge</text>
+  <text x="692" y="604" fill="#8e1b10">CSS animations' values first, then script effects' per property,</text>
+  <text x="692" y="622" fill="#8e1b10">in creation order (web-animations-1 composite order; Gecko's model)</text>
+  <text x="692" y="640" fill="#8e1b10">→ one block at the Animations origin</text>
+  <rect x="680" y="670" width="580" height="88" rx="6" fill="#fde8e8" stroke="#c0392b" stroke-width="2"/>
+  <text x="692" y="692" font-weight="bold" fill="#8e1b10">(E) compositor: CompositeCurve { animations, scripts, transitions }</text>
+  <text x="692" y="712" fill="#8e1b10">values_at: stylo animations, then KeyframeEffect::sample, then transitions</text>
+  <text x="692" y="730" fill="#8e1b10">export refused while a play is pending, or for an easing outside [0, 1]</text>
+  <text x="692" y="748" fill="#8e1b10">on a transform track</text>
+  <rect x="680" y="776" width="580" height="74" rx="6" fill="#fff4e0" stroke="#d4880f" stroke-width="2"/>
+  <text x="692" y="798" font-weight="bold" fill="#7a4a00">(F) remaining deviations</text>
+  <text x="692" y="818" fill="#7a4a00">values computed once; implicit keyframes = value without animations;</text>
+  <text x="692" y="836" fill="#7a4a00">no pending pause; cancel() drops the animation; no persist()</text>
+  <rect x="680" y="868" width="580" height="96" rx="6" fill="#f4ecfa" stroke="#7b3fa0" stroke-width="2"/>
+  <text x="692" y="890" font-weight="bold" fill="#6b2d91">(H) completed animations (script_animation.rs, this revision)</text>
+  <text x="692" y="910" fill="#6b2d91">kept with their playback state, outside the set the driver steps, samples</text>
+  <text x="692" y="928" fill="#6b2d91">and exports; play() rewinds a finished one, a removed one stays removed;</text>
+  <text x="692" y="946" fill="#6b2d91">release_animation: gone now, or a running/filling one once it stops</text>
+  <line x1="970" y1="174" x2="970" y2="190" stroke="#555" marker-end="url(#grey)"/>
+  <line x1="970" y1="266" x2="970" y2="282" stroke="#555" marker-end="url(#grey)"/>
+  <line x1="970" y1="358" x2="970" y2="374" stroke="#555" marker-end="url(#grey)"/>
+  <line x1="820" y1="450" x2="820" y2="466" stroke="#555" marker-end="url(#grey)"/>
+  <line x1="820" y1="542" x2="820" y2="560" stroke="#555" marker-end="url(#grey)"/>
+  <line x1="1120" y1="542" x2="1120" y2="560" stroke="#555" marker-end="url(#grey)"/>
+  <path d="M 1262 413 C 1290 413, 1290 714, 1262 714" fill="none" stroke="#c0392b" stroke-width="2" marker-end="url(#red)"/>
+  <path d="M 680 330 C 666 330, 666 912, 678 912" fill="none" stroke="#7b3fa0" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#purple)"/>
+
+  <text x="20" y="620" fill="#2f6fd6" font-weight="bold">Blue (A): reused transport and selector engine.</text>
+  <text x="20" y="644" fill="#c0392b" font-weight="bold">Red (C, D, E): review closely — the merge order in the</text>
+  <text x="20" y="662" fill="#c0392b" font-weight="bold">cascade and the painter sampling the same function.</text>
+  <text x="20" y="690" fill="#d4880f" font-weight="bold">Orange (B, F): when keyframe values are computed,</text>
+  <text x="20" y="708" fill="#d4880f" font-weight="bold">and what still differs from web-animations-1.</text>
+  <text x="20" y="736" fill="#7b3fa0" font-weight="bold">Purple (G, H): this review round — who keeps an</text>
+  <text x="20" y="754" fill="#7b3fa0" font-weight="bold">animation after it finishes, and the offset list.</text>
+  <text x="20" y="790" fill="#333">Gone from the first revision: the user-origin</text>
+  <text x="20" y="808" fill="#333">@keyframes sheet, the SMIL-override cascade,</text>
+  <text x="20" y="826" fill="#333">and restoring stylo-cancelled animations.</text>
+  <text x="20" y="854" fill="#333">No stylo fork change: AnimationValue::from_computed_values,</text>
+  <text x="20" y="872" fill="#333">Animate, calculate_output, from_animation_value_map,</text>
+  <text x="20" y="890" fill="#333">StyleResolverForElement and update_rule_at_level</text>
+  <text x="20" y="908" fill="#333">are public stylo API.</text>
+  <defs>
+    <marker id="grey" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#555"/></marker>
+    <marker id="blue" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2f6fd6"/></marker>
+    <marker id="red" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#c0392b"/></marker>
+    <marker id="purple" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#7b3fa0"/></marker>
+  </defs>
+</svg>
