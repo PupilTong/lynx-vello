@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="760" viewBox="0 0 1040 760">
+<defs>
+<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#334155"/></marker>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#b91c1c"/></marker>
+</defs>
+<rect width="1040" height="760" fill="#f8fafc"/>
+<text x="24" y="34" font-family="sans-serif" font-size="18" font-weight="bold" fill="#0f172a">After: the plane is recorded flat, baked, and drawn through its homography</text>
+<rect x="24" y="60" width="230" height="128" rx="6" fill="#fef2f2" stroke="#b91c1c" stroke-width="2.5"/>
+<text x="36" y="82" font-family="sans-serif" font-size="14" font-weight="bold" fill="#0f172a">visual/build.rs</text>
+<text x="36" y="102" font-family="sans-serif" font-size="12" fill="#334155">plane root: own local matrix</text>
+<text x="36" y="119" font-family="sans-serif" font-size="12" fill="#334155">has m14 or m24 (not m44 alone)</text>
+<text x="36" y="136" font-family="monospace" font-size="12" fill="#334155">LayerKind::Plane { group }</text>
+<text x="36" y="153" font-family="sans-serif" font-size="12" fill="#334155">PaintItem, matrices unchanged</text>
+<text x="30" y="204" font-family="sans-serif" font-size="12" font-weight="bold" fill="#b91c1c">1</text>
+<rect x="300" y="60" width="300" height="128" rx="6" fill="#fef2f2" stroke="#b91c1c" stroke-width="2.5"/>
+<text x="312" y="82" font-family="sans-serif" font-size="14" font-weight="bold" fill="#0f172a">paint/walker.rs</text>
+<text x="312" y="102" font-family="sans-serif" font-size="12" fill="#334155">inside the bracket:</text>
+<text x="312" y="119" font-family="monospace" font-size="12" fill="#334155">CullPlan::geometry</text>
+<text x="312" y="136" font-family="sans-serif" font-size="12" fill="#334155">matrix x plane inverse, kept affine</text>
+<text x="312" y="153" font-family="sans-serif" font-size="12" fill="#334155">culling: region pulled back</text>
+<text x="306" y="204" font-family="sans-serif" font-size="12" font-weight="bold" fill="#b91c1c">2  3</text>
+<rect x="646" y="60" width="370" height="128" rx="6" fill="#fef2f2" stroke="#b91c1c" stroke-width="2.5"/>
+<text x="658" y="82" font-family="sans-serif" font-size="14" font-weight="bold" fill="#0f172a">paint/compose.rs</text>
+<text x="658" y="102" font-family="monospace" font-size="12" fill="#334155">GroupKind::Plane(PlaneWarp)</text>
+<text x="658" y="119" font-family="sans-serif" font-size="12" fill="#334155">same PushFilter / PopFilter ops and</text>
+<text x="658" y="136" font-family="sans-serif" font-size="12" fill="#334155">schedule as blur groups</text>
+<text x="658" y="153" font-family="sans-serif" font-size="12" fill="#334155">holds homography, bake rect, zoom, output rect</text>
+<line x1="254" y1="124" x2="298" y2="124" stroke="#334155" stroke-width="1.6" marker-end="url(#a)"/>
+<line x1="600" y1="124" x2="644" y2="124" stroke="#334155" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="24" y="222" width="576" height="150" rx="6" fill="#ffffff" stroke="#b91c1c" stroke-width="2.5"/>
+<text x="36" y="244" font-family="sans-serif" font-size="14" font-weight="bold" fill="#0f172a">Bracket order of a plane root (outermost first)</text>
+<rect x="36" y="256" width="552" height="22" rx="3" fill="#f1f5f9" stroke="#94a3b8"/>
+<text x="44" y="271" font-family="monospace" font-size="11.5" fill="#0f172a">output clips (ancestor clips, outer coordinates)</text>
+<rect x="50" y="282" width="538" height="22" rx="3" fill="#f1f5f9" stroke="#94a3b8"/>
+<text x="58" y="297" font-family="monospace" font-size="11.5" fill="#0f172a">effect layer: opacity, blend (outer; covers projection + fit)</text>
+<rect x="64" y="308" width="524" height="22" rx="3" fill="#fee2e2" stroke="#94a3b8"/>
+<text x="72" y="323" font-family="monospace" font-size="11.5" fill="#0f172a">PushFilter(plane)  -- everything below is in plane coordinates</text>
+<rect x="78" y="334" width="510" height="22" rx="3" fill="#f1f5f9" stroke="#94a3b8"/>
+<text x="86" y="349" font-family="monospace" font-size="11.5" fill="#0f172a">clip-path, mask, blur group, own overflow clip, items, nested layers</text>
+<text x="30" y="388" font-family="sans-serif" font-size="12" font-weight="bold" fill="#b91c1c">2</text>
+<rect x="646" y="222" width="370" height="150" rx="6" fill="#f1f5f9" stroke="#334155" stroke-width="1.5"/>
+<text x="658" y="244" font-family="sans-serif" font-size="14" font-weight="bold" fill="#0f172a">render/blur.rs  (scheduling only)</text>
+<text x="658" y="264" font-family="monospace" font-size="12" fill="#334155">FilterTextures::prepare / bake_all</text>
+<text x="658" y="281" font-family="sans-serif" font-size="12" fill="#334155">budget: bake area + output area</text>
+<text x="658" y="298" font-family="sans-serif" font-size="12" fill="#334155">refuses a plane whose content can move</text>
+<text x="658" y="315" font-family="sans-serif" font-size="12" fill="#334155">re-bake keys unchanged</text>
+<line x1="831" y1="188" x2="831" y2="220" stroke="#334155" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="24" y="410" width="300" height="128" rx="6" fill="#fef2f2" stroke="#b91c1c" stroke-width="2.5"/>
+<text x="36" y="432" font-family="sans-serif" font-size="14" font-weight="bold" fill="#0f172a">bake  (vello_gpu, affine only)</text>
+<text x="36" y="452" font-family="monospace" font-size="12" fill="#334155">CommittedFrame::bake_filter</text>
+<text x="36" y="469" font-family="sans-serif" font-size="12" fill="#334155">plane coordinates x zoom</text>
+<text x="36" y="486" font-family="sans-serif" font-size="12" fill="#334155">zoom = dpr x clamp(magnification, 0.25, 4)</text>
+<text x="36" y="503" font-family="sans-serif" font-size="12" fill="#334155">1 texel transparent apron</text>
+<text x="30" y="554" font-family="sans-serif" font-size="12" font-weight="bold" fill="#b91c1c">4</text>
+<rect x="370" y="410" width="300" height="128" rx="6" fill="#fef2f2" stroke="#b91c1c" stroke-width="2.5"/>
+<text x="382" y="432" font-family="sans-serif" font-size="14" font-weight="bold" fill="#0f172a">render/warp.rs + warp.wgsl  (new)</text>
+<text x="382" y="452" font-family="sans-serif" font-size="12" fill="#334155">one pass into the output rect</text>
+<text x="382" y="469" font-family="sans-serif" font-size="12" fill="#334155">each pixel: 4 rotated-grid taps</text>
+<text x="382" y="486" font-family="sans-serif" font-size="12" fill="#334155">tap -> inverse homography -> bake</text>
+<text x="382" y="503" font-family="sans-serif" font-size="12" fill="#334155">w not positive or outside: transparent</text>
+<text x="376" y="554" font-family="sans-serif" font-size="12" font-weight="bold" fill="#b91c1c">5</text>
+<rect x="716" y="410" width="300" height="128" rx="6" fill="#fef2f2" stroke="#b91c1c" stroke-width="2.5"/>
+<text x="728" y="432" font-family="sans-serif" font-size="14" font-weight="bold" fill="#0f172a">compose replay</text>
+<text x="728" y="452" font-family="sans-serif" font-size="12" fill="#334155">with texture: range skipped,</text>
+<text x="728" y="469" font-family="monospace" font-size="12" fill="#334155">draw_filtered places the output</text>
+<text x="728" y="486" font-family="sans-serif" font-size="12" fill="#334155">without: range replays under the</text>
+<text x="728" y="503" font-family="sans-serif" font-size="12" fill="#334155">plane's one 3-corner fit</text>
+<text x="722" y="554" font-family="sans-serif" font-size="12" font-weight="bold" fill="#b91c1c">6</text>
+<polyline points="831,372 831,392 174,392 174,408" fill="none" stroke="#334155" stroke-width="1.6" marker-end="url(#a)"/><polyline points="520,392 520,408" fill="none" stroke="#334155" stroke-width="1.6" marker-end="url(#a)"/><text x="640" y="387" font-family="sans-serif" font-size="11" fill="#334155">schedules, in bake order</text>
+<line x1="324" y1="474" x2="368" y2="474" stroke="#334155" stroke-width="1.6" marker-end="url(#a)"/>
+<line x1="670" y1="474" x2="714" y2="474" stroke="#334155" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="24" y="580" width="992" height="76" rx="6" fill="#f0fdf4" stroke="#15803d" stroke-width="1.5"/>
+<text x="36" y="603" font-family="sans-serif" font-size="14" font-weight="bold" fill="#0f172a">Unchanged (green)</text>
+<text x="36" y="624" font-family="sans-serif" font-size="12" fill="#334155">visual/hit.rs, PaintItem, world matrices, the compose space tree, scroll / sticky / anchored / animation export, the monolithic walk.</text>
+<text x="36" y="642" font-family="sans-serif" font-size="12" fill="#334155">A page with no projective transform builds the same order and program and runs no extra pass.</text>
+<rect x="24" y="672" width="992" height="66" rx="6" fill="#ffffff" stroke="#cbd5e1"/>
+<text x="36" y="695" font-family="sans-serif" font-size="12" font-weight="bold" fill="#0f172a">Not bracketed (painted as before, item by item):</text>
+<text x="36" y="714" font-family="sans-serif" font-size="12" fill="#334155">a plane with a scroll container that can move, a sticky box, an anchor-positioned box or an exported transform curve inside it.</text>
+<text x="36" y="730" font-family="sans-serif" font-size="12" fill="#334155">Red outlines and numbers 1 to 6 are the review focus items of the PR body.</text>
+</svg>
