@@ -26,9 +26,17 @@
 //! first frame is presented only once the window is on screen, and macOS may
 //! decline to activate a process started from a script while someone uses
 //! another application, which leaves a normal window behind theirs.
+//!
+//! `bobcat` builds the resource system, the group, the view and the painter
+//! in the turn that shows the window ([`MacApplication::start_view`]). A
+//! measured run has read its input and opened the resource system before the
+//! event loop runs, and starts the same code only once macOS reports the
+//! window visible: what it times is the page, not the window server. A
+//! locked screen shows no window, so that wait has a limit.
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use bobcat_core::accesskit::{ActionRequest, TreeId, TreeUpdate};
 use bobcat_core::editing::{Command as EditCommand, TextInputState};
@@ -49,15 +57,15 @@ use winit::monitor::MonitorHandle;
 use winit::platform::macos::MonitorHandleExtMacOS;
 use winit::window::{Window, WindowId, WindowLevel};
 
-use crate::cli::CliError;
 use crate::cli::accessibility::{AccessibilityTree, PlatformAdapter};
 use crate::cli::args::Options;
 use crate::cli::command::{COMMAND_HELP, Command, Console, describe_text_input};
 use crate::cli::ime::ImeBridge;
 use crate::cli::measure::{self, Meter, NO_PROBE_MESSAGE};
-use crate::cli::page::Program;
+use crate::cli::page::{self, Input, Program};
 use crate::cli::screenshot::save_screenshot;
 use crate::cli::vsync::DisplayLink;
+use crate::cli::{CliError, Page};
 
 #[derive(Debug)]
 enum UserEvent {
@@ -79,11 +87,9 @@ const TAP_POINTER_ID: u32 = 1;
 
 const WHEEL_LINE_CSS_PX: f32 = 40.0;
 
-pub(crate) fn run(
-    program: Program,
-    options: &Options,
-    meter: Option<Meter>,
-) -> Result<(), CliError> {
+const VISIBLE_WITHIN: Duration = Duration::from_secs(10);
+
+pub(crate) fn run(start: Page, options: &Options, meter: Option<Meter>) -> Result<(), CliError> {
     let event_loop = EventLoop::<UserEvent>::with_user_event()
         .build()
         .map_err(|error| CliError::Window(error.to_string()))?;
@@ -95,7 +101,15 @@ pub(crate) fn run(
     println!("bobcat: macOS window starting; enter `help` for commands");
     console.prompt();
 
-    let mut application = MacApplication::new(program, options, console, event_requester, meter);
+    let pending = match start {
+        Page::Decoded(program) => Pending::Decoded(program),
+        Page::Read(input) => {
+            let resources = page::open_resources(input.url(), wakeup(&event_requester));
+            measure::report(meter.as_ref(), "caches");
+            Pending::Read { input, resources }
+        }
+    };
+    let mut application = MacApplication::new(pending, options, console, event_requester, meter);
     event_loop
         .run_app(&mut application)
         .map_err(|error| CliError::Window(error.to_string()))?;
@@ -114,8 +128,24 @@ impl EventRequester for ProxyWakeup {
     }
 }
 
+fn wakeup(requester: &Arc<ProxyWakeup>) -> impl Fn() + Send + Sync + 'static {
+    let requester = Arc::clone(requester);
+    move || requester.request_event()
+}
+
+#[derive(Debug)]
+enum Pending {
+    Decoded(Program),
+    Read {
+        input: Input,
+        resources: bobcat_resources::Resources,
+    },
+}
+
 struct MacApplication {
-    program: Option<Program>,
+    pending: Option<Pending>,
+    visible_by: Option<Instant>,
+    held_adapter_events: Vec<accesskit_winit::WindowEvent>,
     input: String,
     initial_width: f32,
     initial_height: f32,
@@ -158,15 +188,20 @@ impl std::fmt::Debug for MacApplication {
 
 impl MacApplication {
     fn new(
-        program: Program,
+        pending: Pending,
         options: &Options,
         console: Console,
         event_requester: Arc<ProxyWakeup>,
         meter: Option<Meter>,
     ) -> Self {
         Self {
-            input: program.input.clone(),
-            program: Some(program),
+            input: match &pending {
+                Pending::Decoded(program) => program.input.clone(),
+                Pending::Read { input, .. } => input.url().to_string(),
+            },
+            pending: Some(pending),
+            visible_by: None,
+            held_adapter_events: Vec::new(),
             initial_width: options.viewport_width,
             initial_height: options.viewport_height,
             locale: options.locale.clone(),
@@ -196,10 +231,7 @@ impl MacApplication {
         self.window.as_ref()
     }
 
-    fn initialize(&mut self, event_loop: &ActiveEventLoop) -> Result<(), CliError> {
-        if self.window().is_some() {
-            return Ok(());
-        }
+    fn open_window(&mut self, event_loop: &ActiveEventLoop) -> Result<(), CliError> {
         let level = if self.meter.is_some() {
             WindowLevel::AlwaysOnTop
         } else {
@@ -224,20 +256,34 @@ impl MacApplication {
             self.event_requester.0.clone(),
         ));
         os.set_visible(true);
+        self.window = Some(os);
         measure::report(self.meter.as_ref(), "window");
-        let physical_size = non_empty_size(os.inner_size());
-        let (css_width, css_height, scale_factor) =
-            viewport_metrics(physical_size, os.scale_factor());
-        let window = self.window.insert(os);
-        let program = self
-            .program
-            .take()
-            .expect("the program is consumed by the first window only");
+        Ok(())
+    }
 
-        let resources = program.resources({
-            let requester = Arc::clone(&self.event_requester);
-            move || requester.request_event()
-        });
+    fn start_view(&mut self, event_loop: &ActiveEventLoop) -> Result<(), CliError> {
+        let Some(pending) = self.pending.take() else {
+            return Ok(());
+        };
+        let window = Arc::clone(
+            self.window()
+                .expect("the window is open before its view starts"),
+        );
+        let (program, resources) = match pending {
+            Pending::Decoded(program) => {
+                let resources = page::open_resources(program.url(), wakeup(&self.event_requester));
+                (program, resources)
+            }
+            Pending::Read { input, resources } => {
+                measure::report(self.meter.as_ref(), "decode-start");
+                (Program::decode(input)?, resources)
+            }
+        };
+        program.register(&resources);
+        measure::report(self.meter.as_ref(), "loaded");
+        let physical_size = non_empty_size(window.inner_size());
+        let (css_width, css_height, scale_factor) =
+            viewport_metrics(physical_size, window.scale_factor());
         let group = super::start_group(
             Arc::clone(&self.event_requester),
             &self.locale,
@@ -271,7 +317,7 @@ impl MacApplication {
         }
         measure::report(self.meter.as_ref(), "view");
         let mut painter = pollster::block_on(Painter::new(
-            DrawTarget::window(Arc::clone(window)),
+            DrawTarget::window(Arc::clone(&window)),
             css_width,
             css_height,
             scale_factor,
@@ -292,6 +338,9 @@ impl MacApplication {
         if self.vsync.is_none() {
             eprintln!("bobcat: no display link for this window; animations will not be paced");
         }
+        for event in std::mem::take(&mut self.held_adapter_events) {
+            self.adapter_event(event);
+        }
         Ok(())
     }
 
@@ -304,10 +353,10 @@ impl MacApplication {
             .expect("resize events arrive only after window creation");
         let (css_width, css_height, scale_factor) =
             viewport_metrics(physical_size, window.scale_factor());
-        self.painter
-            .as_mut()
-            .expect("the painter is installed with the window")
-            .resize(css_width, css_height, scale_factor)?;
+        let Some(painter) = self.painter.as_mut() else {
+            return Ok(());
+        };
+        painter.resize(css_width, css_height, scale_factor)?;
         Ok(())
     }
 
@@ -448,6 +497,7 @@ impl MacApplication {
 
     fn adapter_event(&mut self, event: accesskit_winit::WindowEvent) {
         let (Some(view), Some(adapter)) = (&self.view, self.adapter.as_mut()) else {
+            self.held_adapter_events.push(event);
             return;
         };
         let result = match event {
@@ -679,7 +729,18 @@ impl MacApplication {
 
 impl ApplicationHandler<UserEvent> for MacApplication {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if let Err(error) = self.initialize(event_loop) {
+        if self.window().is_some() {
+            return;
+        }
+        let started = self.open_window(event_loop).and_then(|()| {
+            if self.meter.is_some() {
+                self.visible_by = Some(Instant::now() + VISIBLE_WITHIN);
+                Ok(())
+            } else {
+                self.start_view(event_loop)
+            }
+        });
+        if let Err(error) = started {
             self.fail(event_loop, error);
         }
     }
@@ -720,7 +781,12 @@ impl ApplicationHandler<UserEvent> for MacApplication {
                 if let Some(painter) = self.painter.as_mut() {
                     painter.set_occluded(occluded);
                 }
-                Ok(())
+                if !occluded && self.visible_by.take().is_some() {
+                    measure::report(self.meter.as_ref(), "visible");
+                    self.start_view(event_loop)
+                } else {
+                    Ok(())
+                }
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.pointer = Some(position);
@@ -792,6 +858,21 @@ impl ApplicationHandler<UserEvent> for MacApplication {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if event_loop.exiting() {
+            return;
+        }
+        if let Some(deadline) = self.visible_by {
+            if Instant::now() < deadline {
+                event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
+            } else {
+                self.fail(
+                    event_loop,
+                    CliError::Window(format!(
+                        "macOS did not report the window visible within {} s of showing it, so \
+                         the measured run cannot start; a locked screen shows no window",
+                        VISIBLE_WITHIN.as_secs()
+                    )),
+                );
+            }
             return;
         }
         self.flush_ime();

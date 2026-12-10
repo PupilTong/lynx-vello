@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Runs bobcat-cli's `measure` example over the showcase benchmark cards.
 
-Headless (the default): each card runs in its own process with a fixed
-command script on standard input: `frames 60`, `show memory steady`,
+Frames (the default, headless): each card runs in its own process with a
+fixed command script on standard input: `frames 60`, `show memory steady`,
 `wheel 195 400 0 600`, `frames 30`, `show memory after-wheel`, `quit`, with a
 120 s limit. The `memory` and `frames` lines the example prints are parsed,
 and one Markdown table is written to standard output, one row per card: time
@@ -12,32 +12,42 @@ peak of the run, the footprint at `steady` and after the wheel, the heap after
 the wheel (µs), and the first line the card wrote to standard error. A card
 that times out or lacks a reading gets a row saying so, and the run goes on.
 
-Headed (`--headed`, macOS): the startup of the window the `bobcat` product
-opens. The binary is copied into a new empty temporary directory first and
-run from there, because CoreText walks the executable's directory when its
-font registry starts, and a build directory holds many files. Each card has
-one warm-up run, which fills the disk code cache and is discarded, then
-`--runs` runs, each its own process with `-i CARD --viewport WxH`. A run waits
-for the `first-contentful-paint` reading; a card that paints no text, image or
-SVG reports none, and `--fcp-grace` seconds after `first-paint` that one is
-used instead. It then waits `--settle` seconds, sends `show memory steady` and
-`quit`. A run with no paint after `--timeout` seconds is stopped and noted (an
-occluded window draws nothing); a locked screen shows no window at all, so the
-script stops when it finds the screen locked before a run. One row per card,
-medians over the runs that reached a paint: startup, that paint's reading time
-less the `decode-start` reading's (median and minimum, ms), the same for
-`first-paint`, process CPU time and instructions at that paint, the footprint
-there, at `steady` and its peak up to `steady`, and the heap at `steady`.
-`--json PATH` writes every reading, stage and window line of every run, the
-warm-up included, with the one-minute load average when each run started.
+Startup (`--startup` headless, `--headed` a window on macOS): the time from
+the `decode-start` reading to the end of startup. Before `decode-start` the
+example scans the system fonts, reads the bundle and opens the resource
+system's disk caches, and a headed run also shows its window and waits until
+macOS reports it visible; none of that is counted. The end of startup is the
+`first-frame` reading headless; headed it is `first-contentful-paint`, and for
+a card that paints no text, image or SVG, `first-paint` once `--fcp-grace`
+seconds have passed without a contentful paint. The binary is copied into a
+new empty temporary directory first and run from there, because CoreText
+walks the executable's directory when its font registry starts, and a build
+directory holds many files. Each card has one warm-up run, which fills the
+disk code cache and is discarded, then `--runs` runs, each its own process
+with `-i CARD --viewport WxH` (headless also `--headless --dpr RATIO`). A run
+waits for the end of startup, waits `--settle` seconds, sends
+`show memory steady` and `quit`. A run that does not reach the end of startup
+within `--timeout` seconds is stopped and noted; a headed run whose window
+macOS does not report visible exits on its own after 10 s, and a locked
+screen shows no window at all, so `--headed` stops when it finds the screen
+locked before a run. One row per card, medians over the runs that reached the
+end of startup: startup (median and minimum, ms), headed also the same for
+`first-paint`, the process CPU time (ms) and retired instructions (millions)
+between `decode-start` and the end of startup, the footprint at the end of
+startup, at `steady` and its peak up to `steady`, and the heap at `steady`
+(MB). `--json PATH` writes every reading, stage and window line of every run,
+the warm-up included, with the one-minute load average when each run started.
+
+The headless device-pixel ratio defaults to 2, so a 390x844 viewport has the
+device pixels of the same window on a Retina display.
 
 Build the cards with `pnpm --filter @explorer/showcase build` and the example
 with `cargo build --release -p bobcat-cli --example measure` first.
 
 Usage:  python3 crates/bobcat-cli/scripts/measure-cards.py
             [--binary PATH] [--cards DIR] [--viewport WxH] [--dpr RATIO]
-            [--headed [--runs N] [--settle S] [--timeout S] [--fcp-grace S]
-             [--json PATH]]
+            [--startup | --headed] [--runs N] [--settle S] [--timeout S]
+            [--fcp-grace S] [--json PATH]
             [CARD_ID ...]
 """
 
@@ -81,22 +91,24 @@ COLUMNS = [
     "draw after-wheel µs",
     "stderr",
 ]
-HEADED_COLUMNS = [
+STARTUP_COLUMNS = [
     "card",
     "startup ms median",
     "startup ms min",
-    "first-paint ms median",
     "CPU ms",
     "instructions M",
-    "footprint at paint MB",
+    "footprint at startup MB",
     "footprint steady MB",
     "footprint peak MB",
     "heap steady MB",
     "runs",
     "note",
 ]
+HEADED_COLUMNS = [*STARTUP_COLUMNS[:3], "first-paint ms median", *STARTUP_COLUMNS[3:]]
 CONTENTFUL = "first-contentful-paint"
 FIRST_PAINT = "first-paint"
+FIRST_FRAME = "first-frame"
+DECODE_START = "decode-start"
 
 Fields = dict[str, str]
 
@@ -212,6 +224,10 @@ class Run:
         found = None if fields is None else fields.get(key)
         return found if isinstance(found, int) else None
 
+    def since_decode(self, label: str, key: str) -> int | None:
+        end, start = self.value(label, key), self.value(DECODE_START, key)
+        return None if end is None or start is None else end - start
+
     def record(self, line: str) -> None:
         kind, _, _ = line.partition(" ")
         target = {"memory": self.readings, "stage": self.stages, "window": self.windows}.get(kind)
@@ -273,9 +289,12 @@ def stop(process: subprocess.Popen[str], patience: float) -> int:
         return process.wait()
 
 
-def headed_run(binary: Path, bundle: Path, options: argparse.Namespace) -> Run:
+def startup_run(binary: Path, bundle: Path, options: argparse.Namespace) -> Run:
+    arguments = [str(binary), "-i", bundle.as_uri(), "--viewport", options.viewport]
+    if not options.headed:
+        arguments += ["--headless", "--dpr", options.dpr]
     process = subprocess.Popen(
-        [str(binary), "-i", bundle.as_uri(), "--viewport", options.viewport],
+        arguments,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -289,23 +308,24 @@ def headed_run(binary: Path, bundle: Path, options: argparse.Namespace) -> Run:
     errors = threading.Thread(target=collect, args=(process.stderr, run.stderr), daemon=True)
     errors.start()
     deadline = time.monotonic() + options.timeout
-    painted = lambda: run.reading(FIRST_PAINT) is not None  # noqa: E731
+    first = FIRST_PAINT if options.headed else FIRST_FRAME
+    painted = lambda: run.reading(first) is not None  # noqa: E731
     contentful = lambda: run.reading(CONTENTFUL) is not None  # noqa: E731
 
     running = read_until(lines, run, deadline, painted)
-    if running and painted() and not contentful():
+    if options.headed and running and painted() and not contentful():
         grace = min(deadline, time.monotonic() + options.fcp_grace)
         running = read_until(lines, run, grace, contentful)
     if not painted():
         if running:
             occluded = any(window.get("occluded") == "true" for window in run.windows)
-            run.note = f"no first paint after {options.timeout:g} s" + (
+            run.note = f"no {first} after {options.timeout:g} s" + (
                 "; the window was occluded" if occluded else ""
             )
             process.kill()
         run.exit = stop(process, options.timeout)
-        run.note = run.note or f"exited with code {run.exit} before the first paint"
-        if screen_locked():
+        run.note = run.note or f"exited with code {run.exit} before {first}"
+        if options.headed and screen_locked():
             run.note += "; the screen was locked"
         errors.join(timeout=1)
         return run
@@ -322,11 +342,11 @@ def headed_run(binary: Path, bundle: Path, options: argparse.Namespace) -> Run:
         process.kill()
     run.exit = stop(process, options.timeout)
     errors.join(timeout=1)
-    run.startup_label = CONTENTFUL if contentful() else FIRST_PAINT
-    painted_at = run.value(run.startup_label, "elapsed_ms")
-    decoded_at = run.value("decode-start", "elapsed_ms")
-    if painted_at is not None and decoded_at is not None:
-        run.startup_ms = painted_at - decoded_at
+    if options.headed:
+        run.startup_label = CONTENTFUL if contentful() else FIRST_PAINT
+    else:
+        run.startup_label = FIRST_FRAME
+    run.startup_ms = run.since_decode(run.startup_label, "elapsed_ms")
     return run
 
 
@@ -334,20 +354,19 @@ def number(values: list[int], scale: float = 1.0, digits: int = 0, pick=statisti
     return f"{pick(values) / scale:.{digits}f}" if values else "-"
 
 
-def headed_row(card: str, runs: list[Run]) -> list[str]:
+def startup_row(card: str, runs: list[Run], headed: bool) -> list[str]:
     timed = [run for run in runs if run.startup_ms is not None]
 
-    def at(label: str | None, key: str) -> list[int]:
-        values = [run.value(label or str(run.startup_label), key) for run in timed]
+    def present(values: list[int | None]) -> list[int]:
         return [value for value in values if value is not None]
 
+    def at(label: str | None, key: str) -> list[int]:
+        return present([run.value(label or str(run.startup_label), key) for run in timed])
+
+    def counted(key: str) -> list[int]:
+        return present([run.since_decode(str(run.startup_label), key) for run in timed])
+
     startup = [run.startup_ms for run in timed if run.startup_ms is not None]
-    first_paint = [
-        painted - decoded
-        for run in timed
-        if (painted := run.value(FIRST_PAINT, "elapsed_ms")) is not None
-        and (decoded := run.value("decode-start", "elapsed_ms")) is not None
-    ]
     notes = []
     fallback = sum(1 for run in timed if run.startup_label == FIRST_PAINT)
     if fallback:
@@ -357,13 +376,14 @@ def headed_row(card: str, runs: list[Run]) -> list[str]:
     if stderr:
         notes.append(stderr.strip()[:100])
     mib = 1048576
+    first_paint = present([run.since_decode(FIRST_PAINT, "elapsed_ms") for run in timed])
     return [
         card,
         number(startup, digits=1),
         number(startup, pick=min),
-        number(first_paint, digits=1),
-        number(at(None, "cpu_us"), scale=1000),
-        number(at(None, "instructions"), scale=1e6),
+        *([number(first_paint, digits=1)] if headed else []),
+        number(counted("cpu_us"), scale=1000, digits=1),
+        number(counted("instructions"), scale=1e6),
         number(at(None, "footprint"), scale=mib, digits=1),
         number(at("steady", "footprint"), scale=mib, digits=1),
         number(at("steady", "footprint_peak"), scale=mib, digits=1),
@@ -373,18 +393,18 @@ def headed_row(card: str, runs: list[Run]) -> list[str]:
     ]
 
 
-def measure_headed(
+def measure_startup(
     binary: Path, bundle: Path, options: argparse.Namespace, cards: list[dict[str, object]]
 ) -> list[str]:
     card = bundle.name.removesuffix(BUNDLE_SUFFIX)
     runs: list[Run] = []
     for _ in range(options.runs + 1):
-        if screen_locked():
+        if options.headed and screen_locked():
             raise ScreenLocked(card)
-        runs.append(headed_run(binary, bundle, options))
+        runs.append(startup_run(binary, bundle, options))
     runs[0].warmup = True
     cards.append({"card": card, "bundle": str(bundle), "runs": [asdict(run) for run in runs]})
-    return headed_row(card, runs[1:])
+    return startup_row(card, runs[1:], options.headed)
 
 
 def main() -> int:
@@ -394,21 +414,24 @@ def main() -> int:
     parser.add_argument("--binary", default="target/release/examples/measure")
     parser.add_argument("--cards", default="packages/explorer-showcase/dist/benchmark")
     parser.add_argument("--viewport", default="390x844")
-    parser.add_argument("--dpr", help="headless device-pixel ratio (default: 3)")
-    parser.add_argument("--headed", action="store_true", help="measure the window's startup")
-    parser.add_argument("--runs", type=int, default=5, help="measured runs per card (headed)")
+    parser.add_argument("--dpr", help="headless device-pixel ratio (default: 2)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--startup", action="store_true", help="measure the headless startup")
+    mode.add_argument("--headed", action="store_true", help="measure the window's startup")
+    parser.add_argument("--runs", type=int, default=5, help="measured runs per card (startup)")
     parser.add_argument("--settle", type=float, default=2.0, help="seconds before `steady`")
     parser.add_argument("--timeout", type=float, default=30.0, help="seconds to wait per step")
     parser.add_argument("--fcp-grace", type=float, default=5.0, help="seconds past first-paint")
-    parser.add_argument("--json", type=Path, help="write every reading of every run (headed)")
+    parser.add_argument("--json", type=Path, help="write every reading of every run (startup)")
     parser.add_argument("card_ids", nargs="*", metavar="CARD_ID")
     options = parser.parse_args()
     if options.headed and options.dpr is not None:
         parser.error("--dpr is headless only; a window uses its display's scale factor")
-    if not options.headed and options.json is not None:
-        parser.error("--json writes the headed runs; add --headed")
+    if not (options.headed or options.startup) and options.json is not None:
+        parser.error("--json writes the startup runs; add --startup or --headed")
     if options.runs < 1:
         parser.error("--runs takes a positive count")
+    options.dpr = options.dpr or "2"
 
     binary = Path(options.binary).resolve()
     if not binary.is_file():
@@ -427,19 +450,22 @@ def main() -> int:
         print(f"measure-cards: no {BUNDLE_SUFFIX} files in {cards}", file=sys.stderr)
         return 1
 
-    if not options.headed:
+    if not (options.headed or options.startup):
         print(row(COLUMNS))
         print("|" + "---|" * len(COLUMNS))
         for bundle in bundles:
-            print(row(measure(binary, bundle, options.viewport, options.dpr or "3")), flush=True)
+            print(row(measure(binary, bundle, options.viewport, options.dpr)), flush=True)
         return 0
 
-    print(row(HEADED_COLUMNS, HEADED_COLUMNS))
-    print("|" + "---|" * len(HEADED_COLUMNS))
+    columns = HEADED_COLUMNS if options.headed else STARTUP_COLUMNS
+    print(row(columns, columns))
+    print("|" + "---|" * len(columns))
     raw: list[dict[str, object]] = []
     report = {
         "binary": str(binary),
+        "mode": "headed" if options.headed else "headless",
         "viewport": options.viewport,
+        "dpr": None if options.headed else options.dpr,
         "runs": options.runs,
         "settle_s": options.settle,
         "timeout_s": options.timeout,
@@ -451,7 +477,7 @@ def main() -> int:
         shutil.copy2(binary, copy)
         for bundle in bundles:
             try:
-                print(row(measure_headed(copy, bundle, options, raw), HEADED_COLUMNS), flush=True)
+                print(row(measure_startup(copy, bundle, options, raw), columns), flush=True)
             except ScreenLocked as locked:
                 print(
                     f"measure-cards: the screen is locked, so no window can be shown; stopped "

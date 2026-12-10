@@ -153,9 +153,10 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<(), CliError
             preload_fonts_in_background();
             let program = page::Program::load(&options.input)?;
             if options.headless {
-                headless::run(&program, &options, None)
+                let setup = headless::Setup::open(program.url());
+                headless::run(setup, &program, &options, None)
             } else {
-                run_headed(program, &options, None)
+                run_headed(Page::Decoded(program), &options, None)
             }
         }
     }
@@ -171,18 +172,27 @@ pub fn run_measured(
             "a measured run takes only a run of a card, not `--help` or `--version`",
         ));
     };
-    if !options.headless {
-        preload_fonts_in_background();
-        meter.report("decode-start");
-        let program = page::Program::load(&options.input)?;
-        meter.report("loaded");
-        return run_headed(program, &options, Some(meter));
-    }
     bobcat_core::preload_system_fonts();
     meter.report("fonts");
-    let program = page::Program::load(&options.input)?;
-    meter.report("loaded");
-    headless::run(&program, &options, Some(&meter))
+    let input = page::Input::read(&options.input)?;
+    meter.report("read");
+    if !options.headless {
+        return run_headed(Page::Read(input), &options, Some(meter));
+    }
+    let setup = headless::Setup::open(input.url());
+    meter.report("caches");
+    meter.report("decode-start");
+    let program = page::Program::decode(input)?;
+    headless::run(setup, &program, &options, Some(&meter))
+}
+
+#[cfg_attr(
+    not(target_os = "macos"),
+    expect(dead_code, reason = "only the macOS window takes a page")
+)]
+enum Page {
+    Decoded(page::Program),
+    Read(page::Input),
 }
 
 fn preload_fonts_in_background() {
@@ -216,16 +226,16 @@ fn start_group<R: bobcat_core::EventRequester>(
 
 #[cfg(target_os = "macos")]
 fn run_headed(
-    program: page::Program,
+    page: Page,
     options: &args::Options,
     meter: Option<measure::Meter>,
 ) -> Result<(), CliError> {
-    macos::run(program, options, meter)
+    macos::run(page, options, meter)
 }
 
 #[cfg(not(target_os = "macos"))]
 fn run_headed(
-    _program: page::Program,
+    _page: Page,
     _options: &args::Options,
     _meter: Option<measure::Meter>,
 ) -> Result<(), CliError> {

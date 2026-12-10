@@ -10,6 +10,11 @@
 //! the view may need this thread during it — a script parked on a stylesheet
 //! or a module is parked on an answer `LynxView::pump` gives — so the wait
 //! pumps on every wakeup.
+//!
+//! The wakeup channel and the resource system, with its disk caches open,
+//! exist before the page is decoded ([`Setup`]): a measured run builds them
+//! before its `decode-start` reading, and the session that follows is the
+//! same code for both binaries.
 
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
@@ -24,13 +29,14 @@ use bobcat_core::{
 };
 use bobcat_resources::{Resources, ViewResources};
 use flume::RecvTimeoutError;
+use url::Url;
 
 use crate::cli::CliError;
 use crate::cli::accessibility::AccessibilityTree;
 use crate::cli::args::Options;
 use crate::cli::command::{COMMAND_HELP, Command, Console, describe_text_input};
 use crate::cli::measure::{self, Meter, NO_PROBE_MESSAGE};
-use crate::cli::page::Program;
+use crate::cli::page::{self, Program};
 use crate::cli::screenshot::save_screenshot;
 
 const FRAME_DEADLINE: Duration = Duration::from_secs(10);
@@ -46,29 +52,51 @@ impl EventRequester for ChannelWakeup {
     }
 }
 
+pub(crate) struct Setup {
+    sender: flume::Sender<HostEvent>,
+    receiver: flume::Receiver<HostEvent>,
+    resources: Resources,
+}
+
+impl Setup {
+    pub(crate) fn open(base_url: &Url) -> Self {
+        let (sender, receiver) = flume::unbounded();
+        let wakeup = ChannelWakeup(sender.clone());
+        let resources = page::open_resources(base_url, move || wakeup.request_event());
+        Self {
+            sender,
+            receiver,
+            resources,
+        }
+    }
+}
+
 pub(crate) fn run(
+    setup: Setup,
     program: &Program,
     options: &Options,
     meter: Option<&Meter>,
 ) -> Result<(), CliError> {
-    let result = run_session(program, options, meter);
+    let result = run_session(setup, program, options, meter);
     measure::report(meter, "closed");
     result
 }
 
 fn run_session(
+    setup: Setup,
     program: &Program,
     options: &Options,
     meter: Option<&Meter>,
 ) -> Result<(), CliError> {
-    let (sender, receiver) = flume::unbounded();
-    let event_requester = std::sync::Arc::new(ChannelWakeup(sender.clone()));
-    let resources = program.resources({
-        let requester = std::sync::Arc::clone(&event_requester);
-        move || requester.request_event()
-    });
+    let Setup {
+        sender,
+        receiver,
+        resources,
+    } = setup;
+    program.register(&resources);
+    measure::report(meter, "loaded");
     let group = super::start_group(
-        event_requester,
+        std::sync::Arc::new(ChannelWakeup(sender.clone())),
         &options.locale,
         &options.preload_scripts,
         &program.input,
