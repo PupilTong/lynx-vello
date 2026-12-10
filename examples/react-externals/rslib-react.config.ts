@@ -20,6 +20,4 @@ export default defineExternalBundleRslibConfig({
   output: {
     distPath: { root: `dist-react-umd-${development ? 'dev' : 'prod'}` },
   },
-}, {
-  enableJsBytecode: false,
 });

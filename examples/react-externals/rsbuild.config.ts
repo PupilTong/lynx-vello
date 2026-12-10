@@ -1,8 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
 
-import { disableLynxBackgroundBytecode } from '../../scripts/lynx-bytecode.ts';
-
 import { pluginExternalBundle } from '@lynx-js/external-bundle-rsbuild-plugin';
 import { pluginQRCode } from '@lynx-js/qrcode-rsbuild-plugin';
 import { pluginReactLynx } from '@lynx-js/react-rsbuild-plugin';
@@ -25,7 +23,6 @@ const port = Number(process.env['PORT'] ?? 3000);
 const assetPrefix = `http://${detectLanHost()}:${port}/`;
 
 export default defineConfig({
-  tools: { bundlerChain: disableLynxBackgroundBytecode },
   source: {
     entry: { main: './src/index.tsx' },
   },

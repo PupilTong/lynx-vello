@@ -2,8 +2,6 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { disableLynxBackgroundBytecode } from '../../scripts/lynx-bytecode.ts';
-
 import { pluginQRCode } from '@lynx-js/qrcode-rsbuild-plugin';
 import { pluginReactLynx } from '@lynx-js/react-rsbuild-plugin';
 import { defineConfig } from '@rsbuild/core';
@@ -188,7 +186,6 @@ function pluginMockDebugMetadataUpload(): RsbuildPlugin {
 }
 
 export default defineConfig({
-  tools: { bundlerChain: disableLynxBackgroundBytecode },
   source: {
     entry: {
       main: path.join(projectRoot, 'src/index.tsx'),

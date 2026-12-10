@@ -1,8 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { disableLynxBackgroundBytecode } from '../../scripts/lynx-bytecode.ts';
-
 import { pluginReactLynx } from '@lynx-js/react-rsbuild-plugin';
 import { pluginLynx } from '@lynx-js/rsbuild-plugin';
 import { defineConfig } from '@rsbuild/core';
@@ -15,7 +13,6 @@ const enableFetchBundle = !!process.env['LAZY_BUNDLE_FETCHBUNDLE'];
 const producerPublicPath = `http://${detectLanHost()}:${producerDevPort}/`;
 
 export default defineConfig({
-  tools: { bundlerChain: disableLynxBackgroundBytecode },
   source: {
     entry: {
       LazyComponent: './src/LazyComponent.tsx',
