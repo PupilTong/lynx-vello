@@ -42,18 +42,6 @@ fn take_snapshot(document: &mut Document<()>) -> Operations {
     batch
 }
 
-fn fresh_mirror(document: &Document<()>) -> Mirror {
-    let mut mirror = Mirror::new();
-    mirror
-        .apply(Operations {
-            observation: 0,
-            sequence: 0,
-            ops: document.build_snapshot(),
-        })
-        .expect("a snapshot is always accepted");
-    mirror
-}
-
 fn increment(document: &mut Document<()>) -> Operations {
     let batch = document
         .take_operations()
@@ -117,7 +105,7 @@ impl Watch {
                 .apply(batch)
                 .expect("the next batch continues the mirror");
         }
-        let fresh = fresh_mirror(document);
+        let fresh = document.fresh_mirror();
         assert_eq!(
             self.mirror, fresh,
             "applied operations and a fresh snapshot differ"
@@ -634,7 +622,7 @@ fn the_first_take_is_the_snapshot_and_later_takes_are_increments() {
         mirror.get(element).and_then(|node| node.attribute("title")),
         Some("b")
     );
-    assert_eq!(mirror, fresh_mirror(&doc.dom));
+    assert_eq!(mirror, doc.dom.fresh_mirror());
 }
 
 #[test]
@@ -731,7 +719,7 @@ fn a_snapshot_replaces_whatever_the_mirror_holds() {
     let only = small.el(small.root, "item");
     small.dom.observe(interest());
     watch.mirror.apply(take_snapshot(&mut small.dom)).unwrap();
-    assert_eq!(watch.mirror, fresh_mirror(&small.dom));
+    assert_eq!(watch.mirror, small.dom.fresh_mirror());
     assert!(watch.mirror.get(only).is_some());
     let mut touched = watch.mirror.touched().to_vec();
     touched.sort_by_key(|id| id.to_bits());
@@ -767,10 +755,10 @@ fn an_insert_beyond_the_list_is_refused_until_the_next_snapshot() {
 
     doc.dom.observe(interest());
     mirror.apply(take_snapshot(&mut doc.dom)).unwrap();
-    assert_eq!(mirror, fresh_mirror(&doc.dom));
+    assert_eq!(mirror, doc.dom.fresh_mirror());
     doc.dom.set_attribute(child, "title", "after");
     mirror.apply(increment(&mut doc.dom)).unwrap();
-    assert_eq!(mirror, fresh_mirror(&doc.dom));
+    assert_eq!(mirror, doc.dom.fresh_mirror());
 }
 
 #[test]

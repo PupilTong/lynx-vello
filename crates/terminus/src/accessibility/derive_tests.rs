@@ -105,7 +105,12 @@ impl Harness {
         doc.set_box_tree_recorded(true);
         let root = doc.document_element().id();
         let mut mirror = Mirror::new();
-        mirror.apply(doc.snapshot_operations());
+        mirror
+            .apply(
+                doc.take_operations()
+                    .expect("an observed document owes its snapshot"),
+            )
+            .expect("a snapshot is always accepted");
         let mut derived = AccessibilityTree::new(ACTIVATION);
         derived.mark(mirror.touched());
         Self {
@@ -159,8 +164,12 @@ impl Harness {
 
     fn commit(&mut self) -> Arc<CommittedFrame> {
         let frame = self.doc.commit();
-        self.mirror.apply(self.doc.take_operations());
-        self.derived.mark(self.mirror.touched());
+        if let Some(batch) = self.doc.take_operations() {
+            self.mirror
+                .apply(batch)
+                .expect("the next batch continues the mirror");
+            self.derived.mark(self.mirror.touched());
+        }
         self.frame = Some(Arc::clone(&frame));
         frame
     }
@@ -191,8 +200,7 @@ impl Harness {
     }
 
     fn check_fresh(&mut self, frame: &CommittedFrame) {
-        let mut mirror = Mirror::new();
-        mirror.apply(self.doc.snapshot_operations());
+        let mirror = self.doc.fresh_mirror();
         assert!(mirror == self.mirror, "the mirror follows the document");
         let mut fresh = AccessibilityTree::new(ACTIVATION);
         fresh.mark(mirror.touched());
@@ -1644,7 +1652,12 @@ fn the_interest_records_the_aria_attributes() {
     let element = doc.create_element("div", ());
     doc.append_child(root, element);
     let mut mirror = Mirror::new();
-    mirror.apply(doc.snapshot_operations());
+    mirror
+        .apply(
+            doc.take_operations()
+                .expect("an observed document owes its snapshot"),
+        )
+        .expect("a snapshot is always accepted");
     let names = [
         "role",
         "aria-label",
@@ -1658,7 +1671,12 @@ fn the_interest_records_the_aria_attributes() {
         doc.set_attribute(element, name, "x");
     }
     doc.set_attribute(element, "aria-checked", "x");
-    mirror.apply(doc.take_operations());
+    mirror
+        .apply(
+            doc.take_operations()
+                .expect("the document recorded something"),
+        )
+        .expect("the next batch continues the mirror");
     assert_eq!(mirror.touched(), [element]);
     let node = mirror.get(element).expect("a mirror node");
     for name in names {
@@ -1679,10 +1697,20 @@ fn the_interest_records_the_activation_listeners() {
     let element = doc.create_element("div", ());
     doc.append_child(root, element);
     let mut mirror = Mirror::new();
-    mirror.apply(doc.snapshot_operations());
+    mirror
+        .apply(
+            doc.take_operations()
+                .expect("an observed document owes its snapshot"),
+        )
+        .expect("a snapshot is always accepted");
     doc.add_listener(element, ACTIVATE, ListenerKinds::PATH_BUBBLE, LISTENER);
     doc.add_listener(element, "other", ListenerKinds::PATH_BUBBLE, LISTENER);
-    mirror.apply(doc.take_operations());
+    mirror
+        .apply(
+            doc.take_operations()
+                .expect("the document recorded something"),
+        )
+        .expect("the next batch continues the mirror");
     assert_eq!(mirror.touched(), [element]);
     let node = mirror.get(element).expect("a mirror node");
     assert!(node.has_listener(ACTIVATE));

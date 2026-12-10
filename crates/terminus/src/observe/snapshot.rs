@@ -3,7 +3,13 @@
 //! child lists in order and the shadow roots, so every link names nodes that
 //! already exist. This is the one page-proportional pass on the document's
 //! thread, run when a consumer attaches or changes its interest.
+//!
+//! Tests also build a mirror from it directly, without taking a batch, so
+//! they can compare that mirror with one kept up to date while the observation
+//! under test continues where it was.
 
+#[cfg(test)]
+use super::{Mirror, Operations};
 use super::{Op, derived_value, push_created};
 use crate::tree::document::Document;
 use crate::tree::node::{CLASS, STYLE};
@@ -63,5 +69,18 @@ impl<T> Document<T> {
             }
         }
         operations
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fresh_mirror(&self) -> Mirror {
+        let mut mirror = Mirror::new();
+        mirror
+            .apply(Operations {
+                observation: 0,
+                sequence: 0,
+                ops: self.build_snapshot(),
+            })
+            .expect("a snapshot is always accepted");
+        mirror
     }
 }
