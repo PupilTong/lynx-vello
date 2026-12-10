@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 760" width="1280" height="760">
+<defs><marker id="head" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0,0 L9,4 L0,8 z" fill="#1f2328"/></marker><marker id="head-red" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0,0 L9,4 L0,8 z" fill="#cf222e"/></marker></defs>
+<rect x="0" y="0" width="1280" height="760" fill="#ffffff"/>
+<text x="24" y="34" font-family="sans-serif" font-size="18" fill="#1f2328" font-weight="bold" text-anchor="start" xml:space="preserve">After: the tree notes which nodes changed, and the DOM agent compares only those</text>
+<rect x="20" y="52" width="610" height="600" rx="6" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.2"/>
+<text x="36" y="76" font-family="sans-serif" font-size="13" fill="#57606a" font-weight="bold" text-anchor="start" xml:space="preserve">crates/terminus, feature devtools</text>
+<rect x="650" y="52" width="610" height="600" rx="6" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.2"/>
+<text x="666" y="76" font-family="sans-serif" font-size="13" fill="#57606a" font-weight="bold" text-anchor="start" xml:space="preserve">crates/bobcat-core, on bobcat-main</text>
+<rect x="36" y="92" width="578" height="100" rx="6" fill="#ffebe9" stroke="#cf222e" stroke-width="1.6"/>
+<text x="50" y="114" font-family="sans-serif" font-size="13.5" fill="#1f2328" font-weight="bold" text-anchor="start" xml:space="preserve">Tree change points</text>
+<text x="351.6" y="114" font-family="monospace" font-size="11.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">tree/arena.rs, style/invalidation.rs</text>
+<text x="50" y="134" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">link child, unlink child, remove_node -&gt; the parent</text>
+<text x="50" y="151" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">store_attribute, unset_attribute, text -&gt; the node</text>
+<text x="50" y="168" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">attach shadow -&gt; the host</text>
+<text x="50" y="185" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">one more test, compiled only with the feature</text>
+<circle cx="36" cy="92" r="11" fill="#cf222e"/><text x="36" y="96.5" font-family="sans-serif" font-size="13" fill="#ffffff" font-weight="bold" text-anchor="middle" xml:space="preserve">1</text>
+<rect x="36" y="222" width="578" height="84" rx="6" fill="#ddf4ff" stroke="#0969da" stroke-width="1.6"/>
+<text x="50" y="244" font-family="sans-serif" font-size="13.5" fill="#1f2328" font-weight="bold" text-anchor="start" xml:space="preserve">Touched</text>
+<text x="468.9" y="244" font-family="monospace" font-size="11.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">devtools/touched.rs</text>
+<text x="50" y="264" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">TreeArenas::touched: Option&lt;Touched&gt;, a list of node ids</text>
+<text x="50" y="281" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">None until a frontend requests the document</text>
+<text x="50" y="298" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">independent of the observation</text>
+<circle cx="36" cy="222" r="11" fill="#cf222e"/><text x="36" y="226.5" font-family="sans-serif" font-size="13" fill="#ffffff" font-weight="bold" text-anchor="middle" xml:space="preserve">3</text>
+<rect x="36" y="336" width="578" height="138" rx="6" fill="#ffebe9" stroke="#cf222e" stroke-width="1.6"/>
+<text x="50" y="358" font-family="sans-serif" font-size="13.5" fill="#1f2328" font-weight="bold" text-anchor="start" xml:space="preserve">DomAgent::document_changed</text>
+<text x="496.5" y="358" font-family="monospace" font-size="11.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">devtools/dom.rs</text>
+<text x="50" y="378" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">takes the noted ids; none: returns</text>
+<text x="50" y="395" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">visit = the known ones + the known nodes above them</text>
+<text x="50" y="412" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">pass 1 removals, pass 2 insertions, only inside visit</text>
+<text x="50" y="429" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">get_document turns the record on,</text>
+<text x="50" y="446" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">disable turns it off</text>
+<circle cx="36" cy="336" r="11" fill="#cf222e"/><text x="36" y="340.5" font-family="sans-serif" font-size="13" fill="#ffffff" font-weight="bold" text-anchor="middle" xml:space="preserve">2</text>
+<rect x="36" y="504" width="578" height="84" rx="6" fill="#dafbe1" stroke="#1a7f37" stroke-width="1.2"/>
+<text x="50" y="526" font-family="sans-serif" font-size="13.5" fill="#1f2328" font-weight="bold" text-anchor="start" xml:space="preserve">Observation, Mirror</text>
+<text x="544.8" y="526" font-family="monospace" font-size="11.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">observe/</text>
+<text x="50" y="546" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">the operation log and the mirror on bobcat-observer</text>
+<text x="50" y="563" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">accessibility's alone (ruling 2026-12-10)</text>
+<line x1="140" y1="192" x2="140" y2="222" stroke="#cf222e" stroke-width="1.6" marker-end="url(#head-red)"/>
+<line x1="140" y1="306" x2="140" y2="336" stroke="#cf222e" stroke-width="1.6" marker-end="url(#head-red)"/>
+<rect x="666" y="92" width="578" height="100" rx="6" fill="#dafbe1" stroke="#1a7f37" stroke-width="1.2"/>
+<text x="680" y="114" font-family="sans-serif" font-size="13.5" fill="#1f2328" font-weight="bold" text-anchor="start" xml:space="preserve">Hooks</text>
+<text x="1064.4" y="114" font-family="monospace" font-size="11.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">main/runtime/devtools.rs</text>
+<text x="680" y="134" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">commit_flush, commit_if_dirty -&gt; devtools_document_changed</text>
+<text x="680" y="151" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">start of every page message job -&gt; the same</text>
+<text x="680" y="168" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">while a session is attached</text>
+<rect x="666" y="222" width="578" height="138" rx="6" fill="#dafbe1" stroke="#1a7f37" stroke-width="1.2"/>
+<text x="680" y="244" font-family="sans-serif" font-size="13.5" fill="#1f2328" font-weight="bold" text-anchor="start" xml:space="preserve">DOM domain: JSON</text>
+<text x="1126.5" y="244" font-family="monospace" font-size="11.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">devtools/dom.rs</text>
+<text x="680" y="264" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">dom::dispatch: getDocument, requestChildNodes, ...</text>
+<text x="680" y="281" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">dom::document_changed -&gt; the agent</text>
+<text x="680" y="298" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">write_event: dom::Event -&gt; DOM.* event JSON</text>
+<text x="680" y="315" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">DevtoolsSink::message, on bobcat-main</text>
+<rect x="666" y="392" width="578" height="84" rx="6" fill="#ddf4ff" stroke="#0969da" stroke-width="1.6"/>
+<text x="680" y="414" font-family="sans-serif" font-size="13.5" fill="#1f2328" font-weight="bold" text-anchor="start" xml:space="preserve">Detach</text>
+<text x="1064.4" y="414" font-family="monospace" font-size="11.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">main/runtime/devtools.rs</text>
+<text x="680" y="434" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">devtools_detach -&gt; dom::detach -&gt; DomAgent::disable</text>
+<text x="680" y="451" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">a detached session leaves no record running</text>
+<circle cx="666" cy="392" r="11" fill="#cf222e"/><text x="666" y="396.5" font-family="sans-serif" font-size="13" fill="#ffffff" font-weight="bold" text-anchor="middle" xml:space="preserve">4</text>
+<line x1="770" y1="192" x2="770" y2="222" stroke="#1f2328" stroke-width="1.6" marker-end="url(#head)"/>
+<line x1="666" y1="300" x2="614" y2="372" stroke="#1f2328" stroke-width="1.6" marker-end="url(#head)"/>
+<line x1="614" y1="440" x2="666" y2="344" stroke="#1f2328" stroke-width="1.6" marker-end="url(#head)"/>
+<text x="632" y="458" font-family="monospace" font-size="11" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">Event</text>
+<text x="640" y="678" font-family="sans-serif" font-size="12.5" fill="#cf222e" font-weight="normal" text-anchor="middle" xml:space="preserve">Cost on bobcat-main per commit: one lookup per noted id, then the known nodes among them and above them.</text>
+<rect x="24" y="709" width="22" height="14" rx="6" fill="#ddf4ff" stroke="#0969da" stroke-width="1.4"/>
+<text x="54" y="720" font-family="sans-serif" font-size="12" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">new in this PR</text>
+<rect x="160.39999999999998" y="709" width="22" height="14" rx="6" fill="#ffebe9" stroke="#cf222e" stroke-width="1.4"/>
+<text x="190.39999999999998" y="720" font-family="sans-serif" font-size="12" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">changed by this PR</text>
+<rect x="323.2" y="709" width="22" height="14" rx="6" fill="#dafbe1" stroke="#1a7f37" stroke-width="1.4"/>
+<text x="353.2" y="720" font-family="sans-serif" font-size="12" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">unchanged by this PR</text>
+</svg>
