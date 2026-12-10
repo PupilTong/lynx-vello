@@ -42,8 +42,10 @@ into the display list, are yours too.
   painter facade in `crates/bobcat-core/src/paint/`).
 - `crates/terminus/src/paint/painter.rs`'s module header — it lists the **deliberate
   v1 limits** (isotropic `filter: blur()` σ under a non-uniform transform plus
-  its area budget, the five `backdrop-filter` narrowings beside it, affine
-  approximation of perspective, `background-clip` narrowings, `text-shadow`
+  its area budget, the five `backdrop-filter` narrowings beside it, the
+  projective-plane bake (at most 4× the device pixel ratio, no mip chain, an
+  affine three-corner fit when there is no texture or content moves inside),
+  `background-clip` narrowings, `text-shadow`
   without blur, flush `outline`, first-image-only `mask-*`, no
   `image-orientation`). Read it before "fixing" any of them.
 - `docs/runtime-architecture.md` — the private paint pipeline and the frame
