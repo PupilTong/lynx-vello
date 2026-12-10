@@ -22,7 +22,7 @@ use stylo_atoms::Atom;
 use stylo_dom::ElementState;
 
 use crate::render::picture::PictureKey;
-use crate::tree::arena::ArenaPtr;
+use crate::tree::arena::{ArenaPtr, ChildList};
 use crate::tree::custom::{CustomElementState, DefinitionId};
 use crate::tree::document::{DOCUMENT_NODE_ID, NodeId, NodeSlot, TreeArenas};
 use crate::tree::shadow::{ShadowLinks, ShadowRootData, ShadowRootMode};
@@ -173,7 +173,7 @@ pub struct Node<T> {
     payload: Option<T>,
 
     pub(crate) parent: Option<NodeSlot>,
-    pub(crate) children: Vec<NodeSlot>,
+    pub(super) children: ChildList,
     pub(crate) child_index: u32,
     pub(crate) child_index_base: u32,
     pub(crate) local_name: Option<LocalName>,
@@ -302,7 +302,7 @@ impl<T> Node<T> {
             data,
             payload: None,
             parent: None,
-            children: Vec::new(),
+            children: ChildList::new(),
             child_index: 0,
             child_index_base: 0,
             local_name,

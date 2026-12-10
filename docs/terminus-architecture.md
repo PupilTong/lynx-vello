@@ -2181,9 +2181,9 @@ root, tells the host's component which inner node was tapped.
 `src/observe/` records DOM changes as operations for a consumer on another
 thread and provides the `Mirror` that consumer applies them to
 (`docs/observer-design.md`, "Document part"). The names are on
-`terminus::link::observe` (`Interest`, `Operations`, `Mirror`, `MirrorNode`,
-`NodeKind`) and on `Document`: `observe(Interest)`, `unobserve`,
-`is_observed`, `take_operations` and `snapshot_operations`.
+`terminus::link::observe` (`Interest`, `Operations`, `Mirror`, `MirrorError`,
+`MirrorNode`, `NodeKind`) and on `Document`: `observe(Interest)`, `unobserve`,
+`is_observed` and `take_operations`.
 
 The log is `TreeArenas`' `observation: Option<Box<Observation>>`, `None` on an
 unobserved document, which then holds one null pointer and nothing per node.
@@ -2218,26 +2218,49 @@ Not operations: slot assignment, computed style, layout, scroll offsets,
 pictures. Anonymous block boxes and `::backdrop` nodes produce no operation:
 `file_node` and `remove_node` drop them by node flag
 (`Node::is_generated_box`), and neither is linked through `insert_child` or
-`remove_child`. `forget_node` records nothing; the `Destroy` of the freed node
-removes its listeners in the mirror.
+`remove_child`. A node's `children` is a `ChildList` (`tree/arena.rs`) whose
+vector is private to that file and reads as a slice elsewhere, so
+`insert_child` and `remove_child` are the only changes to a DOM node's list;
+an anonymous box's own list is set by
+`TreeArenas::set_generated_box_children`, which asserts the node is a
+generated box and records nothing. `forget_node` records nothing; the
+`Destroy` of the freed node removes its listeners in the mirror.
 
-`snapshot_operations` emits every live DOM node as creations (with text and
-state), then attributes and listeners, then child lists in order and shadow
-roots, and discards the log. Changing the interest is `observe` with the new
-one followed by a snapshot. A mirror applies a batch with a hash lookup per
-operation, linear work only in a child list or a node's attribute or listener
-list, and lists the ids the batch touched, each once (`Mirror::touched`),
-stamping nodes with the batch number instead of allocating. Two mirrors
-compare equal when their nodes do, with attributes and listener names
-compared as sets.
+`take_operations` returns `Option<Operations>`. The first call after
+`observe` discards what was logged since and returns the snapshot: every live
+DOM node as creations (with text and state), then attributes and listeners,
+then child lists in order and shadow roots. Later calls return what was
+recorded since the previous one, and `None` when that is nothing, as on an
+unobserved document; a returned batch is never empty. Changing the interest
+is `observe` with the new one, which makes the next batch a snapshot.
 
-`src/observe/tests.rs` checks each funnel and, after every step of the
-scenarios and every 50 steps of a seeded random sequence, that a mirror kept
-up to date from operations equals one built from a fresh snapshot and matches
-the document read directly. The `observe` suite of `terminus_benches`
+Each batch carries the number of its observation, taken from a process-wide
+counter at each `observe`, so batches of two documents never look alike, and
+its sequence in that observation: 0 for the snapshot, then 1, 2, …; a call
+that returns `None` uses no number. `Operations` exposes `len`, `is_empty` and
+`is_snapshot`. `Mirror::apply` returns `Result<(), MirrorError>`: a snapshot
+empties the mirror and is accepted in any state; an increment is applied only
+when it is the next sequence of the observation the mirror holds, and
+otherwise `MirrorError::NotContinuous` leaves the mirror unchanged, so a new
+mirror refuses increments until a snapshot. An `Insert` whose index is past
+the end of the mirrored list returns `MirrorError::Impossible`; the batch is
+then partly applied, and the mirror refuses increments until the next
+snapshot. An operation naming a node the mirror does not hold is skipped.
+
+A mirror applies a batch with a hash lookup per operation, linear work only
+in a child list or a node's attribute or listener list, and lists the ids the
+batch touched, each once (`Mirror::touched`), stamping nodes with the batch
+number instead of allocating. Two mirrors compare equal when their nodes do,
+with attributes and listener names compared as sets.
+
+`src/observe/tests.rs` checks each funnel, the order of batches and each of
+the mirror's refusals, and, after every step of the scenarios and every 50
+steps of a seeded random sequence, that a mirror kept up to date from
+operations equals one built from a fresh snapshot and matches the document
+read directly. The `observe` suite of `terminus_benches`
 (`benches/observe.rs`) pairs unobserved and observed child insertion,
-attribute write and text write, and measures a snapshot of 3,302 nodes and a
-mirror applying a batch.
+attribute write and text write, and measures a snapshot of 3,302 nodes (an
+`observe` and the first `take_operations`) and a mirror applying a batch.
 
 ## Text
 

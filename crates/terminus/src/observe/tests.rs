@@ -1,7 +1,9 @@
-//! Each funnel's operation and the filters around it, then mirror
-//! equivalence: a mirror kept up to date from operations equals one built from
-//! a fresh snapshot, and both match the document read directly, after every
-//! step of the scenarios and of a seeded random mutation sequence.
+//! Each funnel's operation and the filters around it, the order of batches
+//! and the mirror's refusals, then mirror equivalence: a mirror kept up to
+//! date from operations equals one built from a fresh snapshot, and both match
+//! the document read directly, after every step of the scenarios and of a
+//! seeded random mutation sequence. The fresh snapshot is built directly, so
+//! comparing with it leaves the observation under test where it was.
 
 use std::sync::Arc;
 
@@ -25,7 +27,39 @@ fn interest() -> Interest {
 }
 
 fn ops(document: &mut Document<()>) -> Vec<Op> {
-    document.take_operations().0
+    document.take_operations().map_or_else(Vec::new, |batch| {
+        assert!(!batch.is_snapshot(), "an increment, not a snapshot");
+        assert!(!batch.is_empty(), "a returned batch is never empty");
+        batch.ops
+    })
+}
+
+fn take_snapshot(document: &mut Document<()>) -> Operations {
+    let batch = document
+        .take_operations()
+        .expect("an observed document owes its snapshot");
+    assert!(batch.is_snapshot(), "the first batch is the snapshot");
+    batch
+}
+
+fn fresh_mirror(document: &Document<()>) -> Mirror {
+    let mut mirror = Mirror::new();
+    mirror
+        .apply(Operations {
+            observation: 0,
+            sequence: 0,
+            ops: document.build_snapshot(),
+        })
+        .expect("a snapshot is always accepted");
+    mirror
+}
+
+fn increment(document: &mut Document<()>) -> Operations {
+    let batch = document
+        .take_operations()
+        .expect("the document recorded something");
+    assert!(!batch.is_snapshot());
+    batch
 }
 
 fn tag(name: &str) -> Kind {
@@ -55,7 +89,7 @@ fn observed() -> Doc {
     let mut doc = Doc::new();
     doc.dom.observe(interest());
     assert!(doc.dom.is_observed());
-    doc.dom.snapshot_operations();
+    take_snapshot(&mut doc.dom);
     doc
 }
 
@@ -68,16 +102,22 @@ impl Watch {
     fn attach(document: &mut Document<()>, interest: Interest) -> Self {
         document.observe(interest.clone());
         let mut mirror = Mirror::new();
-        mirror.apply(document.snapshot_operations());
+        mirror
+            .apply(take_snapshot(document))
+            .expect("a snapshot is always accepted");
         let watch = Self { mirror, interest };
         watch.assert_matches(document);
         watch
     }
 
     fn check(&mut self, document: &mut Document<()>) {
-        self.mirror.apply(document.take_operations());
-        let mut fresh = Mirror::new();
-        fresh.apply(document.snapshot_operations());
+        if let Some(batch) = document.take_operations() {
+            assert!(!batch.is_snapshot());
+            self.mirror
+                .apply(batch)
+                .expect("the next batch continues the mirror");
+        }
+        let fresh = fresh_mirror(document);
         assert_eq!(
             self.mirror, fresh,
             "applied operations and a fresh snapshot differ"
@@ -177,6 +217,7 @@ fn creation_records_the_kind_text_and_interesting_state() {
 
     doc.dom
         .observe(Interest::new().with_state(ElementState::DEFINED));
+    take_snapshot(&mut doc.dom);
     let defined = doc.dom.create_element("view", ());
     assert_eq!(
         ops(&mut doc.dom),
@@ -293,6 +334,7 @@ fn attributes_record_only_names_of_interest() {
         ]
     );
     doc.dom.observe(Interest::new().with_all_attributes());
+    take_snapshot(&mut doc.dom);
     doc.dom.set_attribute(element, "data-x", "2");
     assert_eq!(ops(&mut doc.dom), vec![set(element, "data-x", "2")]);
 }
@@ -462,7 +504,7 @@ fn anonymous_boxes_and_backdrops_record_nothing() {
     let text = doc.dom.create_text_node("loose", ());
     doc.dom.append_child(root, text);
     doc.el(root, "view");
-    ops(&mut doc.dom);
+    take_snapshot(&mut doc.dom);
     doc.flush();
     assert!(
         doc.dom
@@ -511,7 +553,7 @@ fn anonymous_boxes_and_backdrops_record_nothing() {
     let mut watch = Watch::attach(&mut doc.dom, interest());
     doc.dom.remove_from_top_layer(dialog);
     doc.flush();
-    assert_eq!(doc.dom.take_operations(), Operations::default());
+    assert_eq!(doc.dom.take_operations(), None);
     watch.check(&mut doc.dom);
 }
 
@@ -526,13 +568,12 @@ fn an_unobserved_document_records_nothing() {
         .add_listener(element, "tap", ListenerKinds::PATH_BUBBLE, ListenerKey(1));
     doc.dom.add_element_state(element, ElementState::FOCUS);
     doc.dom.drop_element(element);
-    assert!(doc.dom.take_operations().is_empty());
-    assert!(doc.dom.snapshot_operations().is_empty());
+    assert_eq!(doc.dom.take_operations(), None);
 
     doc.dom.observe(interest());
     doc.dom.unobserve();
     doc.el(doc.root, "view");
-    assert!(doc.dom.take_operations().is_empty());
+    assert_eq!(doc.dom.take_operations(), None);
 }
 
 #[test]
@@ -552,13 +593,194 @@ fn operations_and_mirrors_cross_threads() {
     send::<Mirror>();
 }
 
+fn creations_of(batch: &Operations, id: NodeId) -> usize {
+    batch
+        .ops
+        .iter()
+        .filter(|op| matches!(op, Op::Create { node, .. } if *node == id))
+        .count()
+}
+
 #[test]
-fn a_snapshot_discards_the_log_it_covers() {
+fn the_first_take_is_the_snapshot_and_later_takes_are_increments() {
+    let mut doc = Doc::new();
+    doc.dom.observe(interest());
+    let element = doc.el(doc.root, "view");
+    let snapshot = take_snapshot(&mut doc.dom);
+    assert_eq!(snapshot.sequence, 0);
+    assert_eq!(
+        creations_of(&snapshot, element),
+        1,
+        "the log before the snapshot is not delivered beside it"
+    );
+    assert_eq!(doc.dom.take_operations(), None);
+    let mut mirror = Mirror::new();
+    mirror.apply(snapshot).unwrap();
+
+    doc.dom.set_attribute(element, "title", "a");
+    let first = increment(&mut doc.dom);
+    assert_eq!(first.sequence, 1);
+    assert_eq!(doc.dom.take_operations(), None);
+    doc.dom.set_attribute(element, "title", "b");
+    let second = increment(&mut doc.dom);
+    assert_eq!(
+        second.sequence, 2,
+        "a take that returned None used no number"
+    );
+    assert_eq!(first.observation, second.observation);
+    mirror.apply(first).unwrap();
+    mirror.apply(second).unwrap();
+    assert_eq!(
+        mirror.get(element).and_then(|node| node.attribute("title")),
+        Some("b")
+    );
+    assert_eq!(mirror, fresh_mirror(&doc.dom));
+}
+
+#[test]
+fn observing_again_makes_the_next_take_a_snapshot() {
+    let mut doc = Doc::new();
+    doc.dom.observe(interest());
+    let first = take_snapshot(&mut doc.dom);
+    let element = doc.el(doc.root, "view");
+    doc.dom.set_attribute(element, "title", "logged");
+    doc.dom.observe(interest());
+    let second = take_snapshot(&mut doc.dom);
+    assert_ne!(first.observation, second.observation);
+    assert_eq!(creations_of(&second, element), 1);
+    assert_eq!(
+        second
+            .ops
+            .iter()
+            .filter(|op| matches!(op, Op::SetAttribute { node, .. } if *node == element))
+            .count(),
+        1,
+        "what was logged before observing again is not delivered"
+    );
+    assert_eq!(doc.dom.take_operations(), None);
+}
+
+#[test]
+fn observation_numbers_differ_between_documents() {
+    let mut one = Doc::new();
+    let mut two = Doc::new();
+    one.dom.observe(interest());
+    two.dom.observe(interest());
+    assert_ne!(
+        take_snapshot(&mut one.dom).observation,
+        take_snapshot(&mut two.dom).observation
+    );
+}
+
+#[test]
+fn a_new_mirror_refuses_an_increment() {
     let mut doc = observed();
     doc.el(doc.root, "view");
-    let snapshot = doc.dom.snapshot_operations();
-    assert!(!snapshot.is_empty());
-    assert!(doc.dom.take_operations().is_empty());
+    let mut mirror = Mirror::new();
+    assert_eq!(
+        mirror.apply(increment(&mut doc.dom)),
+        Err(MirrorError::NotContinuous)
+    );
+    assert_eq!(mirror, Mirror::new());
+    assert!(mirror.is_empty());
+}
+
+#[test]
+fn a_mirror_refuses_a_batch_after_a_skipped_one() {
+    let mut doc = Doc::new();
+    let mut watch = Watch::attach(&mut doc.dom, interest());
+    let element = doc.el(doc.root, "view");
+    watch.check(&mut doc.dom);
+    doc.dom.set_attribute(element, "title", "skipped");
+    increment(&mut doc.dom);
+    doc.dom.set_attribute(element, "id", "late");
+    let before = watch.mirror.clone();
+    assert_eq!(
+        watch.mirror.apply(increment(&mut doc.dom)),
+        Err(MirrorError::NotContinuous)
+    );
+    assert_eq!(watch.mirror, before);
+}
+
+#[test]
+fn a_mirror_refuses_an_increment_of_another_observation() {
+    let mut doc = Doc::new();
+    let mut watch = Watch::attach(&mut doc.dom, interest());
+    let element = doc.el(doc.root, "view");
+    doc.dom.observe(interest());
+    take_snapshot(&mut doc.dom);
+    doc.dom.set_attribute(element, "title", "t");
+    let batch = increment(&mut doc.dom);
+    assert_eq!(batch.sequence, 1, "the place the mirror expects next");
+    let before = watch.mirror.clone();
+    assert_eq!(watch.mirror.apply(batch), Err(MirrorError::NotContinuous));
+    assert_eq!(watch.mirror, before);
+}
+
+#[test]
+fn a_snapshot_replaces_whatever_the_mirror_holds() {
+    let mut large = Doc::new();
+    let mut watch = Watch::attach(&mut large.dom, interest());
+    for _ in 0..8 {
+        let element = large.el(large.root, "view");
+        large.dom.set_attribute(element, "title", "large");
+    }
+    watch.check(&mut large.dom);
+
+    let mut small = Doc::new();
+    let only = small.el(small.root, "item");
+    small.dom.observe(interest());
+    watch.mirror.apply(take_snapshot(&mut small.dom)).unwrap();
+    assert_eq!(watch.mirror, fresh_mirror(&small.dom));
+    assert!(watch.mirror.get(only).is_some());
+    let mut touched = watch.mirror.touched().to_vec();
+    touched.sort_by_key(|id| id.to_bits());
+    let mut expected: Vec<NodeId> = watch.mirror.ids().collect();
+    expected.sort_by_key(|id| id.to_bits());
+    assert_eq!(touched, expected, "a snapshot touches each of its nodes");
+}
+
+#[test]
+fn an_insert_beyond_the_list_is_refused_until_the_next_snapshot() {
+    let mut doc = Doc::new();
+    doc.dom.observe(interest());
+    let child = doc.dom.create_element("view", ());
+    let snapshot = take_snapshot(&mut doc.dom);
+    let observation = snapshot.observation;
+    let mut mirror = Mirror::new();
+    mirror.apply(snapshot).unwrap();
+    let impossible = Operations {
+        observation,
+        sequence: 1,
+        ops: vec![Op::Insert {
+            parent: doc.root,
+            index: 5,
+            child,
+        }],
+    };
+    assert_eq!(mirror.apply(impossible), Err(MirrorError::Impossible));
+
+    doc.dom.append_child(doc.root, child);
+    let next = increment(&mut doc.dom);
+    assert_eq!(next.sequence, 1);
+    assert_eq!(mirror.apply(next), Err(MirrorError::NotContinuous));
+
+    doc.dom.observe(interest());
+    mirror.apply(take_snapshot(&mut doc.dom)).unwrap();
+    assert_eq!(mirror, fresh_mirror(&doc.dom));
+    doc.dom.set_attribute(child, "title", "after");
+    mirror.apply(increment(&mut doc.dom)).unwrap();
+    assert_eq!(mirror, fresh_mirror(&doc.dom));
+}
+
+#[test]
+fn mirror_errors_display_and_are_errors() {
+    fn error<E: std::error::Error>(_: &E) {}
+    error(&MirrorError::Impossible);
+    assert_ne!(
+        MirrorError::NotContinuous.to_string(),
+        MirrorError::Impossible.to_string()
+    );
 }
 
 #[test]
@@ -570,14 +792,16 @@ fn the_mirror_reports_each_touched_node_once_per_batch() {
     doc.dom.set_attribute(element, "title", "b");
     let text = doc.dom.create_text_node("x", ());
     doc.dom.drop_element(text);
-    watch.mirror.apply(doc.dom.take_operations());
+    watch.mirror.apply(increment(&mut doc.dom)).unwrap();
     let mut touched = watch.mirror.touched().to_vec();
     touched.sort_by_key(|id| id.to_bits());
     let mut expected = vec![doc.root, element, text];
     expected.sort_by_key(|id| id.to_bits());
     assert_eq!(touched, expected);
-    watch.mirror.apply(Operations::default());
-    assert_eq!(watch.mirror.touched(), &[]);
+    assert_eq!(doc.dom.take_operations(), None);
+    doc.dom.set_attribute(element, "title", "c");
+    watch.mirror.apply(increment(&mut doc.dom)).unwrap();
+    assert_eq!(watch.mirror.touched(), &[element]);
 }
 
 #[test]

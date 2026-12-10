@@ -10,11 +10,22 @@
 //! set and without an allocation per operation; it is the input of a consumer
 //! that re-derives only what changed.
 //!
+//! A mirror holds the place it has reached in one observation and applies an
+//! increment only if it is the next batch of that observation, since a
+//! skipped, repeated or foreign batch would leave it different from the
+//! document with no sign of it. A snapshot carries every node, so applying one
+//! empties the mirror first and is accepted in any state: it is how a mirror
+//! starts, moves to a new observation, and recovers after a refused batch. An
+//! insertion past the end of a child list can only come from such a gap; it
+//! is refused, and the mirror then refuses increments until the next snapshot,
+//! because the batch it was in is only partly applied.
+//!
 //! Equality compares nodes, with attributes and listener names as sets: a
 //! derived `class` or `style` is resolved at the end of its batch, so the
 //! order of a node's attributes depends on when it was read, which no reader
 //! of the DOM can observe.
 
+use std::fmt;
 use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
@@ -196,11 +207,29 @@ impl PartialEq for MirrorNode {
 
 impl Eq for MirrorNode {}
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MirrorError {
+    NotContinuous,
+    Impossible,
+}
+
+impl fmt::Display for MirrorError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NotContinuous => "the batch does not continue the mirror's observation",
+            Self::Impossible => "the batch inserts past the end of a mirrored child list",
+        })
+    }
+}
+
+impl std::error::Error for MirrorError {}
+
 #[derive(Clone, Debug, Default)]
 pub struct Mirror {
     nodes: FxHashMap<NodeId, MirrorNode>,
     touched: Vec<NodeId>,
     batch: u32,
+    expected: Option<(u64, u64)>,
 }
 
 impl PartialEq for Mirror {
@@ -241,12 +270,25 @@ impl Mirror {
         &self.touched
     }
 
-    pub fn apply(&mut self, operations: Operations) {
+    pub fn apply(&mut self, operations: Operations) -> Result<(), MirrorError> {
+        let Operations {
+            observation,
+            sequence,
+            ops,
+        } = operations;
+        if sequence == 0 {
+            self.nodes.clear();
+        } else if self.expected != Some((observation, sequence)) {
+            return Err(MirrorError::NotContinuous);
+        }
+        self.expected = None;
         self.touched.clear();
         self.batch = self.batch.wrapping_add(1).max(1);
-        for operation in operations.0 {
-            self.apply_one(operation);
+        for operation in ops {
+            self.apply_one(operation)?;
         }
+        self.expected = Some((observation, sequence + 1));
+        Ok(())
     }
 
     fn touch(&mut self, id: NodeId) -> Option<&mut MirrorNode> {
@@ -258,7 +300,7 @@ impl Mirror {
         Some(node)
     }
 
-    fn apply_one(&mut self, operation: Op) {
+    fn apply_one(&mut self, operation: Op) -> Result<(), MirrorError> {
         match operation {
             Op::Create { node, kind } => {
                 self.nodes.insert(node, MirrorNode::new(kind));
@@ -267,7 +309,7 @@ impl Mirror {
             Op::Destroy { node } => {
                 self.touch(node);
                 let Some(removed) = self.nodes.remove(&node) else {
-                    return;
+                    return Ok(());
                 };
                 if let Some(parent) = removed
                     .parent
@@ -289,7 +331,11 @@ impl Mirror {
                     child_node.parent = Some(parent);
                 }
                 if let Some(parent_node) = self.touch(parent) {
-                    parent_node.children.insert(index as usize, child);
+                    let index = index as usize;
+                    if index > parent_node.children.len() {
+                        return Err(MirrorError::Impossible);
+                    }
+                    parent_node.children.insert(index, child);
                 }
             }
             Op::Remove { parent, child } => {
@@ -340,5 +386,6 @@ impl Mirror {
                 }
             }
         }
+        Ok(())
     }
 }

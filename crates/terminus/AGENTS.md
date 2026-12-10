@@ -352,9 +352,18 @@ Subsystems:
   `Node::set_attr_local_name` and `remove_attr_local_name`),
   `set_element_text_content`, the listener
   table's zero crossings per node and `update_element_state` record into
-  `TreeArenas`' `Option<Box<Observation>>`; `take_operations` hands the batch
-  over, `snapshot_operations` serializes every live DOM node, and `Mirror`
-  applies either. Anonymous boxes and backdrops record nothing. Detail in
+  `TreeArenas`' `Option<Box<Observation>>`. A node's child list is a
+  `ChildList` whose vector only `tree/arena.rs` can change: `insert_child`
+  and `remove_child` record, and `set_generated_box_children` (generated
+  boxes only, asserted) records nothing. `take_operations` returns
+  `Option<Operations>`: the first batch after `observe` is the snapshot of
+  every live DOM node, later ones what was recorded since, `None` when there
+  is nothing. Each batch carries its observation's process-unique number and
+  its sequence (0 for the snapshot); `Mirror::apply` returns
+  `MirrorError::NotContinuous` for an increment that is not the next one of
+  the observation it holds and `MirrorError::Impossible` for an insertion past
+  a child list's end, after which it refuses increments until a snapshot.
+  Anonymous boxes and backdrops record nothing. Detail in
   `docs/terminus-architecture.md`, "DOM observation".
 - `input/` and `event/` — the `InputEvent` host seam, `Document::event_steps`,
   which computes a path for a *script* dispatch above,

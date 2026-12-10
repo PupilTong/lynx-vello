@@ -590,12 +590,11 @@ impl<T: Sync> Document<T> {
                 placed.relayout = true;
                 self.allocate_anonymous_box()
             };
+            let regrouped = self
+                .arenas_mut()
+                .set_generated_box_children(anonymous_box, &sequence.sources);
             let node = self.live_node_mut(anonymous_box);
             node.parent = Some(parent);
-            let regrouped = node.children != sequence.sources;
-            if regrouped {
-                node.children.clone_from(&sequence.sources);
-            }
             let (damage, paint_only) = match node.layout_computed_style_arc() {
                 None => (Some(true), false),
                 Some(old) if Arc::ptr_eq(old, &style) => (None, true),
