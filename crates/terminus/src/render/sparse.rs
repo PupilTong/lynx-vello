@@ -3951,6 +3951,43 @@ mod tests {
     }
 
     #[test]
+    fn only_a_straight_alpha_upload_builds_the_premultiply_pass() {
+        let gpu = SharedGpu::private();
+        let mut rig = Rig::on(&gpu, 8, 8);
+        let image = |alpha_type| ImageData {
+            data: Blob::new(Arc::new([100_u8, 50, 25, 128].repeat(16))),
+            format: ImageFormat::Rgba8,
+            alpha_type,
+            width: 4,
+            height: 4,
+        };
+        let drawing = |image: &ImageData| {
+            let mut scene = DisplayList::new();
+            draw(
+                &mut scene,
+                image,
+                ImageQuality::Low,
+                Extend::Pad,
+                Affine::IDENTITY,
+                Rect::new(0.0, 0.0, 4.0, 4.0),
+            );
+            scene
+        };
+        let premultiplied = image(ImageAlphaType::AlphaPremultiplied);
+        rig.render(&drawing(&premultiplied));
+        assert!(
+            gpu.raster.premultiply.get().is_none(),
+            "premultiplied pixels upload as they are"
+        );
+        let straight = image(ImageAlphaType::Alpha);
+        rig.render(&drawing(&straight));
+        assert!(
+            gpu.raster.premultiply.get().is_some(),
+            "straight-alpha pixels are premultiplied on the device"
+        );
+    }
+
+    #[test]
     fn closing_concurrent_targets_caps_idle_pool_and_shrinks_retained_renderer() {
         let gpu = SharedGpu::private();
         let font = FontData::new(Blob::from(AHEM_FONT.to_vec()), 0);

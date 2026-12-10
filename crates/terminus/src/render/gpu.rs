@@ -57,15 +57,15 @@ pub(crate) fn instance() -> wgpu::Instance {
     wgpu::Instance::new(wgpu::InstanceDescriptor {
         display: None,
         backends: wgpu::Backends::from_env().unwrap_or_default(),
-        flags: instance_flags().with_env(),
+        flags: instance_flags(cfg!(debug_assertions)).with_env(),
         memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
         backend_options: wgpu::BackendOptions::from_env_or_default(),
     })
 }
 
-fn instance_flags() -> wgpu::InstanceFlags {
+fn instance_flags(debug: bool) -> wgpu::InstanceFlags {
     let flags = wgpu::InstanceFlags::from_build_config();
-    if cfg!(debug_assertions) {
+    if debug {
         flags
     } else {
         flags.difference(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL)
@@ -712,10 +712,19 @@ pub(crate) fn read_texture(
 mod tests {
     use std::sync::{Arc, Weak};
 
-    use super::{Headless, SharedGpu, instance, upgrade_or_build};
+    use super::{Headless, SharedGpu, instance, instance_flags, upgrade_or_build};
     use crate::kurbo::{Affine, Rect};
     use crate::paint::display_list::DisplayList;
     use crate::peniko::{Color, Fill};
+
+    #[test]
+    fn a_release_build_clears_indirect_call_validation_and_a_debug_build_keeps_wgpus_flags() {
+        let indirect = wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL;
+        let built = wgpu::InstanceFlags::from_build_config();
+        assert!(built.contains(indirect), "wgpu sets it by default");
+        assert_eq!(instance_flags(true), built);
+        assert_eq!(instance_flags(false), built.difference(indirect));
+    }
 
     #[test]
     fn a_target_built_while_another_is_live_shares_its_stack() {
