@@ -814,7 +814,7 @@ impl CommittedFrame {
     #[must_use]
     pub fn box_scrolled_by(&self, index: usize) -> Option<u32> {
         let entry = self.order.box_tree.as_ref()?.boxes().get(index)?;
-        let slot = self.order.items()[entry.item.get()?].slot?;
+        let slot = self.order.items()[entry.item.get()?].slot.get_u32()?;
         if entry.scroll_slot() == Some(slot) {
             self.order.slots()[slot as usize].parent
         } else {

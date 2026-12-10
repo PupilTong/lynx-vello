@@ -146,7 +146,7 @@ fn hoisted_scroll_content_keeps_its_scrollers_clip_and_space() {
         .expect("the content paints");
     let clip = &frame.clips()[item.clip.get().expect("the content is clipped")];
     assert_eq!(clip.node, scroller, "the scroller's scrollport cuts it");
-    let space = item.space.expect("the content rides a space");
+    let space = item.space.get_u32().expect("the content rides a space");
     assert!(
         matches!(
             frame.spaces()[space as usize].kind,
@@ -2610,7 +2610,7 @@ fn a_box_and_its_clip_ride_the_box_space_and_its_content_the_content_space() {
             .items()
             .iter()
             .find(|item| item.node == node && item.kind == PaintItemKind::ElementBox)
-            .map(|item| (item.space, item.slot))
+            .map(|item| (item.space.get_u32(), item.slot.get_u32()))
             .expect("the node paints a box")
     };
     assert_eq!(
@@ -3357,7 +3357,7 @@ fn a_top_layer_element_escapes_its_ancestors_group_clip_and_transform() {
     let index = element_index(&paint, dialog);
     let item = &paint.items()[index];
     assert_eq!(item.clip.get(), None, "no ancestor clip chain");
-    assert_eq!(item.space, None, "no ancestor space");
+    assert_eq!(item.space.get_u32(), None, "no ancestor space");
     assert_eq!(
         paint.matrix(item.transform),
         euclid::default::Transform3D::identity(),
@@ -3583,7 +3583,7 @@ fn a_top_layer_element_ignores_its_ancestors_scroll_offset() {
         .scroll_to(scroller, euclid::default::Vector2D::new(0.0, 300.0));
     let paint = h.paint();
     let item = &paint.items()[element_index(&paint, dialog)];
-    assert_eq!(item.space, None);
+    assert_eq!(item.space.get_u32(), None);
     assert_eq!(
         paint.matrix(item.transform),
         euclid::default::Transform3D::translation(300.0, 100.0, 0.0)

@@ -362,7 +362,7 @@ impl Fixture {
                     .iter()
                     .find(|item| item.node == slot.node && item.kind == PaintItemKind::ElementBox)
                     .expect("the element paints its box");
-                (item.space, frame.order.matrix(item.transform))
+                (item.space.get_u32(), frame.order.matrix(item.transform))
             };
             let movers = super::space::path(early.order.spaces(), own(early).0)
                 .filter(|kind| {
@@ -521,8 +521,8 @@ impl Fixture {
             };
             let box_ = [0.0, 0.0, f64::from(a.size.width), f64::from(a.size.height)];
             assert_same_box(
-                (early_samples.css(a.space), a_local),
-                (late_samples.css(b.space), b_local),
+                (early_samples.css(a.space.get_u32()), a_local),
+                (late_samples.css(b.space.get_u32()), b_local),
                 box_,
                 &format!("{label}: item {:?} {:?}", a.node, a.kind),
             );
@@ -961,7 +961,7 @@ fn a_fixed_box_inside_an_animated_card_composes_as_committed() {
             .iter()
             .find(|item| item.node == pinned)
             .expect("the fixed box paints");
-        let rides = super::space::nearest_animation(frame.spaces(), item.space)
+        let rides = super::space::nearest_animation(frame.spaces(), item.space.get_u32())
             .is_some_and(|slot| frame.animations()[slot as usize].node == card);
         assert_eq!(
             rides,

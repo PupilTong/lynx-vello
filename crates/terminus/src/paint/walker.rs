@@ -560,8 +560,13 @@ impl CullPlan {
         let Some(local) = convert::item_affine(&frame.matrix(auto.transform), auto.size) else {
             return true;
         };
-        self.admitted_for(frame, auto.clip, auto.space, auto.layer)
-            .reached_by(box_bounds(local, auto.size, 0.0))
+        self.admitted_for(
+            frame,
+            auto.clip.get(),
+            auto.space.get_u32(),
+            auto.layer.get(),
+        )
+        .reached_by(box_bounds(local, auto.size, 0.0))
     }
 }
 
@@ -1411,7 +1416,7 @@ fn paint_item<T>(
         return;
     }
     sync_clips(sink, scratch, frame, item, scale);
-    let space = item.space;
+    let space = item.space.get_u32();
     let transform = scale * local;
     let (counts, attributes) = contentful_tests(scratch, document, item);
     let draws_before = (counts || attributes).then(|| sink.content_draws());
@@ -1530,7 +1535,7 @@ fn attribute_to_containers<T>(
             root,
             marking,
             painted,
-            space: item.space,
+            space: item.space.get_u32(),
             clip: item.clip.get(),
             rect,
         });
@@ -2009,7 +2014,7 @@ fn plan_frame<T>(scratch: &mut Scratch, document: &Document<T>, frame: &PaintOrd
         let top = scratch.open_layers.last().copied();
         let admitted = scratch
             .plan
-            .admitted_for(frame, item.clip.get(), item.space, top);
+            .admitted_for(frame, item.clip.get(), item.space.get_u32(), top);
 
         if top.is_none() && admitted.reached_by(box_bounds(local, item.size, 0.0)) {
             scratch.item_plan[index] = Some(local);
@@ -2020,13 +2025,13 @@ fn plan_frame<T>(scratch: &mut Scratch, document: &Document<T>, frame: &PaintOrd
         let bounds = item_bounds(item, local, reach.layer);
         if let Some(top) = top {
             let group = layers[top].space;
-            let within = moves_within(frame, item.space, group);
+            let within = moves_within(frame, item.space.get_u32(), group);
             let moves = scratch.layer_moves[top] || within;
             if let Some(bounds) = held(
                 scratch,
                 frame,
                 moves,
-                (item.clip.get(), item.space),
+                (item.clip.get(), item.space.get_u32()),
                 top,
                 bounds,
             ) && let Some(bounds) = into_group(
@@ -2034,7 +2039,7 @@ fn plan_frame<T>(scratch: &mut Scratch, document: &Document<T>, frame: &PaintOrd
                 frame,
                 within,
                 bounds,
-                (item.space, item.clip.get()),
+                (item.space.get_u32(), item.clip.get()),
                 (group, top),
             ) {
                 scratch.bounds_acc[top] =
@@ -2143,7 +2148,7 @@ fn plan_clip_pushes<T>(scratch: &mut Scratch, document: &Document<T>, frame: &Pa
                 &scratch.plan.slot_windows,
                 frame,
                 bounds,
-                item.space,
+                item.space.get_u32(),
                 clips[link].space,
             );
             let hold = &mut scratch.push_holds[entry].1;
@@ -2763,8 +2768,8 @@ mod tests {
             size: Size2D::new(size, size),
             radii: CornerRadii::ZERO,
             hit_testable: true,
-            slot: None,
-            space: None,
+            slot: crate::visual::OptIndex::NONE,
+            space: crate::visual::OptIndex::NONE,
         }
     }
 

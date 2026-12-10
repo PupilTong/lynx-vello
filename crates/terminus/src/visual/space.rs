@@ -597,8 +597,8 @@ mod tests {
             size: Size2D::new(10.0, 10.0),
             radii: CornerRadii::ZERO,
             hit_testable: true,
-            slot: Some(1),
-            space: Some(2),
+            slot: OptIndex::from_u32(Some(1)),
+            space: OptIndex::from_u32(Some(2)),
         }));
         order
     }

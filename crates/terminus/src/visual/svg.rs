@@ -59,7 +59,7 @@ pub(super) fn plan_root<T: Sync>(document: &Document<T>, tables: Tables<'_>) {
     };
     let root_transform = root_item.transform;
     let world = root_transform.resolve(tables.matrices);
-    let (space, slot) = (root_item.space, root_item.slot);
+    let (space, slot) = (root_item.space.get_u32(), root_item.slot.get_u32());
     let mut clip = root_item.clip.get();
     for (rect, radii) in area {
         tables.clips.push(ClipNode {
@@ -222,8 +222,8 @@ fn plan_recording<T: Sync>(
                     size: size(extent),
                     radii: CornerRadii::ZERO,
                     hit_testable: false,
-                    slot,
-                    space,
+                    slot: OptIndex::from_u32(slot),
+                    space: OptIndex::from_u32(space),
                 });
             }
             Item::PushLayer { .. } | Item::PushClip { .. } => {

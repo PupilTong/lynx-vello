@@ -274,9 +274,9 @@ impl Collection<'_> {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct FlowContext {
-    clip: Option<usize>,
-    space: Option<u32>,
-    chain: Option<u32>,
+    clip: OptIndex,
+    space: OptIndex,
+    chain: OptIndex,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -291,12 +291,12 @@ struct ItemRecord {
     node: NodeId,
     kind: PaintItemKind,
     offset: Point2D<f32>,
-    clip: Option<usize>,
+    clip: OptIndex,
     size: Size2D<f32>,
     radii: CornerRadii,
     hit_testable: bool,
-    slot: Option<u32>,
-    space: Option<u32>,
+    slot: OptIndex,
+    space: OptIndex,
     svg_root: bool,
 }
 
@@ -386,7 +386,9 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
             .expect("a frame cannot hold 2^32 anchored boxes");
         let anchored = self.push_space(space, SpaceKind::Anchored(index));
         if can_hide && !establishes_fixed_containing_block(self.node(node), style) {
-            fixed.space = Some(self.push_space(fixed.space, SpaceKind::AnchoredVisibility(index)));
+            let visibility =
+                self.push_space(fixed.space.get_u32(), SpaceKind::AnchoredVisibility(index));
+            fixed.space = OptIndex::from_u32(Some(visibility));
         }
         Some(anchored)
     }
@@ -483,7 +485,7 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
             return None;
         }
         let mut scroll = [None; 2];
-        let mut current = flow.chain;
+        let mut current = flow.chain.get_u32();
         while let Some(index) = current {
             let entry = &self.slots[index as usize];
             let values = self
@@ -509,7 +511,7 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
         }
         self.stickies.push(StickySlot {
             node,
-            parent: self.nearest_sticky(flow.space),
+            parent: self.nearest_sticky(flow.space.get_u32()),
             scroll,
             scroll_sticky: scroll
                 .map(|index| index.and_then(|index| self.scratch.scroll_stickies[index as usize])),
@@ -600,7 +602,7 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
             root,
             values,
             parent_world,
-            (seed.current.space, seed.current.clip),
+            (seed.current.space.get_u32(), seed.current.clip.get()),
             &mut seed.fixed,
         );
         let own_sticky = self.allocate_sticky_slot(root, values, seed.current, parent_world);
@@ -631,7 +633,7 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
                         layout.size.width.max(layout.content_size.width),
                         layout.size.height.max(layout.content_size.height),
                     ),
-                    clip: seed.current.clip,
+                    clip: seed.current.clip.get(),
                 },
                 SlotTables {
                     spaces: &self.spaces,
@@ -651,7 +653,7 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
             values,
             &world,
             size,
-            (box_space, seed.current.clip),
+            (box_space, seed.current.clip.get()),
             self.node(root).animates_opacity(),
         );
         let clip_path_state = self.open_clip_path(root, values, &world, size, box_space, layer);
@@ -659,7 +661,7 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
         let own_slot = self.allocate_scroll_slot(
             root,
             values,
-            seed.current.chain,
+            seed.current.chain.get_u32(),
             self.nearest_sticky(box_space),
             &world,
         );
@@ -672,8 +674,8 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
                 transform,
                 size,
                 clip: seed.current.clip,
-                space: box_space,
-                layer: self.current_layer,
+                space: OptIndex::from_u32(box_space),
+                layer: OptIndex::from_option(self.current_layer),
             });
         }
         let (visible, hit_testable) = item_flags(values);
@@ -684,13 +686,13 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
                 node: root,
                 kind: PaintItemKind::ElementBox,
                 transform,
-                clip: OptIndex::from_option(seed.current.clip),
+                clip: seed.current.clip,
                 clip_path: self.current_clip_path,
                 size,
                 radii: resolve_corner_radii(values, size),
                 hit_testable,
-                slot: own_slot.or(seed.current.chain),
-                space: box_space,
+                slot: OptIndex::from_u32(own_slot.or(seed.current.chain.get_u32())),
+                space: OptIndex::from_u32(box_space),
             });
             if self.document.has_svg_roots() && self.node(root).is_replaced() {
                 svg::plan_root(
@@ -708,7 +710,7 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
             }
         }
 
-        self.record_initial_target(root, values, seed.current.chain);
+        self.record_initial_target(root, values, seed.current.chain.get_u32());
         let mode = style.display_mode();
         if mode == DisplayMode::Leaf || skips_contents(self.node(root), values) {
             self.close_layer(layer);
@@ -716,7 +718,7 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
             return;
         }
         let mut inner_seed = seed;
-        inner_seed.current.space = box_space;
+        inner_seed.current.space = OptIndex::from_u32(box_space);
         let ctx = self.enter_element(root, values, &world, inner_seed, own_scroll);
         if crate::layout::paragraph::establishes_paragraph(mode) && visible {
             self.push_paragraph(root, &world, size, hit_testable, ctx);
@@ -990,7 +992,7 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
             node: root,
             kind: PaintItemKind::TextRun { element: root },
             transform,
-            clip: OptIndex::from_option(ctx.current.clip),
+            clip: ctx.current.clip,
             clip_path: self.current_clip_path,
             size,
             radii: CornerRadii::ZERO,
@@ -1011,7 +1013,7 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
                 node: fragment.node,
                 kind: fragment.kind,
                 transform,
-                clip: OptIndex::from_option(fragment.clip),
+                clip: fragment.clip,
                 clip_path: self.current_clip_path,
                 size: fragment.size,
                 radii: fragment.radii,
@@ -1120,29 +1122,29 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
             Some((_, stream)) => (StreamTarget::Pseudo(stream), child.clips),
             None => (target, ctx),
         };
-        outer.current.space = self.enter_anchored(
+        outer.current.space = OptIndex::from_u32(self.enter_anchored(
             child.node,
             style,
             collection.world,
-            (outer.current.space, outer.current.clip),
+            (outer.current.space.get_u32(), outer.current.clip.get()),
             &mut outer.fixed,
-        );
+        ));
 
         let world = translated(collection.world, child.offset);
         let own_slot = self.allocate_scroll_slot(
             child.node,
             style,
-            outer.current.chain,
-            self.nearest_sticky(outer.current.space),
+            outer.current.chain.get_u32(),
+            self.nearest_sticky(outer.current.space.get_u32()),
             &world,
         );
         let own_scroll = own_slot.map(|slot| {
             (
                 slot,
-                self.push_space(outer.current.space, SpaceKind::Scroll(slot)),
+                self.push_space(outer.current.space.get_u32(), SpaceKind::Scroll(slot)),
             )
         });
-        self.record_initial_target(child.node, style, outer.current.chain);
+        self.record_initial_target(child.node, style, outer.current.chain.get_u32());
         let inner =
             descend.then(|| self.enter_element(child.node, style, &world, outer, own_scroll));
         if visible {
@@ -1153,7 +1155,7 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
                 child.size,
                 outer.current.clip,
                 hit_testable,
-                own_slot.or(outer.current.chain),
+                OptIndex::from_u32(own_slot.or(outer.current.chain.get_u32())),
                 outer.current.space,
             );
             record.svg_root = self.document.has_svg_roots() && self.node(child.node).is_replaced();
@@ -1319,19 +1321,19 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
             };
             let transform = intern(&mut self.matrices, *transform);
             self.clips.push(ClipNode {
-                parent: inner.current.clip,
+                parent: inner.current.clip.get(),
                 #[cfg(test)]
                 node,
                 transform,
                 rect,
                 radii,
-                space: inner.current.space,
+                space: inner.current.space.get_u32(),
             });
-            inner.current.clip = Some(self.clips.len() - 1);
+            inner.current.clip = OptIndex::from_index(self.clips.len() - 1);
         }
         if let Some((slot, space)) = own_scroll {
-            inner.current.chain = Some(slot);
-            inner.current.space = Some(space);
+            inner.current.chain = OptIndex::from_u32(Some(slot));
+            inner.current.space = OptIndex::from_u32(Some(space));
         }
         let node_ref = self.node(node);
         if establishes_absolute_containing_block(node_ref, style) {
@@ -1359,7 +1361,7 @@ fn push_record(
         node: record.node,
         kind: record.kind,
         transform: intern(matrices, translated(world, record.offset)),
-        clip: OptIndex::from_option(record.clip),
+        clip: record.clip,
         clip_path,
         size: record.size,
         radii: record.radii,
@@ -1378,10 +1380,10 @@ fn element_record(
     style: &ComputedValues,
     offset: Point2D<f32>,
     size: Size2D<f32>,
-    clip: Option<usize>,
+    clip: OptIndex,
     hit_testable: bool,
-    slot: Option<u32>,
-    space: Option<u32>,
+    slot: OptIndex,
+    space: OptIndex,
 ) -> ItemRecord {
     ItemRecord {
         node,
@@ -1555,4 +1557,17 @@ pub(super) fn allocate_animation_slot<T: Sync>(
 fn moving_extent_fits<T>(document: &Document<T>, extent: Size2D<f32>) -> bool {
     let viewport = document.viewport_size();
     extent.width * extent.height <= MAX_MOVING_EXTENT_VIEWPORTS * viewport.width * viewport.height
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use std::mem::size_of;
+
+    #[test]
+    fn the_collected_records_stay_compact() {
+        assert_eq!(size_of::<super::ClipContexts>(), 36);
+        assert_eq!(size_of::<super::Member>(), 64);
+        assert_eq!(size_of::<super::ItemRecord>(), 88);
+    }
 }

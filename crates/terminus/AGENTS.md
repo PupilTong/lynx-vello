@@ -268,7 +268,10 @@ Subsystems:
 - `visual/` — stacking contexts, CSS2 Appendix E paint order, transforms,
   `RenderLayer` group effects, CSS `clip-path` hit-test containment
   (`ClipPathNode` chains indexed alongside overflow `clip` via 4-byte
-  `OptIndex` on `PaintItem`), reverse-paint-order hit testing over spatial AABB
+  `OptIndex` on `PaintItem`; the item's scroll slot and space, an `AutoBox`'s
+  clip, space and layer, and the build's flow contexts and records carry the
+  same 4-byte index, because a frame holds one item and one `AutoBox` per box
+  and is kept for two commits), reverse-paint-order hit testing over spatial AABB
   chunks (`OnceLock<Vec<HitChunk>>`, built lazily on first query) with cached
   space/transform inverses, and
   `content-visibility: auto` relevance determination (`relevance.rs`), which

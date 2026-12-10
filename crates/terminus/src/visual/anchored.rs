@@ -230,7 +230,7 @@ impl AnchorProbe {
     fn clipped(&self, frame: &PaintOrder, samples: &SpaceSamples<'_>) -> bool {
         let item = &frame.items[self.item as usize];
         let Some(anchor) = bounds(
-            samples.css(item.space),
+            samples.css(item.space.get_u32()),
             &frame.matrix(item.transform),
             Rect::from_size(item.size),
         ) else {
@@ -355,7 +355,7 @@ impl PaintOrder {
 
     fn probe_spaces(&self, probe: &AnchorProbe) -> impl Iterator<Item = Option<u32>> {
         let clips = &self.anchor_clips[probe.clips.start as usize..probe.clips.end as usize];
-        std::iter::once(self.items[probe.item as usize].space)
+        std::iter::once(self.items[probe.item as usize].space.get_u32())
             .chain(clips.iter().map(|&clip| self.clips[clip as usize].space))
     }
 
@@ -690,7 +690,8 @@ mod tests {
                     .iter()
                     .find(|item| item.node == fixed)
                     .expect("painted");
-                let path: Vec<_> = super::space::path(order.spaces(), item.space).collect();
+                let path: Vec<_> =
+                    super::space::path(order.spaces(), item.space.get_u32()).collect();
                 assert!(
                     path.contains(&SpaceKind::AnchoredVisibility(0))
                         && !path.contains(&SpaceKind::Anchored(0)),
