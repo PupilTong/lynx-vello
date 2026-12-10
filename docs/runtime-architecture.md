@@ -416,8 +416,8 @@ and execution:
 
 1. `bobcat-cli` reads one local input, while `bobcat-server` reads one
    `file://`, `http://`, or `https://` input for each accepted capture job;
-2. `bobcat-source::PageSource` content-sniffs Lynx XML, web bundles and
-   source-based native bundles, uses the shared parsers, lowers bundle
+2. `bobcat-source::PageSource` content-sniffs Lynx XML and web bundles, uses
+   the shared parsers, lowers bundle
    `StyleInfo` directly to a `PreparsedStyleSheet`, and produces the
    corresponding `PageConfig`, source URLs, and payloads;
 3. the embedder registers `lepusCode.root` or the XML main-thread body as the

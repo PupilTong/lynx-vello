@@ -1,8 +1,7 @@
-//! Parse Lynx XML, web/native source bundles and ZIP resource archives.
+//! Parse Lynx XML, web bundles and ZIP resource archives.
 //!
-//! XML always borrows its input. Web decoding uses the rkyv 0.7 wire model;
-//! native decoding and native-to-web conversion use that same model. All
-//! parsers and Bobcat source registration are always available to every
+//! XML always borrows its input. Web decoding uses the rkyv 0.7 wire model.
+//! All parsers and Bobcat source registration are always available to every
 //! embedder. This crate neither owns IO nor launches a view.
 #![deny(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]
@@ -14,7 +13,6 @@ mod custom_style;
 #[path = "../../../packages/reactlynx-test-fixtures/fixtures.rs"]
 mod fixtures;
 mod lower_style;
-pub mod native;
 mod page;
 pub mod web;
 pub mod xml;

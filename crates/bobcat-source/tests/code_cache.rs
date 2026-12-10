@@ -55,13 +55,9 @@ fn persisted(dir: &Path) -> bool {
 }
 
 async fn boot(dir: &Path) -> Vec<u8> {
-    let input = Url::parse("app:///react-global-props.lynx.bundle").unwrap();
-    let page = PageSource::from_native_bundle(
-        &input,
-        fixtures::fixture("react-global-props").page,
-        "react-global-props__main-thread",
-    )
-    .unwrap();
+    let input = Url::parse("app:///react-global-props.web.bundle").unwrap();
+    let page =
+        PageSource::from_bytes(&input, fixtures::fixture("react-global-props").page).unwrap();
     let (platform, notes) = NativePlatform::new(Some(&DiskCacheConfig {
         dir: dir.to_owned(),
         budget_bytes: 16 << 20,

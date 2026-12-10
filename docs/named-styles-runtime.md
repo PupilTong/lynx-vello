@@ -141,14 +141,13 @@ resource protocol.
 
 `PageSource` registers named compiler CSS with `Resources::register_style_sheet`
 using the same URLs as the JS wrapper (`crates/bobcat-source/src/custom_style.rs`
-`named_style_sheets`). A named sheet comes from one of three places, in this
+`named_style_sheets`). A named sheet comes from one of two places, in this
 precedence: the `.web.bundle` `CustomSectionsStyleInfo` section (label 7,
 lynx-stack#4138), one pre-parsed `StyleInfo` per section lowered by
 `lower_style::to_preparsed_style_sheet`; the **legacy** JSON
 `{encoding:"CSS", content:{ruleList}}` descriptor in `CustomSections`, which
-encoders before lynx-stack#4138 wrote and which is kept for those bundles; and
-a `.lynx.bundle`'s CSS custom sections, which `native::decode` turns into the
-same per-name `StyleInfo`s. Both paths lower StyleRule, KeyframesRule and
+encoders before lynx-stack#4138 wrote and which is kept for those bundles.
+Both paths lower StyleRule, KeyframesRule and
 FontFaceRule, compiler variables, fallbacks and trailing importance without
 reconstructing a whole stylesheet. Malformed or unsupported legacy descriptors
 are not registered, and a label-7 section that fails validation fails the

@@ -4,10 +4,7 @@
 //! The page cases time the decode a deferred web page runs later — including
 //! `page_source_shared_scoped_css`, a multi-fragment bundle whose 48-rule
 //! shared component stylesheet is imported by 16 scoped fragments — and the
-//! defer cases the section scan a page load runs up front. `selectors_to_css`
-//! is measured because the native `.lynx.bundle` path serializes a
-//! pseudo-class's nested selector list with it; its owned template is built
-//! outside the timed region, since no product path builds one.
+//! defer cases the section scan a page load runs up front.
 //!
 //! One reported value is a batch of calls, and the page and defer cases keep
 //! every result of the batch until the timed call returns, so a peak-memory
@@ -203,26 +200,6 @@ fn defer_large_style_info(bencher: divan::Bencher<'_, '_>) {
         bencher,
         fixtures::fixture("basic-performance-large-css").page,
     );
-}
-
-#[divan::bench]
-fn selectors_to_css(bencher: divan::Bencher<'_, '_>) {
-    let template =
-        bobcat_source::web::decode(fixtures::fixture("basic-performance-large-css").page).unwrap();
-    let style_info = template.style_info.unwrap();
-    bencher.counter(ItemsCount::new(BATCH_SIZE)).bench(|| {
-        let mut total = 0usize;
-        for _ in 0..BATCH_SIZE {
-            for sheet in black_box(&style_info).css_id_to_style_sheet.values() {
-                for rule in &sheet.rules {
-                    for selector in &rule.prelude.selectors {
-                        total += selector.to_css_string().len();
-                    }
-                }
-            }
-        }
-        total
-    });
 }
 
 const SCRIPT_CONTAINER: &str = "app:///bench/script.web.bundle";

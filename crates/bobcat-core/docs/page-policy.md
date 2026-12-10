@@ -287,9 +287,8 @@ map (`web-core/src/constants.rs:25-55`): the host member `createElement`
 `bobcat-source`'s `StyleInfo` lowering writes a `Type` component through the
 public `bobcat_core::document_tag`, as web-core's decoder maps a
 `TypeSelector` (`style_info_decoder.rs:148-156`). That covers a
-`.web.bundle`'s `StyleInfo` and named `CustomSectionsStyleInfo` sheets and a
-`.lynx.bundle`'s CSS, which `native/style.rs` decodes into the same
-components. Not mapped, as in web-core: a selector query
+`.web.bundle`'s `StyleInfo` and named `CustomSectionsStyleInfo` sheets. Not
+mapped, as in web-core: a selector query
 (`queryElementIds`, `__QuerySelector(All)`, `lynx.createSelectorQuery`),
 which web-core hands to the browser unchanged (`pureElementPAPIs.ts:242`), so
 `svg` finds nothing there and `lynx-svg` finds the element; a stylesheet

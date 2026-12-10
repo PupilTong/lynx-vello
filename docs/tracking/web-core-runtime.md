@@ -138,9 +138,9 @@ neither prefetched nor included in the bootstrap. The entry is loaded through
 the view's ResourceFetcher like any other worker import. Without an entry, the
 built-in BTS environment still starts. A compiled bundle's BTS entry is the
 boot script `bobcat-source` writes: it registers the container's URL and
-`lynx.requireModule`s its `/app-service.js`, and `bobcat:lynx-modules`
-initializes the `{init}` object that body answers with, as lynx-core's
-`_$executeInit` does.
+`lynx.requireModule`s its `/app-service.js`, whose body starts the card, as
+lynx-core's `_$executeInit` runs it through the `{init}` wrapper web-core's
+`loadScript` answers.
 
 The implemented pair is MTS `lynx.getJSContext()` ↔ BTS `lynx.getCoreContext()`.
 This is a Lynx-only protocol, despite the `dispatchEvent` name:

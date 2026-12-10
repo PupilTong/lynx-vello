@@ -191,7 +191,7 @@ the delivery queued just before. An entry that throws, awaits at its top level,
 or is not detected as a module is imported instead, and the held messages are
 delivered once that import settles. Each completion shares its worker's
 cancellation token. ReactLynx compiled module
-execution (`lynx.requireModule`, `lynx.requireModuleAsync` and the `{init}`
+execution (`lynx.requireModule`, `lynx.requireModuleAsync` and the compiler
 factory ABI in `bobcat:lynx-modules`) and the lazy-bundle APIs (`lynx.fetchBundle`,
 `lynx.loadScript`) are a layer over this transport; bypassing `lynx_core.js`
 does not require its `requestScript`/`readScript` source-text interfaces

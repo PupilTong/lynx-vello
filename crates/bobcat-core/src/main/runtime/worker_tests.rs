@@ -3835,7 +3835,7 @@ fn mts_animation_frames_continue_while_a_bts_callback_is_busy() {
 use crate::test_support::fixtures;
 
 #[test]
-fn releasing_a_view_unmounts_the_real_native_react_tree() {
+fn releasing_a_view_unmounts_the_real_react_tree() {
     verify_react_teardown(false, false);
 }
 
@@ -3852,10 +3852,10 @@ fn releasing_a_development_view_unmounts_the_current_react_tree() {
 
 #[test]
 fn a_compiled_react_list_receives_its_cells_and_a_tap_edits_them() {
-    const BUNDLE_URL: &str = "app:///nested/card.lynx.bundle";
+    const BUNDLE_URL: &str = "app:///nested/card.web.bundle";
 
     let bytes = fixtures::fixture("react-list").page;
-    let template = bobcat_source::native::decode(bytes).unwrap();
+    let template = bobcat_source::web::decode(bytes).unwrap();
     let background = format!(
         "import {{lynx, __BobcatRegisterBundle}} from 'bobcat:bts-runtime';\n\
          __BobcatRegisterBundle({url});\n\
@@ -3868,8 +3868,7 @@ fn a_compiled_react_list_receives_its_cells_and_a_tap_edits_them() {
         crate::main::tree::PageConfig::default(),
         crate::view::Viewport::new(393.0, 727.0),
     );
-    pair.boot(&template.lepus_code["react-list__main-thread"])
-        .unwrap();
+    pair.boot(&template.lepus_code["root"]).unwrap();
 
     reveal_list_cells(&mut pair);
     let first_screen = pair.runtime.as_mut().unwrap().with_document(list_cells);
@@ -4003,11 +4002,8 @@ fn generated_text(node: &terminus::link::Node<()>) -> String {
 
 fn serve_bundle_path(pair: &mut Pair, template: &bobcat_source::web::WebTemplate, path: &str) {
     pair.serve_module(
-        &format!("app:///nested/card.lynx.bundle{path}"),
-        &bobcat_source::bts_module_source(
-            bobcat_source::BundleTarget::Lynx,
-            &template.manifest[path],
-        ),
+        &format!("app:///nested/card.web.bundle{path}"),
+        &bobcat_source::bts_module_source(&template.manifest[path]),
     );
 }
 
@@ -4040,14 +4036,14 @@ fn await_react_mount(pair: &mut Pair, seed: u8) -> Vec<ViewNotice> {
 }
 
 fn verify_react_teardown(reload: bool, development: bool) {
-    const BUNDLE_URL: &str = "app:///nested/card.lynx.bundle";
+    const BUNDLE_URL: &str = "app:///nested/card.web.bundle";
 
     let bytes: &[u8] = if development {
         fixtures::fixture("react-reload-development").page
     } else {
         fixtures::fixture("react-reload").page
     };
-    let template = bobcat_source::native::decode(bytes).unwrap();
+    let template = bobcat_source::web::decode(bytes).unwrap();
     let background = format!(
         "import {{lynx, __BobcatRegisterBundle}} from 'bobcat:bts-runtime';\n\
          __BobcatRegisterBundle({url});\n\
@@ -4062,15 +4058,13 @@ fn verify_react_teardown(reload: bool, development: bool) {
         },
     );
 
-    pair.boot(&template.lepus_code["react-reload__main-thread"])
-        .unwrap();
+    pair.boot(&template.lepus_code["root"]).unwrap();
     serve_bundle_path(&mut pair, &template, "/app-service.js");
     for path in template.manifest.keys() {
         if path != "/app-service.js" {
             serve_bundle_path(&mut pair, &template, path);
         }
     }
-    let mut missing_websocket_warnings = 0;
     for seed in if reload { &[0, 2][..] } else { &[0][..] } {
         if *seed == 2 {
             pair.runtime
@@ -4088,18 +4082,11 @@ fn verify_react_teardown(reload: bool, development: bool) {
         let notices = await_react_mount(&mut pair, *seed);
         assert!(!worker_failed(&notices, ""));
         for notice in &notices {
-            if let ViewNotice::Engine(crate::EngineEvent::ScriptReported {
-                level, message, ..
-            }) = notice
-            {
-                assert!(development && level == "warn"
-                    && message.contains("WebSocket is not found. Please use Lynx >= 2.16 or consider using a polyfill."),
-                    "unexpected React report: {message}");
-                missing_websocket_warnings += 1;
+            if let ViewNotice::Engine(crate::EngineEvent::ScriptReported { message, .. }) = notice {
+                panic!("unexpected React report: {message}");
             }
         }
     }
-    assert_eq!(missing_websocket_warnings, usize::from(development));
     pair.cancel.cancel();
     pair.dispose();
     let notices = pair.notices();

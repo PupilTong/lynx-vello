@@ -16,6 +16,9 @@ use serde_json::Value;
 
 use crate::web::style_info::StyleInfoRead;
 
+const PLACEHOLDER_RECURSION_LIMIT: usize = 64;
+const PLACEHOLDER_EXPANSION_LIMIT: usize = 1 << 20;
+
 pub(crate) fn named_style_sheets<'s, S: StyleInfoRead + 's>(
     custom_sections: Option<&Value>,
     style_infos: impl IntoIterator<Item = (&'s str, &'s S)>,
@@ -101,7 +104,7 @@ fn declarations(rule: &Value) -> Option<Vec<PreparsedDeclaration>> {
                     .flat_map(|map| map.iter())
                     .map(|(name, value)| Some((name.clone(), value.as_str()?.to_owned())))
                     .collect::<Option<BTreeMap<_, _>>>()?;
-                crate::native::style::restore_placeholders(value, &defaults, 0).ok()?
+                restore_placeholders(value, &defaults)?
             } else {
                 value.to_owned()
             };
@@ -114,6 +117,56 @@ fn declarations(rule: &Value) -> Option<Vec<PreparsedDeclaration>> {
         }
     }
     Some(result)
+}
+
+fn restore_placeholders(source: &str, defaults: &BTreeMap<String, String>) -> Option<String> {
+    let mut budget = PLACEHOLDER_EXPANSION_LIMIT;
+    expand_placeholders(source, defaults, 0, &mut budget)
+}
+
+fn append_expansion(output: &mut String, text: &str, budget: &mut usize) -> Option<()> {
+    *budget = budget.checked_sub(text.len())?;
+    output.push_str(text);
+    Some(())
+}
+
+fn expand_placeholders(
+    source: &str,
+    defaults: &BTreeMap<String, String>,
+    depth: usize,
+    budget: &mut usize,
+) -> Option<String> {
+    if depth >= PLACEHOLDER_RECURSION_LIMIT {
+        return None;
+    }
+    let mut output = String::with_capacity(source.len().min(*budget));
+    let mut rest = source;
+    while let Some(start) = rest.find("{{--") {
+        append_expansion(&mut output, &rest[..start], budget)?;
+        let placeholder = &rest[start + 2..];
+        let Some(end) = placeholder.find("}}") else {
+            append_expansion(&mut output, &rest[start..], budget)?;
+            return Some(output);
+        };
+        let name = &placeholder[..end];
+        if name.contains('}') {
+            append_expansion(&mut output, &rest[start..start + 2 + end + 2], budget)?;
+        } else if let Some(fallback) = defaults.get(name) {
+            let fallback = expand_placeholders(fallback, defaults, depth + 1, budget)?;
+            append_expansion(&mut output, "var(", budget)?;
+            append_expansion(&mut output, name, budget)?;
+            append_expansion(&mut output, ", ", budget)?;
+            append_expansion(&mut output, &fallback, budget)?;
+            append_expansion(&mut output, ")", budget)?;
+        } else {
+            append_expansion(&mut output, "var(", budget)?;
+            append_expansion(&mut output, name, budget)?;
+            append_expansion(&mut output, ")", budget)?;
+        }
+        rest = &placeholder[end + 2..];
+    }
+    append_expansion(&mut output, rest, budget)?;
+    Some(output)
 }
 
 fn declaration(property: String, source: &str) -> PreparsedDeclaration {
@@ -264,6 +317,19 @@ mod tests {
                 important: true,
             }
         );
+    }
+
+    #[test]
+    fn exponential_fallback_expansion_is_refused() {
+        let mut defaults = BTreeMap::new();
+        for i in 0..30 {
+            defaults.insert(
+                format!("--v{i}"),
+                format!("{{{{--v{}}}}}{{{{--v{}}}}}", i + 1, i + 1),
+            );
+        }
+        defaults.insert("--v30".to_owned(), "red".to_owned());
+        assert!(restore_placeholders("{{--v0}}", &defaults).is_none());
     }
 
     #[test]

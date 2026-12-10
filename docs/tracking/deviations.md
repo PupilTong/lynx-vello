@@ -3885,11 +3885,8 @@ consequential choice about whether to follow the spec or the quirk.
     card either; native hands `src` as written to its resource loader
     (`LazyBundleLoader::LoadFrameBundle`), whose resolution is the
     platform's.
-  - *Only a `.web.bundle` (or another container `ContainerSources`
-    registers a `root` for) boots in a frame*: the boot loads
-    `<U>/root.js`. A source-built `.lynx.bundle` names its main-thread
-    entry `<name>__main-thread` and has no `root`, so its load fails with one
-    diagnostic and the frame stays empty.
+  - *Only a container with a `root` Lepus chunk boots in a frame*: the boot
+    loads `<U>/root.js`.
   - *The nested card's first flush is queued a microtask after its
     `renderPage`*, as the page boot queues its own; until the page's first
     flush has settled the listed sheets and the painter binding, a child's
@@ -4515,7 +4512,7 @@ consequential choice about whether to follow the spec or the quirk.
   `lynx.loadScript` and `nativeApp.loadScript` each `require` it by URL,
   synchronously, at the call that first asks for it. A URL is one module per
   realm, so a second call for the same path is answered from the evaluation
-  the first one ran and only the `init` runs again. Native's
+  the first one ran and nothing runs again. Native's
   `App::LoadScript` re-reads and re-runs a script per call (`js_app.cc`).
   **Decision: once per realm**, which is the ESM module map's own rule and the
   rule `lynx.requireModule`'s cache already followed. Observable where a body's
@@ -4679,9 +4676,9 @@ consequential choice about whether to follow the spec or the quirk.
   has no `CSS` section, runs with no report and no stylesheet request
   (`crates/bobcat-source/tests/lazy_bundle.rs`).
 - **A `.web.bundle`'s `*__main-thread` section is a `CommonJS` file; the name
-  `main-thread`, and every such name in a `.lynx.bundle`, is an expression
-  (2026-12-01)** — native's `lynx.loadScript` answers the script's completion
-  value (`lynx/core/runtime/lepus/bindings/renderer_functions.cc:783-833`). The
+  `main-thread` is an expression (2026-12-01)** — native's `lynx.loadScript`
+  answers the script's completion value
+  (`lynx/core/runtime/lepus/bindings/renderer_functions.cc:783-833`). The
   native build of `@lynx-js/lynx-bundle-rslib-config` makes that value
   `module.exports`: `MainThreadRuntimeWrapperWebpackPlugin` puts the file in a
   function that declares `module` and `exports`, returns `module.exports` and
@@ -4697,18 +4694,15 @@ consequential choice about whether to follow the spec or the quirk.
   text for a section whoever asks for it, a page's container and a fetched one
   alike, so how a container was fetched cannot choose the shape, and a lazy
   bundle's `main-thread` body is the function expression `ReactLynx` calls.
-  **Decision (user, 2026-12-01): the target and the name choose.** In a
-  `.web.bundle`, a name that ends in `__main-thread` after one leading `/` is
-  stripped takes `MTS_CHUNK_PREAMBLE` and the `CommonJS` shape a web BTS body
-  has (`commonjs_module_source`): `module` and `exports` before the body,
+  **Decision (user, 2026-12-01): the target and the name choose.** Since
+  2026-12-10 the `.web.bundle` is the only target. In a `.web.bundle`, a name
+  that ends in `__main-thread` after one leading `/` is stripped takes
+  `MTS_CHUNK_PREAMBLE` and the `CommonJS` shape a web BTS body has
+  (`commonjs_module_source`): `module` and `exports` before the body,
   `export default module.exports` after it. Everything else named as a
-  main-thread section is unchanged. Two limits are accepted:
+  main-thread section is unchanged. One limit is accepted:
   - a `CommonJS` section of a `.web.bundle` named exactly `main-thread` is
-    still read as an expression and fails as above;
-  - `native::convert` copies a native body into a web bundle unchanged, so a
-    converted `*__main-thread` body that is an expression is read as
-    `CommonJS` and its value is lost, as a converted BTS body's already is.
-    Only `crates/bobcat-source/examples/convert.rs` and the tests convert.
+    still read as an expression and fails as above.
 - **`NativeModules.<name>` for a module the host does not have** — native's
   `LynxJSIModuleBinding::get` answers `null`
   (`lynx_jsi_module_binding.cc:23`), while web-core builds a plain object out

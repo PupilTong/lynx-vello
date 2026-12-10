@@ -27,10 +27,8 @@ toolchain and testing. Read this file before reading or changing code under
   case), a tap inside the frame that runs the card's `catchtap` and
   `main-thread:bindtap` and the host's `bindtap` on the frame's wrapper; all
   rendered end to end by `crates/bobcat-source/tests/frame.rs`) is in that
-  package's `NOTICE.lynx-stack`. Native builds use the shared
-  `scripts/lynx-bytecode.ts` hook to disable BTS manifest bytecode. MTS keeps
-  the compiler's default encoding. The fixture-only source repack remains
-  necessary for Bobcat's source evaluator.
+  package's `NOTICE.lynx-stack`. Every fixture environment is a web one,
+  `web-<fixture>`.
 - `packages/web-core-e2e-fixtures` — `lynx-stack`'s web-core end-to-end cards,
   vendored as ReactLynx source and compiled here at `engineVersion` 4.1.0. That
   version is the reason to vendor them at all: ReactLynx picks its lazy-bundle

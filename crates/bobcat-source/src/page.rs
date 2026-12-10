@@ -20,11 +20,10 @@
 //! line long so the body keeps its own line numbering. This crate is what
 //! wraps it, because the engine adds nothing to a script: it loads each as
 //! the fetcher answered it. A `main-thread` section is the module's default
-//! export because what `ReactLynx` calls is its value. A `Lynx` BTS body is
-//! one expression, whose value native's host keeps as a script completion
-//! value, so it is `export default`'d. An XML page's background-thread script
-//! takes the `Web` shape because web-core runs it through that same chunk
-//! wrapper. Any other named Lepus chunk is wrapped in nothing: the realm
+//! export because what `ReactLynx` calls is its value. A BTS body is a
+//! `CommonJS` file that answers through `module.exports`, as web-core's chunk
+//! wrapper runs it, and an XML page's background-thread script takes that
+//! same shape. Any other named Lepus chunk is wrapped in nothing: the realm
 //! compiles it as a function body, so an `import` could not appear in it
 //! anyway.
 
@@ -114,16 +113,6 @@ pub enum SourceError {
     },
     #[error("web bundle `{0}` has no `lepusCode.root` entry")]
     MissingRoot(String),
-    #[error("could not decode native bundle `{input}`: {source}")]
-    DecodeNativeBundle {
-        input: String,
-        #[source]
-        source: crate::native::ConvertError,
-    },
-    #[error(
-        "native bundle `{input}` has no main-thread module `{entry}`; select an external module explicitly"
-    )]
-    MissingNativeEntry { input: String, entry: String },
     #[error("`{0}` is a Lynx page rather than a container of sections")]
     NotAContainer(String),
     #[error("container `{input}` names `{url}` twice, with different contents")]
@@ -185,9 +174,7 @@ impl PageSource {
         bytes: &[u8],
         modules: ModuleSections,
     ) -> Result<Self, SourceError> {
-        if looks_like_native_bundle(bytes) {
-            Self::from_native_bundle(input, bytes, "root")
-        } else if looks_like_lynx_xml(bytes) {
+        if looks_like_lynx_xml(bytes) {
             let source = std::str::from_utf8(bytes).map_err(|source| {
                 SourceError::InvalidLynxXmlEncoding {
                     input: diagnostic_url(input),
@@ -198,13 +185,6 @@ impl PageSource {
         } else {
             Self::from_container(input, ContainerSources::decode(input, bytes, modules)?)
         }
-    }
-
-    pub fn from_native_bundle(input: &Url, bytes: &[u8], entry: &str) -> Result<Self, SourceError> {
-        Self::from_container(
-            input,
-            ContainerSources::from_native_bundle(input, bytes, entry)?,
-        )
     }
 
     fn from_container(input: &Url, container: ContainerSources) -> Result<Self, SourceError> {
@@ -225,12 +205,8 @@ impl PageSource {
     fn from_template_with_background(
         input: &Url,
         template: crate::web::WebTemplate,
-        target: BundleTarget,
     ) -> Result<Self, SourceError> {
-        Self::from_container(
-            input,
-            ContainerSources::from_template(input, &template, target, None)?,
-        )
+        Self::from_container(input, ContainerSources::from_template(input, &template)?)
     }
 
     fn from_lynx_xml(input: &Url, source: &str) -> Result<Self, SourceError> {
@@ -362,7 +338,7 @@ impl PageSource {
         bytes: Bytes,
         modules: ModuleSections,
     ) -> Result<DeferredPage, SourceError> {
-        let page = if looks_like_native_bundle(&bytes) || looks_like_lynx_xml(&bytes) {
+        let page = if looks_like_lynx_xml(&bytes) {
             Deferred::Decoded(Box::new(Self::decode(input, &bytes, modules)?))
         } else {
             if input.cannot_be_a_base() {
@@ -516,18 +492,9 @@ fn register_web_page(
     Ok(())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BundleTarget {
-    Lynx,
-    Web,
-}
-
 #[must_use]
-pub fn bts_module_source(target: BundleTarget, body: &str) -> String {
-    match target {
-        BundleTarget::Lynx => [bobcat_core::BTS_CHUNK_PREAMBLE, "export default ", body].concat(),
-        BundleTarget::Web => commonjs_module_source(bobcat_core::BTS_CHUNK_PREAMBLE, body),
-    }
+pub fn bts_module_source(body: &str) -> String {
+    commonjs_module_source(bobcat_core::BTS_CHUNK_PREAMBLE, body)
 }
 
 pub(crate) fn commonjs_module_source(preamble: &str, body: &str) -> String {
@@ -543,10 +510,6 @@ pub fn mts_entry_source(body: &str) -> String {
     source.push_str(bobcat_core::MTS_CHUNK_PREAMBLE);
     source.push_str(body);
     source
-}
-
-fn xml_background_source(body: &str) -> String {
-    bts_module_source(BundleTarget::Web, body)
 }
 
 pub(crate) fn background_boot_source(input: &Url, has_app_service: bool) -> String {
@@ -615,7 +578,7 @@ fn map_lynx_xml<'source>(
         style: xml.style.map(|source| (style, source)),
         background_thread: xml
             .background_thread_script
-            .map(|source| (background_thread, xml_background_source(source))),
+            .map(|source| (background_thread, bts_module_source(source))),
     })
 }
 
@@ -672,14 +635,6 @@ pub(crate) fn bounded_diagnostic(mut value: String) -> String {
     value
 }
 
-pub(crate) fn looks_like_native_bundle(bytes: &[u8]) -> bool {
-    let Some(header) = bytes.get(..8) else {
-        return false;
-    };
-    let magic = u32::from_le_bytes(header[4..].try_into().expect("four-byte native magic"));
-    matches!(magic, 0x0024_1922 | 0xdd73_7199)
-}
-
 pub(crate) fn looks_like_web_bundle(bytes: &[u8]) -> bool {
     let Some(header) = bytes.get(..8) else {
         return false;
@@ -707,8 +662,6 @@ pub(crate) fn looks_like_lynx_xml(mut bytes: &[u8]) -> bool {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
-    use std::collections::BTreeMap;
-
     use bobcat_resources::{Resources, ResourcesConfig};
 
     use super::*;
@@ -881,8 +834,8 @@ mod tests {
             .insert("/app-service.js".into(), "module.exports = {};".into());
         template.custom_sections =
             Some(serde_json::json!({"answer": {"content": "module.exports = 42"}}));
-        let page = PageSource::from_template_with_background(&input, template, BundleTarget::Web)
-            .expect("a manifest page");
+        let page =
+            PageSource::from_template_with_background(&input, template).expect("a manifest page");
 
         let sources = page.view_sources(SCREEN, DEVICE, "en-US");
         assert_eq!(
@@ -911,8 +864,8 @@ mod tests {
             "answer": {"content": "module.exports = 42"},
             "binary": {"content": [1, 2, 3]},
         }));
-        let page = PageSource::from_template_with_background(&input, template, BundleTarget::Web)
-            .expect("a manifest page");
+        let page =
+            PageSource::from_template_with_background(&input, template).expect("a manifest page");
 
         let registered: Vec<&str> = page
             .container()
@@ -933,14 +886,14 @@ mod tests {
         );
         assert_eq!(
             script_at(&page, "https://cdn.example/app/card.web.bundle/answer.js"),
-            bts_module_source(BundleTarget::Web, "module.exports = 42")
+            bts_module_source("module.exports = 42")
         );
         assert_eq!(
             script_at(
                 &page,
                 "https://cdn.example/app/card.web.bundle/app-service.js"
             ),
-            bts_module_source(BundleTarget::Web, "module.exports = {};")
+            bts_module_source("module.exports = {};")
         );
 
         let resources = resources();
@@ -951,7 +904,7 @@ mod tests {
 
     #[test]
     fn a_web_body_becomes_a_commonjs_module_around_its_own_line_one() {
-        let module = bts_module_source(BundleTarget::Web, "module.exports = 21 * 2;");
+        let module = bts_module_source("module.exports = 21 * 2;");
         assert_eq!(
             module,
             format!(
@@ -968,56 +921,26 @@ mod tests {
     }
 
     #[test]
-    fn a_lynx_body_becomes_the_default_export_of_its_own_expression() {
-        assert_eq!(
-            bts_module_source(
-                BundleTarget::Lynx,
-                "(function(){'use strict';return{init:n}})()"
-            ),
-            format!(
-                "{}export default (function(){{'use strict';return{{init:n}}}})()",
-                bobcat_core::BTS_CHUNK_PREAMBLE
-            )
-        );
-        assert_eq!(
-            bts_module_source(
-                BundleTarget::Lynx,
-                "(function(){})();\n//# sourceMappingURL=background.js.map"
-            ),
-            format!(
-                "{}export default (function(){{}})();\n\
-                 //# sourceMappingURL=background.js.map",
-                bobcat_core::BTS_CHUNK_PREAMBLE
-            )
-        );
-    }
-
-    #[test]
     fn a_bodys_first_line_stays_its_first_line() {
-        for target in [BundleTarget::Web, BundleTarget::Lynx] {
-            let module = bts_module_source(target, "first();\nsecond();\nthird();");
-            let lines: Vec<&str> = module.lines().collect();
-            assert!(lines[0].ends_with("first();"), "{target:?}: {}", lines[0]);
-            assert_eq!(lines[1], "second();", "{target:?}");
-            assert_eq!(lines[2], "third();", "{target:?}");
-        }
+        let module = bts_module_source("first();\nsecond();\nthird();");
+        let lines: Vec<&str> = module.lines().collect();
+        assert!(lines[0].ends_with("first();"), "{}", lines[0]);
+        assert_eq!(lines[1], "second();");
+        assert_eq!(lines[2], "third();");
     }
 
     #[test]
     fn a_json_body_is_registered_as_the_json_it_is() {
-        for target in [BundleTarget::Web, BundleTarget::Lynx] {
-            let mut template = crate::web::decode(&web_bundle(Some("export {};"))).unwrap();
-            template
-                .manifest
-                .insert("/data.json".into(), r#"{"message": "hi"}"#.into());
-            let page = PageSource::from_template_with_background(&bundle_url(), template, target)
-                .expect("a manifest page");
-            assert_eq!(
-                script_at(&page, "file:///tmp/card.web.bundle/data.json"),
-                r#"{"message": "hi"}"#,
-                "{target:?}"
-            );
-        }
+        let mut template = crate::web::decode(&web_bundle(Some("export {};"))).unwrap();
+        template
+            .manifest
+            .insert("/data.json".into(), r#"{"message": "hi"}"#.into());
+        let page = PageSource::from_template_with_background(&bundle_url(), template)
+            .expect("a manifest page");
+        assert_eq!(
+            script_at(&page, "file:///tmp/card.web.bundle/data.json"),
+            r#"{"message": "hi"}"#
+        );
     }
 
     #[test]
@@ -1030,9 +953,8 @@ mod tests {
             "card__main-thread": {"content": "const a = 1; module.exports = a;"},
             "answer": {"content": "module.exports = 42"},
         }));
-        let page =
-            PageSource::from_template_with_background(&bundle_url(), template, BundleTarget::Web)
-                .expect("a manifest page");
+        let page = PageSource::from_template_with_background(&bundle_url(), template)
+            .expect("a manifest page");
 
         let section = script_at(&page, "file:///tmp/card.web.bundle/card__main-thread.js");
         assert!(section.starts_with(bobcat_core::MTS_CHUNK_PREAMBLE));
@@ -1073,12 +995,6 @@ mod tests {
         let web = PageSource::from_bytes(&bundle_url(), &web_bundle(Some(THREE_LINES)))
             .expect("a web bundle");
         assert_mts_entry_of_three_lines(entry_script(&web), "web bundle");
-
-        let template = crate::web::decode(&web_bundle(Some(THREE_LINES))).unwrap();
-        let native =
-            PageSource::from_template_with_background(&bundle_url(), template, BundleTarget::Lynx)
-                .expect("a native bundle's template");
-        assert_mts_entry_of_three_lines(entry_script(&native), "native bundle");
     }
 
     #[test]
@@ -1091,7 +1007,7 @@ mod tests {
         assert_mts_entry_of_three_lines(entry_script(&page), "XML page");
         assert_eq!(
             background_script(&page),
-            Some(bts_module_source(BundleTarget::Web, "lynx.getCoreContext();").as_str())
+            Some(bts_module_source("lynx.getCoreContext();").as_str())
         );
 
         let mapped = map_lynx_xml(&input_url(), &xml, LynxXmlUrlPolicy::ResponseFragments)
@@ -1103,10 +1019,7 @@ mod tests {
         assert_mts_entry_of_three_lines(&mapped.main_thread.1, "XML response");
         assert_eq!(
             mapped.background_thread.map(|(_, source)| source),
-            Some(bts_module_source(
-                BundleTarget::Web,
-                "lynx.getCoreContext();"
-            ))
+            Some(bts_module_source("lynx.getCoreContext();"))
         );
     }
 
@@ -1117,7 +1030,7 @@ mod tests {
         template
             .lepus_code
             .insert("A &/中".into(), "globalThis.chunkRan = true;".into());
-        let page = PageSource::from_template_with_background(&input, template, BundleTarget::Web)
+        let page = PageSource::from_template_with_background(&input, template)
             .expect("a page with a named chunk");
 
         assert_eq!(
@@ -1144,7 +1057,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn registered_compiler_sources_boot_bts_for_web_and_native_wrappers() {
+    async fn registered_compiler_sources_boot_bts() {
         use std::time::{Duration, Instant};
 
         use bobcat_core::{EngineEvent, LynxGroup, NoWakeup, StyleThreads};
@@ -1155,100 +1068,58 @@ mod tests {
                 if (lynx.loadScript('answer', {}) !== 42) throw Error('named section');
                 if (lynx.loadScript('/answer', {}) !== 42) throw Error('rooted section name');
                 if (lynx.requireModule('/data.json').message !== `quotes ' and " `) throw Error('JSON source');
-                if (globalThis.globDynamicComponentEntry !== '__Card__') throw Error('entry while initializing');
+                if (globalThis.globDynamicComponentEntry !== '__Card__') throw Error('card entry');
                 console.log('compiler bootstrap ready');
                 module.exports = {value:42};
             });
             if (app.require('entry.js').value !== 42) throw Error('module exports');
         "#;
 
-        const SHAPES: &str = r"
-            for (const shape of ['compact', 'minified', 'pretty'])
-                if (lynx.loadScript(shape, {}) !== shape) throw Error('banner ' + shape);
-        ";
-
-        for target in [BundleTarget::Web, BundleTarget::Lynx] {
-            let mut template = crate::web::decode(&web_bundle(Some("export {};"))).unwrap();
-            template.manifest.insert(
-                "/app-service.js".into(),
-                match target {
-                    BundleTarget::Web => format!(
-                        "'use strict';\nconst app = lynxCoreInject.tt;\n\
-                         module.exports = {{init({{tt}}) {{\
-                         if (tt !== app) throw Error('injection');{CARD}}}}};"
-                    ),
-                    BundleTarget::Lynx => format!(
-                        "(function(){{'use strict';return {{init({{tt}}){{\
-                         const app = tt;{CARD}{SHAPES}}}}};}})();\n\
-                         //# sourceMappingURL=app-service.js.map"
-                    ),
-                },
-            );
-            template.manifest.insert(
-                "/data.json".into(),
-                serde_json::json!({"message": "quotes ' and \" "}).to_string(),
-            );
-            let mut sections = serde_json::json!({
-                "answer": {"content": match target {
-                    BundleTarget::Web => "module.exports = 21 * 2",
-                    BundleTarget::Lynx => "21 * 2",
-                }},
-            });
-            if matches!(target, BundleTarget::Lynx) {
-                let shapes = serde_json::json!({
-                    "compact": {"content":
-                        "(function(){'use strict';return{init:function(){return 'compact'}}})()"},
-                    "minified": {"content":
-                        "(function(){\"use strict\";var e=globalThis;\
-                         return{init:function(){return 'minified'}}})();\n\
-                         //# sourceMappingURL=/.lynx/card/background.js.map"},
-                    "pretty": {"content":
-                        "(function(){\n  'use strict';\n  var g = globalThis;\n  \
-                         return {init: function () { return 'pretty'; }};\n})();\n\n\
-                         //# sourceMappingURL=background.js.map\n"},
-                });
-                let (sections, shapes) = (
-                    sections.as_object_mut().expect("an object"),
-                    shapes.as_object().expect("an object"),
-                );
-                sections.extend(shapes.clone());
-            }
-            template.custom_sections = Some(sections);
-            let page =
-                PageSource::from_template_with_background(&input_url(), template, target).unwrap();
-            let resources = resources();
-            page.register_with(&resources);
-            let group = LynxGroup::new(Arc::new(NoWakeup), StyleThreads::Sequential)
-                .await
-                .unwrap();
-            let mut view = group
-                .create_lynx_view(
-                    32.0,
-                    24.0,
-                    1.0,
-                    resources.builder(),
-                    Vec::new(),
-                    page.view_sources(SCREEN, DEVICE, "en-US"),
-                )
-                .unwrap();
-            let mut painter = binding_painter().await;
-            painter.attach(&view).unwrap();
-            let deadline = Instant::now() + Duration::from_secs(20);
-            let mut reported = false;
-            while !view.is_ready() || !reported {
-                for event in view.pump() {
-                    match event {
-                        EngineEvent::ScriptFinished => {}
-                        EngineEvent::ConsoleMessage { message, .. } => {
-                            assert_eq!(message, "compiler bootstrap ready");
-                            reported = true;
-                        }
-                        event => panic!("compiler bootstrap failed: {event:?}"),
+        let mut template = crate::web::decode(&web_bundle(Some("export {};"))).unwrap();
+        template.manifest.insert(
+            "/app-service.js".into(),
+            format!("'use strict';\nconst app = lynxCoreInject.tt;\n{CARD}"),
+        );
+        template.manifest.insert(
+            "/data.json".into(),
+            serde_json::json!({"message": "quotes ' and \" "}).to_string(),
+        );
+        template.custom_sections = Some(serde_json::json!({
+            "answer": {"content": "module.exports = 21 * 2"},
+        }));
+        let page = PageSource::from_template_with_background(&input_url(), template).unwrap();
+        let resources = resources();
+        page.register_with(&resources);
+        let group = LynxGroup::new(Arc::new(NoWakeup), StyleThreads::Sequential)
+            .await
+            .unwrap();
+        let mut view = group
+            .create_lynx_view(
+                32.0,
+                24.0,
+                1.0,
+                resources.builder(),
+                Vec::new(),
+                page.view_sources(SCREEN, DEVICE, "en-US"),
+            )
+            .unwrap();
+        let mut painter = binding_painter().await;
+        painter.attach(&view).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut reported = false;
+        while !view.is_ready() || !reported {
+            for event in view.pump() {
+                match event {
+                    EngineEvent::ScriptFinished => {}
+                    EngineEvent::ConsoleMessage { message, .. } => {
+                        assert_eq!(message, "compiler bootstrap ready");
+                        reported = true;
                     }
+                    event => panic!("compiler bootstrap failed: {event:?}"),
                 }
-                assert!(Instant::now() < deadline, "BTS did not become ready");
-                tokio::time::sleep(Duration::from_millis(1)).await;
             }
+            assert!(Instant::now() < deadline, "BTS did not become ready");
+            tokio::time::sleep(Duration::from_millis(1)).await;
         }
     }
 
@@ -1267,48 +1138,6 @@ mod tests {
             assert_eq!(page.container(), Some(&fetched), "{name}");
             assert!(fetched.entry().is_some(), "{name} has a root");
         }
-    }
-
-    #[test]
-    fn a_native_page_is_its_fetch_plus_the_named_entry_and_its_boot() {
-        let input = Url::parse("https://cdn.test/app/react-native.lynx.bundle").unwrap();
-        let bytes = crate::fixtures::fixture("react-native").page;
-        let entry = "react-native__main-thread";
-        let page = PageSource::from_native_bundle(&input, bytes, entry).expect("the card decodes");
-        let page = page.container().expect("a container page");
-        let fetched = ContainerSources::from_bytes(&input, bytes).expect("the card decodes");
-        assert!(fetched.entry().is_none() && fetched.background_entry().is_none());
-
-        let template = crate::native::decode(bytes).unwrap();
-        let mut expected: BTreeMap<String, String> = fetched
-            .scripts()
-            .iter()
-            .map(|(url, text)| (url.to_string(), text.to_string()))
-            .collect();
-        expected.insert(
-            format!("{input}/root.js"),
-            mts_entry_source(&template.lepus_code[entry]),
-        );
-        expected.insert(
-            format!("{input}#background-thread"),
-            background_boot_source(&input, template.manifest.contains_key("/app-service.js")),
-        );
-        let registered: BTreeMap<String, String> = page
-            .scripts()
-            .iter()
-            .map(|(url, text)| (url.to_string(), text.to_string()))
-            .collect();
-        assert_eq!(registered, expected);
-        assert_eq!(page.style_sheets(), fetched.style_sheets());
-        assert_eq!(page.style_info(), fetched.style_info());
-        assert_eq!(
-            page.entry().map(Url::as_str),
-            Some(format!("{input}/root.js").as_str())
-        );
-        assert_eq!(
-            page.background_entry().map(Url::as_str),
-            Some(format!("{input}#background-thread").as_str())
-        );
     }
 
     async fn boots_and_logs(page: &PageSource, resources: &Resources, expected: &str) {
@@ -1378,8 +1207,7 @@ mod tests {
                  "style": [{"name": "width", "value": "10px"}]}
             ]}},
         }));
-        let page =
-            PageSource::from_template_with_background(&input, template, BundleTarget::Web).unwrap();
+        let page = PageSource::from_template_with_background(&input, template).unwrap();
         assert_eq!(
             page.view_sources(SCREEN, DEVICE, "en-US").entry,
             "https://cdn.test/app/card.web.bundle/root.js?rev=1"
@@ -1396,8 +1224,7 @@ mod tests {
             "\"use strict\";var r={};r.answer=42,r.createView=__CreateView,module.exports=r;"
                 .into(),
         );
-        let library = ContainerSources::from_template(&library, &template, BundleTarget::Web, None)
-            .expect("a web library");
+        let library = ContainerSources::from_template(&library, &template).expect("a web library");
         let template = crate::web::decode(&web_bundle(Some(
             r"
             const bundleName = 'https://cdn.test/lib.web.bundle';
@@ -1411,9 +1238,7 @@ mod tests {
         ",
         )))
         .unwrap();
-        let page =
-            PageSource::from_template_with_background(&bundle_url(), template, BundleTarget::Web)
-                .unwrap();
+        let page = PageSource::from_template_with_background(&bundle_url(), template).unwrap();
         let resources = resources();
         library.register_with(&resources);
         boots_and_logs(&page, &resources, "library checked").await;
@@ -1477,7 +1302,7 @@ mod tests {
         ));
         assert_eq!(
             background_script(&page),
-            Some(bts_module_source(BundleTarget::Web, "").as_str())
+            Some(bts_module_source("").as_str())
         );
         assert!(
             page.view_sources(SCREEN, DEVICE, "en-US")
@@ -1635,36 +1460,6 @@ mod tests {
             .expect_err("malformed XML must fail");
         assert!(error.to_string().contains("data:[redacted]"));
         assert!(!error.to_string().contains("super-secret-source"));
-    }
-
-    #[test]
-    fn truncated_native_bundles_report_native_decode_errors() {
-        for magic in [0x0024_1922_u32, 0xdd73_7199] {
-            let mut bytes = Vec::new();
-            bytes.extend_from_slice(&8_u32.to_le_bytes());
-            bytes.extend_from_slice(&magic.to_le_bytes());
-
-            let error = PageSource::from_bytes(&input_url(), &bytes)
-                .expect_err("native header without sections is truncated");
-            assert!(matches!(error, SourceError::DecodeNativeBundle { .. }));
-        }
-    }
-
-    #[test]
-    fn native_magic_with_a_wrong_total_size_still_stays_out_of_the_web_decoder() {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&9_u32.to_le_bytes());
-        bytes.extend_from_slice(&0x0024_1922_u32.to_le_bytes());
-
-        let error = PageSource::from_bytes(&input_url(), &bytes)
-            .expect_err("native decoding is a separate implementation");
-        assert!(matches!(
-            error,
-            SourceError::DecodeNativeBundle {
-                source: crate::native::ConvertError::SizeMismatch { .. },
-                ..
-            }
-        ));
     }
 
     #[test]

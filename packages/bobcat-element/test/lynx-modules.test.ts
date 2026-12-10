@@ -34,6 +34,7 @@ const EXTERNAL_PARAMETERS = "module, exports, lynx, SystemInfo, window";
 /** One file the mock host serves, as one of the three shapes a load answers. */
 type HostFile =
   | { kind: "commonjs"; text: string }
+  | { kind: "run"; run: (module: {exports: unknown}) => void }
   | { kind: "json"; value: unknown }
   | { kind: "module"; namespace: object };
 
@@ -52,15 +53,21 @@ const pending: Map<number, string> = new Map();
 function commonjs(text: string): HostFile {
   return { kind: "commonjs", text };
 }
+/**
+ * A CommonJS file whose body is `run`, so a test sees each time the file runs
+ * and can call into the realm from inside it.
+ */
+function ran(run: (module: {exports: unknown}) => void): HostFile {
+  return { kind: "run", run };
+}
 /** A `.json` response, which the host parses rather than compiling. */
 function json(value: unknown): HostFile {
   return { kind: "json", value };
 }
 /**
  * One body as `PageSource` registered it: an ES module whose **default
- * export** is what native's host would have kept as that script's completion
- * value — the compiler's `{init}` object, a CommonJS body's `module.exports`,
- * a JSON body's value.
+ * export** is what its body answers with — a CommonJS body's
+ * `module.exports`, or a JSON body's value.
  */
 function body(value: unknown): HostFile {
   return { kind: "module", namespace: { default: value } };
@@ -112,6 +119,10 @@ function loadModuleSync(url: string, parameters: string): LoadedModuleSource {
   if (file.kind === "json") return { url, kind: "json", value: file.value };
   if (file.kind === "module") {
     return { url, kind: "module", value: file.namespace };
+  }
+  if (file.kind === "run") {
+    const { run } = file;
+    return { url, kind: "commonjs", value: (module: {exports: unknown}) => run(module) };
   }
   return {
     url,
@@ -191,55 +202,44 @@ function reset(): void {
   pending.clear();
 }
 
-/** The entry name a body's `{init}` is initialized under. */
-function entryWhileInitializing(): unknown {
-  return Reflect.get(globalThis, "globDynamicComponentEntry");
-}
-
 describe("one load per bundle path, and the factory ABI over it", () => {
   beforeEach(reset);
 
-  it("initializes a body's {init} default export with this realm's app object", () => {
-    let seenEntry: unknown;
+  it("answers a default export that carries an init function as it stands", () => {
     const value = {
-      init(this: unknown, inject: {tt: {define: Function; require: Function}}) {
-        seenEntry = entryWhileInitializing();
-        const owner = inject.tt;
-        owner.define("late.js", function (
-          this: unknown, _require: unknown, module: {exports: unknown},
-          _exports: unknown, _Card: unknown, _setTimeout: unknown,
-          _setInterval: unknown, _clearInterval: unknown, _clearTimeout: unknown,
-          _NativeModules: unknown, api: unknown,
-        ) {
-          module.exports = {owner, receiver: this, api, holder: value};
-        });
-        return owner.require("late.js");
-      },
+      answer: 42,
+      init() { throw new Error("a body's init is never called"); },
     };
-    const {app, modules} = environment("https://cdn.test/app/x.web.bundle");
-    // A `.lynx.bundle` body: `PageSource` wrote `export default <the
-    // compiler's own IIFE>`, so its default export is the `{init}` object.
-    files.set("https://cdn.test/app/x.web.bundle/late.js", body(value));
+    const {modules} = environment("https://cdn.test/app/x.web.bundle");
+    files.set("https://cdn.test/app/x.web.bundle/init.js", body(value));
 
-    const result = modules.requireModule("/late.js");
-    // lynx-core's `_$executeInit`: `init` is called on the object that carries
-    // it, with this realm's one app object as `{tt}`.
-    expect(result).toEqual({
-      owner: app, receiver: app, api: app._apiList, holder: value,
-    });
-    expect(seenEntry).toBe("__Card__");
-    expect(loads).toEqual(["https://cdn.test/app/x.web.bundle/late.js"]);
-    // Published for the init alone.
+    // As web-core's `createBundleInitReturnObj` answers `module.exports`.
+    expect(modules.requireModule("/init.js")).toBe(value);
+    expect(modules.loadScriptInit("/init.js").init()).toBe(value);
+    expect(modules.loadScript("init", {})).toBe(value);
     expect(Object.hasOwn(globalThis, "globDynamicComponentEntry")).toBe(false);
-    // Cached under the bare path, as in lynx-core, so nothing is loaded
-    // again, and the module the body defined is `require`able afterwards.
-    expect(modules.requireModule("/late.js")).toBe(result);
-    expect(loads).toEqual(["https://cdn.test/app/x.web.bundle/late.js"]);
-    expect(modules.require("late.js")).toBe(result);
-    expect(() => modules.require("absent.js")).toThrow("is not defined");
   });
 
-  it("answers a body whose default export carries no init as it stands", () => {
+  it("calls a defined factory with the app as this and requires it once", () => {
+    const {app, modules} = environment("https://cdn.test/app/x.web.bundle");
+    // What a card body does through `lynxCoreInject.tt.define` as it runs.
+    modules.define("late.js", function (
+      this: unknown, _require: unknown, module: {exports: unknown},
+      _exports: unknown, _Card: unknown, _setTimeout: unknown,
+      _setInterval: unknown, _clearInterval: unknown, _clearTimeout: unknown,
+      _NativeModules: unknown, api: unknown,
+    ) {
+      module.exports = {receiver: this, api};
+    });
+
+    const result = modules.require("late.js");
+    expect(result).toEqual({receiver: app, api: app._apiList});
+    expect(modules.require("late.js")).toBe(result);
+    expect(() => modules.require("absent.js")).toThrow("is not defined");
+    expect(loads).toEqual([]);
+  });
+
+  it("answers a body's default export and a JSON value as they stand", () => {
     const exports = {answer: 42};
     const {modules} = environment("https://cdn.test/app/x.web.bundle");
     // A `.web.bundle` body: its module exported the `module.exports` its
@@ -250,8 +250,7 @@ describe("one load per bundle path, and the factory ABI over it", () => {
 
     expect(modules.requireModule("/raw.js")).toBe(exports);
     expect(modules.requireModule("/data.json")).toEqual({message: "parsed by the host"});
-    // A body whose value is `undefined` answers that, and is asked for again
-    // because nothing cacheable came back.
+    // A body whose value is `undefined` answers that.
     expect(modules.requireModule("/nothing.js")).toBeUndefined();
     expect(loads).toEqual([
       "https://cdn.test/app/x.web.bundle/raw.js",
@@ -296,19 +295,17 @@ describe("one load per bundle path, and the factory ABI over it", () => {
   });
 
   it("answers a named section once per entry and per key", () => {
-    const {app, modules} = environment("https://cdn.test/app/x.web.bundle");
-    files.set("https://cdn.test/app/x.web.bundle/background.js",
-      body({init: ({tt}: {tt: unknown}) => ({app: tt})}));
+    const {modules} = environment("https://cdn.test/app/x.web.bundle");
+    files.set("https://cdn.test/app/x.web.bundle/background.js", body({section: true}));
 
     const result = modules.loadScript("background", {});
-    expect(result).toEqual({app});
+    expect(result).toEqual({section: true});
     expect(modules.loadScript("background", {})).toBe(result);
     expect(loads).toEqual(["https://cdn.test/app/x.web.bundle/background.js"]);
     // A section is no part of `requireModule`'s own cache, which asks for the
-    // manifest path instead: the URL a native container files the same
-    // section under too, which is another module.
-    files.set("https://cdn.test/app/x.web.bundle/background",
-      body({init: ({tt}: {tt: unknown}) => ({app: tt})}));
+    // manifest path instead: a container with no entry files a bare-name
+    // manifest path at both URLs, and the two are two modules.
+    files.set("https://cdn.test/app/x.web.bundle/background", body({section: true}));
     expect(modules.requireModule("background")).not.toBe(result);
     expect(loads.at(-1)).toBe("https://cdn.test/app/x.web.bundle/background");
     // A `bundleName` no container URL was registered for is a *lazy
@@ -406,19 +403,14 @@ describe("one load per bundle path, and the factory ABI over it", () => {
 
   it("publishes partial CommonJS exports for cycles and resolves relative names", () => {
     const {modules} = environment("https://cdn.test/app/x.web.bundle");
-    files.set("https://cdn.test/app/x.web.bundle/dir.js", body({
-      init({tt}: {tt: {define: Function}}) {
-        tt.define("dir/a.js", function (require: Function, module: {exports: Values}) {
-          module.exports["a"] = 1;
-          module.exports["fromB"] = (require("./b") as Values)["fromA"];
-        });
-        tt.define("dir/b.js", function (require: Function, module: {exports: Values}) {
-          module.exports["fromA"] = (require("../dir/a") as Values)["a"];
-        });
-      },
-    }));
+    modules.define("dir/a.js", function (require: Function, module: {exports: Values}) {
+      module.exports["a"] = 1;
+      module.exports["fromB"] = (require("./b") as Values)["fromA"];
+    });
+    modules.define("dir/b.js", function (require: Function, module: {exports: Values}) {
+      module.exports["fromA"] = (require("../dir/a") as Values)["a"];
+    });
 
-    modules.requireModule("/dir.js");
     expect(modules.require("dir/a.js")).toEqual({a: 1, fromB: 1});
   });
 
@@ -435,26 +427,22 @@ describe("one load per bundle path, and the factory ABI over it", () => {
     ]);
   });
 
-  it("retains no factory for a body whose init threw", () => {
+  it("caches nothing for a body that threw", () => {
     let runs = 0;
     const {modules} = environment("https://cdn.test/app/x.web.bundle");
-    files.set("https://cdn.test/app/x.web.bundle/failing.js", body({
-      init() {
-        if (runs++ === 0) throw new Error("the first init failed");
-        return {runs};
-      },
+    files.set("https://cdn.test/app/x.web.bundle/failing.js", ran(module => {
+      if (runs++ === 0) throw new Error("the first run failed");
+      module.exports = {runs};
     }));
 
-    // Neither table is written until the factory has returned, so the next
-    // call runs the whole path again — a second load, answered in the engine
-    // from the module the realm has already evaluated.
-    expect(() => modules.requireModule("/failing.js")).toThrow("the first init failed");
+    // Nothing is cached until the load has answered, so the next call loads
+    // the path again.
+    expect(() => modules.requireModule("/failing.js")).toThrow("the first run failed");
     expect(modules.requireModule("/failing.js")).toEqual({runs: 2});
     expect(loads).toEqual([
       "https://cdn.test/app/x.web.bundle/failing.js",
       "https://cdn.test/app/x.web.bundle/failing.js",
     ]);
-    expect(entryWhileInitializing()).toBeUndefined();
   });
 
   it("refuses a relative path with no container URL and still loads an absolute one", () => {
@@ -472,13 +460,12 @@ describe("one load per bundle path, and the factory ABI over it", () => {
 
   it("answers nativeApp.loadScript with an init that feeds no requireModule cache", () => {
     const {app, modules} = environment("https://cdn.test/app/x.web.bundle");
-    files.set("https://cdn.test/app/x.web.bundle/lynx.js",
-      body({init: ({tt}: {tt: unknown}) => ({api: tt})}));
+    files.set("https://cdn.test/app/x.web.bundle/lynx.js", body({module: true}));
     files.set("https://cdn.test/app/x.web.bundle/raw.js", commonjs("exports.raw = true;"));
     files.set("https://cdn.test/app/x.web.bundle/data.json", json({value: 7}));
 
     // The load is `loadScript`'s own, not `init`'s, as web-core's is.
-    expect(modules.loadScriptInit("/lynx.js").init({tt: app}).api).toBe(app);
+    expect(modules.loadScriptInit("/lynx.js").init({tt: app})).toEqual({module: true});
     expect(modules.loadScriptInit("/raw.js").init({tt: app})).toEqual({raw: true});
     expect(modules.loadScriptInit("/data.json").init({tt: app})).toEqual({value: 7});
     expect(loads).toEqual([
@@ -505,35 +492,33 @@ describe("requireModuleAsync, over one request per load", () => {
   beforeEach(reset);
 
   it("answers every shape after its source has arrived, and never inside the call", async () => {
-    const {app, modules} = environment(CONTAINER);
+    const {modules} = environment(CONTAINER);
     const answers: Answer[] = [];
-    files.set(`${CONTAINER}/init.js`, body({
-      init: ({tt}: {tt: unknown}) => ({app: tt, entry: entryWhileInitializing()}),
-    }));
+    files.set(`${CONTAINER}/hand-written.js`, esModule({answer: 42}));
     files.set(`${CONTAINER}/raw.js`, body({raw: true}));
     files.set(CHUNK, commonjs("exports.external = true;"));
     files.set(`${CONTAINER}/data.json`, json({value: 7}));
 
-    for (const path of ["/init.js", "/raw.js", "/chunk.js", "/data.json"]) {
+    for (const path of ["/hand-written.js", "/raw.js", "/chunk.js", "/data.json"]) {
       modules.requireModuleAsync(path, recording(answers, path));
     }
     await promiseJobs();
     // Each request went out in its call, and nothing is answered by then.
     expect(requests).toEqual([
-      `${CONTAINER}/init.js`, `${CONTAINER}/raw.js`, CHUNK, `${CONTAINER}/data.json`,
+      `${CONTAINER}/hand-written.js`, `${CONTAINER}/raw.js`, CHUNK, `${CONTAINER}/data.json`,
     ]);
     expect(answers).toEqual([]);
     expect(loads).toEqual([]);
 
     // A load is answered as its own source arrives, in whatever order.
-    for (const path of ["/data.json", "/chunk.js", "/raw.js", "/init.js"]) {
+    for (const path of ["/data.json", "/chunk.js", "/raw.js", "/hand-written.js"]) {
       await deliver(`${CONTAINER}${path}`);
     }
     expect(answers).toEqual([
       ["/data.json", null, {value: 7}],
       ["/chunk.js", null, {external: true}],
       ["/raw.js", null, {raw: true}],
-      ["/init.js", null, {app, entry: "__Card__"}],
+      ["/hand-written.js", null, {answer: 42}],
     ]);
     expect(parameterLists).toEqual(Array(4).fill(EXTERNAL_PARAMETERS));
   });
@@ -574,7 +559,7 @@ describe("requireModuleAsync, over one request per load", () => {
     const {modules} = environment(CONTAINER);
     const answers: Answer[] = [];
     let runs = 0;
-    files.set(CHUNK, body({init: () => { runs += 1; return 0; }}));
+    files.set(CHUNK, ran(module => { runs += 1; module.exports = 0; }));
 
     modules.requireModuleAsync("/chunk.js", recording(answers, "load"));
     modules.requireModuleAsync("/chunk.js", recording(answers, "joined"));
@@ -583,12 +568,11 @@ describe("requireModuleAsync, over one request per load", () => {
     expect(answers).toEqual([["load", null, 0], ["joined", null, 0]]);
     expect(runs).toBe(1);
 
-    // A later call runs the factory again, as a `requireModule` does.
+    // A later call is answered from the cache, as a `requireModule` is.
     modules.requireModuleAsync("/chunk.js", recording(answers, "later"));
     expect(answers[2]).toEqual(["later", null, 0]);
-    expect(runs).toBe(2);
     expect(modules.requireModule("/chunk.js")).toBe(0);
-    expect(runs).toBe(3);
+    expect(runs).toBe(1);
     expect(requests).toEqual([CHUNK]);
     expect(loads).toEqual([CHUNK]);
   });
@@ -659,16 +643,14 @@ describe("requireModuleAsync, over one request per load", () => {
     expect(loads).toEqual([]);
   });
 
-  it("passes what the body or its init throws on as it is, and runs it again next time", async () => {
+  it("passes what the body throws on as it is, and runs it again next time", async () => {
     const {modules} = environment(CONTAINER);
     const answers: Answer[] = [];
-    const failure = new RangeError("the first init failed");
+    const failure = new RangeError("the first run failed");
     let runs = 0;
-    files.set(CHUNK, body({
-      init() {
-        if (runs++ === 0) throw failure;
-        return {runs};
-      },
+    files.set(CHUNK, ran(module => {
+      if (runs++ === 0) throw failure;
+      module.exports = {runs};
     }));
 
     modules.requireModuleAsync("/chunk.js", recording(answers, "first"));
@@ -677,7 +659,7 @@ describe("requireModuleAsync, over one request per load", () => {
     expect(answers.map(([label]) => label)).toEqual(["first", "second"]);
     expect(answers[0]![1]).toBe(failure);
     expect(answers[1]![1]).toBe(failure);
-    expect(failure.message).toBe("the first init failed");
+    expect(failure.message).toBe("the first run failed");
     expect(runs).toBe(1);
 
     modules.requireModuleAsync("/chunk.js", recording(answers, "again"));
@@ -690,7 +672,7 @@ describe("requireModuleAsync, over one request per load", () => {
     const {modules} = environment(CONTAINER);
     const answers: Answer[] = [];
     const runs: number[] = [];
-    files.set(CHUNK, body({init: () => { runs.push(1); return {runs}; }}));
+    files.set(CHUNK, ran(module => { runs.push(1); module.exports = {runs}; }));
 
     modules.requireModuleAsync("/chunk.js", (error, exports) => {
       answers.push(["first", error, exports]);
@@ -721,7 +703,7 @@ describe("requireModuleAsync, over one request per load", () => {
       let runs = 0;
       const path = `/${typeof value}.js`;
       const url = `${CONTAINER}${path}`;
-      files.set(url, body({init: () => { runs += 1; return value; }}));
+      files.set(url, ran(module => { runs += 1; module.exports = value; }));
 
       modules.requireModuleAsync(path, recording(answers, "async"));
       expect(modules.requireModule(path)).toBe(value);
@@ -751,12 +733,10 @@ describe("requireModuleAsync, over one request per load", () => {
     const {modules} = environment(CONTAINER);
     const answers: Answer[] = [];
     let runs = 0;
-    files.set(CHUNK, body({
-      init() {
-        runs += 1;
-        modules.requireModuleAsync("/chunk.js", recording(answers, "body"));
-        return {runs};
-      },
+    files.set(CHUNK, ran(module => {
+      runs += 1;
+      modules.requireModuleAsync("/chunk.js", recording(answers, "body"));
+      module.exports = {runs};
     }));
 
     modules.requireModuleAsync("/chunk.js", recording(answers, "first"));
@@ -769,11 +749,9 @@ describe("requireModuleAsync, over one request per load", () => {
     // The same for a body that a synchronous call runs. No load is in
     // progress then, so the call starts one, and the cached value answers it.
     const synchronous = `${CONTAINER}/synchronous.js`;
-    files.set(synchronous, body({
-      init() {
-        modules.requireModuleAsync("/synchronous.js", recording(answers, "late"));
-        return {synchronous: true};
-      },
+    files.set(synchronous, ran(module => {
+      modules.requireModuleAsync("/synchronous.js", recording(answers, "late"));
+      module.exports = {synchronous: true};
     }));
     const value = modules.requireModule("/synchronous.js");
     expect(answers).toHaveLength(2);

@@ -53,8 +53,8 @@ fn mts_value(expression: &str) -> String {
     mts(&format!("export default ({expression});"))
 }
 
-fn bts_value(expression: &str) -> String {
-    format!("{BTS_CHUNK_PREAMBLE}export default ({expression});")
+fn bts_body(body: &str) -> String {
+    format!("{BTS_CHUNK_PREAMBLE}{body}")
 }
 
 fn push(bytes: &mut Vec<u8>, field: &[u8]) {
@@ -108,9 +108,8 @@ const ROOT: &str = "(function () {
 const COUNTER: &str = "globalThis.__count = (globalThis.__count || 0) + 1;
 globalThis.__runs.push('run' + globalThis.__count + (this === globalThis ? '' : ' with another this'));";
 
-const APP_SERVICE: &str = "{ init: function () {
-  console.log('background ' + [1, 2, 3].map(function (n) { return n * 2; }).join(','));
-} }";
+const APP_SERVICE: &str =
+    "console.log('background ' + [1, 2, 3].map(function (n) { return n * 2; }).join(','));";
 
 fn bytecode_page() -> Vec<u8> {
     let page = url(PAGE);
@@ -118,7 +117,7 @@ fn bytecode_page() -> Vec<u8> {
     let counter = compile(&script_url(&page, "counter.js"), &chunk(COUNTER));
     let app = compile(
         &script_url(&page, "/app-service.js"),
-        &bts_value(APP_SERVICE),
+        &bts_body(APP_SERVICE),
     );
     web_bundle(
         None,

@@ -1,9 +1,11 @@
 # Unified source boundary
 
-`bobcat-source` incorporates PR 31 (`ef34104`) and only the source adaptation
+`bobcat-source` incorporated PR 31 (`ef34104`) and only the source adaptation
 and consumer integration from PR 186 (`3e381d6`). It replaces `lynx-xml` and
-`lynx-template-decoder`; the proposed `lynx-template-converter` is incorporated
+`lynx-template-decoder`; the proposed `lynx-template-converter` was incorporated
 as a module rather than introduced as another package. No HTTP server is added.
+That native module was removed on 2026-12-10: native `.lynx.bundle` files are
+not supported.
 
 ## Before
 
@@ -30,14 +32,11 @@ loader would serialize and validate an intermediate binary unnecessarily.
 flowchart LR
     XML["XML text"] --> XP
     WB["Web bytes"] --> WD
-    NB["Native external bytes"] --> ND
     ZIP["ZIP bytes + entry URL"] --> ZA
     subgraph Source["bobcat-source; deny unsafe code"]
         ZA["ZipSource: bounded decode and registration"] --> A
         XP["xml: borrowed sections"]
         WD["web: validated rkyv 0.7"] --> T["Shared WebTemplate and StyleInfo"]
-        ND["native: source decoding"] --> T
-        T --> EN["Explicit native-to-web export"]
         T --> A["runtime: PageSource and shared style lowering"]
         XP --> A
         XP --> B["runtime: one-shot browser registration"]
@@ -46,9 +45,8 @@ flowchart LR
     A --> R["Embedder-owned Resources"]
     B --> R
     R --> V["LynxView: runtime ownership unchanged"]
-    ND --> E["Reject real bytecode and unsupported encodings"]
     classDef focus stroke:#d73a49,stroke-width:3px
-    class T,A,B,E,ZA focus
+    class T,A,B,ZA focus
 ```
 
 The shared template is authoritative for decoded binary data. Its rkyv field
@@ -86,8 +84,8 @@ registration path every container takes (a page through `PageSource`, a
 `<frame>`'s main bundle, a fetched lazy bundle through `BundleInstaller`), and
 the BTS boot script it writes at `U#background-thread` starts the card with
 `lynx.requireModule('/app-service.js')` when the container carries that path,
-which initializes the `{init}` object the body answers with: Lynx Core's
-chunk initialization protocol, in `bobcat:lynx-modules`.
+which runs the body in `bobcat:lynx-modules`, as lynx-core's `requireModule`
+runs it through web-core's chunk wrapper.
 
 ## One container URL rule
 
@@ -97,8 +95,8 @@ registers, and `packages/bobcat-element/src/section-url.ts` builds:
 
 | What | URL | Body |
 | --- | --- | --- |
-| Lepus `root`, or the explicit native entry | `P/root.js S` | `mts_entry_source` |
-| Lepus chunk or string section `main-thread`/`*__main-thread` | `P/<enc name>.js S` | `MTS_CHUNK_PREAMBLE` + `export default ` + body; a `.web.bundle`'s `*__main-thread` is `MTS_CHUNK_PREAMBLE` around a `CommonJS` body |
+| Lepus `root` | `P/root.js S` | `mts_entry_source` |
+| Lepus chunk or string section `main-thread`/`*__main-thread` | `P/<enc name>.js S` | `main-thread`: `MTS_CHUNK_PREAMBLE` + `export default ` + body; `*__main-thread`: `MTS_CHUNK_PREAMBLE` around a `CommonJS` body |
 | any other Lepus chunk | `P/<enc name>.js S` | verbatim |
 | any other string custom section | `P/<enc name>.js S` | `.json` verbatim, else `bts_module_source` |
 | manifest path `p` | `P/<p> S`, no `.js`, `?`/`#` in `p` escaped | the same choice by name |
@@ -136,9 +134,6 @@ Accepted consequences, each a change from the two paths this replaced:
   template; an absolute URL still loads as it is.
 - A relative `new Worker` URL in a container page joins `U`, the card URL,
   rather than the entry's URL.
-- A `.lynx.bundle` custom source section `n` is filed by the decoder as both a
-  section and the manifest path `/n`, so it is registered at `P/n.js` and at
-  `P/n`; a card that asks by both evaluates it twice.
 - Registering `U` again with new bytes replaces what the new container names
   and leaves any URL only the old one had.
 - A page's non-root Lepus chunk named `main-thread` or `*__main-thread` takes
@@ -147,10 +142,7 @@ Accepted consequences, each a change from the two paths this replaced:
   compiles once, then calls its default export with `this` = `globalThis`
   and no arguments on every call, reporting a `TypeError` when the default
   export is not callable, and reports a `SyntaxError` for one that does not
-  compile. It answers `true` either way, for both section shapes. A `.lynx.bundle`'s main-thread sources
-  are sections, loaded through `lynx.loadScript`.
-- A source-based `.lynx.bundle` loaded as a `<frame>` without an explicit
-  entry has no `root.js`, since nothing guesses one.
+  compile. It answers `true` either way, for both section shapes.
 
 ## API and dependencies
 
@@ -158,13 +150,12 @@ Accepted consequences, each a change from the two paths this replaced:
 | --- | --- | --- |
 | XML | `xml::parse` | Parser itself uses only std |
 | Web | `web::decode`, wire types | rkyv 0.7, bytecheck, JSON and errors |
-| Native | `native::decode`, `native::convert` | Web model plus cssparser |
 | ZIP resources | `ZipSource::{from_bytes, page, register_with}` | Bounded ZIP reader, URLs and resource registration |
 | Runtime adaptation | `PageSource`, `register_lynx_xml_response` | Core, resources and URLs |
 | Module bytecode section | `BytecodeBundles`, `script_url` | Core's `ModuleBytecode` |
 
 `bobcat-source` has no Cargo feature flags. CLI, server, Wasm and tooling all
-depend on the complete crate, including both binary parsers, rkyv, core and
+depend on the complete crate, including the binary parser, rkyv, core and
 resources. Core's source dependency remains dev-only for bundle fixtures.
 The browser's `loadLynxXml` API still accepts XML; availability of the full
 source API does not change that endpoint's input contract. Transport, text
@@ -175,33 +166,15 @@ Migration:
 
 - `lynx_xml::parse` → `bobcat_source::xml::parse`.
 - `lynx_template_decoder::{decode, ...}` → `bobcat_source::web::{decode, ...}`.
-- `lynx_template_converter::convert` → `bobcat_source::native::convert`.
-- Native consumers should prefer `native::decode` when they want the decoded
-  template, avoiding a native → web bytes → decoded web round trip.
-- `PageSource::from_bytes` requires the binary page's `root` entry. Native
-  external libraries normally have named modules instead; use
-  `PageSource::from_native_bundle(input, bytes, entry_name)` to explicitly
-  select one. Selection does not implement runtime chunk imports or execute
-  its paired background chunk. The low-level decoder retains all named modules.
+- `PageSource::from_bytes` requires the binary page's `root` entry.
 
-Source custom sections retain their original names and `{content: source}`
-descriptors in `WebTemplate.custom_sections`, alongside the existing script-map
-adaptation. Native-to-web conversion serializes those descriptors instead of
-replacing them with an empty CustomSections object. Native CSS sections retain
-their aggregate StyleInfo representation and also become
-`WebTemplate.custom_sections_style_info` entries, one `StyleInfo` per section
-name with the fragment under css id 0 — the shape of the web encoder's
-`CustomSectionsStyleInfo` section (label 7, lynx-stack#4138), which
-native-to-web conversion writes for them instead of JSON descriptors. Each
-named fragment includes only reachable imports, in the same cascade order as
-the aggregate sheet, and no stylesheet text is synthesized. A web bundle's
-label 7 decodes into the same field; a legacy JSON
-`{encoding:"CSS", content:{ruleList}}` descriptor from an encoder before
-lynx-stack#4138 is still lowered (`crates/bobcat-source/src/custom_style.rs`).
+A web bundle's `CustomSectionsStyleInfo` section (label 7, lynx-stack#4138)
+decodes into `WebTemplate.custom_sections_style_info`, one `StyleInfo` per
+section name with its rules under css id 0, and no stylesheet text is
+synthesized; a legacy JSON `{encoding:"CSS", content:{ruleList}}` descriptor
+from an encoder before lynx-stack#4138 is still lowered
+(`crates/bobcat-source/src/custom_style.rs`).
 
-The native decoder normalizes boolean-only `enableQueryComponentSync` and
-`enableJSDataProcessor` fields before web configuration stringification, so a
-native string `"true"` cannot turn into an enabled flag after conversion.
 `PageSource` passes the JS-processor flag through `PageConfig.enable_js_data_processor`;
 see [data lifecycle](data-lifecycle-runtime.md). `ContainerSources`
 (`crates/bobcat-source/src/container.rs`) registers decoded named CSS at
@@ -226,7 +199,7 @@ lowering. Only the five page flags are read from `Configurations`
 (`web/config.rs`). It fails exactly where `web::decode` fails, which
 `container.rs`'s tests hold it to over every compiled fixture and thousands of
 damaged ones; `web::decode` keeps building the owned `WebTemplate` for the
-converter, the examples and the tests.
+examples and the tests.
 
 ### Booting while the bundle is decoded
 
@@ -245,14 +218,9 @@ answered from what it registered, or fail with its decode error. One
 difference from `PageSource::from_bytes`: a `StyleInfo` section is listed as
 the author sheet whether or not it holds a rule, since that is known only
 after the decode, and one that holds none is registered as an empty sheet.
-Lynx XML and native bundles are decoded by `defer` itself. The CLI, the
-capture server and `bobcat-wasm`'s `loadTemplate` boot this way, and so does
-the web-core e2e golden suite.
-
-```sh
-cargo run -p bobcat-source \
-  --example convert -- input.lynx.bundle output.web.bundle
-```
+Lynx XML is decoded by `defer` itself. The CLI, the capture server and
+`bobcat-wasm`'s `loadTemplate` boot this way, and so does the web-core e2e
+golden suite.
 
 ## ZIP packages
 
@@ -283,18 +251,10 @@ CacheStorage or service-worker route.
 
 ## Review fixes and trust boundaries
 
-- Native attribute selectors now retain their brackets in the shared wire
-  model. Identifier and string escaping preserve literal punctuation and
-  newlines instead of changing selector meaning.
-- CSS tokenization rejects nesting at 64 levels before recursing. CSS variable
-  fallback restoration limits recursion and all appended expansion work to
-  1 MiB per declaration; depth alone does not prevent exponential expansion.
-- Native top-level and custom payload ranges cannot overlap. Otherwise many
-  descriptors could copy the same large body repeatedly. Custom headers are
-  decoded once, scanned for bytecode, then used to decode their payloads.
-- Native Lepus value nesting remains bounded at 128; counted allocations are
-  checked against bytes remaining. Legacy Lepus and real QuickJS bytecode are
-  explicit errors; only the exact known inert external-root stubs are allowed.
+- `{{--name}}` fallback restoration in a legacy JSON named stylesheet
+  (`crates/bobcat-source/src/custom_style.rs`) limits recursion to 64 levels
+  and all appended expansion work to 1 MiB per declaration; depth alone does
+  not prevent exponential expansion.
 - Web StyleInfo validation and decoding run on the calling thread on every
   platform (for a deferred page that is the thread the resource system runs
   the install on). Section length is not capped: the bundle is already in
@@ -306,11 +266,6 @@ CacheStorage or service-worker route.
   plus the same real fixtures on native and Wasm.
   XML retains its UTF-8-boundary and borrowing
   invariants, tested with 20,000 deterministic mutations.
-
-Unsupported native CSS encodings remain errors rather than partially converted
-stylesheets. The native external decoder does not promise full native-card or
-bytecode compatibility. Native conversion still exports the established web
-wire format, including named external modules rather than inventing a root.
 
 ## Original consolidation validation
 

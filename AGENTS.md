@@ -85,8 +85,8 @@ Parley path. See
 and behave the same as they do under `web-core` today. "Behave the same" means
 matching rendering output and user-interaction behavior — **not** pixel-perfect
 fidelity, and **not** reimplementing Android/iOS native platform code paths.
-Source-based native external `.lynx.bundle` parsing and conversion are
-supported by `bobcat-source`; native bytecode execution and platform bridges
+Native `.lynx.bundle` files are not supported: `bobcat-source` reads
+`.web.bundle` and Lynx XML only. Native bytecode execution and platform bridges
 remain outside the runtime target.
 
 ## Standards policy
@@ -191,7 +191,7 @@ code in the owning crate and says so in its report.
 
 | Path | Role | Guide |
 | --- | --- | --- |
-| `crates/bobcat-source` | Owner of Lynx source parsing: ZIP, restricted XML, `.web.bundle`, `.lynx.bundle`. | [AGENTS.md](crates/bobcat-source/AGENTS.md) |
+| `crates/bobcat-source` | Owner of Lynx source parsing: ZIP, restricted XML, `.web.bundle`. | [AGENTS.md](crates/bobcat-source/AGENTS.md) |
 | `crates/bobcat-core` | The native runtime core: group, view, painter, QuickJS realms, page policy. | [AGENTS.md](crates/bobcat-core/AGENTS.md) |
 | `crates/quickjs-rust-bridge` | Owner-thread-bound safe Rust wrapper around the pinned `vendor/quickjs` submodule. | [AGENTS.md](crates/quickjs-rust-bridge/AGENTS.md) |
 | `crates/vant` | Resource policy below `terminus`: cache tiers, RFC 9111 freshness, MIME pipeline, image sizing, the registry of embedder-held contents, the embedder capability traits (`Fetch`, `Store`, `ImageDecoder`, `Sockets`, `Platform`). | [AGENTS.md](crates/vant/AGENTS.md) |
@@ -256,9 +256,6 @@ section is the only place the absolute paths are spelled out.
   encodings, and the rkyv 0.7 `RawStyleInfo` CSS data model (mirrored 1:1 in
   the decoder crate — field/variant order there is wire format, do not
   reorder).
-- `docs/lynx-binary-template.md` — the *native* `.lynx.bundle` format ("lynx"
-  target), implemented for source-based external bundles by
-  `bobcat-source::native`.
 - `docs/module-bytecode-embedding.md` — for an embedder outside this
   repository whose scripts are this engine build's QuickJS module bytecode:
   the `.web.bundle` section (label 8) that carries it, the type that accepts

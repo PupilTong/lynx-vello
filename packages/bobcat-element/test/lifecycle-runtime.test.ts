@@ -256,17 +256,17 @@ describe("MTS/BTS lifecycle runtime", () => {
   it("answers nativeApp.loadScript out of the body it loads under the bundle", () => {
     // All the boot script registers is where the container answered from.
     // Every path of it is a load under that URL: a body `PageSource`
-    // registered, whose module default-exported the `{init}` object a
-    // `.lynx.bundle`'s expression evaluated to…
+    // registered, whose module default-exported what its `CommonJS` body put
+    // in `module.exports`…
     registerBundle("https://cdn.test/app/x.web.bundle");
     hostModules.set("https://cdn.test/app/x.web.bundle/section.js",
-      {default: {init: ({tt}: {tt: unknown}) => ({app: tt})}});
+      {default: {section: true}});
     // …or a path no container carried, which is a plain CommonJS file.
     hostFiles.set("https://cdn.test/app/x.web.bundle/external.js", "module.exports = {external: true};");
 
     const loaded = bts.getNativeApp().loadScript("/section.js");
-    expect(loaded.init({tt: bts.getApp()}).app).toBe(bts.getApp());
-    expect(bts.requireModule("/section.js").app).toBe(bts.getApp());
+    expect(loaded.init({tt: bts.getApp()})).toEqual({section: true});
+    expect(bts.requireModule("/section.js")).toEqual({section: true});
     expect(bts.requireModule("/external.js")).toEqual({external: true});
     // `loadScript` feeds no `requireModule` cache, so the body is asked for
     // twice — one URL, one module in the realm, evaluated once.

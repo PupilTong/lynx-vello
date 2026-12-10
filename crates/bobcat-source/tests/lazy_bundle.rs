@@ -24,10 +24,8 @@ const ORIGIN: &str = "https://cdn.test";
 
 fn registered(name: &str) -> (bobcat_core::ViewSources, Resources) {
     let fixture = fixtures::fixture(name);
-    let input = Url::parse(&format!("{ORIGIN}/{name}.lynx.bundle")).expect("a page URL");
-    let page =
-        PageSource::from_native_bundle(&input, fixture.page, &format!("{name}__main-thread"))
-            .expect("the card decodes");
+    let input = Url::parse(&format!("{ORIGIN}/{name}.web.bundle")).expect("a page URL");
+    let page = PageSource::from_bytes(&input, fixture.page).expect("the card decodes");
     let resources = Resources::new(
         ResourcesConfig {
             base_url: Some(input.clone()),
@@ -142,7 +140,7 @@ fn the_real_lazy_chunk_installs_the_sections_both_realms_ask_for() {
             .collect::<Vec<_>>(),
         [format!("{ORIGIN}/{name}/custom_section/CSS.css")]
     );
-    let template = bobcat_source::native::decode(bytes).expect("the container decodes");
+    let template = bobcat_source::web::decode(bytes).expect("the container decodes");
     let has_style_info = template.style_info.as_ref().is_some_and(|info| {
         info.css_id_to_style_sheet
             .values()
@@ -162,12 +160,13 @@ fn the_real_lazy_chunk_installs_the_sections_both_realms_ask_for() {
         .iter()
         .find(|(url, _)| url.as_str().ends_with("/main-thread.js"))
         .expect("the MTS section");
-    let body = template.custom_sections.as_ref().unwrap()["main-thread"]["content"]
-        .as_str()
-        .expect("the MTS section's source");
     assert_eq!(
         main_thread.as_ref(),
-        format!("{}export default {body}", bobcat_core::MTS_CHUNK_PREAMBLE)
+        format!(
+            "{}export default {}",
+            bobcat_core::MTS_CHUNK_PREAMBLE,
+            template.manifest["/main-thread"]
+        )
     );
     assert!(main_thread.contains("export default (function"));
 }

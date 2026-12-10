@@ -29,9 +29,9 @@ const requireFromShowcase = createRequire(
 const showcaseCategories = Object.keys(showcasePackage.dependencies)
   .filter((name) => name.startsWith('@lynx-example/'))
   .map((name) => ({
-    // The whole `dist/`: both bundle flavours and the `static/` images and
-    // fonts a demo names relative to itself, which only resolve if the tree
-    // is published the way the package ships it.
+    // The whole `dist/` but its `.lynx.bundle` files: the web bundles and the
+    // `static/` images and fonts a demo names relative to itself, which only
+    // resolve if the tree is published the way the package ships it.
     from: path.join(
       path.dirname(requireFromShowcase.resolve(`${name}/package.json`)),
       'dist',
@@ -108,6 +108,10 @@ export default defineConfig({
           ...showcaseCategories.map(({ from, to }) => ({
             from,
             to,
+            globOptions: { ignore: ['**/*.lynx.bundle'] },
+            // A package whose `dist/` holds only `.lynx.bundle` files
+            // (`@lynx-example/fetch`) has nothing left to publish.
+            noErrorOnMissing: true,
             info: { minimized: true },
           })),
           ...browserFiles.map((file) => ({

@@ -204,10 +204,9 @@ paragraph under the intersection primitive in
 URLs. A named
 sheet is a `.web.bundle`'s `CustomSectionsStyleInfo` section (label 7,
 lynx-stack#4138: one rkyv `StyleInfo` per `encoding: 'CSS'` custom section),
-a legacy JSON `encoding: "CSS"` descriptor from an encoder before that change,
-or a `.lynx.bundle`'s CSS custom section (`bobcat-source`'s
-`custom_style.rs`). Boot supplies the card URL — the view's
-`ViewSources::card_url`, which a container page sets to its container URL, or
+or a legacy JSON `encoding: "CSS"` descriptor from an encoder before that
+change (`bobcat-source`'s `custom_style.rs`). Boot supplies the card URL — the
+view's `ViewSources::card_url`, which a container page sets to its container URL, or
 else the entry's response URL — to the JS runtime before importing the entry,
 whose `__Card__` import reads that value; JS replaces the `"__Card__"` alias
 and maps section `<key>` to `<container-url>/custom_section/<encoded key>.css`,
@@ -366,12 +365,10 @@ container (`requireModule('/app-service.js')` of `x.web.bundle` loads
 `x.web.bundle/app-service.js`, no `.js` appended); a **section name** is an
 encoded `.js` file there (`loadScript('answer')` loads `x.web.bundle/answer.js`).
 A relative path therefore no longer reaches a host file *beside* the
-template; an absolute URL is loaded as it is. A `.lynx.bundle`'s body is one expression statement, so
-its module is `export default <body>` — what native's host would have kept as
-that script's completion value is the default export instead; a
-`.web.bundle`'s is a CommonJS file, so its module supplies a `module` object
-and exports `module.exports`; a `.json` body is registered verbatim, its own
-URL being what tells the loader to parse it. Each module carries
+template; an absolute URL is loaded as it is. A body is a CommonJS file, so
+its module supplies a `module` object and exports `module.exports`; a `.json`
+body is registered verbatim, its own URL being what tells the loader to parse
+it. Each module carries
 `BTS_CHUNK_PREAMBLE` (`crates/bobcat-core/src/esm.rs`) on one physical line, so
 the body keeps its own line numbering and has every name web-core's chunk
 wrapper would have passed as a parameter. One leading `/` is stripped before
@@ -381,11 +378,11 @@ itself), through the parsed value for JSON, or through `module.exports` for a
 CommonJS file, which no container carried: it is compiled with `module`,
 `exports` and, on BTS, every name `BTS_CHUNK_PREAMBLE` gives a registered body
 (`CHUNK_BINDINGS` in `background-thread-runtime.ts`), each value read when the
-file is run; and a value carrying an
-`init` function is *initialized* — `init.call(value, {tt})`, lynx-core's
-`_$executeInit`, with `globalThis.globDynamicComponentEntry` published for the
-call. Their caches are their own, not `require.cache`: keyed by the bare path,
-written only after the factory returns, and `loadScript` writes neither. A body
+file is run. That value is the answer as it stands, as web-core's chunk
+wrapper answers `module.exports`: a value carrying an `init` function is not
+initialized. `requireModule`'s cache is its own, not `require.cache`: keyed by
+the bare path, written only after the load answers, and `loadScript` does not
+write it. A body
 is never `import`ed, only `require`d, so the still-evaluating refusal never
 reaches one: it is compiled by the `require` that asked for it, or answered
 from the evaluation an earlier one ran. An entry no `__BobcatRegisterBundle`
@@ -400,8 +397,8 @@ relative one is a `TypeError`.
 
 **`lynx.requireModuleAsync(path, callback)` is BTS only, as in native**, and is
 `requireModule` of the default entry's `path`, run once its source has arrived:
-`requestModule`, then the same code and the same two tables, in the promise
-jobs of the delivery. Its body, or its `init`, therefore runs in the delivery's
+`requestModule`, then the same code and the same cache, in the promise
+jobs of the delivery. Its body therefore runs in the delivery's
 `JobKind::Future` job. A static import of the file's own that the realm does
 not have is still loaded inline and parks that job, as under `requireModule`;
 compiled chunks have none. Its answers, its errors and the calls that join a

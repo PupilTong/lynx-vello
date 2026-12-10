@@ -124,10 +124,10 @@ them to the view yet. Empty supported objects are accepted. `task`, interaction
 embedder does not provide UI Judge's `/compare`.
 
 Source loading uses the shared `bobcat-source` adapters for web bundles, raw
-Lynx XML, source-based native bundles, and bounded ZIP archives. A template
-entry named `.js` still needs a source format the adapter supports; arbitrary
-JavaScript source is not a new input format. Binary page inputs require a
-`root` module. Native QuickJS/Lepus bytecode remains unsupported. ZIP members
+Lynx XML, and bounded ZIP archives. A template entry named `.js` still needs a
+source format the adapter supports; arbitrary JavaScript source is not a new
+input format. Binary page inputs require a `root` module. Native
+`.lynx.bundle` files are not supported. ZIP members
 are registered in memory at their `zip:///` paths and retained for the view's
 lifetime, without extraction to the filesystem. Shared ZIP decoder limits
 remain 4096 entries and 128 MiB expanded data.

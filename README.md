@@ -10,7 +10,7 @@ Rust and pnpm monorepo exploring a native [Lynx](https://lynxjs.org) rendering s
 | [`crates/bobcat-resources`](crates/bobcat-resources) | Cross-platform reference `ResourceFetcher`: registered and transported bytes, preprocessing, tiered caches, platform image decoding, and per-view image reports, all owned by the `LynxView` on the embedder's own thread. |
 | [`crates/bobcat-cli`](crates/bobcat-cli) | Native embedders with independent `cli` and `server` features (both enabled by default): the `bobcat` window/headless CLI with PNG screenshots, and the `bobcat-server` HTTP screenshot service with white-backed BMP output. Both use the complete shared source/resource implementations. |
 | [`crates/bobcat-wasm`](crates/bobcat-wasm) | Pure-Rust `wasm-bindgen` browser embedder. An explicit Worker owns the complete engine, crates.io vello_gpu 0.4/wgpu 30, and a transferred `OffscreenCanvas` — with one `Painter` over that canvas kept across page loads; it uses `wasm_thread` to run the DOM/style/layout owner in a nested shared-memory Worker. The URL facade loads JavaScript, CSS, or a complete Lynx XML source card while the UI remains a JavaScript-only asynchronous host boundary. |
-| [`crates/bobcat-source`](crates/bobcat-source) | Unified Lynx XML, web-bundle and source-based native external-bundle parsing; shared source registration for embedders. [Architecture and API](docs/source-architecture.md). |
+| [`crates/bobcat-source`](crates/bobcat-source) | Unified Lynx XML, web-bundle and ZIP parsing; shared source registration for embedders. Native `.lynx.bundle` files are not supported. [Architecture and API](docs/source-architecture.md). |
 | [`crates/terminus`](crates/terminus) | Generic W3C-DOM-subset `Document<T>`/`Node<T>` tree, standards-oriented Stylo cascade/layout core, and document-owned private paint pipeline. |
 | [`packages/bobcat-element`](packages/bobcat-element) | The colocated TypeScript ESMs that `bobcat-core` compiles with TypeScript 7 into Cargo's `OUT_DIR` and embeds — `bobcat:runtime`, the `bobcat:element` PAPI, timers, `EventTarget`, the cross-thread Context, the `Worker` class, and the worker/BTS scopes. The PAPI module's named `__*` exports own the Element PAPI, Lynx tag vocabulary, native `NodeId` handles, and `FinalizationRegistry` lifecycle, and its `Document` class is what the boot script creates the page with. |
 | [`crates/seldon`](crates/seldon) | Statically-dispatched box-layout engine speaking the stylo fork's computed-value vocabulary: CSS Flexbox, numeric CSS Grid Level 2, Starlight `display: linear` and `display: relative`, and shared leaf/cache/positioned/rounding machinery are implemented. |
@@ -85,7 +85,7 @@ lowered through the pre-parsed stylesheet contract, while a Lynx XML `<style>`
 body uses the raw CSS-text arm. After the MTS entry imports, a BTS Worker starts
 with the page's background entry: an XML page's optional background script, or
 the boot script that `lynx.requireModule`s a compiled bundle's
-`/app-service.js` and initializes the `{init}` object it answers with. MTS
+`/app-service.js`, whose body starts the card. MTS
 `lynx.getJSContext()` and BTS `lynx.getCoreContext()` exchange typed events
 through `dispatchEvent({type, data})`.
 

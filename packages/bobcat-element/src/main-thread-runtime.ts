@@ -783,13 +783,14 @@ const bundleFetches = createBundleFetches({
  * section name builds under the container's — the string `bobcat-source`
  * registered it under. The three shapes it can answer are `bobcat:module`'s
  * own: an **ES module**, which is what a body a container carried is, whose
- * default export is what native's host would have kept as that script's
- * completion value; **JSON**, the parsed value; and a plain **`CommonJS`**
- * file, compiled in `module, exports` alone, which answers `module.exports`.
+ * default export is the value of a `main-thread` body's expression or a
+ * `*__main-thread` body's `module.exports`; **JSON**, the parsed value; and a
+ * plain **`CommonJS`** file, compiled in `module, exports` alone, which
+ * answers `module.exports`.
  *
  * Unlike BTS's, this answers the value itself rather than an `{init}` object:
  * ReactLynx calls what it gets (`lynx.loadScript('main-thread', …)(entry)`),
- * and a `.lynx.bundle`'s `main-thread` body is the function expression it
+ * and a container's `main-thread` section is the function expression it
  * calls.
  */
 function loadScript(key: string, options: {bundleName?: string}): unknown {

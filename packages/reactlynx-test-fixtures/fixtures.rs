@@ -5,7 +5,6 @@
 pub struct Fixture {
     pub page: &'static [u8],
     pub chunks: &'static [(&'static str, &'static [u8])],
-    pub public_path: Option<&'static str>,
 }
 
 include!("dist/index.rs");

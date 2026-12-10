@@ -399,18 +399,16 @@ demo does not publish fails in the upload status like any other bad URL.
 The targets of those local paths are published beside the page. The build
 copies `@explorer/showcase`'s menu bundles to `showcase/menu/<name>.web.bundle`
 and, for each `@lynx-example/<category>` the showcase depends on, that
-package's whole `dist/` to `showcase/<category>/` — both bundle flavours and
-the `static/` images and fonts a demo names relative to itself, which only
-resolve if the tree is published as the package ships it. The category list is
+package's whole `dist/` but its `.lynx.bundle` files to `showcase/<category>/`
+— the web bundles and the `static/` images and fonts a demo names relative to
+itself, which only resolve if the tree is published as the package ships it. The category list is
 read from the showcase's own dependencies, and the packages are located with a
 `createRequire` rooted at its manifest, because pnpm's strict layout keeps them
 under its `node_modules`. A local path names `.lynx.bundle`, which is what a
-native Explorer loads; Bobcat consumes the `.web.bundle` beside it, so
-the page tries the web sibling first and retries the named file once if
-that load rejects — which is what serves the demos shipping only a
-source-based `.lynx.bundle` (`fetch`, `lazy-bundle`, `animation/animate`,
-`layout/relative`). A bundle carrying real bytecode fails both attempts and
-the upload status reports it. The query is kept on either URL.
+native Explorer loads; Bobcat loads only the `.web.bundle` beside it, so a demo
+whose package ships no web bundle (`fetch`, `lazy-bundle`, `animation/animate`,
+`layout/relative`) fails and the upload status reports it. The query is kept on
+that URL.
 
 A `store` request writes `localStorage` under a `bobcat-explorer:` prefix, and
 nothing reads it back. The `emptySchema` notice shows "The page asked to open
@@ -775,15 +773,15 @@ engine refuses to run without one; CI's Ubuntu runner has no GPU, and
 running the check there on a software adapter has not been tried.
 
 Source mapping and registration live in the complete `bobcat-source` crate,
-including its XML, web and native binary parsers, with no Cargo feature flags.
+including its XML and web binary parsers, with no Cargo feature flags.
 The `loadLynxXml` API continues to accept XML responses only.
 The one-shot response adapter preserves final-URL fragments and reports
 background presence without registering its body. Host PageConfig stays authoritative.
 
-`loadTemplate(url)` fetches XML, a binary web or source-based native bundle with a
-16 MiB response bound and delegates decoding, configuration and StyleInfo
-registration to `PageSource`. Native bytecode and missing root entries retain
-the shared parser's errors. The renderer uses the input URL as the resource
+`loadTemplate(url)` fetches XML or a binary web bundle with a 16 MiB response
+bound and delegates decoding, configuration and StyleInfo registration to
+`PageSource`. A native `.lynx.bundle` and a missing root entry retain the
+shared parser's errors. The renderer uses the input URL as the resource
 base and the bundle configuration for that view; subsequent raw XML loads
 still use the host configuration.
 
@@ -800,7 +798,7 @@ entry selection and resource registration to the platform-independent
 The COOP/COEP service worker remains responsible only for browser isolation.
 
 `ZipSource::page` applies `PageSource` to the selected member (strict UTF-8 XML,
-web binary, or source-based native bundle with a root entry). `register_with`
+or a web binary with a root entry). `register_with`
 moves the files into `bobcat-resources` under the entry URL's origin and their
 ZIP-root paths. Relative resources resolve from the entry's directory; matching
 absolute URLs also use the registry, while other URLs follow the embedder's
