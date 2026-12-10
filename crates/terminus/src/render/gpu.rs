@@ -24,7 +24,7 @@
 //! at once.
 
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
+use std::sync::{Arc, PoisonError, RwLock, Weak};
 
 use euclid::default::Vector2D;
 
@@ -76,7 +76,7 @@ impl fmt::Debug for SharedGpu {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-static SHARED_GPU: Mutex<Weak<SharedGpu>> = Mutex::new(Weak::new());
+static SHARED_GPU: std::sync::Mutex<Weak<SharedGpu>> = std::sync::Mutex::new(Weak::new());
 
 #[cfg(target_arch = "wasm32")]
 thread_local! {
