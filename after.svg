@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="860" viewBox="0 0 1240 860" font-family="sans-serif" font-size="13">
+  <rect x="0" y="0" width="1240" height="860" fill="#ffffff"/>
+  <text x="20" y="32" font-size="20" font-weight="bold" fill="#111">After: the BTS call crosses as a node query and runs as a script animation</text>
+
+  <!-- BTS lane -->
+  <rect x="20" y="60" width="340" height="560" rx="8" fill="#f3f6fb" stroke="#7a8aa6"/>
+  <text x="34" y="84" font-weight="bold" fill="#223">bobcat-workers: BTS realm</text>
+  <text x="34" y="102" fill="#445" font-size="12">background-thread-runtime.ts</text>
+  <rect x="40" y="116" width="300" height="56" rx="6" fill="#ffffff" stroke="#555"/>
+  <text x="52" y="138" font-family="monospace" font-size="12" fill="#111">lynx.getElementById("view1")</text>
+  <text x="52" y="158" fill="#111">AnimationElement over "#view1"</text>
+  <rect x="40" y="190" width="300" height="76" rx="6" fill="#ffffff" stroke="#555"/>
+  <text x="52" y="212" fill="#111">.animate(kf, opts) answers Animation</text>
+  <text x="52" y="230" fill="#111">id __lynx-inner-js-animation-N</text>
+  <text x="52" y="250" fill="#111">play/pause/cancel/finish: ops 1..4</text>
+  <rect x="40" y="284" width="300" height="56" rx="6" fill="#ffffff" stroke="#555"/>
+  <text x="52" y="306" font-family="monospace" font-size="12" fill="#111">lynx.createElement(root, selector)</text>
+  <text x="52" y="326" fill="#111">web-core's native element: animate()</text>
+  <rect x="40" y="358" width="300" height="76" rx="6" fill="#e8f1ff" stroke="#2f6fd6" stroke-width="2"/>
+  <text x="52" y="380" font-weight="bold" fill="#173f7a">(A) existing transport, reused</text>
+  <text x="52" y="400" font-family="monospace" font-size="12" fill="#173f7a">sendQuery("animate", token,</text>
+  <text x="52" y="418" font-family="monospace" font-size="12" fill="#173f7a">  {operation, id, keyframes, ...})</text>
+  <line x1="190" y1="172" x2="190" y2="188" stroke="#555" marker-end="url(#grey)"/>
+  <line x1="190" y1="266" x2="190" y2="282" stroke="#555" marker-end="url(#grey)"/>
+  <line x1="190" y1="340" x2="190" y2="356" stroke="#555" marker-end="url(#grey)"/>
+  <text x="40" y="470" fill="#333">Fire-and-forget: no callback id, no reply,</text>
+  <text x="40" y="488" fill="#333">as web-core's triggerElementMethod.</text>
+  <text x="40" y="506" fill="#333">A value the structured clone refuses</text>
+  <text x="40" y="524" fill="#333">throws at the call.</text>
+
+  <!-- MTS lane -->
+  <rect x="390" y="60" width="380" height="560" rx="8" fill="#f3f6fb" stroke="#7a8aa6"/>
+  <text x="404" y="84" font-weight="bold" fill="#223">bobcat-main: MTS realm</text>
+  <text x="404" y="102" fill="#445" font-size="12">element-papi.ts + main/runtime/animations.rs</text>
+  <rect x="410" y="358" width="340" height="56" rx="6" fill="#e8f1ff" stroke="#2f6fd6" stroke-width="2"/>
+  <text x="422" y="380" fill="#173f7a">__BobcatQueryNodes: operation "animate"</text>
+  <text x="422" y="400" fill="#173f7a">queryElementIds(page, "#view1", first)</text>
+  <line x1="340" y1="396" x2="408" y2="396" stroke="#2f6fd6" stroke-width="2" marker-end="url(#blue)"/>
+  <text x="344" y="388" fill="#2f6fd6" font-size="11">postMessage</text>
+  <rect x="410" y="116" width="340" height="76" rx="6" fill="#ffffff" stroke="#555"/>
+  <text x="422" y="138" font-weight="bold" fill="#111">__ElementAnimate(el, [op, name, kf, opts])</text>
+  <text x="422" y="158" fill="#111">ReactLynx worklet Animation</text>
+  <text x="422" y="178" fill="#111">web-core mapTimingOptions</text>
+  <rect x="410" y="230" width="340" height="96" rx="6" fill="#fff4e0" stroke="#d4880f" stroke-width="2"/>
+  <text x="422" y="252" font-weight="bold" fill="#7a4a00">(B) elementAnimate: one operation</text>
+  <text x="422" y="272" fill="#7a4a00">two tables, as web-core keeps two:</text>
+  <text x="422" y="290" fill="#7a4a00">mainThreadAnimations / backgroundAnimations</text>
+  <text x="422" y="310" fill="#7a4a00">START cancels the name's old one</text>
+  <line x1="580" y1="192" x2="580" y2="228" stroke="#555" marker-end="url(#grey)"/>
+  <line x1="580" y1="358" x2="580" y2="328" stroke="#2f6fd6" stroke-width="2" marker-end="url(#blue)"/>
+  <rect x="410" y="450" width="340" height="96" rx="6" fill="#ffffff" stroke="#555"/>
+  <text x="422" y="472" fill="#111">host members (new):</text>
+  <text x="422" y="492" font-family="monospace" font-size="12" fill="#111">animateElement(node, 6 timing args,</text>
+  <text x="422" y="510" font-family="monospace" font-size="12" fill="#111">  keyframes as primitives) -> id|msg</text>
+  <text x="422" y="530" font-family="monospace" font-size="12" fill="#111">play/pause/cancel/finishAnimation(id)</text>
+  <path d="M 755 278 C 790 278, 790 498, 752 498" fill="none" stroke="#555" marker-end="url(#grey)"/>
+  <text x="410" y="580" fill="#333">TypeError / InvalidStateError thrown in the realm</text>
+  <text x="410" y="598" fill="#333">from the message the host answers with.</text>
+
+  <!-- terminus lane -->
+  <rect x="800" y="60" width="420" height="760" rx="8" fill="#f1f8f1" stroke="#6a9a6a"/>
+  <text x="814" y="84" font-weight="bold" fill="#223">terminus: style/script_animation.rs (new)</text>
+  <rect x="820" y="100" width="380" height="76" rx="6" fill="#ffffff" stroke="#555"/>
+  <text x="832" y="122" font-weight="bold" fill="#111">Document::animate(node, keyframes, timing)</text>
+  <text x="832" y="142" fill="#111">web-animations-1 checks, IDL names, offsets</text>
+  <text x="832" y="162" fill="#111">records a request; nothing flushes</text>
+  <line x1="752" y1="480" x2="818" y2="140" stroke="#555" marker-end="url(#grey)"/>
+  <rect x="820" y="196" width="380" height="96" rx="6" fill="#fff4e0" stroke="#d4880f" stroke-width="2"/>
+  <text x="832" y="218" font-weight="bold" fill="#7a4a00">(C) keyframes as an engine @keyframes rule</text>
+  <text x="832" y="238" fill="#7a4a00">in a user-origin sheet (shadow trees find it),</text>
+  <text x="832" y="256" fill="#7a4a00">interned by text, restyles no element;</text>
+  <text x="832" y="274" fill="#7a4a00">never removed (one per distinct keyframes)</text>
+  <rect x="820" y="312" width="380" height="110" rx="6" fill="#fde8e8" stroke="#c0392b" stroke-width="2"/>
+  <text x="832" y="334" font-weight="bold" fill="#8e1b10">(D) next style flush: run_script_animations</text>
+  <text x="832" y="354" fill="#8e1b10">animation-* at the SMIL override level over</text>
+  <text x="832" y="372" fill="#8e1b10">the element's rules, cascaded outside a traversal;</text>
+  <text x="832" y="390" fill="#8e1b10">stylo maybe_start_animations builds the Animation;</text>
+  <text x="832" y="408" fill="#8e1b10">it is renamed and pushed after the CSS animations</text>
+  <rect x="820" y="442" width="380" height="96" rx="6" fill="#fde8e8" stroke="#c0392b" stroke-width="2"/>
+  <text x="832" y="464" font-weight="bold" fill="#8e1b10">(E) revive in drop_cancelled_animations</text>
+  <text x="832" y="484" fill="#8e1b10">stylo cancels names not in animation-name</text>
+  <text x="832" y="502" fill="#8e1b10">(list change, display: none); the driver puts</text>
+  <text x="832" y="520" fill="#8e1b10">the script animation's state back, re-cascades</text>
+  <rect x="820" y="558" width="380" height="80" rx="6" fill="#ffffff" stroke="#555"/>
+  <text x="832" y="580" fill="#111">unchanged: AnimationDriver clock and anchoring,</text>
+  <text x="832" y="600" fill="#111">cascade Animations origin, animates_* bits,</text>
+  <text x="832" y="620" fill="#111">curve export, painter sampling</text>
+  <rect x="820" y="658" width="380" height="96" rx="6" fill="#fff4e0" stroke="#d4880f" stroke-width="2"/>
+  <text x="832" y="680" font-weight="bold" fill="#7a4a00">(F) deviations from web-animations-1</text>
+  <text x="832" y="700" fill="#7a4a00">easing per keyframe interval; equal offsets merge;</text>
+  <text x="832" y="718" fill="#7a4a00">0 or infinite duration starts nothing;</text>
+  <text x="832" y="736" fill="#7a4a00">unlinking the element ends its animations</text>
+  <line x1="1010" y1="176" x2="1010" y2="194" stroke="#555" marker-end="url(#grey)"/>
+  <line x1="1010" y1="292" x2="1010" y2="310" stroke="#555" marker-end="url(#grey)"/>
+  <line x1="1010" y1="422" x2="1010" y2="440" stroke="#555" marker-end="url(#grey)"/>
+  <line x1="1010" y1="538" x2="1010" y2="556" stroke="#555" marker-end="url(#grey)"/>
+
+  <text x="20" y="652" fill="#2f6fd6" font-weight="bold">Blue (A): reused, not new: the nodeQuery Worker message and the selector engine.</text>
+  <text x="20" y="672" fill="#d4880f" font-weight="bold">Orange (B, C, F): policy choices a reviewer should agree with.</text>
+  <text x="20" y="692" fill="#c0392b" font-weight="bold">Red (D, E): new code over stylo internals; the riskiest part.</text>
+  <text x="20" y="720" fill="#333">No stylo fork change: maybe_start_animations,</text>
+  <text x="20" y="738" fill="#333">StyleResolverForElement and the rule tree's</text>
+  <text x="20" y="756" fill="#333">update_rule_at_level are public stylo API.</text>
+  <defs>
+    <marker id="grey" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#555"/></marker>
+    <marker id="blue" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2f6fd6"/></marker>
+  </defs>
+</svg>
