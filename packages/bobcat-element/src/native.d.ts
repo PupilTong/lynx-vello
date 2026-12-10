@@ -236,6 +236,41 @@ interface BobcatNative {
    */
   callElementMethod(nodeId: number, method: string, params: string): string | number;
   /**
+   * web-animations-1's `Element.animate()` over the element, with the
+   * timing dictionary already converted: `duration`, `delay` and
+   * `iterations` in milliseconds and counts, `direction` a
+   * `PlaybackDirection` and `fill` a `FillMode` value, `easing` an
+   * `<easing-function>`. Each keyframe follows as its offset (a number, or
+   * `null`), its easing (a string, or `null`), the count of its property
+   * pairs, and the pairs: an IDL attribute name (`backgroundColor`) and its
+   * value, both strings.
+   *
+   * Answers the animation's id, or the message of the `TypeError` the
+   * standard throws for the call. The animation starts at the next style
+   * flush and runs on the document timeline; nothing here flushes.
+   */
+  animateElement(
+    nodeId: number,
+    duration: number,
+    delay: number,
+    iterations: number,
+    direction: string,
+    fill: string,
+    easing: string,
+    ...keyframes: (number | string | null)[]
+  ): number | string;
+  /** `Animation.play()`. An id that names no animation does nothing. */
+  playAnimation(id: number): void;
+  /** `Animation.pause()`. */
+  pauseAnimation(id: number): void;
+  /** `Animation.cancel()`: the id names nothing afterwards. */
+  cancelAnimation(id: number): void;
+  /**
+   * `Animation.finish()`. Answers the message of the `InvalidStateError` the
+   * standard throws for an animation that repeats forever.
+   */
+  finishAnimation(id: number): string | undefined;
+  /**
    * The element's computed style as one record payload: a flat sequence of
    * `<utf16Length>:<text>` fields, name then value, two per property.
    *
@@ -592,6 +627,11 @@ declare module "bobcat-internal:host" {
   export const tagName: BobcatNative["tagName"];
   export const attributeNames: BobcatNative["attributeNames"];
   export const callElementMethod: BobcatNative["callElementMethod"];
+  export const animateElement: BobcatNative["animateElement"];
+  export const playAnimation: BobcatNative["playAnimation"];
+  export const pauseAnimation: BobcatNative["pauseAnimation"];
+  export const cancelAnimation: BobcatNative["cancelAnimation"];
+  export const finishAnimation: BobcatNative["finishAnimation"];
   export const getComputedStyleMap: BobcatNative["getComputedStyleMap"];
   export const childElementIds: BobcatNative["childElementIds"];
   export const parentNode: BobcatNative["parentNode"];

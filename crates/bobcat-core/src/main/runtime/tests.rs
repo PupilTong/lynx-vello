@@ -8710,11 +8710,13 @@ fn a_frame_realm_declares_the_page_members() {
         .unwrap();
 }
 
-const MTS_HOST_MEMBERS: [&str; 69] = [
+const MTS_HOST_MEMBERS: [&str; 74] = [
     "adoptStyleSheet",
+    "animateElement",
     "attributeNames",
     "bindPipelineTimingFlag",
     "callElementMethod",
+    "cancelAnimation",
     "childElementIds",
     "childIndex",
     "clearTimer",
@@ -8730,6 +8732,7 @@ const MTS_HOST_MEMBERS: [&str; 69] = [
     "dropElement",
     "dropIntersectionObserver",
     "fetchResource",
+    "finishAnimation",
     "flushElementTree",
     "framePage",
     "generatePipelineId",
@@ -8751,6 +8754,8 @@ const MTS_HOST_MEMBERS: [&str; 69] = [
     "onPipelineStart",
     "openNativePipeline",
     "parentNode",
+    "pauseAnimation",
+    "playAnimation",
     "preloadStyleSheet",
     "queryElementIds",
     "removeAttribute",
@@ -13194,4 +13199,49 @@ fn child_element_ids_and_query_element_ids_return_packed_f64_buffers() {
             "app:///binary-ids.js",
         )
         .expect("binary id buffers");
+}
+
+#[test]
+fn element_animate_runs_a_script_animation_on_the_document_timeline() {
+    let (mut js, mut runtime, elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js,
+            r"
+        globalThis.renderPage = () => {
+            const page = __CreatePage('card', 0);
+            const view = __CreateView(0);
+            __SetInlineStyles(view, 'width:10px;height:10px');
+            __AppendElement(page, view);
+            __FlushElementTree();
+            const slide = [{transform: 'translateX(0px)'}, {transform: 'translateX(100px)'}];
+            __ElementAnimate(view, [0, 'slide', slide, {duration: 1000, iterationCount: 'infinite'}]);
+            let refused;
+            try { __ElementAnimate(view, [4, 'slide']); } catch (error) { refused = error.name; }
+            if (refused !== 'InvalidStateError') throw Error('finish refused as ' + refused);
+            let typed = false;
+            try {
+                __ElementAnimate(view, [0, 'bad', slide, {duration: 1, timingFunction: 'nope'}]);
+            } catch (error) { typed = error instanceof TypeError; }
+            if (!typed) throw Error('an invalid easing threw no TypeError');
+            __ElementAnimate(view, [2, 'slide']);
+            __ElementAnimate(view, [1, 'slide']);
+        };
+        ",
+            "app:///element-animate.js",
+        )
+        .expect("main-thread script");
+    let mut tree = elements.tree();
+    let view = node_id(3);
+    let transform = |tree: &LynxDocument| {
+        tree.computed_style_entries(view, &["transform"], false)
+            .pop()
+            .map(|(_, value)| value)
+    };
+    assert_eq!(transform(&tree).as_deref(), Some("translateX(0px)"));
+    let start = tree.animation_clock();
+    tree.advance_animations(start);
+    tree.advance_animations(start + 0.25);
+    assert_eq!(transform(&tree).as_deref(), Some("translateX(25px)"));
+    assert!(tree.has_active_animations());
 }

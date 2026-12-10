@@ -189,6 +189,17 @@ queue without clearing it. Selection captures its root at select time.
   in the same queue. An MTS worklet that mutates and measures inside one job
   sees the pre-mutation geometry until it calls `__FlushElementTree`, which is
   also the order ReactLynx's own `Element.invoke` uses.
+- `animate` is the background element's operation (`lynx.getElementById(id)`,
+  lynx-core's element over web-core's native element): its token selects
+  `#<id>` over the page, first match only, and its params are web-core's
+  `ElementAnimationOptions` (`operation`, `id`, `keyframes`,
+  `timingOptions`). It registers no callback and nothing answers it, as
+  web-core's `triggerElementMethod` is fire-and-forget. The main thread runs
+  `__ElementAnimate`'s own operation over a table of the background
+  thread's (`docs/tracking/css-animation.md`); a selection that finds
+  nothing does nothing, as web-core's `?.animate(…)` does, and what the
+  operation throws is reported through `lynx.reportError` on the main
+  thread.
 - BTS owns callbacks and removes each after delivery, including callbacks that
   throw. Query callbacks run in the message handler; they are distinct from the
   Promise continuation used by named Lepus RPC.

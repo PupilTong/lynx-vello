@@ -97,7 +97,12 @@ canvas host members with a hand-over token (`docs/canvas.md`, "Cards"), and
 caller; the event
 registration and propagation members, `__AddEvent` and `__AddEventListener`
 included, with native's synthetic pair `__CreateEvent`/`__DispatchEvent`;
-`__CreateList` with `__UpdateListCallbacks`; and
+`__CreateList` with `__UpdateListCallbacks`; `__ElementAnimate`, web-core's
+element animation PAPI (START, PLAY, PAUSE, CANCEL, FINISH over one
+animation per name), over the host members `animateElement`,
+`playAnimation`, `pauseAnimation`, `cancelAnimation` and `finishAnimation`
+(`main/runtime/animations.rs`), which forward to `terminus`'s
+web-animations-1 script animations (`Document::animate`); and
 `__FlushElementTree`. Everything else is not implemented, `__DropElement`
 (which no web-core generation has) included; a bundle reaching
 for another member fails at the missing name with a precise `ReferenceError`,
@@ -167,6 +172,16 @@ page-wide through `__LoadStyleSheet`/`__AdoptStyleSheet`) and
 parent-component css-id inheritance (ReactLynx creates
 every element under the page, whose css id is 0). `docs/style-assumptions.md`
 §D.16 records the decision.
+
+`animateElement` takes the timing dictionary as six primitives and each
+keyframe as its offset, its easing, the count of its property pairs and the
+pairs, and answers the animation's id, or the message of the `TypeError` the
+standard throws, which `bobcat:element` throws; `finishAnimation` answers the
+message of an `InvalidStateError` the same way. Nothing here flushes: the
+animation starts at the next style flush, which the entry's epilogue commit
+runs. The background thread's `lynx.getElementById(id).animate(…)` reaches
+the same operation as an `animate` node query (`__BobcatQueryNodes`), over a
+table of its own, as web-core's two tables are.
 
 `Document::drop_element` frees exactly the node the collected handle named: its
 **element** children are unlinked and go on as detached roots, each held by its

@@ -6,7 +6,18 @@ export interface NodeSelectToken {
   root_unique_id: number | undefined;
 }
 
-export type QueryOperation = "fields" | "path" | "setNativeProps" | "invoke";
+export type QueryOperation = "fields" | "path" | "setNativeProps" | "invoke" | "animate";
+/**
+ * The `params` of an `animate` node query: web-core's
+ * `ElementAnimationOptions`, the four arguments lynx-core's element hands
+ * its native element's `animate(operation, id, keyframes?, timingOptions?)`.
+ */
+export interface ElementAnimationRequest {
+  operation: number;
+  id: string;
+  keyframes?: unknown;
+  timingOptions?: unknown;
+}
 export interface NodeQueryRequest {
   bobcat: "runtime";
   method: "nodeQuery";

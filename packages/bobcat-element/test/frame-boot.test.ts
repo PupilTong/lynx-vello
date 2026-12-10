@@ -11,6 +11,7 @@
 
 import { beforeEach, describe, expect, it, rstest } from "@rstest/core";
 import type * as elementPapiModule from "../src/element-papi.ts";
+import * as eventTarget from "../src/event-target.ts";
 import type * as frameBootModule from "../src/frame-boot.ts";
 import * as record from "../src/record.ts";
 
@@ -74,6 +75,7 @@ let papi: typeof elementPapiModule;
 
 // The reader of every record the host answers with, as the realm has it.
 rstest.mockRequire("bobcat:record", () => record);
+rstest.mockRequire("bobcat:event-target", () => eventTarget);
 
 rstest.mockRequire("bobcat:runtime", () => ({
   _ReportError(error: unknown) {
