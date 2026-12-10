@@ -882,7 +882,10 @@ stacking-context predicate, CSS2 Appendix E paint order (a private flat
 back-to-front `PaintOrder` of items with viewport-space transform matrices and
 overflow/`contain: paint` clip chains that honor containing-block escape),
 transform resolution (transform + transform-origin + parent perspective, always
-flattened — the fork has no authorable `preserve-3d`), and reverse-paint-order
+flattened — the fork has no authorable `preserve-3d`; a stacking context whose
+own flattened matrix is projective, and whose world matrix is invertible, is a
+*plane root* and opens a `LayerKind::Plane` render layer, painted as described
+under the filter groups below), and reverse-paint-order
 hit testing (`Document::elements_from_point{,s}`, `CommittedFrame::hit`, and input targeting, pure
 reads of the frame the last render retained, honoring `visibility`,
 `pointer-events`, border-radius, overflow/`contain: paint` `ClipNode`s,
@@ -1035,11 +1038,43 @@ descendant along with its delta. Inline sticky atoms inside a paragraph are
 not pinned: the paragraph paints them, and the sampling covers only boxes with
 items of their own.
 
-`filter: blur()` and `backdrop-filter` add the one conditional step in front of
-that path, and they share it. `CommittedFrame::filter_groups()` — empty unless
-the page uses one of them — carries per entry a device-pixel σ and rect plus a
-range of program ops, and `FilterGroup::is_backdrop` is which of the two an
-entry is.
+`filter: blur()`, `backdrop-filter` and projective planes add the one
+conditional step in front of that path, and they share it.
+`CommittedFrame::filter_groups()` — empty unless the page uses one of them —
+carries per entry a device-pixel rect plus a range of program ops (and a σ for
+the first two), and `FilterGroup::is_backdrop` and `FilterGroup::is_plane` say
+which kind an entry is (`compose::GroupKind`).
+
+A **projective plane** (`paint/plane.rs`) is a stacking context whose
+transform is not affine relative to the plane around it: a 3D rotation under
+`perspective`, or a `matrix3d` with perspective terms. The display list takes
+affine transforms only, so the walker records everything inside the plane in
+the plane's own coordinates (`CullPlan::geometry`: an item's world matrix times
+the plane root's inverse world matrix, kept as an affine) and brackets it with
+`PushFilter`/`PopFilter` as a group whose record holds the homography (plane
+device px to the outer system's device px), the bake rect and bake scale, and
+the output rect, the bounding box of the projected bake rect after the outline
+is cut at `w = MIN_W`, cut to the region admitted outside. The bracket sits
+inside the plane root's output clips and effect layer (its blend and opacity
+composite the projected result) and outside its `clip-path`, mask and blur. A
+plane is floored like a `filter` element and is a Backdrop Root. The bake
+replays the range into a texture at the largest magnification the homography
+reaches at the bake rect's corners, clamped to `[0.25, 4]` times the device
+pixel ratio and reduced to the area budget, with a transparent one-texel
+apron; `render/warp.rs` then draws the output texture, four rotated-grid taps
+per output pixel mapped back through the inverse homography, with no mip
+chain. The texture is drawn as a blur group's is. Without a texture (no GPU,
+`Document::scene()`, past the area budget shared with the filters, or no bake
+taken) the range replays under each op's map times the plane's affine fit at
+three corners of the plane root's border box, composed with the fit of every
+plane around it; a plane whose fit does not exist draws nothing. Culling
+inside a plane admits the bounding box of the region admitted at the plane
+root pulled back through the inverse homography, or everything when a corner
+of that region lies behind the eye. A plane with a scroll, sticky or anchored
+node inside it (an `overflow: scroll` or `hidden` root included) is not
+bracketed: it paints in viewport space as it would with no plane, each item
+under its own three-corner fit, because those nodes move content by
+viewport-space vectors (`docs/tracking/deviations.md`).
 
 A **`filter: blur()` group**'s rect is already 3σ larger than the group's
 content, so the bake's clamped edges read transparent black, and its range is

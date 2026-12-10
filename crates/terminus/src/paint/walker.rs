@@ -51,7 +51,16 @@
 //!    opacity/blend — clip and mask are both intersective alpha ops, so the swap versus the spec's
 //!    filter → clip → mask is unobservable. A layer push of an `svg` root's recording
 //!    ([`crate::visual::LayerKind::Svg`]) is a scope of its own: one push of the recorded rectangle
-//!    or path at the recorded alpha, or a clip, and nothing else ([`open_svg_scope`]).
+//!    or path at the recorded alpha, or a clip, and nothing else ([`open_svg_scope`]). A projective
+//!    plane ([`crate::paint::plane`]) opens one more bracket, a filter group of its own, between
+//!    its effect layer and its `clip-path`: the blend and opacity composite the projected result,
+//!    so they stay outside, while everything inside, the plane root's own `clip-path`, mask, blur,
+//!    items, nested layers and clips, is recorded in the plane's local coordinates
+//!    ([`CullPlan::geometry`], the one place a matrix becomes an affine). A plane is floored like a
+//!    `filter` element and is a Backdrop Root, so no backward range crosses its bracket; its own
+//!    `backdrop-filter` is drawn outside the bracket through the plane's three-corner fit. A plane
+//!    with a scroll, sticky or anchored node inside it, or a transform curve, is painted as an
+//!    ordinary layer in viewport space, since those nodes move content by viewport-space vectors.
 //! 3. **Fragments** — per element box: outset shadows, background, inset shadows, replaced content
 //!    (above the inset shadows — css-backgrounds-3 §7.4.1 paints inner shadows immediately above
 //!    the background, below content, which is why an inset shadow on an `<img>` is invisible in
@@ -102,6 +111,11 @@
 //!   and to the viewport pulled back into the group's space. Where neither of the last two bounds
 //!   it, the export refuses the curve ([`crate::visual::space::movers_bounded`]). A blur margin
 //!   around content a curve can shrink inside its group grows by that shrink.
+//! - **A plane admits what its homography can show.** Inside a plane the admitted region is in the
+//!   plane's coordinates: the bounding box of the region admitted at the plane root pulled back
+//!   through the inverse homography when all four corners lie in front of the eye, and unbounded
+//!   otherwise, met with the plane's own clip links. The plane's bake rect is its content cut to
+//!   that region, and its output rect the projection of the bake rect cut to the region outside.
 //! - **Text runs are never culled by geometry.** [`text::extent`] bounds the authored reaches
 //!   (`text-shadow` offset, half the `-webkit-text-stroke` width) exactly, but a run's `size` is
 //!   its line box, and glyph ink leaves that box by font ascent and descent, synthetic oblique
@@ -119,15 +133,16 @@
 //! composition, against where that instant puts it
 //! ([`crate::paint::compose::replay_ops`]).
 
-use euclid::default::{Size2D, Vector2D};
+use euclid::default::{Size2D, Transform3D, Vector2D};
 
 use crate::kurbo::{Affine, Point, Rect};
 use crate::paint::background::ReplacedContent;
 use crate::paint::compose::{BackdropRoot, CapturedShape, ComposeAssembly, ComposeOp, FilterGroup};
 use crate::paint::display_list::DisplayList;
+use crate::paint::plane::PlaneWarp;
 use crate::paint::shape::{BoxShape, with_shape};
 use crate::paint::{
-    BoxFragment, PathScratch, background, border, convert, filters, mask, shadow, svg, text,
+    BoxFragment, PathScratch, background, border, convert, filters, mask, plane, shadow, svg, text,
 };
 use crate::peniko::{BlendMode, Compose, Fill, Mix};
 use crate::render::image::ImageRegistry;
@@ -135,6 +150,7 @@ use crate::render::picture::PictureKey;
 use crate::tree::document::Document;
 use crate::visual::container_timing::{ContainerHit, ContainerRect};
 use crate::visual::space::{self, SpaceKind, nearest_scroll, nearest_sticky};
+use crate::visual::transform::planar;
 use crate::visual::{
     AutoBox, ClipNode, LayerKind, PaintItem, PaintItemKind, PaintOrder, RenderLayer,
 };
@@ -381,6 +397,7 @@ pub(crate) struct Scratch {
     layer_sigma: Vec<f64>,
     item_plan: Vec<Option<Affine>>,
     layer_live: Vec<bool>,
+    plane_output: Vec<Rect>,
     plan: CullPlan,
     paths: PathScratch,
     detect_content: bool,
@@ -394,6 +411,11 @@ pub(crate) struct Scratch {
 impl Scratch {
     pub(crate) const fn paints_content(&self) -> bool {
         self.contentful
+    }
+
+    fn context(&self) -> Option<u32> {
+        self.plan
+            .context(self.scopes.last().map(|scope| scope.layer))
     }
 
     #[cfg(test)]
@@ -411,6 +433,16 @@ pub(crate) struct CullPlan {
     layer_inflate: Vec<f64>,
     blur_roots: Vec<Option<usize>>,
     inner_blurs: Vec<Option<usize>>,
+    layer_plane: Vec<Option<u32>>,
+    planes: Vec<Plane>,
+}
+
+#[derive(Debug)]
+struct Plane {
+    layer: usize,
+    inverse: Transform3D<f64>,
+    homography: Transform3D<f64>,
+    admitted: Admitted,
 }
 
 type SlotWindow = fn(&crate::visual::ScrollSlot) -> (Vector2D<f32>, Vector2D<f32>);
@@ -421,32 +453,128 @@ impl CullPlan {
         document: &Document<T>,
         frame: &PaintOrder,
         cull: Option<Rect>,
-        window: SlotWindow,
+        (window, planes): (SlotWindow, bool),
     ) {
         self.cull = cull;
         self.slot_windows.clear();
         self.slot_windows.extend(frame.slots().iter().map(window));
+        self.resolve_clips(frame);
         self.layer_inflate.clear();
         self.blur_roots.clear();
         self.inner_blurs.clear();
+        self.layer_plane.clear();
+        self.planes.clear();
         for (index, layer) in frame.layers().iter().enumerate() {
             debug_assert!(
                 layer.parent.is_none_or(|parent| parent < index),
                 "a group layer nests inside an earlier group layer",
             );
-            let (inflate, root, inner) = layer.parent.map_or((0.0, None, None), |parent| {
-                (
+            let enclosing = self.context(layer.parent);
+            let own = (planes && matches!(layer.kind, LayerKind::Plane { .. }))
+                .then(|| self.open_plane(frame, index, enclosing))
+                .flatten();
+            self.layer_plane.push(own.or(enclosing));
+            let (inflate, root, inner) = match layer.parent {
+                Some(parent) if own.is_none() => (
                     self.layer_inflate[parent],
                     self.blur_roots[parent],
                     self.inner_blurs[parent],
-                )
-            });
-            let sigma = layer_blur_sigma(document, frame, layer);
+                ),
+                _ => (0.0, None, None),
+            };
+            let sigma = layer_blur_sigma(self, document, frame, index);
             let blurs = (sigma > 0.0).then_some(index);
             self.layer_inflate.push(inflate + BLUR_INK_SIGMAS * sigma);
             self.blur_roots.push(root.or(blurs));
             self.inner_blurs.push(blurs.or(inner));
         }
+    }
+
+    fn open_plane(
+        &mut self,
+        frame: &PaintOrder,
+        index: usize,
+        enclosing: Option<u32>,
+    ) -> Option<u32> {
+        let layer = &frame.layers()[index];
+        if moves_inside(frame, layer) {
+            return None;
+        }
+        let world = frame.matrix(layer.transform).cast::<f64>();
+        let inverse = world.inverse()?;
+        let homography = match enclosing {
+            Some(outer) => world.then(&self.planes[outer as usize].inverse),
+            None => world,
+        };
+        let back = homography.inverse()?;
+        let admitted = match self.admitted_for(frame, layer.clip, layer.space, layer.parent) {
+            Admitted::Region(region) => {
+                plane::pull_back(&back, region).map_or(Admitted::Everything, Admitted::Region)
+            }
+            other => other,
+        };
+        self.planes.push(Plane {
+            layer: index,
+            inverse,
+            homography,
+            admitted,
+        });
+        Some(u32::try_from(self.planes.len() - 1).expect("a frame cannot hold 2^32 planes"))
+    }
+
+    fn context(&self, layer: Option<usize>) -> Option<u32> {
+        layer.and_then(|layer| self.layer_plane[layer])
+    }
+
+    fn fit(&self, frame: &PaintOrder, plane: u32) -> Option<Affine> {
+        let record = &self.planes[plane as usize];
+        convert::item_affine(
+            &record.homography.cast::<f32>(),
+            frame.layers()[record.layer].size,
+        )
+    }
+
+    fn plane_at(&self, layer: usize) -> Option<u32> {
+        self.layer_plane[layer].filter(|&plane| self.planes[plane as usize].layer == layer)
+    }
+
+    fn geometry(
+        &self,
+        frame: &PaintOrder,
+        plane: Option<u32>,
+        transform: crate::visual::ItemTransform,
+        size: Size2D<f32>,
+    ) -> Option<Affine> {
+        let matrix = frame.matrix(transform);
+        let Some(plane) = plane else {
+            return convert::item_affine(&matrix, size);
+        };
+        if !matrix.is_invertible() {
+            return None;
+        }
+        Some(planar(
+            &matrix
+                .cast::<f64>()
+                .then(&self.planes[plane as usize].inverse),
+        ))
+    }
+
+    fn region_of(
+        &self,
+        frame: &PaintOrder,
+        layer: Option<usize>,
+        viewport: Rect,
+    ) -> (Admitted, Option<u32>) {
+        match self.context(layer) {
+            Some(plane) => {
+                let plane = &self.planes[plane as usize];
+                (plane.admitted, frame.layers()[plane.layer].space)
+            }
+            None => (Admitted::Region(viewport), None),
+        }
+    }
+
+    fn resolve_clips(&mut self, frame: &PaintOrder) {
         let mut bounds = std::mem::take(&mut self.clip_bounds);
         match self.cull {
             Some(cull) => resolve_clips(
@@ -487,7 +615,7 @@ impl CullPlan {
             document,
             frame,
             Some(cull_rect(device.viewport_size(), ratio)),
-            window,
+            (window, true),
         );
     }
 
@@ -501,6 +629,11 @@ impl CullPlan {
         let Some(cull) = self.cull else {
             return Admitted::Everything;
         };
+        if let Some(layer) = layer
+            && let Some(plane) = self.layer_plane[layer]
+        {
+            return self.admitted_in_plane(frame, clip, space, layer, plane);
+        }
         let Some((layer, root)) = layer.and_then(|layer| Some((layer, self.blur_roots[layer]?)))
         else {
             return admitted_region(self, frame, space, clip);
@@ -556,13 +689,80 @@ impl CullPlan {
         region
     }
 
+    fn admitted_in_plane(
+        &self,
+        frame: &PaintOrder,
+        clip: Option<usize>,
+        space: Option<u32>,
+        layer: usize,
+        plane: u32,
+    ) -> Admitted {
+        let record = &self.planes[plane as usize];
+        let root = &frame.layers()[record.layer];
+        let floor =
+            self.inner_blurs[layer].map_or(root.clip, |blurred| frame.layers()[blurred].clip);
+        let mut region = pull_back(
+            &self.slot_windows,
+            frame,
+            record.admitted,
+            root.space,
+            space,
+        )
+        .grown(self.layer_inflate[layer]);
+        let mut next = clip;
+        while let Some(index) = next
+            && next != floor
+        {
+            let node = &frame.clips()[index];
+            let Some(local) = self.geometry(frame, Some(plane), node.transform, node.rect.size)
+            else {
+                return Admitted::Nothing;
+            };
+            let bounds = clip_area(local, node);
+            if is_finite(bounds) {
+                region = region.meet(pull_back(
+                    &self.slot_windows,
+                    frame,
+                    Admitted::Region(bounds),
+                    node.space,
+                    space,
+                ));
+            }
+            if matches!(region, Admitted::Nothing) {
+                return region;
+            }
+            next = node.parent;
+        }
+        region
+    }
+
     pub(crate) fn admits_auto_box(&self, frame: &PaintOrder, auto: &AutoBox) -> bool {
-        let Some(local) = convert::item_affine(&frame.matrix(auto.transform), auto.size) else {
+        let Some(local) = self.geometry(frame, self.context(auto.layer), auto.transform, auto.size)
+        else {
             return true;
         };
         self.admitted_for(frame, auto.clip, auto.space, auto.layer)
             .reached_by(box_bounds(local, auto.size, 0.0))
     }
+}
+
+fn moves_inside(frame: &PaintOrder, layer: &RenderLayer) -> bool {
+    let spaces = frame.spaces();
+    let anchors = |space: Option<u32>| {
+        (
+            nearest_scroll(spaces, space),
+            nearest_sticky(spaces, space),
+            space::nearest_anchored(spaces, space),
+        )
+    };
+    let own = anchors(layer.space);
+    frame.items()[layer.items.clone()].iter().any(|item| {
+        item.space != layer.space
+            && (anchors(item.space) != own
+                || space::curves_within(spaces, frame.animations(), item.space, layer.space)
+                    .next()
+                    .is_some())
+    })
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -662,14 +862,20 @@ impl Hold {
 const HOLD_SLACK_CSS_PX: f64 = 2.0;
 
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "what the scope opened, read back one by one at its close"
+)]
 struct Scope {
     layer: usize,
     base: usize,
     pushed: u32,
+    outer: u32,
     output: u32,
     floor: Option<usize>,
     filtered: bool,
     blurred: bool,
+    planar: bool,
     content_start: u32,
     backdrop_root: bool,
 }
@@ -773,7 +979,10 @@ fn walk_within<T>(
         document,
         frame,
         cull,
-        crate::visual::ScrollSlot::encode_window,
+        (
+            crate::visual::ScrollSlot::encode_window,
+            matches!(sink, WalkSink::Compose(_)),
+        ),
     );
     plan_frame(scratch, document, frame);
 
@@ -799,7 +1008,9 @@ fn walk_within<T>(
         while next_open < layers.len() && layers[next_open].items.start == index {
             if scratch.layer_live[next_open] {
                 match layers[next_open].kind {
-                    LayerKind::Element => open_scope(sink, scratch, painting, next_open),
+                    LayerKind::Element | LayerKind::Plane { .. } => {
+                        open_scope(sink, scratch, painting, next_open);
+                    }
                     LayerKind::Svg { root, index } => {
                         open_svg_scope(sink, scratch, painting, next_open, (root, index));
                     }
@@ -865,17 +1076,21 @@ fn resolve_clips(
 }
 
 fn clip_bounds(frame: &PaintOrder, clip: &ClipNode) -> Option<Rect> {
-    let size = euclid::default::Size2D::new(clip.rect.size.width, clip.rect.size.height);
-    let affine = convert::item_affine(&frame.matrix(clip.transform), size)?;
-    Some(affine_rect(
-        affine,
-        Rect::new(
-            clip.rect.origin.x as f64,
-            clip.rect.origin.y as f64,
-            (clip.rect.origin.x + clip.rect.size.width) as f64,
-            (clip.rect.origin.y + clip.rect.size.height) as f64,
-        ),
-    ))
+    let affine = convert::item_affine(&frame.matrix(clip.transform), clip.rect.size)?;
+    Some(clip_area(affine, clip))
+}
+
+fn clip_area(local: Affine, clip: &ClipNode) -> Rect {
+    affine_rect(local, clip_rect(clip))
+}
+
+fn clip_rect(clip: &ClipNode) -> Rect {
+    Rect::new(
+        clip.rect.origin.x as f64,
+        clip.rect.origin.y as f64,
+        (clip.rect.origin.x + clip.rect.size.width) as f64,
+        (clip.rect.origin.y + clip.rect.size.height) as f64,
+    )
 }
 
 fn can_reach(bounds: Rect, admitted: Option<Rect>) -> bool {
@@ -976,6 +1191,10 @@ fn expand_cover(bounds: Rect, low: Vector2D<f32>, high: Vector2D<f32>) -> Rect {
     )
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scope's brackets in their nesting order, outermost first"
+)]
 fn open_scope<T>(
     sink: &mut WalkSink<'_>,
     scratch: &mut Scratch,
@@ -1002,7 +1221,9 @@ fn open_scope<T>(
         .then(|| (nearest_backdrop_root(scratch), sink.content_boundary()));
     let bounds = scratch.layer_bounds[layer_index];
     let effects = style.get_effects();
-    let floored = !effects.filter.0.is_empty() || !effects.backdrop_filter.0.is_empty();
+    let plane = scratch.plan.plane_at(layer_index);
+    let floored =
+        !effects.filter.0.is_empty() || !effects.backdrop_filter.0.is_empty() || plane.is_some();
     let (floor, output) = if floored {
         (
             layer.clip,
@@ -1012,20 +1233,43 @@ fn open_scope<T>(
         (enclosing_floor, 0)
     };
     let blend = blend_mode(style);
-    let mut pushed = 1_u32;
+    let (mut pushed, mut outer) = (0_u32, 0_u32);
     let alpha_animation = space::nearest_animation(frame.spaces(), space)
         .filter(|&slot| frame.animations()[slot as usize].node == layer.node);
-    sink.push_layer_rect(
-        space,
-        alpha_animation,
-        Fill::NonZero,
-        blend,
-        effects.opacity.clamp(0.0, 1.0),
-        scale,
-        bounds,
-    );
+    let effect = !matches!(layer.kind, LayerKind::Plane { group: false });
+    let effect_bounds = plane.map_or(bounds, |plane| scratch.plane_output[plane as usize]);
+    if effect {
+        sink.push_layer_rect(
+            space,
+            alpha_animation,
+            Fill::NonZero,
+            blend,
+            effects.opacity.clamp(0.0, 1.0),
+            scale,
+            effect_bounds,
+        );
+        if plane.is_some() {
+            outer = 1;
+        } else {
+            pushed = 1;
+        }
+    }
+    if let Some(plane) = plane {
+        if let Some((root, end)) = backdrop_end
+            && let Some(fit) = scratch.plan.fit(frame, plane)
+            && let Some(entry) = backdrop_entry(style, layer, fit, space, scale, ratio, root)
+        {
+            sink.push_backdrop(entry, end, frame);
+        }
+        sink.push_filter(plane_group(scratch, frame, layer_index, plane, ratio));
+    }
 
-    let local = convert::item_affine(&frame.matrix(layer.transform), layer.size);
+    let local = scratch.plan.geometry(
+        frame,
+        scratch.plan.context(Some(layer_index)),
+        layer.transform,
+        layer.size,
+    );
     let fragment = document.rounded_layout(layer.node).map(|layout| {
         BoxFragment::new(
             scale * local.unwrap_or_default(),
@@ -1059,8 +1303,10 @@ fn open_scope<T>(
         .is_some_and(|group| sink.push_filter(group));
 
     let content_start = sink.content_boundary();
-    if let Some((root, end)) = backdrop_end
-        && let Some(entry) = backdrop_entry(style, frame, layer, space, scale, ratio, root)
+    if plane.is_none()
+        && let Some((root, end)) = backdrop_end
+        && let Some(local) = local
+        && let Some(entry) = backdrop_entry(style, layer, local, space, scale, ratio, root)
     {
         sink.push_backdrop(entry, end, frame);
     }
@@ -1072,12 +1318,14 @@ fn open_scope<T>(
         layer: layer_index,
         base,
         pushed,
+        outer,
         output,
         floor,
         filtered: !effects.filter.0.is_empty(),
         blurred,
+        planar: plane.is_some(),
         content_start,
-        backdrop_root: fades || is_backdrop_root(style),
+        backdrop_root: fades || plane.is_some() || is_backdrop_root(style),
     });
     if scratch.track_transparent
         && scratch.transparent_depth.is_none()
@@ -1106,7 +1354,14 @@ fn open_svg_scope<T>(
     let base = scratch.scopes.last().map_or(0, |scope| scope.base);
     let floor = scratch.scopes.last().and_then(|scope| scope.floor);
     pop_clips_to(sink, scratch, base);
-    let pushed = convert::item_affine(&frame.matrix(layer.transform), layer.size)
+    let pushed = scratch
+        .plan
+        .geometry(
+            frame,
+            scratch.plan.context(Some(layer_index)),
+            layer.transform,
+            layer.size,
+        )
         .and_then(|local| svg::layer_push(document, recorded, scale * local));
     let transparent = if let Some((pushed, transform)) = &pushed {
         let alpha_animation =
@@ -1126,10 +1381,12 @@ fn open_svg_scope<T>(
         layer: layer_index,
         base,
         pushed: 1,
+        outer: 0,
         output: 0,
         floor,
         filtered: false,
         blurred: false,
+        planar: false,
         content_start: 0,
         backdrop_root: false,
     });
@@ -1187,8 +1444,8 @@ fn is_backdrop_root(style: &stylo::properties::ComputedValues) -> bool {
 
 fn backdrop_entry(
     style: &stylo::properties::ComputedValues,
-    frame: &PaintOrder,
     layer: &RenderLayer,
+    local: Affine,
     space: Option<u32>,
     scale: Affine,
     ratio: f64,
@@ -1198,7 +1455,6 @@ fn backdrop_entry(
     if list.is_empty() {
         return None;
     }
-    let local = convert::item_affine(&frame.matrix(layer.transform), layer.size)?;
     let transform = scale * local;
     if !(transform.determinant().is_finite() && transform.determinant() != 0.0) {
         return None;
@@ -1270,13 +1526,44 @@ fn push_output_clips(
         push_clip(sink, scratch, frame, index, scale);
     }
     let link = &clips[innermost];
-    match clip_geometry(frame, link, scale) {
+    match clip_geometry(&scratch.plan, frame, scratch.context(), link, scale) {
         Some((transform, shape)) => {
             sink.push_clip_box(link.space, Fill::NonZero, transform, shape);
         }
         None => sink.push_clip_empty(link.space),
     }
     u32::try_from(scratch.chain.len()).expect("a clip chain is shorter than 2^32 links")
+}
+
+fn plane_group(
+    scratch: &Scratch,
+    frame: &PaintOrder,
+    layer_index: usize,
+    plane: u32,
+    ratio: f64,
+) -> FilterGroup {
+    let record = &scratch.plan.planes[plane as usize];
+    let layer = &frame.layers()[layer_index];
+    let projected = scratch.plane_output[plane as usize];
+    let output = Rect::new(
+        (projected.x0 * ratio).floor(),
+        (projected.y0 * ratio).floor(),
+        (projected.x1 * ratio).ceil(),
+        (projected.y1 * ratio).ceil(),
+    );
+    let output = if is_finite(output) && output.width() >= 1.0 && output.height() >= 1.0 {
+        output
+    } else {
+        Rect::ZERO
+    };
+    let warp = PlaneWarp::new(
+        &record.homography,
+        layer.size,
+        scratch.layer_bounds[layer_index],
+        output,
+        ratio,
+    );
+    FilterGroup::with_plane(output, layer.space, warp)
 }
 
 fn filter_group(
@@ -1356,7 +1643,13 @@ fn close_scope<T>(sink: &mut WalkSink<'_>, scratch: &mut Scratch, painting: Pain
             scale,
         );
     }
-    for _ in 0..scope.pushed + scope.output {
+    for _ in 0..scope.pushed {
+        sink.pop();
+    }
+    if scope.planar {
+        sink.pop_filter(frame);
+    }
+    for _ in 0..scope.outer + scope.output {
         sink.pop();
     }
 }
@@ -1495,7 +1788,7 @@ fn paint_item<T>(
         scratch.contentful = true;
     }
     if attributes && drew {
-        attribute_to_containers(scratch, document, item, local);
+        attribute_to_containers(scratch, document, frame, item);
     }
 }
 
@@ -1520,10 +1813,13 @@ fn contentful_tests<T>(
 fn attribute_to_containers<T>(
     scratch: &mut Scratch,
     document: &Document<T>,
+    frame: &PaintOrder,
     item: &PaintItem,
-    local: Affine,
 ) {
-    let rect = box_bounds(local, item.size, 0.0);
+    let Some(viewport) = convert::item_affine(&frame.matrix(item.transform), item.size) else {
+        return;
+    };
+    let rect = box_bounds(viewport, item.size, 0.0);
     let hits = &mut scratch.container_hits;
     document.for_each_container_root(item.node, |root, marking, painted| {
         hits.push(ContainerHit {
@@ -1869,30 +2165,27 @@ fn push_clip(
         _ => Hold::Everything,
     };
     let clip = &frame.clips()[index];
-    let Some((transform, shape)) = clip_geometry(frame, clip, scale) else {
+    let context = scratch.context();
+    let Some(local) = scratch
+        .plan
+        .geometry(frame, context, clip.transform, clip.rect.size)
+    else {
         sink.push_clip_empty(clip.space);
         return;
     };
-    let shape = match held_shape(frame, clip, hold) {
+    let shape = match held_shape(local, clip, hold) {
         Some(cut) => BoxShape::Rect(cut),
-        None => shape,
+        None => BoxShape::new(clip_rect(clip), &clip.radii),
     };
-    sink.push_clip_box(clip.space, Fill::NonZero, transform, shape);
+    sink.push_clip_box(clip.space, Fill::NonZero, scale * local, shape);
 }
 
-fn held_shape(frame: &PaintOrder, clip: &ClipNode, hold: Hold) -> Option<Rect> {
+fn held_shape(local: Affine, clip: &ClipNode, hold: Hold) -> Option<Rect> {
     let region = match hold {
         Hold::Region(region) => inflate_rect(region, HOLD_SLACK_CSS_PX),
         Hold::Nothing | Hold::Everything => return None,
     };
-    let size = euclid::default::Size2D::new(clip.rect.size.width, clip.rect.size.height);
-    let local = convert::item_affine(&frame.matrix(clip.transform), size)?;
-    let rect = Rect::new(
-        clip.rect.origin.x as f64,
-        clip.rect.origin.y as f64,
-        (clip.rect.origin.x + clip.rect.size.width) as f64,
-        (clip.rect.origin.y + clip.rect.size.height) as f64,
-    );
+    let rect = clip_rect(clip);
     let cut = rect.intersect(affine_rect(local.inverse(), region));
     if !is_finite(cut) {
         return None;
@@ -1943,16 +2236,15 @@ fn clear_of_corners(rect: Rect, radii: &crate::visual::CornerRadii, cut: Rect) -
     })
 }
 
-fn clip_geometry(frame: &PaintOrder, clip: &ClipNode, scale: Affine) -> Option<(Affine, BoxShape)> {
-    let size = euclid::default::Size2D::new(clip.rect.size.width, clip.rect.size.height);
-    let local = convert::item_affine(&frame.matrix(clip.transform), size)?;
-    let rect = Rect::new(
-        clip.rect.origin.x as f64,
-        clip.rect.origin.y as f64,
-        (clip.rect.origin.x + clip.rect.size.width) as f64,
-        (clip.rect.origin.y + clip.rect.size.height) as f64,
-    );
-    Some((scale * local, BoxShape::new(rect, &clip.radii)))
+fn clip_geometry(
+    plan: &CullPlan,
+    frame: &PaintOrder,
+    context: Option<u32>,
+    clip: &ClipNode,
+    scale: Affine,
+) -> Option<(Affine, BoxShape)> {
+    let local = plan.geometry(frame, context, clip.transform, clip.rect.size)?;
+    Some((scale * local, BoxShape::new(clip_rect(clip), &clip.radii)))
 }
 
 fn pop_clips_to(sink: &mut WalkSink<'_>, scratch: &mut Scratch, len: usize) {
@@ -1988,25 +2280,15 @@ fn plan_frame<T>(scratch: &mut Scratch, document: &Document<T>, frame: &PaintOrd
             close(scratch);
         }
         while next_open < layers.len() && layers[next_open].items.start == index {
-            let layer = &layers[next_open];
-            scratch.bounds_acc[next_open] = layer_root_rect(frame, layer).and_then(|rect| {
-                let moves = scratch.layer_moves[next_open];
-                held(
-                    scratch,
-                    frame,
-                    moves,
-                    (layer.clip, layer.space),
-                    next_open,
-                    rect,
-                )
-            });
+            scratch.bounds_acc[next_open] = root_bounds(scratch, frame, next_open);
             scratch.open_layers.push(next_open);
             next_open += 1;
         }
-        let Some(local) = convert::item_affine(&frame.matrix(item.transform), item.size) else {
+        let top = scratch.open_layers.last().copied();
+        let plan = &scratch.plan;
+        let Some(local) = plan.geometry(frame, plan.context(top), item.transform, item.size) else {
             continue;
         };
-        let top = scratch.open_layers.last().copied();
         let admitted = scratch
             .plan
             .admitted_for(frame, item.clip.get(), item.space, top);
@@ -2160,34 +2442,39 @@ fn reset_layers<T>(scratch: &mut Scratch, document: &Document<T>, frame: &PaintO
     scratch.bounds_acc.resize(layers.len(), None);
     scratch.layer_sigma.clear();
     scratch.layer_sigma.extend(
-        layers
-            .iter()
-            .map(|layer| layer_blur_sigma(document, frame, layer)),
+        (0..layers.len()).map(|index| layer_blur_sigma(&scratch.plan, document, frame, index)),
     );
     scratch.layer_live.clear();
     scratch.layer_floored.clear();
-    for layer in layers {
-        let (backdrop, filtered) = match layer.kind {
-            LayerKind::Element => {
-                document
-                    .paint_style(layer.node)
-                    .map_or((false, false), |style| {
-                        let effects = style.get_effects();
-                        (
-                            !effects.backdrop_filter.0.is_empty(),
-                            !effects.filter.0.is_empty(),
-                        )
-                    })
-            }
-            LayerKind::Svg { .. } => (false, false),
+    for (index, layer) in layers.iter().enumerate() {
+        let (backdrop, filtered) = if layer.kind.is_element() {
+            document
+                .paint_style(layer.node)
+                .map_or((false, false), |style| {
+                    let effects = style.get_effects();
+                    (
+                        !effects.backdrop_filter.0.is_empty(),
+                        !effects.filter.0.is_empty(),
+                    )
+                })
+        } else {
+            (false, false)
         };
         scratch.layer_live.push(backdrop);
-        scratch.layer_floored.push(backdrop || filtered);
+        scratch
+            .layer_floored
+            .push(backdrop || filtered || scratch.plan.plane_at(index).is_some());
     }
     scratch.layer_moves.clear();
     scratch
         .layer_moves
-        .extend(layers.iter().map(|layer| moving(frame, layer.space)));
+        .extend(layers.iter().enumerate().map(|(index, layer)| {
+            scratch.plan.context(Some(index)).is_none() && moving(frame, layer.space)
+        }));
+    scratch.plane_output.clear();
+    scratch
+        .plane_output
+        .resize(scratch.plan.planes.len(), Rect::ZERO);
 }
 
 fn close_layer(scratch: &mut Scratch, frame: &PaintOrder, viewport: Rect) {
@@ -2204,28 +2491,42 @@ fn close_layer(scratch: &mut Scratch, frame: &PaintOrder, viewport: Rect) {
     }
     let reach = BLUR_INK_SIGMAS * scratch.layer_sigma[closed];
     let accumulated = scratch.bounds_acc[closed];
+    let (region, region_space) = scratch.plan.region_of(frame, Some(closed), viewport);
     scratch.layer_bounds[closed] = accumulated.map_or(Rect::ZERO, |rect| {
         let rect = inflate_rect(rect, reach);
-        match pull_back(
-            &scratch.plan.slot_windows,
-            frame,
-            Admitted::Region(viewport),
-            None,
-            own,
-        ) {
+        match pull_back(&scratch.plan.slot_windows, frame, region, region_space, own) {
             Admitted::Region(region) => rect.intersect(inflate_rect(region, reach)),
             Admitted::Everything | Admitted::Nothing => rect,
         }
     });
-    if let (Some(bounds), Some(&parent)) = (scratch.bounds_acc[closed], scratch.open_layers.last())
-    {
+    let carried = match scratch.plan.plane_at(closed) {
+        Some(plane) => {
+            let record = &scratch.plan.planes[plane as usize];
+            let projected = accumulated
+                .and_then(|_| plane::project(&record.homography, scratch.layer_bounds[closed]));
+            let (outer, outer_space) =
+                scratch
+                    .plan
+                    .region_of(frame, layers[closed].parent, viewport);
+            scratch.plane_output[plane as usize] = projected.map_or(Rect::ZERO, |projected| {
+                match pull_back(&scratch.plan.slot_windows, frame, outer, outer_space, own) {
+                    Admitted::Region(region) => projected.intersect(region),
+                    Admitted::Nothing => Rect::ZERO,
+                    Admitted::Everything => projected,
+                }
+            });
+            projected
+        }
+        None => accumulated.map(|bounds| inflate_rect(bounds, reach)),
+    };
+    if let (Some(bounds), Some(&parent)) = (carried, scratch.open_layers.last()) {
         let outer = layers[parent].space;
         let within = moves_within(frame, own, outer);
         if let Some(bounds) = into_group(
             scratch,
             frame,
             within,
-            inflate_rect(bounds, reach),
+            bounds,
             (own, layers[closed].clip),
             (outer, parent),
         ) {
@@ -2237,8 +2538,14 @@ fn close_layer(scratch: &mut Scratch, frame: &PaintOrder, viewport: Rect) {
 
 const BLUR_INK_SIGMAS: f64 = 3.0;
 
-fn layer_blur_sigma<T>(document: &Document<T>, frame: &PaintOrder, layer: &RenderLayer) -> f64 {
-    if layer.kind != LayerKind::Element {
+fn layer_blur_sigma<T>(
+    plan: &CullPlan,
+    document: &Document<T>,
+    frame: &PaintOrder,
+    index: usize,
+) -> f64 {
+    let layer = &frame.layers()[index];
+    if !layer.kind.is_element() {
         return 0.0;
     }
     let Some(style) = document.paint_style(layer.node) else {
@@ -2247,7 +2554,12 @@ fn layer_blur_sigma<T>(document: &Document<T>, frame: &PaintOrder, layer: &Rende
     let Some(sigma) = filters::plan(&style.get_effects().filter.0).sigma else {
         return 0.0;
     };
-    let Some(affine) = convert::item_affine(&frame.matrix(layer.transform), layer.size) else {
+    let Some(affine) = plan.geometry(
+        frame,
+        plan.context(Some(index)),
+        layer.transform,
+        layer.size,
+    ) else {
         return 0.0;
     };
     let scaled = f64::from(sigma) * mean_scale(affine);
@@ -2518,8 +2830,28 @@ fn carry(
     pull_back(windows, frame, Admitted::Region(carried), common, into)
 }
 
-fn layer_root_rect(frame: &PaintOrder, layer: &RenderLayer) -> Option<Rect> {
-    let affine = convert::item_affine(&frame.matrix(layer.transform), layer.size)?;
+fn root_bounds(scratch: &Scratch, frame: &PaintOrder, index: usize) -> Option<Rect> {
+    let layer = &frame.layers()[index];
+    let rect = layer_root_rect(&scratch.plan, frame, index)?;
+    let moves = scratch.layer_moves[index];
+    held(
+        scratch,
+        frame,
+        moves,
+        (layer.clip, layer.space),
+        index,
+        rect,
+    )
+}
+
+fn layer_root_rect(plan: &CullPlan, frame: &PaintOrder, index: usize) -> Option<Rect> {
+    let layer = &frame.layers()[index];
+    let affine = plan.geometry(
+        frame,
+        plan.context(Some(index)),
+        layer.transform,
+        layer.size,
+    )?;
     Some(affine_rect(
         affine,
         Rect::new(0.0, 0.0, layer.size.width as f64, layer.size.height as f64),
@@ -4097,6 +4429,208 @@ mod tests {
         assert_eq!(
             clipped_box(&css, "left: 10px; top: 20px;", true),
             [Some(Rect::new(8.0, 18.0, 400.0, 122.0))],
+        );
+    }
+
+    const PLANE_PAGE: &str =
+        "page { display: flex; position: relative; width: 800px; height: 600px; }
+         .clip { display: flex; position: absolute; left: 20px; top: 30px;
+                 width: 400px; height: 300px; overflow: hidden; }
+         .stage { display: flex; position: absolute; left: 50px; top: 40px;
+                  width: 200px; height: 200px; perspective: 300px; }
+         .card { display: flex; position: absolute; left: 50px; top: 50px;
+                 width: 100px; height: 100px; background-color: teal;
+                 transform: rotateY(40deg); }
+         .dot { display: flex; position: absolute; left: 10px; top: 20px;
+                width: 10px; height: 10px; background-color: red; }";
+
+    fn plane_doc(
+        card: &str,
+    ) -> (
+        Doc,
+        crate::tree::document::NodeId,
+        crate::tree::document::NodeId,
+    ) {
+        let mut doc = Doc::with_css(PLANE_PAGE);
+        let root = doc.root;
+        let clip = doc.el(root, "view.clip");
+        let stage = doc.el(clip, "view.stage");
+        let node = doc.el(stage, "view.card");
+        doc.set_inline(node, card);
+        doc.el(node, "view.dot");
+        (doc, stage, node)
+    }
+
+    fn item_locals(doc: &mut Doc) -> Vec<(crate::tree::document::NodeId, Option<Affine>)> {
+        let frame = doc.dom.build_paint_order();
+        let mut scratch = Scratch::default();
+        scratch.plan.resolve_for(&doc.dom, &frame);
+        super::plan_frame(&mut scratch, &doc.dom, &frame);
+        frame
+            .items()
+            .iter()
+            .zip(scratch.item_plan)
+            .map(|(item, local)| (item.node, local))
+            .collect()
+    }
+
+    fn close(a: Affine, b: Affine) -> bool {
+        a.as_coeffs()
+            .iter()
+            .zip(b.as_coeffs())
+            .all(|(a, b)| (a - b).abs() < 1e-4)
+    }
+
+    #[test]
+    fn a_plane_opens_inside_its_output_clips_and_effect_layer_and_holds_its_own_effects() {
+        let (mut doc, _, _) = plane_doc("opacity: 0.5; clip-path: inset(10px); filter: blur(2px);");
+        let (finished, _) = compose(&mut doc);
+        let program = &finished.program;
+        let groups = &finished.filter_groups;
+        let plane = groups
+            .iter()
+            .position(crate::paint::compose::FilterGroup::is_plane)
+            .expect("the card is a plane");
+        let blur = groups
+            .iter()
+            .position(|group| !group.is_plane() && !group.is_backdrop())
+            .expect("and blurs inside it");
+        let at = program
+            .iter()
+            .position(
+                |op| matches!(op, ComposeOp::PushFilter { index } if *index as usize == plane),
+            )
+            .expect("the plane's bracket");
+
+        let ComposeOp::Push {
+            clip_only: false,
+            alpha,
+            ..
+        } = &program[at - 1]
+        else {
+            panic!("the effect layer precedes the bracket");
+        };
+        assert!(
+            (alpha - 0.5).abs() < 1e-6,
+            "and carries the opacity ({alpha})"
+        );
+        let ComposeOp::Push {
+            clip_only: true,
+            transform,
+            ..
+        } = &program[at - 2]
+        else {
+            panic!("the ancestor's overflow clip is outside both");
+        };
+        assert!(
+            close(*transform, Affine::translate((20.0, 30.0))),
+            "in viewport coordinates ({transform:?})",
+        );
+        let ComposeOp::Push {
+            clip_only: true,
+            transform,
+            shape: CapturedShape::Box(_),
+            ..
+        } = &program[at + 1]
+        else {
+            panic!("the clip-path opens first inside the bracket");
+        };
+        assert!(
+            close(*transform, Affine::IDENTITY),
+            "in the plane's own coordinates ({transform:?})",
+        );
+        assert_eq!(
+            groups[blur].parent,
+            Some(u32::try_from(plane).expect("few groups")),
+            "the blur nests inside the plane",
+        );
+        assert!(
+            groups[blur].ops.start > groups[plane].ops.start
+                && groups[blur].ops.end < groups[plane].ops.end,
+            "and its range inside the plane's",
+        );
+        assert!(
+            matches!(program[groups[plane].ops.end as usize + 1], ComposeOp::Pop),
+            "the effect layer closes right after the plane",
+        );
+        let warp = groups[plane].plane().expect("a plane record");
+        assert!(warp.fit.is_some(), "the card has a three-corner fit");
+        let (width, height) = warp.bake_size();
+        assert!(width > 100 && height > 100, "the bake holds the card");
+        assert!(
+            groups[plane].rect.width() > 10.0 && groups[plane].rect.height() > 10.0,
+            "and the output rect its projection ({:?})",
+            groups[plane].rect,
+        );
+    }
+
+    #[test]
+    fn content_inside_a_plane_is_placed_in_the_planes_coordinates() {
+        let (mut doc, _, card) = plane_doc("");
+        let locals = item_locals(&mut doc);
+        let own = locals
+            .iter()
+            .find(|(node, _)| *node == card)
+            .and_then(|(_, local)| *local)
+            .expect("the card encodes");
+        assert!(
+            close(own, Affine::IDENTITY),
+            "the root is the plane ({own:?})"
+        );
+        let dot = locals
+            .iter()
+            .rev()
+            .find_map(|(_, local)| *local)
+            .expect("the dot encodes");
+        assert!(
+            close(dot, Affine::translate((10.0, 20.0))),
+            "and its child sits at its own offset in it ({dot:?})",
+        );
+
+        let (mut doc, _, card) = plane_doc("overflow: scroll;");
+        let frame = doc.dom.build_paint_order();
+        let world = frame.matrix(
+            frame
+                .items()
+                .iter()
+                .find(|item| item.node == card)
+                .expect("the card paints")
+                .transform,
+        );
+        let fit = crate::paint::convert::item_affine(&world, Size2D::new(100.0, 100.0))
+            .expect("in front of the eye");
+        let own = item_locals(&mut doc)
+            .into_iter()
+            .find(|(node, _)| *node == card)
+            .and_then(|(_, local)| local)
+            .expect("the card encodes");
+        assert!(
+            close(own, fit),
+            "a plane with a scroller inside paints in viewport space ({own:?} vs {fit:?})",
+        );
+        let (finished, _) = compose(&mut doc);
+        assert!(
+            finished.filter_groups.is_empty(),
+            "and brackets nothing, so no plane group with inner motion exists",
+        );
+    }
+
+    #[test]
+    fn a_plane_wholly_outside_the_viewport_encodes_nothing() {
+        let (mut doc, stage, card) = plane_doc("");
+        doc.set_inline(stage, "left: 2000px;");
+        let locals = item_locals(&mut doc);
+        assert!(
+            locals
+                .iter()
+                .filter(|(node, _)| *node == card)
+                .all(|(_, local)| local.is_none()),
+            "the card is culled",
+        );
+        let (finished, _) = compose(&mut doc);
+        assert!(
+            finished.filter_groups.is_empty(),
+            "and its plane opens no bracket",
         );
     }
 }

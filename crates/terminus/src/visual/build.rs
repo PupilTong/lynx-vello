@@ -34,7 +34,9 @@ use super::box_tree::{BoxVisits, Visits};
 use super::curves::TransformTrack;
 use super::frame::MAX_MOVING_EXTENT_VIEWPORTS;
 use super::geometry::{inner_radii, resolve_corner_radii};
-use super::transform::{ContextMatrix, ParentPerspective, as_translation, same_bits};
+use super::transform::{
+    ContextMatrix, ParentPerspective, as_translation, is_projective, same_bits,
+};
 use super::{
     AnimationSlot, AutoBox, ClipNode, ClipPathNode, CornerRadii, FrameBuffers, ItemTransform,
     LayerKind, OptIndex, PaintItem, PaintItemKind, PaintOrder, RenderLayer, ScrollSlot, SnapSlot,
@@ -611,9 +613,9 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
             Size2D::new(layout.size.width, layout.size.height)
         };
         let context = ContextMatrix::of(values, size, offset_in_parent, parent_perspective);
-        let world = context
-            .with_list(&values.get_box().transform)
-            .then(parent_world);
+        let local = context.with_list(&values.get_box().transform);
+        let world = local.then(parent_world);
+        let plane = is_projective(&local) && world.is_invertible();
         let own_animation = {
             let layout = self.rounded(root);
             allocate_animation_slot(
@@ -651,7 +653,7 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
             &world,
             size,
             (box_space, seed.current.clip),
-            self.node(root).animates_opacity(),
+            (self.node(root).animates_opacity(), plane),
         );
         let clip_path_state = self.open_clip_path(root, values, &world, size, box_space, layer);
 
@@ -852,9 +854,10 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
         world: &Transform3D<f32>,
         size: Size2D<f32>,
         (space, clip): (Option<u32>, Option<usize>),
-        force_group: bool,
+        (force_group, plane): (bool, bool),
     ) -> Option<usize> {
-        if !force_group && !stacking::needs_group_rendering(values) {
+        let group = force_group || stacking::needs_group_rendering(values);
+        if !group && !plane {
             return None;
         }
         let start = self.items.len();
@@ -868,7 +871,11 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
             space,
             clip,
             items: start..start,
-            kind: LayerKind::Element,
+            kind: if plane {
+                LayerKind::Plane { group }
+            } else {
+                LayerKind::Element
+            },
         });
         let index = self.layers.len() - 1;
         self.current_layer = Some(index);

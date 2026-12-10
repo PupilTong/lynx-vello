@@ -180,15 +180,23 @@ impl ContextMatrix {
     }
 }
 
-pub(crate) fn planar(matrix: &Transform3D<f32>) -> Affine {
+pub(crate) fn planar<T: Copy + Into<f64>>(matrix: &Transform3D<T>) -> Affine {
     Affine::new([
-        f64::from(matrix.m11),
-        f64::from(matrix.m12),
-        f64::from(matrix.m21),
-        f64::from(matrix.m22),
-        f64::from(matrix.m41),
-        f64::from(matrix.m42),
+        matrix.m11.into(),
+        matrix.m12.into(),
+        matrix.m21.into(),
+        matrix.m22.into(),
+        matrix.m41.into(),
+        matrix.m42.into(),
     ])
+}
+
+#[expect(
+    clippy::float_cmp,
+    reason = "exactly the entries an affine matrix leaves at 0 and 1"
+)]
+pub(crate) fn is_projective(matrix: &Transform3D<f32>) -> bool {
+    matrix.m14 != 0.0 || matrix.m24 != 0.0 || matrix.m44 != 1.0
 }
 
 fn individual_translate(translate: &Translate, border_box: Size2D<f32>) -> Transform3D<f32> {

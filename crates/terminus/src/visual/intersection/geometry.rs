@@ -490,7 +490,7 @@ impl Carry {
     }
 }
 
-fn map_rect(matrix: &Transform3D<f32>, rect: &Rect<f32>) -> Option<Rect<f32>> {
+pub(crate) fn map_rect(matrix: &Transform3D<f32>, rect: &Rect<f32>) -> Option<Rect<f32>> {
     if is_translation(matrix) {
         return Some(rect.translate(Vector2D::new(matrix.m41, matrix.m42)));
     }

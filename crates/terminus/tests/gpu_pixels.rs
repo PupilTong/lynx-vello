@@ -2269,3 +2269,254 @@ fn targets_on_two_threads_draw_their_own_bitmaps() {
     });
     drop(first);
 }
+
+const PLANE_CSS: &str = "page { display: flex; position: relative; width: 200px; height: 200px; }
+     .clip { display: flex; position: absolute; left: 0px; top: 0px;
+             width: 100px; height: 200px; overflow: hidden; }
+     .stage { display: flex; position: absolute; left: 0px; top: 0px;
+              width: 200px; height: 200px; perspective: 200px; }
+     .card { display: flex; position: absolute; left: 40px; top: 40px;
+             width: 120px; height: 120px; background-color: #0000ff;
+             transform: rotateY(50deg); }
+     .half { display: flex; position: absolute; left: 0px; top: 0px;
+             width: 60px; height: 120px; background-color: #ff0000; }";
+
+fn plane_doc(card: &str, clipped: bool) -> Doc {
+    let mut doc = Doc::with_css_sized(PLANE_CSS, 200.0, 200.0);
+    let root = doc.root;
+    let holder = if clipped { doc.el(root, "clip") } else { root };
+    let stage = doc.el(holder, "stage");
+    let node = doc.el(stage, "card");
+    doc.dom.set_inline_style(node, card);
+    doc.el(node, "half");
+    doc
+}
+
+fn painted(pixels: &[u8], x: u32, y: u32) -> bool {
+    pixel(pixels, 200, x, y)[1] < 128
+}
+
+fn row_span(pixels: &[u8], y: u32) -> (u32, u32) {
+    let left = (0..200)
+        .find(|&x| painted(pixels, x, y))
+        .expect("the row crosses the card");
+    let right = (0..200)
+        .rev()
+        .find(|&x| painted(pixels, x, y))
+        .expect("the row crosses the card");
+    (left, right)
+}
+
+fn reach(pixels: &[u8], x: u32, rows: impl Iterator<Item = u32>) -> u32 {
+    let mut count = 0;
+    for y in rows {
+        if !painted(pixels, x, y) {
+            break;
+        }
+        count += 1;
+    }
+    count
+}
+
+fn has_plane(doc: &Doc) -> bool {
+    doc.dom
+        .committed_frame()
+        .expect("render leaves a committed frame retained")
+        .filter_groups()
+        .iter()
+        .any(terminus::link::FilterGroup::is_plane)
+}
+
+#[test]
+fn a_card_under_perspective_paints_its_true_trapezoid() {
+    let mut gpu = headless("a_card_under_perspective_paints_its_true_trapezoid");
+    let mut doc = plane_doc("", false);
+    let pixels = render_filtered(&mut gpu, &mut doc, 200);
+    assert!(has_plane(&doc), "the card is a plane group");
+
+    let (left, right) = row_span(&pixels, 100);
+    assert!(
+        left < 100 && right > 100 && right - left > 60,
+        "the card spans the middle row ({left}..{right})",
+    );
+    let height = |x: u32| reach(&pixels, x, (0..100).rev()) + reach(&pixels, x, 100..200);
+    for x in [
+        left + 3,
+        left + (right - left) / 4,
+        100,
+        right - (right - left) / 4,
+        right - 3,
+    ] {
+        let up = reach(&pixels, x, (0..100).rev());
+        let down = reach(&pixels, x, 100..200);
+        assert!(
+            up.abs_diff(down) <= 1,
+            "the true projection is symmetric about the perspective origin's row at x {x} \
+             ({up} up, {down} down); the three-corner parallelogram is not",
+        );
+    }
+    let (near, far) = (
+        height(left + 3).max(height(right - 3)),
+        height(left + 3).min(height(right - 3)),
+    );
+    assert!(
+        near > far + 30,
+        "the edge turned toward the eye is taller ({near} vs {far})",
+    );
+
+    let red = pixel(&pixels, 200, 96, 100);
+    let blue = pixel(&pixels, 200, 104, 100);
+    assert!(
+        red[0] > 200 && red[2] < 60,
+        "the child's half stays on its side of the card's midline ({red:?})",
+    );
+    assert!(
+        blue[2] > 200 && blue[0] < 60,
+        "and the card shows past it ({blue:?})",
+    );
+    for x in [left + 2, 98] {
+        let up = (0..100)
+            .rev()
+            .take_while(|&y| pixel(&pixels, 200, x, y)[0] > 128 && painted(&pixels, x, y))
+            .count();
+        let column = reach(&pixels, x, (0..100).rev());
+        assert!(
+            up.abs_diff(column as usize) <= 2,
+            "the child fills the card's column at x {x} ({up} of {column})",
+        );
+    }
+}
+
+#[test]
+fn a_plane_inside_an_overflow_hidden_ancestor_is_cut_by_its_clip() {
+    let mut gpu = headless("a_plane_inside_an_overflow_hidden_ancestor_is_cut_by_its_clip");
+    let mut whole = plane_doc("", false);
+    let reference = render_filtered(&mut gpu, &mut whole, 200);
+    let mut doc = plane_doc("", true);
+    let pixels = render_filtered(&mut gpu, &mut doc, 200);
+    assert!(has_plane(&doc), "the card is a plane group");
+    assert!(
+        painted(&reference, 110, 100),
+        "the card reaches past the clip"
+    );
+    for y in (60..140).step_by(10) {
+        assert_eq!(
+            pixel(&pixels, 200, 110, y),
+            WHITE,
+            "the clip cuts the projected card at y {y}",
+        );
+        assert_eq!(
+            pixel(&pixels, 200, 90, y),
+            pixel(&reference, 200, 90, y),
+            "and keeps it inside the clip at y {y}",
+        );
+    }
+}
+
+#[test]
+fn a_plane_with_opacity_fades_its_projection_as_one_group() {
+    let mut gpu = headless("a_plane_with_opacity_fades_its_projection_as_one_group");
+    let mut doc = plane_doc("opacity: 0.5", false);
+    let pixels = render_filtered(&mut gpu, &mut doc, 200);
+    assert!(has_plane(&doc), "the card is a plane group");
+    let [r, g, b, _] = pixel(&pixels, 200, 110, 100);
+    assert!(
+        (124..=132).contains(&r) && (124..=132).contains(&g) && b >= 253,
+        "half blue over white ({r}, {g}, {b})",
+    );
+    let [r, g, b, _] = pixel(&pixels, 200, 90, 100);
+    assert!(
+        r >= 253 && (124..=132).contains(&g) && (124..=132).contains(&b),
+        "the child fades with it, not twice ({r}, {g}, {b})",
+    );
+}
+
+#[test]
+fn a_plane_with_a_blur_blurs_inside_its_projection() {
+    let mut gpu = headless("a_plane_with_a_blur_blurs_inside_its_projection");
+    let mut sharp = plane_doc("", false);
+    let reference = render_filtered(&mut gpu, &mut sharp, 200);
+    let mut doc = plane_doc("filter: blur(4px)", false);
+    let pixels = render_filtered(&mut gpu, &mut doc, 200);
+    let frame = doc.dom.committed_frame().expect("a committed frame");
+    let groups = frame.filter_groups();
+    assert!(
+        groups.iter().any(terminus::link::FilterGroup::is_plane)
+            && groups.iter().any(|group| group.sigma > 0.0),
+        "a plane group and the blur inside it",
+    );
+    let [r, _, b, _] = pixel(&pixels, 200, 100, 100);
+    assert!(
+        r > 60 && b > 60,
+        "red and blue mix across the child's edge ({r}, {b})",
+    );
+    let (left, right) = row_span(&reference, 100);
+    assert!(
+        painted_any(&pixels, left - 2, 100) && painted_any(&pixels, right + 2, 100),
+        "and the card's ink spreads past its sharp outline",
+    );
+}
+
+fn painted_any(pixels: &[u8], x: u32, y: u32) -> bool {
+    pixel(pixels, 200, x, y) != WHITE
+}
+
+#[test]
+fn a_plane_under_a_scrolled_ancestor_composes_at_a_second_offset() {
+    use terminus::link::Vector2D;
+
+    let mut gpu = headless("a_plane_under_a_scrolled_ancestor_composes_at_a_second_offset");
+    let mut doc = Doc::with_css_sized(
+        &format!(
+            "{PLANE_CSS}
+             .scroller {{ display: flex; flex-direction: column; position: absolute;
+                          left: 0px; top: 0px; width: 200px; height: 200px;
+                          overflow: scroll; }}
+             .spacer {{ display: flex; flex-shrink: 0; width: 200px; height: 40px; }}
+             .scroller .stage {{ position: relative; flex-shrink: 0; }}
+             .tail {{ display: flex; flex-shrink: 0; width: 200px; height: 400px; }}"
+        ),
+        200.0,
+        200.0,
+    );
+    let root = doc.root;
+    let scroller = doc.el(root, "scroller");
+    doc.el(scroller, "spacer");
+    let stage = doc.el(scroller, "stage");
+    let card = doc.el(stage, "card");
+    doc.el(card, "half");
+    doc.el(scroller, "tail");
+    doc.dom.render();
+    assert!(has_plane(&doc), "the card is a plane group");
+    let frame = doc
+        .dom
+        .committed_frame()
+        .expect("render leaves a committed frame retained");
+
+    gpu.forget_filters();
+    let mut at = |offset: f32, generation: u64| {
+        let offset_of = |_: &terminus::link::ScrollSlot| Some(Vector2D::new(0.0, offset));
+        let filtered: Vec<Option<terminus::link::Texture>> = gpu
+            .prepare_filters(&frame, &[], &[], &offset_of, generation, None, Color::WHITE)
+            .expect("the plane bakes")
+            .to_vec();
+        let mut scene = DisplayList::new();
+        frame.compose_into(&mut scene, &[], &filtered, &[], &offset_of, None);
+        gpu.render(&scene, 200, 200, Color::WHITE)
+            .expect("headless render")
+    };
+    let resting = at(0.0, 0);
+    let moved = at(30.0, 1);
+    assert!(painted(&resting, 110, 140), "the card shows at offset 0");
+    for y in (30..170).step_by(7) {
+        for x in (20..180).step_by(9) {
+            let expected = pixel(&resting, 200, x, y + 30);
+            let actual = pixel(&moved, 200, x, y);
+            assert!(
+                expected.iter().zip(actual).all(|(a, b)| a.abs_diff(b) <= 2),
+                "({x}, {y}) at offset 30 reads {actual:?} where offset 0 read {expected:?} \
+                 30 px lower",
+            );
+        }
+    }
+}
