@@ -103,7 +103,6 @@ pub(crate) fn dispatch(
     frontend: &Frontend,
     request: &Request,
 ) {
-    let document: &LynxDocument = document;
     let id = request.id;
     let events = &mut |event: Event<'_>| write_event(frontend, event);
     match request.method.as_str() {
@@ -112,7 +111,7 @@ pub(crate) fn dispatch(
             frontend.result(id, &json!({}));
         }
         "DOM.disable" => {
-            state.disable();
+            state.disable(Some(document));
             frontend.result(id, &json!({}));
         }
         "DOM.getDocument" => match request
@@ -186,6 +185,10 @@ pub(crate) fn dispatch(
         ),
         _ => frontend.not_found(request),
     }
+}
+
+pub(crate) fn detach(state: &mut DomAgent, document: Option<&mut LynxDocument>) {
+    state.disable(document);
 }
 
 pub(crate) fn document_changed(

@@ -98,10 +98,9 @@ impl MainThreadRuntime {
         {
             let mut slot = self.slot.borrow_mut();
             slot.devtools = None;
-            overlay::detach(
-                &mut session.overlay.borrow_mut(),
-                &mut DevtoolsDocument(&mut slot),
-            );
+            let mut document = DevtoolsDocument(&mut slot);
+            overlay::detach(&mut session.overlay.borrow_mut(), &mut document);
+            dom::detach(&mut session.dom.borrow_mut(), document.document());
         }
         runtime::detach(&mut session.runtime.borrow_mut(), &self.core);
         target::detach(self.workers.devtools_auto_attach());

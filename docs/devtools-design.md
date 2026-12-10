@@ -52,6 +52,15 @@ desktop application (CDP inside the DebugRouter envelope).
    `devtools` feature depends on `terminus`'s. The Lynx tag rename
    (`lynx_tag`) is not part of the `terminus` interface: `bobcat-core` applies
    it where it writes a node.
+10. **Devtools stays on `bobcat-main`, and the tree notes which nodes
+    changed** (ruled 2026-12-10). The page session and every domain read the
+    `Document` on its thread, as Chromium's agents run on the renderer main
+    thread (§3). Devtools does not use the accessibility mirror or the
+    observer thread; `docs/observer-design.md`, "devtools stays on
+    `bobcat-main`", records the version that did and why it was withdrawn.
+    With the `devtools` feature, `terminus` notes the ids of changed nodes
+    while a frontend holds a document, and the `DOM` comparison visits only
+    those (§5.2).
 
 ## 3. What browsers do
 
@@ -270,10 +279,18 @@ after the session was dropped.
   `commit_if_dirty`, and at the start of every page message job, only while
   `DOM` is enabled and a document was sent. It compares the known nodes with
   the document. A moved child is
-  reported as removed and then inserted. No probe is added to the tree mutation
-  functions (`crates/terminus/src/tree/document.rs`), to the Element PAPI or to
-  the realm epilogue. While attached, the cost per call is one map lookup per
-  known node and an attribute comparison per known element.
+  reported as removed and then inserted. Nothing is added to the Element PAPI
+  or to the realm epilogue.
+- The comparison visits only the nodes that changed (§2 item 10). With the
+  feature, the seven places where `terminus` changes a node's children,
+  attributes, text or shadow root note the node's id in a list
+  (`crates/terminus/src/devtools/touched.rs`), from `DOM.getDocument` until
+  `DOM.disable` or the detach; outside that time each place tests one
+  `Option`. A comparison takes the list and visits the known nodes in it and
+  the known nodes above them. Ids are noted, not the changes: several writes
+  to one node give one event, and the values are read where they are. The
+  first version compared every known node after every commit, a cost linear
+  in what the frontend had open.
 
 ### 5.3 CSS
 
@@ -359,14 +376,17 @@ host-function dispatch, which now reads the arguments inside each arm of its
 `match` instead of before it.
 
 **Feature on, view created without the switch or not attached.** No
-instruction is added on a per-node or per-property path. Per commit, per paint
+instruction is added to style, layout or paint per node or per property. Each
+place that changes a node's children, attributes, text or shadow root tests
+one `Option` (the record of touched nodes, §5.2). Per commit, per paint
 walk and per input event it adds the `Option` checks below. What remains:
 
 | Site | Cost |
 | --- | --- |
 | `ViewSources`, `LynxView` | one field each |
 | `ToMain`, `WorkerMessage` | one boxed variant each, never sent; a compile-time assertion beside each keeps `ToMain` at most 96 bytes and `WorkerMessage` at most 56 on 64-bit targets |
-| Tree mutation, Element PAPI, realm epilogue, `LynxView::pump` | nothing |
+| Tree mutation: a child linked or unlinked, a node freed, a shadow root attached, an attribute or a text set | one `Option` check each (`TreeArenas::touched`) |
+| Element PAPI, realm epilogue, `LynxView::pump` | nothing |
 | Realm creation | one console tap allocated (`Rc<ConsoleTap>`); no function registered |
 | `logScriptMessage`, `reportScriptError` | one flag read per call |
 | An error the realm reports (`policy::report`) | one read of the owner's tap and one flag read |
@@ -426,7 +446,15 @@ thread, calls `send` for what it reads and writes what its sink receives.
   owns its views.
 - **A serializer written as built-in script in the debugged realm.** Ruling 3:
   page script can replace built-ins, and getters and Proxy traps would run.
-- **Probes in the tree mutation path.** They cost every page.
+- **Probes in the tree mutation path that report each change.** Rejected for
+  the first version because they cost every page. Since 2026-12-10 the tree
+  notes ids, in code compiled only with the feature and behind one `Option`
+  check while no frontend holds a document (§5.2); the changes themselves are
+  still found by the comparison at commit.
+- **The page session and the `DOM` domain on the observer thread, over the
+  accessibility mirror** (built, then withdrawn by ruling on 2026-12-10).
+  `docs/observer-design.md`, "devtools stays on `bobcat-main`", lists what it
+  bought and what it cost.
 - **A highlight drawn by the `Painter`.** It needs a node-to-rectangle query on
   the committed frame and a route to the embedder thread.
 - **Restoring the console methods at `Runtime.disable` or detach** (rejected

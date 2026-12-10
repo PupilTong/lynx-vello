@@ -8,6 +8,7 @@
 pub(crate) mod css;
 pub(crate) mod dom;
 pub(crate) mod overlay;
+pub(crate) mod touched;
 
 #[cfg(test)]
 #[cfg_attr(coverage_nightly, coverage(off))]

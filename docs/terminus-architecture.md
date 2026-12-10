@@ -2511,8 +2511,19 @@ they return (`crates/bobcat-core/docs/devtools.md`).
   them. `document_changed` compares the record with the document in two
   top-down passes, removals and then insertions, and hands each difference to
   the caller's sink as a `dom::Event`; a moved child is therefore removed and
-  then inserted. Nothing is recorded in the tree's mutation functions, and the
-  comparison does nothing until a document was requested.
+  then inserted. The comparison visits only what changed: between
+  `get_document` and `disable` the document keeps a list of touched node ids
+  (`devtools/touched.rs`, `TreeArenas::touched`), noted where a child is
+  linked or unlinked (the parent), where a node is freed while linked (its
+  parent), where a shadow root is attached (the host) and where an attribute
+  or a text is set (the node), each beside the observation's test at the same
+  place. `document_changed` takes the list and visits the known nodes in it
+  and the known nodes above them; with an empty list it returns at once. Ids
+  are noted and not the changes, so several writes to one node give one event
+  and no value is copied. Outside that time each of those places tests one
+  `Option`. The list and the observation are separate: neither reads or
+  changes the other, and devtools does not use the `Mirror` (user ruling
+  2026-12-10, `docs/observer-design.md`, "devtools stays on `bobcat-main`").
   `dom::get_box_model` and `dom::get_node_for_location` read the last layout
   and the retained frame and need no agent.
 - `css` is three stateless lookups over `Document::computed_style_entries` and

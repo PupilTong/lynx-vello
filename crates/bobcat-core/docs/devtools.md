@@ -74,7 +74,7 @@ dependency.
 | `devtools/target.rs` | `Target` domain, `AutoAttach`, `LiveWorker` |
 | `devtools/runtime.rs` | `Runtime` domain: `dispatch`, `detach`, `RuntimeState`, `ConsoleTap`, `ConsoleCall`, the console install and hook; tests in `devtools/runtime/tests.rs` |
 | `devtools/runtime/remote.rs` | RemoteObjects, previews, property descriptors, the object table (`Mirror`, `ObjectTable`, `RemoteObject`, `by_value`) |
-| `devtools/dom.rs` | `DOM` domain: the parameters, the JSON writers of terminus's `dom::Node`, `dom::Event` and `dom::BoxModel`, `FRAME_ID`, the commit hook body (`document_changed`), `node` and `server` (also used by `css.rs` and `overlay.rs`); tests in `devtools/dom/tests.rs` |
+| `devtools/dom.rs` | `DOM` domain: the parameters, the JSON writers of terminus's `dom::Node`, `dom::Event` and `dom::BoxModel`, `FRAME_ID`, the commit hook body (`document_changed`), `detach`, `node` and `server` (also used by `css.rs` and `overlay.rs`); tests in `devtools/dom/tests.rs` |
 | `devtools/css.rs` | `CSS` domain: the parameters and the protocol's style and rule shapes; tests in `devtools/css/tests.rs` |
 | `devtools/overlay.rs` | `Overlay` domain: the parameters, `dispatch`, the input hook body `input_event`, `detach` and `Routes`; tests in `devtools/overlay/tests.rs` |
 | `devtools/worker.rs` | `WorkerDevtools`/`WorkerOp` (the `WorkerMessage::Devtools` payload), `WorkerSession`, `handle` |
@@ -181,6 +181,7 @@ pub(crate) fn dispatch(state: &mut DomAgent, document: &mut LynxDocument,
                        frontend: &Frontend, request: &Request);
 pub(crate) fn document_changed(state: &mut DomAgent, document: &mut LynxDocument,
                                frontend: &Frontend);
+pub(crate) fn detach(state: &mut DomAgent, document: Option<&mut LynxDocument>); // DomAgent::disable
 pub(super) fn node(bits: u64) -> Result<NodeId, Error>; // -32000 Could not find node with given id
 pub(super) fn server(error: terminus::link::devtools::Error) -> Error; // -32000 with the error's text
 ```
@@ -253,8 +254,9 @@ they run no script.
 
 | Site | Feature on, nothing attached | Attached |
 | --- | --- | --- |
-| `DocumentSlot::commit_flush`, right after its first `commit()`; `commit_if_dirty`, right after `commit()` in the `needs_render` branch → `devtools_document_changed` → `dom::document_changed` | one `Option` check (`DocumentSlot::devtools`) | the `Weak` upgrade, a `try_borrow_mut` of the DOM state, and the comparison of "Changes" below, which runs only while `DOM` is enabled and a document was sent |
+| `DocumentSlot::commit_flush`, right after its first `commit()`; `commit_if_dirty`, right after `commit()` in the `needs_render` branch → `devtools_document_changed` → `dom::document_changed` | one `Option` check (`DocumentSlot::devtools`) | the `Weak` upgrade, a `try_borrow_mut` of the DOM state, and the comparison of "Changes" below, which runs only while `DOM` is enabled and a document was sent, and visits only the nodes noted since the last one |
 | start of every page message job → the same function | no job runs | the same |
+| the seven places where `terminus` changes a node's children, attributes, text or shadow root → `TreeArenas::note_touched` (`crates/terminus/src/tree/arena.rs`) | one `Option` check (`TreeArenas::touched`) | the same until `DOM.getDocument`; from then until `DOM.disable` or the detach, the node's id pushed to a list, unless it equals the last id pushed |
 | `MainThreadRuntime::deliver_input_event` entry → `devtools_takes_input` → `overlay::input_event`; `true` returns with no delivery | one `Option` check (`MainThreadRuntime::devtools`) | inspect mode off: the `Option` check, `try_borrow_mut` of the overlay agent and of the document slot, and one `Option` check in `OverlayAgent::input_event`, which answers `false` |
 | `DocumentSlot::routes_given` → `Routes::routes` | one inlined `bool` read (`Routes::inspecting`), which answers `false` | inspect mode off: the same; on: the name compared with the three entries of `INSPECT_EVENTS` |
 | `logScriptMessage` / `reportScriptError` (`realm/mod.rs`, `install_diagnostics`) → `ConsoleTap::message` | one `Cell<bool>` read per call | the same until `Runtime.enable`; then `ConsoleTap::message` |
@@ -267,13 +269,14 @@ they run no script.
 `commit_flush`'s second `commit()`, made at boot after the painter binding
 while the job is parked on it, is not followed by the DOM hook.
 
-Nothing is added to tree mutation, the Element PAPI, the realm epilogue,
-`LynxView::pump`, `ViewNotice`, `EngineEvent` or the `Painter`. Fields added:
+Nothing is added to the Element PAPI, the realm epilogue, `LynxView::pump`,
+`ViewNotice`, `EngineEvent` or the `Painter`; tree mutation gets the `Option`
+check of the table's third row. Fields added:
 `ViewSources::devtools`, `LynxView::devtools`, `DocumentSlot::{devtools,
 devtools_routes}`, `MainThreadRuntime::devtools`, `RealmCore::console`,
 `RealmNames::console`, `ShadowRealmHook::console`, `ViewWorkers::devtools`,
 `WorkerRealm::devtools`, `Page::console`, `Worker::console`, and in `terminus`
-`Document::node_highlight`. Trait method added: `RealmOwner::console`.
+`Document::node_highlight` and `TreeArenas::touched`. Trait method added: `RealmOwner::console`.
 Variants added: `Scene::Devtools`, `ToMain::Devtools`, `WorkerMessage::Devtools`,
 `JobKind::Devtools` (`"devtools"`, Lynx task type `native_func_task`),
 `EngineError::{DevtoolsDisabled, DevtoolsAttached}`, and in the bridge
@@ -427,7 +430,9 @@ Files: `devtools/dom.rs`, `devtools/dom/tests.rs`.
   each node the frontend was told about to what it was sent: a text node its data; every other node its attributes, its
   shadow root, and either the list of child ids sent (`Children::Sent`) or, when the children
   were not sent, their count (`Children::Count`). `DOM.enable` creates an empty `Known`;
-  `DOM.getDocument` replaces it with a new one, so it also enables; `DOM.disable` drops it.
+  `DOM.getDocument` replaces it with a new one, so it also enables, and turns the document's
+  record of touched nodes on; `DOM.disable` and the detach (`dom::detach`) drop it and turn the
+  record off.
 
 Methods:
 
@@ -460,9 +465,19 @@ Changes:
 - Found only in `document_changed`, which runs after the commit of `commit_flush` and of
   `commit_if_dirty` and at the start of every page message job, and calls
   `DomAgent::document_changed`: only while enabled and after a document was sent, it compares
-  `Known` with the document and hands each difference to this crate's writer as a `dom::Event`. Nothing is added to tree mutation,
-  the Element PAPI or the realm epilogue.
-- Pass 1, top-down over the known tree: `attributeRemoved` then `attributeModified` for an
+  `Known` with the document and hands each difference to this crate's writer as a `dom::Event`.
+  Nothing is added to the Element PAPI or the realm epilogue.
+- The comparison is bounded by the document's record of touched nodes
+  (`crates/terminus/src/devtools/touched.rs`). While the record is on, `terminus` notes a node's
+  id when a child is linked to it or unlinked from it, when a child still linked to it is freed,
+  when a shadow root is attached to it, and when one of its attributes or its text is set.
+  `DomAgent::document_changed` takes the noted ids and visits, in the two passes below, only the
+  known nodes among them and the known nodes above those; with no noted id it returns at once. A
+  change that noted no id would not be reported. The record is separate from the accessibility
+  observation (`Document::observe`): neither reads or changes the other, and no devtools code
+  runs on `bobcat-observer` (user ruling 2026-12-10, `docs/observer-design.md`, "devtools stays
+  on `bobcat-main`").
+- Pass 1, top-down over the visited part of the known tree: `attributeRemoved` then `attributeModified` for an
   element's attribute changes; `characterDataModified` for a text change;
   `childNodeCountUpdated` for a parent whose children were not sent and whose count changed. For
   a parent whose children were sent, `childNodeRemoved {parentNodeId, nodeId}` for each child
@@ -475,8 +490,10 @@ Changes:
   preceding child (0 for the first). A moved node is therefore reported as removed and then
   inserted, and each `previousNodeId` is known when it is named.
 - Nothing is reported for a node the frontend was never told about.
-- Cost per call: one map lookup per known node, an attribute comparison per known element, and,
-  for a sent parent whose child list changed, one hash map of the new child positions.
+- Cost per call: one map lookup per noted id; then, for each noted node that is known and each
+  known node above it, one map lookup, an attribute comparison for an element, and, for a sent
+  parent whose child list changed, one hash map of the new child positions. Before 2026-12-10
+  every known node was visited after every commit. Neither cost has been measured.
 
 Geometry (reads of the last layout; nothing flushes):
 
@@ -601,7 +618,7 @@ Files: `devtools/css.rs`, `devtools/css/tests.rs`.
   session is owned by `WorkerRealm` (declared before `core`). Host functions hold only the
   `ConsoleTap`, which holds no `quickjs` value. The route table holds weak senders, so a session
   that outlives its view keeps no worker channel open. Detach (`devtools_detach`): the overlay's
-  `detach`, the runtime's `detach`, `target::detach` (auto-attach off, routed workers told to
+  `detach`, the `DOM` domain's `detach`, the runtime's `detach`, `target::detach` (auto-attach off, routed workers told to
   detach), then the session drops.
 - **Re-entrancy.** Each domain's state on the page is its own `RefCell`. A `Runtime` request
   holds only the runtime state while script runs, so a flush and commit inside it reach the DOM
