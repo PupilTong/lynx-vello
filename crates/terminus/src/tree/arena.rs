@@ -751,11 +751,9 @@ impl DocumentLayoutState {
         if self.index.len() < slots {
             self.index.resize(slots, NO_ENTRY);
         }
-        if self.entries.is_empty() {
-            self.entries.reserve_exact(elements);
-        } else {
+        if self.entries.capacity() < elements {
             self.entries
-                .reserve(elements.saturating_sub(self.entries.len()));
+                .reserve_exact(elements + elements / 4 - self.entries.len());
         }
     }
 
@@ -1158,27 +1156,54 @@ mod tests {
     }
 
     #[test]
-    fn a_first_layout_files_its_entries_into_one_reservation() {
+    fn a_first_layout_files_its_entries_into_one_reservation_with_headroom() {
         let mut document = crate::tree::document::Document::new(
             crate::tree::document::tests::device(),
             "page",
             (),
         );
         let root = document.document_element().id();
-        for _ in 0..100 {
-            let view = document.create_element("view", ());
-            document.append_child(root, view);
-            let text = document.create_element("text", ());
-            document.append_child(view, text);
-            let run = document.create_text_node("run", ());
-            document.append_child(text, run);
-        }
+        let add_views = |document: &mut crate::tree::document::Document<()>, count: usize| {
+            for _ in 0..count {
+                let view = document.create_element("view", ());
+                document.append_child(root, view);
+                let text = document.create_element("text", ());
+                document.append_child(view, text);
+                let run = document.create_text_node("run", ());
+                document.append_child(text, run);
+            }
+        };
+        add_views(&mut document, 100);
         document.layout();
 
         let elements = document.arenas().live_elements();
         let entries = &document.layout_state().entries;
         assert!(entries.len() > 100 && entries.len() <= elements);
-        assert_eq!(entries.capacity(), elements, "one exact reservation");
+        let (filed, reserved) = (entries.len(), entries.capacity());
+        assert_eq!(
+            reserved,
+            elements + elements / 4,
+            "one reservation with a quarter of headroom"
+        );
+
+        add_views(&mut document, 10);
+        document.layout();
+        let entries = &document.layout_state().entries;
+        assert!(entries.len() > filed);
+        assert_eq!(
+            entries.capacity(),
+            reserved,
+            "elements within the headroom file into the same reservation"
+        );
+
+        add_views(&mut document, 100);
+        document.layout();
+        let elements = document.arenas().live_elements();
+        assert_eq!(
+            document.layout_state().entries.capacity(),
+            elements + elements / 4,
+            "past the headroom the reservation grows to the elements and a quarter, not double"
+        );
     }
 
     #[test]
