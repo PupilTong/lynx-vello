@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 820" width="1280" height="820">
+<defs><marker id="head" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0,0 L9,4 L0,8 z" fill="#1f2328"/></marker><marker id="head-red" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0,0 L9,4 L0,8 z" fill="#cf222e"/></marker></defs>
+<rect x="0" y="0" width="1280" height="820" fill="#ffffff"/>
+<text x="24" y="34" font-family="sans-serif" font-size="18" fill="#1f2328" font-weight="bold" text-anchor="start" xml:space="preserve">After: terminus answers the three domains in typed Rust; bobcat-core parses and writes the JSON</text>
+<rect x="20" y="52" width="600" height="700" rx="6" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.2"/>
+<text x="36" y="76" font-family="sans-serif" font-size="13" fill="#57606a" font-weight="bold" text-anchor="start" xml:space="preserve">crates/bobcat-core, feature devtools: the CDP text interface</text>
+<rect x="660" y="52" width="600" height="700" rx="6" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.2"/>
+<text x="676" y="76" font-family="sans-serif" font-size="13" fill="#57606a" font-weight="bold" text-anchor="start" xml:space="preserve">crates/terminus, feature devtools: the Rust CDP interface</text>
+<rect x="36" y="92" width="568" height="98" rx="6" fill="#dafbe1" stroke="#1a7f37" stroke-width="1.2"/>
+<text x="50" y="114" font-family="sans-serif" font-size="13.5" fill="#1f2328" font-weight="bold" text-anchor="start" xml:space="preserve">Session, Target, Runtime</text>
+<text x="50" y="134" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">PageSession: envelope, routing by domain, the sink</text>
+<text x="50" y="151" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">Target, Runtime and Console: realms and workers</text>
+<text x="50" y="168" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">devtools/protocol.rs  Request, Error, Frontend</text>
+<rect x="36" y="208" width="568" height="200" rx="6" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+<text x="50" y="230" font-family="sans-serif" font-size="13.5" fill="#1f2328" font-weight="bold" text-anchor="start" xml:space="preserve">DOM domain: JSON only</text>
+<text x="482.0" y="230" font-family="monospace" font-size="11.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">devtools/dom.rs</text>
+<text x="50" y="250" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">serde params -&gt; NodeId, NonZeroU32 depth</text>
+<text x="50" y="267" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">Serialize for dom::Node; json! for events, BoxModel</text>
+<text x="50" y="284" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">adds nodeType, localName, backendNodeId, frameId</text>
+<text x="50" y="301" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">lynx_tag on an element's nodeName</text>
+<text x="50" y="318" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">devtools::Error -&gt; protocol::Error::server(text)</text>
+<text x="50" y="335" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">every existing test of the three domains is unchanged</text>
+<circle cx="36" cy="208" r="11" fill="#cf222e"/><text x="36" y="212.5" font-family="sans-serif" font-size="13" fill="#ffffff" font-weight="bold" text-anchor="middle" xml:space="preserve">2</text>
+<rect x="36" y="426" width="568" height="116" rx="6" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+<text x="50" y="448" font-family="sans-serif" font-size="13.5" fill="#1f2328" font-weight="bold" text-anchor="start" xml:space="preserve">CSS domain: JSON only</text>
+<text x="482.0" y="448" font-family="monospace" font-size="11.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">devtools/css.rs</text>
+<text x="50" y="468" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">serde params</text>
+<text x="50" y="485" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">selectorList, matchingSelectors, origin strings</text>
+<rect x="36" y="560" width="568" height="150" rx="6" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+<text x="50" y="582" font-family="sans-serif" font-size="13.5" fill="#1f2328" font-weight="bold" text-anchor="start" xml:space="preserve">Overlay domain: JSON and routing</text>
+<text x="453.2" y="582" font-family="monospace" font-size="11.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">devtools/overlay.rs</text>
+<text x="50" y="602" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">serde params -&gt; HighlightConfig, InspectMode</text>
+<text x="50" y="619" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">Routes over overlay::INSPECT_EVENTS</text>
+<text x="50" y="636" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">passes Option&lt;&amp;mut Document&gt;: a page may have none yet</text>
+<rect x="676" y="92" width="568" height="98" rx="6" fill="#ddf4ff" stroke="#0969da" stroke-width="1.6"/>
+<text x="690" y="114" font-family="sans-serif" font-size="13.5" fill="#1f2328" font-weight="bold" text-anchor="start" xml:space="preserve">devtools::Error</text>
+<text x="1122.0" y="114" font-family="monospace" font-size="11.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">devtools/mod.rs</text>
+<text x="690" y="134" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">NodeNotFound, BackendNodeNotFound, NotAnElement,</text>
+<text x="690" y="151" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">DocumentNotRequested, NoNodeAtLocation, NoBoxModel</text>
+<text x="690" y="168" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">Display gives the message texts main sends today</text>
+<circle cx="676" cy="92" r="11" fill="#cf222e"/><text x="676" y="96.5" font-family="sans-serif" font-size="13" fill="#ffffff" font-weight="bold" text-anchor="middle" xml:space="preserve">3</text>
+<rect x="676" y="208" width="568" height="200" rx="6" fill="#ddf4ff" stroke="#0969da" stroke-width="1.6"/>
+<text x="690" y="230" font-family="sans-serif" font-size="13.5" fill="#1f2328" font-weight="bold" text-anchor="start" xml:space="preserve">devtools::dom</text>
+<text x="1122.0" y="230" font-family="monospace" font-size="11.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">devtools/dom.rs</text>
+<text x="690" y="250" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">DomAgent: enable, disable, get_document,</text>
+<text x="690" y="267" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">  request_child_nodes, document_changed, knows,</text>
+<text x="690" y="284" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">  push_nodes_by_backend_ids_to_frontend</text>
+<text x="690" y="301" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">get_box_model, get_node_for_location</text>
+<text x="690" y="318" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">Node&lt;'d&gt;, Event&lt;'d&gt;, BoxModel</text>
+<text x="690" y="335" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">events leave through &amp;mut dyn FnMut(Event&lt;'_&gt;)</text>
+<text x="690" y="352" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">reads Document&lt;T&gt;; no serde</text>
+<rect x="676" y="426" width="568" height="116" rx="6" fill="#ddf4ff" stroke="#0969da" stroke-width="1.6"/>
+<text x="690" y="448" font-family="sans-serif" font-size="13.5" fill="#1f2328" font-weight="bold" text-anchor="start" xml:space="preserve">devtools::css</text>
+<text x="1122.0" y="448" font-family="monospace" font-size="11.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">devtools/css.rs</text>
+<text x="690" y="468" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">get_computed_style_for_node</text>
+<text x="690" y="485" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">get_inline_styles_for_node</text>
+<text x="690" y="502" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">get_matched_styles_for_node -&gt; MatchedStylesForNode</text>
+<rect x="676" y="560" width="568" height="150" rx="6" fill="#ddf4ff" stroke="#0969da" stroke-width="1.6"/>
+<text x="690" y="582" font-family="sans-serif" font-size="13.5" fill="#1f2328" font-weight="bold" text-anchor="start" xml:space="preserve">devtools::overlay</text>
+<text x="1093.2" y="582" font-family="monospace" font-size="11.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">devtools/overlay.rs</text>
+<text x="690" y="602" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">OverlayAgent: set_inspect_mode, input_event,</text>
+<text x="690" y="619" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">  disable, is_inspecting</text>
+<text x="690" y="636" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">highlight_node, hide_highlight</text>
+<text x="690" y="653" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">HighlightConfig, InspectMode, Event, INSPECT_EVENTS</text>
+<text x="690" y="670" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">over Document::set_node_highlight, unchanged</text>
+<line x1="604" y1="308" x2="676" y2="308" stroke="#cf222e" stroke-width="1.6" marker-end="url(#head-red)"/>
+<line x1="604" y1="484" x2="676" y2="484" stroke="#cf222e" stroke-width="1.6" marker-end="url(#head-red)"/>
+<line x1="604" y1="635" x2="676" y2="635" stroke="#cf222e" stroke-width="1.6" marker-end="url(#head-red)"/>
+<circle cx="640.0" cy="292" r="11" fill="#cf222e"/><text x="640.0" y="296.5" font-family="sans-serif" font-size="13" fill="#ffffff" font-weight="bold" text-anchor="middle" xml:space="preserve">1</text>
+<text x="640.0" y="768" font-family="sans-serif" font-size="13" fill="#cf222e" font-weight="normal" text-anchor="middle" xml:space="preserve">Across the red arrows only typed Rust values pass. terminus gains no dependency.</text>
+<rect x="24" y="776" width="22" height="14" rx="6" fill="#ddf4ff" stroke="#0969da" stroke-width="1.6"/>
+<text x="54" y="788" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">new in terminus</text>
+<rect x="173.0" y="776" width="22" height="14" rx="6" fill="#dafbe1" stroke="#1a7f37" stroke-width="1.6"/>
+<text x="203.0" y="788" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">unchanged in this PR</text>
+<rect x="357.0" y="776" width="22" height="14" rx="6" fill="#ffffff" stroke="#8c959f" stroke-width="1.6"/>
+<text x="387.0" y="788" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">bobcat-core files that keep only JSON and routing</text>
+</svg>

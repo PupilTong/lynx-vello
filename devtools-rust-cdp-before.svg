@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 820" width="1280" height="820">
+<defs><marker id="head" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0,0 L9,4 L0,8 z" fill="#1f2328"/></marker><marker id="head-red" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0,0 L9,4 L0,8 z" fill="#cf222e"/></marker></defs>
+<rect x="0" y="0" width="1280" height="820" fill="#ffffff"/>
+<text x="24" y="34" font-family="sans-serif" font-size="18" fill="#1f2328" font-weight="bold" text-anchor="start" xml:space="preserve">Before: bobcat-core holds the logic of the DOM, CSS and Overlay domains beside their JSON</text>
+<rect x="20" y="52" width="600" height="700" rx="6" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.2"/>
+<text x="36" y="76" font-family="sans-serif" font-size="13" fill="#57606a" font-weight="bold" text-anchor="start" xml:space="preserve">crates/bobcat-core, feature devtools</text>
+<rect x="660" y="52" width="600" height="700" rx="6" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.2"/>
+<text x="676" y="76" font-family="sans-serif" font-size="13" fill="#57606a" font-weight="bold" text-anchor="start" xml:space="preserve">crates/terminus, feature devtools</text>
+<rect x="36" y="92" width="568" height="98" rx="6" fill="#dafbe1" stroke="#1a7f37" stroke-width="1.2"/>
+<text x="50" y="114" font-family="sans-serif" font-size="13.5" fill="#1f2328" font-weight="bold" text-anchor="start" xml:space="preserve">Session, Target, Runtime</text>
+<text x="50" y="134" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">PageSession: envelope, routing by domain, the sink</text>
+<text x="50" y="151" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">Target, Runtime and Console: realms and workers</text>
+<text x="50" y="168" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">devtools/protocol.rs  Request, Error, Frontend</text>
+<rect x="36" y="208" width="568" height="200" rx="6" fill="#ffebe9" stroke="#cf222e" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="50" y="230" font-family="sans-serif" font-size="13.5" fill="#1f2328" font-weight="bold" text-anchor="start" xml:space="preserve">DOM domain</text>
+<text x="482.0" y="230" font-family="monospace" font-size="11.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">devtools/dom.rs</text>
+<text x="50" y="250" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">serde params, json! results and events</text>
+<text x="50" y="267" font-family="sans-serif" font-size="12.5" fill="#cf222e" font-weight="normal" text-anchor="start" xml:space="preserve">Known: the nodes the frontend was told about</text>
+<text x="50" y="284" font-family="sans-serif" font-size="12.5" fill="#cf222e" font-weight="normal" text-anchor="start" xml:space="preserve">describe, push_children, push_path</text>
+<text x="50" y="301" font-family="sans-serif" font-size="12.5" fill="#cf222e" font-weight="normal" text-anchor="start" xml:space="preserve">remove_changed / insert_changed: the comparison</text>
+<text x="50" y="318" font-family="sans-serif" font-size="12.5" fill="#cf222e" font-weight="normal" text-anchor="start" xml:space="preserve">box_model: border, padding, margin quads</text>
+<text x="50" y="335" font-family="sans-serif" font-size="12.5" fill="#cf222e" font-weight="normal" text-anchor="start" xml:space="preserve">node at a location: hit test, text -&gt; parent</text>
+<text x="50" y="352" font-family="sans-serif" font-size="12.5" fill="#cf222e" font-weight="normal" text-anchor="start" xml:space="preserve">the message texts of the document's errors</text>
+<text x="50" y="369" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">lynx_tag, FRAME_ID</text>
+<circle cx="36" cy="208" r="11" fill="#cf222e"/><text x="36" y="212.5" font-family="sans-serif" font-size="13" fill="#ffffff" font-weight="bold" text-anchor="middle" xml:space="preserve">1</text>
+<rect x="36" y="426" width="568" height="116" rx="6" fill="#ffebe9" stroke="#cf222e" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="50" y="448" font-family="sans-serif" font-size="13.5" fill="#1f2328" font-weight="bold" text-anchor="start" xml:space="preserve">CSS domain</text>
+<text x="482.0" y="448" font-family="monospace" font-size="11.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">devtools/css.rs</text>
+<text x="50" y="468" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">serde params, CDP JSON shapes</text>
+<text x="50" y="485" font-family="sans-serif" font-size="12.5" fill="#cf222e" font-weight="normal" text-anchor="start" xml:space="preserve">element lookup, "Node is not an Element"</text>
+<text x="50" y="502" font-family="sans-serif" font-size="12.5" fill="#cf222e" font-weight="normal" text-anchor="start" xml:space="preserve">ancestor walk for the inherited entries</text>
+<rect x="36" y="560" width="568" height="150" rx="6" fill="#ffebe9" stroke="#cf222e" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="50" y="582" font-family="sans-serif" font-size="13.5" fill="#1f2328" font-weight="bold" text-anchor="start" xml:space="preserve">Overlay domain</text>
+<text x="453.2" y="582" font-family="monospace" font-size="11.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">devtools/overlay.rs</text>
+<text x="50" y="602" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">serde params: HighlightConfig, Rgba, mode string</text>
+<text x="50" y="619" font-family="sans-serif" font-size="12.5" fill="#cf222e" font-weight="normal" text-anchor="start" xml:space="preserve">inspect state; which input events it takes</text>
+<text x="50" y="636" font-family="sans-serif" font-size="12.5" fill="#cf222e" font-weight="normal" text-anchor="start" xml:space="preserve">highlight on pointerdown / pointermove</text>
+<text x="50" y="653" font-family="sans-serif" font-size="12.5" fill="#cf222e" font-weight="normal" text-anchor="start" xml:space="preserve">inspectNodeRequested on pointerup</text>
+<text x="50" y="670" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">Routes: input-event routing registration</text>
+<rect x="676" y="208" width="568" height="200" rx="6" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+<text x="690" y="230" font-family="sans-serif" font-size="13.5" fill="#1f2328" font-weight="bold" text-anchor="start" xml:space="preserve">Document&lt;T&gt;</text>
+<text x="690" y="250" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">get, is_connected, child_ids, attributes, text</text>
+<text x="690" y="267" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">shadow_root, shadow_root_mode</text>
+<text x="690" y="284" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">bounding_client_rect, rounded_layout</text>
+<text x="690" y="301" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">elements_from_point</text>
+<text x="690" y="318" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">computed_style_entries</text>
+<rect x="676" y="426" width="568" height="116" rx="6" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+<text x="690" y="448" font-family="sans-serif" font-size="13.5" fill="#1f2328" font-weight="bold" text-anchor="start" xml:space="preserve">Matched styles</text>
+<text x="1114.8" y="448" font-family="monospace" font-size="11.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">style/matched.rs</text>
+<text x="690" y="468" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">Document::matched_styles -&gt; MatchedStyles</text>
+<text x="690" y="485" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">inline block, presentational hints, matched rules</text>
+<rect x="676" y="560" width="568" height="150" rx="6" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+<text x="690" y="582" font-family="sans-serif" font-size="13.5" fill="#1f2328" font-weight="bold" text-anchor="start" xml:space="preserve">Node highlight</text>
+<text x="1100.4" y="582" font-family="monospace" font-size="11.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">paint/highlight.rs</text>
+<text x="690" y="602" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start" xml:space="preserve">Document::set_node_highlight(Option&lt;NodeHighlight&gt;)</text>
+<text x="690" y="619" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">drawn by the next commit's paint walk</text>
+<line x1="604" y1="308" x2="676" y2="308" stroke="#cf222e" stroke-width="1.6" marker-end="url(#head-red)"/>
+<line x1="604" y1="484" x2="676" y2="484" stroke="#cf222e" stroke-width="1.6" marker-end="url(#head-red)"/>
+<line x1="604" y1="635" x2="676" y2="635" stroke="#cf222e" stroke-width="1.6" marker-end="url(#head-red)"/>
+<text x="640.0" y="768" font-family="sans-serif" font-size="13" fill="#cf222e" font-weight="normal" text-anchor="middle" xml:space="preserve">The logic in red reads only terminus data and is written in bobcat-core, beside the JSON.</text>
+<rect x="24" y="776" width="22" height="14" rx="6" fill="#ffebe9" stroke="#cf222e" stroke-width="1.6" stroke-dasharray="6 4"/>
+<text x="54" y="788" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">moves in this PR</text>
+<rect x="180.0" y="776" width="22" height="14" rx="6" fill="#dafbe1" stroke="#1a7f37" stroke-width="1.6"/>
+<text x="210.0" y="788" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">unchanged in this PR</text>
+<rect x="364.0" y="776" width="22" height="14" rx="6" fill="#ffffff" stroke="#8c959f" stroke-width="1.6"/>
+<text x="394.0" y="788" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start" xml:space="preserve">existing terminus API, unchanged</text>
+</svg>
