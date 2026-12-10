@@ -27,20 +27,20 @@ imports an internal build-tool entry point.
 Both commands set `NODE_ENV` explicitly so the fixture matrix and compiler
 use the same mode.
 
-The default build produces eight native production pages, three native development
-variants and thirty web pages. Each native environment has its own
-compilation, so its lazy chunks cannot be shared with another test page.
+The default build produces thirty-nine production pages and three development
+variants, all web bundles. Each environment has its own compilation, so its
+lazy chunks cannot be shared with another test page.
 
 | Environment | Fixture behavior |
 | --- | --- |
-| `lynx-react-lazy` | Lazy/Suspense, a BTS effect and child CSS |
-| `lynx-react-lazy-sync` | First-screen sync import and event-triggered import |
-| `lynx-react-lazy-nested` | Nested async/sync imports, shared BTS module and CSS |
-| `lynx-react-reload` | State, effect cleanup, host/BTS reload and entry counter |
-| `lynx-react-data-processor` | Synchronous default/named processors and data updates |
-| `lynx-react-global-props` | Reactive global props, initial state and clicks |
-| `lynx-react-list` | A forty-cell `<list>`, and a tap that removes three cells and appends one |
-| `lynx-react-native`, `web-react-bts-query` | Ref fields, typed dataset, scoped query and native props |
+| `web-react-lazy` | Lazy/Suspense, a BTS effect and child CSS |
+| `web-react-lazy-sync` | First-screen sync import and event-triggered import |
+| `web-react-lazy-nested` | Nested async/sync imports, shared BTS module and CSS |
+| `web-react-reload` | State, effect cleanup, host/BTS reload and entry counter |
+| `web-react-data-processor` | Synchronous default/named processors and data updates |
+| `web-react-global-props` | Reactive global props, initial state and clicks |
+| `web-react-list` | A forty-cell `<list>`, and a tap that removes three cells and appends one |
+| `web-react-bts-query` | Ref fields, typed dataset, scoped query and native props |
 | `web-basic-bindtap` | Event delivery and state updates |
 | `web-basic-class-selector`, `web-basic-performance-large-css` | CSS decoding and rendered cards |
 | `web-basic-mts-run-on-main-thread`, `web-basic-mts-run-on-background` | Worklets and main-thread refs |
@@ -67,13 +67,13 @@ compilation, so its lazy chunks cannot be shared with another test page.
 | `web-react-set-shared-data`, `web-react-get-shared-data` | web-core-e2e's `api-setSharedData` and `api-getSharedData`, copied: the first card's effect stores `green` under `color` with `lynx.setSharedData` and paints its own `getSharedData`; a tap on the second, an orange 100px view, paints what `getSharedData('color')` reads. Booted as two views of one group by `crates/bobcat-source/tests/reactlynx_runtime.rs`, which is web-core-e2e's `api-shared-context` |
 | `web-css-custom-sections` | A 100px red `.page` card whose bundle also carries two `encoding: 'CSS'` custom sections, `CSS` (`CSS.css`) and `A &/中` (`named.css`). No ReactLynx build writes such a web card today (a lazy bundle's CSS goes into its `StyleInfo` on the web target), so `scripts/css-custom-sections.ts` adds them through the template plugin's public `beforeEncode` hook; `@lynx-js/web-core/encode` then writes them as the `CustomSectionsStyleInfo` section (label 7, lynx-stack#4138). Decoded by `crates/bobcat-source/tests/decode_web_bundle.rs` |
 
-Development builds select `lynx-react-reload`, `lynx-react-global-props` and
-`lynx-react-lazy-nested`, retaining the compiler's default HMR client and asset
+Development builds select `web-react-reload`, `web-react-global-props` and
+`web-react-lazy-nested`, retaining the compiler's default HMR client and asset
 prefix. Select a single environment through the CLI:
 
 ```sh
-pnpm --filter reactlynx-test-fixtures build:production --environment lynx-react-lazy
-pnpm --filter reactlynx-test-fixtures build:development --environment lynx-react-reload
+pnpm --filter reactlynx-test-fixtures build:production --environment web-react-lazy
+pnpm --filter reactlynx-test-fixtures build:development --environment web-react-reload
 pnpm --filter reactlynx-test-fixtures build:production --environment web-react-bts-query
 ```
 
@@ -85,41 +85,29 @@ is consumed.
 ## Outputs
 
 Outputs live only in ignored `dist/`; compiled bundles and provenance must not
-be committed. Native pages retain `dist/<fixture>/<fixture>.lynx.bundle` and
-`dist/<fixture>/async/*`. Development directory names append `-development`.
-Web pages are `dist/<fixture>/<fixture>.web-<fixture>.bundle`.
+be committed. Pages are `dist/<fixture>/<fixture>.web-<fixture>.bundle`, and a
+page's lazy bundles are in a subdirectory of `dist/<fixture>/` whose name
+Rsbuild owns. Development directory names append `-development`.
 
-The shared `scripts/lynx-bytecode.ts` hook disables BTS manifest bytecode without
-changing the native page layout. The existing fixture-only adapter in
-`scripts/source-bundles.ts` registers Rsbuild completion hooks. For native
-pages it reads the compiler input retained by `DEBUG=lynx` and repacks the
-original MTS/BTS source into external custom sections using `@lynx-js/tasm`.
-It replaces the page's bytecode container, preserves emitted lazy bundle bytes
-and leaves web output unchanged, except for `web-css-custom-sections`, whose
-two custom sections `scripts/css-custom-sections.ts` adds before encoding.
-`DEBUG=lynx` also retains MTS source inside lazy bundles; these fixtures
-exercise source evaluation, not native bytecode.
+Every page is web compiler output, unchanged except for
+`web-css-custom-sections`, whose two custom sections
+`scripts/css-custom-sections.ts` adds before encoding. Both build scripts set
+`DEBUG=lynx`, which changes the compiler's main-thread output; the tests were
+written against that output.
 
-The encoder is pinned to `@lynx-js/tasm@0.0.53`. A workspace override keeps the
-compiler and repacker on that same version; the previous encoder cannot target
-engine 4.1.0. The hook still relies on the pinned compiler's debug `tasm.json`
-format, which should be checked when upgrading the toolchain.
-
-Each environment writes `dist/<output-directory>.provenance.json` with its actual
-source dependencies, compiler versions and bundle hashes. Native records also
-include source-section hashes, the original page hash and its public path.
-Chunk names may change with paths, compiler versions and development hashes;
-consumers should use the provenance map instead of guessing filenames.
+`scripts/source-bundles.ts` registers Rsbuild completion hooks. Each
+environment writes `dist/<output-directory>.provenance.json` with its actual
+source dependencies, compiler versions and bundle hashes. Chunk names may
+change with paths, compiler versions and development hashes; consumers should
+use the provenance map instead of guessing filenames.
 
 Historical 3.5/native-example and QueryComponent generators are removed. This
 workspace targets the selected 4.1.0/default-options fixtures only.
 
 The final build hook writes `dist/index.rs` from all provenance records.
 `fixtures.rs` includes that generated registry for native/Wasm tests and
-benchmarks, so consumers use the compiler's actual chunk names and public paths.
+benchmarks, so consumers use the compiler's actual chunk names.
 Run the fixture build before `cargo test`, `cargo clippy --all-targets` or
 benchmark compilation; CI does the same. Generated JS, bundles and the registry
 stay out of version control.
 
-Lazy fixtures remain available as source inputs for later work. Their external
-bundle loading is not part of the current runtime integration suite.

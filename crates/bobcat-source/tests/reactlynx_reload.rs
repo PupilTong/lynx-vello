@@ -148,8 +148,6 @@ async fn bts_reload_keeps_its_callback_alive_across_component_cleanup_and_remoun
 struct Observed {
     booted: bool,
     messages: Vec<String>,
-    expect_missing_websocket: bool,
-    missing_websocket_warnings: usize,
 }
 
 struct ReloadView {
@@ -159,15 +157,14 @@ struct ReloadView {
 }
 
 async fn prepare_view(before_background: bool, development: bool) -> ReloadView {
-    let input = Url::parse("app:///react-reload.lynx.bundle").unwrap();
-    let page = PageSource::from_native_bundle(
+    let input = Url::parse("app:///react-reload.web.bundle").unwrap();
+    let page = PageSource::from_bytes(
         &input,
         if development {
             fixtures::fixture("react-reload-development").page
         } else {
             fixtures::fixture("react-reload").page
         },
-        "react-reload__main-thread",
     )
     .unwrap();
     let resources = Resources::new(ResourcesConfig::default(), || {});
@@ -212,10 +209,7 @@ async fn verify_reload(before_background: bool, development: bool) {
         mut painter,
         released,
     } = prepare_view(before_background, development).await;
-    let mut observed = Observed {
-        expect_missing_websocket: development,
-        ..Observed::default()
-    };
+    let mut observed = Observed::default();
     wait_pixel(
         &mut view,
         &mut painter,
@@ -288,10 +282,6 @@ async fn verify_reload(before_background: bool, development: bool) {
             .iter()
             .any(|message| message == "reload-cleanup 2")
     );
-    assert_eq!(
-        observed.missing_websocket_warnings,
-        usize::from(development)
-    );
 }
 
 fn tap(painter: &mut Painter) {
@@ -321,12 +311,6 @@ async fn wait_pixel(
                     observed.booted = true;
                 }
                 EngineEvent::ConsoleMessage { message, .. } => observed.messages.push(message),
-                EngineEvent::ScriptReported { level, message, .. }
-                    if observed.expect_missing_websocket && level == "warn"
-                        && message.contains("WebSocket is not found. Please use Lynx >= 2.16 or consider using a polyfill.") =>
-                {
-                    observed.missing_websocket_warnings += 1;
-                }
                 other => panic!("reload failed: {other:?}"),
             }
         }

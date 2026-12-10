@@ -53,7 +53,7 @@ one that can see whether the result fits the rest of the tree.
 ## Skill
 
 [`.claude/skills/lynx-template-format`](.claude/skills/lynx-template-format/SKILL.md)
-— byte-level `.web.bundle`/`.lynx.bundle`/XML knowledge over
+— byte-level `.web.bundle`/XML knowledge over
 `crates/bobcat-source`; triggers automatically for format work.
 
 ## Mirrors

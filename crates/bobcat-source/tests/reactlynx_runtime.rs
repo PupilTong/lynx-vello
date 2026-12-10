@@ -20,12 +20,7 @@ const DEVICE: bobcat_core::DeviceSize = bobcat_core::DeviceSize::new(393.0, 727.
 
 async fn boot(bytes: &[u8], name: &str) {
     let input = Url::parse(&format!("app:///{name}")).unwrap();
-    let page = if name == "react-native.lynx.bundle" {
-        PageSource::from_native_bundle(&input, bytes, "react-native__main-thread")
-    } else {
-        PageSource::from_bytes(&input, bytes)
-    }
-    .expect("decode compiled card");
+    let page = PageSource::from_bytes(&input, bytes).expect("decode compiled card");
     let resources = Resources::new(ResourcesConfig::default(), || {});
     page.register_with(&resources);
     boot_registered(page.view_sources(SCREEN, DEVICE, "en-US"), resources, name).await;
@@ -80,65 +75,6 @@ async fn real_web_cards_boot_without_lynx_core() {
         "basic-class-selector.web.bundle",
     )
     .await;
-}
-
-#[tokio::test]
-async fn real_native_card_boots_without_lynx_core() {
-    boot(
-        fixtures::fixture("react-native").page,
-        "react-native.lynx.bundle",
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn real_native_background_runs_from_its_preserved_custom_section() {
-    let bytes = fixtures::fixture("react-native").page;
-    let page = PageSource::from_native_bundle(
-        &Url::parse("app:///custom-section-native.lynx.bundle").unwrap(),
-        bytes,
-        "react-native__main-thread",
-    )
-    .unwrap();
-    let template = bobcat_source::native::decode(bytes).unwrap();
-    let key = template
-        .custom_sections
-        .as_ref()
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .keys()
-        .find(|key| key.contains("background."))
-        .unwrap();
-    let resources = Resources::new(ResourcesConfig::default(), || {});
-    page.register_with(&resources);
-    let mut sources = page.view_sources(SCREEN, DEVICE, "en-US");
-    let entry = serde_json::to_string(sources.background_entry.as_ref().unwrap()).unwrap();
-    let key = serde_json::to_string(key).unwrap();
-    let bootstrap = format!(
-        r"
-        import {{lynx}} from 'bobcat:bts-runtime';
-        const original = lynx.requireModule;
-        let loaded = false;
-        lynx.requireModule = function(path, ...args) {{
-            if (path !== '/app-service.js') return original(path, ...args);
-            lynx.requireModule = original;
-            loaded = true;
-            return lynx.loadScript({key}, {{}});
-        }};
-        await import({entry});
-        if (!loaded) throw Error('custom-section bootstrap did not run');
-    "
-    );
-    resources
-        .register(
-            "app:///custom-bts.js",
-            bootstrap.into_bytes(),
-            Some("text/javascript"),
-        )
-        .unwrap();
-    sources.background_entry = Some("app:///custom-bts.js".to_owned());
-    boot_registered(sources, resources, "native custom-section BTS").await;
 }
 
 #[tokio::test]

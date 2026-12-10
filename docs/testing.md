@@ -20,9 +20,9 @@ inputs, named degenerate cases, a coverage floor) and
 `crates/bobcat-source/tests/decode_web_bundle.rs` (an 8000-level archive, a
 populated 64-level tree on a 256 KiB caller stack, the 65-level rejection, real
 fixtures on native and Wasm) pin them. This is deliberately not a fuzzer. See
-`docs/source-architecture.md` and `crates/bobcat-source/tests/conversion.rs`
-for the native parser's Lepus/CSS recursion bounds, overlapping-payload
-rejection and CSS fallback expansion cap.
+`docs/source-architecture.md` and the tests in
+`crates/bobcat-source/src/custom_style.rs` for the recursion and expansion
+caps on a legacy JSON named stylesheet's `{{--name}}` fallbacks.
 
 The SVG image parse (`terminus`'s `ImageEvent::parse_document`, over
 `roxmltree`) is an external-byte boundary too, and it does not hold that

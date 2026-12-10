@@ -1470,16 +1470,17 @@ fn a_registered_bundle_body_answers_through_its_modules_default_export() {
         r"import 'bobcat:worker'; import 'bobcat:timers';
         import { lynx, __BobcatRegisterBundle } from 'bobcat:bts-runtime';
         __BobcatRegisterBundle('https://cdn.test/app/x.web.bundle');
-        postMessage(JSON.stringify(lynx.requireModule('/app-service.js')));
+        const exports = lynx.requireModule('/app-service.js');
+        postMessage(JSON.stringify({...exports, init: typeof exports.init}));
     ",
     );
     let (url, completion) = group.views[0].source();
     assert_eq!(url, "https://cdn.test/app/x.web.bundle/app-service.js");
     completion.complete(Ok(LoadedSource::Module {
         source: format!(
-            "{}export default {{init: ({{tt}}) => ({{\
-             card: typeof tt.define, entry: globalThis.globDynamicComponentEntry, \
-             runtime: typeof lynx.getNativeApp}})}};",
+            "{}export default {{init: () => 'called', \
+             card: typeof lynxCoreInject.tt.define, entry: globalThis.globDynamicComponentEntry, \
+             runtime: typeof lynx.getNativeApp}};",
             crate::esm::BTS_CHUNK_PREAMBLE
         )
         .into(),
@@ -1487,8 +1488,8 @@ fn a_registered_bundle_body_answers_through_its_modules_default_export() {
     }));
     assert_eq!(
         group.message(0),
-        wire(r#"{"card":"function","entry":"__Card__","runtime":"function"}"#),
-        "the body's module default-exported the object the card starts from"
+        wire(r#"{"init":"function","card":"function","entry":"__Card__","runtime":"function"}"#),
+        "the body's default export is the answer, an `init` it carries uncalled"
     );
 }
 
@@ -1546,7 +1547,7 @@ fn require_module_async_runs_each_shape_after_its_source_arrives_and_requests_it
     let mut group = Group::new();
     group.start(&bts_bundle(
         r"
-        for (const path of ['/data.json', '/config', '/init.js', '/raw.js', '/chunk.js']) {
+        for (const path of ['/data.json', '/config', '/module.js', '/raw.js', '/chunk.js']) {
             let inside = true;
             lynx.requireModuleAsync(path, (error, exports) =>
                 postMessage(JSON.stringify([path, inside, error, exports])));
@@ -1557,9 +1558,9 @@ fn require_module_async_runs_each_shape_after_its_source_arrives_and_requests_it
     ));
     assert_eq!(group.message(0), wire("called"));
     let preamble = crate::esm::BTS_CHUNK_PREAMBLE;
-    let init = format!(
-        "{preamble}export default {{init: ({{tt}}) => ({{card: typeof tt.define, \
-         entry: globDynamicComponentEntry, runtime: typeof lynx.getNativeApp}})}};"
+    let default_export = format!(
+        "{preamble}export default {{card: typeof lynxCoreInject.tt.define, \
+         entry: globDynamicComponentEntry, runtime: typeof lynx.getNativeApp}};"
     );
     let raw = format!(
         "{preamble}const module = {{exports: {{}}}}; module.exports.raw = typeof lynx;\n\
@@ -1579,9 +1580,9 @@ fn require_module_async_runs_each_shape_after_its_source_arrives_and_requests_it
             r#"{"redirected":true}"#,
         ),
         (
-            "/init.js",
-            "https://cdn.test/app/x.web.bundle/init.js",
-            init.as_str(),
+            "/module.js",
+            "https://cdn.test/app/x.web.bundle/module.js",
+            default_export.as_str(),
             r#"{"card":"function","entry":"__Card__","runtime":"function"}"#,
         ),
         (

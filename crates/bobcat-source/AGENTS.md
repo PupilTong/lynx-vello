@@ -19,13 +19,11 @@ dev-dependency its tests boot cards with.
 `xml` is the zero-dependency, zero-copy restricted envelope parser
 (`engine-version`, `thread="main"` / `thread="background"`), retaining UTF-16
 and UTF-8 error offsets. `web` decodes `SDRA WROF` on the unchanged rkyv 0.7
-wire model. `native` decodes source-based flexible external `.lynx.bundle`
-files into that same model and can explicitly encode a web bundle; it rejects
-real QuickJS/Lepus bytecode rather than executing or decompiling it. Named
-external modules are preserved and acquire no invented page root.
-`PageSource::from_native_bundle` requires an explicit entry name, `from_bytes`
-a `root` for binary page inputs. A `.web.bundle` is read in place: bodies are
-borrowed and copied once, into their registered `Arc<str>` text (`Register::register_text`), and each `StyleInfo` is
+wire model. A native `.lynx.bundle` is not supported: `PageSource::from_bytes`
+and `ContainerSources::from_bytes` fail on one with a web-bundle decode error,
+and `BundleInstaller` does not install it. `PageSource::from_bytes` requires a
+`root` entry for a binary page input. A `.web.bundle` is read in place: bodies
+are borrowed and copied once, into their registered `Arc<str>` text (`Register::register_text`), and each `StyleInfo` is
 lowered from its validated archive through the `StyleInfoRead` traits, never
 deserialized into an owned tree on that path. The lowering (`lower_style.rs`)
 writes a `Type` selector component through `bobcat_core::document_tag`, the
@@ -33,9 +31,8 @@ one Lynx-to-document tag table (`bobcat-core`'s `tree/tag_map.rs`, kept there
 because this crate depends on `bobcat-core`): the Lynx `svg` is written as
 `lynx-svg`, as web-core's decoder writes `x-svg`, and `input` and `textarea`
 as `x-input` and `x-textarea`, as web-core's decoder writes them. Every `StyleInfo` reaches it
-as components, a `.lynx.bundle`'s CSS included (`native/style.rs`); selector
-text — a legacy JSON section's `selectorText`, a pseudo-class's argument —
-is not mapped. `PageSource::defer` scans only
+as components; selector text — a legacy JSON section's `selectorText`, a
+pseudo-class's argument — is not mapped. `PageSource::defer` scans only
 the section table, so a view boots from its `DeferredPage::view_sources` while
 `register_in_background` decodes and registers the bundle through
 `RegisterInBackground::register_in_background`
@@ -47,38 +44,34 @@ names its realm gives a card, on the body's own first line, so every line of
 the body keeps its number (a column on the body's first line is offset by the
 prefix's length): an MTS body — a container's root Lepus script, an XML
 main-thread script — prefixed with `bobcat_core::MTS_CHUNK_PREAMBLE`
-(`mts_entry_source`), and a BTS body prefixed with
-`bobcat_core::BTS_CHUNK_PREAMBLE` in the shape its compiler calls for
-(`bts_module_source`). An XML
-background-thread script is a `.web.bundle`'s `CommonJS` shape, because
-web-core runs it as its bundle's `/app-service.js`, through its chunk wrapper.
-A container's `main-thread`/`*__main-thread` section — a Lepus chunk or a
-string custom section of that name — is the MTS preamble, `export default `
-and the body, because `ReactLynx` calls the expression's value
-(`lynx.loadScript('main-thread', …)(entry)`). In a `.web.bundle` a
-`*__main-thread` body is a `CommonJS` file instead, as a web library of
+(`mts_entry_source`), and a BTS body, a `CommonJS` file, prefixed with
+`bobcat_core::BTS_CHUNK_PREAMBLE` in the `CommonJS` shape
+(`bts_module_source`). An XML background-thread script takes that shape too,
+because web-core runs it as its bundle's `/app-service.js`, through its chunk
+wrapper. A container's `main-thread` section — a Lepus chunk or a string
+custom section of that name — is the MTS preamble, `export default ` and the
+body, because `ReactLynx` calls the expression's value
+(`lynx.loadScript('main-thread', …)(entry)`). A `*__main-thread` body is a
+`CommonJS` file instead, as a web library of
 `@lynx-js/lynx-bundle-rslib-config` writes it, so it is the MTS preamble and
-the `CommonJS` shape a BTS body has there (`commonjs_module_source`); the exact
-name `main-thread`, and every name in a `.lynx.bundle`, stays an expression
-(`docs/tracking/deviations.md`). Any other named Lepus chunk is
+the `CommonJS` shape a BTS body has (`commonjs_module_source`;
+`docs/tracking/deviations.md`). Any other named Lepus chunk is
 registered verbatim, since the realm compiles it as a function body over those
 same names; a `.json` body is verbatim too, its URL telling the loader to
 parse it.
 
-**One `ContainerSources` for every container.** A `.web.bundle` or
-`.lynx.bundle` is registered by one path whoever asked for it: a page
-(`PageSource` holds one), a `<frame>`'s main bundle, and a container
-`lynx.fetchBundle` fetched (`BundleInstaller`, the one `ContainerInstaller`)
-all go through `ContainerSources::from_bytes` (or `from_native_bundle` with
-an explicit native entry, aliased to `root.js` and registered under its own
-name too). With `U` the container URL, `P` its path (one trailing `/`
-dropped) and `S` its `?#` suffix, every name encoded by `form_urlencoded`
+**One `ContainerSources` for every container.** A `.web.bundle` is
+registered by one path whoever asked for it: a page (`PageSource` holds one),
+a `<frame>`'s main bundle, and a container `lynx.fetchBundle` fetched
+(`BundleInstaller`, the one `ContainerInstaller`) all go through
+`ContainerSources::from_bytes`. With `U` the container URL, `P` its path (one
+trailing `/` dropped) and `S` its `?#` suffix, every name encoded by `form_urlencoded`
 with a space as `%20` after one leading `/` is stripped:
 
 | What | URL | Body |
 | --- | --- | --- |
-| Lepus `root`, or the explicit native entry | `P/root.js S` | `mts_entry_source` |
-| Lepus chunk or string section `main-thread`/`*__main-thread` | `P/<name>.js S` | preamble + `export default ` + body; a `.web.bundle`'s `*__main-thread`: preamble + `commonjs_module_source`'s shape |
+| Lepus `root` | `P/root.js S` | `mts_entry_source` |
+| Lepus chunk or string section `main-thread`/`*__main-thread` | `P/<name>.js S` | `main-thread`: preamble + `export default ` + body; `*__main-thread`: preamble + `commonjs_module_source`'s shape |
 | any other Lepus chunk | `P/<name>.js S` | verbatim |
 | any other string custom section | `P/<name>.js S` | `.json` verbatim, else `bts_module_source` |
 | manifest path `p` | `P/<p> S` (no `.js`, `?`/`#` in `p` escaped) | the same choice by name |
@@ -99,24 +92,24 @@ one URL deduplicates, identical wrapped texts across dual-registered URLs
 manifest aliasing) share one `Arc<str>` allocation in `Scripts::interned`, two
 texts — or a sheet URL a script also reaches — is
 `SourceError::ConflictingSection`, and a URL that cannot be a base is
-`SourceError::OpaqueContainerUrl`. The native decoder files each custom
-source section `n` as both `custom_sections[n]` and manifest `/n`, so its
-body is at `P/n.js` and at `P/n`: two modules, evaluated twice if a card asks
-by both, sharing the same `Arc<str>` and registered `Bytes` backing buffer.
+`SourceError::OpaqueContainerUrl`. In a container with no entry, a manifest
+path with a bare name `/n` (no further `/` or `.`) is registered at `P/n` and
+at `P/n.js`: two modules, evaluated twice if a card asks by both, sharing the
+same `Arc<str>` and registered `Bytes` backing buffer.
 Re-registering `U` with new bytes replaces what the new container
 names and leaves any URL only the old one had. A page's non-root Lepus chunk
 named `main-thread` or `*__main-thread` takes the section shape, an ES module,
 so `__LoadLepusChunk` on it evaluates it and reports a `TypeError`, or a
-`SyntaxError` when it does not compile, and a source-based `.lynx.bundle`
-loaded with no explicit entry (a `<frame>`'s) has no `root.js`. These accepted
+`SyntaxError` when it does not compile. These accepted
 consequences are listed in `docs/source-architecture.md` "One container URL
 rule". XML
 (`bobcat-memory://lynx-xml/*`, the browser's response fragments) and ZIP's
 `bobcat-memory://archive/` are outside this.
 
-`PageSource`, browser response registration, shared StyleInfo lowering and all
-three parsers are always available: the crate has no Cargo feature flags, so
-every embedder including Wasm depends on the complete crate. IO and view
+`PageSource`, browser response registration, shared StyleInfo lowering and
+the XML, web bundle and ZIP parsers are always available: the crate has no
+Cargo feature flags, so every embedder including Wasm depends on the complete
+crate. IO and view
 construction stay with the embedder; the browser's `loadLynxXml` accepts only
 XML responses. Native XML keeps strict UTF-8 and private memory URLs; the
 browser keeps replacement decoding, final-response fragment URLs and host

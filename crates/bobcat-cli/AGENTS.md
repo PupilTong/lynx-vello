@@ -276,8 +276,8 @@ no-redirect policy, pin DNS results, and enforce 10 MiB/10-second bounds. XML
 bytes and downloaded templates enter `PageSource`; archives use the shared
 `ZipSource`, registering members at `zip:///` URLs in each job's resource
 system without filesystem extraction. ZIP validation errors are 400;
-unsupported source/rendering errors remain 422. Source-based native bundles
-require a `root` module; real bytecode remains unsupported. It listens on all
+unsupported source/rendering errors remain 422. Binary page inputs require a
+`root` module; native `.lynx.bundle` files are not supported. It listens on all
 IPv4 and IPv6 interfaces and has no auth, TLS, or CORS. Captures still require
 trusted JavaScript: reusing a `LynxGroup` on the capture thread (even after
 draining per-view realms with `wait_idle`) does not provide UI Judge's process

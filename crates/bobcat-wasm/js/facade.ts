@@ -1201,10 +1201,10 @@ export class BobcatCanvas {
   }
 
   /**
-   * Fetch, decode, and show a binary web or source-based native bundle (root
-   * entry). Uses the container's page configuration and resolves relative
-   * resources against its response URL. Native bytecode is rejected by the
-   * shared parser.
+   * Fetch, decode, and show a binary web bundle (root entry). Uses the
+   * container's page configuration and resolves relative resources against
+   * its response URL. A native `.lynx.bundle` is rejected by the shared
+   * parser.
    */
   async loadTemplate(url: string | URL, options: LoadOptions = {}): Promise<void> {
     this.#pointerInput.reset()

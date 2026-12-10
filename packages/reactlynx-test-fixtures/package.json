@@ -15,7 +15,6 @@
   },
   "devDependencies": {
     "@lynx-js/react-rsbuild-plugin": "catalog:",
-    "@lynx-js/tasm": "0.0.53",
     "@lynx-js/template-webpack-plugin": "catalog:",
     "@lynx-js/types": "catalog:",
     "@rsbuild/core": "catalog:",

@@ -9,10 +9,7 @@ import { pluginSass } from '@rsbuild/plugin-sass';
 
 import { benchmarkCases } from './benchmark/catalog.ts';
 
-import { disableLynxBackgroundBytecode } from '../../scripts/lynx-bytecode.ts';
-
 export default defineConfig({
-  tools: { bundlerChain: disableLynxBackgroundBytecode },
   source: {
     entry: {
       main: './index.tsx',

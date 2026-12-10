@@ -1,6 +1,5 @@
-//! One Lynx container, as resources: what every `.web.bundle` and every
-//! `.lynx.bundle` becomes — a page's own, a `<frame>`'s, or one
-//! `lynx.fetchBundle` fetched.
+//! One Lynx container, as resources: what every `.web.bundle` becomes — a
+//! page's own, a `<frame>`'s, or one `lynx.fetchBundle` fetched.
 //!
 //! There is **one registration path** for a container, whoever asked for it:
 //! [`ContainerSources`] decodes the bytes once and names every body and every
@@ -16,10 +15,10 @@
 //! native applies a lazy bundle's CSS only through `__LoadStyleSheet('CSS')`
 //! (`docs/tracking/deviations.md`).
 //!
-//! A `.lynx.bundle`'s custom source section, and a bare-name manifest path of
-//! a `.web.bundle` with no entry (the web encoder moves custom sections into
-//! the manifest, and the background thread still asks for them by name), land
-//! at two URLs, and so two module evaluations if a card asks for one by both.
+//! A bare-name manifest path of a `.web.bundle` with no entry (the web encoder
+//! moves custom sections into the manifest, and the background thread still
+//! asks for them by name) lands at two URLs, and so two module evaluations if
+//! a card asks for one by both.
 //!
 //! Two names that reach one URL with one text are one registration. Any other
 //! collision is an error and no half of a container is registered.
@@ -41,9 +40,9 @@ use url::Url;
 use vant::registry::{ContainerInstaller, Register, RegisterError};
 
 use crate::page::{
-    BundleTarget, DeferredPage, PageSource, SourceError, background_boot_source,
-    bounded_diagnostic, bts_module_source, commonjs_module_source, diagnostic_url,
-    looks_like_lynx_xml, looks_like_native_bundle, looks_like_web_bundle, mts_entry_source,
+    DeferredPage, PageSource, SourceError, background_boot_source, bounded_diagnostic,
+    bts_module_source, commonjs_module_source, diagnostic_url, looks_like_lynx_xml,
+    looks_like_web_bundle, mts_entry_source,
 };
 use crate::web::style_info::{self, AlignedSection};
 use crate::web::{DecodeError, ModuleSections, Sections};
@@ -60,7 +59,6 @@ const APP_SERVICE: &str = "/app-service.js";
 #[derive(Clone, Debug, PartialEq)]
 pub struct ContainerSources {
     url: Url,
-    target: BundleTarget,
     scripts: Vec<(Url, Arc<str>)>,
     module_bytecode: Vec<(Url, ModuleBytecode)>,
     style_sheets: Vec<(Url, Arc<PreparsedStyleSheet>)>,
@@ -83,19 +81,7 @@ impl ContainerSources {
         if looks_like_lynx_xml(bytes) {
             return Err(SourceError::NotAContainer(diagnostic_url(url)));
         }
-        if looks_like_native_bundle(bytes) {
-            return Self::from_template(url, &decode_native(url, bytes)?, BundleTarget::Lynx, None);
-        }
         Self::from_web_bundle(url, bytes, modules)
-    }
-
-    pub fn from_native_bundle(url: &Url, bytes: &[u8], entry: &str) -> Result<Self, SourceError> {
-        Self::from_template(
-            url,
-            &decode_native(url, bytes)?,
-            BundleTarget::Lynx,
-            Some(entry),
-        )
     }
 
     fn from_web_bundle(
@@ -155,14 +141,13 @@ impl ContainerSources {
             custom_sections: sections.custom_sections.as_ref(),
             module_bytecode,
         };
-        Self::from_parts(url, parts, BundleTarget::Web, None)
+        Self::from_parts(url, parts)
     }
 
+    #[cfg(test)]
     pub(crate) fn from_template(
         url: &Url,
         template: &crate::web::WebTemplate,
-        target: BundleTarget,
-        entry: Option<&str>,
     ) -> Result<Self, SourceError> {
         let parts = Parts {
             lepus_code: borrowed(&template.lepus_code),
@@ -188,15 +173,10 @@ impl ContainerSources {
             ),
             module_bytecode: Vec::new(),
         };
-        Self::from_parts(url, parts, target, entry)
+        Self::from_parts(url, parts)
     }
 
-    fn from_parts(
-        url: &Url,
-        parts: Parts<'_>,
-        target: BundleTarget,
-        entry: Option<&str>,
-    ) -> Result<Self, SourceError> {
+    fn from_parts(url: &Url, parts: Parts<'_>) -> Result<Self, SourceError> {
         if url.cannot_be_a_base() {
             return Err(SourceError::OpaqueContainerUrl(diagnostic_url(url)));
         }
@@ -206,51 +186,30 @@ impl ContainerSources {
             .map(|(path, module)| (bundle_path_url(url, path), module))
             .collect();
         let has_module = |at: &Url| modules.iter().any(|(module_url, _)| module_url == at);
-        let entry_name = match entry {
-            Some(name) if parts.lepus_code.contains_key(name) => Some(name),
-            Some(name) => {
-                return Err(SourceError::MissingNativeEntry {
-                    input: diagnostic_url(url),
-                    entry: bounded_diagnostic(name.to_owned()),
-                });
-            }
-            None => (parts.lepus_code.contains_key(ROOT)
-                || has_module(&named_chunk_url(url, ROOT)))
-            .then_some(ROOT),
-        };
+        let has_entry =
+            parts.lepus_code.contains_key(ROOT) || has_module(&named_chunk_url(url, ROOT));
 
         let mut scripts = Scripts::new(url);
         for (name, body) in &parts.lepus_code {
-            scripts.insert(named_chunk_url(url, name), lepus_source(target, name, body))?;
-        }
-        if let Some(name) = entry_name.filter(|name| *name != ROOT) {
-            scripts.insert(
-                named_chunk_url(url, ROOT),
-                mts_entry_source(parts.lepus_code[name]),
-            )?;
+            scripts.insert(named_chunk_url(url, name), lepus_source(name, body))?;
         }
         if let Some(serde_json::Value::Object(sections)) = parts.custom_sections {
             for (name, section) in sections {
                 if let Some(content) = section.get("content").and_then(serde_json::Value::as_str) {
-                    scripts.insert(
-                        named_chunk_url(url, name),
-                        body_source(target, name, content),
-                    )?;
+                    scripts.insert(named_chunk_url(url, name), body_source(name, content))?;
                 }
             }
         }
-        let alias_bare_manifest = target == BundleTarget::Web && entry_name.is_none();
         for (path, body) in &parts.manifest {
-            let text =
-                scripts.insert(bundle_path_url(url, path), body_source(target, path, body))?;
-            if alias_bare_manifest {
+            let text = scripts.insert(bundle_path_url(url, path), body_source(path, body))?;
+            if !has_entry {
                 let name = bare(path);
                 if !name.is_empty() && !name.contains(['/', '.']) {
                     scripts.insert_text(named_chunk_url(url, name), text)?;
                 }
             }
         }
-        let entry = entry_name.map(|_| named_chunk_url(url, ROOT));
+        let entry = has_entry.then(|| named_chunk_url(url, ROOT));
         for (module_url, module) in &modules {
             scripts.insert_module(module_url.clone(), module.clone())?;
         }
@@ -281,7 +240,6 @@ impl ContainerSources {
             .map(|sheet| (bundle_style_url(url), Arc::new(sheet)));
         let sources = Self {
             url: url.clone(),
-            target,
             scripts,
             module_bytecode,
             style_sheets,
@@ -311,11 +269,6 @@ impl ContainerSources {
     #[must_use]
     pub const fn url(&self) -> &Url {
         &self.url
-    }
-
-    #[must_use]
-    pub const fn target(&self) -> BundleTarget {
-        self.target
     }
 
     #[must_use]
@@ -401,6 +354,7 @@ enum Registration<'a> {
     StyleSheet(&'a Url, &'a Arc<PreparsedStyleSheet>),
 }
 
+#[cfg(test)]
 fn borrowed(map: &BTreeMap<String, String>) -> BTreeMap<&str, &str> {
     map.iter()
         .map(|(key, value)| (key.as_str(), value.as_str()))
@@ -505,13 +459,6 @@ fn conflict(container: &Url, url: &Url) -> SourceError {
     }
 }
 
-fn decode_native(url: &Url, bytes: &[u8]) -> Result<crate::web::WebTemplate, SourceError> {
-    crate::native::decode(bytes).map_err(|source| SourceError::DecodeNativeBundle {
-        input: diagnostic_url(url),
-        source,
-    })
-}
-
 fn bare(name: &str) -> &str {
     name.strip_prefix('/').unwrap_or(name)
 }
@@ -520,30 +467,30 @@ fn is_main_thread(name: &str) -> bool {
     name == MAIN_THREAD_SECTION || name.ends_with(MAIN_THREAD_SUFFIX)
 }
 
-fn lepus_source<'b>(target: BundleTarget, name: &str, body: &'b str) -> Cow<'b, str> {
+fn lepus_source<'b>(name: &str, body: &'b str) -> Cow<'b, str> {
     let name = bare(name);
     if name == ROOT {
         Cow::Owned(mts_entry_source(body))
     } else if is_main_thread(name) {
-        Cow::Owned(main_thread_section_source(target, name, body))
+        Cow::Owned(main_thread_section_source(name, body))
     } else {
         Cow::Borrowed(body)
     }
 }
 
-fn body_source<'b>(target: BundleTarget, name: &str, body: &'b str) -> Cow<'b, str> {
+fn body_source<'b>(name: &str, body: &'b str) -> Cow<'b, str> {
     let name = bare(name);
     if is_main_thread(name) {
-        Cow::Owned(main_thread_section_source(target, name, body))
+        Cow::Owned(main_thread_section_source(name, body))
     } else if json_path(name) {
         Cow::Borrowed(body)
     } else {
-        Cow::Owned(bts_module_source(target, body))
+        Cow::Owned(bts_module_source(body))
     }
 }
 
-fn main_thread_section_source(target: BundleTarget, name: &str, body: &str) -> String {
-    if target == BundleTarget::Web && name.ends_with(MAIN_THREAD_SUFFIX) {
+fn main_thread_section_source(name: &str, body: &str) -> String {
+    if name.ends_with(MAIN_THREAD_SUFFIX) {
         commonjs_module_source(MTS_CHUNK_PREAMBLE, body)
     } else {
         main_thread_source(body)
@@ -621,7 +568,7 @@ fn install(
     registrar: &Registrar,
     modules: ModuleSections,
 ) -> Result<bool, String> {
-    if !looks_like_native_bundle(bytes) && !looks_like_web_bundle(bytes) {
+    if !looks_like_web_bundle(bytes) {
         return Ok(false);
     }
     ContainerSources::decode(url, bytes, modules)
@@ -839,8 +786,6 @@ mod tests {
                 &[("/app-service.js", "module.exports = {};")],
                 serde_json::json!({}),
             ),
-            BundleTarget::Web,
-            None,
         )
         .expect("a page container");
 
@@ -875,8 +820,6 @@ mod tests {
                 &[("/background", "(function(){})()")],
                 serde_json::json!({}),
             ),
-            BundleTarget::Web,
-            None,
         )
         .expect("a lazy web container");
         assert_eq!(
@@ -914,11 +857,9 @@ mod tests {
                 &[("/background", "(function(){})()")],
                 serde_json::json!({}),
             ),
-            BundleTarget::Web,
-            None,
         )
         .expect("a lazy web container");
-        let native_like = ContainerSources::from_template(
+        let section_and_manifest = ContainerSources::from_template(
             &url(BUNDLE),
             &template(
                 &[],
@@ -927,12 +868,10 @@ mod tests {
                     "background": {"content": "(function(){})()"},
                 }),
             ),
-            BundleTarget::Lynx,
-            None,
         )
-        .expect("a native container with custom section and manifest alias");
+        .expect("a container with a custom section and a manifest alias");
 
-        for sources in [lazy_web, native_like] {
+        for sources in [lazy_web, section_and_manifest] {
             let plain_url = format!("{BUNDLE}/background");
             let js_url = format!("{BUNDLE}/background.js");
             let plain_arc = script_arc(&sources, &plain_url);
@@ -974,8 +913,6 @@ mod tests {
                 &[("/app-service.js", "(function(){})()")],
                 serde_json::json!({}),
             ),
-            BundleTarget::Web,
-            None,
         )
         .expect("a web page");
         assert!(
@@ -994,8 +931,6 @@ mod tests {
                 &[("/background", "(function(){})()")],
                 serde_json::json!({}),
             ),
-            BundleTarget::Lynx,
-            None,
         )
         .expect("a lazy container");
         assert!(sources.entry().is_none());
@@ -1004,53 +939,10 @@ mod tests {
             script_urls(&sources),
             [
                 format!("{BUNDLE}/background"),
+                format!("{BUNDLE}/background.js"),
                 format!("{BUNDLE}/lib__main-thread.js")
             ]
         );
-    }
-
-    #[test]
-    fn an_explicit_native_entry_is_aliased_to_root() {
-        let sources = ContainerSources::from_template(
-            &url(BUNDLE),
-            &template(
-                &[("card__main-thread", "boot();")],
-                &[],
-                serde_json::json!({}),
-            ),
-            BundleTarget::Lynx,
-            Some("card__main-thread"),
-        )
-        .expect("a native page");
-        assert_eq!(
-            sources.entry().map(Url::as_str),
-            Some(format!("{BUNDLE}/root.js").as_str())
-        );
-        assert_eq!(
-            script(&sources, &format!("{BUNDLE}/root.js")),
-            mts_entry_source("boot();")
-        );
-        assert_eq!(
-            script(&sources, &format!("{BUNDLE}/card__main-thread.js")),
-            main_thread_source("boot();")
-        );
-        assert_eq!(
-            sources.background_entry().map(Url::as_str),
-            Some(format!("{BUNDLE}#background-thread").as_str())
-        );
-        assert_eq!(
-            script(&sources, &format!("{BUNDLE}#background-thread")),
-            background_boot_source(&url(BUNDLE), false)
-        );
-
-        let missing = ContainerSources::from_template(
-            &url(BUNDLE),
-            &template(&[], &[], serde_json::json!({})),
-            BundleTarget::Lynx,
-            Some("card__main-thread"),
-        )
-        .expect_err("no such entry");
-        assert!(matches!(missing, SourceError::MissingNativeEntry { .. }));
     }
 
     #[test]
@@ -1069,8 +961,6 @@ mod tests {
                     "binary": {"content": [1, 2, 3]},
                 }),
             ),
-            BundleTarget::Lynx,
-            None,
         )
         .expect("a container");
         assert_eq!(
@@ -1090,13 +980,13 @@ mod tests {
         );
         assert_eq!(
             script(&sources, &format!("{BUNDLE}/background?rev=1")),
-            bts_module_source(BundleTarget::Lynx, "(function(){})()")
+            bts_module_source("(function(){})()")
         );
     }
 
     #[test]
     fn a_main_thread_body_is_the_mts_preamble_and_a_default_export() {
-        let source = body_source(BundleTarget::Lynx, "/main-thread", "(function (e) {})");
+        let source = body_source("/main-thread", "(function (e) {})");
         assert!(source.starts_with(MTS_CHUNK_PREAMBLE));
         assert!(source.ends_with("export default (function (e) {})"));
         assert_eq!(
@@ -1104,22 +994,10 @@ mod tests {
             1,
             "a body starts on the line it started on in the container"
         );
-        assert_eq!(
-            body_source(BundleTarget::Lynx, "child__main-thread", "1"),
-            body_source(BundleTarget::Lynx, "main-thread", "1"),
-            "the suffix a native container sorts a main-thread source by names the same shape"
-        );
-        for name in ["child__main-thread", "/child__main-thread", "main-thread"] {
-            assert_eq!(
-                lepus_source(BundleTarget::Lynx, name, "1"),
-                main_thread_source("1"),
-                "{name}"
-            );
-        }
         for name in ["main-thread", "/main-thread"] {
             for source in [
-                lepus_source(BundleTarget::Web, name, "(function (e) {})"),
-                body_source(BundleTarget::Web, name, "(function (e) {})"),
+                lepus_source(name, "(function (e) {})"),
+                body_source(name, "(function (e) {})"),
             ] {
                 assert_eq!(source, main_thread_source("(function (e) {})"), "{name}");
             }
@@ -1139,9 +1017,9 @@ mod tests {
             "__main-thread",
             "/__main-thread",
         ] {
-            assert_eq!(lepus_source(BundleTarget::Web, name, body), expected);
+            assert_eq!(lepus_source(name, body), expected);
             assert_eq!(
-                body_source(BundleTarget::Web, name, body),
+                body_source(name, body),
                 expected,
                 "a Lepus chunk and a custom section of one main-thread name are one shape"
             );
@@ -1166,8 +1044,6 @@ mod tests {
                 &[(&format!("/{name}"), body)],
                 serde_json::json!({name: {"content": body}}),
             ),
-            BundleTarget::Web,
-            None,
         )
         .expect("one name with one body is one registration");
         assert_eq!(
@@ -1185,26 +1061,18 @@ mod tests {
 
     #[test]
     fn a_background_body_is_the_bts_module_its_container_calls_for() {
-        assert_eq!(
-            body_source(BundleTarget::Lynx, "background", "(function(){})()"),
-            bts_module_source(BundleTarget::Lynx, "(function(){})()")
-        );
-        let web = body_source(BundleTarget::Web, "background", "module.exports = 1;");
+        let body = body_source("background", "module.exports = 1;");
+        assert_eq!(body, bts_module_source("module.exports = 1;"));
         assert!(
-            web.contains("const module = {exports: {}}"),
-            "a web-target body gets the CommonJS adapter"
+            body.contains("const module = {exports: {}}"),
+            "a background body gets the CommonJS adapter"
         );
     }
 
     #[test]
     fn a_json_body_is_registered_verbatim() {
-        for target in [BundleTarget::Web, BundleTarget::Lynx] {
-            assert_eq!(
-                body_source(target, "/data.json", r#"{"a":1}"#),
-                r#"{"a":1}"#
-            );
-            assert_eq!(body_source(target, "data.json", r#"{"a":1}"#), r#"{"a":1}"#);
-        }
+        assert_eq!(body_source("/data.json", r#"{"a":1}"#), r#"{"a":1}"#);
+        assert_eq!(body_source("data.json", r#"{"a":1}"#), r#"{"a":1}"#);
     }
 
     #[test]
@@ -1216,8 +1084,6 @@ mod tests {
                 &[("/answer.js", "module.exports = 42")],
                 serde_json::json!({"answer": {"content": "module.exports = 42"}}),
             ),
-            BundleTarget::Web,
-            None,
         )
         .expect("one text at one URL is one registration");
         assert_eq!(script_urls(&same), [format!("{BUNDLE}/answer.js")]);
@@ -1229,8 +1095,6 @@ mod tests {
                 &[("/answer.js", "module.exports = 41")],
                 serde_json::json!({"answer": {"content": "module.exports = 42"}}),
             ),
-            BundleTarget::Web,
-            None,
         )
         .expect_err("two texts at one URL");
         assert!(
@@ -1249,8 +1113,6 @@ mod tests {
                     {"type": "StyleRule", "selectorText": {"value": ".a"}, "style": []}
                 ]}}}),
             ),
-            BundleTarget::Web,
-            None,
         )
         .expect_err("a stylesheet URL a script also reaches");
         assert!(
@@ -1265,8 +1127,6 @@ mod tests {
         let error = ContainerSources::from_template(
             &url("data:application/octet-stream,secret"),
             &template(&[("root", "")], &[], serde_json::json!({})),
-            BundleTarget::Web,
-            None,
         )
         .expect_err("an opaque URL");
         assert!(
@@ -1292,7 +1152,7 @@ mod tests {
             b"export default 1;\n".as_slice(),
             b"<view></view>".as_slice(),
         ] {
-            assert!(!looks_like_web_bundle(bytes) && !looks_like_native_bundle(bytes));
+            assert!(!looks_like_web_bundle(bytes));
         }
     }
 
@@ -1304,8 +1164,7 @@ mod tests {
             }
             .to_string()
         })?;
-        ContainerSources::from_template(url, &template, BundleTarget::Web, None)
-            .map_err(|error| error.to_string())
+        ContainerSources::from_template(url, &template).map_err(|error| error.to_string())
     }
 
     #[test]
@@ -1375,8 +1234,6 @@ mod tests {
                 &[("/app-service.js", "globalThis.x = 1;")],
                 serde_json::json!({}),
             ),
-            BundleTarget::Web,
-            None,
         )
         .expect("template decodes");
 

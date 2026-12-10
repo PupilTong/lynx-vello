@@ -56,8 +56,6 @@ use crate::web::style_info::{
 
 const CSS_ID_ATTRIBUTE: &str = "l-css-id";
 
-type RuleOf<S> = <<S as StyleInfoRead>::Sheet as StyleSheetRead>::Rule;
-
 #[must_use]
 pub(crate) fn to_preparsed_style_sheet(style_info: &impl StyleInfoRead) -> PreparsedStyleSheet {
     let mut importers = imported_by(style_info);
@@ -155,24 +153,6 @@ fn scope_guard(importers: &BTreeSet<i32>) -> ScopeGuard {
     }
     guard.push(')');
     ScopeGuard::Guarded(guard)
-}
-
-pub(crate) fn fragment_rules<S: StyleInfoRead>(
-    style_info: &S,
-    root: i32,
-) -> impl Iterator<Item = &RuleOf<S>> {
-    let mut reachable = HashSet::new();
-    let mut pending = vec![root];
-    while let Some(id) = pending.pop() {
-        if reachable.insert(id) {
-            pending.extend(live_imports(style_info, id));
-        }
-    }
-    fragment_order(style_info)
-        .into_iter()
-        .filter(move |id| reachable.contains(id))
-        .filter_map(|id| style_info.sheet(id))
-        .flat_map(|sheet| sheet.rules().iter())
 }
 
 fn live_imports(style_info: &impl StyleInfoRead, id: i32) -> impl Iterator<Item = i32> + '_ {
@@ -376,30 +356,6 @@ mod tests {
             css_id_to_style_sheet: fragments.into_iter().collect::<HashMap<_, _>>(),
             style_text_size_hint: 0,
         }
-    }
-
-    #[test]
-    fn named_fragment_includes_reachable_imports_without_adopting_other_sections() {
-        let fragment = |id, imports| {
-            (
-                id,
-                StyleSheet {
-                    imports,
-                    rules: vec![style_rule(vec![class_selector(&format!("s{id}"))], vec![])],
-                },
-            )
-        };
-        let info = style_info(vec![
-            fragment(1, vec![2, 2, 99]),
-            fragment(2, vec![3]),
-            fragment(3, vec![]),
-            fragment(4, vec![]),
-        ]);
-        let names = fragment_rules(&info, 1)
-            .map(|rule| selector_text(&rule.prelude.selectors).unwrap())
-            .collect::<Vec<_>>();
-        assert_eq!(names, [".s3", ".s2", ".s1"]);
-        assert_eq!(fragment_rules(&info, 99).count(), 0);
     }
 
     #[test]

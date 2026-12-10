@@ -25,13 +25,9 @@ struct Observed {
 #[tokio::test]
 async fn compiled_processors_feed_initial_data_updates_reset_and_reload() {
     for (processor, increment, suffix) in [("", 1, "processed"), ("named", 10, "named")] {
-        let input = Url::parse("app:///react-data-processor.lynx.bundle").unwrap();
-        let page = PageSource::from_native_bundle(
-            &input,
-            fixtures::fixture("react-data-processor").page,
-            "react-data-processor__main-thread",
-        )
-        .unwrap();
+        let input = Url::parse("app:///react-data-processor.web.bundle").unwrap();
+        let page =
+            PageSource::from_bytes(&input, fixtures::fixture("react-data-processor").page).unwrap();
         let resources = Resources::new(ResourcesConfig::default(), || {});
         page.register_with(&resources);
         let mut sources = page.view_sources(SCREEN, DEVICE, "en-US");

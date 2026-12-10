@@ -53,7 +53,7 @@ fn booted_card() -> TestEngine {
         {
             body.clone()
         } else {
-            bobcat_source::bts_module_source(bobcat_source::BundleTarget::Web, body)
+            bobcat_source::bts_module_source(body)
         };
         spec = spec.with_module(&format!("{BUNDLE_URL}{path}"), &source);
     }

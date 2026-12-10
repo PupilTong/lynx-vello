@@ -107,8 +107,7 @@ impl Files {
                 bobcat_core::MTS_CHUNK_PREAMBLE
             ),
             "app:///lazy.bundle/background.js" => format!(
-                "{}export default (function () {{ return {{init: function () {{ \
-                 console.log('bts section init'); }}}}; }})()",
+                "{}console.log('bts section init');",
                 bobcat_core::BTS_CHUNK_PREAMBLE
             ),
             _ => return None,

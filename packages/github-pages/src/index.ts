@@ -287,7 +287,7 @@ function mountShell(): Shell {
                     <label for="entry-template-url">Entry template URL</label>
                     <input id="entry-template-url" type="text" value="${HOMEPAGE_TEMPLATE}" placeholder="https://example.com/main.web.bundle" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="template-loading-note">
                   </div>
-                  <p id="template-loading-note" class="field-help">Enter a template URL to load directly. With a ZIP selected, use zip:///dist/main.web.bundle, a path from the ZIP root, or a full URL whose pathname matches an archive entry. Supports .lynx.xml, binary .web.bundle, and source-based .lynx.bundle templates.</p>
+                  <p id="template-loading-note" class="field-help">Enter a template URL to load directly. With a ZIP selected, use zip:///dist/main.web.bundle, a path from the ZIP root, or a full URL whose pathname matches an archive entry. Supports .lynx.xml and binary .web.bundle templates.</p>
                 </div>
                 <textarea
                   id="lynx-xml-editor"
@@ -847,34 +847,30 @@ interface TemplateLoader {
 }
 
 /**
- * Resolves what the Explorer homepage asks to open into the URLs this demo
- * should try, in order.
+ * Resolves what the Explorer homepage asks to open into the URL this demo
+ * loads.
  *
  * An absolute URL or a relative path is taken as it is. The
  * `file://lynx?local://<path>[?query]` scheme `navigateTo` builds resolves its
  * path — query and all — against this page, where the showcase menus and the
  * `@lynx-example` demos are published under `showcase/`. Those paths name
- * `.lynx.bundle`, because that is what a native Explorer loads; Bobcat
- * consumes the `.web.bundle` beside it, so the web sibling is tried first and
- * the named file second. The retry is what serves the demos that ship only a
- * source-based `.lynx.bundle`; one carrying real bytecode fails both, and the
- * upload status reports it.
+ * `.lynx.bundle`, because that is what a native Explorer loads; Bobcat loads
+ * only the `.web.bundle` beside it, so a demo that ships no web bundle fails
+ * to load and the upload status reports it.
  */
-function explorerTemplateUrls(raw: string): string[] {
+function explorerTemplateUrl(raw: string): string {
   const value = raw.trim();
   if (!value.startsWith(LOCAL_SCHEMA_PREFIX)) {
-    return [new URL(value, document.baseURI).href];
+    return new URL(value, document.baseURI).href;
   }
   const url = new URL(
     value.slice(LOCAL_SCHEMA_PREFIX.length),
     document.baseURI,
   );
-  if (!url.pathname.endsWith(LYNX_BUNDLE_SUFFIX)) {
-    return [url.href];
+  if (url.pathname.endsWith(LYNX_BUNDLE_SUFFIX)) {
+    url.pathname = `${url.pathname.slice(0, -LYNX_BUNDLE_SUFFIX.length)}${WEB_BUNDLE_SUFFIX}`;
   }
-  const web = new URL(url.href);
-  web.pathname = `${url.pathname.slice(0, -LYNX_BUNDLE_SUFFIX.length)}${WEB_BUNDLE_SUFFIX}`;
-  return [web.href, url.href];
+  return url.href;
 }
 
 function storeExplorerValue(key: string, value: string): void {
@@ -903,9 +899,9 @@ function createExplorerRequestHandler(
   loader: TemplateLoader,
 ): (request: ExplorerRequest) => void {
   const openSchema = (requested: string): void => {
-    let urls: string[];
+    let url: string;
     try {
-      urls = explorerTemplateUrls(requested);
+      url = explorerTemplateUrl(requested);
     } catch (error) {
       shell.uploadStatus.textContent = `Could not open ${requested}: ${errorMessage(error)}`;
       return;
@@ -915,22 +911,9 @@ function createExplorerRequestHandler(
       console.warn('Bobcat is not ready to open', requested);
       return;
     }
-    void (async (): Promise<void> => {
-      for (const [index, url] of urls.entries()) {
-        // The load the "Load template" button runs, so its status, busy
-        // state and error text are the ones the page already has.
-        try {
-          await load(url);
-          return;
-        } catch (error) {
-          // The last candidate's failure is the one the page keeps.
-          if (index === urls.length - 1) {
-            throw error;
-          }
-          console.info(`Retrying ${requested} as ${urls[index + 1]!}`);
-        }
-      }
-    })().catch((error: unknown) => {
+    // The load the "Load template" button runs, so its status, busy state
+    // and error text are the ones the page already has.
+    load(url).catch((error: unknown) => {
       console.error(error);
     });
   };

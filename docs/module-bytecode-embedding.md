@@ -21,9 +21,10 @@ The engine:
 
 The engine does not:
 
-- read bytecode sections of a `.lynx.bundle`. Such a bundle is refused with
-  `ConvertError::CodeCacheBundle` through every entry point, `BytecodeBundles`
-  included;
+- read a `.lynx.bundle`, source or bytecode. One given to `PageSource`,
+  `ContainerSources` or `BytecodeBundles` fails as a web-bundle decode error,
+  and neither container installer (`BundleInstaller`, `BytecodeBundles`)
+  installs one;
 - contain a model, reader, writer, verifier or converter of any bytecode
   format, its own included. The tool that turns a native bundle into a
   `.web.bundle` with label 8 is the embedder's;
@@ -52,8 +53,8 @@ let config = ResourcesConfig {
 `page_from_bytes`, `defer` and `archive_page`, each the static entry point of
 the same name (`ContainerSources::from_bytes`, `PageSource::from_bytes`,
 `PageSource::defer`, `ZipSource::page`) with the section accepted, and
-implements `vant::registry::ContainerInstaller`. A native bundle and Lynx XML
-behave the same through both.
+implements `vant::registry::ContainerInstaller`. Lynx XML behaves the same
+through both.
 
 Its `# Safety` contract, in plain words: every `.web.bundle` given to the
 value, as a page or as a fetched container through its installer, either has

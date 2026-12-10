@@ -1,6 +1,6 @@
 [package]
 name = "bobcat-source"
-description = "Lynx XML, web and native source-bundle parsing and Bobcat source adaptation"
+description = "Lynx XML and web bundle parsing and Bobcat source adaptation"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -48,6 +48,3 @@ harness = false
 
 [[example]]
 name = "dump"
-
-[[example]]
-name = "convert"

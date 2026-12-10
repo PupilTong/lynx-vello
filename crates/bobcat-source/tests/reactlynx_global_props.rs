@@ -77,7 +77,6 @@ async fn verify(delayed: bool, development: bool) {
     }
     page.wait([128, 0, 128, 255], None).await;
     assert_eq!(page.changes().len(), 2);
-    assert_eq!(page.missing_websocket_warnings, usize::from(development));
 }
 
 struct PropsView {
@@ -85,21 +84,18 @@ struct PropsView {
     painter: Painter,
     released: Rc<Cell<bool>>,
     messages: Vec<String>,
-    development: bool,
-    missing_websocket_warnings: usize,
 }
 
 impl PropsView {
     async fn new(delayed: bool, development: bool) -> Self {
-        let input = Url::parse("app:///react-global-props.lynx.bundle").unwrap();
-        let page = PageSource::from_native_bundle(
+        let input = Url::parse("app:///react-global-props.web.bundle").unwrap();
+        let page = PageSource::from_bytes(
             &input,
             if development {
                 fixtures::fixture("react-global-props-development").page
             } else {
                 fixtures::fixture("react-global-props").page
             },
-            "react-global-props__main-thread",
         )
         .unwrap();
         let resources = Resources::new(ResourcesConfig::default(), || {});
@@ -137,8 +133,6 @@ impl PropsView {
             painter,
             released,
             messages: Vec::new(),
-            development,
-            missing_websocket_warnings: 0,
         }
     }
 
@@ -161,12 +155,6 @@ impl PropsView {
                 match event {
                     EngineEvent::ScriptFinished => {}
                     EngineEvent::ConsoleMessage { message, .. } => self.messages.push(message),
-                    EngineEvent::ScriptReported { level, message, .. }
-                        if self.development && level == "warn"
-                            && message.contains("WebSocket is not found. Please use Lynx >= 2.16 or consider using a polyfill.") =>
-                    {
-                        self.missing_websocket_warnings += 1;
-                    }
                     other => panic!("global props failed: {other:?}"),
                 }
             }

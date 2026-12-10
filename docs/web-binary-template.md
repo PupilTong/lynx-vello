@@ -5,7 +5,7 @@ Knowledge distilled from `/Users/akiwah/repos/lynx-stack` (`packages/web-platfor
 `packages/web-platform/web-core-e2e/dist/*.web.bundle`.
 
 This is the **"web" target** template format. It is *not* the native
-`.lynx.bundle` format (see [lynx-binary-template.md](lynx-binary-template.md)) —
+`.lynx.bundle` format, which this repository does not support —
 the web platform never ships Lepus/QuickJS bytecode; its main-thread code is
 plain JavaScript, and its CSS is pre-parsed into rkyv-serialized Rust structs.
 

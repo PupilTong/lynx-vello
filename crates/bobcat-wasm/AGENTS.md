@@ -7,8 +7,8 @@ toolchain and testing. Read this file before reading or changing code under
 
 The pure-Rust `wasm-bindgen` browser embedder and npm facade, built for
 `wasm32-unknown-unknown` with shared memory. `loadTemplate` takes binary web
-and source-based native bundles, delegating decoding, page configuration and
-StyleInfo registration to `bobcat-source::PageSource`; the original response
+bundles, delegating decoding, page configuration and StyleInfo registration to
+`bobcat-source::PageSource`; the original response
 URL remains the resource base. The Pages Canvas tab passes local ZIP bytes and
 an entry URL through `loadZip` to `bobcat-source::ZipSource`. Each page gets a
 separate resource scope, retaining archive assets after boot and isolating
@@ -332,14 +332,16 @@ an absolute URL, a relative path, or `file://lynx?local://<path>[?query]`
 against the document base and runs the page's own template load. Those local
 paths have targets because the Pages build also publishes
 `@explorer/showcase`'s menus as `showcase/menu/<name>.web.bundle` and each
-`@lynx-example/<category>` it depends on as the package's whole `dist/` under
-`showcase/<category>/`, both bundle flavours and the `static/` assets a demo
-names relative to itself; the category list comes from the showcase's
+`@lynx-example/<category>` it depends on as the package's whole `dist/` but
+its `.lynx.bundle` files under `showcase/<category>/`, the web bundles and the
+`static/` assets a demo names relative to itself; the category list comes from the showcase's
 dependencies and the packages are found through a `createRequire` rooted at
-its manifest, pnpm's layout keeping them under its own `node_modules`. A
-`.lynx.bundle` local path is loaded as the `.web.bundle` beside it, retrying
-the named file once if that rejects — which is how the demos shipping only a
-source-based `.lynx.bundle` open, while a bytecode one fails both. A `store`
+its manifest, pnpm's layout keeping them under its own `node_modules`; the
+showcase's `rsbuild.examples.config.ts` adds web bundles it compiles for
+`animation/animate`, `layout/relative` and `lazy-bundle`, whose packages ship
+none. A `.lynx.bundle` local path is loaded as the `.web.bundle` beside it and
+nothing else, so a demo that still has no web bundle (`fetch`) fails and the
+upload status reports it. A `store`
 request writes `localStorage` under a `bobcat-explorer:` prefix, and the two
 notices set the upload status. The page passes the `initData` and
 `globalProps` typed into its source panel (`docs/browser-wasm.md`); an

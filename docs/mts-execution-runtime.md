@@ -70,13 +70,12 @@ the way a named stylesheet section's is (`named_chunk_url` in
 URL kept. Nothing is prepended to it and nothing imports it. A chunk named
 `main-thread` or `*__main-thread` is the exception: it is an MTS *section*,
 registered for `lynx.loadScript` as `MTS_CHUNK_PREAMBLE`, `export default ` and
-the body, or, for a `.web.bundle`'s `*__main-thread`, as `MTS_CHUNK_PREAMBLE`
-around a `CommonJS` body. Either is an ES module, so `__LoadLepusChunk` on one
+the body, or, for a `*__main-thread`, as `MTS_CHUNK_PREAMBLE` around a
+`CommonJS` body. Either is an ES module, so `__LoadLepusChunk` on one
 that compiles evaluates it once and calls its default export with `this` =
 `globalThis` and no arguments on every call (a `TypeError`, reported, when
 that is not callable), and on one that does not compile reports a
-`SyntaxError`; a `.lynx.bundle`'s main-thread sources all have such names. A
-Lepus chunk supplied as module bytecode (a `.web.bundle`'s label-8 entry at
+`SyntaxError`. A Lepus chunk supplied as module bytecode (a `.web.bundle`'s label-8 entry at
 `<name>.js`) is the same: its module's default export is the chunk's script
 function, so the script runs on every call
 (`docs/module-bytecode-embedding.md`). The root MTS

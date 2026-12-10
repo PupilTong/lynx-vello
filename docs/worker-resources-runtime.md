@@ -168,11 +168,11 @@ still-evaluating refusal above does not apply: a bundle body is never
 `import`ed, only `require`d, and is therefore either compiled by the `require`
 that asked for it or answered from the evaluation an earlier one already ran.
 The body's own `BTS_CHUNK_PREAMBLE` import of `bobcat:bts-runtime` links to
-the instance the realm already has, and a chunk a card's `init` reaches for is
+the instance the realm already has, and a chunk a card's body reaches for is
 another such load. A container's `main-thread`/`*__main-thread` sections are
 not BTS bodies: they are MTS sections — the entry's binding list, then
-`export default <the body>`, or, for a `.web.bundle`'s `*__main-thread`, the
-`CommonJS` shape below — which MTS's `lynx.loadScript` loads.
+`export default <the body>`, or, for a `*__main-thread`, the `CommonJS` shape
+below — which MTS's `lynx.loadScript` loads.
 
 **What a body becomes.** One physical line of preamble, so the body keeps its
 own line numbering; only a column on the body's first line is offset, by the
@@ -180,18 +180,12 @@ prefix's length. The preamble is `BTS_CHUNK_PREAMBLE`
 (`crates/bobcat-core/src/esm.rs`): every name web-core's chunk wrapper would
 have had as a parameter (`createChunkLoading.ts`
 `createBundleInitReturnObj`) — the ones this realm has a value for imported
-from `bobcat:bts-runtime`, the rest `undefined`. Then, by container:
+from `bobcat:bts-runtime`, the rest `undefined`. Then, by name:
 
-- a `.lynx.bundle`'s body is one expression statement — the Lynx compiler's
-  `(function(){…})()`, or a `RuntimeWrapperWebpackPlugin` banner — so it
-  becomes `export default <body>`. What native's host would have kept as that
-  script's completion value is the module's default export instead. A trailing
-  `;` and a `//# sourceMappingURL=` line are both fine after
-  `export default <expr>`.
-- a `.web.bundle`'s body is a CommonJS file, so it gets a `module` object and
-  an `exports` alias of its own and `export default module.exports` after it.
-  Its leading `"use strict"` stops being a directive prologue; a module is
-  strict anyway.
+- a body whose name does not end in `.json` is a CommonJS file, so it gets a
+  `module` object and an `exports` alias of its own and
+  `export default module.exports` after it. Its leading `"use strict"` stops
+  being a directive prologue; a module is strict anyway.
 - a `.json` body is a value rather than a file, and is registered **verbatim**:
   the loader reads a `.json` response as JSON by its own path, so there is
   nothing a module wrapper around it could be compiled as.
@@ -222,20 +216,17 @@ what came back:
   `class`. MTS's `lynx.loadScript` still compiles a CommonJS file with `module` and `exports`
   alone.
 
-That value is then the answer, except that a value carrying an `init` function
-is *initialized*: `init.call(value, {tt: app})`, lynx-core's `_$executeInit`
-(`app.ts`), with `globalThis.globDynamicComponentEntry` published for the
-length of that call because a banner reads it there. That is how a compiled
-card starts.
+That value is the answer as it stands, as web-core's
+`createBundleInitReturnObj` answers `module.exports`: a value carrying an
+`init` function is not initialized. A compiled card's `/app-service.js` starts
+the card as its body runs.
 
-Nothing is cached until the factory has returned, and the key is the bare
-path, as in lynx-core: a value whose `init` threw is loaded and initialized
-again by the next call — the load answering from the module the realm has
-already evaluated, since a URL is one module per realm.
+Nothing is cached until the load has answered, and the key is the bare path,
+as in lynx-core: a path whose body threw is loaded again by the next call.
 
 `lynx.requireModuleAsync(path, callback)` is `requireModule` of the default
-entry's `path`, run once its source has arrived. It shares both of that
-function's tables and all of its code; only the request is its own.
+entry's `path`, run once its source has arrived. It shares that function's
+cache and all of its code; only the request is its own.
 
 - **The request.** `requestModule(url)` resolves the URL as `loadModuleSync` does, sends one
   `SourceRequest::Module` in that call and answers the id of a `bobcat:future`. Nothing waits: the
@@ -256,7 +247,7 @@ function's tables and all of its code; only the request is its own.
   no `callback`, a success does nothing and a failure goes to `lynx.reportError`.
 - **The error** of a failed load, a 404 included, is an `Error` made at the `requireModuleAsync`
   call, so its stack names the caller. Its message is the one `requireModule` throws. What the body
-  or its `init` throws is passed on unchanged. Neither is cached.
+  throws is passed on unchanged. Neither is cached.
 - **Calls that overlap** join the load in progress: one request, one execution, and answers in call
   order. The load is over before the first answer, so a call a callback makes after a failure
   starts a new load. A `requireModule` that succeeds meanwhile is the answer, and nothing runs
@@ -278,16 +269,15 @@ one is a `TypeError` naming the entry.
 `nativeApp.loadScript(sourceURL, entryName?)` on `lynx.getNativeApp()` is the
 same load, answering the `{init}` object web-core's
 `createBundleInitReturnObj` answers with — the load is that call's, not
-`init`'s. It writes neither of `requireModule`'s caches, as lynx-core's
-`loadScript` writes neither.
+`init`'s. It does not write `requireModule`'s cache, as lynx-core's
+`loadScript` does not.
 
 `lynx.loadScript(key, {bundleName})` is the named custom sections, the same
 load, cached once per entry and key. A section's value is what its own body
 evaluated to, which is web-core's `createBundleInitReturnObj` result rather
 than native's Script completion value: where the two disagree this project
 takes web-core's, so a `.web.bundle` section is written
-`module.exports = 21 * 2` while a `.lynx.bundle` section, whose bodies are
-expressions, is `21 * 2`.
+`module.exports = 21 * 2`.
 
 Choices here that are this engine's, not native's: there is no fetch timeout
 (native defaults to 5 s and `requireModule`'s `options` never reaches it

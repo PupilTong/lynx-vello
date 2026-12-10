@@ -620,8 +620,8 @@ Worker structured clone. Context `postMessage` remains inert, matching
 web-core.
 Compiled background chunks from binary bundles do not take this XML entry
 path: their BTS entry is the boot script `PageSource` writes, which
-`lynx.requireModule`s the container's `/app-service.js`, and
-`bobcat:lynx-modules` initializes the `{init}` object that body answers with.
+`lynx.requireModule`s the container's `/app-service.js`, whose body starts the
+card.
 
 Raw source CSS is evaluated by Stylo, so standard at-rules fall under this
 repo's W3C-correctness policy. Lynx-only selector, unit, and declaration

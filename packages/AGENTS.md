@@ -27,10 +27,8 @@ toolchain and testing. Read this file before reading or changing code under
   case), a tap inside the frame that runs the card's `catchtap` and
   `main-thread:bindtap` and the host's `bindtap` on the frame's wrapper; all
   rendered end to end by `crates/bobcat-source/tests/frame.rs`) is in that
-  package's `NOTICE.lynx-stack`. Native builds use the shared
-  `scripts/lynx-bytecode.ts` hook to disable BTS manifest bytecode. MTS keeps
-  the compiler's default encoding. The fixture-only source repack remains
-  necessary for Bobcat's source evaluator.
+  package's `NOTICE.lynx-stack`. Every fixture environment is a web one,
+  `web-<fixture>`.
 - `packages/web-core-e2e-fixtures` — `lynx-stack`'s web-core end-to-end cards,
   vendored as ReactLynx source and compiled here at `engineVersion` 4.1.0. That
   version is the reason to vendor them at all: ReactLynx picks its lazy-bundle
@@ -49,7 +47,12 @@ toolchain and testing. Read this file before reading or changing code under
 - `packages/explorer-homepage`, `packages/explorer-showcase` and
   `packages/explorer-lib` — the Lynx Explorer home screen and showcase menu in
   ReactLynx, over the navigation, launch-command, history and theme helpers the
-  `lib` package shares between them.
+  `lib` package shares between them. The showcase's build also runs
+  `rsbuild.examples.config.ts`, which compiles web bundles for the
+  `@lynx-example` demos whose packages ship none (`animation/animate`,
+  `layout/relative`, `lazy-bundle`) from those packages' sources into
+  `dist-examples/`, for
+  `packages/github-pages` to publish.
 - `packages/github-pages` — the rsbuild site published to GitHub Pages, built
   by `pnpm build:github-pages`, which builds `bobcat-wasm` and the Explorer
   homepage first and then this package over both. Its source panel edits the
