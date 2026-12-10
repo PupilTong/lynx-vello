@@ -989,6 +989,16 @@ and scroll-chain walks with no document; `committed_frame` hands it back, and
 `DocumentRenderer` trait, `with_renderer`, public Painter, public visual epoch, or
 public paint-order constructor.
 
+A build fills the tables of a frame an earlier commit retired, cleared with
+their capacity kept, so a page whose shape has settled commits without
+allocating them again. A retired frame nothing else holds is reclaimed when it
+retires. One a reader still holds (the published channel until the next
+publish, the presenting painter until it adopts the next frame) waits as the
+painter's retiring frame, and the next build or paint reclaims it once that
+reader has let go; a frame still shared is never cleared. So at rest the
+document keeps the storage of two frames, the committed one and the one
+before it, not a third set of spare tables beside them.
+
 **The frame is baked unscrolled** and carried split — per-space scene fragments
 plus a compose program — so a consumer composes at its own current offsets per
 `ScrollSlot` and a scroll recomposes instead of recommitting, for as long as

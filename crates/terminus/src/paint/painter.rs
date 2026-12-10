@@ -90,6 +90,11 @@ impl FramePainter {
             viewport,
             device_pixel_ratio,
         } = meta;
+        if let Some(waiting) = self.retiring.take()
+            && let Ok(inner) = Arc::try_unwrap(waiting)
+        {
+            self.reclaim(inner);
+        }
         let mut assembly = crate::paint::compose::ComposeAssembly::with_storage(
             std::mem::take(&mut self.spare_fragments),
             std::mem::take(&mut self.spare_program),
@@ -151,11 +156,6 @@ impl FramePainter {
             paints_content,
             container_rects,
         });
-        if let Some(waiting) = self.retiring.take()
-            && let Ok(inner) = Arc::try_unwrap(waiting)
-        {
-            self.reclaim(inner);
-        }
         if let Some(retired) = self.frame.replace(committed) {
             match Arc::try_unwrap(retired) {
                 Ok(inner) => self.reclaim(inner),
@@ -220,6 +220,12 @@ impl FramePainter {
     }
 
     pub(crate) fn take_spare_buffers(&mut self) -> crate::visual::FrameBuffers {
+        if let Some(waiting) = self.retiring.take() {
+            match Arc::try_unwrap(waiting) {
+                Ok(inner) => self.reclaim(inner),
+                Err(shared) => self.retiring = Some(shared),
+            }
+        }
         std::mem::take(&mut self.spare)
     }
 

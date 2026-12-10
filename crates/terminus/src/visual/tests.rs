@@ -1868,19 +1868,31 @@ fn a_warm_build_produces_the_paint_order_a_cold_build_produces() {
 }
 
 #[test]
-fn a_frame_held_elsewhere_is_reclaimed_one_retirement_late() {
+fn a_frame_held_elsewhere_is_reclaimed_by_the_next_build() {
     let (mut h, scroller) = reuse_harness();
     h.doc.dom.render();
     let mut published = h.doc.dom.committed_frame();
-    for round in [true, false, true, false] {
+    let mut items = Vec::new();
+    for round in [true, false, true, false, true, false] {
         nudge(&mut h.doc.dom, scroller, round);
         h.doc.dom.render();
         published = h.doc.dom.committed_frame();
+        let frame = published
+            .as_ref()
+            .expect("a rendered document retains its frame");
+        items.push(frame.order.items().as_ptr());
     }
     let _ = published;
-    assert!(
-        h.doc.dom.paint_storage_capacities()[8] > 0,
-        "a frame retired while published must still come back as spare storage",
+    assert_eq!(
+        items[2..],
+        items[..items.len() - 2],
+        "each build must reuse the storage of the frame the previous commit retired, \
+         once its reader let go",
+    );
+    assert_eq!(
+        h.doc.dom.paint_storage_capacities()[8],
+        0,
+        "the build took the reclaimed storage, so none is left spare at rest",
     );
 }
 
