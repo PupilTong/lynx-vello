@@ -327,6 +327,7 @@ pub(crate) fn draw_shaped_line(
     paint: &Paint,
     paint_transform: Option<Affine>,
     style: StyleRef<'_>,
+    paired_with_stroke: bool,
 ) {
     for run in &line.runs {
         let (embolden, glyph_transform) =
@@ -338,6 +339,7 @@ pub(crate) fn draw_shaped_line(
             .font_embolden(embolden)
             .normalized_coords(&run.normalized_coords)
             .hint(false)
+            .paired_with_stroke(paired_with_stroke)
             .paint(paint.clone())
             .brush_transform(paint_transform)
             .draw(
@@ -399,6 +401,7 @@ pub(crate) struct GlyphRun {
     pub(crate) paint_transform: Option<Affine>,
     pub(crate) style: GlyphStyle,
     pub(crate) hint: bool,
+    pub(crate) paired_with_stroke: bool,
     pub(crate) embolden: Embolden,
     pub(crate) color_glyphs: ColorGlyphs,
     pub(crate) glyphs: Range<u32>,
@@ -933,6 +936,7 @@ impl DisplayList {
                 paint_transform: None,
                 style: GlyphStyle::Fill,
                 hint: false,
+                paired_with_stroke: false,
                 embolden: Embolden::default(),
                 color_glyphs: ColorGlyphs::Own,
                 glyphs: 0..0,
@@ -1417,6 +1421,11 @@ impl DrawGlyphs<'_> {
         self
     }
 
+    pub(crate) fn paired_with_stroke(mut self, paired: bool) -> Self {
+        self.run.paired_with_stroke = paired;
+        self
+    }
+
     pub(crate) fn color_glyphs(mut self, color_glyphs: ColorGlyphs) -> Self {
         self.run.color_glyphs = color_glyphs;
         self
@@ -1468,6 +1477,29 @@ impl DrawGlyphs<'_> {
         run.paint = run.paint.multiply_alpha(brush_alpha);
         run.glyphs = index(glyphs_start)..index(list.glyphs.len());
         run.coords = index(coords_start)..index(list.coords.len());
+        if let Some(&Item::Glyphs(prev_idx)) = list.items.last() {
+            let prev = &list.runs[prev_idx as usize];
+            let same_glyphs = prev.font.data.id() == run.font.data.id()
+                && prev.font.index == run.font.index
+                && prev.font_size.to_bits() == run.font_size.to_bits()
+                && prev.transform == run.transform
+                && prev.glyph_transform == run.glyph_transform
+                && prev.embolden == run.embolden
+                && prev.hint == run.hint
+                && list.coords_of(prev) == list.coords_of(&run)
+                && list.glyphs_of(prev) == list.glyphs_of(&run);
+            if same_glyphs {
+                match (&prev.style, &run.style) {
+                    (GlyphStyle::Fill, GlyphStyle::Stroke(_)) => {
+                        list.runs[prev_idx as usize].paired_with_stroke = true;
+                    }
+                    (GlyphStyle::Stroke(_), GlyphStyle::Fill) => {
+                        run.paired_with_stroke = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
         list.record(Item::Glyphs(index(list.runs.len())));
         list.runs.push(run);
     }

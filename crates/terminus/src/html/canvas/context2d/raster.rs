@@ -257,7 +257,7 @@ impl Raster {
                     Some(stroke) => StyleRef::Stroke(stroke),
                     None => StyleRef::Fill(Fill::NonZero),
                 };
-                draw_shaped_line(list, line, geometry, brush, brush_transform, style);
+                draw_shaped_line(list, line, geometry, brush, brush_transform, style, false);
             }
         }
         if paint.bounds.is_some() {

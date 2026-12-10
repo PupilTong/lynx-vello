@@ -13,9 +13,18 @@
 //!
 //! Where a frame owes both vector textures and filter bakes, the vector
 //! textures come first: a filter bake replays ops that may draw them.
+//!
+//! wgpu fails a surface configuration when another thread submits while it
+//! waits for the device to go idle, and submits are not only this crate's
+//! own: presenting a surface texture submits its transition, and a
+//! `vello_gpu` render submits each glyph atlas page it draws before the
+//! frame's encoder. So every submit, present and render holds
+//! [`SharedGpu::submitting`]'s lock shared, and a configuration holds it
+//! exclusively; shared holders keep targets on different threads rendering
+//! at once.
 
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, PoisonError, RwLock, Weak};
 
 use euclid::default::Vector2D;
 
@@ -55,7 +64,7 @@ pub(crate) struct SharedGpu {
     pub(crate) queue: wgpu::Queue,
     pub(crate) raster: SharedRaster,
     pub(super) canvases: super::canvas::Textures,
-    submits: Mutex<()>,
+    submits: RwLock<()>,
 }
 
 impl fmt::Debug for SharedGpu {
@@ -67,7 +76,7 @@ impl fmt::Debug for SharedGpu {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-static SHARED_GPU: Mutex<Weak<SharedGpu>> = Mutex::new(Weak::new());
+static SHARED_GPU: std::sync::Mutex<Weak<SharedGpu>> = std::sync::Mutex::new(Weak::new());
 
 #[cfg(target_arch = "wasm32")]
 thread_local! {
@@ -199,16 +208,24 @@ impl SharedGpu {
             queue,
             raster,
             canvases: super::canvas::Textures::default(),
-            submits: Mutex::new(()),
+            submits: RwLock::new(()),
         })
+    }
+
+    pub(crate) fn submitting<R>(&self, work: impl FnOnce(&wgpu::Queue) -> R) -> R {
+        let _held = self.submits.read().unwrap_or_else(PoisonError::into_inner);
+        work(&self.queue)
     }
 
     pub(crate) fn submit(
         &self,
         buffers: impl IntoIterator<Item = wgpu::CommandBuffer>,
     ) -> wgpu::SubmissionIndex {
-        let _held = self.submits.lock().unwrap_or_else(PoisonError::into_inner);
-        self.queue.submit(buffers)
+        self.submitting(|queue| queue.submit(buffers))
+    }
+
+    pub(crate) fn present(&self, texture: wgpu::SurfaceTexture) {
+        self.submitting(|queue| queue.present(texture));
     }
 
     pub(crate) fn configure(
@@ -216,7 +233,7 @@ impl SharedGpu {
         surface: &wgpu::Surface<'_>,
         config: &wgpu::SurfaceConfiguration,
     ) {
-        let _held = self.submits.lock().unwrap_or_else(PoisonError::into_inner);
+        let _held = self.submits.write().unwrap_or_else(PoisonError::into_inner);
         surface.configure(&self.device, config);
     }
 
@@ -301,6 +318,7 @@ impl Headless {
         self.readback = None;
         self.filters.forget();
         self.fragments.forget(&mut self.raster);
+        self.raster.forget();
     }
 
     pub fn forget_filters(&mut self) {

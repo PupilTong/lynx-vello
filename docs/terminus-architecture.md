@@ -1257,12 +1257,19 @@ savings begin at `k >= 3` while vsync wakeups, animation sampling, and blits
 still occur. The stack is held weakly and goes with the last target; a native one is
 process-wide, a wasm32 one per thread. A window whose surface the shared
 adapter cannot present to gets a stack of its own. Each target's `Raster`
-keeps its own scene, replay caches and bound textures, and replays its list —
-the CPU strip generation — on its own thread without the renderer's lock; the
-lock covers the bitmap uploads, the render and the submit. Every submit on a
-stack goes through `SharedGpu::submit`, and a window's surface configuration
-holds the same lock, because wgpu fails a configuration when another thread
-submits while it waits for the device to go idle. A bitmap is pinned
+keeps its own scene, replay caches, bound textures, and an exclusive
+`(Renderer, Resources)` pair checked out from `SharedRaster`'s per-format pool
+(returned on drop). Both replay (including `vello_gpu`'s `glifo` glyph atlas,
+enabled by default with lazy `1024×1024` pages capped at 8 native / 4 wasm32)
+and render run lock-free on the target's thread without serializing concurrent
+targets; device-free replays (`StripScene` and `render::sparse::canvas::encode`)
+stay on outline replay (`resources: None`). Every submit on a
+stack holds `SharedGpu`'s submit lock shared: `SharedGpu::submit`, a window's
+present (wgpu submits the surface texture's transition), and the
+`vello_gpu` render call, which submits each glyph atlas page it draws before
+the frame's encoder. A window's surface configuration holds the lock
+exclusively, because wgpu fails a configuration when another thread submits
+while it waits for the device to go idle. A bitmap is pinned
 while a live target drew it in one of that target's last four bitmap-drawing
 renders, and a target going away drops its pins. A painter also leases the
 uploads of the bitmaps its adopted commit draws (`render::sparse::BitmapLeases`):
@@ -1279,11 +1286,14 @@ so a nearest-neighbour draw (`image-rendering: pixelated`) samples at the
 position computed. `vello_gpu` 0.4 has no image atlas any more (its atlas holds
 glyphs only), and samples at most one external texture per strip draw
 (`EXTERNAL_TEXTURE_SLOT_COUNT`): strips that alternate between two textures
-are split into runs, one draw call each. A PNG bitmap glyph glifo decodes
-(`sbix`/`CBDT` emoji) is drawn as such a bitmap, since `vello_gpu` draws no
-pixmap image: the target's replay caches keep its pixels in one blob per
-distinct content (`render::sparse::GlyphBitmaps`, dropped 64 renders after
-its last draw), so the glyph keeps one upload across renders. A color glyph
+are split into runs, one draw call each. Fonts with `sbix`/`CBDT` bitmap
+strikes (`has_bitmaps`), `ColorGlyphs::Mask` runs on `COLR` fonts, and
+un-atlased runs route to `Glyphs`/`GlyphScene` (using per-font table flags cached
+in `Replay`), where a decoded PNG bitmap glyph is drawn as a bitmap from the
+bitmap table, since `vello_gpu` draws no pixmap image: the target's replay caches
+keep its pixels in one blob per distinct content
+(`render::sparse::GlyphBitmaps`, dropped 64 renders after its last draw), so the
+glyph keeps one upload across renders. A color glyph
 — that bitmap, or a `COLR` glyph — draws in its own colors whatever the run's
 paint is, its alpha included. That is a ruling (user, 2026-12-02), from CSS
 Color 4 §3.2: `color`, including its alpha component, has no effect on color

@@ -162,6 +162,7 @@ pub(crate) fn encode(
         &mut scene,
         list,
         kept,
+        None,
         &mut Pictures {
             bitmap: &mut |paint| {
                 let image = &paint.image;
