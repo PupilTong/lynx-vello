@@ -422,9 +422,11 @@ concretely, so the tables above are read as "the target" and this section as
     `play()` of its id does nothing where a browser starts the idle
     animation again; neither Lynx path can ask for it, since CANCEL deletes
     the name. A removed animation has no `persist()`. Custom properties,
-    `endDelay`, `iterationStart`, `composite` (`add`/`accumulate`),
-    `playbackRate` and an `offset` list in the property-indexed form are not
-    read. A keyframe interval's easing reads no before flag. No animation event and no `finished` promise is delivered,
+    `endDelay`, `iterationStart`, `composite` (`add`/`accumulate`) and
+    `playbackRate` are not read, and the property-indexed form's easings
+    past its last keyframe are not parsed, where the standard throws a
+    `TypeError` for a malformed one. A keyframe interval's easing reads no
+    before flag. No animation event and no `finished` promise is delivered,
     as for CSS animations here.
 - **SVG.** CSS animations and transitions run on SVG elements (`fill`,
   `stroke`, `stroke-dashoffset`, `opacity`, `transform` and every other

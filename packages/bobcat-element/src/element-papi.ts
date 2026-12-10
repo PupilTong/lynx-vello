@@ -3018,12 +3018,18 @@ const KEYFRAME_MEMBERS = new Set(["offset", "easing", "composite"]);
  * The keyframes argument as the host takes it: per keyframe its offset (a
  * number, or `null`), its easing (a string, or `null`), the count of its
  * property pairs and the pairs, each value `String`-converted. The array
- * form crosses as it is written; a property-indexed object (`{opacity: [0,
- * 1]}`) becomes one keyframe per distinct offset, each property's values
- * spaced evenly over `[0, 1]` and its `easing` list applied in order. Which
- * property names count and how missing offsets are computed is the host's
- * (`terminus`'s web-animations-1 processing); an `offset` list in the
- * property-indexed form is not read.
+ * form crosses as it is written. A property-indexed object (`{opacity: [0,
+ * 1]}`) follows web-animations-1's "process a keyframes argument": each
+ * property's values are spaced evenly over `[0, 1]` (a single value at 1)
+ * only to order and merge them into one keyframe per distinct position, and
+ * every keyframe crosses with a `null` offset; then the `offset` member (a
+ * list, or one value) gives the keyframes their offsets position by
+ * position, and the `easing` member (a list, or one string) gives them
+ * their easings, repeated in order when it is shorter. Which property names
+ * count, how `null` offsets are computed over the merged keyframes, and the
+ * `TypeError` for offsets out of order or outside `[0, 1]` are the host's
+ * (`terminus`'s processing). Easings past the last keyframe are not read,
+ * where the standard parses them and throws for a malformed one.
  */
 function keyframeArguments(keyframes: unknown): (number | string | null)[] {
   const flat: (number | string | null)[] = [];
@@ -3050,22 +3056,25 @@ function keyframeArguments(keyframes: unknown): (number | string | null)[] {
     return flat;
   }
   const record = keyframes as Record<string, unknown>;
-  const byOffset = new Map<number, string[]>();
+  const byPosition = new Map<number, string[]>();
   for (const name of Object.keys(record)) {
     if (KEYFRAME_MEMBERS.has(name)) continue;
     const value = record[name];
     const values: unknown[] = Array.isArray(value) ? value : [value];
     values.forEach((entry, index) => {
-      const offset = values.length === 1 ? 1 : index / (values.length - 1);
-      const pairs = byOffset.get(offset) ?? [];
+      const position = values.length === 1 ? 1 : index / (values.length - 1);
+      const pairs = byPosition.get(position) ?? [];
       pairs.push(name, String(entry));
-      byOffset.set(offset, pairs);
+      byPosition.set(position, pairs);
     });
   }
-  const easing = record["easing"];
-  const easings: unknown[] = easing === undefined ? [] : Array.isArray(easing) ? easing : [easing];
-  [...byOffset.keys()].sort((a, b) => a - b).forEach((offset, index) => {
-    push(offset, easings.length === 0 ? null : easings[index % easings.length], byOffset.get(offset)!);
+  const list = (member: unknown): unknown[] =>
+    member === undefined ? [] : Array.isArray(member) ? member : [member];
+  const offsets = list(record["offset"]);
+  const easings = list(record["easing"]);
+  [...byPosition.keys()].sort((a, b) => a - b).forEach((position, index) => {
+    push(index < offsets.length ? offsets[index] : null,
+      easings.length === 0 ? null : easings[index % easings.length], byPosition.get(position)!);
   });
   return flat;
 }

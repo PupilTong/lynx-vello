@@ -13214,7 +13214,11 @@ fn element_animate_runs_a_script_animation_on_the_document_timeline() {
             const view = __CreateView(0);
             __SetInlineStyles(view, 'width:10px;height:10px');
             __AppendElement(page, view);
+            const peak = __CreateView(0);
+            __SetInlineStyles(peak, 'width:10px;height:10px');
+            __AppendElement(page, peak);
             __FlushElementTree();
+            __ElementAnimate(peak, [0, 'peak', {opacity: [0, 1, 0], offset: [0, 0.2, 1]}, {duration: 1000}]);
             const slide = [{transform: 'translateX(0px)'}, {transform: 'translateX(100px)'}];
             __ElementAnimate(view, [0, 'slide', slide, {duration: 1000, iterationCount: 'infinite'}]);
             let refused;
@@ -13225,6 +13229,13 @@ fn element_animate_runs_a_script_animation_on_the_document_timeline() {
                 __ElementAnimate(view, [0, 'bad', slide, {duration: 1, timingFunction: 'nope'}]);
             } catch (error) { typed = error instanceof TypeError; }
             if (!typed) throw Error('an invalid easing threw no TypeError');
+            for (const offset of [[0.5, 0.2], [0, 1.5]]) {
+                typed = false;
+                try {
+                    __ElementAnimate(view, [0, 'bad', {opacity: [0, 1], offset}, {duration: 1}]);
+                } catch (error) { typed = error instanceof TypeError; }
+                if (!typed) throw Error('offsets ' + offset + ' threw no TypeError');
+            }
             __ElementAnimate(view, [2, 'slide']);
             __ElementAnimate(view, [1, 'slide']);
         };
@@ -13234,15 +13245,31 @@ fn element_animate_runs_a_script_animation_on_the_document_timeline() {
         .expect("main-thread script");
     let mut tree = elements.tree();
     let view = node_id(3);
-    let transform = |tree: &LynxDocument| {
-        tree.computed_style_entries(view, &["transform"], false)
+    let peak = node_id(4);
+    let value = |tree: &LynxDocument, node, property| {
+        tree.computed_style_entries(node, &[property], false)
             .pop()
             .map(|(_, value)| value)
     };
-    assert_eq!(transform(&tree).as_deref(), Some("translateX(0px)"));
+    assert_eq!(
+        value(&tree, view, "transform").as_deref(),
+        Some("translateX(0px)")
+    );
+    assert_eq!(value(&tree, peak, "opacity").as_deref(), Some("0"));
     let start = tree.animation_clock();
     tree.advance_animations(start);
+    tree.advance_animations(start + 0.1);
+    assert_eq!(value(&tree, peak, "opacity").as_deref(), Some("0.5"));
+    tree.advance_animations(start + 0.2);
+    assert_eq!(
+        value(&tree, peak, "opacity").as_deref(),
+        Some("1"),
+        "the property-indexed offset list puts the peak at 20 %"
+    );
     tree.advance_animations(start + 0.25);
-    assert_eq!(transform(&tree).as_deref(), Some("translateX(25px)"));
+    assert_eq!(
+        value(&tree, view, "transform").as_deref(),
+        Some("translateX(25px)")
+    );
     assert!(tree.has_active_animations());
 }

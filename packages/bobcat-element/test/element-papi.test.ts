@@ -7031,15 +7031,65 @@ describe("element animations", () => {
     ]);
   });
 
-  it("turns a property-indexed keyframes object into keyframes by offset", () => {
+  it("merges a property-indexed object by position and sends null offsets", () => {
     const view = __CreateView(0);
     elementModule.__ElementAnimate(view, [0, "indexed",
       { opacity: [0, 0.5, 1], transform: ["none", "scale(2)"], easing: ["ease-in", "linear"] }]);
     expect(animateCalls()[0]!.slice(8)).toEqual([
-      0, "ease-in", 2, "opacity", "0", "transform", "none",
-      0.5, "linear", 1, "opacity", "0.5",
-      1, "ease-in", 2, "opacity", "1", "transform", "scale(2)",
+      null, "ease-in", 2, "opacity", "0", "transform", "none",
+      null, "linear", 1, "opacity", "0.5",
+      null, "ease-in", 2, "opacity", "1", "transform", "scale(2)",
     ]);
+  });
+
+  it("gives a property-indexed object's offset list to the keyframes position by position", () => {
+    const view = __CreateView(0);
+    const keyframes = (indexed: Record<string, unknown>) => {
+      elementModule.__ElementAnimate(view, [0, "indexed", indexed]);
+      return animateCalls().at(-1)!.slice(8);
+    };
+    // The peak sits at 20 %, not halfway.
+    expect(keyframes({ opacity: [0, 1, 0], offset: [0, 0.2, 1] })).toEqual([
+      0, null, 1, "opacity", "0",
+      0.2, null, 1, "opacity", "1",
+      1, null, 1, "opacity", "0",
+    ]);
+    // A null in the list leaves that keyframe's offset for the host to compute.
+    expect(keyframes({ opacity: [0, 1, 0], offset: [0, null, 1] })).toEqual([
+      0, null, 1, "opacity", "0",
+      null, null, 1, "opacity", "1",
+      1, null, 1, "opacity", "0",
+    ]);
+    // A single value is a one-item list; the keyframes past it stay null.
+    expect(keyframes({ opacity: [0, 1, 0], offset: 0.3 })).toEqual([
+      0.3, null, 1, "opacity", "0",
+      null, null, 1, "opacity", "1",
+      null, null, 1, "opacity", "0",
+    ]);
+  });
+
+  it("repeats a property-indexed object's shorter easing list in order", () => {
+    const view = __CreateView(0);
+    elementModule.__ElementAnimate(view, [0, "eased",
+      { opacity: [0, 1, 0, 1], easing: ["ease-in", "steps(2)"] }]);
+    elementModule.__ElementAnimate(view, [0, "one", { opacity: [0, 1, 0], easing: "ease-out" }]);
+    const easings = (call: unknown[]) => call.slice(8).filter((_, index) => index % 5 === 1);
+    expect(easings(animateCalls()[0]!)).toEqual(["ease-in", "steps(2)", "ease-in", "steps(2)"]);
+    expect(easings(animateCalls()[1]!)).toEqual(["ease-out", "ease-out", "ease-out"]);
+  });
+
+  it("hands offsets out of order or out of range to the host unchanged and throws its TypeError", () => {
+    const view = __CreateView(0);
+    mock.animationRefusal = "keyframe offsets must be in order and between 0 and 1";
+    for (const offset of [[0.5, 0.2], [0, 1.5]]) {
+      expect(() => elementModule.__ElementAnimate(view, [0, "bad", { opacity: [0, 1], offset }]))
+        .toThrow(TypeError);
+      expect(animateCalls().at(-1)!.slice(8)).toEqual([
+        offset[0], null, 1, "opacity", "0",
+        offset[1], null, 1, "opacity", "1",
+      ]);
+    }
+    mock.animationRefusal = undefined;
   });
 
   it("runs a background request through the query's element, with its own table", () => {
