@@ -100,8 +100,8 @@ included, with native's synthetic pair `__CreateEvent`/`__DispatchEvent`;
 `__CreateList` with `__UpdateListCallbacks`; `__ElementAnimate`, web-core's
 element animation PAPI (START, PLAY, PAUSE, CANCEL, FINISH over one
 animation per name), over the host members `animateElement`,
-`playAnimation`, `pauseAnimation`, `cancelAnimation` and `finishAnimation`
-(`main/runtime/animations.rs`), which forward to `terminus`'s
+`playAnimation`, `pauseAnimation`, `cancelAnimation`, `finishAnimation` and
+`releaseAnimation` (`main/runtime/animations.rs`), which forward to `terminus`'s
 web-animations-1 script animations (`Document::animate`); and
 `__FlushElementTree`. Everything else is not implemented, `__DropElement`
 (which no web-core generation has) included; a bundle reaching
@@ -177,7 +177,11 @@ every element under the page, whose css id is 0). `docs/style-assumptions.md`
 keyframe as its offset, its easing, the count of its property pairs and the
 pairs, and answers the animation's id, or the message of the `TypeError` the
 standard throws, which `bobcat:element` throws; `finishAnimation` answers the
-message of an `InvalidStateError` the same way. Nothing here flushes: the
+message of an `InvalidStateError` the same way. Wherever `bobcat:element`
+deletes a name, the animation goes with it: CANCEL and a START over a name
+cancel it, and FINISH calls `releaseAnimation`, after which `terminus` keeps
+a filling animation only while it contributes. A natural finish deletes no
+name, so a PLAY runs the animation again. Nothing here flushes: the
 animation starts at the next style flush, which the entry's epilogue commit
 runs. The background thread's `lynx.getElementById(id).animate(…)` reaches
 the same operation as an `animate` node query (`__BobcatQueryNodes`), over a

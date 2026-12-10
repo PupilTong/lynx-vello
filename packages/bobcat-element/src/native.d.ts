@@ -259,7 +259,10 @@ interface BobcatNative {
     easing: string,
     ...keyframes: (number | string | null)[]
   ): number | string;
-  /** `Animation.play()`. An id that names no animation does nothing. */
+  /**
+   * `Animation.play()`: a finished animation runs again from its start. An
+   * id that names no animation does nothing.
+   */
   playAnimation(id: number): void;
   /** `Animation.pause()`. */
   pauseAnimation(id: number): void;
@@ -270,6 +273,14 @@ interface BobcatNative {
    * standard throws for an animation that repeats forever.
    */
   finishAnimation(id: number): string | undefined;
+  /**
+   * The caller no longer holds the id, as script that drops its last
+   * reference to an `Animation`: the id names nothing afterwards, and the
+   * animation goes once it no longer contributes to the element's style (at
+   * once when it has finished without a fill or been replaced; a running or
+   * filling one keeps its effect until then).
+   */
+  releaseAnimation(id: number): void;
   /**
    * The element's computed style as one record payload: a flat sequence of
    * `<utf16Length>:<text>` fields, name then value, two per property.
@@ -632,6 +643,7 @@ declare module "bobcat-internal:host" {
   export const pauseAnimation: BobcatNative["pauseAnimation"];
   export const cancelAnimation: BobcatNative["cancelAnimation"];
   export const finishAnimation: BobcatNative["finishAnimation"];
+  export const releaseAnimation: BobcatNative["releaseAnimation"];
   export const getComputedStyleMap: BobcatNative["getComputedStyleMap"];
   export const childElementIds: BobcatNative["childElementIds"];
   export const parentNode: BobcatNative["parentNode"];

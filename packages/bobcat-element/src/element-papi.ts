@@ -23,6 +23,7 @@ import {
   parentNode,
   pauseAnimation,
   playAnimation,
+  releaseAnimation,
   removeAttribute,
   removeElement,
   replaceElement,
@@ -107,7 +108,7 @@ import { frameConnectionChanged, frameDataChanged, frameSourceChanged } from "bo
 // | `__QuerySelectorAll(element, selector, params)` | native `queryElementIds` export + this runtime's handle index |
 // | `__InvokeUIMethod(element, method, params, callback)` | native `callElementMethod` + `getAttribute` exports + this runtime's dataset store; a `canvas`'s `transferControlToOffscreen`, native `canvasTransferControl` + `canvasDetach` |
 // | `__GetComputedStyleByKey(element, key)` | native `getComputedStyleMap` export |
-// | `__ElementAnimate(element, [operation, name, keyframes?, options?])` | native `animateElement` / `playAnimation` / `pauseAnimation` / `cancelAnimation` / `finishAnimation` exports + this runtime's per-name table |
+// | `__ElementAnimate(element, [operation, name, keyframes?, options?])` | native `animateElement` / `playAnimation` / `pauseAnimation` / `cancelAnimation` / `finishAnimation` / `releaseAnimation` exports + this runtime's per-name table |
 // | `__FlushElementTree(element?, options?)` | native `flushElementTree` export, with `options.pipelineOptions.pipelineID` and `options.__lynx_timing_flag`; a list cell's flush (`options.listID`) commits nothing |
 //
 // Everything else — `__DropElement` (absent from every web-core
@@ -3076,7 +3077,9 @@ function keyframeArguments(keyframes: unknown): (number | string | null)[] {
  * animation the name already files and starts a new one,
  * `Element.animate(keyframes, options)` on the document timeline; PLAY,
  * PAUSE, CANCEL and FINISH act on the one the name files, and CANCEL and
- * FINISH let go of the name. A name that files nothing does nothing.
+ * FINISH let go of the name, after which the host is told the id is no
+ * longer held. A natural finish keeps the name, so a PLAY runs the
+ * animation again. A name that files nothing does nothing.
  *
  * It throws what the standard throws: the `TypeError` of keyframes or
  * timing `Element.animate()` refuses, and the `InvalidStateError` of
@@ -3116,6 +3119,7 @@ function elementAnimate(
       if (current === undefined) break;
       const refusal = finishAnimation(current);
       if (refusal !== undefined) throw domError("InvalidStateError", refusal);
+      releaseAnimation(current);
       animations.delete(name);
       break;
     }

@@ -8710,7 +8710,7 @@ fn a_frame_realm_declares_the_page_members() {
         .unwrap();
 }
 
-const MTS_HOST_MEMBERS: [&str; 74] = [
+const MTS_HOST_MEMBERS: [&str; 75] = [
     "adoptStyleSheet",
     "animateElement",
     "attributeNames",
@@ -8758,6 +8758,7 @@ const MTS_HOST_MEMBERS: [&str; 74] = [
     "playAnimation",
     "preloadStyleSheet",
     "queryElementIds",
+    "releaseAnimation",
     "removeAttribute",
     "removeElement",
     "replaceElement",

@@ -607,13 +607,17 @@ consequential choice about whether to follow the spec or the quirk.
     overwrites the entry and leaves the old animation running. Here both
     cancel it; lynx-core's names are unique per realm, so the background
     path never meets the case.
-  - **PLAY after a natural finish.** web-core's main-thread PAPI forgets a
-    finished name (`onfinish`), so PLAY does nothing; its background handler
-    keeps it, so PLAY restarts it. Here an animation that finished without a
-    fill is let go of, so PLAY does nothing on either path, as on web-core's
-    main thread; one that fills is kept until a later animation fills every
-    property it animates, and PLAY restarts it, as on web-core's background
-    handler.
+  - **PLAY after a natural finish.** web-core's main-thread PAPI deletes a
+    name when its animation finishes (`animation.onfinish`,
+    `web-core/ts/client/mainthread/elementAPIs/createElementAPI.ts`), so
+    PLAY then does nothing; its background handler
+    (`registerTriggerElementMethodEndpointHandler.ts`) keeps the name, so
+    PLAY runs the animation again from its start, as `Animation.play()`
+    does. Here a natural finish deletes no name on either path, so PLAY
+    runs it again on both, as on web-core's background handler; on the main
+    thread this differs from web-core. A FINISH deletes the name on both
+    paths, as on both of web-core's (its main thread through the same
+    `onfinish`), so PLAY after a FINISH does nothing.
 
 - **W3C Container Timing** (`containertiming`, `containertimingignore`,
   `container` entries; 2026-10-26; `crates/terminus/src/visual/container_timing.rs`,

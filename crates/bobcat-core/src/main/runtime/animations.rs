@@ -1,7 +1,10 @@
 //! The host members `bobcat:element`'s element animations are written over:
 //! web-animations-1's `Element.animate()` and the `play()`, `pause()`,
 //! `cancel()` and `finish()` of the animation it answers, each forwarded to
-//! `terminus`'s script animations, which own the algorithm.
+//! `terminus`'s script animations, which own the algorithm. A browser keeps
+//! an animation while script holds it; `releaseAnimation` is the realm saying
+//! it no longer holds an id, since the realm's id is a number and its loss is
+//! not observable here.
 //!
 //! JavaScript converts the timing dictionary and each keyframe object, as
 //! `WebIDL` would, and the keyframes cross as primitives: per keyframe its
@@ -111,6 +114,16 @@ pub(super) fn install_animation_members(
                 Err(error) => HostValue::String(error.to_string()),
             },
         )
+    })?;
+
+    let tree = Rc::clone(handle);
+    install(engine, "releaseAnimation", 1, move |arguments| {
+        const NAME: &str = "bobcat-internal:host.releaseAnimation";
+        let id = animation_id_argument(NAME, arguments)?;
+        borrow_slot(NAME, &tree)?
+            .document_mut()
+            .release_animation(id);
+        Ok(HostValue::Undefined)
     })
 }
 

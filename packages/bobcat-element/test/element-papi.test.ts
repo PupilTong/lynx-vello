@@ -45,6 +45,7 @@ rstest.mockRequire("bobcat-internal:host", () => {
     pauseAnimation: native.pauseAnimation,
     cancelAnimation: native.cancelAnimation,
     finishAnimation: native.finishAnimation,
+    releaseAnimation: native.releaseAnimation,
     canvasTransferControl: (native as MockBobcat).canvasTransferControl,
     canvasDetach: (native as MockBobcat).canvasDetach,
     getComputedStyleMap: native.getComputedStyleMap,
@@ -310,6 +311,9 @@ function createMockBobcat(issuedIds?: number[]): MockBobcat {
     finishAnimation: (id: number) => {
       calls.push(["finishAnimation", id]);
       return host.finishRefusal;
+    },
+    releaseAnimation: (id: number) => {
+      calls.push(["releaseAnimation", id]);
     },
     // Arguments are recorded rather than ignored: a test asserts the five
     // switches arrive as booleans, in `PageConfig`'s order.
@@ -6953,6 +6957,7 @@ describe("element animations", () => {
   const animateCalls = () => mock.named("animateElement");
   const operations = () => mock.calls.filter(call => [
     "animateElement", "playAnimation", "pauseAnimation", "cancelAnimation", "finishAnimation",
+    "releaseAnimation",
   ].includes(call[0] as string)).map(call => call[0] === "animateElement" ? ["animateElement", call[1]] : call);
 
   it("reads web-core's main-thread timing names and flattens the keyframes", () => {
@@ -7009,6 +7014,21 @@ describe("element animations", () => {
     elementModule.__ElementAnimate(view, [3, "endless"]);
     expect(mock.named("finishAnimation")).toEqual([["finishAnimation", 1], ["finishAnimation", 1]]);
     expect(mock.named("cancelAnimation")).toEqual([]);
+  });
+
+  it("tells the host when FINISH lets go of a name, and keeps it after a natural finish", () => {
+    const view = __CreateView(0);
+    elementModule.__ElementAnimate(view, [0, "fade", [], { duration: 100 }]);
+    // The animation finishing on its own deletes no name: PLAY runs it again.
+    elementModule.__ElementAnimate(view, [1, "fade"]);
+    elementModule.__ElementAnimate(view, [4, "fade"]);
+    elementModule.__ElementAnimate(view, [1, "fade"]);
+    expect(operations()).toEqual([
+      ["animateElement", 3],
+      ["playAnimation", 1],
+      ["finishAnimation", 1],
+      ["releaseAnimation", 1],
+    ]);
   });
 
   it("turns a property-indexed keyframes object into keyframes by offset", () => {
