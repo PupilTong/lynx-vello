@@ -54,10 +54,28 @@ Glyph atlas update, 2026-12: `glifo`'s glyph atlas is now enabled by default in
 active `SparseBackend` checks out its own exclusive `(Renderer, Resources)` pair
 from `SharedRaster`'s per-format pool (returned on drop), so both replay and
 render run lock-free across concurrent targets. `vello_gpu`'s `AtlasConfig` uses
-a mobile-sized budget: `1024×1024` RGBA8 pages (4 MiB each),
+a mobile-sized budget: `512×512` RGBA8 pages (1 MiB each),
 `initial_atlas_count: 0` (lazy allocation — zero VRAM on pages with no text),
-`auto_grow: true`, and `max_atlases` capped at 8 native (32 MiB) / 4 wasm32
-(16 MiB). Fonts with `sbix`/`CBDT` bitmap strikes (`has_bitmaps`),
+`auto_grow: true`, and `max_atlases` capped at 32 native (32 MiB) / 16 wasm32
+(16 MiB). Until 2026-12-10 the pages were `1024×1024` (4 MiB) under the same
+caps in bytes. A page is allocated whole at the first glyph cached on it, so
+a target that caches a few dozen glyphs (a label, a list of digits) held
+4 MiB for them; at `512×512` it holds 1 MiB. A text-heavy frame spreads its
+glyphs over more pages: `vello_gpu` samples one texture source per strip
+draw, an atlas page being one, so that frame makes more draw calls, and
+`render_to_atlas` submits once per page it touches. Glyphs the atlas caches
+are at most 128 ppem, and a glyph too large for a page draws as an outline.
+Measured on 2026-12-10 (headless `measure` example, release, 390x844 at DPR
+3, six interleaved runs per side, Apple M1 Max under load): the steady
+footprint fell from 55.0 to 51.7 MB on hello-world and from 147.5 to
+136.2 MB on complicated-text, and complicated-text's still frames retired
+8.5 % more instructions (1061 M to 1151 M for 60 frames; draw median 2045 to
+2208 µs); cards with less text showed no change in frame cost. Glyph
+placement moved inside the pages, and renders of the 27 terminus text
+goldens differed from `1024×1024` renders in 24 anti-aliased edge pixels
+over 5 images, each by one level in each colour channel; every golden still
+passes. Fonts with
+`sbix`/`CBDT` bitmap strikes (`has_bitmaps`),
 `ColorGlyphs::Mask` runs on `COLR` fonts (using per-font table flags cached in
 `Replay`), skewed (including synthetic oblique), rotated, mirrored, or
 non-uniformly-scaled transforms (preventing `glifo` 0.5's speculative cache

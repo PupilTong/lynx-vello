@@ -7,9 +7,13 @@
 //! the list gets here. A plain clip is intersected into strips with no layer
 //! texture unless the list marked it isolated because a blend opens inside
 //! it. Every [`SparseBackend`] routes eligible glyph runs through `vello_gpu`'s
-//! `glifo` glyph atlas with a mobile-sized [`AtlasConfig`] (`1024×1024` pages,
+//! `glifo` glyph atlas with a mobile-sized [`AtlasConfig`] (`512×512` pages,
 //! lazily allocated with `initial_atlas_count: 0`, capped at
-//! [`MAX_GLYPH_ATLAS_PAGES`]). Fonts with `sbix`/`CBDT` bitmap strikes,
+//! [`MAX_GLYPH_ATLAS_PAGES`]). A page is allocated whole at the first glyph
+//! cached on it, so the side sets what a target with little text pays: 1 MiB
+//! where a `1024×1024` page was 4 MiB, under the same cap in bytes. A glyph
+//! too large for a page draws as an outline, as one past 128 ppem does.
+//! Fonts with `sbix`/`CBDT` bitmap strikes,
 //! [`ColorGlyphs::Mask`] runs on `COLR` fonts, skewed (including synthetic
 //! oblique), rotated, mirrored, or non-uniformly-scaled transforms, large
 //! (`> 128 ppem`) or uncacheable fallbacks, and device-free replays
@@ -976,11 +980,11 @@ const MAX_BITMAP_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_BITMAP_BYTES: u64 = 64 * 1024 * 1024;
 
 const MIN_LAYER_SIDE: u16 = 512;
-const GLYPH_ATLAS_SIDE: u16 = 1024;
+const GLYPH_ATLAS_SIDE: u16 = 512;
 #[cfg(not(target_arch = "wasm32"))]
-const MAX_GLYPH_ATLAS_PAGES: usize = 8;
+const MAX_GLYPH_ATLAS_PAGES: usize = 32;
 #[cfg(target_arch = "wasm32")]
-const MAX_GLYPH_ATLAS_PAGES: usize = 4;
+const MAX_GLYPH_ATLAS_PAGES: usize = 16;
 
 fn glyph_atlas_config(max_texture_dimension_2d: u16) -> AtlasConfig {
     let side = GLYPH_ATLAS_SIDE.min(max_texture_dimension_2d);
@@ -3231,15 +3235,24 @@ mod tests {
     }
 
     #[test]
-    fn glyph_atlas_config_uses_mobile_1024_budget() {
+    fn glyph_atlas_config_uses_512_pages_under_a_32_mib_cap() {
         let config = super::glyph_atlas_config(4096);
         assert_eq!(config.initial_atlas_count, 0);
-        assert_eq!(config.atlas_size, (1024, 1024));
+        assert_eq!(config.atlas_size, (512, 512));
         assert_eq!(config.max_atlases, super::MAX_GLYPH_ATLAS_PAGES);
         assert!(config.auto_grow);
+        let cap = 512 * 512 * 4 * super::MAX_GLYPH_ATLAS_PAGES;
+        assert_eq!(
+            cap,
+            if cfg!(target_arch = "wasm32") {
+                16 << 20
+            } else {
+                32 << 20
+            }
+        );
 
-        let clamped = super::glyph_atlas_config(512);
-        assert_eq!(clamped.atlas_size, (512, 512));
+        let clamped = super::glyph_atlas_config(256);
+        assert_eq!(clamped.atlas_size, (256, 256));
     }
 
     #[test]

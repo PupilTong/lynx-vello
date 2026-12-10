@@ -1263,7 +1263,7 @@ adapter cannot present to gets a stack of its own. Each target's `Raster`
 keeps its own scene, replay caches, bound textures, and an exclusive
 `(Renderer, Resources)` pair checked out from `SharedRaster`'s per-format pool
 (returned on drop). Both replay (including `vello_gpu`'s `glifo` glyph atlas,
-enabled by default with lazy `1024×1024` pages capped at 8 native / 4 wasm32)
+enabled by default with lazy `512×512` pages capped at 32 native / 16 wasm32)
 and render run lock-free on the target's thread without serializing concurrent
 targets; device-free replays (`StripScene` and `render::sparse::canvas::encode`)
 stay on outline replay (`resources: None`). Every submit on a

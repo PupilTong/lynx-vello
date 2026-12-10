@@ -421,8 +421,8 @@ Subsystems:
   and the rasterizer `render::raster::Raster`,
   which replays a display list into `vello_gpu` (`render::sparse`), drawing
   eligible glyphs through `vello_gpu`'s `glifo` glyph atlas by default
-  (`1024×1024` RGBA8 pages, lazily allocated with `initial_atlas_count: 0`,
-  capped at `MAX_GLYPH_ATLAS_PAGES` — 8 native / 4 wasm32), while routing fonts
+  (`512×512` RGBA8 pages, lazily allocated with `initial_atlas_count: 0`,
+  capped at `MAX_GLYPH_ATLAS_PAGES` — 32 native / 16 wasm32), while routing fonts
   with `sbix`/`CBDT` bitmap strikes (`has_bitmaps`), `ColorGlyphs::Mask` runs
   on `COLR` fonts (`GlyphMask`), `> 128 ppem`/uncacheable fallbacks, and
   device-free replays (`StripScene` and
