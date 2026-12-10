@@ -75,12 +75,16 @@ typedef struct QjsModuleSource {
     char *url;
     char *error;
     int requested;
+    /* Whether the host has supplied this source's text. A realm-local
+       source's text is freed once it has become this realm's module, so
+       this, and not `source`, is what says it was supplied. */
+    int answered;
     struct QjsModuleSource *next;
 } QjsModuleSource;
 
 /* Whether the host has supplied this source, as text or as bytecode. */
 static int qjs_source_is_answered(const QjsModuleSource *source) {
-    return source->source != NULL || source->bytecode != NULL;
+    return source->answered || source->bytecode != NULL;
 }
 
 /* `JSModuleDef` lives on `JSContext.loaded_modules`, so what a source
@@ -1219,6 +1223,14 @@ static JSModuleDef *qjs_compile_module_source(QjsContext *context,
     }
     instance->next = context->module_instances;
     context->module_instances = instance;
+    /* A realm makes one module of a realm-local source, so nothing reads its
+       text again. A source the runtime carries has no URL and keeps its
+       text for the other realms that compile it. */
+    if (source->url != NULL) {
+        free(source->source);
+        source->source = NULL;
+        source->source_length = 0;
+    }
     return definition;
 }
 
@@ -1651,6 +1663,7 @@ int qjs_runtime_add_module(QjsRuntime *runtime, const char *name,
     memcpy(module->source, source, source_length);
     module->source[source_length] = '\0';
     module->source_length = source_length;
+    module->answered = 1;
     module->next = runtime->module_sources;
     runtime->module_sources = module;
     return 0;
@@ -2857,6 +2870,7 @@ static int qjs_complete_module(QjsContext *context, const char *name,
         }
         source->capture = capture != 0 && !strict;
         source->strict = strict != 0;
+        source->answered = 1;
     }
     return 0;
  oom:

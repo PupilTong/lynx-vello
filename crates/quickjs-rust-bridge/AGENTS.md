@@ -56,6 +56,13 @@ async function, so the throw rejects that body's promise, each failing
 module's on the path and the evaluation promise, and the shim forgets every
 rejection the evaluation recorded with the thrown value
 (`qjs_rejections_forget_since`), so a caller that catches it has handled it.
+A realm keeps its copy of a module's text, whether `complete_module` or a
+synchronous load put it there, only until it has made the module: a realm
+compiles a source once, so the shim frees the text then, and a flag, not the
+text, says the source was answered. The text stays while the compile can
+still fail, a failed read of cached bytecode included, since such a read
+falls back to the text. A source the runtime registered keeps its text for
+every realm that compiles it.
 
 **Bytecode of host-loaded scripts goes out and comes back in**
 (`docs/resource-cache-design.md`, "PR2"). The bridge compiles in two places
