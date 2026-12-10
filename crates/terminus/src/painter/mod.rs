@@ -1913,6 +1913,7 @@ impl Painter {
                 "no frame has been rendered to capture".to_owned(),
             ));
         }
+        let lost = self.lost_pixels;
         let pixels = match &mut self.output {
             #[cfg(feature = "painter-test-utils")]
             Output::None => unreachable!("a painter with no target was refused above"),
@@ -1930,6 +1931,10 @@ impl Painter {
                 graphics.capture_frame(scene, size)?
             }
         };
+        self.sync_lost_pixels();
+        if self.lost_pixels != lost {
+            return Err(awaited());
+        }
         Ok(Screenshot { size, pixels })
     }
 }
