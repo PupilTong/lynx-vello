@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="560" viewBox="0 0 1040 560">
+<defs>
+<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#334155"/></marker>
+</defs>
+<rect width="1040" height="560" fill="#f8fafc"/>
+<text x="24" y="34" font-family="sans-serif" font-size="18" font-weight="bold" fill="#0f172a">Before: every stacking context is flattened into its parent, in tree order</text>
+<rect x="24" y="60" width="300" height="128" rx="6" fill="#fef2f2" stroke="#b91c1c" stroke-width="2.5"/>
+<text x="36" y="82" font-family="sans-serif" font-size="14" font-weight="bold" fill="#0f172a">vendor/stylo (lynx grammar)</text>
+<text x="36" y="102" font-family="sans-serif" font-size="12" fill="#334155">transform-style, backface-visibility and</text>
+<text x="36" y="119" font-family="sans-serif" font-size="12" fill="#334155">perspective-origin are not authorable:</text>
+<text x="36" y="136" font-family="sans-serif" font-size="12" fill="#334155">a declaration of them is dropped at parse</text>
+<rect x="360" y="60" width="320" height="128" rx="6" fill="#fef2f2" stroke="#b91c1c" stroke-width="2.5"/>
+<text x="372" y="82" font-family="sans-serif" font-size="14" font-weight="bold" fill="#0f172a">visual/build.rs</text>
+<text x="372" y="102" font-family="sans-serif" font-size="12" fill="#334155">every stacking context:</text>
+<text x="372" y="119" font-family="monospace" font-size="12" fill="#334155">world = flatten(local).then(parent)</text>
+<text x="372" y="136" font-family="sans-serif" font-size="12" fill="#334155">items appended in Appendix E order</text>
+<text x="372" y="153" font-family="sans-serif" font-size="12" fill="#334155">perspective vanishing point: box centre</text>
+<rect x="716" y="60" width="300" height="128" rx="6" fill="#f1f5f9" stroke="#334155" stroke-width="1.6"/>
+<text x="728" y="82" font-family="sans-serif" font-size="14" font-weight="bold" fill="#0f172a">paint/walker.rs, compose, render</text>
+<text x="728" y="102" font-family="sans-serif" font-size="12" fill="#334155">one affine per item, or a baked,</text>
+<text x="728" y="119" font-family="sans-serif" font-size="12" fill="#334155">warped plane for a projective context</text>
+<text x="728" y="136" font-family="sans-serif" font-size="12" fill="#334155">(#650)</text>
+<line x1="324" y1="124" x2="358" y2="124" stroke="#334155" stroke-width="1.6" marker-end="url(#a)"/>
+<line x1="680" y1="124" x2="714" y2="124" stroke="#334155" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="360" y="210" width="320" height="92" rx="6" fill="#f0fdf4" stroke="#15803d" stroke-width="1.6"/>
+<text x="372" y="232" font-family="sans-serif" font-size="14" font-weight="bold" fill="#0f172a">visual/hit.rs</text>
+<text x="372" y="252" font-family="sans-serif" font-size="12" fill="#334155">reverse paint order, exact matrices</text>
+<line x1="520" y1="188" x2="520" y2="208" stroke="#334155" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="716" y="210" width="300" height="92" rx="6" fill="#f1f5f9" stroke="#334155" stroke-width="1.6"/>
+<text x="728" y="232" font-family="sans-serif" font-size="14" font-weight="bold" fill="#0f172a">visual/intersection/geometry.rs</text>
+<text x="728" y="252" font-family="sans-serif" font-size="12" fill="#334155">same per-step flatten as the builder</text>
+<text x="24" y="236" font-family="sans-serif" font-size="13" font-weight="bold" fill="#b91c1c">Marked red: what this PR changes.</text>
+<rect x="24" y="330" width="992" height="206" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="40" y="356" font-family="sans-serif" font-size="13" font-weight="bold" fill="#0f172a">.stage { perspective } &gt; .cube { transform-style: preserve-3d; transform: rotateX() rotateY() } &gt; six .face</text>
+<text x="60" y="384" font-family="sans-serif" font-size="12" fill="#334155">browser: faces keep their depth, back to front</text>
+<polygon points="222.8,414.9 159.0,405.2 159.8,468.2 218.7,483.6" fill="#fecaca" stroke="#334155" stroke-width="1.2"/>
+<polygon points="159.0,405.2 113.4,421.8 118.1,494.4 159.8,468.2" fill="#fde68a" stroke="#334155" stroke-width="1.2"/>
+<polygon points="118.1,494.4 183.4,516.0 218.7,483.6 159.8,468.2" fill="#fed7aa" stroke="#334155" stroke-width="1.2"/>
+<polygon points="159.0,405.2 222.8,414.9 184.8,435.8 113.4,421.8" fill="#ddd6fe" stroke="#334155" stroke-width="1.2"/>
+<polygon points="184.8,435.8 222.8,414.9 218.7,483.6 183.4,516.0" fill="#bbf7d0" stroke="#334155" stroke-width="1.2"/>
+<polygon points="113.4,421.8 184.8,435.8 183.4,516.0 118.1,494.4" fill="#bfdbfe" stroke="#334155" stroke-width="1.2"/>
+<text x="420" y="384" font-family="sans-serif" font-size="12" fill="#b91c1c">before this PR: the declaration is dropped, so each face is flattened</text>
+<text x="420" y="401" font-family="sans-serif" font-size="12" fill="#b91c1c">into the cube's plane and the six paint over each other in tree order</text>
+<polygon points="528.2,425.8 595.7,437.3 592.7,511.3 530.6,493.2" fill="#bfdbfe" fill-opacity="0.85" stroke="#334155" stroke-width="1.2"/>
+<polygon points="595.7,437.3 528.2,425.8 530.6,493.2 592.7,511.3" fill="#fecaca" fill-opacity="0.85" stroke="#334155" stroke-width="1.2"/>
+<polygon points="595.7,437.3 595.7,437.3 592.7,511.3 592.7,511.3" fill="#bbf7d0" fill-opacity="0.85" stroke="#334155" stroke-width="1.2"/>
+<polygon points="528.2,425.8 528.2,425.8 530.6,493.2 530.6,493.2" fill="#fde68a" fill-opacity="0.85" stroke="#334155" stroke-width="1.2"/>
+<polygon points="528.2,425.8 595.7,437.3 595.7,437.3 528.2,425.8" fill="#ddd6fe" fill-opacity="0.85" stroke="#334155" stroke-width="1.2"/>
+<polygon points="530.6,493.2 592.7,511.3 592.7,511.3 530.6,493.2" fill="#fed7aa" fill-opacity="0.85" stroke="#334155" stroke-width="1.2"/>
+<text x="700" y="455" font-family="sans-serif" font-size="11" fill="#64748b">a face turned 90deg flattens to a line;</text>
+<text x="700" y="471" font-family="sans-serif" font-size="11" fill="#64748b">the last faces in tree order cover the rest;</text>
+<text x="700" y="487" font-family="sans-serif" font-size="11" fill="#64748b">a face turned away still shows, mirrored</text>
+</svg>
