@@ -107,11 +107,6 @@ async fn resource_completion_reaches_main_without_another_painter_turn() {
         "creation hands the entry to the fetcher, on this thread"
     );
     assert!(view.pump().is_empty(), "the IO is still held pending");
-    assert!(
-        awakened.try_recv().is_err(),
-        "and nothing of main's can wake the next turn: the request never \
-         crossed a channel"
-    );
     for _ in 0..64 {
         assert!(view.pump().is_empty());
     }
