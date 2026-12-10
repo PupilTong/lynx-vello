@@ -934,10 +934,13 @@ under it that is no other plane of the same context, with an owner that is
 A planar participant paints in the plane it sits in, at its Appendix E place.
 Each plane's items are collected into a buffer of their own while its owner is
 built, under the group layer and clip-path the establisher was entered under,
-and when the establisher closes the buffers are appended in depth order
-(`visual/depth.rs`: Chromium's `viz::BspTree` order without polygon
-splitting; a polygon that crosses a node's plane is classed by its centroid),
-after which every layer range, layer parent and `AutoBox::layer` the context
+and when the establisher closes the buffers that hold items are appended in
+depth order (`visual/depth.rs`: Chromium's `viz::BspTree` order without
+polygon splitting; an empty buffer takes no part in the ordering; the node of
+a range is the first plane in painting order that no other plane crosses,
+trying at most eight; a polygon that crosses the node's plane is classed by
+its centroid, on the side toward the eye when the centroid lies on the
+plane, never as coplanar), after which every layer range, layer parent and `AutoBox::layer` the context
 recorded is remapped, layers are re-sorted by their first item, and a plane
 layer left empty behind later ones is removed. So `PaintOrder` keeps its
 invariants (contiguous, nested layer ranges in preorder) and the walker, the

@@ -356,21 +356,25 @@ fn a_planar_participant_paints_in_its_parents_plane() {
     assert_layer_invariants(&order);
 }
 
-fn cube_doc(spin: &str) -> (Doc, NodeId, Vec<(NodeId, NodeId)>) {
-    let mut doc = Doc::with_css(STAGE);
+fn cube_doc(spin: &str, extra: &str, reversed: bool) -> (Doc, NodeId, Vec<(NodeId, NodeId)>) {
+    let mut doc = Doc::with_css(&format!("{STAGE} {extra}"));
     let root = doc.root;
     let stage = doc.el(root, "view.stage");
     let cube = doc.el(stage, "view.cube");
     doc.set_inline(cube, &format!("transform: {spin}"));
-    let mut faces = Vec::new();
-    for turn in [
+    let mut turns = [
         "",
         "rotateY(180deg)",
         "rotateY(90deg)",
         "rotateY(-90deg)",
         "rotateX(90deg)",
         "rotateX(-90deg)",
-    ] {
+    ];
+    if reversed {
+        turns.reverse();
+    }
+    let mut faces = Vec::new();
+    for turn in turns {
         let face = doc.el(cube, "view.face");
         doc.set_inline(face, &format!("transform: {turn} translateZ(50px)"));
         let label = doc.el(face, "view.label");
@@ -389,35 +393,79 @@ fn the_faces_of_a_cube_paint_back_to_front_each_in_one_run() {
         let order = doc.dom.build_paint_order();
         signed_area(&world(&order, face))
     };
-    for spin in [
-        "rotateX(-25deg) rotateY(-35deg)",
-        "rotateX(30deg) rotateY(140deg)",
-        "rotateY(200deg) rotateX(-60deg)",
+    for extra in [
+        "",
+        ".stage { perspective: none; }",
+        ".stage { perspective: none; } .cube { background-color: navy; }",
     ] {
-        let (mut doc, _, faces) = cube_doc(spin);
-        let order = doc.dom.build_paint_order();
-        assert_layer_invariants(&order);
-        let mut back = Vec::new();
-        let mut front = Vec::new();
-        for &(face, label) in &faces {
-            let at = box_index(&order, face);
-            assert_eq!(
-                box_index(&order, label),
-                at + 1,
-                "{spin}: a face and its label are one run",
-            );
-            if signed_area(&world(&order, face)) * reference < 0.0 {
-                back.push(at);
-            } else {
-                front.push(at);
+        for spin in [
+            "rotateX(-25deg) rotateY(-35deg)",
+            "rotateX(30deg) rotateY(140deg)",
+            "rotateY(200deg) rotateX(-60deg)",
+        ] {
+            for reversed in [false, true] {
+                let (mut doc, _, faces) = cube_doc(spin, extra, reversed);
+                let order = doc.dom.build_paint_order();
+                assert_layer_invariants(&order);
+                let mut back = Vec::new();
+                let mut front = Vec::new();
+                for &(face, label) in &faces {
+                    let at = box_index(&order, face);
+                    assert_eq!(
+                        box_index(&order, label),
+                        at + 1,
+                        "{extra} {spin}: a face and its label are one run",
+                    );
+                    if signed_area(&world(&order, face)) * reference < 0.0 {
+                        back.push(at);
+                    } else {
+                        front.push(at);
+                    }
+                }
+                assert_eq!(back.len(), 3, "{extra} {spin}: three faces turn away");
+                assert!(
+                    back.iter().max() < front.iter().min(),
+                    "{extra} {spin} reversed {reversed}: every back face paints before every \
+                     front face ({back:?}, {front:?})",
+                );
             }
         }
-        assert_eq!(back.len(), 3, "{spin}: three faces turn away");
-        assert!(
-            back.iter().max() < front.iter().min(),
-            "{spin}: every back face paints before every front face ({back:?}, {front:?})",
-        );
     }
+}
+
+#[test]
+fn a_plane_that_holds_no_items_takes_no_part_in_the_order() {
+    let css = format!(
+        "{STAGE} .stage {{ perspective: none; }}
+         .cube {{ visibility: hidden; }}
+         .face {{ visibility: visible; }}
+         .face.empty {{ visibility: hidden; }}"
+    );
+    let build = |with_empty: bool| {
+        let mut doc = Doc::with_css(&css);
+        let root = doc.root;
+        let stage = doc.el(root, "view.stage");
+        let cube = doc.el(stage, "view.cube");
+        if with_empty {
+            let empty = doc.el(cube, "view.face.empty");
+            doc.set_inline(empty, "left: 10px; transform: rotateY(-80deg)");
+        }
+        let a = doc.el(cube, "view.face");
+        doc.set_inline(a, "transform: rotateY(40deg)");
+        let b = doc.el(cube, "view.face");
+        doc.set_inline(b, "left: 20px; transform: rotateY(-40deg)");
+        let order = doc.dom.build_paint_order();
+        assert_layer_invariants(&order);
+        (box_index(&order, a), box_index(&order, b))
+    };
+    let (a, b) = build(false);
+    assert!(a < b, "the first of two crossing planes is the node");
+    let (a, b) = build(true);
+    assert!(
+        a < b,
+        "an empty plane before them, which as a node would put the second first, changes \
+         nothing",
+    );
 }
 
 #[test]

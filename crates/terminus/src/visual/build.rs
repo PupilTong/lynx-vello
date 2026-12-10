@@ -29,9 +29,10 @@
 //! collected into a buffer of their own (an owner is reached in the middle of
 //! its parent's emission, so a parent's plane has gaps where its child planes
 //! were), with the enclosing group layer and clip-path the establisher was
-//! entered under, and when the establisher closes, the buffers are appended
-//! in depth order ([`super::depth`]) and every layer index and range the
-//! context recorded is remapped. A page with no computed `preserve-3d` takes
+//! entered under, and when the establisher closes, the buffers that hold items
+//! are appended in depth order ([`super::depth`]), an empty one taking no part
+//! in the ordering, and every layer index and range the context recorded is
+//! remapped. A page with no computed `preserve-3d` takes
 //! none of this; its cost is one keyword compare per stacking context, and
 //! one more for `backface-visibility`, which culls outside a context too.
 
@@ -214,6 +215,8 @@ pub(crate) struct BuildScratch {
     plane_buffers: Vec<u32>,
     layer_segments: Vec<(usize, u32)>,
     plane_offsets: Vec<usize>,
+    drawn: Vec<DepthPlane>,
+    drawn_planes: Vec<usize>,
     layer_tail: Vec<RenderLayer>,
     layer_order: Vec<usize>,
     layer_remap: Vec<Option<usize>>,
@@ -1058,15 +1061,25 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
                 planes: depth_planes,
                 plane_buffers,
                 plane_offsets,
+                drawn,
+                drawn_planes,
                 depth,
                 ..
             } = &mut self.scratch;
-            let order = depth::order(&depth_planes[planes.clone()], depth);
+            drawn.clear();
+            drawn_planes.clear();
+            for at in planes.clone() {
+                if !plane_pool[plane_buffers[at] as usize].is_empty() {
+                    drawn.push(depth_planes[at]);
+                    drawn_planes.push(at - planes.start);
+                }
+            }
             plane_offsets.clear();
-            plane_offsets.resize(planes.len(), 0);
-            for &plane in order {
-                let buffer = &mut plane_pool[plane_buffers[planes.start + plane as usize] as usize];
-                plane_offsets[plane as usize] = self.items.len();
+            plane_offsets.resize(planes.len(), self.items.len());
+            for &plane in depth::order(drawn, depth) {
+                let local = drawn_planes[plane as usize];
+                let buffer = &mut plane_pool[plane_buffers[planes.start + local] as usize];
+                plane_offsets[local] = self.items.len();
                 self.items.append(buffer);
             }
         }

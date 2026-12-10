@@ -6,31 +6,38 @@
 //! `draw_polygon.cc`) without its polygon splitting. Each plane is the owner's
 //! border box under its accumulated matrix, cut at `w = MIN_W` by the cut the
 //! projective planes use ([`cut_in_front`]) and divided, so the eye is at
-//! `+z` infinity. The first plane in painting order is the node; every other
-//! plane is classed against the node's plane as in front, behind, or coplanar
-//! when all of its vertices lie within [`COPLANAR_TOLERANCE_PX`]; coplanar
-//! planes stay right after the node in painting order whichever way it faces;
-//! the two sides are ordered the same way, and a node whose normal points at
-//! the eye is placed after the side behind it and before the side in front.
+//! `+z` infinity. The builder passes only planes that hold items: a
+//! `preserve-3d` wrapper that paints nothing would otherwise cut the scene by
+//! a plane nothing is drawn on. A range of planes, kept in painting order, is
+//! split at a node: every other plane is classed against the node's plane as
+//! in front, behind, or coplanar when all of its vertices lie within
+//! [`COPLANAR_TOLERANCE_PX`]; the node and its coplanar planes stay together in
+//! painting order whichever way the node faces; the two sides are ordered the
+//! same way, and a node whose normal points at the eye is placed after the side
+//! behind it and before the side in front.
+//!
+//! Without splitting, a polygon with vertices on both sides of the node's plane
+//! (beyond the tolerance) is classed whole: by the side its centroid lies on,
+//! and on the eye side of the node when the centroid is within the tolerance,
+//! never as coplanar, so a crossing polygon lands in a set that is ordered
+//! among itself. To avoid guessing, the node is the first plane in painting
+//! order whose plane no other plane of the range crosses; a floor that a card
+//! stands on is such a plane, the card's is not. At most [`NODE_CANDIDATES`]
+//! planes are tried per range, because each try is one classification pass
+//! over the range; when all of them are crossed, the first is the node.
+//! Deliberate limit: two planes whose interiors cross each other paint one
+//! entirely over the other, where a browser shows each in front along its own
+//! part of the intersection.
 //!
 //! A plane's equation comes from its accumulated matrix, not from its polygon:
-//! a plane owner with an empty border box (a zero-height wrapper around
-//! absolutely positioned faces) has a point or a segment for a polygon. The
-//! equation is the plane through the images of the box origin and the unit
-//! steps along x and y, taken in homogeneous coordinates (the third column of
-//! the inverse), so no point needs a division and a point on the eye plane
-//! costs nothing. The polygon is only what gets classed against other planes.
-//!
-//! Deliberate limit: where Chromium splits a polygon that crosses the node's
-//! plane, the whole polygon is classed by the side its centroid lies on, and
-//! as coplanar when the centroid is within the tolerance. Two planes that
-//! intersect therefore paint one entirely over the other, where a browser
-//! shows each in front along its own part of the intersection.
-//!
-//! A plane with no visible polygon (all of it behind the eye) or no equation
-//! (a singular accumulated matrix) is ordered first, in painting order. The
-//! sides are ordered with an explicit stack of ranges partitioned in place, so
-//! nothing recurses per plane, and one plane or none takes no allocation.
+//! a plane owner with an empty border box has a point or a segment for a
+//! polygon. The equation is the plane through the images of the box origin and
+//! the unit steps along x and y, taken in homogeneous coordinates (the third
+//! column of the inverse), so no point needs a division. A plane with no
+//! visible polygon (all of it behind the eye) or no equation (a singular
+//! accumulated matrix) is ordered first, in painting order. Ranges are split
+//! with an explicit stack and partitioned in place, so nothing recurses per
+//! plane, and one plane or none takes no allocation.
 
 use euclid::default::{Size2D, Transform3D};
 use smallvec::SmallVec;
@@ -38,6 +45,8 @@ use smallvec::SmallVec;
 use crate::paint::plane::cut_in_front;
 
 pub(crate) const COPLANAR_TOLERANCE_PX: f64 = 0.05;
+
+pub(crate) const NODE_CANDIDATES: usize = 8;
 
 const IDENTITY: [u32; 1] = [0];
 
@@ -99,7 +108,7 @@ impl Equation {
         self.normal[2] > 0.0
     }
 
-    fn side(&self, polygon: &[[f64; 3]]) -> Side {
+    fn side(&self, polygon: &[[f64; 3]]) -> (Side, bool) {
         let (mut front, mut back) = (false, false);
         for &vertex in polygon {
             let distance = self.distance(vertex);
@@ -110,9 +119,9 @@ impl Equation {
             }
         }
         match (front, back) {
-            (false, false) => Side::Coplanar,
-            (true, false) => Side::Front,
-            (false, true) => Side::Back,
+            (false, false) => (Side::Coplanar, false),
+            (true, false) => (Side::Front, false),
+            (false, true) => (Side::Back, false),
             (true, true) => {
                 #[expect(
                     clippy::cast_precision_loss,
@@ -126,13 +135,14 @@ impl Equation {
                     }
                 }
                 let distance = self.distance(centroid);
-                if distance > COPLANAR_TOLERANCE_PX {
+                let side = if distance > COPLANAR_TOLERANCE_PX {
                     Side::Front
-                } else if distance < -COPLANAR_TOLERANCE_PX {
+                } else if distance < -COPLANAR_TOLERANCE_PX || !self.faces_eye() {
                     Side::Back
                 } else {
-                    Side::Coplanar
-                }
+                    Side::Front
+                };
+                (side, true)
             }
         }
     }
@@ -166,6 +176,30 @@ impl Solid {
     }
 }
 
+fn classify(
+    solids: &[Solid],
+    range: &[u32],
+    node: usize,
+    sides: &mut Vec<(Side, u32)>,
+) -> (Equation, bool) {
+    let equation = solids[range[node] as usize]
+        .equation
+        .expect("only planes with an equation are sorted");
+    sides.clear();
+    let mut any_crossing = false;
+    for (at, &plane) in range.iter().enumerate() {
+        let side = if at == node {
+            Side::Coplanar
+        } else {
+            let (side, crosses) = equation.side(&solids[plane as usize].polygon);
+            any_crossing |= crosses;
+            side
+        };
+        sides.push((side, plane));
+    }
+    (equation, any_crossing)
+}
+
 pub(crate) fn order<'a>(planes: &[DepthPlane], scratch: &'a mut DepthScratch) -> &'a [u32] {
     let count = planes.len();
     if count <= 1 {
@@ -189,16 +223,19 @@ pub(crate) fn order<'a>(planes: &[DepthPlane], scratch: &'a mut DepthScratch) ->
         ranges.push((first, count));
     }
     while let Some((start, end)) = ranges.pop() {
-        let node = arena[start];
-        let equation = solids[node as usize]
-            .equation
-            .expect("only planes with an equation are sorted");
-        sides.clear();
-        sides.extend(
-            arena[start + 1..end]
-                .iter()
-                .map(|&plane| (equation.side(&solids[plane as usize].polygon), plane)),
-        );
+        let range = &arena[start..end];
+        let mut chosen = None;
+        for candidate in 0..NODE_CANDIDATES.min(range.len()) {
+            let (equation, crossed) = classify(solids, range, candidate, sides);
+            if !crossed {
+                chosen = Some(equation);
+                break;
+            }
+        }
+        let equation = match chosen {
+            Some(equation) => equation,
+            None => classify(solids, range, 0, sides).0,
+        };
         let (before, after) = if equation.faces_eye() {
             (Side::Back, Side::Front)
         } else {
@@ -206,10 +243,6 @@ pub(crate) fn order<'a>(planes: &[DepthPlane], scratch: &'a mut DepthScratch) ->
         };
         let mut at = start;
         for wanted in [before, Side::Coplanar, after] {
-            if wanted == Side::Coplanar {
-                arena[at] = node;
-                at += 1;
-            }
             let from = at;
             for &(side, plane) in sides.iter() {
                 if side == wanted {
@@ -283,27 +316,8 @@ mod tests {
         );
     }
 
-    fn cube_faces(spin: Transform3D<f32>) -> Vec<DepthPlane> {
-        let eye = perspective(600.0);
-        let outward = Transform3D::translation(0.0, 0.0, 50.0);
-        let faces = [
-            Transform3D::identity(),
-            Transform3D::rotation(0.0, 1.0, 0.0, Angle::degrees(180.0)),
-            Transform3D::rotation(0.0, 1.0, 0.0, Angle::degrees(90.0)),
-            Transform3D::rotation(0.0, 1.0, 0.0, Angle::degrees(-90.0)),
-            Transform3D::rotation(1.0, 0.0, 0.0, Angle::degrees(90.0)),
-            Transform3D::rotation(1.0, 0.0, 0.0, Angle::degrees(-90.0)),
-        ];
-        let cube = about_center(spin).then(&eye);
-        faces
-            .into_iter()
-            .map(|turn| plane(about_center(outward.then(&turn)).then(&cube)))
-            .collect()
-    }
-
-    #[test]
-    fn every_back_face_of_a_cube_paints_before_every_front_face() {
-        for spin in [
+    fn spins() -> [Transform3D<f32>; 3] {
+        [
             Transform3D::rotation(1.0, 0.0, 0.0, Angle::degrees(-20.0))
                 .then(&Transform3D::rotation(0.0, 1.0, 0.0, Angle::degrees(30.0))),
             Transform3D::rotation(0.0, 1.0, 0.0, Angle::degrees(200.0))
@@ -316,19 +330,54 @@ mod tests {
                     Angle::degrees(120.0),
                 ),
             ),
-        ] {
-            let faces = cube_faces(spin);
-            let sequence = sorted(&faces);
-            let back = |face: u32| faces[face as usize].accumulated.is_backface_visible();
-            let first_front = sequence
-                .iter()
-                .position(|&face| !back(face))
-                .expect("a cube shows a front face");
-            assert!(
-                sequence[first_front..].iter().all(|&face| !back(face)),
-                "{sequence:?}: a back face after a front one",
-            );
-            assert_eq!(sequence.len(), 6);
+        ]
+    }
+
+    fn cube_faces(spin: Transform3D<f32>, eye: &Transform3D<f32>) -> Vec<DepthPlane> {
+        let outward = Transform3D::translation(0.0, 0.0, 50.0);
+        let faces = [
+            Transform3D::identity(),
+            Transform3D::rotation(0.0, 1.0, 0.0, Angle::degrees(180.0)),
+            Transform3D::rotation(0.0, 1.0, 0.0, Angle::degrees(90.0)),
+            Transform3D::rotation(0.0, 1.0, 0.0, Angle::degrees(-90.0)),
+            Transform3D::rotation(1.0, 0.0, 0.0, Angle::degrees(90.0)),
+            Transform3D::rotation(1.0, 0.0, 0.0, Angle::degrees(-90.0)),
+        ];
+        let cube = about_center(spin).then(eye);
+        faces
+            .into_iter()
+            .map(|turn| plane(about_center(outward.then(&turn)).then(&cube)))
+            .collect()
+    }
+
+    #[test]
+    fn every_back_face_of_a_cube_paints_before_every_front_face() {
+        for eye in [perspective(600.0), Transform3D::identity()] {
+            for spin in spins() {
+                let wrapper = plane(about_center(spin).then(&eye));
+                for reversed in [false, true] {
+                    let mut faces = cube_faces(spin, &eye);
+                    if reversed {
+                        faces.reverse();
+                    }
+                    let mut planes = vec![wrapper];
+                    planes.extend(faces);
+                    let sequence = sorted(&planes);
+                    assert_eq!(sequence.len(), 7);
+                    let back = |at: u32| planes[at as usize].accumulated.is_backface_visible();
+                    let faces: Vec<u32> = sequence.into_iter().filter(|&at| at != 0).collect();
+                    let first_front = faces
+                        .iter()
+                        .position(|&face| !back(face))
+                        .expect("a cube shows a front face");
+                    assert!(
+                        faces[first_front..].iter().all(|&face| !back(face)),
+                        "perspective {}, reversed {reversed}: {faces:?} puts a back face after \
+                         a front one",
+                        eye.m34 != 0.0,
+                    );
+                }
+            }
         }
     }
 
@@ -343,7 +392,7 @@ mod tests {
     }
 
     #[test]
-    fn a_card_standing_on_a_floor_paints_over_it_at_either_end() {
+    fn a_card_standing_on_a_floor_paints_over_it_wherever_it_stands() {
         let eye = perspective(400.0);
         let floor = plane(
             about_center(Transform3D::rotation(1.0, 0.0, 0.0, Angle::degrees(90.0)))
@@ -351,25 +400,75 @@ mod tests {
                 .then(&eye),
         );
         let card = |depth: f32| plane(Transform3D::translation(0.0, 30.0, depth).then(&eye));
-        for depth in [-40.0, 40.0] {
+        for depth in [40.0, 0.0, -40.0] {
             assert_eq!(
                 sorted(&[floor, card(depth)]),
                 [0, 1],
-                "a card standing at depth {depth} is above the floor's plane",
+                "floor first, the card at depth {depth} paints after it",
+            );
+            assert_eq!(
+                sorted(&[card(depth), floor]),
+                [1, 0],
+                "card first, the floor's plane, which nothing crosses, is the node, and the \
+                 card at depth {depth} paints after it",
             );
         }
-        assert_eq!(
-            sorted(&[card(40.0), floor]),
-            [1, 0],
-            "painted first at the near end, the card is the node and the floor's centroid is \
-             behind it",
-        );
-        assert_eq!(
-            sorted(&[card(-40.0), floor]),
-            [0, 1],
-            "painted first at the far end, the floor crosses the card's plane with its centroid \
-             in front, and is classed whole: the limit an unsplit polygon has",
-        );
+    }
+
+    #[test]
+    fn a_crossing_polygon_centred_on_the_nodes_plane_goes_to_the_eye_side() {
+        let crossing = plane(about_center(Transform3D::rotation(
+            0.0,
+            1.0,
+            0.0,
+            Angle::degrees(-30.0),
+        )));
+        for (turn, facing) in [(30.0, true), (210.0, false)] {
+            let node = about_center(Transform3D::rotation(0.0, 1.0, 0.0, Angle::degrees(turn)));
+            let equation = super::Equation::of(&node).expect("invertible");
+            assert_eq!(equation.faces_eye(), facing);
+            let (side, crosses) = equation.side(&super::Solid::of(&crossing).polygon);
+            assert!(crosses);
+            assert_eq!(
+                side,
+                if facing {
+                    super::Side::Front
+                } else {
+                    super::Side::Back
+                },
+                "turned {turn}: the eye side of the node",
+            );
+            assert_eq!(
+                sorted(&[plane(node), crossing]),
+                [0, 1],
+                "turned {turn}: both are crossed, so the first is the node and the other \
+                 paints after it",
+            );
+        }
+    }
+
+    #[test]
+    fn more_mutually_crossing_planes_than_node_candidates_are_each_placed_once() {
+        let eye = perspective(500.0);
+        for eye in [eye, Transform3D::identity()] {
+            let planes: Vec<DepthPlane> = (0..12_u8)
+                .map(|step| {
+                    plane(
+                        about_center(Transform3D::rotation(
+                            0.0,
+                            1.0,
+                            0.0,
+                            Angle::degrees(f32::from(step) * 15.0),
+                        ))
+                        .then(&eye),
+                    )
+                })
+                .collect();
+            assert!(planes.len() > super::NODE_CANDIDATES);
+            let mut sequence = sorted(&planes);
+            sequence.sort_unstable();
+            assert_eq!(sequence, (0..12).collect::<Vec<u32>>());
+        }
     }
 
     #[test]

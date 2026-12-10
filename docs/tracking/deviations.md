@@ -577,13 +577,32 @@ consequential choice about whether to follow the spec or the quirk.
   browsers split a plane that crosses another (Chromium's
   `viz::BspTree`/`DrawPolygon::SplitPolygon`), so each shows in front along
   its own part of the intersection. Here the planes are ordered with the
-  same BSP order and no split (user ruling 2026-12-10): a plane that crosses
-  the node's plane is classed whole by the side its centroid lies on, as
-  coplanar when the centroid is within 0.05 px of it, so of two intersecting
-  planes one paints entirely over the other
-  (`crates/terminus/src/visual/depth.rs`). A card that stands on the far
-  half of a floor and comes before the floor in painting order is covered by
-  the whole floor; after the floor, it is drawn over it.
+  same BSP order and no split (user ruling 2026-12-10;
+  `crates/terminus/src/visual/depth.rs`). A plane that holds no items takes
+  no part in the ordering. The node of a range is the first plane in
+  painting order whose plane no other plane of the range crosses (vertices
+  on both sides beyond 0.05 px), trying at most eight; a plane that crosses
+  the node's plane is classed whole by the side its centroid lies on, and on
+  the side toward the eye when the centroid is within 0.05 px of it, never
+  as coplanar. So a card standing on a floor paints over the floor wherever
+  it stands and whichever comes first in painting order, since nothing
+  crosses the floor's plane. What stays a limit is two planes that cross
+  each other through their interiors, such as two cards forming an X seen
+  from above: neither can be a node that nothing crosses, the first in
+  painting order becomes the node, and the other paints entirely over it
+  when its centre lies on the node's plane, where a browser shows each card
+  in front along its own half.
+- **A sticky or anchor-positioned box inside a 3D rendering context moves
+  by its parent's matrix** — such a box that participates in a context
+  (its box parent has a used `transform-style: preserve-3d`) maps its
+  sticky shift or anchor shift through the world matrix of its parent
+  stacking context (`crates/terminus/src/visual/build.rs`,
+  `build_stacking_context`, which hands `parent_world` to `enter_anchored`
+  and `allocate_sticky_slot`), not through the accumulated matrix that
+  places it, so a participant turned out of its parent's plane moves along
+  its parent's plane. This is the approximation a sticky child of a
+  `perspective` parent already has, whose shift is mapped without the
+  parent's perspective.
 - **Transform animations inside a 3D rendering context run on the main
   thread** — an element that establishes or participates in a context
   exports no compositor transform curve, since one affine per compose space

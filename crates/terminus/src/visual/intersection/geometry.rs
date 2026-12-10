@@ -686,7 +686,12 @@ mod tests {
              .face { display: flex; position: absolute; left: 0px; top: 0px;
                      width: 100px; height: 100px; }
              .chip { display: flex; position: absolute; left: 10px; top: 20px;
-                     width: 30px; height: 40px; transform: rotateX(40deg); }",
+                     width: 30px; height: 40px; transform: rotateX(40deg); }
+             .mid { display: flex; margin-left: 7px; margin-top: 5px;
+                    width: 60px; height: 60px; }
+             .loose { display: flex; position: absolute; left: 10px; top: 15px;
+                      width: 30px; height: 20px;
+                      transform: rotateY(50deg) translateZ(20px); }",
         );
         let root = doc.root;
         let stage = doc.el(root, "view.stage");
@@ -704,8 +709,10 @@ mod tests {
             faces.push(face);
         }
         let chip = doc.el(faces[2], "view.chip");
+        let mid = doc.el(cube, "view.mid");
+        let loose = doc.el(mid, "view.loose");
         let order = doc.dom.build_paint_order();
-        for node in faces.iter().copied().chain([half, chip]) {
+        for node in faces.iter().copied().chain([half, chip, mid, loose]) {
             let item = order
                 .items()
                 .iter()
