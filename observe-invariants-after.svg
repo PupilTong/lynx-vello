@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 600" width="1080" height="600">
+<defs><marker id="head" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0,0 L9,4 L0,8 z" fill="#1f2328"/></marker></defs>
+<rect x="0" y="0" width="1080" height="600" fill="#ffffff"/>
+<text x="24" y="34" font-family="sans-serif" font-size="18" fill="#1f2328" font-weight="bold" text-anchor="start">After: privacy and types hold the same three facts</text>
+<rect x="20" y="52" width="640" height="500" rx="6" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.2"/>
+<text x="36" y="76" font-family="sans-serif" font-size="13" fill="#57606a" font-weight="bold" text-anchor="start">document thread: crates/terminus</text>
+<rect x="720" y="52" width="340" height="500" rx="6" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.2"/>
+<text x="736" y="76" font-family="sans-serif" font-size="13" fill="#57606a" font-weight="bold" text-anchor="start">consumer thread: the mirror</text>
+<rect x="36" y="90" width="608" height="190" rx="6" fill="#ffffff" stroke="#cf222e" stroke-width="2"/>
+<circle cx="36" cy="90" r="11" fill="#cf222e"/><text x="36" y="94.5" font-family="sans-serif" font-size="13" fill="#ffffff" font-weight="bold" text-anchor="middle">1</text>
+<text x="56" y="112" font-family="sans-serif" font-size="14" fill="#1f2328" font-weight="bold" text-anchor="start">A node's child list</text>
+<text x="56" y="132" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start">children: ChildList    inner Vec private to tree/arena.rs</text>
+<text x="56" y="152" font-family="sans-serif" font-size="12.5" fill="#cf222e" font-weight="normal" text-anchor="start">Read as a slice elsewhere. Changed in place only in tree/arena.rs:</text>
+<rect x="56" y="162" width="280" height="46" rx="6" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+<text x="66" y="181" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start">TreeArenas::insert_child</text>
+<text x="66" y="198" font-family="sans-serif" font-size="12" fill="#57606a" font-weight="normal" text-anchor="start">records Op::Insert</text>
+<rect x="348" y="162" width="280" height="46" rx="6" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+<text x="358" y="181" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start">TreeArenas::remove_child</text>
+<text x="358" y="198" font-family="sans-serif" font-size="12" fill="#57606a" font-weight="normal" text-anchor="start">records Op::Remove</text>
+<rect x="56" y="218" width="572" height="46" rx="6" fill="#ffebe9" stroke="#cf222e" stroke-width="1.2"/>
+<text x="66" y="237" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start">TreeArenas::set_generated_box_children</text>
+<text x="66" y="254" font-family="sans-serif" font-size="12" fill="#57606a" font-weight="normal" text-anchor="start">asserts a generated box; records nothing, as before</text>
+<rect x="36" y="300" width="608" height="230" rx="6" fill="#ffffff" stroke="#cf222e" stroke-width="2"/>
+<circle cx="36" cy="300" r="11" fill="#cf222e"/><text x="36" y="304.5" font-family="sans-serif" font-size="13" fill="#ffffff" font-weight="bold" text-anchor="middle">2</text>
+<text x="56" y="322" font-family="sans-serif" font-size="14" fill="#1f2328" font-weight="bold" text-anchor="start">The log of an observation</text>
+<text x="56" y="342" font-family="sans-serif" font-size="12.5" fill="#cf222e" font-weight="normal" text-anchor="start">Two calls. The first batch after observe is the snapshot;</text>
+<text x="56" y="358" font-family="sans-serif" font-size="12.5" fill="#cf222e" font-weight="normal" text-anchor="start">no call yields an increment before it.</text>
+<rect x="56" y="372" width="572" height="40" rx="6" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+<text x="66" y="396" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start">Document::observe(interest)        new number, snapshot owed</text>
+<rect x="56" y="420" width="572" height="88" rx="6" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+<text x="66" y="444" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start">Document::take_operations() -&gt; Option&lt;Operations&gt;</text>
+<text x="66" y="464" font-family="sans-serif" font-size="12" fill="#57606a" font-weight="normal" text-anchor="start">sequence 0: the snapshot.  1, 2, 3, ...: what was recorded since.</text>
+<text x="66" y="482" font-family="sans-serif" font-size="12" fill="#57606a" font-weight="normal" text-anchor="start">None: unobserved, or nothing recorded (no number is used).</text>
+<line x1="644" y1="440" x2="736" y2="440" stroke="#1f2328" stroke-width="1.6" marker-end="url(#head)"/>
+<text x="652" y="416" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start">observation</text>
+<text x="652" y="430" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start">sequence</text>
+<text x="652" y="462" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start">Vec&lt;Op&gt;</text>
+<rect x="736" y="300" width="308" height="230" rx="6" fill="#ffffff" stroke="#cf222e" stroke-width="2"/>
+<circle cx="736" cy="300" r="11" fill="#cf222e"/><text x="736" y="304.5" font-family="sans-serif" font-size="13" fill="#ffffff" font-weight="bold" text-anchor="middle">3</text>
+<text x="756" y="324" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start">Mirror::apply(operations)</text>
+<text x="756" y="340" font-family="monospace" font-size="12" fill="#1f2328" font-weight="normal" text-anchor="start">  -&gt; Result&lt;(), MirrorError&gt;</text>
+<text x="756" y="366" font-family="sans-serif" font-size="12.5" fill="#1f2328" font-weight="normal" text-anchor="start">Sequence 0: empty the mirror,</text>
+<text x="756" y="382" font-family="sans-serif" font-size="12.5" fill="#1f2328" font-weight="normal" text-anchor="start">apply, expect sequence 1.</text>
+<text x="756" y="406" font-family="sans-serif" font-size="12.5" fill="#cf222e" font-weight="normal" text-anchor="start">An increment that is not the</text>
+<text x="756" y="422" font-family="sans-serif" font-size="12.5" fill="#cf222e" font-weight="normal" text-anchor="start">expected one: NotContinuous,</text>
+<text x="756" y="438" font-family="sans-serif" font-size="12.5" fill="#cf222e" font-weight="normal" text-anchor="start">nothing changes.</text>
+<text x="756" y="462" font-family="sans-serif" font-size="12.5" fill="#cf222e" font-weight="normal" text-anchor="start">An insert beyond the list:</text>
+<text x="756" y="478" font-family="sans-serif" font-size="12.5" fill="#cf222e" font-weight="normal" text-anchor="start">Impossible, then every increment</text>
+<text x="756" y="494" font-family="sans-serif" font-size="12.5" fill="#cf222e" font-weight="normal" text-anchor="start">is refused until a snapshot.</text>
+<rect x="736" y="90" width="308" height="190" rx="6" fill="#ffffff" stroke="#8c959f" stroke-width="1.2" stroke-dasharray="5 4"/>
+<text x="756" y="114" font-family="sans-serif" font-size="13" fill="#1a7f37" font-weight="bold" text-anchor="start">Not changed by this PR</text>
+<text x="756" y="138" font-family="sans-serif" font-size="12.5" fill="#1f2328" font-weight="normal" text-anchor="start">The Op variants and what is</text>
+<text x="756" y="154" font-family="sans-serif" font-size="12.5" fill="#1f2328" font-weight="normal" text-anchor="start">recorded or filtered.</text>
+<text x="756" y="178" font-family="sans-serif" font-size="12.5" fill="#1f2328" font-weight="normal" text-anchor="start">Interest, MirrorNode, touched().</text>
+<text x="756" y="202" font-family="sans-serif" font-size="12.5" fill="#1f2328" font-weight="normal" text-anchor="start">An unobserved document: one</text>
+<text x="756" y="218" font-family="sans-serif" font-size="12.5" fill="#1f2328" font-weight="normal" text-anchor="start">null test per recording place,</text>
+<text x="756" y="234" font-family="sans-serif" font-size="12.5" fill="#1f2328" font-weight="normal" text-anchor="start">no per-node state.</text>
+<text x="24" y="580" font-family="sans-serif" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start">Red outline and number: what this PR changed (Review focus 1 to 3).</text>
+</svg>
