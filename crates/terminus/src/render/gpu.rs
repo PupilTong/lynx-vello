@@ -574,22 +574,8 @@ impl Headless {
             return;
         }
 
-        let device = &self.gpu.device;
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("dom headless target"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: Self::FORMAT,
-            usage: Raster::TARGET_USAGE.union(wgpu::TextureUsages::COPY_SRC),
-            view_formats: &[],
-        });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let (texture, view) =
+            readback_target(&self.gpu.device, width, height, "dom headless target");
         self.target = Some(RenderTarget {
             width,
             height,
@@ -619,6 +605,30 @@ impl Headless {
             buffer,
         });
     }
+}
+
+pub(crate) fn readback_target(
+    device: &wgpu::Device,
+    width: u32,
+    height: u32,
+    label: &str,
+) -> (wgpu::Texture, wgpu::TextureView) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: Headless::FORMAT,
+        usage: Raster::TARGET_USAGE.union(wgpu::TextureUsages::COPY_SRC),
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    (texture, view)
 }
 
 #[cfg(not(target_arch = "wasm32"))]

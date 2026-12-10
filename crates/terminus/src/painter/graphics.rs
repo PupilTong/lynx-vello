@@ -35,7 +35,7 @@ use crate::render::blur::FilterTextures;
 use crate::render::fragment_textures::{FragmentPlan, FragmentTextures};
 use crate::render::gpu::SharedGpu;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::render::gpu::read_texture;
+use crate::render::gpu::{read_texture, readback_target};
 use crate::render::raster::Raster;
 use crate::render::vector_textures::VectorTextures;
 use crate::visual::frame::SampledAnimations;
@@ -304,21 +304,8 @@ impl WindowGraphics {
         size: FrameSize,
     ) -> Result<Vec<u8>, PainterError> {
         let (width, height) = (size.width.max(1), size.height.max(1));
-        let texture = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("painter window capture"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: Raster::TARGET_USAGE.union(wgpu::TextureUsages::COPY_SRC),
-            view_formats: &[],
-        });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let (texture, view) =
+            readback_target(&self.gpu.device, width, height, "painter window capture");
         self.raster
             .render_to_texture(scene, &view, width, height, CANVAS)
             .map_err(|error| PainterError::Render(error.to_string()))?;
