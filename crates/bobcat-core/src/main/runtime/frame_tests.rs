@@ -996,6 +996,44 @@ fn a_frames_card_background_thread_loads_the_views_native_es_modules() {
 }
 
 #[test]
+fn a_frames_card_intersection_observer_reports_to_its_own_background_thread() {
+    let card = "globalThis.renderPage = () => { const p = __CreatePage('0', 0); \
+                const t = __CreateView(0); __SetID(t, 'card-t'); \
+                __SetInlineStyles(t, 'width:40px;height:20px'); __AppendElement(p, t); };";
+    let spec = TestViewSpec::new(&host_entry(CARD))
+        .with_background_entry(
+            "import { lynx } from 'bobcat:bts-runtime';
+             lynx.createIntersectionObserver({}, { initialRatio: -1 }).relativeToViewport()
+               .observe('#card-t', () => console.log('page bts heard card-t'));",
+        )
+        .with_fetchable(CARD)
+        .with_module(&format!("{CARD}/root.js"), &super::card_entry(card))
+        .with_style_sheet_probe();
+    let mut engine = with_bts(
+        spec,
+        CARD,
+        "lynx.createIntersectionObserver({ componentId: '' }, { initialRatio: -1 })
+           .relativeToViewport()
+           .observe('#card-t', (entry) => log('intersect ' + entry.observerId + ' '
+             + entry.isIntersecting + ' ' + entry.intersectionRatio + ' '
+             + (entry.boundingClientRect.right - entry.boundingClientRect.left)));",
+    )
+    .create(Arc::new(NoWakeup));
+    let mut events = Vec::new();
+    pump_until_logged(
+        &mut engine,
+        &mut events,
+        &format!("bts {CARD} intersect card-t true 1 40"),
+    );
+    events.extend(pump_for(&mut engine, Duration::from_millis(100)));
+    assert!(
+        !logged(&events, "page bts heard card-t"),
+        "the page's selector does not reach into the card"
+    );
+    assert_eq!(reported(&events), Vec::<&str>::new());
+}
+
+#[test]
 fn a_frames_card_background_thread_is_disposed_before_its_realm_goes() {
     let spec = TestViewSpec::new(&host_entry(CARD))
         .with_fetchable(CARD)

@@ -1729,8 +1729,10 @@ The Intersection Observer primitive lives in `visual/intersection/`:
 `geometry.rs` is §3.2.7 "compute the intersection", `mod.rs` the registry,
 §3.2.10 "update intersection observations" and §3.2.5 "notify intersection
 observers". It is Rust-only
-(user-directed 2026-10-08): no script constructor exists yet, and the
-consumers are the engine's own components and, later, a realm binding.
+(user-directed 2026-10-08): no script constructor exists, and the
+consumers are the engine's own components and the MTS realms' binding
+(`crates/bobcat-core/src/main/intersection.rs`), which
+`lynx.createIntersectionObserver` is written over.
 
 **Registry.** `Document.intersections` is a `Vec` of
 `IntersectionObserver<T>`s in creation order — the spec's notify order, and
@@ -1778,7 +1780,7 @@ component: the element's `CustomElement::intersections_changed` hook inside
 one `[CEReactions]` scope, as `dispatch_element_event` wraps `handle_event`;
 an element not constructed drops its entries. A realm's observer cannot call
 the realm from inside the loop — the realm is not the document's to lend —
-so the MTS binding's handler will queue `(observer, entries)` on a runtime
+so the MTS binding's handler queues `(observer, entries)` on a runtime
 queue that the host drains into the realm after the loop. The host runs the
 loop from a posted task, never inside the commit — the spec's "queue an
 intersection observer task". `disconnect` unregisters the targets and keeps

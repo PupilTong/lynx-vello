@@ -21,7 +21,9 @@ connection members `bobcat:websocket` and `bobcat:event-source` are written
 over (`docs/network.md`). The MTS
 members group as the document's own life, tree vocabulary over numeric
 `NodeId`s, attributes and style, selector queries, the commit, the event
-registrations (`listenerOpened`/`listenerClosed`), the synthetic dispatch
+registrations (`listenerOpened`/`listenerClosed`), the realm's intersection
+observers (`createIntersectionObserver`, `observeIntersection`,
+`dropIntersectionObserver`; `docs/events.md`), the synthetic dispatch
 pair (`dispatchEvent`, `timelineMilliseconds`; `dispatchEvent` is the one
 member registered re-entrant, because it calls realms, its own included), timers, the one-shot
 startup strings the realm alone reads (the page-data triple handed over as

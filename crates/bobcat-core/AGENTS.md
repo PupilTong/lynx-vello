@@ -83,8 +83,9 @@ the main-thread flush binding — and
   that answer with a list, `__SetInlineStyles`, `__CreateList`, `__SetCSSId` and
   `Document::drop_element`.
 - [Events, observers, exposure and layout events](docs/events.md) — events, the
-  IntersectionObserver primitive, Lynx exposure (`main/exposure.rs`) and layout
-  events (`main/layout_change.rs`).
+  IntersectionObserver primitive and the realms' binding of it
+  (`main/intersection.rs`) under `lynx.createIntersectionObserver`, Lynx
+  exposure (`main/exposure.rs`) and layout events (`main/layout_change.rs`).
 - [Page policy: tags, text and the UA sheet](docs/page-policy.md) — Lynx page
   policy in the `tree` module (`tree/lib.rs`, `ua_sheet.rs`): tags, text, the
   UA sheet, the sources of the `image` and `svg` elements

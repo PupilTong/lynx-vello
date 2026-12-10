@@ -46,6 +46,8 @@ import { createSystemInfo } from "bobcat:system-info";
 import { initialProcessor as getInitialProcessor, globalProps, initData, loadModuleSync, nativeModuleTable, hasStyleSheet, preloadStyleSheet, adoptStyleSheet,
   generatePipelineId, onPipelineStart, markPipelineTiming, bindPipelineTimingFlag, markLoadTiming, openNativePipeline, connectBackground } from "bobcat-internal:host";
 import { createPipelineHooks } from "bobcat:performance";
+import { disposeIntersectionObservers, handleIntersectionCommand, installIntersectionSink } from "bobcat:intersection-observer";
+import type { IntersectionObserverCommand } from "bobcat:intersection-observer-module";
 import { reportError as _ReportError, console } from "bobcat:diagnostics";
 import { sectionURL, styleSheetURL as sectionStyleSheetURL } from "bobcat:section-url";
 import { type BundleHandle, createBundleFetches } from "bobcat:bundle-fetch";
@@ -88,6 +90,7 @@ type FromBackground = LepusMethodCall | NodeQueryRequest
   | { bobcat: "runtime"; method: "disposed" }
   | { bobcat: "runtime"; method: "reloadFromJS"; data?: unknown; id?: number }
   | SwitchExposure
+  | { bobcat: "runtime"; method: "intersectionObserver"; command: IntersectionObserverCommand }
   | (ContextEvent & { bobcat?: never });
 
 /**
@@ -200,6 +203,13 @@ function sendToBackground(message: ToBackground) {
 // when posted.
 jsContext.connect((event) => sendToBackground({ type: event.type, data: event.data, origin: event.origin }));
 
+// What this realm's intersection observers report for the BTS's
+// `lynx.createIntersectionObserver`: lynx-core's `onIntersectionObserverEvent`
+// arguments, web-core's `dispatchIntersectionObserverEvent`.
+installIntersectionSink((observerId, callbackId, payload) => sendToBackground({
+  bobcat: "runtime", method: "intersectionObserverEvent", observerId, callbackId, payload,
+}));
+
 // Like web-worker-rpc, await the handler result before copying the reply.
 // The ordinary realm checkpoint runs the continuation; no nested host entry.
 async function callLepusMethod(message: LepusMethodCall) {
@@ -289,6 +299,8 @@ export function __BobcatConnectBackground(worker: Worker, data: unknown, entry?:
         }
       } else if (message.method === "switchExposure") {
         __BobcatSwitchExposure(message.on, message.sendEvent);
+      } else if (message.method === "intersectionObserver") {
+        handleIntersectionCommand(message.command);
       }
     } else {
       jsContext.receive(message);
@@ -339,7 +351,10 @@ function disposeBackground(): Promise<void> {
   return backgroundDisposal;
 }
 
-engineContext.addEventListener("__DestroyLifetime", () => { void disposeBackground(); });
+engineContext.addEventListener("__DestroyLifetime", () => {
+  disposeIntersectionObservers();
+  void disposeBackground();
+});
 
 /**
  * MTS keeps its Worker alive until BTS has acknowledged app cleanup.
