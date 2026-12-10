@@ -73,7 +73,7 @@ pub(crate) enum ToObserver {
 
 pub(crate) struct Commit {
     view: ViewKey,
-    operations: Operations,
+    operations: Option<Operations>,
     frame: Option<Arc<CommittedFrame>>,
     offsets: Option<Vec<(NodeId, Vector2D<f32>)>>,
 }
@@ -154,7 +154,6 @@ impl ObserverLink {
         Ok(ObservedView {
             link: self,
             view,
-            snapshot: false,
             commit: None,
             offsets: Vec::new(),
         })
@@ -168,24 +167,22 @@ impl ObserverLink {
 pub(crate) struct ObservedView {
     link: ObserverLink,
     view: ViewKey,
-    snapshot: bool,
     commit: Option<u64>,
     offsets: Vec<(NodeId, Vector2D<f32>)>,
 }
 
 impl ObservedView {
+    #[expect(
+        clippy::unused_self,
+        reason = "a document is observed through the view that publishes its batches"
+    )]
     pub(crate) fn observe<T>(&mut self, document: &mut Document<T>, interest: Interest) {
         document.observe(interest);
         document.set_box_tree_recorded(true);
-        self.snapshot = true;
     }
 
     pub(crate) fn publish<T>(&mut self, document: &mut Document<T>) {
-        let operations = if std::mem::take(&mut self.snapshot) {
-            document.snapshot_operations()
-        } else {
-            document.take_operations()
-        };
+        let operations = document.take_operations();
         let committed = document.committed_frame();
         let offsets = committed
             .as_deref()
@@ -196,7 +193,7 @@ impl ObservedView {
             offsets
         });
         let frame = committed.filter(|frame| self.commit != Some(frame.commit_id()));
-        if operations.is_empty() && frame.is_none() && offsets.is_none() {
+        if operations.is_none() && frame.is_none() && offsets.is_none() {
             return;
         }
         if let Some(frame) = &frame {

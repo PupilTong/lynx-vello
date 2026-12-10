@@ -81,17 +81,20 @@ group, carries only `Send` data:
 - `Attach { view, outbox }`: a view key and the view's `HostOutbox`, through
   which the observer posts `ViewNotice::AccessibilityUpdate` and wakes the
   embedder (`HostOutbox::notify`).
-- `Commit(Box<Commit>)`: the view key, the `Operations` taken from the
-  document (the snapshot after an observation starts), the
-  `Arc<CommittedFrame>` when the document's committed frame has a commit id
-  other than the last one sent, and the scroll offsets when they differ from
-  the last ones sent.
+- `Commit(Box<Commit>)`: the view key, the batch `Document::take_operations`
+  returned, if it returned one (the first after an observation starts is the
+  snapshot), the `Arc<CommittedFrame>` when the document's committed frame
+  has a commit id other than the last one sent, and the scroll offsets when
+  they differ from the last ones sent.
 - `Detach { view }`.
 
 The observer blocks on the channel, then takes everything already queued:
-each `Commit` is applied to the view's mirror (`Mirror::apply`, then
-`AccessibilityTree::mark` with `Mirror::touched`), and only the newest frame
-and offsets of a view are kept. Then each view that received a `Commit` is
+the batch of each `Commit` that carries one is applied to the view's mirror
+(`Mirror::apply`, then `AccessibilityTree::mark` with `Mirror::touched`), and
+only the newest frame and offsets of a view are kept. A view's batches come
+from one `ObservedView` over one channel, in order, so a batch the mirror
+refuses (`MirrorError`) is a defect of this crate: `View::apply` panics, and
+the thread traps as for any other panic on it. Then each view that received a `Commit` is
 updated once (`AccessibilityTree::update`, on a tree built with
 `AccessibilityTree::new(ACTIVATION_EVENTS)`), and an
 update that is `Some` is posted.
@@ -104,7 +107,8 @@ attaches the view and, when the document exists, calls
 `AccessibilityTree::interest(tree::accessibility::ACTIVATION_EVENTS)` (the
 `tap` listener, and what `terminus` reads itself: `contenteditable`, `type`,
 the WAI-ARIA attributes, focus and modal state),
-`Document::set_box_tree_recorded(true)`, and a snapshot for the next send.
+and `Document::set_box_tree_recorded(true)`. The next batch taken from the
+document is then the snapshot.
 `create_document` does the same for a document created while the view is
 active. Deactivating drops the `ObservedView` (which sends `Detach`), calls
 `Document::unobserve` and turns the box tree record off. Turning it off
@@ -123,7 +127,8 @@ stylesheet is unsettled or failed (when `commit_if_dirty` returns early) or
 while the document `needs_render` (no layout for the current state), so the
 operations stay in the document's log until the document is settled and go
 out together with the frame committed in that entry. Otherwise
-`ObservedView::publish` takes the operations (or the snapshot), compares
+`ObservedView::publish` takes the batch (`None` when nothing was recorded
+since the last one), compares
 `Document::committed_frame`'s commit id with the last one sent, which covers
 every frame `Document::commit` produced in the entry (`commit_if_dirty`, the
 two in `commit_flush`) and a frame held while the view has no painter, and

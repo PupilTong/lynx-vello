@@ -7,6 +7,10 @@
 //!
 //! The views' state is held outside the unwinding boundary, so a panic can
 //! still be reported to every view that was attached when it happened.
+//!
+//! A view's batches come from one `ObservedView` over one channel in order,
+//! so a batch the mirror refuses is a defect of this crate's own sequencing
+//! and is treated as any other panic on this thread.
 
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
@@ -44,12 +48,16 @@ impl View {
 
     fn apply(
         &mut self,
-        operations: Operations,
+        operations: Option<Operations>,
         frame: Option<Arc<CommittedFrame>>,
         offsets: Option<Vec<(NodeId, Vector2D<f32>)>>,
     ) {
-        self.mirror.apply(operations);
-        self.accessibility.mark(self.mirror.touched());
+        if let Some(operations) = operations {
+            if let Err(error) = self.mirror.apply(operations) {
+                panic!("the mirror refused a batch: {error}");
+            }
+            self.accessibility.mark(self.mirror.touched());
+        }
         if frame.is_some() {
             self.frame = frame;
         }
