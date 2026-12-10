@@ -59,8 +59,9 @@
 //!    ([`CullPlan::geometry`], the one place a matrix becomes an affine). A plane is floored like a
 //!    `filter` element and is a Backdrop Root, so no backward range crosses its bracket; its own
 //!    `backdrop-filter` is drawn outside the bracket through the plane's three-corner fit. A plane
-//!    with a scroll, sticky or anchored node inside it, or a transform curve, is painted as an
-//!    ordinary layer in viewport space, since those nodes move content by viewport-space vectors.
+//!    with a sticky or anchored node, a transform curve or a scroll node that can move inside it is
+//!    painted as an ordinary layer in viewport space, since those nodes move content by
+//!    viewport-space vectors; a scroll node fixed at zero moves nothing and has an empty window.
 //! 3. **Fragments** — per element box: outset shadows, background, inset shadows, replaced content
 //!    (above the inset shadows — css-backgrounds-3 §7.4.1 paints inner shadows immediately above
 //!    the background, below content, which is why an inset shadow on an `<img>` is invisible in
@@ -351,7 +352,11 @@ impl WalkSink<'_> {
         match self {
             Self::Monolithic(..) => {}
             Self::Compose(assembly) => {
-                assembly.pop_filter(frame.spaces(), frame.animations(), frame.anchored());
+                assembly.pop_filter(
+                    (frame.spaces(), frame.slots()),
+                    frame.animations(),
+                    frame.anchored(),
+                );
             }
         }
     }
@@ -754,20 +759,17 @@ impl CullPlan {
 
 fn moves_inside(frame: &PaintOrder, layer: &RenderLayer) -> bool {
     let spaces = frame.spaces();
-    let anchors = |space: Option<u32>| {
-        (
-            nearest_scroll(spaces, space),
-            nearest_sticky(spaces, space),
-            space::nearest_anchored(spaces, space),
-        )
+    let moves = |node: crate::visual::Space| match node.kind {
+        SpaceKind::Scroll(slot) => !frame.slots()[slot as usize].is_fixed_at_zero(),
+        SpaceKind::Sticky(_) | SpaceKind::Anchored(_) | SpaceKind::AnchoredVisibility(_) => true,
+        SpaceKind::Animation(slot) => moves(frame, slot),
     };
-    let own = anchors(layer.space);
     frame.items()[layer.items.clone()].iter().any(|item| {
-        item.space != layer.space
-            && (anchors(item.space) != own
-                || space::curves_within(spaces, frame.animations(), item.space, layer.space)
-                    .next()
-                    .is_some())
+        item.space != layer.space && {
+            let common = space::common_ancestor(spaces, item.space, layer.space);
+            space::path_below(spaces, item.space, common).any(moves)
+                || space::path_below(spaces, layer.space, common).any(moves)
+        }
     })
 }
 
@@ -4611,6 +4613,8 @@ mod tests {
         );
 
         let (mut doc, _, card) = plane_doc("overflow: scroll;");
+        let tall = doc.el(card, "view.dot");
+        doc.set_inline(tall, "height: 300px;");
         let frame = doc.dom.build_paint_order();
         let world = frame.matrix(
             frame
@@ -4689,6 +4693,57 @@ mod tests {
                 && group.rect.y1 >= fitted.y1),
             "which the projection alone does not hold here ({fitted:?} vs {:?})",
             group.rect,
+        );
+    }
+
+    #[test]
+    fn an_overflow_hidden_plane_root_is_bracketed_until_its_content_overflows() {
+        let (mut doc, _, card) = plane_doc("overflow: hidden; border-radius: 20px;");
+        let frame = doc.dom.build_paint_order();
+        let slot = frame.slot_of(card).expect("the card is a scroll container");
+        assert!(frame.slots()[slot as usize].is_fixed_at_zero());
+        let (finished, _) = compose(&mut doc);
+        let plane = finished
+            .filter_groups
+            .iter()
+            .position(crate::paint::compose::FilterGroup::is_plane)
+            .expect("a card whose content fits is bracketed");
+        let group = &finished.filter_groups[plane];
+        assert!(group.inner_chains, "its scroll node still keys the re-bake");
+        assert!(!group.plane().is_some_and(|warp| warp.inner_motion));
+        let range = &finished.program[group.ops.start as usize..group.ops.end as usize];
+        let rounded = range
+            .iter()
+            .find_map(|op| match op {
+                ComposeOp::Push {
+                    clip_only: true,
+                    shape: CapturedShape::Box(shape @ BoxShape::Rounded(_)),
+                    transform,
+                    ..
+                } => Some((shape.clone(), *transform)),
+                _ => None,
+            })
+            .expect("the card's rounded overflow clip is pushed inside the bracket");
+        assert!(
+            close(rounded.1, Affine::IDENTITY),
+            "in the card's own coordinates ({:?})",
+            rounded.1,
+        );
+        let BoxShape::Rounded(shape) = rounded.0 else {
+            unreachable!("matched above");
+        };
+        assert_eq!(shape.rect(), Rect::new(0.0, 0.0, 100.0, 100.0));
+
+        let (mut doc, _, card) = plane_doc("overflow: hidden; border-radius: 20px;");
+        let tall = doc.el(card, "view.dot");
+        doc.set_inline(tall, "height: 300px;");
+        let (finished, _) = compose(&mut doc);
+        assert!(
+            !finished
+                .filter_groups
+                .iter()
+                .any(crate::paint::compose::FilterGroup::is_plane),
+            "content that overflows can scroll, so the card is not bracketed",
         );
     }
 

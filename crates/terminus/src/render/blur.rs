@@ -126,8 +126,10 @@
 //! already sits on showing. A projective plane ([`crate::paint::plane`]) is
 //! scheduled with them: its bake is the same partial replay, at the plane's
 //! own scale, and the pass after it is [`super::warp`] instead of the chain
-//! below, so it costs its bake and its output texture, and a plane with a
-//! scroll, sticky or anchored node inside its range is never admitted. One
+//! below, so it costs its bake and its output texture, and a plane whose range
+//! holds a sticky or anchored node or a scroll node that can move
+//! (`PlaneWarp::inner_motion`) is never admitted. A scroll node fixed at zero
+//! is admitted and still keys the re-bake on the scroll generation. One
 //! admitted blur group costs three RGBA8 textures of its own area — the
 //! bake target, the full-res level 0, and the output — plus, when it
 //! decimates, the under-⅓-area pyramid and one plane at the deepest level; see
@@ -998,7 +1000,7 @@ impl FilterTextures {
                 Some(plane) => {
                     let bake = plane.bake_size();
                     (
-                        !group.inner_chains && fits_sides(bake) && fits_sides(output),
+                        !plane.inner_motion && fits_sides(bake) && fits_sides(output),
                         area(bake) + area(output),
                     )
                 }
@@ -1511,7 +1513,7 @@ mod tests {
         use crate::paint::compose::FilterGroup;
         use crate::paint::plane::PlaneWarp;
 
-        let plane = |inner_chains: bool, side: f64| {
+        let plane = |inner_motion: bool, side: f64| {
             let mut group = FilterGroup::with_plane(
                 Rect::new(0.0, 0.0, side, side),
                 None,
@@ -1520,14 +1522,25 @@ mod tests {
                     fit: None,
                     zoom: 1.0,
                     texels: Rect::new(0.0, 0.0, side, side),
+                    inner_motion,
                 },
             );
-            group.inner_chains = inner_chains;
+            group.inner_chains = true;
             group
         };
         let mut textures = FilterTextures::default();
         textures.plan(&[plane(true, 64.0), plane(false, 64.0)]);
-        assert_eq!(textures.admitted, [false, true]);
+        assert_eq!(
+            textures.admitted,
+            [false, true],
+            "a scroll node fixed at zero keeps inner_chains and is admitted; a movable one is not",
+        );
+        let fixed = plane(false, 64.0);
+        assert_ne!(
+            reading(&fixed, at(9, None)),
+            reading(&fixed, at(10, None)),
+            "and the admitted one still re-bakes on the scroll generation",
+        );
 
         let half = f64::from(MAX_FILTER_DIMENSION) / 2.0;
         textures.plan(&[FilterGroup::new(1.0, Rect::new(0.0, 0.0, half, half), None)]);

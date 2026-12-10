@@ -43,6 +43,7 @@ pub(crate) struct PlaneWarp {
     pub(crate) fit: Option<Affine>,
     pub(crate) zoom: f64,
     pub(crate) texels: Rect,
+    pub(crate) inner_motion: bool,
 }
 
 impl PlaneWarp {
@@ -64,6 +65,7 @@ impl PlaneWarp {
             fit,
             zoom: zoom / ratio,
             texels: texel_rect(bake, zoom),
+            inner_motion: false,
         }
     }
 

@@ -1078,11 +1078,19 @@ three corners of the plane root's border box, composed with the fit of every
 plane around it; a plane whose fit does not exist draws nothing. Culling
 inside a plane admits the bounding box of the region admitted at the plane
 root pulled back through the inverse homography, or everything when a corner
-of that region lies behind the eye. A plane with a scroll, sticky or anchored
-node inside it (an `overflow: scroll` or `hidden` root included) is not
-bracketed: it paints in viewport space as it would with no plane, each item
-under its own three-corner fit, because those nodes move content by
-viewport-space vectors (`docs/tracking/deviations.md`).
+of that region lies behind the eye. A plane with a sticky or anchored node
+inside it, or a scroll node whose slot can move, is not bracketed: it paints
+in viewport space as it would with no plane, each item under its own
+three-corner fit, because those nodes move content by viewport-space vectors
+(`docs/tracking/deviations.md`). A scroll node whose slot is fixed at zero
+(`ScrollSlot::is_fixed_at_zero`: offset and maximum offset zero, no bounce or
+circular axis, no anchoring shift and no pending request; an `overflow:
+hidden` or `scroll` box whose content fits) does not keep a plane from being
+bracketed, and its window is empty, so culling inside the plane is unchanged.
+It still counts in the group's `inner_chains`, so such a plane re-bakes on
+the scroll generation as any group with a scroll node inside does; the plane
+alone records whether its range holds a node it cannot hold
+(`PlaneWarp::inner_motion`), and that is what refuses it a bake.
 
 A **`filter: blur()` group**'s rect is already 3σ larger than the group's
 content, so the bake's clamped edges read transparent black, and its range is

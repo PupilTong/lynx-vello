@@ -2553,3 +2553,58 @@ fn a_translate_z_box_under_perspective_paints_at_its_projected_size_with_no_bake
         "the child's half scales with it ({red:?}, {blue:?})",
     );
 }
+
+#[test]
+fn a_rounded_overflow_hidden_card_under_perspective_cuts_its_child_at_the_projected_outline() {
+    let mut gpu = headless(
+        "a_rounded_overflow_hidden_card_under_perspective_cuts_its_child_at_the_projected_outline",
+    );
+    let mut square = plane_doc("", false);
+    let reference = render_filtered(&mut gpu, &mut square, 200);
+    let mut doc = plane_doc("overflow: hidden; border-radius: 30px", false);
+    let pixels = render_filtered(&mut gpu, &mut doc, 200);
+    assert!(
+        has_plane(&doc),
+        "a card whose content fits is bracketed though it is a scroll container",
+    );
+
+    let (left, right) = row_span(&reference, 100);
+    assert_eq!(
+        row_span(&pixels, 100),
+        (left, right),
+        "the middle row keeps the projected width",
+    );
+    for x in [left + 3, 96, 104, right - 3] {
+        let up = reach(&pixels, x, (0..100).rev());
+        let down = reach(&pixels, x, 100..200);
+        assert!(
+            up.abs_diff(down) <= 1,
+            "the rounded outline is the true projection, symmetric at x {x} ({up} up, {down} down)",
+        );
+    }
+    for x in [96, 104] {
+        let height = |pixels: &[u8]| reach(pixels, x, (0..100).rev()) + reach(pixels, x, 100..200);
+        assert!(
+            height(&pixels).abs_diff(height(&reference)) <= 1,
+            "away from the corners the column matches the square card at x {x}",
+        );
+    }
+    let x = left + 3;
+    let top = (0..200)
+        .find(|&y| painted(&reference, x, y))
+        .expect("the square card reaches this column");
+    let corner = pixel(&reference, 200, x, top + 2);
+    assert!(
+        corner[0] > 200 && corner[2] < 60,
+        "the child fills the square card's corner ({corner:?})",
+    );
+    assert_eq!(
+        pixel(&pixels, 200, x, top + 2),
+        WHITE,
+        "and the rounded overflow clip cuts it there",
+    );
+    assert!(
+        reach(&pixels, x, (0..100).rev()) + 4 < reach(&reference, x, (0..100).rev()),
+        "the column at the corner is shorter than the square card's",
+    );
+}

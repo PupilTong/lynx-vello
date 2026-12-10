@@ -104,6 +104,16 @@ impl ScrollSlot {
         }
     }
 
+    #[must_use]
+    pub(crate) fn is_fixed_at_zero(&self) -> bool {
+        self.offset == Vector2D::zero()
+            && self.max_offset == Vector2D::zero()
+            && self.bounce == ScrollAxes::NONE
+            && self.circular == ScrollAxes::NONE
+            && self.anchor_shift == Vector2D::zero()
+            && self.request.is_none()
+    }
+
     pub(crate) fn viewport_translation(&self, offset: Vector2D<f32>) -> Vector2D<f32> {
         self.viewport_axes[0] * offset.x + self.viewport_axes[1] * offset.y
     }

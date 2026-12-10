@@ -513,15 +513,21 @@ consequential choice about whether to follow the spec or the quirk.
   does that by baking the element's content flat and warping the texture
   through the homography (`crates/terminus/src/paint/plane.rs`,
   `crates/terminus/src/render/warp.rs`), but only for a plane whose content
-  cannot move relative to it after the commit. A plane with a scroll
-  container (`overflow: scroll` or `hidden`, the plane root itself
-  included), a sticky box or an anchor-positioned box inside it is painted
-  as before this mechanism existed: each item under its own affine map that
+  cannot move relative to it after the commit. A plane with a sticky box, an
+  anchor-positioned box, or a scroll container that can move inside it (the
+  plane root itself included) is painted as before this mechanism existed:
+  each item under its own affine map that
   agrees with the projection at three of its border-box corners, in viewport
   space, so its edges are not the true trapezoid and nested boxes can drift
   from their parent's projected outline. The reason is that those nodes move
   content by viewport-space vectors, which are not displacements in the
-  plane's own coordinates under a homography. The same per-plane fallback,
+  plane's own coordinates under a homography. A scroll container can move
+  when its content overflows it, when it has a bounce axis or
+  `overscroll-behavior: circular`, or when it carries a non-zero offset, a
+  pending scroll request or a scroll-anchoring shift. One whose content fits
+  and that has none of these (`ScrollSlot::is_fixed_at_zero`), such as a
+  rounded `overflow: hidden` card, does not stop the plane from being
+  projected exactly. The same per-plane fallback,
   with one three-corner map for the whole plane rather than one per item, is
   what a consumer with no GPU, `Document::scene()`, and a plane past the
   shared filter area budget draw.

@@ -21,10 +21,11 @@
 //!   (`paint/plane.rs`, `render/warp.rs`), at most 4× the device pixel ratio and with no mip chain.
 //!   A constant depth (`translateZ` under `perspective`) only scales and is painted as vectors.
 //!   Without a texture (no GPU, past the shared filter area budget) it draws under one affine map
-//!   agreeing with the projection at three border-box corners of its root; with a scroll, sticky or
-//!   anchored box inside it, each item draws under its own such map in viewport space. A plane is a
-//!   Backdrop Root, and its root's own `backdrop-filter` draws through that three-corner map. Hit
-//!   testing remains projectively exact.
+//!   agreeing with the projection at three border-box corners of its root; with a sticky or
+//!   anchored box, or a scroll container that can move (its content overflows, it bounces or wraps,
+//!   or it carries an offset, a request or an anchoring shift), inside it, each item draws under
+//!   its own such map in viewport space. A plane is a Backdrop Root, and its root's own
+//!   `backdrop-filter` draws through that three-corner map. Hit testing remains projectively exact.
 //! - `background-clip: text` excludes decorations and descendant transforms.
 //! - `text-shadow` paints no blur.
 //! - `outline` paints a flush ring with its element, where CSS2 Appendix E would batch outlines
