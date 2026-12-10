@@ -15,6 +15,7 @@ use std::collections::VecDeque;
 use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
+use bobcat_core::accesskit::{ActionRequest, TreeId};
 use bobcat_core::editing::{Command as EditCommand, TextInputState};
 use bobcat_core::input::{InputEvent, KeyPhase, Modifiers, Point2D, PointerKind, PointerPhase};
 use bobcat_core::{
@@ -25,6 +26,7 @@ use bobcat_resources::{Resources, ViewResources};
 use flume::RecvTimeoutError;
 
 use crate::cli::CliError;
+use crate::cli::accessibility::AccessibilityTree;
 use crate::cli::args::Options;
 use crate::cli::command::{COMMAND_HELP, Command, Console, describe_text_input};
 use crate::cli::measure::{self, Meter, NO_PROBE_MESSAGE};
@@ -82,6 +84,7 @@ fn run_session(
         held: &mut held,
         input: &program.input,
         text_input: None,
+        accessibility: AccessibilityTree::default(),
     };
     if frame(&mut host, &mut painter, true)? {
         script.finish();
@@ -179,6 +182,7 @@ fn open_view(
     Ok((view, painter))
 }
 
+#[allow(clippy::too_many_lines, reason = "one match arm per command")]
 fn execute_command(
     command: Command,
     host: &mut Host<'_>,
@@ -206,7 +210,7 @@ fn execute_command(
             println!("Rendered one frame.");
         }
         Command::Screenshot(path) => {
-            if await_pictures(host, painter)? {
+            if wait_until(host, painter, |_, painter| !painter.awaits_pictures())? {
                 script.finish();
             }
             let result = painter
@@ -283,6 +287,28 @@ fn execute_command(
             }
             println!("{}", describe_text_input(host.text_input.as_ref()));
         }
+        Command::ShowAccessibility => {
+            if let Err(error) = host.accessibility.turn_on(host.view) {
+                eprintln!("bobcat: the view refused accessibility: {error}");
+            }
+            let mut finished = frame(host, painter, false)?;
+            finished |= wait_until(host, painter, |host, _| host.accessibility.is_ready())?;
+            if finished {
+                script.finish();
+            }
+            println!("{}", host.accessibility.describe());
+        }
+        Command::AccessibilityAction(action, target_node) => {
+            let request = ActionRequest {
+                action,
+                target_tree: TreeId::ROOT,
+                target_node,
+                data: None,
+            };
+            if let Err(error) = host.view.accessibility_action(request) {
+                eprintln!("bobcat: the view refused the accessibility action: {error}");
+            }
+        }
         Command::Help => println!("{COMMAND_HELP}"),
         Command::Quit => return Ok(true),
         Command::Invalid(message) => eprintln!("bobcat: {message}"),
@@ -301,6 +327,7 @@ struct Host<'a> {
     held: &'a mut VecDeque<Command>,
     input: &'a str,
     text_input: Option<TextInputState>,
+    accessibility: AccessibilityTree,
 }
 
 fn edit(view: &LynxView<ViewResources>, command: EditCommand) {
@@ -357,12 +384,16 @@ fn timed_frame(
     Ok((finished, drawing.elapsed()))
 }
 
-fn await_pictures(host: &mut Host<'_>, painter: &mut Painter) -> Result<bool, CliError> {
+fn wait_until(
+    host: &mut Host<'_>,
+    painter: &mut Painter,
+    ready: impl Fn(&Host<'_>, &mut Painter) -> bool,
+) -> Result<bool, CliError> {
     let deadline = Instant::now() + FRAME_DEADLINE;
     let mut finished = false;
     loop {
         finished |= check_script(host)?;
-        if !painter.awaits_pictures() {
+        if ready(host, painter) {
             return Ok(finished);
         }
         match host.receiver.recv_deadline(deadline) {
@@ -380,6 +411,7 @@ fn check_script(host: &mut Host<'_>) -> Result<bool, CliError> {
             event if event.is_fatal() => return Err(CliError::from_fatal_event(host.input, event)),
             EngineEvent::ScriptFinished => finished = true,
             EngineEvent::TextInputStateChanged(state) => host.text_input = Some(*state),
+            EngineEvent::AccessibilityUpdate(update) => host.accessibility.apply(*update),
             EngineEvent::ScriptRunError(error) => {
                 eprintln!("script failed: {error}");
             }
@@ -450,6 +482,8 @@ const fn requires_script(command: &Command) -> bool {
             | Command::Compose { .. }
             | Command::Commit(_)
             | Command::ShowTextInput
+            | Command::ShowAccessibility
+            | Command::AccessibilityAction(..)
     )
 }
 

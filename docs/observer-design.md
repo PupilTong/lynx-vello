@@ -413,6 +413,82 @@ moved.
   incrementally derived tree equals one derived from a fresh snapshot and the
   same frame.
 
+### Measured
+
+Local readings on aarch64-apple-darwin, release profile, against main at
+`91d53f466`. Instruction counts are retired instructions from
+`/usr/bin/time -l` over a fixed loop per funnel; one operation is the
+difference of two iteration counts divided by their difference, median of five
+runs. Two builds of the same source differ by about 6 instructions per
+operation, so a smaller difference is not evidence. CodSpeed's counts come
+from CI.
+
+**Never activated.** A view whose accessibility was never activated has no
+thread, no channel and no mirror; `Node<()>` stays 224 bytes; `Document<()>`
+grows from 10,976 to 10,992 bytes.
+
+| Operation | Main | This design | Difference |
+| --- | --- | --- | --- |
+| create and drop a node | 3087.3 | 3034.0 | −53.3 |
+| insert and remove a child | 1595.9 | 1600.5 | +4.6 |
+| set an attribute, existing | 504.9 | 503.5 | −1.4 |
+| set then remove an attribute with a dynamic name | 2325.5 | 2322.0 | −3.5 |
+| set `class` | 525.8 | 529.9 | +4.1 |
+| set the inline style | 4230.1 | 4231.7 | +1.7 |
+| set text | 1319.8 | 1325.6 | +5.7 |
+| add and remove a listener | 359.9 | 367.9 | +8.0 |
+| change element state | 107.5 | 109.5 | +2.0 |
+| rebuild the paint order of a page | 7,038,478 | 7,043,373 | within the spread |
+| SVG: set `fill` | 6105.1 | 6097.8 | −7.3 |
+| SVG: set then remove `fill` | 9265.6 | 9248.2 | −17.3 |
+| SVG: set `fill-opacity` | 4587.5 | 4577.0 | −10.5 |
+| SVG: set then remove `fill-opacity` | 7975.1 | 7964.5 | −10.6 |
+| SVG: set `text-overflow` | 5314.5 | 5354.7 | +40.2 |
+| SVG: set then remove `text-overflow` | 9313.9 | 9307.6 | −6.2 |
+
+The listener pair is two tests of the observation pointer, each of which also
+loads the pointer to the arenas, which the listener table does not otherwise
+need. Two rows have no explanation yet: create and drop is below main, and
+SVG `text-overflow` is above it only when the value changes, with the same
+attribute code as the other SVG rows.
+
+**Binary size.**
+
+| Binary | Main | This design | Difference |
+| --- | --- | --- | --- |
+| `bobcat`, macOS | 29,486,048 | 30,056,480 | +570,432 (+1.93 %) |
+| `bobcat_wasm_bg.wasm` after `wasm-opt -Oz` | 14,169,198 | 14,370,933 | +201,735 (+1.42 %) |
+| the same, `gzip -9` | 5,037,443 | 5,097,290 | +59,847 (+1.19 %) |
+
+Of the macOS binary's code, about 241 KB is AccessKit and its macOS adapter
+(`accesskit` 45 KB, `accesskit_consumer` 102 KB, `accesskit_macos` and
+`accesskit_winit` 94 KB), 35 KB is `bobcat-cli`'s adapter and prompt code,
+51 KB is `bobcat-core`'s observer and about 69 KB is `terminus` (the second
+instance of the paint-order builder, the one that records boxes, 35 KB;
+observation and mirror 14 KB; derivation 12 KB; growth in existing functions
+17 KB; less 9 KB in the instance that records nothing). The rest is spread
+over other code. The wasm build has no adapter and no `accesskit_consumer`;
+its growth before `wasm-opt` is `accesskit` 57 KB, the observer 53 KB and
+`terminus` about 86 KB. In both, `<accesskit::Node as Debug>::fmt` is 33 to
+40 KB. The sizes per owner are distances between symbols, so the totals are
+exact and the split between owners is approximate.
+
+**Activated.** On a 3,302-node page the snapshot is 589,350 bytes (178 per
+node) and the mirror 937,326 bytes (284 per node; a `MirrorNode` is 128
+bytes); the document itself is 5,658,513 bytes (1,714 per node). The
+derivation keeps 16 bytes per node and a box is 24 bytes. Recording the box
+tree adds about 1.50 M instructions to a paint-order rebuild of 16.37 M on a
+page of 1,000 texts (9 %).
+
+Derivation, local walltime, order of magnitude only, 3,001 elements: first
+update 190 µs, an update with nothing changed 10 ns, one marked node 125 ns,
+one scroll step 120 µs. The walk it replaces took 600 µs for a first update
+and 1 ms for an unchanged one.
+
+**Not measured:** CodSpeed instruction counts; real cards with the `measure`
+program; the time from a settled entry to the update reaching the embedder;
+the headed macOS adapter with VoiceOver.
+
 ## Stages
 
 1. `terminus`: operations, interest, log, snapshot, `Mirror`, equivalence
@@ -428,6 +504,8 @@ moved.
 6. devtools: the `DOM` domain on the mirror, then the protocol on the observer
    thread, then node picking on the frame.
 7. `bobcat-wasm`: the DOM mirror for Chrome.
+
+Stages 1 to 5 are built.
 
 ## Open items
 

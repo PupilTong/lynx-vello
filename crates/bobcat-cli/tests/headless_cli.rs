@@ -1,6 +1,6 @@
 //! Exercises the interactive headless CLI end to end.
 
-use std::io::Write;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -363,6 +363,124 @@ fn the_measurement_commands_time_frames_and_turn_the_wheel() {
     );
 
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn show_accessibility_prints_the_tree_and_an_action_changes_it() {
+    let gpu =
+        prime_radiant::headless("show_accessibility_prints_the_tree_and_an_action_changes_it");
+    drop(gpu);
+
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("accessible.lynx.xml");
+    let input = url::Url::from_file_path(&fixture)
+        .expect("absolute fixture path")
+        .to_string();
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_bobcat"))
+        .args(["-i", &input, "--headless", "--viewport", "320x400"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start interactive bobcat");
+    let mut stdin = child.stdin.take().expect("piped stdin");
+    let mut stdout = BufReader::new(child.stdout.take().expect("piped stdout"));
+    writeln!(stdin, "show accessibility").unwrap();
+    let first = read_accessibility(&mut stdout);
+    assert_eq!(
+        first
+            .iter()
+            .map(|(_, line)| line.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "Document at 0,0 320x400",
+            "  Label value=\"Hello\" at 0,0 320x20",
+            "  Label value=\"World\" at 0,20 320x20",
+            "  Image label=\"Logo\" at 0,40 32x32",
+            "  Button label=\"Send\" at 0,72 120x32",
+            "  Group label=\"Tap me\" actions=click at 0,104 200x32",
+            "  ScrollView at 0,136 200x60",
+            "    Label value=\"Item 0\" actions=scroll-into-view at 0,136 44x40",
+            "    Label value=\"Item 1\" actions=scroll-into-view at 0,176 44x40",
+            "    Label value=\"Item 2\" actions=scroll-into-view at 0,216 44x40",
+            "  TextInput value=\"\" actions=focus at 0,202 200x16",
+            "  Label value=\"Name\" at 0,202 200x16",
+        ],
+    );
+    let (tappable, _) = first
+        .iter()
+        .find(|(_, line)| line.contains("label=\"Tap me\""))
+        .expect("the tappable view");
+    writeln!(stdin, "accessibility click {tappable}").unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        writeln!(stdin, "show accessibility").unwrap();
+        let tree = read_accessibility(&mut stdout);
+        if tree
+            .iter()
+            .any(|(_, line)| line == "  Group label=\"Tapped\" actions=click at 0,104 200x32")
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the tap listener did not relabel the view: {tree:#?}"
+        );
+    }
+    writeln!(stdin, "quit").unwrap();
+    drop(stdin);
+    let mut rest = String::new();
+    stdout.read_to_string(&mut rest).unwrap();
+    let status = child.wait().expect("wait for interactive bobcat");
+    let mut stderr = String::new();
+    child
+        .stderr
+        .take()
+        .expect("piped stderr")
+        .read_to_string(&mut stderr)
+        .unwrap();
+    assert!(status.success(), "interactive bobcat failed:\n{stderr}");
+}
+
+fn read_accessibility(stdout: &mut impl BufRead) -> Vec<(u64, String)> {
+    let mut line = String::new();
+    let count = loop {
+        line.clear();
+        assert_ne!(
+            stdout.read_line(&mut line).unwrap(),
+            0,
+            "bobcat ended early"
+        );
+        if let Some(count) = line
+            .trim_end()
+            .strip_prefix("accessibility: ")
+            .and_then(|rest| rest.strip_suffix(" nodes"))
+        {
+            break count.parse::<usize>().expect("a node count");
+        }
+    };
+    (0..count)
+        .map(|_| {
+            line.clear();
+            assert_ne!(
+                stdout.read_line(&mut line).unwrap(),
+                0,
+                "bobcat ended early"
+            );
+            let line = line.trim_end();
+            let indent = line.len() - line.trim_start().len();
+            let (id, rest) = line
+                .trim_start()
+                .split_once(' ')
+                .expect("an id before the role");
+            (
+                id.parse().expect("a numeric node id"),
+                format!("{:indent$}{rest}", ""),
+            )
+        })
+        .collect()
 }
 
 fn styled_lynx_xml() -> String {

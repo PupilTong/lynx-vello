@@ -5,6 +5,7 @@ use std::num::NonZeroU32;
 use std::ops::Range;
 use std::path::PathBuf;
 
+use bobcat_core::accesskit::{Action, NodeId};
 use bobcat_core::editing::TextInputState;
 
 pub(crate) const COMMAND_HELP: &str = "\
@@ -23,6 +24,8 @@ Commands:
   show text-input          print the focused editing host's text input state
   show memory [LABEL]      print one memory reading (default label: memory)
   frames N                 render N frames (1..10000) and print their timings
+  show accessibility       print the accessibility tree, turning it on if it is off
+  accessibility ACTION ID  run click, focus or scroll-into-view on node ID
   help | ?                 show this help
   quit | q                 exit";
 
@@ -53,6 +56,8 @@ pub(crate) enum Command {
     ShowTextInput,
     ShowMemory(String),
     Frames(u32),
+    ShowAccessibility,
+    AccessibilityAction(Action, NodeId),
     Help,
     Quit,
     Invalid(String),
@@ -80,6 +85,7 @@ pub(crate) fn parse(line: &str) -> Option<Command> {
         "key" => Some(parse_key(arguments)),
         "compose" => Some(parse_compose(arguments)),
         "commit" => Some(parse_commit(arguments)),
+        "accessibility" => Some(parse_accessibility(arguments)),
         "help" | "h" | "?" => Some(no_arguments(arguments, Command::Help, name)),
         "quit" | "q" | "exit" => Some(no_arguments(arguments, Command::Quit, name)),
         _ => Some(Command::Invalid(format!(
@@ -140,12 +146,17 @@ fn parse_set(arguments: &str) -> Command {
 }
 
 fn parse_show(arguments: &str) -> Command {
-    let usage =
-        || Command::Invalid("usage: show vsync | show text-input | show memory [LABEL]".to_owned());
+    let usage = || {
+        Command::Invalid(
+            "usage: show vsync | show text-input | show accessibility | show memory [LABEL]"
+                .to_owned(),
+        )
+    };
     let mut words = arguments.split_whitespace();
     match (words.next(), words.next(), words.next()) {
         (Some("vsync"), None, None) => Command::ShowVsync,
         (Some("text-input"), None, None) => Command::ShowTextInput,
+        (Some("accessibility"), None, None) => Command::ShowAccessibility,
         (Some("memory"), None, None) => Command::ShowMemory("memory".to_owned()),
         (Some("memory"), Some(label), None) if !label.contains('=') => {
             Command::ShowMemory(label.to_owned())
@@ -240,6 +251,22 @@ fn parse_commit(arguments: &str) -> Command {
     match words(arguments).as_deref() {
         Some([text]) => Command::Commit(text.clone()),
         _ => Command::Invalid("usage: commit TEXT".to_owned()),
+    }
+}
+
+fn parse_accessibility(arguments: &str) -> Command {
+    let mut words = arguments.split_whitespace();
+    match (
+        words.next().and_then(super::accessibility::parse_action),
+        words.next().map(str::parse::<u64>),
+        words.next(),
+    ) {
+        (Some(action), Some(Ok(id)), None) => Command::AccessibilityAction(action, NodeId(id)),
+        _ => Command::Invalid(
+            "usage: accessibility click|focus|scroll-into-view ID (an id `show accessibility` \
+             prints)"
+                .to_owned(),
+        ),
     }
 }
 
@@ -436,6 +463,39 @@ mod tests {
                 "`{invalid}` must be rejected"
             );
         }
+    }
+
+    #[test]
+    fn parses_the_accessibility_commands() {
+        use bobcat_core::accesskit::{Action, NodeId};
+
+        assert!(matches!(
+            parse("show accessibility"),
+            Some(Command::ShowAccessibility)
+        ));
+        assert!(matches!(
+            parse("accessibility click 42"),
+            Some(Command::AccessibilityAction(Action::Click, NodeId(42)))
+        ));
+        assert!(matches!(
+            parse("accessibility scroll-into-view 7"),
+            Some(Command::AccessibilityAction(
+                Action::ScrollIntoView,
+                NodeId(7)
+            ))
+        ));
+        assert!(matches!(
+            parse("accessibility focus 3"),
+            Some(Command::AccessibilityAction(Action::Focus, NodeId(3)))
+        ));
+        assert!(matches!(
+            parse("accessibility blur 3"),
+            Some(Command::Invalid(_))
+        ));
+        assert!(matches!(
+            parse("accessibility click x"),
+            Some(Command::Invalid(_))
+        ));
     }
 
     #[test]

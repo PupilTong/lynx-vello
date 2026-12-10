@@ -16,7 +16,14 @@ bench = false
 
 [features]
 default = ["cli", "server"]
-cli = ["dep:flume", "dep:png", "dep:pollster", "dep:winit"]
+cli = [
+    "dep:accesskit_consumer",
+    "dep:accesskit_winit",
+    "dep:flume",
+    "dep:png",
+    "dep:pollster",
+    "dep:winit",
+]
 server = [
     "dep:async-trait",
     "dep:axum",
@@ -54,6 +61,7 @@ name = "measure"
 required-features = ["cli"]
 
 [dependencies]
+accesskit_consumer = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 base64 = { workspace = true, optional = true }
 chrono = { workspace = true, optional = true }
@@ -77,6 +85,7 @@ socket2 = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["fs", "macros", "net", "rt-multi-thread", "signal", "time"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+accesskit_winit = { workspace = true, optional = true }
 winit = { workspace = true, optional = true }
 
 [dev-dependencies]

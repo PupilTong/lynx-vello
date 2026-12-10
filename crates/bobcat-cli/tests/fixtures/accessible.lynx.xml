@@ -1,0 +1,67 @@
+<lynx engine-version="4.2">
+<!--
+  A page for the accessibility commands of the CLI (`show accessibility`,
+  `accessibility ACTION ID`) and the macOS window's AccessKit adapter: two
+  texts, a labelled image, a `role="button"` view with a text child, a view with a
+  tap listener that relabels itself when tapped, a scroll view with four
+  items, and an input.
+-->
+<style><![CDATA[
+page { display: linear; background-color: #ffffff; }
+.text { font-size: 16px; line-height: 20px; color: #111111; }
+.image { width: 32px; height: 32px; background-color: #3366cc; }
+.button { width: 120px; height: 32px; background-color: #dddddd; }
+.tappable { width: 200px; height: 32px; background-color: #eeeeee; }
+.scroller { width: 200px; height: 60px; }
+.item { height: 40px; flex-shrink: 0; }
+.field { width: 200px; height: 28px; font-size: 16px; }
+]]></style>
+<script thread="main"><![CDATA[
+lynx.getEngine().addEventListener('__RenderPage', function renderPage() {
+  const page = __CreatePage('card', 0);
+  const text = (parent, words) => {
+    const node = __CreateText(0);
+    __SetClasses(node, 'text');
+    __AppendElement(node, __CreateRawText(words));
+    __AppendElement(parent, node);
+    return node;
+  };
+  text(page, 'Hello');
+  text(page, 'World');
+  const image = __CreateImage(0);
+  __SetClasses(image, 'image');
+  __SetAttribute(image, 'aria-label', 'Logo');
+  __AppendElement(page, image);
+  const button = __CreateView(0);
+  __SetClasses(button, 'button');
+  __SetAttribute(button, 'role', 'button');
+  text(button, 'Send');
+  __AppendElement(page, button);
+  const tappable = __CreateView(0);
+  __SetClasses(tappable, 'tappable');
+  __SetAttribute(tappable, 'aria-label', 'Tap me');
+  __AddEventListener(tappable, 'tap', function tapped() {
+    __SetAttribute(tappable, 'aria-label', 'Tapped');
+    __FlushElementTree();
+  }, {});
+  __AppendElement(page, tappable);
+  const scroller = __CreateScrollView(0);
+  __SetClasses(scroller, 'scroller');
+  __SetAttribute(scroller, 'scroll-y', 'true');
+  __AppendElement(page, scroller);
+  for (let index = 0; index < 4; index++) {
+    const item = __CreateView(0);
+    __SetClasses(item, 'item');
+    text(item, 'Item ' + index);
+    __AppendElement(scroller, item);
+  }
+  const field = __CreateElement('input', 0);
+  __SetClasses(field, 'field');
+  __SetAttribute(field, 'placeholder', 'Name');
+  __AppendElement(page, field);
+  globalThis.held = [page, image, button, tappable, scroller, field];
+  __FlushElementTree();
+});
+]]></script>
+<script thread="background"><![CDATA[]]></script>
+</lynx>

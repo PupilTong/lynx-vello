@@ -16,10 +16,16 @@
 //! names no interval for a frame either: an animation runs at the rate the
 //! display actually scans out, and a swap chain that had no image to give is
 //! asked again one refresh later rather than on a guess.
+//!
+//! Accessibility: an `accesskit_winit` adapter, created while the window is
+//! still hidden, hands the view's tree to `AppKit`. An initial tree request
+//! turns the view's accessibility off and on, which makes the next relevant
+//! update a full tree.
 
 use std::path::Path;
 use std::sync::Arc;
 
+use bobcat_core::accesskit::{ActionRequest, TreeId, TreeUpdate};
 use bobcat_core::editing::{Command as EditCommand, TextInputState};
 use bobcat_core::input::{InputEvent, KeyPhase, Modifiers, Point2D, PointerKind, PointerPhase};
 use bobcat_core::{
@@ -38,6 +44,7 @@ use winit::platform::macos::MonitorHandleExtMacOS;
 use winit::window::{Window, WindowId};
 
 use crate::cli::CliError;
+use crate::cli::accessibility::{AccessibilityTree, PlatformAdapter};
 use crate::cli::args::Options;
 use crate::cli::command::{COMMAND_HELP, Command, Console, describe_text_input};
 use crate::cli::ime::ImeBridge;
@@ -51,6 +58,13 @@ enum UserEvent {
     Command(Command),
     Pump,
     Vsync,
+    Accessibility(accesskit_winit::Event),
+}
+
+impl From<accesskit_winit::Event> for UserEvent {
+    fn from(event: accesskit_winit::Event) -> Self {
+        Self::Accessibility(event)
+    }
 }
 
 const MOUSE_POINTER_ID: u32 = u32::MAX;
@@ -102,6 +116,7 @@ struct MacApplication {
     view: Option<LynxView<ViewResources>>,
     device: Option<DeviceSize>,
     event_requester: Arc<ProxyWakeup>,
+    adapter: Option<PlatformAdapter>,
     window: Option<Arc<Window>>,
     console: Console,
     pointer: Option<PhysicalPosition<f64>>,
@@ -109,6 +124,8 @@ struct MacApplication {
     modifiers: ModifiersState,
     ime: ImeBridge,
     text_input: Option<TextInputState>,
+    accessibility: AccessibilityTree,
+    print_accessibility: bool,
     error: Option<CliError>,
 }
 
@@ -145,6 +162,7 @@ impl MacApplication {
             view: None,
             device: None,
             event_requester,
+            adapter: None,
             window: None,
             console,
             pointer: None,
@@ -152,6 +170,8 @@ impl MacApplication {
             modifiers: ModifiersState::empty(),
             ime: ImeBridge::default(),
             text_input: None,
+            accessibility: AccessibilityTree::default(),
+            print_accessibility: false,
             error: None,
         }
     }
@@ -166,6 +186,7 @@ impl MacApplication {
         }
         let attributes = Window::default_attributes()
             .with_title("Bobcat")
+            .with_visible(false)
             .with_inner_size(LogicalSize::new(
                 f64::from(self.initial_width),
                 f64::from(self.initial_height),
@@ -175,6 +196,12 @@ impl MacApplication {
                 .create_window(attributes)
                 .map_err(|error| CliError::Window(error.to_string()))?,
         );
+        self.adapter = Some(PlatformAdapter::new(
+            event_loop,
+            &os,
+            self.event_requester.0.clone(),
+        ));
+        os.set_visible(true);
         let physical_size = non_empty_size(os.inner_size());
         let (css_width, css_height, scale_factor) =
             viewport_metrics(physical_size, os.scale_factor());
@@ -333,6 +360,29 @@ impl MacApplication {
             Command::ShowTextInput => {
                 println!("{}", describe_text_input(self.text_input.as_ref()));
             }
+            Command::ShowAccessibility => {
+                if let Some(view) = &self.view
+                    && let Err(error) = self.accessibility.turn_on(view)
+                {
+                    eprintln!("bobcat: the view refused accessibility: {error}");
+                }
+                if !self.accessibility.is_ready() {
+                    self.print_accessibility = true;
+                    if let Some(painter) = &self.painter {
+                        painter.refresh();
+                    }
+                    return;
+                }
+                println!("{}", self.accessibility.describe());
+            }
+            Command::AccessibilityAction(action, target_node) => {
+                self.accessibility_action(ActionRequest {
+                    action,
+                    target_tree: TreeId::ROOT,
+                    target_node,
+                    data: None,
+                });
+            }
             Command::Help => println!("{COMMAND_HELP}"),
             Command::Quit => event_loop.exit(),
             Command::Invalid(message) => eprintln!("bobcat: {message}"),
@@ -352,6 +402,44 @@ impl MacApplication {
         if let Err(error) = saved {
             eprintln!("bobcat: {error}");
         }
+    }
+
+    fn accessibility_action(&self, request: ActionRequest) {
+        if let Some(view) = &self.view
+            && let Err(error) = view.accessibility_action(request)
+        {
+            eprintln!("bobcat: the view refused the accessibility action: {error}");
+        }
+    }
+
+    fn adapter_event(&mut self, event: accesskit_winit::WindowEvent) {
+        let (Some(view), Some(adapter)) = (&self.view, self.adapter.as_mut()) else {
+            return;
+        };
+        let result = match event {
+            accesskit_winit::WindowEvent::InitialTreeRequested => {
+                adapter.tree_requested();
+                self.accessibility.restart(view)
+            }
+            accesskit_winit::WindowEvent::ActionRequested(request) => {
+                self.accessibility_action(request);
+                Ok(())
+            }
+            accesskit_winit::WindowEvent::AccessibilityDeactivated => {
+                adapter.deactivated();
+                self.accessibility.turn_off(view)
+            }
+        };
+        if let Err(error) = result {
+            eprintln!("bobcat: the view refused accessibility: {error}");
+        }
+    }
+
+    fn accessibility_update(&mut self, update: TreeUpdate) {
+        if let Some(adapter) = self.adapter.as_mut() {
+            adapter.forward(&update);
+        }
+        self.accessibility.apply(update);
     }
 
     fn dispatch(&mut self, event: InputEvent) {
@@ -494,6 +582,7 @@ impl MacApplication {
             return;
         };
         let mut text_input = None;
+        let mut updates = Vec::new();
         for event in view.pump() {
             match event {
                 event if event.is_fatal() && fatal.is_none() => {
@@ -527,8 +616,17 @@ impl MacApplication {
                     eprintln!("[{source}] [{level}] {message}");
                 }
                 EngineEvent::TextInputStateChanged(state) => text_input = Some(*state),
+                EngineEvent::AccessibilityUpdate(update) => updates.push(*update),
                 _ => {}
             }
+        }
+        for update in updates {
+            self.accessibility_update(update);
+        }
+        if self.print_accessibility && self.accessibility.is_ready() {
+            self.print_accessibility = false;
+            println!("{}", self.accessibility.describe());
+            self.console.prompt();
         }
         if let Some(state) = text_input {
             self.text_input_changed(state);
@@ -554,6 +652,9 @@ impl ApplicationHandler<UserEvent> for MacApplication {
     ) {
         if self.window().map(|window| window.id()) != Some(window_id) {
             return;
+        }
+        if let (Some(adapter), Some(window)) = (self.adapter.as_mut(), self.window.as_ref()) {
+            adapter.process_event(window, &event);
         }
         if !matches!(event, WindowEvent::Ime(_)) {
             self.flush_ime();
@@ -636,6 +737,11 @@ impl ApplicationHandler<UserEvent> for MacApplication {
             UserEvent::Vsync => {
                 if let Some(painter) = self.painter.as_mut() {
                     painter.vsync();
+                }
+            }
+            UserEvent::Accessibility(event) => {
+                if self.window().map(|window| window.id()) == Some(event.window_id) {
+                    self.adapter_event(event.window_event);
                 }
             }
         }

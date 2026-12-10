@@ -73,7 +73,7 @@ Headed mode builds its painter over the window; headless builds one over
 (`Painter::post_frame`, the view's `pump` on every wakeup until
 `Painter::frame_serviced`, then `Painter::draw_posted`), whether a frame
 becomes GPU work being the engine's decision. Fields drop in the
-order `vsync, painter, view, …, window`, so the display link stops before what
+order `vsync, painter, view, …, adapter, window`, so the display link stops before what
 it wakes goes away and the surface is released before the last window handle.
 
 Its resource system is `bobcat-resources`: the decoded input's scripts and
@@ -96,7 +96,21 @@ commands that drive a page without a keyboard: `tap X Y`, `key KEY [TEXT]`,
 `compose TEXT [START END]`, `commit TEXT` and `show text-input` (the last
 published `TextInputState` as one line), and the measurement commands
 `frames N`, `wheel X Y DX DY` and `show memory [LABEL]` (below);
-`tests/fixtures/editable.lynx.xml` is a page with one logging editing host. Screenshots are
+`tests/fixtures/editable.lynx.xml` is a page with one logging editing host.
+`show accessibility` turns the view's accessibility on if it is off and
+prints the tree once a full one has arrived: a line `accessibility: N nodes`,
+then one line per node that `accesskit_consumer::common_filter` includes,
+indented two spaces per depth, with its id, role, label, value, the actions
+among `click`, `focus` and `scroll-into-view`, and its bounding box in device
+pixels. `accessibility ACTION ID` sends that action for that node id through
+`LynxView::accessibility_action`. Headless, `show accessibility` posts one
+frame and then pumps until the tree exists; headed, it prints at once when
+the tree exists and otherwise when the full tree arrives. The updates are
+derived on the `bobcat-observer` thread and reach the prompt some time
+after the entry that caused them, so a `show accessibility` right after an
+action can print the tree from before it; the headless test repeats the
+command until the change appears.
+`tests/fixtures/accessible.lynx.xml` is a page for these two commands. Screenshots are
 captured only through that live prompt — there is no one-shot startup flag —
 and PNG readback happens only on a screenshot.
 
@@ -113,6 +127,31 @@ default linear display, visible overflow, and selector support; a present
 background section is registered under the native in-memory URL
 `bobcat-memory://lynx-xml/app-service.js` and named in
 `ViewSources::background_entry`, so the view's BTS Worker imports and runs it.
+
+Accessibility (`cli/accessibility.rs`): `AccessibilityTree` is the
+prompt's copy of the tree, an `accesskit_consumer::Tree` rebuilt from each
+update with `tree: Some` and updated in place by the others, which it
+ignores while it has no tree. In headed mode every
+`EngineEvent::AccessibilityUpdate` goes to it and to `PlatformAdapter`, an
+`accesskit_winit::Adapter` created with `Adapter::with_event_loop_proxy`
+(its events reach the loop as `UserEvent::Accessibility`). The adapter
+must exist before the window is first shown, so the window is created
+hidden, the adapter is created, and the window is then made visible, all
+before the view is built. Every `WindowEvent` goes to
+`Adapter::process_event` before the window's own handling. The three
+adapter events: `InitialTreeRequested` turns the view's accessibility off
+and on, so the next relevant update is a full tree; `ActionRequested` is
+`LynxView::accessibility_action`; `AccessibilityDeactivated` turns it off
+(`accesskit_macos` never sends it). `PlatformAdapter` forwards nothing
+until the first `InitialTreeRequested`, then, after each
+`InitialTreeRequested`, drops the updates without a tree until one with
+`tree: Some` arrives, and forwards nothing after a deactivation: an adapter
+whose placeholder tree is waiting for a full tree panics on a partial
+update, and updates made before an off/on pair can still be pumped after
+it. The adapter field drops before `window`, so the `NSView`'s AccessKit
+subclass association is removed while the window still exists. Headed mode
+has no automated test: it needs a window server and an assistive
+technology.
 
 ## Measuring a card
 
