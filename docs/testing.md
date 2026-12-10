@@ -275,7 +275,8 @@ invocations that select the same packages and features, so the second builds
 nothing the first did not. The first, `--lib --test gpu_pixels -- devtools
 highlight bytecode_abi`, runs the unit tests whose path contains `devtools`,
 `highlight` or `bytecode_abi` (`bobcat-core`'s `devtools::` modules and the
-devtools row test in `realm::policy`, `terminus`'s `paint::highlight` tests,
+devtools row test in `realm::policy`, `terminus`'s `devtools` and
+`paint::highlight` tests,
 `quickjs-rust-bridge`'s `bytecode_abi::tests`) and the highlight case
 of `terminus`'s `tests/gpu_pixels.rs`; the second, `--test devtools --test
 matched_styles`, runs `quickjs-rust-bridge`'s `tests/devtools.rs` and

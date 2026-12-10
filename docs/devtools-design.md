@@ -44,6 +44,14 @@ desktop application (CDP inside the DebugRouter envelope).
    implementation details of Lynx native's devtool (§3).
 7. **The first version has no screenshot, screencast or input injection.**
 8. **Adapters are deferred.**
+9. **The `DOM`, `CSS` and `Overlay` domains are `terminus`'s, as a typed Rust
+   interface** (ruled 2026-12-10). `terminus` offers these domains' methods,
+   parameters, results and events as Rust values behind its `devtools`
+   feature; `bobcat-core` keeps `serde` and `serde_json` and the protocol
+   text, parsing the parameters and writing the results and events, and its
+   `devtools` feature depends on `terminus`'s. The Lynx tag rename
+   (`lynx_tag`) is not part of the `terminus` interface: `bobcat-core` applies
+   it where it writes a node.
 
 ## 3. What browsers do
 
@@ -239,7 +247,8 @@ after the session was dropped.
   `DevtoolsSession::send` reads `sessionId` alone; the job that answers parses
   the rest.
 - Rust writes the JSON of what Rust owns: tree, attributes, styles, boxes,
-  with `serde_json`.
+  with `serde_json`, in `bobcat-core`, from the typed values
+  `terminus::link::devtools` returns (ruling 9). `terminus` has no JSON code.
 - JS values are read by Rust through `quickjs-rust-bridge` (§5.4). AGENTS.md
   "JavaScript data ownership" is about host payloads handed to script; this is
   the opposite direction and Rust needs the fields.
@@ -255,10 +264,12 @@ after the session was dropped.
   the child ids sent or, when its children were not sent, their count. Changes
   are reported under parents whose children were sent; for the others only the
   count is reported (`DOM.childNodeCountUpdated`), as both browsers do.
-- Changes are found in one function, `dom::document_changed`, called after the
-  commit of `DocumentSlot::commit_flush` and of `commit_if_dirty`, and at the
-  start of every page message job, only while `DOM` is enabled and a document
-  was sent. It compares the known nodes with the document. A moved child is
+- Changes are found in one function, `DomAgent::document_changed`
+  (`crates/terminus/src/devtools/dom.rs`), which `dom::document_changed`
+  calls after the commit of `DocumentSlot::commit_flush` and of
+  `commit_if_dirty`, and at the start of every page message job, only while
+  `DOM` is enabled and a document was sent. It compares the known nodes with
+  the document. A moved child is
   reported as removed and then inserted. No probe is added to the tree mutation
   functions (`crates/terminus/src/tree/document.rs`), to the Element PAPI or to
   the realm epilogue. While attached, the cost per call is one map lookup per
@@ -378,8 +389,9 @@ difference is the rows above. This comparison has not been run.
 | Session, sink, outlet, worker routes, envelope and replies | `crates/bobcat-core`, behind its `devtools` feature | `devtools/mod.rs`, `devtools/protocol.rs` |
 | Page session, routing and hooks | `crates/bobcat-core` | `main/runtime/devtools.rs`; `serve_devtools` in `main/page.rs`; the hooks in `main/runtime/lib.rs`, `main/runtime/editing.rs`, `main/workers.rs`, `realm/mod.rs`, `realm/policy.rs` |
 | Worker session | `crates/bobcat-core` | `devtools/worker.rs`; `deliver_devtools` in `background/thread.rs` |
-| `Target`, `Runtime`, `DOM`, `CSS`, `Overlay` domains, the object table and RemoteObjects | `crates/bobcat-core` | `devtools/target.rs`, `devtools/runtime.rs`, `devtools/runtime/remote.rs`, `devtools/dom.rs`, `devtools/css.rs`, `devtools/overlay.rs` |
+| `Target` and `Runtime` domains, the object table and RemoteObjects; for `DOM`, `CSS` and `Overlay`, the JSON parameters, the JSON writers and the input-event routing | `crates/bobcat-core` | `devtools/target.rs`, `devtools/runtime.rs`, `devtools/runtime/remote.rs`, `devtools/dom.rs`, `devtools/css.rs`, `devtools/overlay.rs` |
 | Reading a JS value without running script; a host function that receives `Value`s | `crates/quickjs-rust-bridge`, behind its `devtools` feature | `src/implementation/devtools.rs`, the `QJS_BRIDGE_DEVTOOLS` block of `src/shim.c` |
+| `DOM`, `CSS` and `Overlay` domains as typed Rust: the known-node table and its comparison, node descriptions, box model, node at a location, matched-style lookups, inspect mode | `crates/terminus`, behind its `devtools` feature | `src/devtools/mod.rs`, `src/devtools/dom.rs`, `src/devtools/css.rs`, `src/devtools/overlay.rs` |
 | Matched rules; the highlight draw items | `crates/terminus`, behind its `devtools` feature | `src/style/matched.rs`; `src/paint/highlight.rs`, called from `src/paint/walker.rs` |
 | Transports | the embedders | none yet (§8) |
 

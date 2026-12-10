@@ -252,9 +252,10 @@ would host it:
     data: they need a function in the QuickJS fork, exposed by
     `crates/quickjs-rust-bridge/src/implementation/devtools.rs`.
   - Editing the document or styles from the frontend
-    (`crates/bobcat-core/src/devtools/dom.rs`, `devtools/css.rs`).
+    (`crates/terminus/src/devtools/dom.rs` and `css.rs`, with their JSON in
+    `crates/bobcat-core/src/devtools/dom.rs` and `css.rs`).
   - Style sheets announced as `CSS.styleSheetAdded`, with style sheet ids and
-    source ranges on rules (`devtools/css.rs`, over
+    source ranges on rules (`crates/terminus/src/devtools/css.rs`, over
     `crates/terminus/src/style/matched.rs`).
   - Console messages produced before attach or before `Runtime.enable`, kept
     and replayed (the realm's `ConsoleTap`, `devtools/runtime.rs`).
