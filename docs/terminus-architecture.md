@@ -1264,9 +1264,12 @@ enabled by default with lazy `1024×1024` pages capped at 8 native / 4 wasm32)
 and render run lock-free on the target's thread without serializing concurrent
 targets; device-free replays (`StripScene` and `render::sparse::canvas::encode`)
 stay on outline replay (`resources: None`). Every submit on a
-stack goes through `SharedGpu::submit`, and a window's surface configuration
-holds the same lock, because wgpu fails a configuration when another thread
-submits while it waits for the device to go idle. A bitmap is pinned
+stack holds `SharedGpu`'s submit lock shared: `SharedGpu::submit`, a window's
+present (wgpu submits the surface texture's transition), and the
+`vello_gpu` render call, which submits each glyph atlas page it draws before
+the frame's encoder. A window's surface configuration holds the lock
+exclusively, because wgpu fails a configuration when another thread submits
+while it waits for the device to go idle. A bitmap is pinned
 while a live target drew it in one of that target's last four bitmap-drawing
 renders, and a target going away drops its pins. A painter also leases the
 uploads of the bitmaps its adopted commit draws (`render::sparse::BitmapLeases`):

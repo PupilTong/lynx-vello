@@ -1986,18 +1986,21 @@ impl SharedRaster {
         } else {
             options.target_init = TargetInit::SrcOver;
         }
-        let result = renderer.render(
-            scene,
-            resources,
-            &mut encoder,
-            RenderTarget {
-                view,
-                depth_view: None,
-            },
-            bindings,
-            options,
-        );
-        gpu.submit([encoder.finish()]);
+        let result = gpu.submitting(|queue| {
+            let result = renderer.render(
+                scene,
+                resources,
+                &mut encoder,
+                RenderTarget {
+                    view,
+                    depth_view: None,
+                },
+                bindings,
+                options,
+            );
+            queue.submit([encoder.finish()]);
+            result
+        });
         stats.render = started.elapsed();
         result.map_err(|error| error.to_string())
     }

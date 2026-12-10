@@ -285,7 +285,7 @@ impl WindowGraphics {
         self.raster
             .render_to_texture(scene, &output_view, width, height, CANVAS)
             .map_err(|error| PainterError::Render(error.to_string()))?;
-        self.gpu.queue.present(surface_texture);
+        self.gpu.present(surface_texture);
         if reconfigure_after {
             self.reconfigure();
         }
@@ -396,7 +396,7 @@ impl WindowGraphics {
             .as_ref()
             .filter(|_| self.retained_valid)
             .expect("present requires a rendered retained target");
-        let SharedGpu { device, queue, .. } = &*self.gpu;
+        let device = &self.gpu.device;
         let output_view = surface_texture
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -410,7 +410,7 @@ impl WindowGraphics {
             .get_or_insert_with(|| wgpu::util::TextureBlitter::new(device, format));
         blitter.copy(device, &mut encoder, &target.view, &output_view);
         self.gpu.submit([encoder.finish()]);
-        queue.present(surface_texture);
+        self.gpu.present(surface_texture);
         if reconfigure_after {
             self.reconfigure();
         }
@@ -730,6 +730,65 @@ mod tests {
         assert!(
             uploads.load(std::sync::atomic::Ordering::Relaxed) > 0,
             "the worker uploaded straight-alpha bitmaps while the window resized"
+        );
+        drop(window);
+        drop(layer);
+    }
+
+    #[test]
+    fn a_window_resizes_while_another_target_fills_its_glyph_atlas() {
+        use crate::paint::display_list::Glyph;
+        use crate::peniko::{Blob, FontData};
+
+        const ROBOTO: &[u8] = include_bytes!("../../../seldon/tests/fixtures/Roboto-Regular.ttf");
+        let layer = CAMetalLayer::new();
+        let mut window = window_over(
+            &layer,
+            FrameSize {
+                width: 40,
+                height: 40,
+            },
+        );
+        let drawing = std::sync::atomic::AtomicBool::new(true);
+        let runs = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut headless = Headless::new().expect("a usable GPU adapter is mandatory");
+                let font = FontData::new(Blob::from(ROBOTO.to_vec()), 0);
+                let mut run = 0_u16;
+                while drawing.load(std::sync::atomic::Ordering::Relaxed) {
+                    let mut list = DisplayList::new();
+                    list.draw_glyphs(&font)
+                        .font_size(8.0 + f32::from(run % 400) * 0.25)
+                        .transform(Affine::translate((4.0, 48.0)))
+                        .brush(Color::BLACK)
+                        .draw(
+                            Fill::NonZero,
+                            (0..8_u16).map(|index| Glyph {
+                                id: 36 + u32::from(index),
+                                x: f32::from(index) * 6.0,
+                                y: 0.0,
+                            }),
+                        );
+                    headless
+                        .render_frame(&list, 64, 64, CANVAS)
+                        .expect("the headless glyph render succeeds");
+                    run = run.wrapping_add(1);
+                    runs.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            });
+            let _stop = Stop(&drawing);
+            for step in 0..24 {
+                let size = FrameSize {
+                    width: 40 + step * 3,
+                    height: 60 - step,
+                };
+                let _ = present_and_capture(&mut window, size);
+            }
+        });
+        assert!(
+            runs.load(std::sync::atomic::Ordering::Relaxed) > 0,
+            "the worker drew new glyph sizes while the window resized"
         );
         drop(window);
         drop(layer);
