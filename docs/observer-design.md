@@ -264,14 +264,25 @@ bits of its `NodeId`. Structure and order are the box tree's, so a
 a node without bounds. The document
 element's box is the tree root; the other roots of the box tree (rendered
 top-layer elements) are its last children. A text-node box is not a node: its
-text belongs to the nearest ancestor box that is not inline content.
+text belongs to the nearest ancestor box that is not inline content. A box
+tree with no box (the document element is `display: none`) derives the
+document element alone, with role `Document`, no children and no bounds, and
+it has focus.
+
+**Paragraph text.** A paragraph's text leaves out the text boxes flagged
+invisible and the `content` strings of inline boxes flagged invisible; a
+`visibility: visible` box inside a hidden one is read. The paragraph's own
+`content` strings are read whatever its flag, since a paragraph whose
+`visibility` is not `visible` has its semantics dropped. Known limit: a
+paragraph whose `visibility` is not `visible` exposes no text, also when an
+inline descendant of it is visible.
 
 **Inputs that replace the document reads of PR #581.**
 
 | Fact | PR #581 read | Now |
 | --- | --- | --- |
 | rendered children, their order | flat tree + computed `display` | box tree |
-| host semantics | `AccessibilityHost::semantics(&Document, NodeId)` | a host trait over a `MirrorNode` (tag, attributes, listener names) |
+| host semantics | `AccessibilityHost::semantics(&Document, NodeId)` | a host trait over a `MirrorNode` that answers the role of its tag and whether it is activatable; the WAI-ARIA attributes (`role`, `aria-label`, `aria-hidden`, `aria-disabled`, `aria-selected`, `aria-valuetext`, `aria-roledescription`) are read by `terminus` from the mirror node |
 | `visibility` | computed style | a flag on the box |
 | a paragraph's text | `paragraph_source_text` | the mirror text of the text-node boxes under the box, in box order; a box with CSS `content` text carries that text in the box tree |
 | editing host, its type, its value | `is_editing_host`, `InputType::parse`, `host_value` | mirror attributes `contenteditable` and `type`; the text of the mirror node's text-node children |
@@ -280,12 +291,12 @@ text belongs to the nearest ancestor box that is not inline content.
 | rectangle | `bounding_client_rect` | `CommittedFrame::box_rects` |
 | scroll offset and range | `scroll_box` | the box's `ScrollSlot` and the offsets the caller passes |
 
-`terminus` adds what it reads itself (`contenteditable`, `type`, the two state
-bits) to the interest the host asks for.
+`terminus` adds what it reads itself (`contenteditable`, `type`, the seven
+ARIA attributes, the two state bits) to the interest the host asks for.
 
 **Rules kept from PR #581.** Generic elements stay as `GenericContainer`;
-`Suppress` and `visibility` other than `visible` keep the node and drop its
-semantics; `hidden` hides the subtree; the children of children-presentational
+`visibility` other than `visible` keeps the node and drops its semantics;
+`aria-hidden="true"` hides the subtree; the children of children-presentational
 roles are hidden; an exposed node under an element with a `tap` listener gets
 `Click`; exposed nodes inside a scroll container get `ScrollIntoView`; a
 paragraph's text is the value of a `Label` or the label of a role-bearing
@@ -293,6 +304,19 @@ element. A node's transform is a translation relative to the nearest ancestor
 node with a rectangle, in that ancestor's unscrolled content coordinates, and
 its bounds start at its own scroll offset, so a scroll changes the geometry of
 the scroll container only.
+
+**Clipping.** A node gets `clips_children` when its box is a scroll container
+(it owns a scroll slot) or its box clips its descendants on both axes
+(`RenderedBox::clips_children`, "Frame part: the box tree"), which adds
+`overflow: clip` on both axes and paint containment. The flag is part of the
+node's key, so a node whose flag changes is sent again. Bounds stay unclipped:
+AccessKit's consumer and the platform adapters report a node's own rectangle
+and use the flag only to leave out children that lie wholly outside the
+flagged parent. Known limits: `clip-path` does not set the flag; a box clipped
+on one axis only does not set it; and a descendant the flagged box does not
+clip, because its containing block is further up (`position: absolute` or
+`fixed`), is still left out by AccessKit's filter when it lies wholly outside
+the box.
 
 **Scroll windows** (decided 2026-12-07 from the test in "Measurements of
 content outside the scroll windows"). A scroll slot's window is its
@@ -308,7 +332,8 @@ window is sent with the row's ancestors. The root is always sent.
 **Updates.** The derivation keeps, per node, a fixed-size record (16 bytes):
 a 64-bit key over what determines the node's placement and structure (parent,
 the ids of its children, the translation, bounds and scroll values on a
-1/64 CSS px grid, the inherited flags, the visibility flag, the hash of its
+1/64 CSS px grid, whether the node clips its children, the inherited flags,
+the visibility flag, the hash of its
 paragraph text), the box index, and the two flags the node's own semantics
 pass to its descendants. It keeps no `accesskit::Node` and no child list
 between updates. Per box tree it keeps the subtree ends and paragraph text
@@ -325,6 +350,11 @@ children, which the rebuild of marked nodes reads.
   listener, children-presentational role) falls back to the pass. A node
   touched only for its state (focus) is rebuilt with unchanged data.
 - Nothing touched, same box tree, same offsets: no work and no update.
+- A box tree with no box sends the document element alone when the last
+  update had boxes or no update was sent before (then with the `TreeInfo`),
+  and nothing while the box tree stays empty, also across new frames. It
+  drops every per-node record, so when boxes return the pass builds every
+  node again.
 
 The pass is linear in the boxes of the frame and runs on the observer thread;
 the paint-order build that produced the frame is linear in the same boxes on

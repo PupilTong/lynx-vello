@@ -2262,6 +2262,225 @@ read directly. The `observe` suite of `terminus_benches`
 attribute write and text write, and measures a snapshot of 3,302 nodes (an
 `observe` and the first `take_operations`) and a mirror applying a batch.
 
+## Accessibility tree
+
+`src/accessibility/` derives the accessibility tree as
+`accesskit::TreeUpdate` values (AccessKit 0.25, data only) without reading a
+`Document`. Platform adapters and the embedder side are not part of this
+crate. `AccessibilityTree` (`src/accessibility/derive.rs`, on
+`terminus::link::accessibility`) is built with `AccessibilityTree::new`
+from the host's activation event names (a `&'static` list) and takes, per
+update, a `Mirror` (`terminus::link::observe`), a `CommittedFrame` whose
+box tree is recorded (`Document::set_box_tree_recorded`) and the
+consumer's scroll offsets (`offset_of`, `None` for a slot's committed
+offset). It holds only `Send` data, so it runs on the thread that holds the
+mirror (`bobcat-core`'s observer thread, `docs/observer-design.md`). A
+host's vocabulary reaches it as DOM data, as an element's semantics do on
+the web platform: a default role is a `role` attribute the host's element
+definitions write on their own elements, and an element is activatable
+when its mirror node has a listener of one of the activation names. There
+is no callback into the host, and this crate holds no Lynx vocabulary.
+
+Names, states and author roles come from WAI-ARIA 1.2, which this crate
+reads from the mirror node itself (`src/accessibility/aria.rs`): `role`,
+`aria-label`, `aria-hidden`, `aria-disabled`, `aria-selected`,
+`aria-valuetext` and `aria-roledescription`. The role table holds every
+non-abstract WAI-ARIA 1.2 role. Not read: ARIA 1.3 roles (`image`,
+`comment`, `mark`, `suggestion`), the `doc-*` and `graphics-*` role modules,
+every other `aria-*` attribute (`aria-labelledby`, `aria-checked`,
+`aria-expanded`, `aria-level`, `aria-valuenow`, …), required parent context
+(an orphaned `listitem` keeps its role), and name computation from
+`aria-labelledby`.
+
+`AccessibilityTree::interest(activation)` is an `Interest` of the
+listeners of the activation names, the attributes `contenteditable`, `type`
+and the seven ARIA attributes, and the state bits `FOCUS` and `MODAL`; the
+caller passes the ids each `Mirror::apply` touched to `mark` and calls
+`update` after it, so a changed ARIA attribute or an activation listener
+added or removed rebuilds its node through the mark. A frame without a box tree answers `None`. The
+per-node rules are `src/accessibility/rules.rs`.
+
+`Document::accessibility_element` stays on the document: it answers the
+element an accessibility node id stands for (the container for an anonymous
+block box, the node itself otherwise; `None` for a node that no longer
+exists), for a caller that runs an action on it.
+
+`update` answers `None` when nothing differs from the last update it
+returned. The first update holds every node and
+`tree: Some(TreeInfo::new(root))`; later ones hold the new and changed nodes
+only. The tree is `TreeId::ROOT`; a node's id is
+`accesskit::NodeId(NodeId::to_bits())`, with no side table, and since a
+`NodeId` carries a generation, a reused arena slot is a different node. A
+removed node only leaves its parent's new child list; it is never listed. A
+focus-only change returns an update with no nodes.
+
+The rules:
+
+- **Nodes** are the element boxes and anonymous block boxes of the box tree,
+  in box-tree order: a `display: none` element and a `display: contents`
+  element have no box and no node, an element whose contents are skipped
+  (`content-visibility: hidden`, or `auto` while not relevant) has a node and
+  its descendants none, and a top-layer element's box is appended to the
+  root's children after the document element's own. Inline content (an
+  inline box, a nested Lynx text element) is a node without bounds. Text
+  boxes are not nodes. The document element's box is the root. A box tree
+  with no box (the document element is `display: none`) derives the document
+  element alone: a `Document` node with no children, bounds or transform, and
+  focus. It is sent when the last update had boxes or no update was sent
+  before, and not again while the box tree stays empty; every per-node record
+  is dropped, so when boxes return every node is built again.
+- **ARIA role.** The value of `role` is split on ASCII white space and the
+  first token that names a role in the table, compared ASCII
+  case-insensitively, applies; unknown tokens and the abstract roles are
+  skipped, and no such token means no ARIA role (WAI-ARIA 1.2 role
+  fallback; Chromium `AXObject::FirstValidRoleInRoleString`). `form` and
+  `region` are skipped as tokens unless `aria-label` is non-empty after
+  trimming. `none` and `presentation` are presentational, except on an
+  editing host or on an element that carries `aria-label`, `aria-hidden`,
+  `aria-disabled` or `aria-roledescription` with any value: there the
+  element has no ARIA role and later tokens are not tried (WAI-ARIA 1.2
+  §5.3.3; Chromium `AXObject::DetermineAriaRole`). The root reads neither
+  `role` nor `aria-hidden`. Table entries whose AccessKit role has another
+  name: `directory` is `List`, `subscript` and `superscript` are
+  `GenericContainer`, `option` is `ListBoxOption`, `separator` is
+  `Splitter`, `textbox` is `TextInput`, `searchbox` is `SearchInput`,
+  `progressbar` is `ProgressIndicator`, `deletion` and `insertion` are
+  `ContentDeletion` and `ContentInsertion`.
+- **Role.** In order: an editing host's input role; `GenericContainer` for
+  a presentational ARIA role; the ARIA role (a host's default role is a
+  `role` attribute, so it is read here); the HTML default for the elements
+  this crate defines (`dialog` is `Dialog`, `canvas` is `Canvas`, HTML
+  elements only); `Document` for the root; `ScrollView` for a box with a
+  scroll slot whose `user_scrollable` has an axis (`overflow: hidden` is a
+  scroll container that is not user-scrollable, and is not a scroll view);
+  `Group` when the element has a label, `GenericContainer` otherwise. An
+  editing host (a mirror node whose `contenteditable` makes a host,
+  `editing::makes_host`) is `TextInput`, `PasswordInput`, `SearchInput`,
+  `EmailInput`, `NumberInput`, `PhoneNumberInput` or `UrlInput` for
+  `InputType::parse` of its `type` attribute (html-aam's role per input
+  type, `TextInput` for `text` and any other value), with its value (the
+  text of its text-node children in the mirror; none for a password host)
+  and `Action::Focus`. The editing module has no single-line host, so no
+  host is `MultilineTextInput`. An anonymous block box reads no attributes
+  and no listeners: it has no semantics of its own.
+- **Label, value, role description and states.** `aria-label` trimmed of
+  white space is the label when it is not empty. A non-empty
+  `aria-valuetext` is the node's `value`; `aria-roledescription`, trimmed
+  and non-empty, its `role_description`, except on a node whose role before the
+  text rule is `GenericContainer` (so a role-less paragraph that becomes a
+  `Label` through its text takes none, and a labelled role-less `Group`
+  keeps it). `aria-disabled` equal to `true` sets `disabled`;
+  `aria-selected` equal to `true` or `false` sets `selected` (`Some(false)`
+  included), and any other value leaves it unset. Every value comparison is
+  ASCII case-insensitive. An editing host's value replaces `aria-valuetext`.
+- **Presentational.** A presentational node is `GenericContainer`, does not
+  take `aria-selected` or `aria-valuetext`, and does not make its children
+  presentational. The text rule still applies, so a presentational paragraph
+  is a `Label` with its text as value.
+- **Invisible and hidden.** A computed `visibility` other than `visible` on
+  the box itself (its `is_invisible` flag) makes the node a
+  `GenericContainer` with no label, no value, no role description, not
+  `disabled`, no `selected` and no `Focus`; its children are unaffected, so a
+  `visibility: visible` descendant stays exposed. `aria-hidden` equal to
+  `true` sets `hidden` on that node only; AccessKit's consumer applies it to
+  the subtree.
+- **Dialog.** A `Dialog` node is `modal` while its mirror node has
+  `ElementState::MODAL` (`showModal()`).
+- **Children presentational.** Every direct child node of a node whose role
+  is one WAI-ARIA 1.2 marks "Children Presentational: True" (`Button`,
+  `DefaultButton`, `CheckBox`, `Image`, `Math`, `MenuItemCheckBox`,
+  `MenuItemRadio`, `ListBoxOption`, `ProgressIndicator`, `RadioButton`,
+  `ScrollBar`, `Splitter`, `Slider`, `Switch`, `Tab`) is `hidden`, so its
+  descendants are not exposed. The nodes stay in the tree: AccessKit's
+  consumer names a button with no label from its descendant `Label` and
+  `Image` nodes (`NodeRef::labelled_by`), which does not test `hidden`.
+- **Activation.** An element is activatable when its mirror node has a
+  listener of one of the activation names. A node gets `Action::Click` when
+  its role is not `GenericContainer` and its element or an ancestor node's
+  element is activatable.
+- **Scrolling into view.** A node gets `Action::ScrollIntoView` when its
+  role is not `GenericContainer` and an ancestor node is a scroll container
+  (any box with a scroll slot, user-scrollable or not; the scroll values and
+  `clips_children` below follow the slot in the same way).
+- **Text** of a node is the mirror text of the text boxes it lays out,
+  through its inline content, in box order, or the box's `generated_pieces`
+  when CSS `content` strings replace its children (an inline box's
+  generated text counts for the box that lays it out, and a text box
+  recorded for a `display: contents` element with `content` reads its
+  `generated_pieces`). A text box flagged invisible and the generated text
+  of an inline box flagged invisible are left out; the node's own
+  `generated_pieces` are read whatever its flag, and a node whose own
+  `visibility` is not `visible` drops its semantics, so it exposes no text
+  even when an inline descendant of it is visible. When that text is not
+  white space only: a visible `GenericContainer` becomes `Label`, with the
+  text as its value unless `aria-valuetext` gave one; a node with another
+  role and no label takes the text as its label. An editing host's text is its value and
+  is not used here. Loose text that an anonymous block box lays out is that
+  box's own paragraph: the box is a `Label` with the text as its value,
+  among its container's element children in box order.
+- **Geometry**, in CSS px: the rectangle is `CommittedFrame::box_rects` at
+  the consumer's offsets, so CSS transforms, sticky offsets and fixed
+  positioning are included; a box without an `ElementBox` item has none.
+  With `abs(N)` that rectangle, `scroll(N)` its scroll offset and `P` the
+  nearest ancestor node with a rectangle (the viewport origin for the root):
+  `rel = abs(N).origin − abs(P).origin + scroll(P)`,
+  `transform = translate(rel − scroll(N))`, `bounds = (scroll(N),
+  abs(N).size)`. AccessKit composes transforms through ancestors, so a node's
+  rectangle in the root's space is `abs(N)`, and a scroll changes one node,
+  the scroller, besides the nodes that enter or leave its window. A node with
+  no rectangle has neither, and its children are placed against `P`. The
+  root's transform is additionally `scale(device_pixel_ratio)`, outermost, so
+  the tree's coordinates are device px. A scroll container also gets
+  `clips_children` and `scroll_x`/`scroll_y` with minimum 0 and maximum its
+  `ScrollSlot::max_offset`, at the consumer's offset. Translations, bounds
+  and scroll values are put on a 1/64 CSS px grid before they are hashed and
+  emitted.
+- **Scroll windows**: a scroll slot's window is its container's rectangle,
+  grown by one scrollport length on each side of each axis whose
+  `max_offset` is positive, intersected with the window of its `parent`
+  slot. A box with a rectangle is in view when the rectangle meets the
+  window of the slot that scrolls its item (`CommittedFrame::box_scrolled_by`;
+  always for a box no slot scrolls); a box without a rectangle takes its
+  parent's answer. A box is a node when it is in view or a descendant is a
+  node, and the root always is.
+- **Focus** is the node whose mirror state has `FOCUS` when it is a node of
+  the tree, else the root. It is tracked from the marked ids; only the first
+  update reads every mirror node for it.
+
+Limits of this version: no `TextRun` nodes are built, so a paragraph's text
+has no character geometry, and inline content has no rectangle.
+
+An update keeps, per node, a 16-byte record: a 64-bit key over the parent,
+the child ids, the placement on the grid, whether the box is
+user-scrollable, the flags inherited from ancestors, the visibility flag and
+a hash of the paragraph text; the box index; and the
+two flags the node's own semantics pass to its descendants (`activatable`,
+and whether its role presents its children when visible). It keeps no
+`accesskit::Node` and no child list. Per box tree it keeps subtree ends, the
+slot-to-box table and the paragraph text hashes; per pass, each box's
+rectangle, window answer and the context it passes to its children.
+
+- A new box tree (another `Arc`), offsets that differ from the last pass, or
+  the first update run one pass over the boxes; a node is built where its key
+  differs, its mirror node was marked, or it has no record, and the records
+  of nodes that left are dropped.
+- Marked nodes alone, with the same box tree and offsets, are rebuilt from
+  the per-box values, in time proportional to them and their children,
+  unless the two flags their new semantics pass on differ from the record's;
+  then the pass runs.
+- Nothing marked, the same box tree and offsets: `None`, with no per-node
+  work.
+
+A node marked only for a state change (focus) is rebuilt with unchanged
+data. A text change reaches the derivation as a new box tree, so a text node
+needs no mark of its own. The tests (`src/accessibility/derive_tests.rs`)
+feed every update to an `accesskit_consumer::Tree`, compare a text dump of it
+filtered by `common_filter` as the platform adapters filter it, compare after
+every step with a fresh derivation from a fresh snapshot and the same frame,
+and cover the windows; the `accessibility` suite of the `terminus_benches`
+binary (`benches/accessibility.rs`) measures the first update, an unchanged
+update, one marked node and one scroll step on a 3,001-element page.
+
 ## Text
 
 `DocumentLayoutState` lazily boxes the shared Parley `TextContext`; each
