@@ -55,6 +55,7 @@ mod box_tree_tests;
 mod build;
 pub(crate) mod container_timing;
 pub(crate) mod curves;
+pub(crate) mod depth;
 pub(crate) mod frame;
 pub(crate) mod geometry;
 mod hit;
@@ -62,6 +63,8 @@ pub(crate) mod intersection;
 mod motion;
 #[cfg(test)]
 mod oracle_tests;
+#[cfg(test)]
+mod preserve_3d_tests;
 pub(crate) mod reach;
 pub(crate) mod relevance;
 pub(crate) mod resize;
@@ -1059,6 +1062,11 @@ impl<T> Document<T> {
         out.extend_from_slice(&spare);
         out.extend(scratch);
         out
+    }
+
+    #[cfg(test)]
+    pub(crate) fn plane_buffers(&self) -> usize {
+        self.painter.borrow().plane_buffers()
     }
 
     #[cfg(test)]

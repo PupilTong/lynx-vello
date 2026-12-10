@@ -19,7 +19,9 @@
 //! warp's four taps per output pixel and nothing else: there is no mip chain.
 //! A rect is projected only after its outline is cut at `w = MIN_W`, so a
 //! plane that crosses the eye plane keeps finite bounds; the part closer to
-//! the eye than that is left out of them.
+//! the eye than that is left out of them. The cut ([`cut_in_front`]) is the
+//! one the depth order of a 3D rendering context ([`crate::visual::depth`])
+//! takes its polygons from, with the depth carried as one more coordinate.
 
 use euclid::default::{Point2D, Size2D, Transform3D};
 use smallvec::SmallVec;
@@ -188,22 +190,7 @@ pub(crate) fn project(homography: &Transform3D<f64>, rect: Rect) -> Option<Rect>
             corner.x * m.m14 + corner.y * m.m24 + m.m44,
         ]
     });
-    let mut kept: SmallVec<[[f64; 3]; 8]> = SmallVec::new();
-    for (index, &from) in lifted.iter().enumerate() {
-        let to = lifted[(index + 1) % lifted.len()];
-        let (from_in, to_in) = (from[2] >= MIN_W, to[2] >= MIN_W);
-        if from_in {
-            kept.push(from);
-        }
-        if from_in != to_in {
-            let t = (MIN_W - from[2]) / (to[2] - from[2]);
-            kept.push([
-                from[0] + t * (to[0] - from[0]),
-                from[1] + t * (to[1] - from[1]),
-                MIN_W,
-            ]);
-        }
-    }
+    let kept = cut_in_front(&lifted);
     let mut points = kept.iter().map(|[x, y, w]| (x / w, y / w));
     let (x, y) = points.next()?;
     let bounds = points.fold(Rect::new(x, y, x, y), |bounds, (x, y)| {
@@ -215,6 +202,27 @@ pub(crate) fn project(homography: &Transform3D<f64>, rect: Rect) -> Option<Rect>
         )
     });
     is_finite(bounds).then_some(bounds)
+}
+
+pub(crate) fn cut_in_front<const N: usize>(lifted: &[[f64; N]; 4]) -> SmallVec<[[f64; N]; 8]> {
+    let w = N - 1;
+    let mut kept: SmallVec<[[f64; N]; 8]> = SmallVec::new();
+    for (index, &from) in lifted.iter().enumerate() {
+        let to = lifted[(index + 1) % lifted.len()];
+        let (from_in, to_in) = (from[w] >= MIN_W, to[w] >= MIN_W);
+        if from_in {
+            kept.push(from);
+        }
+        if from_in != to_in {
+            let t = (MIN_W - from[w]) / (to[w] - from[w]);
+            let mut cut = [MIN_W; N];
+            for (axis, value) in cut.iter_mut().enumerate().take(w) {
+                *value = from[axis] + t * (to[axis] - from[axis]);
+            }
+            kept.push(cut);
+        }
+    }
+    kept
 }
 
 pub(crate) fn pull_back(back: &Transform3D<f64>, region: Rect) -> Option<Rect> {

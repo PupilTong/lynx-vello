@@ -1,12 +1,23 @@
-//! The stacking-context predicate and stack levels.
+//! The stacking-context predicate, stack levels, and the used value of
+//! `transform-style`.
 //!
 //! This is the full CSS trigger set, not Lynx's reduced one: the recorded
 //! z-index deviation ruling (docs/tracking/deviations.md) mandates the real
 //! per-context algorithm. Triggers whose properties are storage-only in the
-//! fork (`isolation`, `mix-blend-mode`, individual transforms,
-//! `transform-style`) are still read so they go live on a grammar rebase;
-//! they are unreachable from author CSS today and therefore untestable
-//! through the cascade.
+//! fork (`isolation`, `mix-blend-mode`, individual transforms) are still read
+//! so they go live on a grammar rebase; they are unreachable from author CSS
+//! today and therefore untestable through the cascade. A computed
+//! `transform-style: preserve-3d` is a trigger through stylo's
+//! `has_transform_or_perspective`.
+//!
+//! The used value of `transform-style` is `flat` wherever CSS Transforms 2
+//! lists a grouping property value, under `backdrop-filter`, and, following
+//! Chromium and `WebKit` rather than the specification text, wherever
+//! `overflow` is not `visible` on either axis, `clip` included. The group test
+//! is [`needs_group_rendering`] plus the builder's forced group for an animated
+//! `opacity`, so the builder can rely on one invariant: an element with a used
+//! `preserve-3d` opens no group layer, clip-path node, scroll slot or
+//! descendant clip.
 
 use seldon::style::containment::effective_containment;
 use seldon::style::{Contain, PositionProperty};
@@ -15,6 +26,7 @@ use stylo::values::computed::Image;
 use stylo::values::computed::motion::OffsetPath;
 use stylo::values::specified::box_::WillChangeBits;
 
+use crate::layout::inline_flow::is_inline_box;
 use crate::layout::skips_contents;
 use crate::tree::node::Node;
 
@@ -81,6 +93,25 @@ pub(crate) fn establishes_stacking_context<T>(
         *style.get_container_type(),
     )
     .intersects(Contain::LAYOUT | Contain::PAINT)
+}
+
+pub(crate) fn used_preserve_3d<T>(node: &Node<T>, style: &ComputedValues) -> bool {
+    use seldon::style::Overflow;
+    use stylo::computed_values::transform_style::T as TransformStyle;
+
+    style.get_box().transform_style == TransformStyle::Preserve3d
+        && matches!(*style.get_overflow_x(), Overflow::Visible)
+        && matches!(*style.get_overflow_y(), Overflow::Visible)
+        && !needs_group_rendering(style)
+        && !node.animates_opacity()
+        && !effective_containment(
+            *style.get_contain(),
+            *style.get_content_visibility(),
+            skips_contents(node, style),
+            *style.get_container_type(),
+        )
+        .intersects(Contain::PAINT)
+        && !is_inline_box(node)
 }
 
 pub(crate) fn needs_group_rendering(style: &ComputedValues) -> bool {

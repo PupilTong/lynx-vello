@@ -189,6 +189,46 @@ mod tests {
     }
 
     #[test]
+    fn css_transforms_2_declarations_reach_computed_style() {
+        use terminus::link::stylo::computed_values::backface_visibility::T as BackfaceVisibility;
+        use terminus::link::stylo::computed_values::transform_style::T as TransformStyle;
+        use terminus::link::stylo::values::computed::CSSPixelLength;
+
+        let mut document = document();
+        add_preparsed_style_sheet(
+            &mut document,
+            &PreparsedStyleSheet {
+                rules: vec![style(
+                    ".card",
+                    vec![
+                        declaration("transform-style", "preserve-3d"),
+                        declaration("backface-visibility", "hidden"),
+                        declaration("perspective-origin", "10px 20%"),
+                    ],
+                )],
+            },
+        );
+        let page = document.document_element().id();
+        let view = document.create_element("view", ());
+        document.insert_before(page, view, None);
+        document.set_classes(view, "card");
+        document.layout();
+
+        let style = document
+            .get(view)
+            .expect("a live element")
+            .computed_style()
+            .expect("a laid-out element has computed style");
+        let box_style = style.get_box();
+        assert_eq!(box_style.transform_style, TransformStyle::Preserve3d);
+        assert_eq!(box_style.backface_visibility, BackfaceVisibility::Hidden);
+        let origin = &box_style.perspective_origin;
+        let basis = CSSPixelLength::new(200.0);
+        assert!((origin.horizontal.resolve(basis).px() - 10.0).abs() < f32::EPSILON);
+        assert!((origin.vertical.resolve(basis).px() - 40.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
     fn a_selector_the_wire_format_keeps_as_text_still_matches() {
         let mut document = document();
         add_preparsed_style_sheet(
