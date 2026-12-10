@@ -118,7 +118,7 @@ list[l-lazy-cells][scroll-orientation="horizontal"] > wrapper > list-item:not([l
 }
 list[l-lazy-cells] > list-item[l-list-placeholder],
 list[l-lazy-cells] > wrapper > list-item[l-list-placeholder] {
-  overflow-anchor: none;
+  contain: size layout paint; overflow-anchor: none;
 }
 list[sticky="true"] list-item[sticky-top="true"],
 list[sticky="true"] list-item[sticky-bottom="true"] { position: sticky; z-index: 1; }
@@ -987,6 +987,73 @@ mod tests {
             value(&document, empty_built_across, "contain-intrinsic-width"),
             "auto none"
         );
+        for size_contained in [placeholder, wrapped_placeholder] {
+            assert_eq!(
+                value(&document, size_contained, "contain"),
+                "size layout paint"
+            );
+        }
+        for built in [built, empty_built, wrapped_empty_built, card_cell] {
+            assert_eq!(value(&document, built, "contain"), "layout paint");
+        }
+    }
+
+    #[test]
+    fn a_revealed_placeholder_keeps_its_estimate_so_the_region_reveals_no_further() {
+        const ESTIMATE: f32 = 50.0;
+        for horizontal in [false, true] {
+            let (mut document, list) = list_page("width: 200px; height: 200px");
+            document.set_attribute(list, "l-lazy-cells", "");
+            if horizontal {
+                document.set_attribute(list, "scroll-orientation", "horizontal");
+            }
+            let placeholders: Vec<_> = (0..20)
+                .map(|_| {
+                    let placeholder = cell(&mut document, list, "");
+                    document.set_attribute(placeholder, "l-list-placeholder", "");
+                    set_attribute(
+                        &mut document,
+                        placeholder,
+                        "estimated-main-axis-size-px",
+                        Some("50"),
+                    );
+                    placeholder
+                })
+                .collect();
+            assert!(document.render());
+
+            let revealed: Vec<_> = document
+                .take_content_visibility_changes()
+                .into_iter()
+                .map(|change| {
+                    assert!(!change.skipped, "horizontal={horizontal}");
+                    placeholders
+                        .iter()
+                        .position(|&placeholder| placeholder == change.node)
+                        .expect("only placeholders change")
+                })
+                .collect();
+            assert_eq!(
+                revealed,
+                (0..=8).collect::<Vec<_>>(),
+                "horizontal={horizontal}: the scrollport and one more reach 400px, \
+                 and no revealed placeholder collapses to let the next ones in",
+            );
+            for (index, &placeholder) in placeholders.iter().enumerate() {
+                #[expect(clippy::cast_precision_loss, reason = "an index below 20")]
+                let start = ESTIMATE * index as f32;
+                let expected = if horizontal {
+                    (start, 0.0, ESTIMATE, 200.0)
+                } else {
+                    (0.0, start, 200.0, ESTIMATE)
+                };
+                assert_eq!(
+                    rect(&document, placeholder),
+                    expected,
+                    "horizontal={horizontal}: placeholder {index}, revealed or not",
+                );
+            }
+        }
     }
 
     #[test]

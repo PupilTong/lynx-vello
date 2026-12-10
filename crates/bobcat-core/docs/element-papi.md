@@ -150,7 +150,15 @@ the UA sheet keeps the size estimate and `overflow-anchor: none` for
 cells — including empty `<list-item />` cells — carry
 `contain-intrinsic-size: none auto none` (user ruling 2026-10-27, native's lazy
 `componentAtIndex` rather than web-core's build-everything; recorded in
-`docs/tracking/deviations.md`). A batch reads the list's children once and
+`docs/tracking/deviations.md`). A placeholder is also `contain: size layout
+paint`, so the estimate sizes it whether it skips or not: without size
+containment a revealed placeholder is an empty box laid out at 0, the
+placeholders after it move into the relevance region, and the commit runs
+another layout, build and relevance pass for each pair of them up to the pass
+limit. With it, a commit reveals only the placeholders its region holds at
+their estimates, and each keeps that size until its cell replaces it. The rule
+reaches no element the card built: `buildCell` puts the card's cell in the
+placeholder's place and strips `l-list-placeholder` from it. A batch reads the list's children once and
 keeps that copy in step with its own edits, so it is linear in the list's
 length. `updateAction` is ignored and `componentAtIndexes` is filed and never
 called, as in web-core. Cell *recycling* — a pool, a window,
