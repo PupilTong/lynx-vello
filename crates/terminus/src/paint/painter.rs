@@ -19,6 +19,7 @@
 //!   items the walk culled are absent from the crop of an element straddling the viewport.
 //! - A perspective-projected stacking context is baked flat and warped through its homography
 //!   (`paint/plane.rs`, `render/warp.rs`), at most 4× the device pixel ratio and with no mip chain.
+//!   A constant depth (`translateZ` under `perspective`) only scales and is painted as vectors.
 //!   Without a texture (no GPU, past the shared filter area budget) it draws under one affine map
 //!   agreeing with the projection at three border-box corners of its root; with a scroll, sticky or
 //!   anchored box inside it, each item draws under its own such map in viewport space. A plane is a

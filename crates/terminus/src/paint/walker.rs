@@ -397,7 +397,7 @@ pub(crate) struct Scratch {
     layer_sigma: Vec<f64>,
     item_plan: Vec<Option<Affine>>,
     layer_live: Vec<bool>,
-    plane_output: Vec<Rect>,
+    plane_output: Vec<PlaneBounds>,
     plan: CullPlan,
     paths: PathScratch,
     detect_content: bool,
@@ -422,6 +422,12 @@ impl Scratch {
     pub(crate) const fn times_containers(&self) -> bool {
         self.container_timing
     }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct PlaneBounds {
+    output: Rect,
+    effect: Rect,
 }
 
 #[derive(Debug, Default)]
@@ -552,11 +558,11 @@ impl CullPlan {
         if !matrix.is_invertible() {
             return None;
         }
-        Some(planar(
-            &matrix
-                .cast::<f64>()
-                .then(&self.planes[plane as usize].inverse),
-        ))
+        let relative = matrix
+            .cast::<f64>()
+            .then(&self.planes[plane as usize].inverse);
+        let depth = relative.m44;
+        (depth.is_finite() && depth > 0.0).then(|| Affine::scale(1.0 / depth) * planar(&relative))
     }
 
     fn region_of(
@@ -1237,7 +1243,7 @@ fn open_scope<T>(
     let alpha_animation = space::nearest_animation(frame.spaces(), space)
         .filter(|&slot| frame.animations()[slot as usize].node == layer.node);
     let effect = !matches!(layer.kind, LayerKind::Plane { group: false });
-    let effect_bounds = plane.map_or(bounds, |plane| scratch.plane_output[plane as usize]);
+    let effect_bounds = plane.map_or(bounds, |plane| scratch.plane_output[plane as usize].effect);
     if effect {
         sink.push_layer_rect(
             space,
@@ -1544,7 +1550,7 @@ fn plane_group(
 ) -> FilterGroup {
     let record = &scratch.plan.planes[plane as usize];
     let layer = &frame.layers()[layer_index];
-    let projected = scratch.plane_output[plane as usize];
+    let projected = scratch.plane_output[plane as usize].output;
     let output = Rect::new(
         (projected.x0 * ratio).floor(),
         (projected.y0 * ratio).floor(),
@@ -1788,7 +1794,7 @@ fn paint_item<T>(
         scratch.contentful = true;
     }
     if attributes && drew {
-        attribute_to_containers(scratch, document, frame, item);
+        attribute_to_containers(scratch, document, frame, item, local);
     }
 }
 
@@ -1815,9 +1821,14 @@ fn attribute_to_containers<T>(
     document: &Document<T>,
     frame: &PaintOrder,
     item: &PaintItem,
+    local: Affine,
 ) {
-    let Some(viewport) = convert::item_affine(&frame.matrix(item.transform), item.size) else {
-        return;
+    let viewport = match scratch.context() {
+        None => local,
+        Some(_) => match convert::item_affine(&frame.matrix(item.transform), item.size) {
+            Some(viewport) => viewport,
+            None => return,
+        },
     };
     let rect = box_bounds(viewport, item.size, 0.0);
     let hits = &mut scratch.container_hits;
@@ -2474,7 +2485,7 @@ fn reset_layers<T>(scratch: &mut Scratch, document: &Document<T>, frame: &PaintO
     scratch.plane_output.clear();
     scratch
         .plane_output
-        .resize(scratch.plan.planes.len(), Rect::ZERO);
+        .resize(scratch.plan.planes.len(), PlaneBounds::default());
 }
 
 fn close_layer(scratch: &mut Scratch, frame: &PaintOrder, viewport: Rect) {
@@ -2501,21 +2512,33 @@ fn close_layer(scratch: &mut Scratch, frame: &PaintOrder, viewport: Rect) {
     });
     let carried = match scratch.plan.plane_at(closed) {
         Some(plane) => {
+            let bake = scratch.layer_bounds[closed];
             let record = &scratch.plan.planes[plane as usize];
-            let projected = accumulated
-                .and_then(|_| plane::project(&record.homography, scratch.layer_bounds[closed]));
+            let projected = accumulated.and_then(|_| plane::project(&record.homography, bake));
+            let fitted = accumulated
+                .and(scratch.plan.fit(frame, plane))
+                .map(|fit| affine_rect(fit, bake));
+            let covered = match (projected, fitted) {
+                (Some(projected), Some(fitted)) => Some(projected.union(fitted)),
+                (one, other) => one.or(other),
+            };
             let (outer, outer_space) =
                 scratch
                     .plan
                     .region_of(frame, layers[closed].parent, viewport);
-            scratch.plane_output[plane as usize] = projected.map_or(Rect::ZERO, |projected| {
-                match pull_back(&scratch.plan.slot_windows, frame, outer, outer_space, own) {
-                    Admitted::Region(region) => projected.intersect(region),
+            let region = pull_back(&scratch.plan.slot_windows, frame, outer, outer_space, own);
+            let cut = |rect: Option<Rect>| {
+                rect.map_or(Rect::ZERO, |rect| match region {
+                    Admitted::Region(region) => rect.intersect(region),
                     Admitted::Nothing => Rect::ZERO,
-                    Admitted::Everything => projected,
-                }
-            });
-            projected
+                    Admitted::Everything => rect,
+                })
+            };
+            scratch.plane_output[plane as usize] = PlaneBounds {
+                output: cut(projected),
+                effect: cut(covered),
+            };
+            covered
         }
         None => accumulated.map(|bounds| inflate_rect(bounds, reach)),
     };
@@ -4612,6 +4635,91 @@ mod tests {
         assert!(
             finished.filter_groups.is_empty(),
             "and brackets nothing, so no plane group with inner motion exists",
+        );
+    }
+
+    #[test]
+    fn a_planes_effect_layer_holds_both_its_projection_and_its_fallback() {
+        let (mut doc, _, _) = plane_doc("opacity: 0.5;");
+        let (finished, _) = compose(&mut doc);
+        let plane = finished
+            .filter_groups
+            .iter()
+            .position(crate::paint::compose::FilterGroup::is_plane)
+            .expect("the card is a plane");
+        let group = &finished.filter_groups[plane];
+        let at = finished
+            .program
+            .iter()
+            .position(
+                |op| matches!(op, ComposeOp::PushFilter { index } if *index as usize == plane),
+            )
+            .expect("the plane's bracket");
+        let ComposeOp::Push {
+            clip_only: false,
+            shape: CapturedShape::Rect(effect),
+            transform,
+            ..
+        } = &finished.program[at - 1]
+        else {
+            panic!("the effect layer precedes the bracket");
+        };
+        assert!(close(*transform, Affine::IDENTITY), "at a ratio of 1");
+        let holds = |rect: Rect, slack: f64| {
+            effect.x0 <= rect.x0 + slack
+                && effect.y0 <= rect.y0 + slack
+                && effect.x1 >= rect.x1 - slack
+                && effect.y1 >= rect.y1 - slack
+        };
+        assert!(
+            holds(group.rect, 1.0),
+            "the projection's rect {:?} lies in {effect:?}",
+            group.rect,
+        );
+        let fit = group.plane().and_then(|warp| warp.fit).expect("a fit");
+        let fitted = super::affine_rect(fit, Rect::new(0.0, 0.0, 100.0, 100.0));
+        assert!(
+            holds(fitted, 1e-6),
+            "and so does the card under the fit the fallback draws with ({fitted:?} in {effect:?})",
+        );
+        assert!(
+            !(group.rect.x0 <= fitted.x0
+                && group.rect.y0 <= fitted.y0
+                && group.rect.x1 >= fitted.x1
+                && group.rect.y1 >= fitted.y1),
+            "which the projection alone does not hold here ({fitted:?} vs {:?})",
+            group.rect,
+        );
+    }
+
+    #[test]
+    fn a_constant_depth_inside_a_plane_is_placed_at_its_scaled_position() {
+        let mut doc = Doc::with_css(PLANE_PAGE);
+        let root = doc.root;
+        let clip = doc.el(root, "view.clip");
+        let stage = doc.el(clip, "view.stage");
+        let card = doc.el(stage, "view.card");
+        doc.set_inline(card, "perspective: 100px");
+        let dot = doc.el(card, "view.dot");
+        doc.set_inline(dot, "transform: translateZ(20px)");
+        let frame = doc.dom.build_paint_order();
+        assert_eq!(
+            frame
+                .layers()
+                .iter()
+                .filter(|layer| matches!(layer.kind, crate::visual::LayerKind::Plane { .. }))
+                .count(),
+            1,
+            "the card is a plane and its translated child is not",
+        );
+        let local = item_locals(&mut doc)
+            .into_iter()
+            .find(|(node, _)| *node == dot)
+            .and_then(|(_, local)| local)
+            .expect("the dot encodes");
+        assert!(
+            close(local, Affine::new([1.25, 0.0, 0.0, 1.25, 0.0, 12.5])),
+            "100 / (100 - 20) about the card's centre, in the card's coordinates ({local:?})",
         );
     }
 

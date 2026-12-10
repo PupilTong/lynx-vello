@@ -883,9 +883,12 @@ back-to-front `PaintOrder` of items with viewport-space transform matrices and
 overflow/`contain: paint` clip chains that honor containing-block escape),
 transform resolution (transform + transform-origin + parent perspective, always
 flattened — the fork has no authorable `preserve-3d`; a stacking context whose
-own flattened matrix is projective, and whose world matrix is invertible, is a
-*plane root* and opens a `LayerKind::Plane` render layer, painted as described
-under the filter groups below), and reverse-paint-order
+own flattened matrix makes the depth vary over it (`m14` or `m24` non-zero),
+and whose world matrix is invertible, is a *plane root* and opens a
+`LayerKind::Plane` render layer, painted as described under the filter groups
+below; a constant depth, such as `translateZ` under `perspective`, only scales
+the plane about the perspective origin and is painted as vectors), and
+reverse-paint-order
 hit testing (`Document::elements_from_point{,s}`, `CommittedFrame::hit`, and input targeting, pure
 reads of the frame the last render retained, honoring `visibility`,
 `pointer-events`, border-radius, overflow/`contain: paint` `ClipNode`s,
@@ -1050,13 +1053,18 @@ transform is not affine relative to the plane around it: a 3D rotation under
 `perspective`, or a `matrix3d` with perspective terms. The display list takes
 affine transforms only, so the walker records everything inside the plane in
 the plane's own coordinates (`CullPlan::geometry`: an item's world matrix times
-the plane root's inverse world matrix, kept as an affine) and brackets it with
+the plane root's inverse world matrix, divided by its constant depth, which a
+`translateZ` inside the plane makes other than 1, and kept as an affine) and
+brackets it with
 `PushFilter`/`PopFilter` as a group whose record holds the homography (plane
 device px to the outer system's device px), the bake rect and bake scale, and
 the output rect, the bounding box of the projected bake rect after the outline
 is cut at `w = MIN_W`, cut to the region admitted outside. The bracket sits
 inside the plane root's output clips and effect layer (its blend and opacity
-composite the projected result) and outside its `clip-path`, mask and blur. A
+composite the projected result; its rect holds both the projected bounds and
+the image of the plane's bounds under the fallback's fit, so neither the warped
+texture nor the fallback is cut by it) and outside its `clip-path`, mask and
+blur. A
 plane is floored like a `filter` element and is a Backdrop Root. The bake
 replays the range into a texture at the largest magnification the homography
 reaches at the bake rect's corners, clamped to `[0.25, 4]` times the device

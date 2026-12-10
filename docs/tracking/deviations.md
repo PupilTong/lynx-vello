@@ -497,7 +497,8 @@ consequential choice about whether to follow the spec or the quirk.
     no GPU.
   - **A projective plane is a Backdrop Root.** A stacking context whose transform is projective
     relative to the plane around it (a 3D rotation under `perspective`, a `matrix3d` with
-    perspective terms) is painted in its own coordinates and drawn through its homography
+    perspective terms; a constant depth such as `translateZ` under `perspective` is no plane and
+    no Backdrop Root) is painted in its own coordinates and drawn through its homography
     (`crates/terminus/src/paint/plane.rs`), so a backward range may not reach past it: a
     `backdrop-filter` element inside such a plane reads only what the plane painted before it,
     where filter-effects-2, which does not list `transform`, lets it read through the plane to the

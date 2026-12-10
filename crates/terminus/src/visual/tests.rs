@@ -627,6 +627,32 @@ fn a_projective_context_inside_a_plane_roots_a_nested_plane() {
 }
 
 #[test]
+fn a_translate_z_under_perspective_roots_no_plane_and_scales_exactly() {
+    let mut h = Harness::new(PLANE_PAGE);
+    let root = h.root();
+    let stage = h.el(root, "view.stage");
+    let card = h.el(stage, "view.card");
+    h.doc.set_inline(card, "transform: translateZ(60px)");
+    let order = h.paint();
+    assert!(planes(&order).is_empty(), "a constant depth is no plane");
+    assert!(order.layers().is_empty(), "and opens no layer");
+    let item = order
+        .items()
+        .iter()
+        .find(|item| item.node == card && item.kind == PaintItemKind::ElementBox)
+        .expect("the card paints");
+    let affine = crate::paint::convert::item_affine(&order.matrix(item.transform), item.size)
+        .expect("in front of the eye");
+    let expected = [1.25, 0.0, 0.0, 1.25, 137.5, 137.5];
+    for (actual, wanted) in affine.as_coeffs().into_iter().zip(expected) {
+        assert!(
+            (actual - wanted).abs() < 1e-3,
+            "300 / (300 - 60) about the stage's centre: {affine:?}",
+        );
+    }
+}
+
+#[test]
 fn affine_and_singular_transforms_root_no_plane() {
     let page = PLANE_PAGE.replace("perspective: 300px;", "");
     for (stage, card) in [

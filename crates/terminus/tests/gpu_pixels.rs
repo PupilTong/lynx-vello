@@ -2520,3 +2520,36 @@ fn a_plane_under_a_scrolled_ancestor_composes_at_a_second_offset() {
         }
     }
 }
+
+#[test]
+fn a_translate_z_box_under_perspective_paints_at_its_projected_size_with_no_bake() {
+    let mut gpu =
+        headless("a_translate_z_box_under_perspective_paints_at_its_projected_size_with_no_bake");
+    let mut doc = plane_doc("transform: translateZ(40px)", false);
+    let pixels = render_filtered(&mut gpu, &mut doc, 200);
+    let frame = doc
+        .dom
+        .committed_frame()
+        .expect("render leaves a committed frame retained");
+    assert!(
+        frame.filter_groups().is_empty(),
+        "a constant depth is painted as vectors, with no bake",
+    );
+    assert_eq!(
+        row_span(&pixels, 100),
+        (25, 174),
+        "200 / (200 - 40) scales the 120 px card to 150 px about the stage's centre",
+    );
+    let column: Vec<u32> = (0..200).filter(|&y| painted(&pixels, 100, y)).collect();
+    assert_eq!(
+        (column.first().copied(), column.last().copied()),
+        (Some(25), Some(174)),
+        "and vertically",
+    );
+    let red = pixel(&pixels, 200, 60, 100);
+    let blue = pixel(&pixels, 200, 140, 100);
+    assert!(
+        red[0] > 200 && red[2] < 60 && blue[2] > 200 && blue[0] < 60,
+        "the child's half scales with it ({red:?}, {blue:?})",
+    );
+}
