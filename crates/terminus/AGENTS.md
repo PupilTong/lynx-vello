@@ -676,7 +676,12 @@ Rulings and limits to know before touching it:
   first style flush after the call, by cascading each keyframe's
   declarations at the animations level, as stylo computes a CSS animation's;
   the deviations from web-animations-1 are in the module headers and
-  `docs/tracking/css-animation.md`.
+  `docs/tracking/css-animation.md`. An animation lives while its caller
+  holds the id, as a browser keeps an `Animation` script holds:
+  `release_animation` is how the caller lets go, and one that finished
+  without a fill or was replaced (§5.5) waits outside the set the driver
+  steps and samples, so it costs nothing per frame until a `play()` or the
+  release.
 - The css-sizing-4 **last remembered size** is `terminus`'s in the same way, in a
   second slot-keyed side table on `TreeArenas`
   (`crates/terminus/src/layout/committed_box.rs`): the layout host records a box's

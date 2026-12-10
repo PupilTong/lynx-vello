@@ -394,10 +394,17 @@ concretely, so the tables above are read as "the target" and this section as
     start time (the pending play task). Each tick re-cascades the elements
     whose script effects move and requests frames while any does; an element
     in skipped contents is frozen as a CSS animation is. Animations survive
-    `display: none` and removal from the tree, as in browsers, and go when
-    the element is freed. An animation that finished without a fill is let
-    go of, and a finished one that fills is removed once later finished
-    animations on its element fill every property it animates (§5.5).
+    `display: none` and removal from the tree, as in browsers. An animation
+    that finished without a fill, or that §5.5 removes (later finished
+    animations on its element fill every property it animates; its replace
+    state becomes removed), leaves the set the driver steps and samples, so
+    it costs nothing per frame, and keeps its playback state: `play()`
+    rewinds a finished one and runs it again, and leaves a removed one
+    removed, as Blink does. An animation lives until it is cancelled, until
+    its element is freed, or until the caller releases its id
+    (`release_animation`, which the Lynx layer calls when a FINISH deletes a
+    name); a released one that still runs or fills lives on until it stops
+    contributing, as a browser keeps an animation script no longer holds.
   - **Compositor.** An `opacity`/`transform` script effect exports with its
     element's curve beside the CSS animations (`CompositeCurve::scripts`),
     and the painter samples it with `KeyframeEffect::sample`, the function
@@ -411,14 +418,14 @@ concretely, so the tables above are read as "the target" and this section as
     implicit keyframe holds the element's value without animations, not the
     underlying value a CSS animation on the same property would give. A
     pause takes the current time at the driver's clock when it is asked
-    (no pending pause task). An id names nothing after `cancel()`, after a
-    finish without a fill and after its replacement, so `play()` then does
-    nothing (browsers keep the `Animation` object while script holds it).
-    Custom properties, `endDelay`, `iterationStart`, `composite`
-    (`add`/`accumulate`), `playbackRate` and an `offset` list in the
-    property-indexed form are not read. A keyframe interval's easing reads
-    no before flag. No animation event and no `finished` promise is
-    delivered, as for CSS animations here.
+    (no pending pause task). `cancel()` drops the animation, so a later
+    `play()` of its id does nothing where a browser starts the idle
+    animation again; neither Lynx path can ask for it, since CANCEL deletes
+    the name. A removed animation has no `persist()`. Custom properties,
+    `endDelay`, `iterationStart`, `composite` (`add`/`accumulate`),
+    `playbackRate` and an `offset` list in the property-indexed form are not
+    read. A keyframe interval's easing reads no before flag. No animation event and no `finished` promise is delivered,
+    as for CSS animations here.
 - **SVG.** CSS animations and transitions run on SVG elements (`fill`,
   `stroke`, `stroke-dashoffset`, `opacity`, `transform` and every other
   animatable SVG property stylo has), through the same driver: an inline

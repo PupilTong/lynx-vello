@@ -28,10 +28,14 @@
 //! A play waits for the next tick for its start time, as web-animations-1's
 //! pending play task waits for the next frame; a pause takes the current time
 //! at the driver's clock when it is asked. An animation that finished without
-//! a fill is let go of, and a finished animation that fills is removed once
-//! later finished animations on its element fill every property it animates
-//! (web-animations-1 §5.5), so finished animations nobody can see do not
-//! accumulate; an id that names nothing does nothing.
+//! a fill, or that later finished animations on its element replace (§5.5,
+//! its replace state becomes removed), leaves the set the driver steps and
+//! samples for a set nothing walks, so it costs nothing per frame and keeps
+//! its playback state: a play rewinds a finished one and runs it again, and,
+//! as in Blink, a removed one stays removed. Each animation lives until it is
+//! cancelled, until its element is freed, or until the caller releases it;
+//! a released animation that still runs or fills lives on until it stops
+//! contributing, as a browser keeps an unreferenced animation in effect.
 
 use std::borrow::Cow;
 use std::sync::{Arc as StdArc, PoisonError, RwLock};
@@ -210,6 +214,12 @@ struct ScriptAnimation {
     hold_time: Option<f64>,
     pending_play: bool,
     finished: bool,
+    released: bool,
+}
+
+struct Completed {
+    animation: ScriptAnimation,
+    removed: bool,
 }
 
 impl ScriptAnimation {
@@ -277,6 +287,7 @@ pub(crate) struct ScriptStep {
 pub(crate) struct ScriptAnimations {
     next: u64,
     animations: Vec<ScriptAnimation>,
+    completed: FxHashMap<ScriptAnimationId, Completed>,
     owed: Vec<NodeId>,
 }
 
@@ -285,16 +296,37 @@ impl ScriptAnimations {
         self.animations.is_empty() && self.owed.is_empty()
     }
 
+    pub(crate) fn holds_nothing(&self) -> bool {
+        self.is_empty() && self.completed.is_empty()
+    }
+
+    fn insert(&mut self, animation: ScriptAnimation) {
+        let position = self
+            .animations
+            .partition_point(|active| active.id.0 < animation.id.0);
+        self.animations.insert(position, animation);
+    }
+
+    fn complete(&mut self, animation: ScriptAnimation, removed: bool) {
+        if animation.released {
+            return;
+        }
+        self.completed
+            .insert(animation.id, Completed { animation, removed });
+    }
+
     pub(crate) fn needs_steps(&self) -> bool {
         self.animations.iter().any(ScriptAnimation::needs_ticks)
     }
 
     pub(crate) fn forget(&mut self, ids: &[NodeId]) {
-        if self.is_empty() {
+        if self.holds_nothing() {
             return;
         }
         self.animations
             .retain(|animation| !ids.contains(&animation.node));
+        self.completed
+            .retain(|_, completed| !ids.contains(&completed.animation.node));
         self.owed.retain(|node| !ids.contains(node));
     }
 
@@ -659,6 +691,7 @@ impl<T: Sync> Document<T> {
             hold_time: Some(0.0),
             pending_play: true,
             finished: false,
+            released: false,
         });
         script.owed.push(element);
         self.note_visual_mutation();
@@ -669,6 +702,23 @@ impl<T: Sync> Document<T> {
         let now = self.animations().now();
         let script = &mut self.animations_mut().script;
         let Some(index) = script.index(id) else {
+            if script
+                .completed
+                .get(&id)
+                .is_none_or(|completed| completed.removed)
+            {
+                return;
+            }
+            let Some(Completed { mut animation, .. }) = script.completed.remove(&id) else {
+                return;
+            };
+            animation.hold_time = Some(0.0);
+            animation.start_time = None;
+            animation.pending_play = true;
+            animation.finished = false;
+            script.owed.push(animation.node);
+            script.insert(animation);
+            self.note_visual_mutation();
             return;
         };
         let animation = &mut script.animations[index];
@@ -724,8 +774,13 @@ impl<T: Sync> Document<T> {
         animation.pending_play = false;
         animation.finished = true;
         let node = animation.node;
-        if !animation.timing.fills_forwards() {
-            script.animations.remove(index);
+        if animation.timing.fills_forwards() {
+            for replaced in remove_replaced(&mut script.animations) {
+                script.complete(replaced, true);
+            }
+        } else {
+            let animation = script.animations.remove(index);
+            script.complete(animation, false);
         }
         script.owed.push(node);
         self.note_visual_mutation();
@@ -735,11 +790,22 @@ impl<T: Sync> Document<T> {
     pub fn cancel_animation(&mut self, id: ScriptAnimationId) {
         let script = &mut self.animations_mut().script;
         let Some(index) = script.index(id) else {
+            script.completed.remove(&id);
             return;
         };
         let animation = script.animations.remove(index);
         script.owed.push(animation.node);
         self.note_visual_mutation();
+    }
+
+    pub fn release_animation(&mut self, id: ScriptAnimationId) {
+        let script = &mut self.animations_mut().script;
+        if script.completed.remove(&id).is_some() {
+            return;
+        }
+        if let Some(index) = script.index(id) {
+            script.animations[index].released = true;
+        }
     }
 
     pub(crate) fn refresh_script_samples(&self) {
@@ -806,15 +872,27 @@ impl<T: Sync> Document<T> {
                 step.hinted.push(animation.node);
             }
         }
-        animations.retain(|animation| {
-            !(animation.finished
-                && !animation.timing.fills_forwards()
-                && ended.contains(&animation.id))
-        });
+        let mut completed = Vec::new();
         if !ended.is_empty() {
-            remove_replaced(&mut animations);
+            let mut index = 0;
+            while index < animations.len() {
+                if animations[index].finished && !animations[index].timing.fills_forwards() {
+                    completed.push((animations.remove(index), false));
+                } else {
+                    index += 1;
+                }
+            }
+            completed.extend(
+                remove_replaced(&mut animations)
+                    .into_iter()
+                    .map(|animation| (animation, true)),
+            );
         }
-        self.animations_mut().script.animations = animations;
+        let script = &mut self.animations_mut().script;
+        script.animations = animations;
+        for (animation, replaced) in completed {
+            script.complete(animation, replaced);
+        }
         step.hinted.retain(|&node| self.is_connected(node));
         step.hinted.sort_unstable_by_key(|node| node.arena_key());
         step.hinted.dedup();
@@ -917,20 +995,28 @@ impl<T: Sync> Document<T> {
                 .collect()
         };
         let script = &mut self.animations_mut().script;
-        built
+        let mut finished = false;
+        let nodes = built
             .into_iter()
             .map(|(index, effect)| {
                 let animation = &mut script.animations[index];
                 animation.effect = Effect::Built(StdArc::new(effect));
+                finished |= animation.finished;
                 animation.node
             })
-            .collect()
+            .collect();
+        if finished {
+            for replaced in remove_replaced(&mut script.animations) {
+                script.complete(replaced, true);
+            }
+        }
+        nodes
     }
 }
 
 impl<T> Document<T> {
     pub(crate) fn forget_script_animations(&mut self, ids: &[NodeId]) {
-        if self.animations().script.is_empty() {
+        if self.animations().script.holds_nothing() {
             return;
         }
         self.animations_mut().script.forget(ids);
@@ -943,11 +1029,11 @@ impl<T> Document<T> {
     }
 }
 
-fn remove_replaced(animations: &mut Vec<ScriptAnimation>) {
+fn remove_replaced(animations: &mut Vec<ScriptAnimation>) -> Vec<ScriptAnimation> {
     let replaceable = |animation: &ScriptAnimation| {
         animation.finished && animation.timing.fills_forwards() && animation.built().is_some()
     };
-    let mut removed = Vec::new();
+    let mut replaced = Vec::new();
     for (index, animation) in animations.iter().enumerate() {
         if !replaceable(animation) {
             continue;
@@ -965,10 +1051,19 @@ fn remove_replaced(animations: &mut Vec<ScriptAnimation>) {
             })
         });
         if covered {
-            removed.push(animation.id);
+            replaced.push(animation.id);
         }
     }
-    animations.retain(|animation| !removed.contains(&animation.id));
+    let mut removed = Vec::new();
+    let mut index = 0;
+    while index < animations.len() {
+        if replaced.contains(&animations[index].id) {
+            removed.push(animations.remove(index));
+        } else {
+            index += 1;
+        }
+    }
+    removed
 }
 
 #[cfg(test)]
@@ -1064,7 +1159,14 @@ mod tests {
         at(&mut doc, 1.5);
         assert_eq!(doc.value(card, "transform"), "none", "fill none ends it");
         assert!(!doc.dom.get(card).unwrap().animates_transform());
-        assert!(doc.dom.animations().script.is_empty(), "it is let go of");
+        assert!(
+            doc.dom.animations().script.is_empty(),
+            "it leaves the set the driver steps"
+        );
+        assert!(
+            !doc.dom.animations().script.holds_nothing(),
+            "the id keeps it"
+        );
     }
 
     #[test]
@@ -1318,19 +1420,168 @@ mod tests {
         assert_eq!(doc.value(card, "transform"), "translateX(75px)");
     }
 
-    #[test]
-    fn a_finished_animation_that_later_fills_cover_is_removed() {
-        let (mut doc, card) = card();
-        let filling = EffectTiming {
+    fn filling(duration: f64) -> EffectTiming<'static> {
+        EffectTiming {
             fill: FillMode::Forwards,
-            ..timing(100.0)
-        };
-        doc.dom.animate(card, &slide(), &filling).unwrap();
-        doc.dom.animate(card, &slide(), &filling).unwrap();
+            ..timing(duration)
+        }
+    }
+
+    fn sampled(doc: &Doc, card: NodeId) -> bool {
+        doc.dom
+            .root_node()
+            .script_samples()
+            .read()
+            .unwrap()
+            .contains_key(&card)
+    }
+
+    #[test]
+    fn a_finished_animation_that_later_fills_cover_is_removed_and_kept() {
+        let (mut doc, card) = card();
+        let first = doc.dom.animate(card, &slide(), &filling(100.0)).unwrap();
+        let second = doc.dom.animate(card, &slide(), &filling(100.0)).unwrap();
         doc.flush();
         at(&mut doc, 0.0);
         at(&mut doc, 1.0);
         assert_eq!(doc.value(card, "transform"), "translateX(100px)");
+        let script = &doc.dom.animations().script;
+        assert_eq!(script.nodes().count(), 1, "the removed one is not stepped");
+        assert!(
+            script.completed[&first].removed,
+            "its replace state is removed"
+        );
+        doc.dom.play_animation(first);
+        doc.flush();
+        assert!(
+            !doc.dom.has_active_animations(),
+            "a play leaves a removed animation removed"
+        );
+        assert_eq!(doc.dom.animations().script.nodes().count(), 1);
+        doc.dom.release_animation(first);
+        assert!(doc.dom.animations().script.completed.is_empty());
+        doc.dom.cancel_animation(second);
+        doc.flush();
+        assert_eq!(doc.value(card, "transform"), "none");
+        assert!(doc.dom.animations().script.holds_nothing());
+    }
+
+    #[test]
+    fn a_completed_animation_is_neither_stepped_nor_sampled() {
+        let (mut doc, card) = card();
+        doc.dom.animate(card, &slide(), &timing(100.0)).unwrap();
+        doc.flush();
+        at(&mut doc, 0.0);
+        assert!(sampled(&doc, card));
+        at(&mut doc, 1.0);
+        let script = &doc.dom.animations().script;
+        assert!(
+            script.animations.is_empty(),
+            "outside the set every step walks"
+        );
+        assert_eq!(script.completed.len(), 1);
+        assert!(!script.needs_steps());
+        assert!(!sampled(&doc, card), "nothing in the cascade's table");
+        assert!(!doc.dom.has_active_animations());
+        assert!(!doc.dom.get(card).unwrap().animates_transform());
+        doc.dom.remove_element(card);
+        doc.dom.drop_element(card);
+        assert!(
+            doc.dom.animations().script.holds_nothing(),
+            "freeing the element forgets it"
+        );
+    }
+
+    #[test]
+    fn play_after_a_natural_finish_runs_it_again_from_the_start() {
+        let (mut doc, card) = card();
+        let id = doc.dom.animate(card, &slide(), &timing(1000.0)).unwrap();
+        doc.flush();
+        at(&mut doc, 0.0);
+        at(&mut doc, 1.5);
+        assert_eq!(doc.value(card, "transform"), "none");
+        doc.dom.play_animation(id);
+        doc.flush();
+        assert_eq!(doc.value(card, "transform"), "translateX(0px)");
+        assert!(doc.dom.has_active_animations());
+        at(&mut doc, 2.0);
+        at(&mut doc, 2.5);
+        assert_eq!(doc.value(card, "transform"), "translateX(50px)", "rewound");
+        at(&mut doc, 3.5);
+        assert_eq!(doc.value(card, "transform"), "none", "and finished again");
+        assert!(doc.dom.animations().script.is_empty());
+    }
+
+    #[test]
+    fn play_after_finish_runs_it_again_with_or_without_a_fill() {
+        for fill in [FillMode::None, FillMode::Forwards] {
+            let (mut doc, card) = card();
+            let timing = EffectTiming {
+                fill,
+                ..timing(1000.0)
+            };
+            let id = doc.dom.animate(card, &slide(), &timing).unwrap();
+            doc.flush();
+            at(&mut doc, 0.0);
+            at(&mut doc, 0.25);
+            doc.dom.finish_animation(id).unwrap();
+            doc.flush();
+            doc.dom.play_animation(id);
+            doc.flush();
+            at(&mut doc, 0.5);
+            at(&mut doc, 0.75);
+            assert_eq!(
+                doc.value(card, "transform"),
+                "translateX(25px)",
+                "{fill:?} rewinds"
+            );
+        }
+    }
+
+    #[test]
+    fn a_released_animation_lives_while_it_contributes() {
+        let (mut doc, card) = card();
+        let running = doc.dom.animate(card, &slide(), &timing(1000.0)).unwrap();
+        doc.flush();
+        at(&mut doc, 0.0);
+        doc.dom.release_animation(running);
+        at(&mut doc, 0.5);
+        assert_eq!(doc.value(card, "transform"), "translateX(50px)", "it runs");
+        at(&mut doc, 1.5);
+        assert!(
+            doc.dom.animations().script.holds_nothing(),
+            "its end drops it"
+        );
+
+        let filled = doc.dom.animate(card, &slide(), &filling(100.0)).unwrap();
+        doc.flush();
+        at(&mut doc, 2.0);
+        at(&mut doc, 3.0);
+        doc.dom.release_animation(filled);
+        doc.flush();
+        assert_eq!(
+            doc.value(card, "transform"),
+            "translateX(100px)",
+            "it fills"
+        );
+        assert_eq!(doc.dom.animations().script.nodes().count(), 1);
+        let later = doc.dom.animate(card, &slide(), &filling(100.0)).unwrap();
+        doc.flush();
+        at(&mut doc, 4.0);
+        at(&mut doc, 5.0);
+        let script = &doc.dom.animations().script;
+        assert_eq!(script.nodes().count(), 1, "its replacement drops it");
+        assert!(script.completed.is_empty());
+        assert!(script.index(later).is_some());
+
+        let finished = doc.dom.animate(card, &slide(), &timing(100.0)).unwrap();
+        doc.flush();
+        at(&mut doc, 6.0);
+        at(&mut doc, 7.0);
+        assert_eq!(doc.dom.animations().script.completed.len(), 1);
+        doc.dom.release_animation(finished);
+        assert!(doc.dom.animations().script.completed.is_empty());
+        doc.dom.play_animation(finished);
         assert_eq!(doc.dom.animations().script.nodes().count(), 1);
     }
 
