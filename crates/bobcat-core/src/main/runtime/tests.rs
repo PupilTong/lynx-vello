@@ -13273,3 +13273,49 @@ fn element_animate_runs_a_script_animation_on_the_document_timeline() {
     );
     assert!(tree.has_active_animations());
 }
+
+#[test]
+fn a_document_created_after_activation_is_observed() {
+    let (mut js, mut runtime, elements, mut far) = runtime_over_watching_names(ingredients());
+    let home = crate::observer::ObserverHome::default();
+    runtime.set_accessibility_active(Some(home.link().expect("the observer thread starts")));
+    assert!(elements.slot.borrow().document.is_none());
+    runtime
+        .run_main_thread_script(
+            &mut js,
+            r"
+            globalThis.renderPage = function () {
+                const page = __CreatePage('card', 0);
+                const view = __CreateView(0);
+                __SetAttribute(view, 'aria-label', 'Made late');
+                __AppendElement(page, view);
+                __FlushElementTree();
+            };
+            ",
+            "app:///late-document.js",
+        )
+        .expect("main-thread script");
+    assert!(elements.tree().is_observed());
+    let (reply, answer) = std::sync::mpsc::channel();
+    runtime.observer_sync(reply);
+    let _ = runtime.settle_entry();
+    assert!(
+        answer
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("the observer answers")
+    );
+    let updates: Vec<_> = std::iter::from_fn(|| far.0.notices.try_recv().ok())
+        .filter_map(|notice| match notice {
+            ViewNotice::AccessibilityUpdate(update) => Some(update),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(updates.len(), 1);
+    assert!(updates[0].tree.is_some());
+    assert!(
+        updates[0]
+            .nodes
+            .iter()
+            .any(|(_, node)| node.label() == Some("Made late"))
+    );
+}

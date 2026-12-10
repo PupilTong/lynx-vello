@@ -32,6 +32,7 @@ pub use crate::main::configure_wasm_workers;
 use crate::main::tree::PageConfig;
 use crate::main::{GroupLink, GroupStylePool, build_shared_style_pool, spawn_group};
 use crate::native_module::{NativeModule, NativeModuleTable};
+use crate::observer::ObserverHome;
 use crate::performance::{
     EntryTypes, ExtraTiming, JsBlockingConfig, LongTaskConfig, MemoryConfig, MonitorTask,
     PerformanceEntry, PipelineRegistry, TimeOrigin,
@@ -156,6 +157,7 @@ pub enum EngineEvent {
         message: String,
     },
     TextInputStateChanged(Box<terminus::link::editing::TextInputState>),
+    AccessibilityUpdate(Box<terminus::link::accesskit::TreeUpdate>),
     ConsoleMessage {
         source: ScriptSource,
         level: String,
@@ -317,6 +319,7 @@ struct GroupInner {
     #[expect(dead_code, reason = "held to wait for bobcat-main on drop")]
     home: ThreadJoin,
     workers: WorkerHome,
+    observers: ObserverHome,
 }
 
 impl fmt::Debug for LynxGroup {
@@ -378,6 +381,7 @@ impl LynxGroup {
                 attach,
                 home,
                 workers,
+                observers: ObserverHome::default(),
             }),
         };
         #[cfg(target_arch = "wasm32")]
@@ -606,7 +610,6 @@ pub struct LynxView<F: ResourceFetcher> {
     performance_generation: u64,
     #[cfg(feature = "devtools")]
     devtools: Option<RefCell<std::sync::Weak<crate::devtools::Outlet>>>,
-    #[expect(dead_code, reason = "held to keep the group's thread alive")]
     group: Rc<GroupInner>,
 }
 
@@ -705,6 +708,34 @@ impl<F: ResourceFetcher + 'static> LynxView<F> {
             .map_err(|_| EngineError::NotReady)
     }
 
+    pub fn set_accessibility_active(&self, active: bool) -> Result<(), EngineError> {
+        if self.cancel.is_cancelled() {
+            return Err(EngineError::NotReady);
+        }
+        let link = if active {
+            Some(self.group.observers.link()?)
+        } else {
+            None
+        };
+        self.seat
+            .commands
+            .send(ToMain::AccessibilityActive(link))
+            .map_err(|_| EngineError::NotReady)
+    }
+
+    pub fn accessibility_action(
+        &self,
+        request: terminus::link::accesskit::ActionRequest,
+    ) -> Result<(), EngineError> {
+        if self.cancel.is_cancelled() {
+            return Err(EngineError::NotReady);
+        }
+        self.seat
+            .commands
+            .send(ToMain::AccessibilityAction(Box::new(request)))
+            .map_err(|_| EngineError::NotReady)
+    }
+
     pub fn set_device_size(&self, device: DeviceSize) -> Result<(), EngineError> {
         if self.cancel.is_cancelled() {
             return Err(EngineError::NotReady);
@@ -768,6 +799,7 @@ impl<F: ResourceFetcher + 'static> LynxView<F> {
     }
 
     #[must_use]
+    #[expect(clippy::too_many_lines, reason = "one arm per view notice")]
     pub fn pump(&mut self) -> Vec<EngineEvent> {
         let mut events = Vec::new();
         let mut requests = ImageRequests::default();
@@ -804,6 +836,11 @@ impl<F: ResourceFetcher + 'static> LynxView<F> {
                 ViewNotice::TextInputState(state) => {
                     if self.state != ViewState::Failed && !self.cancel.is_cancelled() {
                         events.push(EngineEvent::TextInputStateChanged(state));
+                    }
+                }
+                ViewNotice::AccessibilityUpdate(update) => {
+                    if self.state != ViewState::Failed && !self.cancel.is_cancelled() {
+                        events.push(EngineEvent::AccessibilityUpdate(update));
                     }
                 }
                 ViewNotice::RequestImages(sources) => requests.images.extend(sources),
@@ -1034,6 +1071,19 @@ impl<F: ResourceFetcher + 'static> LynxView<F> {
 
     pub(crate) fn published_frame(&mut self) -> Option<Arc<terminus::link::CommittedFrame>> {
         self.frames.borrow_and_update().frame.clone()
+    }
+
+    pub(crate) fn observer_sync(&self) -> Option<bool> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let _ = self.seat.commands.send(ToMain::ObserverSync(sender));
+        receiver
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .ok()
+            .map(|_| self.group.observers.is_running())
+    }
+
+    pub(crate) fn observer_spawns(&self) -> usize {
+        self.group.observers.spawns()
     }
 }
 

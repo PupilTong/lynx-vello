@@ -46,6 +46,7 @@ mod link;
 mod main;
 pub mod native_module;
 pub mod network;
+mod observer;
 #[path = "paint/lib.rs"]
 mod paint;
 pub mod performance;
@@ -104,7 +105,7 @@ pub use terminus::link::{
     MAX_RENDERABLE_DIMENSION, MAX_STYLE_THREADS, MediaCommand, MediaError, MediaErrorKind,
     MediaEvent, MediaSettings, NoImages, PictureFrame, PictureId, PictureKey, PictureSlot,
     PlayPolicy, PlaybackControl, PlaybackReport, PlaybackRequest, TakenFrame, VectorDocument,
-    is_renderable, kurbo, peniko, wgpu,
+    accesskit, is_renderable, kurbo, peniko, wgpu,
 };
 #[cfg(target_arch = "wasm32")]
 pub use view::configure_wasm_workers;

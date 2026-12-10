@@ -46,6 +46,13 @@ failing the group: every view then fails its startup with it
 (`StartupFailed(LynxViewError::Script(..))`), and every `Worker` on a failed
 worker runtime ends with `Failed`.
 
+A group has a third thread only while one of its views has a consumer of its
+DOM (accessibility today): `bobcat-observer`, which the first
+`LynxView::set_accessibility_active(true)` of the group starts on the
+embedder thread and which is joined when the last such view lets go
+(`src/observer/`, `docs/accessibility.md`). It runs no JavaScript and holds
+no `JsThread`.
+
 **Both engine threads are a `jobs.rs` `JsThread`: a tokio `current_thread`
 runtime with a `LocalSet`, plus a FIFO of jobs its top loop runs between two
 turns of that scheduler.** Tasks wait and route — a channel read, a deadline, a
@@ -112,7 +119,9 @@ Three cross that link: a `ToMain` mpsc carrying commands in; a `ViewNotice`
 mpsc carrying lifecycle events, resource asks and the focused editing host's
 `TextInputState` back (the last as `ViewNotice::TextInputState`, sent from a
 page's epilogue after its commit when it changed, which `pump` hands on as
-`EngineEvent::TextInputStateChanged`); and one
+`EngineEvent::TextInputStateChanged`, and, beside it, the accessibility
+tree's update as `ViewNotice::AccessibilityUpdate`, which `pump` hands on as
+`EngineEvent::AccessibilityUpdate`, [Accessibility](accessibility.md)); and one
 `watch<Published>` carrying what an observer wants the *latest* of — the newest
 committed frame, the listener-name set, and the newest serviced frame post.
 Commands are a FIFO because their arrival order is what they mean; a frame is

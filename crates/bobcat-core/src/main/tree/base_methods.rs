@@ -20,7 +20,18 @@ use super::scroll_container::{clamp_to_range, object};
 use super::{InvalidParams, LynxDocument};
 use crate::main::record::write_record_field;
 
-pub(crate) fn invoke_base_method(
+pub(crate) fn invoke_ui_method(
+    document: &mut LynxDocument,
+    element: NodeId,
+    call: MethodCall<'_>,
+) -> MethodOutcome {
+    match document.invoke_element_method(element, call) {
+        MethodOutcome::NotFound => invoke_base_method(document, element, call),
+        outcome => outcome,
+    }
+}
+
+fn invoke_base_method(
     document: &mut LynxDocument,
     element: NodeId,
     call: MethodCall<'_>,
@@ -189,7 +200,7 @@ mod tests {
     use super::super::LynxDocument;
     use super::super::scroll_container::SCROLL_VIEW_TAG;
     use super::super::test_support::{child, document, element_under};
-    use super::invoke_base_method;
+    use super::{invoke_base_method, invoke_ui_method};
 
     fn call(
         document: &mut LynxDocument,
@@ -197,12 +208,7 @@ mod tests {
         name: &str,
         params: &str,
     ) -> MethodOutcome {
-        match document.invoke_element_method(element, MethodCall { name, params }) {
-            MethodOutcome::NotFound => {
-                invoke_base_method(document, element, MethodCall { name, params })
-            }
-            outcome => outcome,
-        }
+        invoke_ui_method(document, element, MethodCall { name, params })
     }
 
     fn scroller() -> (LynxDocument, NodeId, Vec<NodeId>) {

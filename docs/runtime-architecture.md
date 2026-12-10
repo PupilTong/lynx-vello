@@ -78,6 +78,11 @@ crates/bobcat-core/src/
                        one sender everything that names a worker holds
   background/thread.rs bobcat-workers and its second QuickJS runtime
   background/scope.rs  what one worker realm is made of
+  observer/mod.rs      bobcat-observer: the group's handle on it
+                       (ObserverHome), what a view holds of it (ObserverLink,
+                       ObservedView) and the messages it is sent
+  observer/thread.rs   the loop of bobcat-observer: one mirror and one
+                       accessibility tree per observed view
   test_support.rs      the in-crate doubles a test drives a view with
   threads.rs           how a thread of this engine is joined, and how it
                        reports having trapped
@@ -870,6 +875,32 @@ separation is also what makes "a worker cannot touch the document" structural
 — there is no path from a worker realm to a `LynxDocument`, and no value of
 either runtime can be named by the other.
 
+A group can have a third thread, `bobcat-observer`
+(`crates/bobcat-core/src/observer/`), with no QuickJS runtime and no realm. It
+derives what a consumer of a view's DOM needs — the accessibility tree now
+(`crates/bobcat-core/docs/accessibility.md`; the design is
+`docs/observer-design.md`) — away from the thread that owns the document. It
+exists only while a view of the group is observed:
+`LynxView::set_accessibility_active(true)` takes an `ObserverLink` from the
+group's `ObserverHome` on the embedder thread, which starts the thread when
+no link is alive, and sends the link to the view's `DocumentSlot` on
+`bobcat-main`; the last link dropped joins the thread. The embedder thread
+starts it, as it starts the group's other threads, because on wasm32
+`bobcat-main` is a Worker that never returns to its event loop and so cannot
+start another Worker. A group in which nothing is observed has no thread, no
+channel and no mirror, and its documents record nothing. While a view is
+observed its document records DOM operations and the paint-order build
+records the box tree (`Document::observe`, `Document::set_box_tree_recorded`).
+At the end of each settled entry (`settle_entry`, after `commit_if_dirty`)
+`bobcat-main` sends one `ToObserver::Commit` on a `std::sync::mpsc` channel:
+the operations taken from the document, the `Arc<CommittedFrame>` when its
+commit id is new, and the scroll offsets the document adopted from the
+painter when they changed, all of it immutable. The observer applies them to
+a `Mirror` of its own and derives from the mirror and the frame, so it never
+reads a `Document`; it posts the result on the view's `HostOutbox` as
+`ViewNotice::AccessibilityUpdate`, which wakes the embedder. Nothing else
+sends to it, and it sends nothing to `bobcat-main`.
+
 Both threads open a realm through one constructor, `realm::open_realm`. It
 creates the realm on that thread's runtime, enables module loading, and
 installs the core every realm has under `bobcat-internal:host`: the
@@ -1169,7 +1200,11 @@ table of who to tell: `finish_view` and, on Wasm, the panic hook on
 `bobcat-main`; `finish_worker_task`, `report_thread_trap` and, on Wasm, the
 panic hook on `bobcat-workers`. `report_thread_trap` is the whole thread
 trapping: it sets the flag `bobcat-main` reads before each `Start` and sends
-`Failed` to the creator of every worker still live there. Each of these builds
+`Failed` to the creator of every worker still live there. A panic on
+`bobcat-observer` is caught around its loop and sent to every view attached
+to it as `EngineEvent::Panicked` with the row `policy::observer_panic`, which
+ends the view; the thread sets its own `trapped` flag, which
+`ObserverLink::attach` reads before it attaches another view. Each of these builds
 its event with the Panic row of its realm kind's table, the row `trapped`
 reports through.
 
@@ -2109,7 +2144,12 @@ no receiver has to defer one.
   `TextInputState(state)` — the focused editing host's value, selection,
   composition and geometry, sent from a page's epilogue after its commit when
   it differs from the last one sent, which `pump` hands the host as
-  `EngineEvent::TextInputStateChanged` (not once the view has failed). Only
+  `EngineEvent::TextInputStateChanged` (not once the view has failed), and
+  `AccessibilityUpdate(update)` — the accessibility tree's changed nodes,
+  sent by `bobcat-observer` from what that epilogue sent it while the view's
+  accessibility is active, which `pump` hands on as
+  `EngineEvent::AccessibilityUpdate`
+  (`crates/bobcat-core/docs/accessibility.md`). Only
   what a host must *act* on rides here.
 - `watch<Published>`, read by any observer and by the painter in particular:
   the newest committed frame, the listener-name set, and the newest serviced

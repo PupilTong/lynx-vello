@@ -294,6 +294,12 @@ impl Page {
                 }
             }
             ToMain::TextInputSource(source) => runtime.set_text_input_source(source),
+            ToMain::AccessibilityActive(link) => runtime.set_accessibility_active(link),
+            ToMain::AccessibilityAction(request) => {
+                for error in runtime.perform_accessibility_action(js, &request) {
+                    policy::report(self, Scene::Listener, error.into_script_error());
+                }
+            }
             ToMain::DeviceSize(device) => runtime.set_device_size(device),
             ToMain::RegisterFallbackFont(font) => runtime.register_fallback_font(font),
             ToMain::Vsync(milliseconds) => {
@@ -339,6 +345,8 @@ impl Page {
             }
             #[cfg(test)]
             ToMain::Probe(probe) => runtime.with_document(probe),
+            #[cfg(test)]
+            ToMain::ObserverSync(reply) => runtime.observer_sync(reply),
             #[cfg(test)]
             ToMain::Trap(_) => unreachable!("the trap seam is taken before the entry"),
         }
@@ -1110,3 +1118,7 @@ mod editing_tests;
 #[cfg(test)]
 #[path = "pointer_state_tests.rs"]
 mod pointer_state_tests;
+
+#[cfg(test)]
+#[path = "accessibility_tests.rs"]
+mod accessibility_tests;

@@ -4862,7 +4862,15 @@ consequential choice about whether to follow the spec or the quirk.
   ARIA role/state separation. The legacy Android virtual a11y tree is also
   reconstructed from flattened hit-testing rather than DOM reading order.
   These are the systemic AT-model differences to design around, not
-  individual prop quirks.
+  individual prop quirks. By ruling (2026-12-09) lynx-vello reads none of the `accessibility-*` attributes and exposes WAI-ARIA `role` and `aria-*` attributes instead; see `crates/bobcat-core/docs/accessibility.md`.
+  web-core's elements write no `role` attribute. Here, by ruling of
+  2026-12-09, `image`, `lynx-svg`, `list` and `list-item` write one on their
+  own element at construction (`img`, `img`, `list`, `listitem`), so
+  `__GetAttributeNames`, `__GetAttributeByName` and selectors on `[role]`
+  see it where web-core has none; an author's `role` replaces it, and
+  removing it leaves none. `video` writes none. A user-scrollable scroll
+  container (`scroll-view`, `list` without another role) is a scroll view
+  through `terminus`, with no attribute.
 
 *(Full per-row detail, including ~250 more narrowly-scoped items — mostly
 Lynx-only extension properties/APIs with no W3C equivalent to conflict with —

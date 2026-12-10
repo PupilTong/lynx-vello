@@ -50,7 +50,7 @@ use crate::main::tree::{
     Autoplays, ComponentDetail, ComponentEvent, ComponentEvents, Field, ImageOutcome, ImageSources,
     LynxDocument, MAX_FRAME_DEPTH, PageConfig, SELECTION_CHANGE, START_PLAY_EVENT,
     SelectionReports, Videos, apply_image_events, apply_video_reports, frame_depth,
-    invoke_base_method, is_svg, is_text, nested_page, new_document, relevance_span,
+    invoke_ui_method, is_svg, is_text, nested_page, new_document, relevance_span,
     report_selection_changes, reset_frame,
 };
 use crate::performance::{Opener, OpenerId};
@@ -640,6 +640,7 @@ fn encode_detail<'a>(detail: &'a EventDetail, arguments: &mut Arguments<'a>) {
 
 const INLINE_DECLARATIONS: usize = 16;
 
+mod accessibility;
 mod animations;
 #[cfg(feature = "devtools")]
 pub(crate) mod devtools;
@@ -793,6 +794,9 @@ struct DocumentSlot {
     pending_flags: Vec<Arc<str>>,
     native_pipelines: Vec<u64>,
     content_detection: bool,
+    observation: Option<crate::observer::ObservedView>,
+    #[cfg(test)]
+    observer_syncs: Vec<std::sync::mpsc::Sender<bool>>,
     card_realms: FxHashMap<OpenerId, ChildKey>,
     outbox: ViewOutbox,
     #[cfg(feature = "devtools")]
@@ -864,6 +868,9 @@ impl DocumentSlot {
             pending_flags: Vec::new(),
             native_pipelines: Vec::new(),
             content_detection: false,
+            observation: None,
+            #[cfg(test)]
+            observer_syncs: Vec::new(),
             card_realms: FxHashMap::default(),
             outbox,
             #[cfg(feature = "devtools")]
@@ -925,6 +932,7 @@ impl DocumentSlot {
             document
         })?;
         self.document = Some(document);
+        self.observe_new_document();
         Ok(())
     }
 
@@ -1791,6 +1799,9 @@ impl MainThreadRuntime {
         slot.sync_editing_routes();
         slot.sync_state_routes();
         slot.commit_if_dirty();
+        slot.publish_observation();
+        #[cfg(test)]
+        slot.forward_observer_syncs();
         slot.queue_instant_scroll_events();
         slot.publish_text_input_state(&mut self.text_input);
         slot.queue_text_layout_events();
@@ -3624,11 +3635,7 @@ fn install_readback_members(
             name: method,
             params,
         };
-        let outcome = match document.invoke_element_method(node, call) {
-            MethodOutcome::NotFound => invoke_base_method(document, node, call),
-            outcome => outcome,
-        };
-        Ok(method_answer(outcome))
+        Ok(method_answer(invoke_ui_method(document, node, call)))
     })?;
 
     tree_members! { engine, handle;

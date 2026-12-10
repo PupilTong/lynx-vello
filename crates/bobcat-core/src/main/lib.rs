@@ -39,8 +39,6 @@ use std::sync::Arc;
 #[cfg(target_arch = "wasm32")]
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
-#[cfg(not(target_arch = "wasm32"))]
-use std::thread::Builder as ThreadBuilder;
 
 use rustc_hash::FxHashMap;
 use terminus::link::StylePool;
@@ -48,8 +46,6 @@ use terminus::link::clock::SpawnedClock;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::{self, JoinError, JoinSet};
 use tokio_util::sync::CancellationToken;
-#[cfg(target_arch = "wasm32")]
-use wasm_thread::Builder as ThreadBuilder;
 
 use self::quickjs::{SharedRuntime, mark_checkpoint_later};
 pub(crate) use self::workers::WorkerFactory;
@@ -58,7 +54,7 @@ use crate::esm::build_main_runtime;
 use crate::jobs::{JsThread, JsThreadHandle};
 use crate::link::{ToMain, ViewOutbox};
 use crate::realm::policy;
-use crate::threads::ThreadJoin;
+use crate::threads::{ThreadBuilder, ThreadJoin};
 use crate::view::{
     EngineError, EventRequester, GroupCommand, StartupSources, StyleThreads, ViewAttachment,
     ViewSources, Viewport,

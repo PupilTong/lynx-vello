@@ -44,19 +44,15 @@ mod thread;
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-#[cfg(not(target_arch = "wasm32"))]
-use std::thread::Builder as ThreadBuilder;
 
 use quickjs_rust_bridge::HostValue;
 use terminus::link::clock::SpawnedClock;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
-#[cfg(target_arch = "wasm32")]
-use wasm_thread::Builder as ThreadBuilder;
 
 use crate::clock::ClockInstant;
 use crate::script::ScriptError;
-use crate::threads::ThreadJoin;
+use crate::threads::{ThreadBuilder, ThreadJoin};
 use crate::view::EngineError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

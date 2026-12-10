@@ -149,6 +149,14 @@ pub(crate) fn main_thread_panic() -> Row<EngineEvent> {
     }
 }
 
+pub(crate) fn observer_panic() -> Row<EngineEvent> {
+    Row {
+        event: EngineEvent::from_panic,
+        ends: true,
+        context: Some("the observer thread panicked"),
+    }
+}
+
 pub(crate) fn worker(scene: Scene) -> Row<WorkerPayload> {
     let context = match scene {
         Scene::Open => {

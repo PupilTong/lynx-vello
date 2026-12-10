@@ -26,8 +26,8 @@ same change.
 - The model follows browser engines, not Clay: the tree follows the flat tree,
   exposure is derived from semantics. Accepted differences from native Lynx:
   an element with a `tap` listener makes its exposed descendants clickable;
-  `accessibility-element="true"` forces exposure and does not make a leaf;
-  page config `enableAccessibilityElement` and `enableA11y` are not read; an
+  the `accessibility-*` attributes are not read (ruling 2026-12-09); authors
+  use WAI-ARIA `role` and `aria-*`, which `terminus` reads; page config `enableAccessibilityElement` and `enableA11y` are not read; an
   `image` without a label is exposed.
 - No parallel read of `Document` from other threads: the three threads
   exchange immutable data only.
@@ -63,19 +63,24 @@ adapter in process, local walltime:
 
 | Thread | Owns | Does for this feature |
 | --- | --- | --- |
-| document (`bobcat-main`) | `Document`, the realm | pushes DOM operations at the change funnels while observed; sends the batch, a newly committed frame and changed scroll offsets at the end of each settled entry; one snapshot on attach; starts and joins the observer thread; answers requests that need the document or JavaScript (today: the accessibility actions) |
+| document (`bobcat-main`) | `Document`, the realm | pushes DOM operations at the change funnels while observed; sends the batch, a newly committed frame and changed scroll offsets at the end of each settled entry; one snapshot on attach; holds the observer thread's link while a view is observed; answers requests that need the document or JavaScript (today: the accessibility actions) |
 | observer (`bobcat-observer`) | one `Mirror` per observed view, the consumers' state | applies batches; joins the mirror with the committed frame; derives accessibility updates; later, hosts the devtools protocol |
-| embedder | `Painter`, the platform adapters | applies `accesskit::TreeUpdate`s; forwards assistive-technology actions |
+| embedder | `Painter`, the platform adapters | starts the observer thread when a view gets its first consumer and the group has none; applies `accesskit::TreeUpdate`s; forwards assistive-technology actions |
 
 The observer thread exists only while a view of its group has a consumer
 (accessibility active; later, a devtools frontend attached). With no
 consumer there is no thread, no channel, no mirror, and the document does no
 observation work beyond one branch at each funnel and one `Option` test in
 `settle_entry`. As built in stage 4 (`crates/bobcat-core/src/observer/`,
-`crates/bobcat-core/docs/accessibility.md`): the group's `ObserverGroup` on
-`bobcat-main` spawns `bobcat-observer` at the first attach and joins it when
-the last attached view lets go or the group ends; a panic on it is reported
-to every attached view as `EngineEvent::Panicked`.
+`crates/bobcat-core/docs/accessibility.md`): the group's `ObserverHome` on
+the embedder thread starts `bobcat-observer` when a view is activated and no
+link to a running thread is alive, and holds that thread only weakly; each
+observed view on `bobcat-main` holds an `ObserverLink`, and the thread is
+joined when the last link is dropped. The embedder thread starts it, as it
+starts the group's other threads, because on wasm32 a thread is a Web Worker
+created by the Worker that asks for it, and `bobcat-main`, which never
+returns to its event loop, cannot start one. A panic on the observer thread
+is reported to every attached view as `EngineEvent::Panicked`.
 
 ## Document part: DOM operations
 
@@ -99,8 +104,8 @@ Vocabulary (exact types are the implementer's; these are the facts carried):
 **Interest.** An observation carries what its consumers read: all attributes
 or a set of names, a set of listener names, a mask of state bits. An
 attribute, listener or state outside the interest produces no operation.
-Lynx names (`accessibility-label`, `tap`, …) are passed in by `bobcat-core`;
-`terminus` holds none. Changing the interest is a new observation: the caller
+The Lynx name passed in by `bobcat-core` is the `tap` listener; `terminus`
+holds no Lynx name. Changing the interest is a new observation: the caller
 calls `Document::observe` with the new interest, which replaces the old one
 and its log, and the next batch it takes is the new observation's snapshot.
 
@@ -254,8 +259,11 @@ for a record nothing reads any more.
 
 ## Accessibility on the observer thread
 
-A pure derivation over (`Mirror`, committed frame, scroll offsets, host
-semantics), built in stage 3. It never reads a `Document`.
+A pure derivation over (`Mirror`, committed frame, scroll offsets), built in
+stage 3. It never reads a `Document`. A host's vocabulary reaches it as DOM
+data (ruling 2026-12-09): its activation event names, given once to
+`AccessibilityTree::new`, and the `role` attribute its element definitions
+write on their own elements.
 
 **Nodes.** Every element box and anonymous block box of the frame's box tree
 that lies inside the scroll windows (below) is one node, identified by the
@@ -282,7 +290,8 @@ inline descendant of it is visible.
 | Fact | PR #581 read | Now |
 | --- | --- | --- |
 | rendered children, their order | flat tree + computed `display` | box tree |
-| host semantics | `AccessibilityHost::semantics(&Document, NodeId)` | a host trait over a `MirrorNode` that answers the role of its tag and whether it is activatable; the WAI-ARIA attributes (`role`, `aria-label`, `aria-hidden`, `aria-disabled`, `aria-selected`, `aria-valuetext`, `aria-roledescription`) are read by `terminus` from the mirror node |
+| host semantics | `AccessibilityHost::semantics(&Document, NodeId)` | DOM data on the mirror node, with no host callback: a default role is a `role` attribute the host's element definition writes on its element at construction, and an element is activatable when it has a listener of one of the activation names the host gives `AccessibilityTree::new`; the WAI-ARIA attributes (`role`, `aria-label`, `aria-hidden`, `aria-disabled`, `aria-selected`, `aria-valuetext`, `aria-roledescription`) are read by `terminus` from the mirror node |
+| scroll view | the tag `scroll-view` | a box whose `ScrollSlot` is user-scrollable on an axis (`overflow: hidden` is a scroll container that is not) |
 | `visibility` | computed style | a flag on the box |
 | a paragraph's text | `paragraph_source_text` | the mirror text of the text-node boxes under the box, in box order; a box with CSS `content` text carries that text in the box tree |
 | editing host, its type, its value | `is_editing_host`, `InputType::parse`, `host_value` | mirror attributes `contenteditable` and `type`; the text of the mirror node's text-node children |
@@ -291,8 +300,9 @@ inline descendant of it is visible.
 | rectangle | `bounding_client_rect` | `CommittedFrame::box_rects` |
 | scroll offset and range | `scroll_box` | the box's `ScrollSlot` and the offsets the caller passes |
 
-`terminus` adds what it reads itself (`contenteditable`, `type`, the seven
-ARIA attributes, the two state bits) to the interest the host asks for.
+`AccessibilityTree::interest` is the listeners of the activation names plus
+what `terminus` reads itself (`contenteditable`, `type`, the seven ARIA
+attributes, the two state bits).
 
 **Rules kept from PR #581.** Generic elements stay as `GenericContainer`;
 `visibility` other than `visible` keeps the node and drops its semantics;
@@ -332,7 +342,8 @@ window is sent with the row's ancestors. The root is always sent.
 **Updates.** The derivation keeps, per node, a fixed-size record (16 bytes):
 a 64-bit key over what determines the node's placement and structure (parent,
 the ids of its children, the translation, bounds and scroll values on a
-1/64 CSS px grid, whether the node clips its children, the inherited flags,
+1/64 CSS px grid, whether the node clips its children, whether its box is
+user-scrollable, the inherited flags,
 the visibility flag, the hash of its
 paragraph text), the box index, and the two flags the node's own semantics
 pass to its descendants. It keeps no `accesskit::Node` and no child list
@@ -410,7 +421,9 @@ moved.
 3. `terminus`: accessibility derivation over mirror and frame
    (`AccessibilityTree`) and its per-node rules.
 4. `bobcat-core`: the observer thread, sending batches and frames to it, the
-   Lynx semantics over mirror nodes, the embedder API, end-to-end tests.
+   Lynx semantics as DOM data (the activation event names and the `role`
+   attributes element definitions write), the embedder API, end-to-end
+   tests.
 5. `bobcat-cli`: the macOS adapter and the prompt commands.
 6. devtools: the `DOM` domain on the mirror, then the protocol on the observer
    thread, then node picking on the frame.
@@ -422,11 +435,12 @@ moved.
   notices: an update derived from an entry's batch is posted from the
   observer thread, after the notices `bobcat-main` posted in the same entry
   and possibly after those of later entries.
-- A spawn failure of `bobcat-observer`, and an activation while a trapped
-  thread is still held by another view, are reported as
-  `EngineEvent::Panicked`, which ends the view; there is no nonfatal event
-  for it. On wasm32 with `panic = "abort"`, a panic on the thread has no hook
-  reporting it, as nothing activates the thread there yet.
+- An activation while a trapped thread is still held by another view is
+  reported as `EngineEvent::Panicked`, which ends the view; there is no
+  nonfatal event for it. (A spawn failure of `bobcat-observer` is returned by
+  `LynxView::set_accessibility_active` and leaves the view running.) On
+  wasm32 with `panic = "abort"`, a panic on the thread has no hook reporting
+  it, as nothing activates the thread there yet.
 - A scroll runs the pass over every box of the frame, not only the scrolled
   container's subtree; restricting it is decided after measuring real cards.
 - One observer thread per group is assumed; wasm, where every thread is a Web
@@ -440,9 +454,9 @@ moved.
   glyph origin and box size); their rectangles need the paragraph's range
   boxes (`text_range_boxes`), which the frame does not carry.
 - Text ranges (`Role::TextRun`, character geometry) and the part of the Lynx
-  surface that is not built (`accessibility-elements`,
-  `accessibility-exclusive-focus`, `accessibility-actions`, `a11y-id`,
-  `LynxAccessibilityModule`, the UI methods and events).
+  surface that is not built (`LynxAccessibilityModule`, the UI methods and
+  events). The `accessibility-*` attributes and `a11y-id` are not supported,
+  by ruling (2026-12-09).
 - A `display: contents` element has no box and so no node; a label or role on
   it is not exposed. Browsers keep a node for it.
 - The mirror takes 284 bytes per node against the snapshot's 178; nothing has

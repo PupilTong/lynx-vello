@@ -185,6 +185,8 @@ pub(crate) enum ToMain {
     },
     Vsync(f64),
     Edit(terminus::link::editing::Command),
+    AccessibilityActive(Option<crate::observer::ObserverLink>),
+    AccessibilityAction(Box<terminus::link::accesskit::ActionRequest>),
     TextInputSource(crate::editing::TextInputSource),
     DeviceSize(crate::view::DeviceSize),
     RegisterFallbackFont(terminus::link::FontBlob),
@@ -207,6 +209,8 @@ pub(crate) enum ToMain {
     Probe(Box<dyn FnOnce(&mut LynxDocument) + Send>),
     #[cfg(test)]
     Trap(std::sync::mpsc::Sender<bool>),
+    #[cfg(test)]
+    ObserverSync(std::sync::mpsc::Sender<bool>),
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -258,6 +262,7 @@ pub(crate) enum ViewNotice {
         completion: SourceCompletion,
     },
     TextInputState(Box<terminus::link::editing::TextInputState>),
+    AccessibilityUpdate(Box<terminus::link::accesskit::TreeUpdate>),
     NativeModuleCall {
         caller: Option<WorkerKey>,
         call: u64,

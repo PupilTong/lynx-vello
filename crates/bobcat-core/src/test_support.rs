@@ -570,6 +570,17 @@ impl TestViewSpec {
         wait_for_boot(&mut engine);
         engine
     }
+
+    pub(crate) fn boot_in(self, group: &LynxGroup) -> TestEngine {
+        let (view, painter) = self.build_in(Some(group), Arc::new(NoWakeup), true);
+        let mut engine = TestEngine {
+            view,
+            painter: painter.expect("a painter was asked for"),
+            after_boot: Vec::new(),
+        };
+        wait_for_boot(&mut engine);
+        engine
+    }
 }
 
 pub(crate) fn wait_for_boot(engine: &mut TestEngine) {
