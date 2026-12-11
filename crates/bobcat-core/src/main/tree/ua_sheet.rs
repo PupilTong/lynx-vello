@@ -83,7 +83,7 @@ pub(super) fn ua_stylesheet(config: PageConfig) -> String {
     );
     let display = if config.default_display_linear {
         format!(
-            "page, view, list, list-item, {component_tags}, {BLUR_VIEW_TAG}, \
+            "page, view, list-item, {component_tags}, {BLUR_VIEW_TAG}, \
              {X_BLUR_VIEW_TAG} {{ display: linear; }}\n"
         )
     } else {
@@ -342,7 +342,7 @@ mod tests {
     }
 
     #[test]
-    fn the_display_page_config_switch_reaches_every_container_tag_but_the_scroll_view() {
+    fn the_display_page_config_switch_reaches_every_container_tag_but_the_scrollers() {
         let mut document = with_config(PageConfig {
             default_display_linear: false,
             ..PageConfig::default()
@@ -352,7 +352,7 @@ mod tests {
 
         for (tag, container) in CONTAINER_TAGS.iter().zip(containers) {
             let style = style_of(&document, container);
-            let expected = if *tag == "scroll-view" {
+            let expected = if matches!(*tag, "scroll-view" | "list") {
                 Display::Linear
             } else {
                 Display::Flex

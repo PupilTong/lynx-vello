@@ -18,6 +18,7 @@ use stylo::selector_parser::PseudoElement;
 use stylo::servo_arc::Arc;
 use stylo::shared_lock::{Locked, SharedRwLock};
 use stylo::stylesheets::UrlExtraData;
+use stylo::values::computed::Display;
 use stylo_atoms::Atom;
 use stylo_dom::ElementState;
 
@@ -135,7 +136,7 @@ impl NodeFlags {
     const CONTAINER_TIMING_IGNORE: u16 = 1 << 9;
     const SELF_OR_ANCESTOR_HAS_CONTAINER_TIMING: u16 = 1 << 10;
     const SVG_NAMESPACE: u16 = 1 << 13;
-    const LYNX_LINEAR: u16 = 1 << 14;
+    const USED_DISPLAY: u16 = 1 << 14;
     const CUSTOM_STATE: u16 = 0b11 << Self::CUSTOM_STATE_SHIFT;
     const CUSTOM_STATE_SHIFT: u16 = 11;
 
@@ -401,8 +402,8 @@ impl<T> Node<T> {
         self.refresh_basis_free();
     }
 
-    pub(crate) fn mark_lynx_linear(&mut self) {
-        self.flags.set(NodeFlags::LYNX_LINEAR, true);
+    pub(crate) fn mark_used_display(&mut self) {
+        self.flags.set(NodeFlags::USED_DISPLAY, true);
         self.refresh_basis_free();
     }
 
@@ -967,8 +968,14 @@ impl<T> Node<T> {
         self.flags.get(NodeFlags::LYNX_TEXT)
     }
 
-    pub(crate) fn is_lynx_linear(&self) -> bool {
-        self.flags.get(NodeFlags::LYNX_LINEAR)
+    #[inline]
+    pub(crate) fn used_display(&self, display: Display) -> Display {
+        if !self.flags.get(NodeFlags::USED_DISPLAY) {
+            return display;
+        }
+        self.custom_definition
+            .and_then(|definition| self.arenas().used_display(definition))
+            .map_or(display, |rule| rule.of(display))
     }
 
     pub(crate) fn set_placeholder_pseudo(&mut self, on: bool) -> bool {

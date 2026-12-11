@@ -296,11 +296,16 @@ the semantics are stylo's.** Everything below refines that sentence.
     stays `!important`-free. Component behaviors web-elements enforces via
     `!important` (e.g. `scroll-view { display: flex !important }`) are
     instead owned by the layout engine's element policy, not fought out in
-    the cascade. Since 2026-12-11 (user ruling) a `scroll-view` is a linear
-    container by its element kind (`CustomElement::is_lynx_linear`) under
-    every `display` but `none` and `contents`, as a `text` is a paragraph by
-    its kind: native lays out every scroller linear unless its display is
-    `none` (`lynx/core/renderer/starlight/style/layout_computed_style.cc:78-84`).
+    the cascade. Since 2026-12-11 (user rulings) a `scroll-view` lays out
+    linear under every `display` but `none` and `contents`, and a `list`
+    under every `display` but those and `grid`/`grid-lanes`, which its
+    `flow`/`waterfall` UA rules write: native lays out every scroller linear
+    unless its display is `none`
+    (`lynx/core/renderer/starlight/style/layout_computed_style.cc:78-84`), and
+    its platform list places a list's cells by `list-type`. Each rule is the
+    tag definition's `UsedDisplay` (`CustomElement::used_display`), which
+    terminus applies after the cascade as HTML's button layout lets an
+    element choose its box's layout; the tags and modes are bobcat-core's.
     The rejected alternative, a UA `display: linear !important`, would also
     have outranked an author `display: none` and every UA rule that hides an
     element's children.
@@ -308,9 +313,9 @@ the semantics are stylo's.** Everything below refines that sentence.
     *The exceptions* started as the paragraph's. They are spent on structural
     facts the layout reads from computed values — an axis, a size, a
     position — that no author rule may move, never on defaults the cascade is
-    *choosing*. A layout mode an element always has goes to its element kind
-    instead, as above, so that `display: none` still removes the box. The set
-    is pinned by
+    *choosing*. A layout mode an element always has goes to its
+    definition's `UsedDisplay` instead, as above, so that `display: none`
+    still removes the box. The set is pinned by
     `the_ua_sheet_is_important_free_apart_from_the_recorded_exceptions`, which
     fails on any new important declaration until it earns the same argument.
 
@@ -878,13 +883,18 @@ and §D.16 with what the wire format actually permits.)*
     - **Per-attribute UA `display` rules select the layout mode.**
       `list[list-type="flow"] { display: grid }` and
       `list[list-type="waterfall"] { display: grid-lanes }` are plain
-      declarations, so an author `display` on the list overrides them — the
-      sheet may not use `!important` (§D.15). This resolves the second of the
-      two decisions left open by the grid-lanes path assessment in
-      [tracking/deviations.md](tracking/deviations.md); a list with no
-      `list-type` still takes its display from `defaultDisplayLinear` like
-      every other container but `scroll-view` (§D.15), so the 2026-08-21
-      "one rule, one switch" decision is untouched for the list.
+      declarations — the sheet may not use `!important` (§D.15). This
+      resolves the second of the two decisions left open by the grid-lanes
+      path assessment in [tracking/deviations.md](tracking/deviations.md).
+      Since 2026-12-11 (user ruling) the list's `UsedDisplay` keeps `grid`
+      and `grid-lanes` and lays every other display but `none` and
+      `contents` out linear, and a plain `list { display: linear }` sits
+      outside the `defaultDisplayLinear` switch: an author `display` reaches
+      the layout only as `none`, `contents`, `grid` or `grid-lanes`. So an
+      author `display: flex` on a flow list gives a linear list, where
+      native's platform list would still place it in columns. Until that day
+      a list without `list-type` took its display from `defaultDisplayLinear`
+      (the 2026-08-21 "one rule, one switch" decision).
     - **The span count defaults to `1`, not web-core's `0`**, because
       `repeat(0, 1fr)` is an invalid track list and would drop the
       declaration outright. The UA reads `span-count` with `column-count` as

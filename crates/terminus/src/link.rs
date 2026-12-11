@@ -50,7 +50,7 @@ pub use crate::style::script_animation::{
     AnimationError, EffectTiming, FillMode, PlaybackDirection, ScriptAnimationId, ScriptKeyframe,
 };
 pub use crate::svg::image::VectorDocument;
-pub use crate::tree::custom::{CustomElement, MethodCall, MethodError, MethodOutcome};
+pub use crate::tree::custom::{CustomElement, MethodCall, MethodError, MethodOutcome, UsedDisplay};
 pub use crate::tree::document::{Document, NodeId};
 pub use crate::tree::footprint::MemoryFootprint;
 #[doc(hidden)]

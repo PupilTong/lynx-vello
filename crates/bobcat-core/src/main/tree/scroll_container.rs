@@ -6,15 +6,17 @@
 //! [`super::list`], one module per tag, and it shares this module's method
 //! and threshold-event code.
 //!
-//! A scroll-view is a linear container by its element kind
-//! (`CustomElement::is_lynx_linear`) under every `display` but `none` and
+//! A scroll-view lays out linear under every `display` but `none` and
 //! `contents`, as in native, where every scroll-view is marked a scroller and
-//! Starlight lays a scroller out linear unless its display is `none`. The UA's
-//! plain `display: linear`, outside the `defaultDisplayLinear` switch, makes
-//! the computed value agree; an author `display` changes that value and not
-//! the layout. web-core pins the mode with author-origin `!important`, under
-//! which a `display: none` without `!important` leaves the scroll-view shown;
-//! here it hides it, as native does (user ruling, 2026-12-11).
+//! Starlight lays a scroller out linear unless its display is `none`. The rule
+//! is this definition's `UsedDisplay`, which terminus applies after the
+//! cascade, as HTML's button layout lets an element choose its box's layout;
+//! terminus holds no Lynx tag. The UA's plain `display: linear`, outside the
+//! `defaultDisplayLinear` switch, makes the computed value agree; an author
+//! `display` changes that value and not the layout. web-core pins the mode
+//! with author-origin `!important`, under which a `display: none` without
+//! `!important` leaves the scroll-view shown; here it hides it, as native
+//! does (user ruling, 2026-12-11).
 //!
 //! A method moves the scrolling axis alone and keeps the other axis's
 //! offset; native writes 0 there, which is the same offset on a scroller
@@ -51,8 +53,10 @@ use rustc_hash::FxHashMap;
 use serde_json::{Map, Value};
 use terminus::link::event::ElementEvent;
 use terminus::link::scroll::{ScrollBehavior, ScrollBox, SnapAxis, SnapPoint};
+use terminus::link::stylo::values::computed::Display;
 use terminus::link::{
-    CustomElement, MethodCall, MethodError, MethodOutcome, NodeId, Point2D, Rect, Size2D, Vector2D,
+    CustomElement, MethodCall, MethodError, MethodOutcome, NodeId, Point2D, Rect, Size2D,
+    UsedDisplay, Vector2D,
 };
 
 use super::{ComponentEvents, InvalidParams, LynxDocument, element_child, is_truthy};
@@ -116,8 +120,11 @@ struct ScrollView {
 }
 
 impl CustomElement<()> for ScrollView {
-    fn is_lynx_linear(&self) -> bool {
-        true
+    fn used_display(&self) -> Option<UsedDisplay> {
+        Some(UsedDisplay {
+            keeps: &[],
+            otherwise: Display::Linear,
+        })
     }
 
     fn observed_events(&self) -> &'static [&'static str] {
