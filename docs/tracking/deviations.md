@@ -2522,6 +2522,24 @@ consequential choice about whether to follow the spec or the quirk.
   - A removed placeholder is not handed to `enqueueComponent`, since no cell
     was built for it; ReactLynx's `enqueueComponent` returns early for a sign
     it never issued anyway.
+  - A `<list-item defer>` cell does not take its placeholder's place.
+    ReactLynx's `componentAtIndex` answers a `Promise` for it (`undefined` in
+    a production build) and, once the background thread has rendered the
+    item, appends the cell to the list itself and flushes it with
+    `{operationID, elementID, listID}`
+    (`lynx-stack/packages/react/runtime/src/snapshot/list/list.ts`). That
+    flush is not handled, so the deferred cell is appended at the list's
+    end, as it was before placeholders were size-contained (2026-12-11), and
+    as web-core, whose `__FlushElementTree` reads no `listID`, leaves it
+    too. The placeholder stays where it was and carries
+    `l-list-unanswered`, which `__GetAttributeNames` and selectors see;
+    `buildCell` writes it on every placeholder whose `componentAtIndex`
+    answers no number or throws. It takes away the size containment that
+    holds a revealed placeholder at its estimate
+    (`crates/bobcat-core/docs/element-papi.md`), so once revealed the
+    placeholder collapses to 0 and the relevance region goes on to the
+    placeholders after it: `componentAtIndex` is asked for every item the
+    list can bring into the region, which is web-core's end state.
   - Native's `list` builds cells the same way, from its layout's preload
     window, and also recycles them; recycling (`enqueueComponent` when a cell
     leaves, a reuse pool) is not built here.

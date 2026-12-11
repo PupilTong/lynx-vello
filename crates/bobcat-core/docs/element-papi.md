@@ -158,10 +158,23 @@ another layout, build and relevance pass for each pair of them up to the pass
 limit. With it, a commit reveals only the placeholders its region holds at
 their estimates, and each keeps that size until its cell replaces it. The rule
 reaches no element the card built: `buildCell` puts the card's cell in the
-placeholder's place and strips `l-list-placeholder` from it. A batch with
-removals reads the list's children once, so it is linear in the list's
-length. `updateAction` is
-ignored and `componentAtIndexes` is filed and never called, as in web-core.
+placeholder's place and strips `l-list-placeholder` from it. Nor does it
+reach a placeholder whose `componentAtIndex` answered no number or threw:
+`buildCell` writes `l-list-unanswered` on that one (for a throw, before the
+exception goes on), and the size containment is the rule for
+`[l-list-placeholder]:not([l-list-unanswered])` alone, so once revealed it
+collapses to 0 and the region goes on to the placeholders after it, which
+are asked for their cells in turn. That is ReactLynx's `<list-item defer>`:
+its `componentAtIndex` answers a `Promise` (`undefined` in a production
+build, `snapshot/list/list.ts`) and, once the background thread has
+rendered the item, appends the cell to the list and flushes it with
+`{operationID, elementID, listID}`. That flush is not handled here, so a
+deferred cell stays at the list's end, as it did before placeholders were
+size-contained; held at their estimates, the deferred placeholders of a
+list's first screen would reveal none after them and leave it blank. A batch
+with removals reads the list's children once, so it is linear in the list's
+length. `updateAction` is ignored and `componentAtIndexes` is filed and never
+called, as in web-core.
 Cell *recycling* — a pool, a window, `enableReuseNotification` — remains part
 of the unimplemented list surface.
 

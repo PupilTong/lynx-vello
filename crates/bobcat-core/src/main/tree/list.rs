@@ -40,7 +40,9 @@
 //!
 //! Under `l-lazy-cells` an unbuilt cell is told apart by `l-list-placeholder`
 //! rather than by `:empty`, so an empty built cell (`<list-item />`) keeps
-//! its measured size instead of snapping back to its estimate.
+//! its measured size. A placeholder is size-contained at its estimate unless
+//! it carries `l-list-unanswered`, written when `componentAtIndex` built no
+//! cell for it: that one collapses once revealed and lets the next ones in.
 //!
 //! Sticky cell attributes match the value `"true"` rather than presence,
 //! because `__SetAttribute` stringifies a boolean. Gaps are the author's own
@@ -118,7 +120,11 @@ list[l-lazy-cells][scroll-orientation="horizontal"] > wrapper > list-item:not([l
 }
 list[l-lazy-cells] > list-item[l-list-placeholder],
 list[l-lazy-cells] > wrapper > list-item[l-list-placeholder] {
-  contain: size layout paint; overflow-anchor: none;
+  overflow-anchor: none;
+}
+list[l-lazy-cells] > list-item[l-list-placeholder]:not([l-list-unanswered]),
+list[l-lazy-cells] > wrapper > list-item[l-list-placeholder]:not([l-list-unanswered]) {
+  contain: size layout paint;
 }
 list[sticky="true"] list-item[sticky-top="true"],
 list[sticky="true"] list-item[sticky-bottom="true"] { position: sticky; z-index: 1; }
@@ -1104,6 +1110,59 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_placeholder_component_at_index_built_no_cell_for_collapses_once_revealed() {
+        let (mut document, list) = list_page("width: 200px; height: 200px");
+        document.set_attribute(list, "l-lazy-cells", "");
+        let placeholder = |document: &mut LynxDocument, parent: NodeId, unanswered: bool| {
+            let placeholder = cell(document, parent, "");
+            document.set_attribute(placeholder, "l-list-placeholder", "");
+            document.set_attribute(placeholder, "estimated-main-axis-size-px", "50");
+            if unanswered {
+                document.set_attribute(placeholder, "l-list-unanswered", "");
+            }
+            placeholder
+        };
+        let unanswered = placeholder(&mut document, list, true);
+        let waiting = placeholder(&mut document, list, false);
+        let wrapper = element_under(&mut document, list, "wrapper", "");
+        let wrapped_unanswered = placeholder(&mut document, wrapper, true);
+        let wrapped_waiting = placeholder(&mut document, wrapper, false);
+        assert!(document.render());
+
+        for (placeholder, contain) in [
+            (unanswered, "layout paint"),
+            (wrapped_unanswered, "layout paint"),
+            (waiting, "size layout paint"),
+            (wrapped_waiting, "size layout paint"),
+        ] {
+            assert_eq!(value(&document, placeholder, "contain"), contain);
+            assert_eq!(value(&document, placeholder, "overflow-anchor"), "none");
+        }
+        let placeholders = [unanswered, waiting, wrapped_unanswered, wrapped_waiting];
+        let revealed: Vec<_> = document
+            .take_content_visibility_changes()
+            .into_iter()
+            .filter(|change| !change.skipped)
+            .map(|change| change.node)
+            .collect();
+        assert!(
+            placeholders.iter().all(|p| revealed.contains(p)),
+            "every placeholder is revealed"
+        );
+        assert_eq!(
+            placeholders.map(|p| rect(&document, p)),
+            [
+                (0.0, 0.0, 200.0, 0.0),
+                (0.0, 0.0, 200.0, 50.0),
+                (0.0, 50.0, 200.0, 0.0),
+                (0.0, 50.0, 200.0, 50.0),
+            ],
+            "a revealed placeholder that got no cell collapses, one still waiting for its \
+             cell keeps its estimate",
+        );
     }
 
     #[test]

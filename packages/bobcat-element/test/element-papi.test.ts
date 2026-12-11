@@ -6054,6 +6054,8 @@ describe("update-list-info fill-ahead", () => {
     // 7 answers nothing: 8 and 9 are not asked; the run before still runs.
     expect(builtIndices(calls)).toEqual([5, 6, 7, 3]);
     expect(__GetChildren(list)[7]).toBe(placeholders[7]);
+    expect(mock.getAttribute(__GetElementUniqueID(placeholders[7]!), "l-list-unanswered")).toBe("");
+    expect(mock.getAttribute(__GetElementUniqueID(placeholders[8]!), "l-list-unanswered")).toBe(null);
   });
 
   it("reads nothing for a later reveal of a placeholder the fill already built", async () => {
@@ -6259,6 +6261,40 @@ describe("update-list-info placeholders without handles", () => {
     );
     expect(mock.named("removeElement")).toEqual([]);
     expect(childIdsOf(list)).toEqual([...ids.slice(0, 3), ...cellIds.slice(3, 9), ids[9]]);
+  });
+
+  it("marks a placeholder whose componentAtIndex answers no number or throws", async () => {
+    const { list, enqueueComponent } = listFixture(0);
+    // ReactLynx's `<list-item defer>` answers a `Promise`, `undefined` in a
+    // production build, and throws when it is asked again while pending.
+    const answers: (() => unknown)[] = [
+      () => undefined,
+      () => Promise.resolve(7),
+      () => {
+        throw new Error("componentAtIndex was called on a pending deferred list item");
+      },
+    ];
+    __SetAttribute(list, "update-list-info", {
+      insertAction: Array.from({ length: 4 }, (_, position) => ({ position })),
+      removeAction: [],
+    });
+    __UpdateListCallbacks(
+      list,
+      (_list: unknown, _id: unknown, index: unknown) => answers[index as number]!(),
+      enqueueComponent,
+      null,
+    );
+    await drain();
+    const ids = childIdsOf(list);
+
+    revealId(list, ids[0]!);
+    revealId(list, ids[1]!);
+    expect(() => revealId(list, ids[2]!)).toThrow("pending deferred list item");
+
+    // Each stays in its place, and the one nobody asked for is unmarked.
+    expect(childIdsOf(list)).toEqual(ids);
+    expect(ids.map((id) => mock.getAttribute(id, "l-list-placeholder"))).toEqual(["", "", "", ""]);
+    expect(ids.map((id) => mock.getAttribute(id, "l-list-unanswered"))).toEqual(["", "", "", null]);
   });
 
   it("frees a removed placeholder that never had a handle and removes one that had", async () => {

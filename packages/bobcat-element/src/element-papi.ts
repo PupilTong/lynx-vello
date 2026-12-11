@@ -2094,6 +2094,20 @@ const LAZY_CELLS_ATTRIBUTE = "l-lazy-cells";
 const LIST_PLACEHOLDER_ATTRIBUTE = "l-list-placeholder";
 
 /**
+ * Attribute [`buildCell`] writes on a placeholder whose `componentAtIndex`
+ * answered no number or threw. The UA sheet holds a placeholder at its
+ * estimate with size containment only while it lacks this attribute
+ * (`crates/bobcat-core/src/main/tree/list.rs`), so one that got no cell
+ * collapses to 0 once revealed, and the relevance region reaches the
+ * placeholders after it: each of them is asked for its cell in turn.
+ * ReactLynx's `<list-item defer>` is such a cell: its `componentAtIndex`
+ * answers a `Promise` (`undefined` in a production build) and, once the
+ * background thread has rendered the item, appends the cell to the list
+ * itself.
+ */
+const LIST_UNANSWERED_ATTRIBUTE = "l-list-unanswered";
+
+/**
  * css-contain-2 §4.4's event, which tells this file a placeholder stopped
  * skipping.
  */
@@ -2333,7 +2347,10 @@ function buildRevealedCell(event: DispatchedEvent): undefined {
  * Builds the cell for the placeholder at `index` of `list`'s children and
  * puts it in the placeholder's place, answering the cell's sign, or
  * undefined when the list has no `componentAtIndex` or it answered no
- * number, in which case the placeholder stays.
+ * number, in which case the placeholder stays. A placeholder
+ * `componentAtIndex` answered no number for, or threw for, is marked
+ * [`LIST_UNANSWERED_ATTRIBUTE`] before this returns or the exception goes
+ * on, so it is no longer held at its estimate.
  *
  * `componentAtIndex` appends a cell it builds (ReactLynx's `list.ts:202`)
  * and answers a reused one detached. A placeholder with a handle is replaced
@@ -2355,17 +2372,24 @@ function buildCell(
   if (typeof componentAtIndex !== "function") {
     return undefined;
   }
-  const sign = componentAtIndex(
-    list,
-    listNodeId,
-    index,
-    // The operation id, which no readback here consumes, and
-    // `enableReuseNotification`, which needs the recycling pool this engine
-    // does not have. web-core passes the same two constants.
-    0,
-    false,
-  );
+  let sign: unknown;
+  try {
+    sign = componentAtIndex(
+      list,
+      listNodeId,
+      index,
+      // The operation id, which no readback here consumes, and
+      // `enableReuseNotification`, which needs the recycling pool this engine
+      // does not have. web-core passes the same two constants.
+      0,
+      false,
+    );
+  } catch (error) {
+    setAttribute(placeholderNodeId, LIST_UNANSWERED_ATTRIBUTE, "");
+    throw error;
+  }
   if (typeof sign !== "number") {
+    setAttribute(placeholderNodeId, LIST_UNANSWERED_ATTRIBUTE, "");
     return undefined;
   }
   const cell = listChildHandle(sign, "componentAtIndex answered");

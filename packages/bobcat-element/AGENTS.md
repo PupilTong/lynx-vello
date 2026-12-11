@@ -177,7 +177,12 @@ preventing empty built `<list-item />` cells from snapping back to `100cqh`
 or their estimate. On `contentvisibilityautostatechange`, revealed placeholders
 (`skipped: false`) build their cells through `componentAtIndex` and
 `fillAround` (and `buildCell` strips `l-list-placeholder`), detaching the
-listener once all placeholders are built (`countPlaceholders === 0`).
+listener once all placeholders are built (`countPlaceholders === 0`). A
+placeholder whose `componentAtIndex` answers no number or throws keeps its
+place and gets `l-list-unanswered` from `buildCell`, under which the UA
+sheet does not size-contain it, so it collapses once revealed and the
+region reaches the placeholders after it (ReactLynx's `<list-item defer>`;
+`crates/bobcat-core/docs/element-papi.md`).
 
 A placeholder has no handle until script is handed it. A batch's
 placeholders come from one host call, `createPlaceholders(list, positions,
