@@ -473,7 +473,10 @@ document into an owned `Send + Sync` value, so a resource fetcher can parse
 off the document's thread. The prologue (`with_xml`) takes UTF-8 only,
 parses with `roxmltree` (DTDs allowed) and fails with an `XmlError`. Nothing
 bounds element nesting before `roxmltree`, which from 0.21.2 parses nested
-elements in a loop, so the stack it uses does not grow with the depth
+elements in a loop, so the stack it uses does not grow with the depth. The
+memory the parse takes is not bounded by the size of the bytes: `roxmltree`
+copies the namespace bindings in scope into each element that declares one,
+and with DTDs allowed it expands an internal entity at every reference
 (`docs/svg-dom-design.md`, "Element nesting is bounded after the XML
 parse"). One walk, at most `MAX_NESTING` levels deep,
 keeps the elements whose

@@ -41,11 +41,16 @@ accesskit_consumer = "0.39"
 accesskit_winit = { version = "0.34.3", default-features = false, features = ["rwh_06"] }
 app_units = "0.7"
 axum = "0.8.9"
+# The version rkyv 0.7 checks an archive with: held with rkyv (AGENTS.md,
+# Dependency policy).
 bytecheck = "0.6"
 bytes = "1"
 cc = "1"
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 cssparser = "0.38"
+# Held at 5, the major of the cargo-codspeed CI installs. 6 runs each
+# benchmark of a simulation or memory build in its own process, which moves
+# those values against every baseline.
 divan = { package = "codspeed-divan-compat", version = "5" }
 euclid = "0.22"
 flume = { version = "0.12", default-features = false, features = ["async"] }
@@ -68,11 +73,17 @@ markup5ever_rcdom = "0.40"
 # accelerates that writer's escaping.
 pulldown-cmark = { version = "0.13", default-features = false }
 # Bare URL and email autolinking for `<markdown>`, markdown-it's `linkify`.
-linkify = "0.12"
+# Held at 0.11: 0.12 takes a bracketed group right after a host into the link
+# (`https://example.com[1]`, `a@b.com[1]`), which linkify-it does not; 0.11
+# links no IPv6-literal host.
+linkify = "0.11"
+# Held at 0.13: docs/tracking/web-text-test-replication.md, "Parley 0.14, not taken".
 parley = { version = "0.13", default-features = false, features = [
     "std",
     "system",
 ] }
+# Named only to turn on `nightly` in the copy parking_lot 0.12 uses, so it
+# stays at that copy's 0.9.
 parking_lot_core = { version = "0.9", features = ["nightly"] }
 pollster = "1"
 png = "0.18"

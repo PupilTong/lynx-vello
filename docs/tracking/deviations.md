@@ -4048,8 +4048,21 @@ consequential choice about whether to follow the spec or the quirk.
     `ftp://` and e-mail addresses are; `javascript:`, `vbscript:`, `file:`
     and non-image `data:` destinations are refused and stay text. Not
     replicated: scheme-relative `//host` autolinks (markdown-it links them),
-    and punycode for non-ASCII hosts (an `href` keeps the host
-    percent-encoded).
+    punycode for non-ASCII hosts (an `href` keeps the host
+    percent-encoded), IPv6-literal hosts (linkify-it links
+    `http://[::1]:8080/x` and `https://[2001:db8::1]/`; the `linkify` crate
+    0.11 finds no link in either), and the end of a link at a non-breaking
+    space: linkify-it ends `https://example.com` + U+00A0 + `more` before
+    the U+00A0, while the `linkify` crate 0.11 takes the U+00A0 and `more`
+    into the link (`href` `https://example.com%C2%A0more`). linkify 0.12
+    ends the link at the U+00A0 too and finds IPv6-literal hosts, whose
+    `href` would still differ from linkify-it's (`normalize_link`, in
+    `crates/bobcat-core/src/main/tree/markdown/parse.rs`, percent-encodes
+    the brackets: `http://%5B::1%5D:8080/x`), but it takes a bracketed
+    group right after a host into the link (`https://example.com[1]`,
+    `a@b.com[1]`) and no longer links `http://1.2.3.4[5]`, where
+    linkify-it links the host and leaves the brackets as text, so the root
+    `Cargo.toml` holds the crate at 0.11.
   - *Deferred* (no reference behavior is approximated): the typewriter
     animation and its attributes, events and the `typewriterCursor` style
     (over the document's component timers, `Autoplays`, PR #408, as a

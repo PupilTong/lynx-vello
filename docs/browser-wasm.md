@@ -820,7 +820,9 @@ ZIP-root paths. Relative resources resolve from the entry's directory; matching
 absolute URLs also use the registry, while other URLs follow the embedder's
 ordinary transport policy. The shared decoder enforces 64 MiB compressed,
 128 MiB actual decompressed output and 4096 entries, rejecting unsafe paths,
-duplicates and symlinks. Stored/deflated, single-disk ZIPs are supported;
+duplicates and symlinks. An entry whose output passes the uncompressed size it
+declares fails the decode with `ZipSourceError::Read` (zip 9.0.1 and later,
+zip-rs/zip2#1022). Stored/deflated, single-disk ZIPs are supported;
 ZIP64 archive directories are outside this bounded package format.
 
 Each browser page receives a separate `Resources::new_scope()`. Registrations

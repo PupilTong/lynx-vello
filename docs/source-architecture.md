@@ -237,8 +237,12 @@ The parser accepts stored/deflated single-disk ZIPs, with 64 MiB compressed,
 128 MiB actual expanded output and 4096 entries. It bounds central-directory
 metadata before the ZIP dependency builds its index, rejects duplicate names
 before that index can deduplicate them, validates UTF-8 relative paths, rejects
-symlinks and verifies each member through the ZIP reader's CRC check. ZIP64
-archive directories are not accepted under this small-package contract.
+symlinks and verifies each member through the ZIP reader's CRC check. Since
+zip 9.0.1 the ZIP reader also fails a read once an entry's output passes the
+uncompressed size the entry declares (zip-rs/zip2#1022), so
+`ZipSource::decode` (`crates/bobcat-source/src/archive.rs:55-97`) returns
+`ZipSourceError::Read` for such an entry. ZIP64 archive directories are not
+accepted under this small-package contract.
 
 Registration lasts for the view's lifetime rather than just script boot,
 because images can be requested later. `Resources::new_scope` gives a replacement

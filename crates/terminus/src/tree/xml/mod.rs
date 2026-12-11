@@ -6,8 +6,11 @@
 //! Element nesting is bounded after `roxmltree` parses, not before: from
 //! 0.21.2 it parses nested elements in a loop, so the stack it uses does not
 //! grow with the depth, and the walk keeps no element deeper than
-//! [`MAX_NESTING`] (`docs/svg-dom-design.md`, "Element nesting is bounded
-//! after the XML parse").
+//! [`MAX_NESTING`]. The memory the parse takes is not bounded by the size of
+//! the bytes: `roxmltree` copies the namespace bindings in scope into each
+//! element that declares one, and expands an internal entity at every
+//! reference (`docs/svg-dom-design.md`, "Element nesting is bounded after the
+//! XML parse").
 //!
 //! The walk keeps only what the tree can represent: elements in a namespace
 //! the tree has elements for, attributes in no namespace (and `xml:` and

@@ -48,8 +48,11 @@ Subsystems:
   (`tree/xml/markup.rs`) reads
   bytes into an owned `Send + Sync` value (`with_xml`: UTF-8, `roxmltree`;
   nothing bounds element nesting before `roxmltree`, which from 0.21.2 parses
-  it without recursing once per level: `docs/svg-dom-design.md`, "Element
-  nesting is bounded after the XML parse"). The walk keeps no
+  it without recursing once per level, and nothing bounds the memory the
+  parse takes, since `roxmltree` copies the namespace bindings in scope into
+  each element that declares one and expands an internal entity at every
+  reference: `docs/svg-dom-design.md`, "Element nesting is bounded after the
+  XML parse"). The walk keeps no
   element deeper than `MAX_NESTING`. It keeps the elements of the namespaces the tree
   has elements for that XML builds (`XmlNamespace`: SVG only), an element in
   no namespace read in `unqualified` or dropped when that is `None`, any
@@ -447,7 +450,13 @@ Subsystems:
   device-free replays (`StripScene` and
   `render::sparse::canvas::encode`) to `Glyphs` / `GlyphScene` (`GlyphMask` and
   `GlyphBitmaps` in the bitmap table, since `vello_gpu` draws no pixmap image),
-  with per-font table flags cached in `Replay`. A bitmap paint is an
+  with per-font table flags cached in `Replay`. `vello_common` 0.5 packs the
+  atlas pages in shelves where 0.4 used guillotine packing, and shelf packing
+  takes more pages: one more for complicated-text at DPR 2 and 3, and 19
+  against 18 for a CJK article scrolled 600 px every two frames at DPR 3,
+  past the wasm32 cap of 16 with either packer. Raising the wasm32 cap is an
+  open decision for the user (`docs/text-rendering-research.md`, 2026-12-12
+  update). A bitmap paint is an
   `ImageRef`: the `ImageDescriptor` an upload is keyed on, and pixels that are
   held, lent (a weak blob — what a painter's per-commit table hands a composed
   list and a filter bake, so neither keeps a bitmap alive) or only uploaded;

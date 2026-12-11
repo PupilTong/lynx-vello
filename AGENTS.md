@@ -134,7 +134,11 @@ All crates should track the **latest available versions** — **except `rkyv`,
 pinned to `0.7`** (see `[workspace.dependencies]` in the root `Cargo.toml`)
 because the `.web.bundle` `StyleInfo` section is a previously-serialized rkyv
 0.7 wire format produced by existing `web-core` bundles; we must stay able to
-decode those without a forward-compat break. `/Users/akiwah/repos/paws-libs/Paws`'s
+decode those without a forward-compat break. Any other crate held below its
+newest release carries the reason in a comment at its entry in the root
+`Cargo.toml`'s `[workspace.dependencies]` (today `bytecheck` 0.6, which goes
+with `rkyv`, `codspeed-divan-compat` 5, `linkify` 0.11, `parking_lot_core`
+0.9, `parley` 0.13 and `wgpu` 30). `/Users/akiwah/repos/paws-libs/Paws`'s
 `Cargo.toml` (an actively maintained sibling project on `stylo`/`parley`) is a
 useful signal for currently-compatible versions of those libraries.
 
@@ -279,8 +283,10 @@ section is the only place the absolute paths are spelled out.
   frame cost under it (measured), where the ecosystem's answer lives (`glifo`,
   now in `vello_gpu`, formerly `vello_hybrid`), and why `glyphon` and a
   hand-rolled atlas are both ruled out. Its 2026-11 update records the switch
-  to `vello_gpu` with glifo's glyph atlas cache left off: glyphs still draw as
-  outlines every frame, so the useful contribution is evidence, not a cache.
+  to `vello_gpu`; since its 2026-12 update eligible glyph runs go through
+  glifo's glyph atlas and other runs draw as outlines. Its 2026-12-12 update
+  records the shelf packing of `vello_common` 0.5's atlas pages, the pages it
+  takes, and the cost of a failed allocation at the cap.
 - `docs/still-ahead.md` — what the runtime layer does not implement yet, each
   item with the code that would host it.
 - `docs/testing.md` — see Testing below.

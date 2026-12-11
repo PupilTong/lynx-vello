@@ -488,14 +488,17 @@ Not reproduced, as parley's own change:
 
 The API port is small: `StyleRunBuilder::push_style` takes a `parent`
 (`None` is what 0.13 did), `LayoutContext::style_run_builder` takes no text,
-and `InlineBox` has no `kind`. With it, every `seldon` test passes but two,
-both on behaviour 0.14 corrects: a box that starts between the two regional
-indicators of one flag keeps the opportunity between the flags after it (the
-last approximation listed in `crates/seldon/src/text/inline/edge.rs`), and
-trailing white space of left-to-right text in a right-to-left paragraph is
-reset to the paragraph level and hangs at the end edge (UAX #9 L1, the limit
-recorded in `docs/tracking/deviations.md` with
-`an_rtl_container_sets_the_paragraph_level`).
+and `InlineBox` has no `kind`. With it, every `seldon` test passes but
+three. Two are on behaviour 0.14 corrects: a box that starts between the two
+regional indicators of one flag keeps the opportunity between the flags
+after it (the last approximation listed in
+`crates/seldon/src/text/inline/edge.rs`), and trailing white space of
+left-to-right text in a right-to-left paragraph is reset to the paragraph
+level and hangs at the end edge (UAX #9 L1, the limit recorded in
+`docs/tracking/deviations.md` with
+`an_rtl_container_sets_the_paragraph_level`). The third is
+`a_box_s_edges_keep_their_advance_inside_arabic_text`, on the change that
+holds 0.14 back (below).
 
 What holds it back: 0.14 applies no letter-spacing inside a run of a cursive
 script (CSS Text 4 §8.2.1; Arabic, Syriac, N'Ko, Mongolian and three more),
@@ -504,7 +507,19 @@ Arabic text it joins the Arabic run and its advance, written as
 letter-spacing, is dropped. On Ahem, `ب` + a box with 10px start and end
 edges around `بب` + `ب` lays out 60px wide on 0.13 and 40px on 0.14; with
 spaces around the box, 80px and 60px. Taking 0.14 needs another way to give
-an edge its advance in cursive text.
+an edge its advance in cursive text. The 0.13 widths are asserted by
+`a_box_s_edges_keep_their_advance_inside_arabic_text` in
+`crates/seldon/tests/inline_boxes.rs`.
+
+Two more facts about taking it. parley, parley_engine, parley_data,
+parley_emoji and fontique 0.14 and parlance 0.1.2 declare
+`rust-version = "1.96"`, and the workspace declares 1.95. And taking 0.14
+removes read-fonts 0.46 and skrifa 0.49 from the lockfile
+(`cargo update -p parley --dry-run` with the requirement at 0.14): only
+parley 0.13 needs them (parley_engine 0.13 reads fonts with skrifa 0.49,
+fontique 0.13 and harfrust 0.15 with read-fonts 0.46), while parley 0.14
+depends on no skrifa, and its fontique 0.14 and harfrust 0.16 use read-fonts
+0.47, the version skrifa 0.50 (glifo, terminus) uses.
 
 ### D. Paint — closed
 
