@@ -20,7 +20,7 @@ integration tests, benchmarks and examples — names an item as
 `terminus::link::painter::Painter`, `terminus::link::html::dialog::show_modal`).
 The link re-exports each item by name, in submodules that keep the crate's
 module names (`accessibility`, `devtools`, `editing`, `event`, `input`, `layout`,
-`observe`, `render`, `scroll`, `html`, `painter`) with everything else at its top, and
+`native`, `observe`, `render`, `scroll`, `html`, `painter`) with everything else at its top, and
 `#![deny(unreachable_pub)]` keeps it curated: a `pub` item the link does not
 reach fails the build, so it is on the link (a consumer names it, or a link
 item hands it out) or it is `pub(crate)`. A new consumer need is a new name on the link and in its row of
@@ -375,6 +375,21 @@ Subsystems:
   Devtools reads the `Document` on its thread and does not use `observe/`'s
   `Mirror` (user ruling 2026-12-10).
   `docs/terminus-architecture.md`, "Devtools domains".
+- `native/` — behind the `native-element-render` feature, a painter output
+  that is a retained tree of platform elements instead of pixels
+  (`link::native`, `DrawTarget::native_elements`). The engine keeps style,
+  layout, hit testing, gestures and scrolling; the host only shows what the
+  engine decided. `Document::set_native_elements_recorded` makes each commit
+  carry a `NativeElements` record in the committed frame, built by one pass
+  over the frame's `BoxTree` after the build's visits (the visits are not
+  changed). The painter compares that record with what it last sent to the
+  host, never with the previous frame, because frames arrive latest-wins.
+  A host receives each style as a borrow of the frame's `Arc`, and the layout
+  properties only as the used `Frame`; the paint longhands `Style::write_css`
+  serializes are named by `LonghandId` in `native/css.rs`, and their values
+  come from `style::computed::write_longhand`, the serializer
+  `computed_style_text` uses. A host's platform vocabulary is not part of the
+  interface. `docs/terminus-architecture.md`, "Native element output".
 - `observe/` — DOM operations for a consumer on another thread
   (`link::observe`, `docs/observer-design.md`): while `Document::observe`
   holds an `Interest`, the arena funnels (`file_node`, `remove_node`,

@@ -30,6 +30,8 @@ mod animation_tests;
 pub(crate) mod canvas_pictures;
 #[cfg(test)]
 mod event_loop_tests;
+#[cfg(all(test, feature = "native-element-render"))]
+mod native_element_tests;
 #[cfg(test)]
 mod tests;
 
@@ -256,6 +258,10 @@ impl<P: FrameWriter + 'static> Painter<P> {
         self.core.forget_target();
         self.core.rebase_clock(view.timeline_epoch());
         self.bind_metrics();
+        #[cfg(feature = "native-element-render")]
+        let _ = view.seat().commands.send(ToMain::RecordNativeElements(
+            self.core.presents_native_elements(),
+        ));
         self.refresh();
         Ok(())
     }
@@ -587,6 +593,11 @@ impl<P: FrameWriter + 'static> Painter<P> {
     }
 
     fn draw(&mut self) -> Result<(), EngineError> {
+        #[cfg(feature = "native-element-render")]
+        if self.core.presents_native_elements() {
+            self.present_native();
+            return Ok(());
+        }
         if !self.core.presents_to_window() || self.core.is_occluded() {
             return Ok(());
         }
@@ -605,6 +616,24 @@ impl<P: FrameWriter + 'static> Painter<P> {
         self.report_presentation();
         Self::report_untimed_present(untimed);
         Ok(())
+    }
+
+    #[cfg(feature = "native-element-render")]
+    fn present_native(&mut self) {
+        if self.core.is_occluded() {
+            return;
+        }
+        if !self.core.take_redraw() && !self.is_animating() {
+            return;
+        }
+        let now = self.core.now_seconds();
+        self.tick_gestures(now);
+        self.core.rebase_scroll(now);
+        let _ = self.begin_frame(now, false);
+        let untimed = self.sync_presentation_timing();
+        let _ = self.core.present_native();
+        self.report_presentation();
+        Self::report_untimed_present(untimed);
     }
 
     #[cfg(not(target_arch = "wasm32"))]

@@ -86,6 +86,17 @@ pub(crate) fn is_author_facing(longhand: LonghandId) -> bool {
     PropertyId::parse_enabled_for_all_content(longhand.name()).is_ok()
 }
 
+pub(crate) fn write_longhand(style: &ComputedValues, longhand: LonghandId, dest: &mut String) {
+    let mut context = stylo::values::resolved::Context {
+        style,
+        for_property: PropertyId::NonCustom(longhand.into()),
+        current_longhand: Some(longhand),
+    };
+    style
+        .computed_or_resolved_value(longhand, Some(&mut context), dest)
+        .expect("writing to a String cannot fail");
+}
+
 impl<T> Document<T> {
     #[must_use]
     pub fn computed_style_text(
@@ -182,7 +193,9 @@ impl<T> Document<T> {
         } else {
             style
         };
-        style.computed_value_to_string(PropertyDeclarationId::Longhand(longhand))
+        let mut text = String::new();
+        write_longhand(style, longhand, &mut text);
+        text
     }
 
     fn used_box_value(

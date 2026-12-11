@@ -1,4 +1,5 @@
 import { MediaElements } from './media.ts'
+import { NativeElementTree } from './native-elements.ts'
 import { parsePerformanceEntry, type LynxPerformanceEntry } from './performance.ts'
 import { TextInputProxy, keyFields } from './text-input.ts'
 import type {
@@ -92,6 +93,18 @@ export interface BobcatCanvasOptions {
    * `first-contentful-paint` marks. Without it no view observes anything.
    */
   onPerformanceEntry?: (entry: LynxPerformanceEntry) => void
+  /**
+   * Show the page as HTML elements instead of drawing it on a canvas: one
+   * element per box the engine laid out, inside a shadow root of the element
+   * `BobcatCanvas.create` is handed, which must then be an `HTMLElement` that
+   * can have a shadow root (a `<div>`, for example) and not a canvas. The
+   * engine still styles, lays out, hit-tests and scrolls; the browser paints
+   * the elements and lays out the text inside each box, so line breaks can
+   * differ from the canvas. Needs a package built with the
+   * `native-element-render` cargo feature (`scripts/build.ts
+   * --native-element-render`); without it `create` rejects.
+   */
+  nativeElementRender?: boolean
 }
 
 /** What one load hands the page it builds. */
@@ -316,7 +329,7 @@ interface ViewportMapping {
 /** Owns the DOM EventTarget half of the browser input bridge. */
 class CanvasPointerInput {
   #active = new Map<number, ActivePointer>()
-  #canvas: HTMLCanvasElement
+  #canvas: HTMLElement
   #disposed = false
   #height: number
   #holdsTextFocus: () => boolean
@@ -328,7 +341,7 @@ class CanvasPointerInput {
   #width: number
 
   constructor(
-    canvas: HTMLCanvasElement,
+    canvas: HTMLElement,
     width: number,
     height: number,
     send: (values: PointerFields) => void,
@@ -684,6 +697,8 @@ class RenderWorkerClient {
   #onPerformanceEntry: BobcatCanvasOptions['onPerformanceEntry']
   /** The canvas's text proxy, once the canvas exists. */
   onTextInput: ((state: TextInputFields) => void) | undefined
+  /** The elements of a view shown as HTML elements. */
+  nativeElements: NativeElementTree | undefined
 
   constructor(
     worker: Worker,
@@ -776,6 +791,10 @@ class RenderWorkerClient {
     }
     if (message?.type === 'bobcat-media') {
       this.#media.handle(message)
+      return
+    }
+    if (message?.type === 'bobcat-native-elements') {
+      this.nativeElements?.apply(message.ops)
       return
     }
     if (message?.type === 'bobcat-ready') {
@@ -959,6 +978,11 @@ export default function init(): Promise<void> {
  * appended to the canvas's document body has keyboard focus instead: its
  * keys, its `beforeinput` and its input method's compositions are the
  * host's text (`text-input.ts`).
+ *
+ * With `BobcatCanvasOptions.nativeElementRender` the element is any
+ * `HTMLElement` that is not a canvas, and the page is shown as HTML elements
+ * in its shadow root (`native-elements.ts`); input reaches the engine the
+ * same way.
  */
 export class BobcatCanvas {
   #client: RenderWorkerClient
@@ -971,6 +995,7 @@ export class BobcatCanvas {
    * and reports none rather than marks from long before it was opened.
    */
   #containerInit: { start: number; end: number } | undefined
+  #nativeElements: NativeElementTree | undefined
   #pointerInput: CanvasPointerInput
   #textInput: TextInputProxy
   #unsubscribeFatal: () => void
@@ -979,13 +1004,15 @@ export class BobcatCanvas {
 
   private constructor(
     client: RenderWorkerClient,
-    canvas: HTMLCanvasElement,
+    canvas: HTMLElement,
     width: number,
     height: number,
     containerInit: { start: number; end: number },
+    nativeElements: NativeElementTree | undefined,
   ) {
     this.#client = client
     this.#containerInit = containerInit
+    this.#nativeElements = nativeElements
     const pointerInput = new CanvasPointerInput(
       canvas,
       width,
@@ -1030,7 +1057,7 @@ export class BobcatCanvas {
   }
 
   static async create(
-    canvas: HTMLCanvasElement,
+    canvas: HTMLElement,
     width: number,
     height: number,
     devicePixelRatio: number,
@@ -1039,20 +1066,34 @@ export class BobcatCanvas {
   ): Promise<BobcatCanvas> {
     const containerInitStart = Date.now()
     await init()
-    if (
-      typeof globalThis.HTMLCanvasElement !== 'function' ||
-      !(canvas instanceof globalThis.HTMLCanvasElement)
-    ) {
-      throw new TypeError('BobcatCanvas.create requires an HTMLCanvasElement')
+    if (options === null || typeof options !== 'object') {
+      throw new TypeError('BobcatCanvas.create options must be an object')
     }
-    if (typeof canvas.transferControlToOffscreen !== 'function') {
-      throw new Error('This browser does not support OffscreenCanvas transfer')
+    const nativeElementRender = options.nativeElementRender === true
+    if (nativeElementRender) {
+      if (
+        typeof globalThis.HTMLElement !== 'function' ||
+        !(canvas instanceof globalThis.HTMLElement) ||
+        (typeof globalThis.HTMLCanvasElement === 'function' &&
+          canvas instanceof globalThis.HTMLCanvasElement)
+      ) {
+        throw new TypeError(
+          'BobcatCanvas.create with nativeElementRender requires an HTMLElement that is not a canvas',
+        )
+      }
+    } else {
+      if (
+        typeof globalThis.HTMLCanvasElement !== 'function' ||
+        !(canvas instanceof globalThis.HTMLCanvasElement)
+      ) {
+        throw new TypeError('BobcatCanvas.create requires an HTMLCanvasElement')
+      }
+      if (typeof canvas.transferControlToOffscreen !== 'function') {
+        throw new Error('This browser does not support OffscreenCanvas transfer')
+      }
     }
     if (pageConfig === null || typeof pageConfig !== 'object') {
       throw new TypeError('BobcatCanvas.create pageConfig must be an object')
-    }
-    if (options === null || typeof options !== 'object') {
-      throw new TypeError('BobcatCanvas.create options must be an object')
     }
     validateMetrics(width, height, devicePixelRatio)
     const config = {
@@ -1069,19 +1110,29 @@ export class BobcatCanvas {
     const screen = screenPixels()
     const device = deviceSize()
 
-    const offscreen = canvas.transferControlToOffscreen()
+    const offscreen =
+      !nativeElementRender && canvas instanceof globalThis.HTMLCanvasElement
+        ? canvas.transferControlToOffscreen()
+        : undefined
+    const surface: Pick<InitMessage, 'canvas' | 'nativeElementRender'> =
+      offscreen === undefined ? { nativeElementRender: true } : { canvas: offscreen }
     let client: RenderWorkerClient | undefined
     let worker: Worker | undefined
+    let nativeElements: NativeElementTree | undefined
     try {
       worker = new Worker(RENDER_WORKER_URL, {
         name: 'bobcat-render',
         type: 'module',
       })
       client = new RenderWorkerClient(worker, options)
+      if (nativeElementRender) {
+        nativeElements = new NativeElementTree(canvas, width, height, document.baseURI)
+        client.nativeElements = nativeElements
+      }
       worker.postMessage(
         {
           type: 'bobcat-init',
-          canvas: offscreen,
+          ...surface,
           config,
           deviceHeight: device.height,
           devicePixelRatio,
@@ -1095,10 +1146,11 @@ export class BobcatCanvas {
           workerUrl: THREAD_WORKER_URL,
           width,
         } satisfies InitMessage,
-        [offscreen],
+        offscreen === undefined ? [] : [offscreen],
       )
       await client.ready
     } catch (error) {
+      nativeElements?.dispose()
       client?.close()
       worker?.terminate()
       throw new Error(
@@ -1106,10 +1158,17 @@ export class BobcatCanvas {
         { cause: error },
       )
     }
-    return new BobcatCanvas(client, canvas, width, height, {
-      start: containerInitStart,
-      end: Date.now(),
-    })
+    return new BobcatCanvas(
+      client,
+      canvas,
+      width,
+      height,
+      {
+        start: containerInitStart,
+        end: Date.now(),
+      },
+      nativeElements,
+    )
   }
 
   get error(): Error | undefined {
@@ -1127,6 +1186,16 @@ export class BobcatCanvas {
       return Promise.reject(this.#fatalError)
     }
     return this.#client.request(operation, values)
+  }
+
+  /**
+   * The page a load is about to show: the URL an image source of a view shown as HTML
+   * elements resolves against.
+   */
+  #showing(url: string): void {
+    if (this.#nativeElements !== undefined) {
+      this.#nativeElements.baseUrl = url
+    }
   }
 
   /** The marks this side knows for one load: see `LoadTimingFields`. */
@@ -1170,11 +1239,13 @@ export class BobcatCanvas {
     }
     this.#pointerInput.reset()
     this.#textInput.reset()
+    const entryUrl = documentUrl(url)
+    this.#showing(entryUrl)
     await this.#request('load', {
       ...pageDataFields(options),
       styleSheetUrls: styleSheetUrls.map(documentUrl),
       timing: this.#loadTiming(options),
-      url: documentUrl(url),
+      url: entryUrl,
     })
   }
 
@@ -1193,10 +1264,12 @@ export class BobcatCanvas {
   async loadLynxXml(url: string | URL, options: LoadOptions = {}): Promise<void> {
     this.#pointerInput.reset()
     this.#textInput.reset()
+    const entryUrl = documentUrl(url)
+    this.#showing(entryUrl)
     await this.#request('loadLynxXml', {
       ...pageDataFields(options),
       timing: this.#loadTiming(options),
-      url: documentUrl(url),
+      url: entryUrl,
     })
   }
 
@@ -1209,10 +1282,12 @@ export class BobcatCanvas {
   async loadTemplate(url: string | URL, options: LoadOptions = {}): Promise<void> {
     this.#pointerInput.reset()
     this.#textInput.reset()
+    const entryUrl = documentUrl(url)
+    this.#showing(entryUrl)
     await this.#request('loadTemplate', {
       ...pageDataFields(options),
       timing: this.#loadTiming(options),
-      url: documentUrl(url),
+      url: entryUrl,
     })
   }
 
@@ -1236,6 +1311,7 @@ export class BobcatCanvas {
     }
     this.#pointerInput.reset()
     this.#textInput.reset()
+    this.#showing(String(entryUrl))
     await this.#request('loadZip', {
       ...pageDataFields(options),
       bytes: new Uint8Array(data),
@@ -1297,6 +1373,7 @@ export class BobcatCanvas {
     // map before posting resize means a following pointer is expressed in the
     // viewport the Worker will install before it dispatches that pointer.
     this.#pointerInput.resize(width, height)
+    this.#nativeElements?.resize(width, height)
     this.#textInput.reposition()
     await this.#request('resize', { devicePixelRatio, height, width })
   }
@@ -1337,6 +1414,7 @@ export class BobcatCanvas {
     } finally {
       this.#unsubscribeFatal()
       this.#client.close()
+      this.#nativeElements?.dispose()
     }
   }
 }

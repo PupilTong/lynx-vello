@@ -175,6 +175,14 @@ function selectWasmCToolchain(): { clang: string; llvmAr: string } {
   )
 }
 
+// `--native-element-render` builds a package whose renderer can show a page
+// as HTML elements (`BobcatCanvasOptions.nativeElementRender`). The default
+// package leaves the cargo feature off, and a page that asks for it is refused.
+const nativeElementRender = process.argv.slice(2).includes('--native-element-render')
+const cargoFeatures = nativeElementRender
+  ? 'explorer-module,native-element-render'
+  : 'explorer-module'
+
 const wasmOptVersion = verifyWasmOpt()
 console.log(`Wasm optimizer: ${wasmOptVersion}`)
 
@@ -205,7 +213,7 @@ execFileSync(
     // Explorer homepage calls `NativeModules.ExplorerModule`, and
     // `scripts/render-check.ts` — gives every view that module.
     '--features',
-    'explorer-module',
+    cargoFeatures,
   ],
   {
     cwd: packageDirectory,

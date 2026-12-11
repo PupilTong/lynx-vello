@@ -12,6 +12,8 @@ mod browser;
 mod explorer;
 #[cfg(any(target_arch = "wasm32", test))]
 mod image_frames;
+#[cfg(all(target_arch = "wasm32", feature = "native-element-render"))]
+mod native_elements;
 #[cfg(target_arch = "wasm32")]
 pub mod platform;
 #[cfg(any(target_arch = "wasm32", test))]

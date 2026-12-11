@@ -140,8 +140,10 @@ Worker; Element-PAPI batches, Stylo/Rayon, layout and render hand-off
 synchronize through Rust channels, mutexes, atomics and the shared Wasm memory
 exactly as natively. JavaScript `postMessage` is only the browser host boundary
 (initial Canvas transfer, URL-based script requests/results,
-resize/input/lifecycle) or a library's Worker bootstrap control plane; it is
-not a DOM/render reconciliation protocol. URL requests are serialized, and a
+resize/input/lifecycle) or a library's Worker bootstrap control plane; on the
+canvas path it is not a DOM/render reconciliation protocol. With
+`native-element-render` the `bobcat-native-elements` message is one: it
+carries the element operations the painter sends (below). URL requests are serialized, and a
 lost-wake-safe `EventSignal` Promise wakes script completion independently of
 Worker rAF, so a hidden page may pause drawing without stranding the `load`
 Promise. When `onFrameRate` is configured and Worker rAF is available,
@@ -295,6 +297,36 @@ while the view cannot take edits. Every view is set to
 moves and selects all; the facade prevents the textarea's own handling of
 those keys and sends a key the input method is composing with as
 `'Process'`.
+
+**A page can be shown as HTML elements** (cargo feature
+`native-element-render`, off in the default package; `node scripts/build.ts
+--native-element-render` builds one with it). The facade's
+`BobcatCanvasOptions.nativeElementRender` takes any `HTMLElement` that is not
+a canvas; the init message then carries `nativeElementRender: true` and no
+canvas, and the Render Worker hands `BobcatRenderer::create` a sink object
+(`createNativeElementSink`, `js/native-elements.ts`) as its last argument.
+The renderer's one surface is `Surface` in `src/browser.rs`: the canvas, or
+the sink, which `BrowserElements` (`src/native_elements.rs`) wraps as the
+painter's `DrawTarget::native_elements` host, so no GPU device is created.
+`create`'s signature is the same with and without the feature (the sink is
+an `Object`); a build without it refuses a sink by naming the feature. Each
+host call is one sink method with primitive arguments (an element is its
+`NodeId` bits as a number, exact below 2^53, `0` for none; a style is
+`Style::write_css`'s text); the sink posts one turn's operations as one
+`bobcat-native-elements` message with one flat array at `flush`, and posts
+`clear` at once. The facade's `NativeElementTree` applies it inside an open
+shadow root of the element: a box is an absolutely positioned
+`border-box` `<div>` at the engine's rectangle in its parent's padding box,
+an inline box a `<span>`, a text box a Text node, an image one `<img>` first
+child resolved against the URL of the last load; `overflow: scroll|auto` is
+shown as `hidden` and the engine's scroll offsets are written to
+`scrollLeft`/`scrollTop`. The container takes no pointer events, so input
+targets the element the facade listens on, as it does a canvas. Not done:
+image sources the engine holds in its own registry (a ZIP's members) do not
+load in an `<img>`; the browser lays out the text inside each box, so its line
+breaks can differ; animations sampled on the painter do not reach the
+elements between commits. `scripts/native-elements.test.ts` covers the sink
+and the tree over a fake DOM.
 
 **Native modules are Rust; `initData` and `globalProps` are the page's.** A view's
 `NativeModules` are `impl bobcat_core::NativeModule`, which

@@ -2539,6 +2539,100 @@ they return (`crates/bobcat-core/docs/devtools.md`).
 
 The tests are `src/devtools/tests.rs`.
 
+## Native element output
+
+With the `native-element-render` cargo feature, a `Painter` built over
+`DrawTarget::native_elements(host)` shows a page as a retained tree of
+platform elements, one per rendered box, which the platform paints
+(`src/native/`, `terminus::link::native`). The engine keeps style, layout,
+hit testing, gestures and scrolling. No GPU device is created for this
+output.
+
+**The record in the frame.** `Document::set_native_elements_recorded(true)`
+(beside `set_box_tree_recorded`; turning it on notes a visual mutation) makes
+the paint-order build record its `BoxTree` and makes `FramePainter::paint`
+build a `NativeElements` record (`native/record.rs`) into
+`CommittedFrame`, in one pass over `BoxTree::boxes()` after the visits, which
+are not changed. It is on the committed frame and not on `PaintOrder`
+because a reused `PaintOrder` (a paint-only restyle) would carry stale styles.
+Each entry has the box tree's index, order and parent, and holds:
+
+- its kind, `ElementKind::{Box, Inline, Text}`, from the box's `TEXT` and
+  `INLINE` flags;
+- for a Box or Inline, the node's computed style `Arc` (one reference count;
+  "unchanged" is pointer equality);
+- for a Box, its rounded layout rectangle relative to the box parent's
+  border-box origin, unscrolled and untransformed (CSS transforms stay in the
+  style), and the box parent's top-left used border widths; a root (the
+  document element, a top-layer element) is placed at
+  `visual::build::viewport_origin`, the sum the build places a top-layer root
+  at; an HTML host shows every Box with `position: absolute`, so `z-index`
+  applies to each and siblings paint in the positioned order, which matches
+  this engine for Lynx elements (the UA sheet gives them `position:
+  relative`) but not for a box the engine treats as non-positioned, which it
+  paints before its positioned siblings and whose `z-index` it ignores
+  outside flex and grid items;
+- its text: a DOM text node's data, copied into an `Arc<str>` once per commit
+  because `Node` stores a `Box<str>`, or the `content` strings of its style,
+  read in place when sent (`BoxTree::generated_pieces`);
+- for a replaced image element, the `Arc<str>` of its `PictureKey::Url`;
+  a `PictureKey::Id` picture gives no source;
+- its own scroll slot, and the record lists the scroll-container entries.
+
+**The comparison in the painter.** `Output::Native` holds the host and
+`native::Shown`, what the host was last sent (`native/present.rs`).
+`Painter::present_native` compares the adopted frame's record with `Shown`,
+not with the previous frame: frames arrive on a latest-wins watch, so a frame
+adopted and replaced before a present was never sent. The record is compared
+once per commit id; scroll offsets on every call. Adoption for this output
+resolves no image and binds no GPU. `forget_target` sends `clear` then `flush`
+and empties `Shown`; `forget_view` keeps what is shown. `render`,
+`draw_offscreen` and `capture` return `PainterError::Render`; `resize`
+changes only the viewport.
+
+**The host contract** (`NativeElementHost`). One `present_native` sends:
+
+1. `remove` for every element that left, descendants before ancestors;
+2. one pre-order walk of the record, parents before children: `create` for a
+   new element (a kind change is a `remove` and a `create`, and the children
+   are inserted again), then `set_style` when the style `Arc` differs from the
+   one sent (Box and Inline), `set_text` when the text changed (`""` when a
+   box's `content` text disappeared), `set_image`, `set_frame` (Box only),
+   and `insert(parent, element, after)` when the element is new, its parent
+   was created again, or its parent or previous sibling differs. `after` of
+   `None` is the first child; `parent` of `None` is a root of the view;
+3. `set_scroll_offset` for each scroll container whose offset differs from
+   the one sent, an offset composition would use (the painter's scroll intent
+   for the node, wrapped by the slot, else the slot's committed offset); a
+   zero offset is not sent for a new element;
+4. `flush`, only when anything was sent; `present_native` then returns true.
+
+A `Frame`'s `rect` is the border box relative to the parent's border-box
+origin, and `parent_border` lets a platform that places children from the
+padding box (HTML) compute `rect.x - parent_border.x`. `Style::computed`
+gives stylo's typed values; `Style::write_css` appends `name: value;` for a
+fixed list of paint longhands (`native/css.rs`, named by `LonghandId`), each
+serialized by `style::computed::write_longhand`, which
+`Document::longhand_text` also uses. The list has no property layout already
+resolved (sizes, insets, margins, position, display, flex, grid, alignment,
+order) and no Lynx-only longhand. The fork's `lynx` property set
+(`vendor/stylo/style/properties/lynx_properties.txt`) has no
+`perspective-origin`, `backface-visibility`, `outline-offset` or
+`overflow-wrap` longhand, so none is sent, and `vertical-align` is sent as
+`alignment-baseline` and `baseline-shift`.
+
+**Not built.** The platform lays out text inside the box the engine sized,
+so its line breaks can differ from parley's. Transform and opacity curves and
+scroll-driven animations the painter samples do not reach the host between
+commits. A `position: fixed` or `sticky` box is sent where layout placed it
+relative to its box parent; the re-anchoring composition applies under
+scroll is not sent. An atomic box whose box parent is an Inline entry has a
+rectangle relative to an element that has no frame. Canvas placeholders,
+video frames, `PictureKey::Id` pictures, and filters or masks the platform
+cannot express are not handled. The paint walk still records the display list
+and compose program, and the record is rebuilt in full at every commit. The
+tests are `src/native/tests.rs`, over a host that records each call.
+
 ## Text
 
 `DocumentLayoutState` lazily boxes the shared Parley `TextContext`; each

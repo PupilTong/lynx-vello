@@ -57,6 +57,8 @@ pub(crate) struct FramePainter {
     spare_composed: crate::visual::ComposedSlots,
     composed_marks: crate::visual::ComposedMarks,
     records_box_tree: bool,
+    #[cfg(feature = "native-element-render")]
+    records_native_elements: bool,
 }
 
 impl std::fmt::Debug for FramePainter {
@@ -132,6 +134,12 @@ impl FramePainter {
         let animations_active = animations_active || images_run;
         let needs_main_ticks = needs_main_ticks || images_run;
         let earliest_expiry = frame.earliest_expiry();
+        #[cfg(feature = "native-element-render")]
+        let native = self
+            .records_native_elements
+            .then(|| frame.box_tree())
+            .flatten()
+            .map(|tree| crate::native::NativeElements::build(document, tree));
         let committed = Arc::new(CommittedFrame {
             order: frame,
             commit_id,
@@ -150,6 +158,8 @@ impl FramePainter {
             device_pixel_ratio,
             paints_content,
             container_rects,
+            #[cfg(feature = "native-element-render")]
+            native,
         });
         if let Some(waiting) = self.retiring.take()
             && let Ok(inner) = Arc::try_unwrap(waiting)
@@ -209,6 +219,24 @@ impl FramePainter {
 
     pub(crate) fn set_records_box_tree(&mut self, recorded: bool) {
         self.records_box_tree = recorded;
+    }
+
+    pub(crate) const fn builds_box_tree(&self) -> bool {
+        #[cfg(feature = "native-element-render")]
+        if self.records_native_elements {
+            return true;
+        }
+        self.records_box_tree
+    }
+
+    #[cfg(feature = "native-element-render")]
+    pub(crate) const fn records_native_elements(&self) -> bool {
+        self.records_native_elements
+    }
+
+    #[cfg(feature = "native-element-render")]
+    pub(crate) fn set_records_native_elements(&mut self, recorded: bool) {
+        self.records_native_elements = recorded;
     }
 
     pub(crate) fn take_build_scratch(&mut self) -> crate::visual::BuildScratch {

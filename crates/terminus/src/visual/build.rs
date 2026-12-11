@@ -172,6 +172,22 @@ fn build_with<T: Sync, R: BoxVisits>(
     (order, builder.scratch, builder.visits)
 }
 
+pub(crate) fn viewport_origin<T>(
+    tree: &TreeArenas<T>,
+    state: &DocumentLayoutState,
+    id: NodeId,
+) -> Point2D<f32> {
+    let mut origin = Point2D::zero();
+    let mut current = Some(tree.live(id));
+    while let Some(node) = current.filter(|node| node.is_element()) {
+        let location = state.slot_at(tree.live_slot(node.id())).rounded.location;
+        origin.x += location.x;
+        origin.y += location.y;
+        current = node.flat_parent();
+    }
+    origin
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct BuildScratch {
     ranked: Vec<RankedChild>,
@@ -570,15 +586,7 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
     }
 
     fn viewport_origin(&self, id: NodeId) -> Point2D<f32> {
-        let mut origin = Point2D::zero();
-        let mut current = Some(self.node(id));
-        while let Some(node) = current.filter(|node| node.is_element()) {
-            let location = self.rounded(node.id()).location;
-            origin.x += location.x;
-            origin.y += location.y;
-            current = node.flat_parent();
-        }
-        origin
+        viewport_origin(self.tree, self.state, id)
     }
 
     #[allow(

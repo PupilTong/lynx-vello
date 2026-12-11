@@ -22,6 +22,10 @@ crate-type = ["cdylib"]
 # `BobcatRenderer` builds: the host module the Lynx Explorer homepage calls.
 # `pnpm --filter bobcat-wasm build` turns it on for the one package it builds.
 explorer-module = []
+# `BobcatRenderer` can show a page as HTML elements instead of drawing it on
+# a canvas (`src/native_elements.rs`, `js/native-elements.ts`).
+# `scripts/build.ts --native-element-render` turns it on.
+native-element-render = ["bobcat-core/native-element-render"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 bobcat-core = { workspace = true }

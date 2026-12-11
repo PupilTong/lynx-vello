@@ -795,6 +795,8 @@ struct DocumentSlot {
     native_pipelines: Vec<u64>,
     content_detection: bool,
     observation: Option<crate::observer::ObservedView>,
+    #[cfg(feature = "native-element-render")]
+    native_elements: bool,
     #[cfg(test)]
     observer_syncs: Vec<std::sync::mpsc::Sender<bool>>,
     card_realms: FxHashMap<OpenerId, ChildKey>,
@@ -869,6 +871,8 @@ impl DocumentSlot {
             native_pipelines: Vec::new(),
             content_detection: false,
             observation: None,
+            #[cfg(feature = "native-element-render")]
+            native_elements: false,
             #[cfg(test)]
             observer_syncs: Vec::new(),
             card_realms: FxHashMap::default(),
@@ -932,6 +936,10 @@ impl DocumentSlot {
             document
         })?;
         self.document = Some(document);
+        #[cfg(feature = "native-element-render")]
+        if self.native_elements {
+            self.document_mut().set_native_elements_recorded(true);
+        }
         self.observe_new_document();
         Ok(())
     }
@@ -2212,6 +2220,15 @@ impl MainThreadRuntime {
             || current.height.to_bits() != device.height.to_bits()
         {
             document.set_device_size(device.width, device.height);
+        }
+    }
+
+    #[cfg(feature = "native-element-render")]
+    pub(crate) fn record_native_elements(&mut self, recorded: bool) {
+        let mut slot = self.slot.borrow_mut();
+        slot.native_elements = recorded;
+        if let Some(document) = slot.document.as_mut() {
+            document.set_native_elements_recorded(recorded);
         }
     }
 

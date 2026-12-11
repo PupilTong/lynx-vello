@@ -66,6 +66,8 @@ cross-platform engine built on:
   members by the engine's built-in JavaScript and by an embedder's native-module ES module
   (the engine itself gives cards no canvas API), are recorded into the same display list and
   replayed into a GPU texture per canvas, which an HTML `<canvas>` placeholder shows.
+  Behind the `native-element-render` feature a painter can instead send a retained tree of
+  platform elements (HTML elements in the browser) that the platform paints, with no GPU.
 - **[parley](https://github.com/linebender/parley)** (0.13) — text layout & shaping, including
   the CSS 2.2 §10.8.1 line boxes both paragraph kinds report
 

@@ -83,6 +83,8 @@ use stylo::properties::animated_properties::AnimationValueMap;
 
 pub use self::box_tree::{BoxRects, BoxTree, RenderedBox};
 pub(crate) use self::build::BuildScratch;
+#[cfg(feature = "native-element-render")]
+pub(crate) use self::build::viewport_origin;
 pub(crate) use self::frame::ScrollOffsets;
 pub use self::frame::{
     AnimationSlot, CommittedFrame, HitTarget, ScrollSlot, SnapSlot, SnapSlotAxis,
@@ -798,6 +800,13 @@ impl CornerRadii {
     }
 }
 
+#[cfg(feature = "native-element-render")]
+impl PaintOrder {
+    pub(crate) const fn box_tree(&self) -> Option<&Arc<BoxTree>> {
+        self.box_tree.as_ref()
+    }
+}
+
 impl<T: Sync> Document<T> {
     #[cfg(test)]
     pub(crate) fn build_paint_order(&mut self) -> PaintOrder {
@@ -813,7 +822,7 @@ impl<T: Sync> Document<T> {
             let painter = self.painter.get_mut();
             (painter.take_build_scratch(), painter.take_spare_buffers())
         };
-        let record_boxes = self.painter.get_mut().records_box_tree();
+        let record_boxes = self.painter.get_mut().builds_box_tree();
         let (mut frame, scratch) = build::build(self, scratch, buffers, record_boxes);
         self.painter.get_mut().restore_build_scratch(scratch);
         frame.bind_scroll_timelines(&mut self.animations_mut().timelines.painted);
@@ -978,6 +987,17 @@ impl<T> Document<T> {
     #[must_use]
     pub fn box_tree_recorded(&self) -> bool {
         self.painter.borrow().records_box_tree()
+    }
+
+    #[cfg(feature = "native-element-render")]
+    pub fn set_native_elements_recorded(&mut self, recorded: bool) {
+        let painter = self.painter.get_mut();
+        if painter.records_native_elements() != recorded {
+            painter.set_records_native_elements(recorded);
+            if recorded {
+                self.note_visual_mutation();
+            }
+        }
     }
 
     #[must_use]

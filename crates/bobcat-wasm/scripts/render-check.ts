@@ -7,23 +7,39 @@
 //     [--chrome <path>] [--out <dir>] [--repeat <n>] [--console]
 //
 // The check is local: it needs a WebGPU adapter in headless Chrome, and CI's
-// Ubuntu runner has no GPU. It uses nothing but Node and Chrome (a static
-// server, the DevTools protocol over Node's `WebSocket`, a PNG reader over
-// `node:zlib`).
+// Ubuntu runner has no GPU. It uses nothing but Node and Chrome: a static
+// server here, and the Chrome, DevTools protocol and PNG helpers it shares
+// with `native-element-check.ts` in `browser-check.ts`.
 //
 // An `<image>` without `loop-count` loops forever whatever the file states
 // (Lynx's rule, `docs/picture-source-design.md` "Animated images"), so the
 // card sets `loop-count="1"` on the one that must come to rest. The video is
 // muted, because a muted play needs no user gesture.
 
-import { spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { crc32, deflateSync, inflateSync } from 'node:zlib'
+import { crc32, deflateSync } from 'node:zlib'
+
+import {
+  argument,
+  at,
+  captureConsole,
+  DEFAULT_CHROME,
+  delay,
+  evaluate,
+  type Image,
+  isolate,
+  launch,
+  loaded,
+  near,
+  pageSession,
+  readPng,
+  screenshot,
+} from './browser-check.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const packageDirectory = path.resolve(here, '..')
@@ -36,16 +52,8 @@ const videoFixtures = path.resolve(here, '../../bobcat-resources/tests/fixtures/
 const WIDTH = 560
 const HEIGHT = 120
 
-function argument(name: string): string | undefined {
-  const index = process.argv.indexOf(name)
-  return index === -1 ? undefined : process.argv[index + 1]
-}
-
 const served = path.resolve(argument('--package') ?? packageDirectory)
-const chrome =
-  argument('--chrome') ??
-  process.env['CHROME'] ??
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+const chrome = argument('--chrome') ?? process.env['CHROME'] ?? DEFAULT_CHROME
 const out = argument('--out')
 
 // ---- Fixtures ------------------------------------------------------------
@@ -222,11 +230,7 @@ function file(pathname: string): { body: Buffer; type: string } | undefined {
 function serve(request: IncomingMessage, response: ServerResponse): void {
   const pathname = new URL(request.url ?? '/', 'http://localhost').pathname
   const found = file(pathname)
-  // A threaded build needs a cross-origin-isolated page.
-  response.setHeader('Cross-Origin-Opener-Policy', 'same-origin')
-  response.setHeader('Cross-Origin-Embedder-Policy', 'require-corp')
-  response.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
-  response.setHeader('Cache-Control', 'no-store')
+  isolate(response)
   if (found === undefined) {
     response.writeHead(404).end()
     return
@@ -234,270 +238,17 @@ function serve(request: IncomingMessage, response: ServerResponse): void {
   response.writeHead(200, { 'Content-Type': found.type }).end(found.body)
 }
 
-// ---- PNG -------------------------------------------------------------------
-
-interface Image {
-  width: number
-  height: number
-  rgba: Uint8Array
-}
-
-/** Reads an 8-bit RGB or RGBA, non-interlaced PNG: what Chrome captures. */
-function readPng(png: Buffer): Image {
-  let offset = 8
-  let width = 0
-  let height = 0
-  let channels = 4
-  const data: Buffer[] = []
-  while (offset < png.length) {
-    const length = png.readUInt32BE(offset)
-    const type = png.toString('latin1', offset + 4, offset + 8)
-    const body = png.subarray(offset + 8, offset + 8 + length)
-    if (type === 'IHDR') {
-      width = body.readUInt32BE(0)
-      height = body.readUInt32BE(4)
-      if (body[8] !== 8 || (body[9] !== 2 && body[9] !== 6) || body[12] !== 0) {
-        throw new Error('only 8-bit RGB or RGBA, non-interlaced PNGs are read')
-      }
-      channels = body[9] === 6 ? 4 : 3
-    } else if (type === 'IDAT') {
-      data.push(body)
-    }
-    offset += 12 + length
-  }
-  const raw = inflateSync(Buffer.concat(data))
-  const stride = width * channels
-  const pixels = new Uint8Array(stride * height)
-  for (let y = 0; y < height; y += 1) {
-    const filter = raw[y * (stride + 1)]!
-    const row = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1))
-    for (let x = 0; x < stride; x += 1) {
-      const left = x >= channels ? pixels[y * stride + x - channels]! : 0
-      const up = y > 0 ? pixels[(y - 1) * stride + x]! : 0
-      const corner = x >= channels && y > 0 ? pixels[(y - 1) * stride + x - channels]! : 0
-      let predicted = 0
-      if (filter === 1) predicted = left
-      else if (filter === 2) predicted = up
-      else if (filter === 3) predicted = (left + up) >> 1
-      else if (filter === 4) {
-        const estimate = left + up - corner
-        const [a, b, c] = [estimate - left, estimate - up, estimate - corner].map(Math.abs) as [
-          number,
-          number,
-          number,
-        ]
-        predicted = a <= b && a <= c ? left : b <= c ? up : corner
-      }
-      pixels[y * stride + x] = (row[x]! + predicted) & 0xff
-    }
-  }
-  const rgba = new Uint8Array(width * height * 4)
-  for (let index = 0; index < width * height; index += 1) {
-    rgba[index * 4] = pixels[index * channels]!
-    rgba[index * 4 + 1] = pixels[index * channels + 1]!
-    rgba[index * 4 + 2] = pixels[index * channels + 2]!
-    rgba[index * 4 + 3] = channels === 4 ? pixels[index * channels + 3]! : 255
-  }
-  return { width, height, rgba }
-}
-
-function at(image: Image, x: number, y: number): [number, number, number] {
-  const index = (y * image.width + x) * 4
-  return [image.rgba[index]!, image.rgba[index + 1]!, image.rgba[index + 2]!]
-}
-
-function near(actual: [number, number, number], expected: [number, number, number], tolerance = 4): boolean {
-  return actual.every((channel, index) => Math.abs(channel - expected[index]!) <= tolerance)
-}
-
-// ---- Chrome ----------------------------------------------------------------
-
-interface Event {
-  method: string
-  params: Record<string, unknown>
-  sessionId?: string
-}
-
-interface Session {
-  send(
-    method: string,
-    params?: Record<string, unknown>,
-    sessionId?: string,
-  ): Promise<Record<string, unknown>>
-  /** Calls `listener` with every event of the page and its attached Workers. */
-  listen(listener: (event: Event) => void): void
-  close(): void
-}
-
-function connect(url: string): Promise<Session> {
-  return new Promise((resolve, reject) => {
-    const socket = new WebSocket(url)
-    let next = 1
-    const pending = new Map<number, { resolve: (value: Record<string, unknown>) => void; reject: (error: Error) => void }>()
-    const listeners: ((event: Event) => void)[] = []
-    socket.addEventListener('message', (event) => {
-      const message = JSON.parse(String(event.data)) as {
-        id?: number
-        result?: Record<string, unknown>
-        error?: { message: string }
-        method?: string
-        params?: Record<string, unknown>
-        sessionId?: string
-      }
-      if (message.id === undefined) {
-        if (message.method !== undefined) {
-          const delivered: Event = { method: message.method, params: message.params ?? {} }
-          if (message.sessionId !== undefined) delivered.sessionId = message.sessionId
-          for (const listener of listeners) listener(delivered)
-        }
-        return
-      }
-      const waiter = pending.get(message.id)
-      pending.delete(message.id)
-      if (message.error !== undefined) waiter?.reject(new Error(message.error.message))
-      else waiter?.resolve(message.result ?? {})
-    })
-    socket.addEventListener('error', () => reject(new Error(`cannot connect to ${url}`)))
-    socket.addEventListener('open', () => {
-      resolve({
-        send(method, params = {}, sessionId) {
-          const id = next
-          next += 1
-          socket.send(JSON.stringify({ id, method, params, sessionId }))
-          return new Promise((done, fail) => pending.set(id, { resolve: done, reject: fail }))
-        },
-        listen(listener) {
-          listeners.push(listener)
-        },
-        close() {
-          socket.close()
-        },
-      })
-    })
-  })
-}
-
-function launch(profile: string): Promise<{ port: number; stop: () => Promise<void> }> {
-  let stopped: () => Promise<void> = () => Promise.resolve()
-  return new Promise((resolve, reject) => {
-    const browser = spawn(
-      chrome,
-      [
-        '--headless=new',
-        '--remote-debugging-port=0',
-        `--user-data-dir=${profile}`,
-        '--no-first-run',
-        '--no-default-browser-check',
-        '--enable-unsafe-webgpu',
-        '--force-device-scale-factor=1',
-        // Large enough that the canvas lies inside the viewport whatever
-        // the headless window keeps for itself.
-        '--window-size=800,600',
-        'about:blank',
-      ],
-      { stdio: ['ignore', 'ignore', 'pipe'] },
-    )
-    let errors = ''
-    browser.stderr.setEncoding('utf8')
-    browser.stderr.on('data', (text: string) => {
-      errors += text
-      const match = /DevTools listening on ws:\/\/[^:]+:(\d+)\//.exec(errors)
-      if (match !== null) {
-        resolve({ port: Number(match[1]), stop: () => stopped() })
-      }
-    })
-    browser.on('error', reject)
-    const exited = new Promise<void>((done) => browser.on('exit', () => done()))
-    browser.on('exit', (code) => reject(new Error(`Chrome exited (${String(code)}): ${errors}`)))
-    stopped = async () => {
-      browser.kill()
-      await exited
-    }
-  })
-}
-
-async function evaluate(session: Session, expression: string): Promise<unknown> {
-  const answer = await session.send('Runtime.evaluate', { expression, returnByValue: true })
-  return (answer['result'] as { value?: unknown } | undefined)?.value
-}
-
-async function screenshot(session: Session): Promise<Buffer> {
-  const answer = await session.send('Page.captureScreenshot', {
-    format: 'png',
-    clip: { x: 0, y: 0, width: WIDTH, height: HEIGHT, scale: 1 },
-  })
-  return Buffer.from(String(answer['data']), 'base64')
-}
-
-const delay = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms))
-
-/** What the page reports once the card has loaded or failed, within a minute. */
-async function loaded(session: Session): Promise<{ loaded?: number; error?: string }> {
-  const deadline = Date.now() + 60_000
-  while (Date.now() < deadline) {
-    const state = (await evaluate(session, 'window.renderCheck ?? null')) as {
-      loaded?: number
-      error?: string
-    } | null
-    if (state !== null) return state
-    await delay(100)
-  }
-  throw new Error('the card did not load within a minute')
-}
-
 // ---- The check ---------------------------------------------------------------
-
-/**
- * Collects the console output and uncaught exceptions of the page and of
- * every Worker it starts, the Render Worker and its own Workers included:
- * where the resource system's notes (`console.warn`) go.
- */
-async function captureConsole(session: Session, lines: string[]): Promise<void> {
-  const attach = (sessionId?: string): Promise<unknown> =>
-    Promise.all([
-      session.send('Runtime.enable', {}, sessionId),
-      session.send(
-        'Target.setAutoAttach',
-        { autoAttach: true, waitForDebuggerOnStart: true, flatten: true },
-        sessionId,
-      ),
-    ]).then(() =>
-      sessionId === undefined
-        ? undefined
-        : session.send('Runtime.runIfWaitingForDebugger', {}, sessionId),
-    )
-  session.listen((event) => {
-    if (event.method === 'Target.attachedToTarget') {
-      const attached = event.params['sessionId'] as string
-      void attach(attached).catch(() => undefined)
-    } else if (event.method === 'Runtime.consoleAPICalled') {
-      const args = (event.params['args'] as { value?: unknown; description?: string }[]) ?? []
-      lines.push(
-        `[${String(event.params['type'])}] ${args.map((arg) => String(arg.value ?? arg.description)).join(' ')}`,
-      )
-    } else if (event.method === 'Runtime.exceptionThrown') {
-      const details = event.params['exceptionDetails'] as { text?: string; exception?: { description?: string } }
-      lines.push(`[exception] ${details.exception?.description ?? details.text ?? ''}`)
-    }
-  })
-  await attach()
-}
 
 async function main(): Promise<boolean> {
   const server = createServer(serve)
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
   const origin = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`
   const profile = mkdtempSync(path.join(tmpdir(), 'bobcat-render-check-'))
-  const browser = await launch(profile)
+  const browser = await launch(chrome, profile, ['--enable-unsafe-webgpu'])
   const failures: string[] = []
   try {
-    const targets = (await (await fetch(`http://127.0.0.1:${String(browser.port)}/json/list`)).json()) as {
-      type: string
-      webSocketDebuggerUrl: string
-    }[]
-    const target = targets.find((candidate) => candidate.type === 'page')
-    if (target === undefined) throw new Error('Chrome opened no page')
-    const session = await connect(target.webSocketDebuggerUrl)
+    const session = await pageSession(browser.port)
     const consoleLines: string[] = []
     await captureConsole(session, consoleLines)
     await session.send('Page.enable')
@@ -513,7 +264,7 @@ async function main(): Promise<boolean> {
     const shots: Image[] = []
     const pngs: Buffer[] = []
     for (let index = 0; index < 40; index += 1) {
-      const png = await screenshot(session)
+      const png = await screenshot(session, WIDTH, HEIGHT)
       pngs.push(png)
       shots.push(readPng(png))
       await delay(45)
@@ -527,7 +278,7 @@ async function main(): Promise<boolean> {
     const finals: Image[] = []
     for (let index = 0; index < 4; index += 1) {
       if (index > 0) await delay(250)
-      const png = await screenshot(session)
+      const png = await screenshot(session, WIDTH, HEIGHT)
       pngs.push(png)
       finals.push(readPng(png))
     }
