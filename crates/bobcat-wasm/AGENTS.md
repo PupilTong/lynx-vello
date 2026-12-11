@@ -103,7 +103,7 @@ origin. What holds:
 - All Cache API calls are stable `web-sys` bindings. The store's policy, and
   every overlap of its asynchronous calls, is `vant`'s and is tested natively;
   `CacheStore` itself has no automated test (the Wasm tests run in Node).
-- The one check that renders in a browser is local:
+- The checks that render in a browser are local:
   `node crates/bobcat-wasm/scripts/render-check.ts` after
   `pnpm --filter bobcat-wasm build` serves a Lynx XML card with a still PNG
   and three GIFs with the cross-origin isolation headers, drives Google
@@ -115,6 +115,13 @@ origin. What holds:
   it n times; a failed run prints the console of the page and its Workers. It needs a WebGPU
   adapter in headless Chrome; CI's Ubuntu runner has no GPU, so CI does not
   run it (`docs/browser-wasm.md`, "Rendering check").
+  `scripts/devtools-check.ts` is the second such check, for the devtools
+  seam, run after `pnpm --filter bobcat-wasm build --devtools`: it attaches
+  to a card in a canvas created with `devtools: true` and
+  asserts on the CDP answers and on the highlight's pixels
+  (`docs/browser-wasm.md`, "Devtools check"). Both run on
+  `scripts/browser-harness.ts`, which holds the server, the Chrome launch,
+  the protocol client and the PNG reader.
 
 The browser UI thread is a JavaScript-only host coordinator: it creates one
 explicit embedder Worker and transfers an `OffscreenCanvas`, but never
@@ -352,6 +359,49 @@ notices set the upload status. The page passes the `initData` and
 a two-column landscape layout when the width exceeds the height, which is the
 wrong shape for this preview canvas — with the field absent the page keeps its
 portrait single-column layout and default theme.
+
+**Devtools is a text seam over core's CDP backend** (`docs/browser-wasm.md`,
+"Devtools"; the backend is `crates/bobcat-core/docs/devtools.md`). The cargo
+feature `devtools` (`bobcat-core/devtools`) is off by default and turned on
+only by `pnpm --filter bobcat-wasm build --devtools` (`scripts/build.ts`); the
+default package, which the GitHub Pages demo uses, is built without it (user
+ruling 2026-12-10), so `create` with the switch on fails there. The runtime
+switch is the
+facade's `BobcatCanvasOptions.devtools`, which crosses as the init message's
+`devtools` and reaches `BobcatRenderer.create` as `devtools` beside its
+posting function `postDevtools`. With the switch on, the renderer keeps
+`devtools: Some(Devtools)` and gives every view it builds
+`ViewSources::devtools`; a module without the feature refuses `create` with
+the switch on, and its `devtoolsAttach`, `devtoolsSend` and `devtoolsDetach`
+exports, kept so the generated `pkg/*.d.ts` is the same, each return an error.
+`BobcatCanvas.attachDevtools({ onMessage, onClose })` allocates a session
+number and posts the `devtoolsAttach` request; the Render Worker calls
+`LynxView::devtools_attach` with a `DevtoolsQueue` (`src/devtools.rs`) as the
+sink. `send` posts `bobcat-devtools-send` on the Worker's `requestQueue`,
+which `devtoolsSend` hands to `DevtoolsSession::send` unread, and `detach()`
+posts the `devtoolsDetach` request, which drops the session; neither acts
+for a number that is not the open session. The sink's `message` runs on
+`bobcat-main` or a worker realm's thread under core's outlet lock, so it only
+pushes the text into a `Mutex<Vec<String>>` and calls the renderer's
+`EventSignal`, and `closed` sets an atomic flag and calls it too.
+`BobcatRenderer::pump`, before its early return for a renderer without a
+view, reads the flag, posts each queued text through `postDevtools(session,
+text)` as `bobcat-devtools`, and then, if the flag was set, drops the session
+and posts `postDevtools(session, undefined)` as `bobcat-devtools-closed`, so
+every text written before `closed` reaches the facade before the close. A
+load drops the open session before it drops the old view (core then calls no
+`closed`), posts what was queued and then the close; disposal drops it and
+posts nothing, because the facade calls `onClose` itself on `dispose()`, as
+it does on a fatal Worker error. The facade drops a message for a number that
+is not its open session, calls `onClose` at most once and never after
+`detach()`, and rejects an attach on a canvas without the switch or while a
+session of the canvas is attaching or open: core refuses a second attach to
+a view, and the facade does not replace the open session. The Worker rejects
+one when no page is loaded. Requests are ordered, so an attach made right
+after `load()`, without awaiting it, reaches the view that load builds, which
+core accepts before the view is ready. The ordering of `src/devtools.rs` is
+tested natively (`cargo test -p bobcat-wasm --features devtools`), and the
+facade's session in `scripts/devtools-session.test.ts`.
 
 The facade exposes no
 create/append/drop/flush, document, tree, or engine API, and does not decode

@@ -153,6 +153,17 @@ function postMediaRequest(message: MediaRequestMessage): void {
   self.postMessage(message satisfies RenderWorkerMessage, transfer)
 }
 
+// One CDP text the view's devtools backend wrote for `session`, or
+// `undefined` when that session closed (`src/devtools.rs`), on its way to the
+// facade's session object.
+function postDevtools(session: number, message: string | undefined): void {
+  if (message === undefined) {
+    self.postMessage({ type: 'bobcat-devtools-closed', session } satisfies RenderWorkerMessage)
+  } else {
+    self.postMessage({ type: 'bobcat-devtools', session, message } satisfies RenderWorkerMessage)
+  }
+}
+
 // One `bobcat-edit` as the engine's flat call: the command's name, its text,
 // and two numbers whose meaning the name decides (`src/text_input.rs`).
 function applyEdit(command: EditCommand): void {
@@ -204,6 +215,8 @@ async function initialize(message: InitMessage): Promise<void> {
     postTextInputState,
     message.observePerformance ? postPerformanceEntry : undefined,
     postMediaRequest,
+    message.devtools,
+    postDevtools,
   )
   observePerformance = message.observePerformance
   running = true
@@ -544,6 +557,14 @@ async function dispatchRequest(message: RequestMessage): Promise<void> {
       )
       postResponse(request, true)
       break
+    case 'devtoolsAttach':
+      renderer.devtoolsAttach(message.session)
+      postResponse(request, true)
+      break
+    case 'devtoolsDetach':
+      renderer.devtoolsDetach(message.session)
+      postResponse(request, true)
+      break
     case 'dispose':
       running = false
       stopFrameRate()
@@ -644,6 +665,19 @@ self.addEventListener('message', (event) => {
     }
     // The same queue as key input, so a `keydown` the facade posted first
     // reaches the engine first, and for the same reason as pointer input.
+    requestQueue = requestQueue.then(dispatch)
+  } else if (message?.type === 'bobcat-devtools-send') {
+    const dispatch = () => {
+      if (!running || renderer === undefined) {
+        return
+      }
+      try {
+        renderer.devtoolsSend(message.session, message.message)
+      } catch (error) {
+        reportFatal(error)
+      }
+    }
+    // The same queue as pointer input, for the same reason.
     requestQueue = requestQueue.then(dispatch)
   } else if (message?.type === 'bobcat-media-frame') {
     // Outside the request queue: a frame touches only its video's picture,

@@ -25,6 +25,19 @@ const tscExecutable = resolve(
   wasmOptBinDirectory,
   process.platform === 'win32' ? 'tsc.cmd' : 'tsc',
 )
+// `--devtools` adds the `devtools` cargo feature, core's CDP backend, which
+// `BobcatCanvas.attachDevtools` reaches. The default package, the GitHub Pages
+// demo's, is built without it (user ruling 2026-12-10): the feature makes the
+// module larger, and a page that never attaches a frontend has no use for it.
+const buildArguments = process.argv.slice(2)
+for (const argument of buildArguments) {
+  if (argument !== '--devtools') {
+    throw new Error(`unknown build argument ${argument}; the only one is --devtools`)
+  }
+}
+const features = buildArguments.includes('--devtools')
+  ? 'explorer-module,devtools'
+  : 'explorer-module'
 const wasmClangTargetFeatureFlags = cargoClangTargetFeatureFlags({
   cargo: process.env['CARGO'] ?? 'cargo',
   cwd: packageDirectory,
@@ -205,7 +218,7 @@ execFileSync(
     // Explorer homepage calls `NativeModules.ExplorerModule`, and
     // `scripts/render-check.ts` — gives every view that module.
     '--features',
-    'explorer-module',
+    features,
   ],
   {
     cwd: packageDirectory,

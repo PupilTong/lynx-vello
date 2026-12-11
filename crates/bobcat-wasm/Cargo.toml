@@ -22,6 +22,11 @@ crate-type = ["cdylib"]
 # `BobcatRenderer` builds: the host module the Lynx Explorer homepage calls.
 # `pnpm --filter bobcat-wasm build` turns it on for the one package it builds.
 explorer-module = []
+# `BobcatRenderer`'s CDP seam (`src/devtools.rs`): core's devtools backend,
+# reached by the facade's `BobcatCanvas.attachDevtools` for a canvas created
+# with `devtools: true`. Only `pnpm --filter bobcat-wasm build --devtools`
+# turns it on; the default package is built without it.
+devtools = ["bobcat-core/devtools"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 bobcat-core = { workspace = true }
@@ -77,7 +82,9 @@ web-sys = { workspace = true, features = [
 web-time = { workspace = true }
 
 # `src/text_input.rs` is the browser seam's pure half: its native tests are
-# the one native build of this crate that links the engine.
+# the one native build of this crate that links the engine. With the
+# `devtools` feature it is also `src/devtools.rs`'s, built with core's
+# `devtools` feature.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 bobcat-core = { workspace = true }
 # `src/explorer.rs` reads a call's JSON arguments.

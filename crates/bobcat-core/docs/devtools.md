@@ -16,8 +16,9 @@ Everything here is behind the cargo feature `devtools`
 `terminus::link::devtools`, over `Document::matched_styles` and
 `Document::set_node_highlight`) and of
 `quickjs-rust-bridge` (value reflection, `function_with_values`). With the
-feature off, no item, field, variant or branch of it is compiled. No embedder
-crate enables it.
+feature off, no item, field, variant or branch of it is compiled.
+`crates/bobcat-wasm`'s `devtools` feature enables it
+([crates/bobcat-wasm/AGENTS.md](../../bobcat-wasm/AGENTS.md)).
 
 The `DOM`, `CSS` and `Overlay` domains are answered by `terminus` in typed
 Rust (user ruling 2026-12-10, `docs/devtools-design.md` §2 item 9): the nodes
@@ -668,7 +669,9 @@ Files: `devtools/css.rs`, `devtools/css/tests.rs`.
 - `setInspectMode` with a search mode and no `highlightConfig` turns the mode on
   with every colour transparent. It does not answer an error.
 - No screenshot, screencast or input injection, and no transport: an embedder
-  attaches through `LynxView::devtools_attach`, and none does yet.
-- wasm32: `cargo check -p bobcat-core --features devtools --target wasm32-unknown-unknown`
-  passes (2026-11-27). Nothing of the backend has run on wasm32, and `bobcat-wasm` does not
-  enable the feature.
+  attaches through `LynxView::devtools_attach`; `bobcat-wasm` does, and passes
+  the text to a page (`BobcatCanvas.attachDevtools`).
+- wasm32: the backend runs in `bobcat-wasm` built with its `devtools` feature.
+  `crates/bobcat-wasm/scripts/devtools-check.ts` drives `DOM`, `CSS` and `Overlay`
+  methods through it in headless Chrome; no automated check runs `Runtime` or a
+  worker session there.

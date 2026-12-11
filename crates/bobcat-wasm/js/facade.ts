@@ -2,6 +2,9 @@ import { MediaElements } from './media.ts'
 import { parsePerformanceEntry, type LynxPerformanceEntry } from './performance.ts'
 import { TextInputProxy, keyFields } from './text-input.ts'
 import type {
+  DevtoolsClosedMessage,
+  DevtoolsMessage,
+  DevtoolsSendMessage,
   EditCommand,
   EditMessage,
   ExplorerMessage,
@@ -72,6 +75,14 @@ export type ExplorerRequest =
 /** What a canvas keeps for every page it loads, beyond its metrics. */
 export interface BobcatCanvasOptions {
   /**
+   * Build every view with the engine's Chrome DevTools Protocol backend, so
+   * `BobcatCanvas.attachDevtools` can reach it. It needs a bobcat-wasm build
+   * with the `devtools` cargo feature; without one, `create` rejects.
+   *
+   * @defaultValue false
+   */
+  devtools?: boolean
+  /**
    * Opt-in Explorer requests (`ExplorerRequest`), each delivered as its
    * message arrives. Without it they are dropped.
    */
@@ -92,6 +103,36 @@ export interface BobcatCanvasOptions {
    * `first-contentful-paint` marks. Without it no view observes anything.
    */
   onPerformanceEntry?: (entry: LynxPerformanceEntry) => void
+}
+
+/** Where a devtools session's output goes. */
+export interface DevtoolsHandlers {
+  /**
+   * Every CDP response, error and event text the view's backend writes for
+   * this session, in the order it writes them, unparsed.
+   */
+  onMessage: (message: string) => void
+  /**
+   * Called once when the session ends without `detach()`: a load replaced
+   * the page, the view ended, or the canvas was disposed or failed.
+   */
+  onClose?: () => void
+}
+
+/**
+ * One CDP frontend's connection to the view a `BobcatCanvas` shows. A canvas
+ * has at most one open at a time.
+ */
+export interface BobcatDevtoolsSession {
+  /**
+   * Send one CDP request, as JSON text, which the backend parses. After the
+   * session closed or was detached it does nothing.
+   */
+  send(message: string): void
+  /** End the session. `onClose` is not called for it. */
+  detach(): void
+  /** Whether the session has ended, by `detach()` or otherwise. */
+  readonly closed: boolean
 }
 
 /** What one load hands the page it builds. */
@@ -662,6 +703,88 @@ class CanvasPointerInput {
   }
 }
 
+/**
+ * A session's side on the facade. It is `attaching` from `attachDevtools`'s
+ * request to its response, and the caller holds it only once it is `open`,
+ * so a session that ends while attaching calls no handler: the attach
+ * rejects instead.
+ */
+class CanvasDevtoolsSession implements BobcatDevtoolsSession {
+  #handlers: DevtoolsHandlers
+  #onDetach: (session: CanvasDevtoolsSession) => void
+  #send: (session: number, message: string) => void
+  #state: 'attaching' | 'open' | 'closed' = 'attaching'
+  readonly number: number
+
+  constructor(
+    number: number,
+    handlers: DevtoolsHandlers,
+    send: (session: number, message: string) => void,
+    onDetach: (session: CanvasDevtoolsSession) => void,
+  ) {
+    this.number = number
+    this.#handlers = handlers
+    this.#onDetach = onDetach
+    this.#send = send
+  }
+
+  get attaching(): boolean {
+    return this.#state === 'attaching'
+  }
+
+  get closed(): boolean {
+    return this.#state === 'closed'
+  }
+
+  send(message: string): void {
+    if (this.#state !== 'open') {
+      return
+    }
+    if (typeof message !== 'string') {
+      throw new TypeError('BobcatDevtoolsSession.send requires a string')
+    }
+    this.#send(this.number, message)
+  }
+
+  detach(): void {
+    if (this.#state !== 'open') {
+      return
+    }
+    this.#state = 'closed'
+    this.#onDetach(this)
+  }
+
+  opened(): void {
+    if (this.#state === 'attaching') {
+      this.#state = 'open'
+    }
+  }
+
+  deliver(message: string): void {
+    if (this.#state !== 'open') {
+      return
+    }
+    try {
+      this.#handlers.onMessage(message)
+    } catch (error) {
+      console.error('Bobcat devtools message callback threw', error)
+    }
+  }
+
+  end(): void {
+    const wasOpen = this.#state === 'open'
+    this.#state = 'closed'
+    if (!wasOpen) {
+      return
+    }
+    try {
+      this.#handlers.onClose?.()
+    } catch (error) {
+      console.error('Bobcat devtools close callback threw', error)
+    }
+  }
+}
+
 interface PendingRequest {
   reject: (reason: unknown) => void
   resolve: () => void
@@ -684,6 +807,8 @@ class RenderWorkerClient {
   #onPerformanceEntry: BobcatCanvasOptions['onPerformanceEntry']
   /** The canvas's text proxy, once the canvas exists. */
   onTextInput: ((state: TextInputFields) => void) | undefined
+  /** The canvas's devtools routing, once the canvas exists. */
+  onDevtools: ((message: DevtoolsMessage | DevtoolsClosedMessage) => void) | undefined
 
   constructor(
     worker: Worker,
@@ -772,6 +897,10 @@ class RenderWorkerClient {
     }
     if (message?.type === 'bobcat-text-input') {
       this.onTextInput?.(message)
+      return
+    }
+    if (message?.type === 'bobcat-devtools' || message?.type === 'bobcat-devtools-closed') {
+      this.onDevtools?.(message)
       return
     }
     if (message?.type === 'bobcat-media') {
@@ -898,6 +1027,21 @@ class RenderWorkerClient {
     }
   }
 
+  dispatchDevtools(session: number, message: string): void {
+    if (this.#fatalError !== undefined) {
+      return
+    }
+    try {
+      this.#worker.postMessage({
+        type: 'bobcat-devtools-send',
+        message,
+        session,
+      } satisfies DevtoolsSendMessage)
+    } catch (error) {
+      this.#fail(error)
+    }
+  }
+
   dispatchWheel(values: WheelFields): void {
     if (this.#fatalError !== undefined) {
       return
@@ -971,6 +1115,11 @@ export class BobcatCanvas {
    * and reports none rather than marks from long before it was opened.
    */
   #containerInit: { start: number; end: number } | undefined
+  /** `BobcatCanvasOptions.devtools`, which every view was built with. */
+  #devtoolsEnabled: boolean
+  /** The session attaching or open, which is at most one. */
+  #devtools: CanvasDevtoolsSession | undefined
+  #nextDevtoolsSession = 1
   #pointerInput: CanvasPointerInput
   #textInput: TextInputProxy
   #unsubscribeFatal: () => void
@@ -983,9 +1132,11 @@ export class BobcatCanvas {
     width: number,
     height: number,
     containerInit: { start: number; end: number },
+    devtools: boolean,
   ) {
     this.#client = client
     this.#containerInit = containerInit
+    this.#devtoolsEnabled = devtools
     const pointerInput = new CanvasPointerInput(
       canvas,
       width,
@@ -1019,10 +1170,12 @@ export class BobcatCanvas {
       }),
     })
     client.onTextInput = (state) => this.#textInput.update(state)
+    client.onDevtools = (message) => this.#devtoolsMessage(message)
     this.#unsubscribeFatal = client.subscribeFatal((error) => {
       this.#fatalError = error
       this.#pointerInput.dispose()
       this.#textInput.dispose()
+      this.#endDevtools()
       if (typeof this.onerror === 'function') {
         this.onerror(error)
       }
@@ -1054,6 +1207,10 @@ export class BobcatCanvas {
     if (options === null || typeof options !== 'object') {
       throw new TypeError('BobcatCanvas.create options must be an object')
     }
+    const devtools = options.devtools ?? false
+    if (typeof devtools !== 'boolean') {
+      throw new TypeError('Bobcat options.devtools must be a boolean')
+    }
     validateMetrics(width, height, devicePixelRatio)
     const config = {
       defaultDisplayLinear: pageConfig.defaultDisplayLinear,
@@ -1083,6 +1240,7 @@ export class BobcatCanvas {
           type: 'bobcat-init',
           canvas: offscreen,
           config,
+          devtools,
           deviceHeight: device.height,
           devicePixelRatio,
           deviceWidth: device.width,
@@ -1106,10 +1264,17 @@ export class BobcatCanvas {
         { cause: error },
       )
     }
-    return new BobcatCanvas(client, canvas, width, height, {
-      start: containerInitStart,
-      end: Date.now(),
-    })
+    return new BobcatCanvas(
+      client,
+      canvas,
+      width,
+      height,
+      {
+        start: containerInitStart,
+        end: Date.now(),
+      },
+      devtools,
+    )
   }
 
   get error(): Error | undefined {
@@ -1322,12 +1487,110 @@ export class BobcatCanvas {
     await this.#request('setDeviceSize', { height, width })
   }
 
+  /**
+   * Connect a Chrome DevTools Protocol frontend to the view this canvas
+   * shows: `send` passes CDP requests to the engine's backend as text, and
+   * `handlers.onMessage` receives every response and event it writes.
+   *
+   * Rejects when the canvas was created without `devtools: true`, when no
+   * page has been loaded, and while another session of this canvas is open:
+   * a view takes one frontend at a time. Requests reach the Render Worker in
+   * order, so a call made right after `load()`, without awaiting it, attaches
+   * to the view that load builds, before its script has finished. A later
+   * load replaces the view and closes the session (`handlers.onClose`); attach
+   * again after it.
+   */
+  async attachDevtools(handlers: DevtoolsHandlers): Promise<BobcatDevtoolsSession> {
+    if (
+      handlers === null ||
+      typeof handlers !== 'object' ||
+      typeof handlers.onMessage !== 'function' ||
+      (handlers.onClose !== undefined && typeof handlers.onClose !== 'function')
+    ) {
+      throw new TypeError(
+        'BobcatCanvas.attachDevtools requires an onMessage function and an optional onClose function',
+      )
+    }
+    if (this.#disposed) {
+      throw new Error('This BobcatCanvas has been disposed')
+    }
+    if (this.#fatalError !== undefined) {
+      throw this.#fatalError
+    }
+    if (!this.#devtoolsEnabled) {
+      throw new Error(
+        'BobcatCanvas.attachDevtools needs a canvas created with `devtools: true`',
+      )
+    }
+    if (this.#devtools !== undefined) {
+      throw new Error(
+        'A devtools session of this BobcatCanvas is open; detach it before attaching another',
+      )
+    }
+    const number = this.#nextDevtoolsSession
+    this.#nextDevtoolsSession = number === 0xffff_ffff ? 1 : number + 1
+    const session = new CanvasDevtoolsSession(
+      number,
+      { ...handlers },
+      (session, message) => this.#client.dispatchDevtools(session, message),
+      (session) => this.#detachDevtools(session),
+    )
+    this.#devtools = session
+    try {
+      await this.#request('devtoolsAttach', { session: number })
+    } catch (error) {
+      if (this.#devtools === session) {
+        this.#devtools = undefined
+      }
+      session.end()
+      throw error
+    }
+    if (!session.attaching) {
+      // Disposed or failed while the request was in flight.
+      throw this.#fatalError ?? new Error('This BobcatCanvas has been disposed')
+    }
+    session.opened()
+    return session
+  }
+
+  #devtoolsMessage(message: DevtoolsMessage | DevtoolsClosedMessage): void {
+    const session = this.#devtools
+    if (session === undefined || session.number !== message.session) {
+      return
+    }
+    if (message.type === 'bobcat-devtools-closed') {
+      this.#devtools = undefined
+      session.end()
+    } else if (typeof message.message === 'string') {
+      session.deliver(message.message)
+    }
+  }
+
+  #detachDevtools(session: CanvasDevtoolsSession): void {
+    if (this.#devtools !== session) {
+      return
+    }
+    this.#devtools = undefined
+    if (!this.#disposed && this.#fatalError === undefined) {
+      this.#client
+        .request('devtoolsDetach', { session: session.number })
+        .catch(() => undefined)
+    }
+  }
+
+  #endDevtools(): void {
+    const session = this.#devtools
+    this.#devtools = undefined
+    session?.end()
+  }
+
   /** Releases pointer capture/listeners and terminates the Render Worker. */
   async dispose(): Promise<void> {
     if (this.#disposed) {
       return
     }
     this.#disposed = true
+    this.#endDevtools()
     this.#pointerInput.dispose()
     this.#textInput.dispose()
     try {
