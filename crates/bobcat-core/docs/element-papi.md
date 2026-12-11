@@ -199,21 +199,24 @@ and drops one — a placeholder its cell replaced or a batch removed — and,
 unlike `removeElement` and `replaceElement`, counts no removal toward the
 deferred collection, since nothing is left for a collection to free. It
 refuses, with an error, every other element: one that is not a `list-item`
-carrying `l-list-placeholder`, or one with element children, which a handle
-may name (`tree::list::is_empty_placeholder`); any module can import the
-member, and freeing a live element a handle names would leave that handle
-naming a freed node. And `dropElement(list, placeholders)`, called by the
-cleanup of the list's handle, frees the placeholders it names, each of which
-has to be a child of the list, after the list, and only those still live
-then. Outside a shadow tree the list's drop leaves them detached roots
+carrying `l-list-placeholder`, or one with element children
+(`tree::list::is_empty_placeholder`). Any module can import the member, and
+freeing a live element a handle names would leave that handle naming a freed
+node. The check limits what the member frees to empty list placeholders, and
+it cannot tell whether a handle names one: handles are `element-papi.ts`'s
+alone, and only it knows which placeholders it holds without one, the only
+ones it passes. And `dropElement(list, placeholders)`, called by the cleanup
+of the list's handle, frees the placeholders it names, each of which has to
+be a child of the list, after the list, and only those still live then.
+Outside a shadow tree the list's drop leaves them detached roots
 (`terminus`'s `Document::drop_element`), and dropping a detached root
 unlinks it from nothing. Inside one — a list under a frame's nested page, or
 that page itself — the list's drop frees its element children with it, and
 dropping one of them again would name a freed node, which `drop_element`
 asserts against on `bobcat-main`. The list goes first because a placeholder
 dropped before it is unlinked from it, and each unlink marks the list's
-child list changed: under a list whose children's style counts siblings
-(the UA rule `list[initial-scroll-index] > *` reads `sibling-index()`), that
+child list changed: under a list whose children's style counts siblings (the
+UA rule `list[initial-scroll-index] > *` reads `sibling-index()`), that
 marks every remaining child for a restyle, so freeing the placeholders of a
 10,000-row list one by one would cost time quadratic in the list's length.
 After `closeRealm`, `releaseElement` answers `undefined` without looking, as

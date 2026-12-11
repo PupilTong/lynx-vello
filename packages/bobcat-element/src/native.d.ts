@@ -382,8 +382,10 @@ interface BobcatNative {
    * frees a collected handle's element: for an element no handle names, a
    * list's placeholder that script is done with. Owes no collection. Throws
    * for any other element: one that is not a `list-item` carrying
-   * `l-list-placeholder`, or one with element children. In a child that
-   * called `closeRealm` it does nothing.
+   * `l-list-placeholder`, or one with element children. The check cannot
+   * tell whether a handle names the placeholder, so the caller passes only
+   * one it holds no handle for. In a child that called `closeRealm` it does
+   * nothing.
    */
   releaseElement(nodeId: number): void;
   /**
