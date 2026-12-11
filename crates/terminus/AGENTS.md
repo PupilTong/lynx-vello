@@ -211,7 +211,10 @@ Subsystems:
   impl, per-node `LayoutSlot`s in `DocumentLayoutState`, and the two
   per-element facts a `StyleView` answers with that no computed value carries:
   `content-visibility: auto` relevance (`relevance.rs`) and the css-sizing-4
-  last remembered size (`committed_box.rs`). Two kinds of box lay their content
+  last remembered size (`committed_box.rs`). A Lynx linear element
+  (`Node::is_lynx_linear`, from its custom element definition; bobcat-core's
+  `scroll-view`) is a Linear container under any `display` but `none` and
+  `contents`. Two kinds of box lay their content
   out as one paragraph: a Lynx text element (`Node::is_lynx_text`, from its
   custom element definition, under any `display` but `none` and `contents`;
   the fork's `display: -lynx-text` value that did this until 2026-10-17 is

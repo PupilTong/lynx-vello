@@ -75,6 +75,10 @@ pub trait CustomElement<T> {
         false
     }
 
+    fn is_lynx_linear(&self) -> bool {
+        false
+    }
+
     fn constructed(&self, document: &mut Document<T>, element: NodeId) {
         let _ = (document, element);
     }
@@ -180,6 +184,7 @@ struct Definition<T> {
     observed: Box<[LocalName]>,
     events: &'static [&'static str],
     lynx_text: bool,
+    lynx_linear: bool,
     instances: usize,
     handler: Rc<dyn CustomElement<T>>,
 }
@@ -388,6 +393,7 @@ impl<T> Document<T> {
             .collect();
         let events = element.observed_events();
         let lynx_text = element.is_lynx_text();
+        let lynx_linear = element.is_lynx_linear();
         self.custom_elements
             .observed_events
             .extend(events.iter().copied());
@@ -401,6 +407,7 @@ impl<T> Document<T> {
             observed,
             events,
             lynx_text,
+            lynx_linear,
             instances: 0,
             handler: element,
         });
@@ -432,6 +439,9 @@ impl<T> Document<T> {
                 root.custom_definition = Some(definition);
                 if lynx_text {
                     root.mark_lynx_text();
+                }
+                if lynx_linear {
+                    root.mark_lynx_linear();
                 }
                 root.set_custom_state(CustomElementState::Constructing);
                 root.mark_custom_subtree_may_contain();
@@ -657,12 +667,16 @@ impl<T> Document<T> {
         let Some(definition) = self.custom_elements.by_name.get(local_name).copied() else {
             return;
         };
-        let lynx_text = self.custom_elements.definitions[definition.index()].lynx_text;
+        let entry = &self.custom_elements.definitions[definition.index()];
+        let (lynx_text, lynx_linear) = (entry.lynx_text, entry.lynx_linear);
         {
             let node = self.live_node_mut(element);
             node.custom_definition = Some(definition);
             if lynx_text {
                 node.mark_lynx_text();
+            }
+            if lynx_linear {
+                node.mark_lynx_linear();
             }
             node.set_custom_state(CustomElementState::Constructing);
             node.mark_custom_subtree_may_contain();

@@ -6,6 +6,16 @@
 //! [`super::list`], one module per tag, and it shares this module's method
 //! and threshold-event code.
 //!
+//! A scroll-view is a linear container by its element kind
+//! (`CustomElement::is_lynx_linear`) under every `display` but `none` and
+//! `contents`, as in native, where every scroll-view is marked a scroller and
+//! Starlight lays a scroller out linear unless its display is `none`. The UA's
+//! plain `display: linear`, outside the `defaultDisplayLinear` switch, makes
+//! the computed value agree; an author `display` changes that value and not
+//! the layout. web-core pins the mode with author-origin `!important`, under
+//! which a `display: none` without `!important` leaves the scroll-view shown;
+//! here it hides it, as native does (user ruling, 2026-12-11).
+//!
 //! A method moves the scrolling axis alone and keeps the other axis's
 //! offset; native writes 0 there, which is the same offset on a scroller
 //! whose cross axis never moves. Right-to-left is not handled: native mirrors
@@ -51,6 +61,7 @@ use crate::main::record::write_record_field;
 pub(super) const SCROLL_VIEW_TAG: &str = "scroll-view";
 
 pub(super) const UA_RULES: &str = r#"
+scroll-view { display: linear; }
 scroll-view, scroll-view[scroll-y], scroll-view[scroll-orientation="vertical"] {
   overflow-x: clip; overflow-y: scroll;
   flex-direction: column; linear-direction: column;
@@ -105,6 +116,10 @@ struct ScrollView {
 }
 
 impl CustomElement<()> for ScrollView {
+    fn is_lynx_linear(&self) -> bool {
+        true
+    }
+
     fn observed_events(&self) -> &'static [&'static str] {
         &[SCROLL_EVENT]
     }
@@ -561,7 +576,7 @@ pub(super) mod tests {
     use terminus::link::{MethodCall, MethodError, MethodOutcome, NodeId, Vector2D};
 
     use super::super::test_support::{
-        child, document, element_under, overflow, style_of, with_component_events,
+        child, document, element_under, overflow, style_of, with_component_events, with_config,
     };
     use super::super::{ComponentEvent, ComponentEvents, LynxDocument, PageConfig};
     use super::{
@@ -684,6 +699,46 @@ pub(super) mod tests {
                 [(10.0, 10.0), (10.0, 40.0)]
             };
             assert_eq!(offsets, stacked, "{tag} horizontal={horizontal}");
+        }
+    }
+
+    #[test]
+    fn a_scroll_view_lays_out_linear_whatever_display_it_computes() {
+        for (linear, style) in [
+            (true, "display: flex; flex-direction: row"),
+            (true, "display: grid; grid-template-columns: 30px 30px"),
+            (true, "display: relative"),
+            (false, ""),
+            (false, "display: flex; flex-direction: row"),
+        ] {
+            let mut document = with_config(PageConfig {
+                default_display_linear: linear,
+                ..PageConfig::default()
+            });
+            let scroller = child(
+                &mut document,
+                SCROLL_VIEW_TAG,
+                &format!("width: 100px; height: 100px; {style}"),
+            );
+            let items: Vec<_> = (0..2)
+                .map(|_| {
+                    element_under(&mut document, scroller, "view", "width: 30px; height: 30px")
+                })
+                .collect();
+            document.layout();
+
+            let offsets: Vec<_> = items
+                .iter()
+                .map(|item| {
+                    let layout = document.rounded_layout(*item).expect("a laid-out item");
+                    (layout.location.x, layout.location.y)
+                })
+                .collect();
+            assert_eq!(
+                offsets,
+                [(0.0, 0.0), (0.0, 30.0)],
+                "defaultDisplayLinear {linear}: {style}"
+            );
         }
     }
 

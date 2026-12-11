@@ -295,18 +295,24 @@ the semantics are stylo's.** Everything below refines that sentence.
     declarations) — and inline style with it — so the generated UA sheet
     stays `!important`-free. Component behaviors web-elements enforces via
     `!important` (e.g. `scroll-view { display: flex !important }`) are
-    instead owned by the native layout engine's element policy, not fought
-    out in the cascade.
+    instead owned by the layout engine's element policy, not fought out in
+    the cascade. Since 2026-12-11 (user ruling) a `scroll-view` is a linear
+    container by its element kind (`CustomElement::is_lynx_linear`) under
+    every `display` but `none` and `contents`, as a `text` is a paragraph by
+    its kind: native lays out every scroller linear unless its display is
+    `none` (`lynx/core/renderer/starlight/style/layout_computed_style.cc:78-84`).
+    The rejected alternative, a UA `display: linear !important`, would also
+    have outranked an author `display: none` and every UA rule that hides an
+    element's children.
 
-    *The exceptions* started as the paragraph's. The test distinguishing them
-    from the `scroll-view` case above is **whether the fact is a default or a
-    structural invariant**. A scroller's display mode is a default — web-core
-    itself gates it on page config, and the question is only *which* layout
-    mode the box gets. So the exception is spent on facts the cascade is
-    merely *reporting*, never on defaults it is *choosing* — and the set is
-    pinned by `the_ua_sheet_is_important_free_apart_from_the_recorded_exceptions`,
-    which fails on any new important declaration until it earns the same
-    argument.
+    *The exceptions* started as the paragraph's. They are spent on structural
+    facts the layout reads from computed values — an axis, a size, a
+    position — that no author rule may move, never on defaults the cascade is
+    *choosing*. A layout mode an element always has goes to its element kind
+    instead, as above, so that `display: none` still removes the box. The set
+    is pinned by
+    `the_ua_sheet_is_important_free_apart_from_the_recorded_exceptions`, which
+    fails on any new important declaration until it earns the same argument.
 
     - *No declaration at all since 2026-10-17:* the `display` of `text`,
       `inline-text` and a `text`'s own `inline-truncation` child. A text's
@@ -356,7 +362,7 @@ the semantics are stylo's.** Everything below refines that sentence.
       wrap its line with (`linear-orientation` does not parse). The page's
       `position` is web-core's own `!important` (`x-viewpager-ng.css:63`): a
       page positioned absolutely would leave the row. The pager's `display`
-      stays a default, as a scroller's does.
+      stays a default.
     - The `x-swiper-item` main-axis size (2026-10-06), six rules: `width:
       100%`, `height: 100%` under `vertical`, and the `carousel` (80%) and
       `flat-coverflow`/`coverflow` (60%) sizes on each axis. web-core pins
@@ -877,8 +883,8 @@ and §D.16 with what the wire format actually permits.)*
       two decisions left open by the grid-lanes path assessment in
       [tracking/deviations.md](tracking/deviations.md); a list with no
       `list-type` still takes its display from `defaultDisplayLinear` like
-      every other container, so the 2026-08-21 "one rule, one switch"
-      decision is untouched for the case it was made about.
+      every other container but `scroll-view` (§D.15), so the 2026-08-21
+      "one rule, one switch" decision is untouched for the list.
     - **The span count defaults to `1`, not web-core's `0`**, because
       `repeat(0, 1fr)` is an invalid track list and would drop the
       declaration outright. The UA reads `span-count` with `column-count` as

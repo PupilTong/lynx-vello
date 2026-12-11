@@ -76,7 +76,7 @@ impl InlineFlowStore {
 
 pub(crate) fn is_inline_box<T>(node: &Node<T>) -> bool {
     use seldon::style::Display;
-    if !node.is_element() || node.is_replaced() || node.is_lynx_text() {
+    if !node.is_element() || node.is_replaced() || node.is_lynx_text() || node.is_lynx_linear() {
         return false;
     }
     let Some(style) = node.layout_computed_style() else {

@@ -31,21 +31,28 @@ pub(crate) enum DisplayMode {
 }
 
 pub(crate) fn display_mode<T>(node: &Node<T>, display: Display) -> DisplayMode {
-    mode_of(display, node.is_lynx_text())
+    let kind = if node.is_lynx_text() {
+        Some(DisplayMode::Text)
+    } else if node.is_lynx_linear() {
+        Some(DisplayMode::Linear)
+    } else {
+        None
+    };
+    mode_of(display, kind)
 }
 
-fn mode_of(display: Display, lynx_text: bool) -> DisplayMode {
-    match display {
-        Display::None => DisplayMode::None,
-        Display::Contents => DisplayMode::Contents,
-        _ if lynx_text => DisplayMode::Text,
-        Display::Flex => DisplayMode::Flex,
-        Display::Grid => DisplayMode::Grid,
-        Display::GridLanes => DisplayMode::GridLanes,
-        Display::Linear => DisplayMode::Linear,
-        Display::LynxRelative => DisplayMode::Relative,
-        Display::Block | Display::Inline => DisplayMode::BlockFlow,
-        unsupported => panic!(
+fn mode_of(display: Display, kind: Option<DisplayMode>) -> DisplayMode {
+    match (display, kind) {
+        (Display::None, _) => DisplayMode::None,
+        (Display::Contents, _) => DisplayMode::Contents,
+        (_, Some(mode)) => mode,
+        (Display::Flex, None) => DisplayMode::Flex,
+        (Display::Grid, None) => DisplayMode::Grid,
+        (Display::GridLanes, None) => DisplayMode::GridLanes,
+        (Display::Linear, None) => DisplayMode::Linear,
+        (Display::LynxRelative, None) => DisplayMode::Relative,
+        (Display::Block | Display::Inline, None) => DisplayMode::BlockFlow,
+        (unsupported, None) => panic!(
             "Bobcat does not support Stylo computed display {unsupported:?} \
              (raw={:#06x}, outside={:?}, inside={:?})",
             unsupported.to_u16(),
@@ -349,31 +356,36 @@ mod tests {
 
     #[test]
     fn supported_lynx_displays_map_to_layout_modes() {
-        assert_eq!(mode_of(Display::None, false), DisplayMode::None);
-        assert_eq!(mode_of(Display::Contents, false), DisplayMode::Contents);
-        assert_eq!(mode_of(Display::Flex, false), DisplayMode::Flex);
-        assert_eq!(mode_of(Display::Grid, false), DisplayMode::Grid);
-        assert_eq!(mode_of(Display::GridLanes, false), DisplayMode::GridLanes);
-        assert_eq!(mode_of(Display::Linear, false), DisplayMode::Linear);
-        assert_eq!(mode_of(Display::LynxRelative, false), DisplayMode::Relative);
-        assert_eq!(mode_of(Display::Block, false), DisplayMode::BlockFlow);
-        assert_eq!(mode_of(Display::Inline, false), DisplayMode::BlockFlow);
+        assert_eq!(mode_of(Display::None, None), DisplayMode::None);
+        assert_eq!(mode_of(Display::Contents, None), DisplayMode::Contents);
+        assert_eq!(mode_of(Display::Flex, None), DisplayMode::Flex);
+        assert_eq!(mode_of(Display::Grid, None), DisplayMode::Grid);
+        assert_eq!(mode_of(Display::GridLanes, None), DisplayMode::GridLanes);
+        assert_eq!(mode_of(Display::Linear, None), DisplayMode::Linear);
+        assert_eq!(mode_of(Display::LynxRelative, None), DisplayMode::Relative);
+        assert_eq!(mode_of(Display::Block, None), DisplayMode::BlockFlow);
+        assert_eq!(mode_of(Display::Inline, None), DisplayMode::BlockFlow);
     }
 
     #[test]
-    fn a_lynx_text_element_is_a_paragraph_under_every_display_but_none_and_contents() {
-        assert_eq!(mode_of(Display::None, true), DisplayMode::None);
-        assert_eq!(mode_of(Display::Contents, true), DisplayMode::Contents);
-        for display in [
-            Display::Flex,
-            Display::Grid,
-            Display::GridLanes,
-            Display::Linear,
-            Display::LynxRelative,
-            Display::Block,
-            Display::Inline,
-        ] {
-            assert_eq!(mode_of(display, true), DisplayMode::Text, "{display:?}");
+    fn an_element_kind_fixes_the_mode_under_every_display_but_none_and_contents() {
+        for kind in [DisplayMode::Text, DisplayMode::Linear] {
+            assert_eq!(mode_of(Display::None, Some(kind)), DisplayMode::None);
+            assert_eq!(
+                mode_of(Display::Contents, Some(kind)),
+                DisplayMode::Contents
+            );
+            for display in [
+                Display::Flex,
+                Display::Grid,
+                Display::GridLanes,
+                Display::Linear,
+                Display::LynxRelative,
+                Display::Block,
+                Display::Inline,
+            ] {
+                assert_eq!(mode_of(display, Some(kind)), kind, "{kind:?} {display:?}");
+            }
         }
     }
 
