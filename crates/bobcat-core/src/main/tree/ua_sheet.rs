@@ -83,7 +83,7 @@ pub(super) fn ua_stylesheet(config: PageConfig) -> String {
     );
     let display = if config.default_display_linear {
         format!(
-            "page, view, scroll-view, list, list-item, {component_tags}, {BLUR_VIEW_TAG}, \
+            "page, view, list-item, {component_tags}, {BLUR_VIEW_TAG}, \
              {X_BLUR_VIEW_TAG} {{ display: linear; }}\n"
         )
     } else {
@@ -342,7 +342,7 @@ mod tests {
     }
 
     #[test]
-    fn the_display_page_config_switch_reaches_every_container_tag() {
+    fn the_display_page_config_switch_reaches_every_container_tag_but_the_scrollers() {
         let mut document = with_config(PageConfig {
             default_display_linear: false,
             ..PageConfig::default()
@@ -352,11 +352,12 @@ mod tests {
 
         for (tag, container) in CONTAINER_TAGS.iter().zip(containers) {
             let style = style_of(&document, container);
-            assert_eq!(
-                *style.get_display(),
-                Display::Flex,
-                "a scroller follows `defaultDisplayLinear` the way a view does: {tag}"
-            );
+            let expected = if matches!(*tag, "scroll-view" | "list") {
+                Display::Linear
+            } else {
+                Display::Flex
+            };
+            assert_eq!(*style.get_display(), expected, "{tag}");
             assert_eq!(*style.get_box_sizing(), box_sizing::T::BorderBox, "{tag}");
         }
     }
@@ -576,6 +577,8 @@ mod tests {
 
     const OVERFLOW_RULE: &str = "view, blur-view, x-blur-view { overflow: visible; }";
 
+    const DISPLAY_RULE_END: &str = "x-blur-view { display: linear; }";
+
     const INHERITANCE_RULE: &str = "view > text, view > wrapper, view > wrapper > text \
                                     { color: inherit; text-decoration: inherit; }";
 
@@ -587,7 +590,7 @@ mod tests {
         assert!(!config.enable_css_inheritance);
 
         let sheet = ua_stylesheet(config);
-        assert!(sheet.contains("display: linear;"));
+        assert!(sheet.contains(DISPLAY_RULE_END));
         assert!(sheet.contains(OVERFLOW_RULE));
         assert!(sheet.contains("box-sizing: border-box;"));
         assert!(!sheet.contains(INHERITANCE_RULE));
@@ -602,7 +605,7 @@ mod tests {
             enable_js_data_processor: false,
             enable_css_inheritance: false,
         });
-        assert!(!sheet.contains("display: linear;"));
+        assert!(!sheet.contains(DISPLAY_RULE_END));
         assert!(!sheet.contains(OVERFLOW_RULE));
         assert!(!sheet.contains(INHERITANCE_RULE));
     }

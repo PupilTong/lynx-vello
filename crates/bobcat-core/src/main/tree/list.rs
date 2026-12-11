@@ -5,53 +5,48 @@
 //! shadow-part machinery dropped: web-core puts the grid on a
 //! `::part(content)` box because a custom element cannot lay its own light
 //! children out in two modes at once, while here the authored `list` *is* the
-//! box. The list has no `scrollTo` of its own, as web-core's has none, so the
-//! base set's answers. Its UI methods read the last completed layout and
-//! never flush; `getScrollInfo` is not built (user ruling 2026-10-11).
+//! box. The base set answers `scrollTo`, as web-core's list has none; UI
+//! methods read the last completed layout and never flush, and
+//! `getScrollInfo` is not built (user ruling 2026-10-11).
+//!
+//! The layout follows `list-type`, not `display` (user ruling 2026-12-11), as
+//! native's platform list places cells by `list-type`: this definition's
+//! `UsedDisplay` keeps `grid` (flow) and `grid-lanes` (waterfall) and lays any
+//! other display but `none` and `contents` out linear. An author `display`
+//! other than those two on a flow or waterfall list therefore gives linear.
 //!
 //! The threshold and edge events are decided from the list's own `scroll`
-//! rather than by web-core's sentinel observers. The count form of a
-//! threshold re-reads the children at each `scroll`, so an insertion moves
-//! the watched child with no bookkeeping. web-core and native also fire the
-//! edge events at render and on layout; `snap` here reads x on a horizontal
-//! list where web-core compares `scrollTop`, and native's `snap` is a
-//! different event. All three differences are in `docs/tracking/deviations.md`.
+//! rather than by web-core's sentinel observers, so an insertion moves a
+//! count threshold's watched child with no bookkeeping. Where they differ
+//! from web-core and native, and `snap` with them, is in
+//! `docs/tracking/deviations.md`.
 //!
-//! `initial-scroll-index` is read once, at connect (user ruling 2026-10-21,
-//! both references' behavior), unlike `scroll-view`'s live attribute: the
-//! component writes it as a presentational hint of `--list-initial-index`,
-//! and the UA default of `-1` stops a list without the hint from inheriting
-//! an outer list's number.
+//! `initial-scroll-index` is read once, at connect (user ruling 2026-10-21),
+//! as a presentational hint of `--list-initial-index`, whose UA default of
+//! `-1` stops a list without the hint from inheriting an outer list's.
 //!
 //! Where this deliberately leaves web-core:
 //!
 //! - The span count defaults to `1`, not `0`: `repeat(0, 1fr)` is invalid and would drop the
 //!   declaration, and here the sheet is its only reader.
 //! - A horizontal `flow` or `waterfall` list resets `grid-template-columns`, because `grid-lanes`
-//!   reads the absence of a column template as tracks on the block axis; without it a horizontal
-//!   waterfall would stack downwards.
+//!   reads the absence of a column template as tracks on the block axis.
 //! - `waterfall` is `display: grid-lanes`, not JavaScript-positioned cells, and keeps the W3C
 //!   placement tie-break (ruling 2026-09-18).
 //! - A cell is a container like a `view`, not `display: none` outside a list: a per-tag exception
-//!   would need `!important`, which this sheet forbids. So a stray `list-item` renders, and a cell
-//!   under any depth of `wrapper` is placed.
+//!   would need `!important`, which this sheet forbids.
 //! - `wrapper` is exempt from the non-cell suppression, because here both rules share one origin
 //!   and the suppression would win, and `ReactLynx` wraps list children routinely.
 //!
 //! Under `l-lazy-cells` an unbuilt cell is told apart by `l-list-placeholder`
-//! rather than by `:empty`, so an empty built cell (`<list-item />`) keeps
-//! its measured size instead of snapping back to its estimate.
+//! rather than by `:empty`, so an empty built cell keeps its measured size.
 //!
-//! Sticky cell attributes match the value `"true"` rather than presence,
-//! because `__SetAttribute` stringifies a boolean. Gaps are the author's own
-//! `row-gap`/`column-gap`: web-core's gap custom properties exist only to
-//! rename Lynx-only properties this engine's grammar does not have.
+//! Sticky cell attributes match `"true"`, not presence: `__SetAttribute`
+//! stringifies a boolean. Gaps are the author's `row-gap`/`column-gap`;
+//! web-core's gap custom properties only rename properties this grammar lacks.
 //!
-//! The default accessibility roles are `role` attributes each element writes
-//! on itself at construction (`super::accessibility`): `list` on the list
-//! and `listitem` on a cell. A definition has no callback for an inserted
-//! child, so the list cannot write on its cells, and `list-item` has a
-//! definition of its own for that one write.
+//! A definition has no callback for an inserted child, so `list-item` has a
+//! definition of its own to write its `listitem` role on itself.
 
 use std::borrow::Cow;
 
@@ -61,7 +56,8 @@ use terminus::link::event::ElementEvent;
 use terminus::link::scroll::{ScrollBehavior, ScrollBox};
 use terminus::link::stylo::values::computed::Display;
 use terminus::link::{
-    CustomElement, MethodCall, MethodError, MethodOutcome, NodeId, Rect, Size2D, Vector2D,
+    CustomElement, MethodCall, MethodError, MethodOutcome, NodeId, Rect, Size2D, UsedDisplay,
+    Vector2D,
 };
 
 use super::accessibility::write_role;
@@ -80,6 +76,7 @@ pub(super) const UA_RULES: &str = r#"
 @property --list-item-span-count { syntax: "<integer>"; inherits: false; initial-value: 1; }
 @property --list-item-sticky-offset { syntax: "<length>"; inherits: true; initial-value: 0px; }
 list {
+  display: linear;
   overflow-x: clip; overflow-y: scroll;
   flex-direction: column; linear-direction: column;
   contain: layout; container-type: size;
@@ -229,6 +226,13 @@ struct List {
 }
 
 impl CustomElement<()> for List {
+    fn used_display(&self) -> Option<UsedDisplay> {
+        Some(UsedDisplay {
+            keeps: &[Display::Grid, Display::GridLanes],
+            otherwise: Display::Linear,
+        })
+    }
+
     fn observed_events(&self) -> &'static [&'static str] {
         &[SCROLL_EVENT, SCROLL_END_EVENT]
     }
@@ -602,7 +606,7 @@ mod tests {
     };
     use super::super::test_support::{
         child, display, document, element_under, fields_heard, overflow, style_of,
-        with_component_events,
+        with_component_events, with_config,
     };
     use super::super::{ComponentEvents, Field, LynxDocument, PageConfig};
     use super::{
@@ -1012,6 +1016,46 @@ mod tests {
             (0.0, 30.0, 200.0, 30.0),
             "a hidden child takes no space, so the two cells are adjacent",
         );
+    }
+
+    #[test]
+    fn a_list_lays_out_by_list_type_whatever_display_it_computes() {
+        for (linear, list_type, style, placed) in [
+            (
+                true,
+                None,
+                "display: flex; flex-direction: row",
+                [(0.0, 0.0), (0.0, 50.0)],
+            ),
+            (true, None, "display: relative", [(0.0, 0.0), (0.0, 50.0)]),
+            (false, None, "", [(0.0, 0.0), (0.0, 50.0)]),
+            (false, Some("flow"), "", [(0.0, 0.0), (100.0, 0.0)]),
+        ] {
+            let mut document = with_config(PageConfig {
+                default_display_linear: linear,
+                ..PageConfig::default()
+            });
+            let list = child(
+                &mut document,
+                LIST_TAG,
+                &format!("width: 200px; height: 400px; {style}"),
+            );
+            if let Some(list_type) = list_type {
+                document.set_attribute(list, "list-type", list_type);
+                document.set_attribute(list, "span-count", "2");
+            }
+            let cells = [0, 1].map(|_| cell(&mut document, list, "height: 50px"));
+            assert!(document.render());
+
+            let origins = cells.map(|cell| {
+                let (x, y, _, _) = rect(&document, cell);
+                (x, y)
+            });
+            assert_eq!(
+                origins, placed,
+                "defaultDisplayLinear {linear}, list-type {list_type:?}: {style}"
+            );
+        }
     }
 
     #[test]

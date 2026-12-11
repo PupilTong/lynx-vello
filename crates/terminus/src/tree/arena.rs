@@ -39,6 +39,7 @@ use crate::layout::text_block::TextBlockStore;
 use crate::observe::Observation;
 use crate::scroll::{AutoScrollRequest, ScrollRequest};
 use crate::tree::anonymous::AnonymousBoxes;
+use crate::tree::custom::{DefinitionId, UsedDisplay};
 use crate::tree::node::Node;
 use crate::tree::top_layer::TopLayer;
 
@@ -129,6 +130,7 @@ pub(crate) struct TreeArenas<T> {
     anchors: AnchorRegistry,
     top_layer: TopLayer,
     anonymous: AnonymousBoxes,
+    used_displays: Vec<Option<UsedDisplay>>,
     live_elements: usize,
     observation: Option<Box<Observation>>,
     #[cfg(feature = "devtools")]
@@ -246,6 +248,7 @@ impl<T> TreeArenas<T> {
             anchors: AnchorRegistry::default(),
             top_layer: TopLayer::default(),
             anonymous: AnonymousBoxes::default(),
+            used_displays: Vec::new(),
             live_elements: 0,
             observation: None,
             #[cfg(feature = "devtools")]
@@ -311,6 +314,22 @@ impl<T> TreeArenas<T> {
         }
         let parent = self.get(self.get(id)?.parent_id()?)?;
         Some(parent.shadow_host_id().unwrap_or_else(|| parent.id()))
+    }
+
+    pub(crate) fn set_used_display(&mut self, definition: DefinitionId, rule: UsedDisplay) {
+        let index = definition.index();
+        if self.used_displays.len() <= index {
+            self.used_displays.resize(index + 1, None);
+        }
+        self.used_displays[index] = Some(rule);
+    }
+
+    #[inline]
+    pub(crate) fn used_display(&self, definition: DefinitionId) -> Option<UsedDisplay> {
+        self.used_displays
+            .get(definition.index())
+            .copied()
+            .flatten()
     }
 
     #[inline]

@@ -82,7 +82,7 @@ pub(crate) fn is_inline_box<T>(node: &Node<T>) -> bool {
     let Some(style) = node.layout_computed_style() else {
         return false;
     };
-    *style.get_display() == Display::Inline
+    node.used_display(*style.get_display()) == Display::Inline
         && box_parent(node).is_some_and(|parent| {
             !parent.is_replaced()
                 && StyleView::try_of(parent)
@@ -110,7 +110,8 @@ fn role_of<T>(node: &Node<T>, view: &StyleView<'_, T>) -> Role {
         DisplayMode::None => Role::Hidden,
         DisplayMode::Contents => Role::Contents,
         DisplayMode::BlockFlow
-            if *view.values().get_display() == seldon::style::Display::Inline
+            if node.used_display(*view.values().get_display())
+                == seldon::style::Display::Inline
                 && !node.is_replaced() =>
         {
             Role::InlineBox
