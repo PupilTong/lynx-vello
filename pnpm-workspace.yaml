@@ -58,22 +58,21 @@ catalog:
 catalogs:
   rspack:
     "@rspack/core": "2.3.7"
-  # The examples the Explorer showcase opens, taken from the pkg.pr.new preview
-  # of https://github.com/lynx-family/lynx-examples/pull/440 (web platform
-  # bundles in the binary template), pinned to its head commit 74e8136 so the
-  # tarballs cannot change under the lockfile. Return to registry versions once
-  # that PR is released.
+  # The examples the Explorer showcase opens, as registry releases of
+  # https://github.com/lynx-family/lynx-examples. Their web platform bundles
+  # are in the binary template since 0.7.0, the release of
+  # lynx-family/lynx-examples#440.
   lynx-examples:
-    "@lynx-example/animation": "https://pkg.pr.new/@lynx-example/animation@74e8136"
-    "@lynx-example/css": "https://pkg.pr.new/@lynx-example/css@74e8136"
-    "@lynx-example/fetch": "https://pkg.pr.new/@lynx-example/fetch@74e8136"
-    "@lynx-example/image": "https://pkg.pr.new/@lynx-example/image@74e8136"
-    "@lynx-example/layout": "https://pkg.pr.new/@lynx-example/layout@74e8136"
-    "@lynx-example/lazy-bundle": "https://pkg.pr.new/@lynx-example/lazy-bundle@74e8136"
-    "@lynx-example/list": "https://pkg.pr.new/@lynx-example/list@74e8136"
-    "@lynx-example/scroll-view": "https://pkg.pr.new/@lynx-example/scroll-view@74e8136"
-    "@lynx-example/text": "https://pkg.pr.new/@lynx-example/text@74e8136"
-    "@lynx-example/view": "https://pkg.pr.new/@lynx-example/view@74e8136"
+    "@lynx-example/animation": "0.7.1"
+    "@lynx-example/css": "0.8.1"
+    "@lynx-example/fetch": "0.7.1"
+    "@lynx-example/image": "0.7.1"
+    "@lynx-example/layout": "0.7.2"
+    "@lynx-example/lazy-bundle": "0.7.1"
+    "@lynx-example/list": "0.7.2"
+    "@lynx-example/scroll-view": "0.7.2"
+    "@lynx-example/text": "0.7.2"
+    "@lynx-example/view": "0.7.1"
 
 strictDepBuilds: true
 

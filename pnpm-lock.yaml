@@ -68,35 +68,35 @@ catalogs:
       version: 7.0.2
   lynx-examples:
     '@lynx-example/animation':
-      specifier: https://pkg.pr.new/@lynx-example/animation@74e8136
-      version: 0.6.12
+      specifier: 0.7.1
+      version: 0.7.1
     '@lynx-example/css':
-      specifier: https://pkg.pr.new/@lynx-example/css@74e8136
-      version: 0.6.10
+      specifier: 0.8.1
+      version: 0.8.1
     '@lynx-example/fetch':
-      specifier: https://pkg.pr.new/@lynx-example/fetch@74e8136
-      version: 0.6.10
+      specifier: 0.7.1
+      version: 0.7.1
     '@lynx-example/image':
-      specifier: https://pkg.pr.new/@lynx-example/image@74e8136
-      version: 0.6.10
+      specifier: 0.7.1
+      version: 0.7.1
     '@lynx-example/layout':
-      specifier: https://pkg.pr.new/@lynx-example/layout@74e8136
-      version: 0.6.10
+      specifier: 0.7.2
+      version: 0.7.2
     '@lynx-example/lazy-bundle':
-      specifier: https://pkg.pr.new/@lynx-example/lazy-bundle@74e8136
-      version: 0.6.11
+      specifier: 0.7.1
+      version: 0.7.1
     '@lynx-example/list':
-      specifier: https://pkg.pr.new/@lynx-example/list@74e8136
-      version: 0.6.11
+      specifier: 0.7.2
+      version: 0.7.2
     '@lynx-example/scroll-view':
-      specifier: https://pkg.pr.new/@lynx-example/scroll-view@74e8136
-      version: 0.6.10
+      specifier: 0.7.2
+      version: 0.7.2
     '@lynx-example/text':
-      specifier: https://pkg.pr.new/@lynx-example/text@74e8136
-      version: 0.6.11
+      specifier: 0.7.2
+      version: 0.7.2
     '@lynx-example/view':
-      specifier: https://pkg.pr.new/@lynx-example/view@74e8136
-      version: 0.6.10
+      specifier: 0.7.1
+      version: 0.7.1
 
 overrides:
   '@lynx-js/tasm': 0.0.53
@@ -709,34 +709,34 @@ importers:
         version: link:../explorer-lib
       '@lynx-example/animation':
         specifier: catalog:lynx-examples
-        version: https://pkg.pr.new/@lynx-example/animation@74e8136(@lynx-js/types@4.4.2)(@types/react@19.3.3)
+        version: 0.7.1(@lynx-js/types@4.4.2)(@types/react@19.3.3)
       '@lynx-example/css':
         specifier: catalog:lynx-examples
-        version: https://pkg.pr.new/@lynx-example/css@74e8136(@lynx-js/types@4.4.2)(@types/react@19.3.3)
+        version: 0.8.1(@lynx-js/types@4.4.2)(@types/react@19.3.3)
       '@lynx-example/fetch':
         specifier: catalog:lynx-examples
-        version: https://pkg.pr.new/@lynx-example/fetch@74e8136(@lynx-js/types@4.4.2)(@types/react@19.3.3)
+        version: 0.7.1(@lynx-js/types@4.4.2)(@types/react@19.3.3)
       '@lynx-example/image':
         specifier: catalog:lynx-examples
-        version: https://pkg.pr.new/@lynx-example/image@74e8136(@lynx-js/types@4.4.2)(@types/react@19.3.3)
+        version: 0.7.1(@lynx-js/types@4.4.2)(@types/react@19.3.3)
       '@lynx-example/layout':
         specifier: catalog:lynx-examples
-        version: https://pkg.pr.new/@lynx-example/layout@74e8136(@lynx-js/types@4.4.2)(@types/react@19.3.3)
+        version: 0.7.2(@lynx-js/types@4.4.2)(@types/react@19.3.3)
       '@lynx-example/lazy-bundle':
         specifier: catalog:lynx-examples
-        version: https://pkg.pr.new/@lynx-example/lazy-bundle@74e8136(@lynx-js/types@4.4.2)(@types/react@19.3.3)
+        version: 0.7.1(@lynx-js/types@4.4.2)(@types/react@19.3.3)
       '@lynx-example/list':
         specifier: catalog:lynx-examples
-        version: https://pkg.pr.new/@lynx-example/list@74e8136(@lynx-js/types@4.4.2)(@types/react@19.3.3)
+        version: 0.7.2(@lynx-js/types@4.4.2)(@types/react@19.3.3)
       '@lynx-example/scroll-view':
         specifier: catalog:lynx-examples
-        version: https://pkg.pr.new/@lynx-example/scroll-view@74e8136(@lynx-js/types@4.4.2)(@types/react@19.3.3)
+        version: 0.7.2(@lynx-js/types@4.4.2)(@types/react@19.3.3)
       '@lynx-example/text':
         specifier: catalog:lynx-examples
-        version: https://pkg.pr.new/@lynx-example/text@74e8136(@lynx-js/types@4.4.2)(@types/react@19.3.3)
+        version: 0.7.2(@lynx-js/types@4.4.2)(@types/react@19.3.3)
       '@lynx-example/view':
         specifier: catalog:lynx-examples
-        version: https://pkg.pr.new/@lynx-example/view@74e8136(@lynx-js/types@4.4.2)(@types/react@19.3.3)
+        version: 0.7.1(@lynx-js/types@4.4.2)(@types/react@19.3.3)
       '@lynx-js/react':
         specifier: 'catalog:'
         version: 0.129.6(@lynx-js/types@4.4.2)(@types/react@19.3.3)
@@ -1193,49 +1193,39 @@ packages:
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
 
-  '@lynx-example/animation@https://pkg.pr.new/@lynx-example/animation@74e8136':
-    resolution: {integrity: sha512-QYj1lEx4uwpRdIqojtMOa8wj2I5zdyXdywidEzxOudBz75ZeLi9/nP4XqcBxOvzHGCN6buH5ciEZCLn5xXDa1g==, tarball: https://pkg.pr.new/@lynx-example/animation@74e8136}
-    version: 0.6.12
+  '@lynx-example/animation@0.7.1':
+    resolution: {integrity: sha512-zQEGWTGwLnHfnaTlLkdyffgCb41UXH4EoDAouV1Lya0Io0uPfhomFDu/jm3AeM2VYWFdP4YiGCpICpOSs0Sj3g==}
 
-  '@lynx-example/css@https://pkg.pr.new/@lynx-example/css@74e8136':
-    resolution: {integrity: sha512-nsCbA/9Fn7ELMOMnb/YH08V4YInMjPnonqNUGC3ommjbXvaWOt+Mnj5DMONRFVnjFbTRAy7incWvg9jZGlzgmg==, tarball: https://pkg.pr.new/@lynx-example/css@74e8136}
-    version: 0.6.10
+  '@lynx-example/css@0.8.1':
+    resolution: {integrity: sha512-vpt1YFXtnRxWArFErW5ygPkotlADN63GsmOkX9GcUNqY8u4JcsakHVaa0rxBCfVydVhS4KcZL9cdeJ4aEKFe9w==}
 
-  '@lynx-example/fetch@https://pkg.pr.new/@lynx-example/fetch@74e8136':
-    resolution: {integrity: sha512-aVj5qsamgLszJX7WUn/iKQ4jYEQydHp79uzNXjzP1r+OgmSE8rwpn+ArU/yg++Q5e7KNT9cVjsp2wAN5KPidOA==, tarball: https://pkg.pr.new/@lynx-example/fetch@74e8136}
-    version: 0.6.10
+  '@lynx-example/fetch@0.7.1':
+    resolution: {integrity: sha512-APBSLMMeX0S39FrBnMgKwklpAGSuDGb+qsMP/vJDdsmscm1JQGCsNGmNQl/IBXAe6uA04EXb9sJL7Dg1pf2rNw==}
     engines: {node: '>=18'}
 
-  '@lynx-example/image@https://pkg.pr.new/@lynx-example/image@74e8136':
-    resolution: {integrity: sha512-mzoUmCO5qs4PU2MPHqr2jtGzIdKQygdEj1mbo0qYKRh2piWT4d06YhbvnmBvNYFKy0ywQDFCJosVOw6bMQCKnw==, tarball: https://pkg.pr.new/@lynx-example/image@74e8136}
-    version: 0.6.10
+  '@lynx-example/image@0.7.1':
+    resolution: {integrity: sha512-pSOaT3ZaPunN4H8xRg4BMajkLnhUEsqBTczZHvbiuLJ4Pd03wUorzS6oI5J/PO1JQTYheBqOj4Pgl798e83kIA==}
     engines: {node: '>=18'}
 
-  '@lynx-example/layout@https://pkg.pr.new/@lynx-example/layout@74e8136':
-    resolution: {integrity: sha512-x8Yik1yYbsh/YGqXKyFcNVoiTLMTdAbm4xDKWORuyNMrlTjsux8OsqoMfQbBKVDbsxHxtXe44tJ/JAvGfB/k+w==, tarball: https://pkg.pr.new/@lynx-example/layout@74e8136}
-    version: 0.6.10
+  '@lynx-example/layout@0.7.2':
+    resolution: {integrity: sha512-WKRKbiWAkDObhc7tFf9kmLVfCrnCtwFFnZkTyrper7ncK23h/iD6qIC7ZQEyOsT+gJmrcAibbly4UKRYWPpUew==}
 
-  '@lynx-example/lazy-bundle@https://pkg.pr.new/@lynx-example/lazy-bundle@74e8136':
-    resolution: {integrity: sha512-m4+r/nA6qnCzu6AxOrCqQaYDHYOZng/qsEAleR1JvqmeI9xOkwg9+MdvNVPO/uWDs/YN8M5jrU5rQ68fjLGE6w==, tarball: https://pkg.pr.new/@lynx-example/lazy-bundle@74e8136}
-    version: 0.6.11
+  '@lynx-example/lazy-bundle@0.7.1':
+    resolution: {integrity: sha512-jOToQjW2dJY7QMSYr5xQwz/La3BOTa6U9AuSEUp1H8o17KaYbQdNPnHZt5JYRXE9DeQVK4tOGSDdh3vJkbeQyA==}
     engines: {node: '>=18'}
 
-  '@lynx-example/list@https://pkg.pr.new/@lynx-example/list@74e8136':
-    resolution: {integrity: sha512-ThrIhutaXZD7HsVeKewo5RmzVMA5a5aHDqZUXvecuWGREz0bx+/xF1ctIr3CpTeCPRtqmj0kIhm503ofvdm4Pg==, tarball: https://pkg.pr.new/@lynx-example/list@74e8136}
-    version: 0.6.11
+  '@lynx-example/list@0.7.2':
+    resolution: {integrity: sha512-l8TCkjkNw/BS3L/vFy8rjjf8rDUUR0u2r5dTlmuDFPEBlD2Tk2lcc+zYpPg8epo9b6e03lw1fVYD9I+C13Q6jQ==}
 
-  '@lynx-example/scroll-view@https://pkg.pr.new/@lynx-example/scroll-view@74e8136':
-    resolution: {integrity: sha512-jyNNPZbkwQ1kHBOZTvQMdjyPAkayb9E7X3p4BR8k3g+FIeBiNHNDL9lL5qI4281aVNPfEvc1hE9161qsM43DsQ==, tarball: https://pkg.pr.new/@lynx-example/scroll-view@74e8136}
-    version: 0.6.10
+  '@lynx-example/scroll-view@0.7.2':
+    resolution: {integrity: sha512-zLTtukawLV0hfh1xam9M6aXu0qshZ/ozV0lkHtCsLPo4cYQ1jjyvSlH1K+DvoE2FWteeADM+jK4eZCNdSfYKhw==}
     engines: {node: '>=18'}
 
-  '@lynx-example/text@https://pkg.pr.new/@lynx-example/text@74e8136':
-    resolution: {integrity: sha512-tFnpFyRPjwV8sV6TwLIyTXSMzQSKvbRKrglnqfA0N5ylqK610B1l1/YK7WBZpXlyzmOeKDZCo+lWHTlUazsYAQ==, tarball: https://pkg.pr.new/@lynx-example/text@74e8136}
-    version: 0.6.11
+  '@lynx-example/text@0.7.2':
+    resolution: {integrity: sha512-X4cQ/CdtxjG10ZQ0U61cDOeX8NqT632nz2wRkosL3Rf5meDs2fCfAOGkFowHhSfXBx0Zl+pgyay44ZJIvhfnug==}
 
-  '@lynx-example/view@https://pkg.pr.new/@lynx-example/view@74e8136':
-    resolution: {integrity: sha512-hSdK5uHQlnVpGcRVsITPOImzO6tN+m2ND+K0DaDxkvcwF0vHEv4K2A7aNbJJVHvwwWmkgLj204MnSAfpqETbtQ==, tarball: https://pkg.pr.new/@lynx-example/view@74e8136}
-    version: 0.6.10
+  '@lynx-example/view@0.7.1':
+    resolution: {integrity: sha512-qLdwP5HzHt03NBDg3Wv0qaZq6tu1eo1AcudZiMnQ7m8Ugdnrs6EUAh4CMFjv4GSmnTN9BgSc2Cjp3JpQoeoiRw==}
     engines: {node: '>=18'}
 
   '@lynx-js/cache-events-webpack-plugin@0.2.4':
@@ -1302,14 +1292,6 @@ packages:
     peerDependencies:
       '@lynx-js/react': '*'
       '@lynx-js/types': '*'
-
-  '@lynx-js/internal-preact@11.0.0-rc.1-20260903085447-f95471a':
-    resolution: {integrity: sha512-RsU+km8Ulg+HVEJpx1/lq/38GUB+KtJKypB80gbumAtswd+og0RpVppy8bZTBVZY7jSjxx2GHYPTjT61+HDPaw==}
-    peerDependencies:
-      preact-render-to-string: '>=6.7.0'
-    peerDependenciesMeta:
-      preact-render-to-string:
-        optional: true
 
   '@lynx-js/internal-preact@11.0.0-rc.1-20261117064723-40db422':
     resolution: {integrity: sha512-INm8Fnb+kNjeYxw3TwF/uG7G8HNCFfZaBQk1xHTpw0k9dPcY/04pxXP8b+VawzFxlWbPTa6Abc6c6YEnLLPqGg==}
@@ -1404,8 +1386,8 @@ packages:
       '@lynx-js/react':
         optional: true
 
-  '@lynx-js/react@0.126.1':
-    resolution: {integrity: sha512-vb4FAznktLlL5Gqrw0RvGVONdm9sW4AmiqEhY695XD/Apv7j6Pc27oO4m3qxspjEg/PWpWNiwDpvKAgWTzm0Gw==}
+  '@lynx-js/react@0.129.4':
+    resolution: {integrity: sha512-BCoQDW9gsGSaSsCiB2fiaryolJJZ4d5XYmVL9kx231vK+q9eqXMNttK1zOOdO9ZoxkDV4anq8EbKYsuAxVGU2Q==}
     peerDependencies:
       '@lynx-js/types': '*'
       '@types/react': ^18 || ^19.0.0
@@ -4307,81 +4289,81 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.5.5
 
-  '@lynx-example/animation@https://pkg.pr.new/@lynx-example/animation@74e8136(@lynx-js/types@4.4.2)(@types/react@19.3.3)':
+  '@lynx-example/animation@0.7.1(@lynx-js/types@4.4.2)(@types/react@19.3.3)':
     dependencies:
-      '@lynx-js/react': 0.126.1(@lynx-js/types@4.4.2)(@types/react@19.3.3)
+      '@lynx-js/react': 0.129.4(@lynx-js/types@4.4.2)(@types/react@19.3.3)
     transitivePeerDependencies:
       - '@lynx-js/types'
       - '@types/react'
       - preact-render-to-string
 
-  '@lynx-example/css@https://pkg.pr.new/@lynx-example/css@74e8136(@lynx-js/types@4.4.2)(@types/react@19.3.3)':
+  '@lynx-example/css@0.8.1(@lynx-js/types@4.4.2)(@types/react@19.3.3)':
     dependencies:
-      '@lynx-js/react': 0.126.1(@lynx-js/types@4.4.2)(@types/react@19.3.3)
+      '@lynx-js/react': 0.129.4(@lynx-js/types@4.4.2)(@types/react@19.3.3)
     transitivePeerDependencies:
       - '@lynx-js/types'
       - '@types/react'
       - preact-render-to-string
 
-  '@lynx-example/fetch@https://pkg.pr.new/@lynx-example/fetch@74e8136(@lynx-js/types@4.4.2)(@types/react@19.3.3)':
+  '@lynx-example/fetch@0.7.1(@lynx-js/types@4.4.2)(@types/react@19.3.3)':
     dependencies:
-      '@lynx-js/react': 0.126.1(@lynx-js/types@4.4.2)(@types/react@19.3.3)
+      '@lynx-js/react': 0.129.4(@lynx-js/types@4.4.2)(@types/react@19.3.3)
     transitivePeerDependencies:
       - '@lynx-js/types'
       - '@types/react'
       - preact-render-to-string
 
-  '@lynx-example/image@https://pkg.pr.new/@lynx-example/image@74e8136(@lynx-js/types@4.4.2)(@types/react@19.3.3)':
+  '@lynx-example/image@0.7.1(@lynx-js/types@4.4.2)(@types/react@19.3.3)':
     dependencies:
-      '@lynx-js/react': 0.126.1(@lynx-js/types@4.4.2)(@types/react@19.3.3)
+      '@lynx-js/react': 0.129.4(@lynx-js/types@4.4.2)(@types/react@19.3.3)
     transitivePeerDependencies:
       - '@lynx-js/types'
       - '@types/react'
       - preact-render-to-string
 
-  '@lynx-example/layout@https://pkg.pr.new/@lynx-example/layout@74e8136(@lynx-js/types@4.4.2)(@types/react@19.3.3)':
+  '@lynx-example/layout@0.7.2(@lynx-js/types@4.4.2)(@types/react@19.3.3)':
     dependencies:
-      '@lynx-js/react': 0.126.1(@lynx-js/types@4.4.2)(@types/react@19.3.3)
+      '@lynx-js/react': 0.129.4(@lynx-js/types@4.4.2)(@types/react@19.3.3)
     transitivePeerDependencies:
       - '@lynx-js/types'
       - '@types/react'
       - preact-render-to-string
 
-  '@lynx-example/lazy-bundle@https://pkg.pr.new/@lynx-example/lazy-bundle@74e8136(@lynx-js/types@4.4.2)(@types/react@19.3.3)':
+  '@lynx-example/lazy-bundle@0.7.1(@lynx-js/types@4.4.2)(@types/react@19.3.3)':
     dependencies:
-      '@lynx-js/react': 0.126.1(@lynx-js/types@4.4.2)(@types/react@19.3.3)
+      '@lynx-js/react': 0.129.4(@lynx-js/types@4.4.2)(@types/react@19.3.3)
     transitivePeerDependencies:
       - '@lynx-js/types'
       - '@types/react'
       - preact-render-to-string
 
-  '@lynx-example/list@https://pkg.pr.new/@lynx-example/list@74e8136(@lynx-js/types@4.4.2)(@types/react@19.3.3)':
+  '@lynx-example/list@0.7.2(@lynx-js/types@4.4.2)(@types/react@19.3.3)':
     dependencies:
-      '@lynx-js/react': 0.126.1(@lynx-js/types@4.4.2)(@types/react@19.3.3)
+      '@lynx-js/react': 0.129.4(@lynx-js/types@4.4.2)(@types/react@19.3.3)
     transitivePeerDependencies:
       - '@lynx-js/types'
       - '@types/react'
       - preact-render-to-string
 
-  '@lynx-example/scroll-view@https://pkg.pr.new/@lynx-example/scroll-view@74e8136(@lynx-js/types@4.4.2)(@types/react@19.3.3)':
+  '@lynx-example/scroll-view@0.7.2(@lynx-js/types@4.4.2)(@types/react@19.3.3)':
     dependencies:
-      '@lynx-js/react': 0.126.1(@lynx-js/types@4.4.2)(@types/react@19.3.3)
+      '@lynx-js/react': 0.129.4(@lynx-js/types@4.4.2)(@types/react@19.3.3)
     transitivePeerDependencies:
       - '@lynx-js/types'
       - '@types/react'
       - preact-render-to-string
 
-  '@lynx-example/text@https://pkg.pr.new/@lynx-example/text@74e8136(@lynx-js/types@4.4.2)(@types/react@19.3.3)':
+  '@lynx-example/text@0.7.2(@lynx-js/types@4.4.2)(@types/react@19.3.3)':
     dependencies:
-      '@lynx-js/react': 0.126.1(@lynx-js/types@4.4.2)(@types/react@19.3.3)
+      '@lynx-js/react': 0.129.4(@lynx-js/types@4.4.2)(@types/react@19.3.3)
     transitivePeerDependencies:
       - '@lynx-js/types'
       - '@types/react'
       - preact-render-to-string
 
-  '@lynx-example/view@https://pkg.pr.new/@lynx-example/view@74e8136(@lynx-js/types@4.4.2)(@types/react@19.3.3)':
+  '@lynx-example/view@0.7.1(@lynx-js/types@4.4.2)(@types/react@19.3.3)':
     dependencies:
-      '@lynx-js/react': 0.126.1(@lynx-js/types@4.4.2)(@types/react@19.3.3)
+      '@lynx-js/react': 0.129.4(@lynx-js/types@4.4.2)(@types/react@19.3.3)
     transitivePeerDependencies:
       - '@lynx-js/types'
       - '@types/react'
@@ -4430,8 +4412,6 @@ snapshots:
     dependencies:
       '@lynx-js/react': 0.129.6(@lynx-js/types@4.4.2)(@types/react@19.3.3)
       '@lynx-js/types': 4.4.2
-
-  '@lynx-js/internal-preact@11.0.0-rc.1-20260903085447-f95471a': {}
 
   '@lynx-js/internal-preact@11.0.0-rc.1-20261117064723-40db422': {}
 
@@ -4506,10 +4486,10 @@ snapshots:
     optionalDependencies:
       '@lynx-js/react': 0.129.6(@lynx-js/types@4.4.2)(@types/react@19.3.3)
 
-  '@lynx-js/react@0.126.1(@lynx-js/types@4.4.2)(@types/react@19.3.3)':
+  '@lynx-js/react@0.129.4(@lynx-js/types@4.4.2)(@types/react@19.3.3)':
     dependencies:
       '@types/react': 19.3.3
-      preact: '@lynx-js/internal-preact@11.0.0-rc.1-20260903085447-f95471a'
+      preact: '@lynx-js/internal-preact@11.0.0-rc.1-20261117064723-40db422'
     optionalDependencies:
       '@lynx-js/types': 4.4.2
     transitivePeerDependencies:

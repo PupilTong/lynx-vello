@@ -32,9 +32,9 @@ The original Apache 2.0 license and notice are kept in each package as
   dependencies (`react-dom`, `react-router-dom`, `zustand`, `sparkling-method`,
   `prettier`) are dropped.
 - The `@lynx-example/*` packages come from the `lynx-examples` catalog in
-  `pnpm-workspace.yaml`: pkg.pr.new builds of
-  [lynx-family/lynx-examples#440](https://github.com/lynx-family/lynx-examples/pull/440),
-  pinned to its head commit.
+  `pnpm-workspace.yaml`, as registry releases. Their web platform bundles are
+  in the binary template since 0.7.0, the release of
+  [lynx-family/lynx-examples#440](https://github.com/lynx-family/lynx-examples/pull/440).
 - Both pages build a `web` environment next to the upstream `lynx` one.
 - The sources type-check under the workspace's strict `tsconfig.base.json`.
   The changes for that are type-level (index-signature access, optional
