@@ -151,8 +151,10 @@ async fn a_card_boots_from_the_bytecode_an_earlier_resource_system_left_on_disk(
     let second = boot(&dir.0).await;
     assert_eq!(first, second, "the same frame from bytecode as from text");
     assert!(
-        !global.is_empty(),
-        "delivering the card's scripts preloaded their bytecode"
+        global.is_empty(),
+        "each artifact the delivery preloaded left memory as its realm read it, and no \
+         compile inserted one: {} resident",
+        global.len()
     );
     assert!(
         global.take_pending().is_empty(),
