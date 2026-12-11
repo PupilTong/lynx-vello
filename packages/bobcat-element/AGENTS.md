@@ -200,11 +200,16 @@ set) when `__GetChildren`, `__QuerySelector`/`__QuerySelectorAll`,
 `__BobcatQueryNodes` or `__BobcatHandleOf` answers the placeholder, or when
 a dispatch targets it (`firstHeldIndex`, which is how a reveal reaches the
 list's listener); from then on it is an ordinary handle, released by
-collection. Each looks in one list's set, the node's parent's: a dispatch
-reads it from its path's second step, the others ask the host's
-`parentNode`, and only while some list holds a placeholder without a
-handle. A placeholder without a handle that its cell replaces (the run
-`fillAround` builds) or a batch removes is freed at once by
+collection. Each looks in one list's set, the node's parent's:
+`__GetChildren` reads the set of the element it was called on, a dispatch
+the set of its path's second step, and the queries
+(`__QuerySelector`/`__QuerySelectorAll`, `__BobcatQueryNodes`,
+`__BobcatHandleOf`) ask the host's `parentNode`, only while some list holds
+a placeholder without a handle. `parentNode` throws for a number that is no
+node id; only `__BobcatQueryNodes`'s root and unique-id lookups, whose ids
+the background thread names, take that error as no element
+(`elementHandleNaming`). A placeholder without a handle that its cell
+replaces (the run `fillAround` builds) or a batch removes is freed at once by
 `releaseElement`, which detaches and drops it and counts no removal toward
 the deferred collection, and the ones still in a list when the list's handle
 is collected go with the list: the cleanup passes their ids to

@@ -1164,11 +1164,22 @@ function elementHandleOf(nodeId: number): Handle | undefined {
 }
 
 /**
- * [`elementHandleOf`] for a node script is being handed: a list's
- * placeholder with no handle yet gets one ([`placeholderHandleOf`]).
+ * [`elementHandleOf`] for a node script is being handed, by an id the
+ * background thread named in a query (`__BobcatQueryNodes`): a list's
+ * placeholder with no handle yet gets one ([`placeholderHandleOf`]). Such
+ * an id may be no node id at all, which the host's `parentNode` refuses
+ * with an error; it names no element either, so the refusal answers
+ * undefined here, as an id no element has does.
  */
 function elementHandleNaming(nodeId: number): Handle | undefined {
-  return nodeId === documentNodeId ? undefined : handleOf(nodeId) ?? placeholderHandleOf(nodeId);
+  if (nodeId === documentNodeId) {
+    return undefined;
+  }
+  try {
+    return handleOf(nodeId) ?? placeholderHandleOf(nodeId);
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -2271,21 +2282,17 @@ function placeholderHandle(listNodeId: number, nodeId: number): Handle | undefin
 
 /**
  * [`placeholderHandle`] under `nodeId`'s parent, which the host is asked
- * for only while some list holds a placeholder without a handle. An id the
- * host refuses as no node id at all — one the background thread named in a
- * query — names no placeholder either, so its refusal answers undefined, as
- * a node no list holds does.
+ * for only while some list holds a placeholder without a handle. The host's
+ * `parentNode` throws for a number that is no node id at all, and that
+ * error goes on: every caller but [`elementHandleNaming`] passes an id the
+ * host answered, and that one, handed ids the background thread names,
+ * catches it.
  */
 function placeholderHandleOf(nodeId: number): Handle | undefined {
   if (handlelessPlaceholders.size === 0) {
     return undefined;
   }
-  let listNodeId: number | null;
-  try {
-    listNodeId = parentNode(nodeId);
-  } catch {
-    return undefined;
-  }
+  const listNodeId = parentNode(nodeId);
   return listNodeId === null ? undefined : placeholderHandle(listNodeId, nodeId);
 }
 
@@ -3511,7 +3518,7 @@ export function __BobcatQueryNodes(request: NodeQueryRequest) {
         );
         elements = new Array(ids.length);
         for (let i = 0; i < ids.length; i += 1) {
-          const element = elementHandleNaming(ids[i]!);
+          const element = handleOf(ids[i]!) ?? placeholderHandleOf(ids[i]!);
           if (!element) throw new Error("a queried live node has no handle");
           elements[i] = element;
         }
