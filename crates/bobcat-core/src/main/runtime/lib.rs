@@ -3266,10 +3266,10 @@ fn install_drop_members(
                 ));
             }
         }
-        document.drop_element(node);
         for placeholder in placeholders {
             document.drop_element(placeholder);
         }
+        document.drop_element(node);
         Ok(HostValue::Undefined)
     })?;
 

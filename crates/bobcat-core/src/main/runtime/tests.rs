@@ -8382,6 +8382,38 @@ fn collecting_a_list_s_handle_frees_the_placeholders_no_handle_names() {
 }
 
 #[test]
+fn drop_element_frees_the_placeholders_it_names_under_a_nested_page() {
+    let (mut js_runtime, mut runtime, _elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            r"
+                import { createElement, dropElement, framePage, insertBefore } from 'bobcat-internal:host';
+                __CreatePage();
+                const frame = createElement('frame');
+                const page = framePage(frame);
+                const placeholder = createElement('list-item');
+                insertBefore(page, placeholder, null);
+                dropElement(page, new Float64Array([placeholder]).buffer);
+                for (const id of [page, placeholder]) {
+                  let refused;
+                  try {
+                    dropElement(id);
+                  } catch (error) {
+                    refused = error.message;
+                  }
+                  if (!refused?.includes('stale element id')) {
+                    throw new Error(`element ${id} is still live: ${refused}`);
+                  }
+                }
+                dropElement(frame);
+                ",
+            "app:///nested-page-drop.js",
+        )
+        .expect("the nested page of a detached frame and its placeholder are freed");
+}
+
+#[test]
 fn a_timeout_runs_once_with_the_arguments_it_was_given() {
     let (mut js_runtime, mut runtime, _elements) = runtime();
     runtime

@@ -390,9 +390,9 @@ interface BobcatNative {
    * — the text node a `raw-text` reflects — goes with it. A `frame` takes
    * its shadow tree with it, as every element does. `placeholders`, packed
    * native-endian `f64`s, names element children no handle names, a list's
-   * placeholders, which are freed with it; each has to be a child of
-   * `nodeId`. In a child that called `closeRealm` it does nothing and
-   * answers `undefined`.
+   * placeholders, which are freed before it, each unlinked from `nodeId` as
+   * it is dropped; each has to be a child of `nodeId`. In a child that
+   * called `closeRealm` it does nothing and answers `undefined`.
    */
   dropElement(nodeId: number, placeholders?: ArrayBuffer): void;
   /**

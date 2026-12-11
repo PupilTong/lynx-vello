@@ -180,9 +180,14 @@ unlike `removeElement` and `replaceElement`, counts no removal toward the
 deferred collection, since nothing is left for a collection to free; and
 `dropElement(list, placeholders)`, called by the cleanup of the list's
 handle, frees the placeholders it names, each of which has to be a child of
-the list, after the list. After `closeRealm`, `releaseElement` answers
-`undefined` without looking, as `dropElement` does and for its reason
-(`docs/frame.md`).
+the list, before the list. Each is unlinked from the list as it is dropped,
+so the list's own drop no longer reaches it: an element dropped inside a
+shadow tree — a list under a frame's nested page, or that page itself —
+frees its element children with it (`terminus`'s `Document::drop_element`),
+and a placeholder dropped after it would name a freed node, which
+`drop_element` asserts against on `bobcat-main`. After `closeRealm`,
+`releaseElement` answers `undefined` without looking, as `dropElement` does
+and for its reason (`docs/frame.md`).
 
 `__SetCSSId` writes web-core's `l-css-id` attribute on each element (a
 non-zero id sets it, 0 or a nullish id removes it), and `bobcat-source`'s
