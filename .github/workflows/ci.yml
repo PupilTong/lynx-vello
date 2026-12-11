@@ -469,10 +469,10 @@ jobs:
       - name: Install pinned toolchain
         run: rustup toolchain install
 
-      - name: Install cargo-codspeed 5
+      - name: Install cargo-codspeed 6
         uses: taiki-e/install-action@v2
         with:
-          tool: cargo-codspeed@5
+          tool: cargo-codspeed@6
 
       - name: Build benchmarks
         # `-j8`: a fat-LTO bench link can take about 4 GiB (docs/lto.md), and
@@ -480,7 +480,7 @@ jobs:
         run: cargo codspeed build -m walltime -j8
 
       - name: Run benchmarks (CodSpeed, walltime)
-        uses: CodSpeedHQ/action@v4
+        uses: CodSpeedHQ/action@v5
         with:
           mode: walltime
           run: cargo codspeed run -m walltime
@@ -538,10 +538,10 @@ jobs:
           # The shards share the job-based cache key; one of them saves it.
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && strategy.job-index == 0 }}
 
-      - name: Install cargo-codspeed 5
+      - name: Install cargo-codspeed 6
         uses: taiki-e/install-action@v2
         with:
-          tool: cargo-codspeed@5
+          tool: cargo-codspeed@6
 
       - name: Cache Rust compilation by content
         # rust-cache removes path dependencies under the checkout, including
@@ -566,7 +566,7 @@ jobs:
           SCCACHE_GHA_RW_MODE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
 
       - name: Run benchmarks (CodSpeed, memory)
-        uses: CodSpeedHQ/action@v4
+        uses: CodSpeedHQ/action@v5
         with:
           mode: memory
           run: cargo codspeed run -m memory ${{ steps.shard.outputs.benches }}
