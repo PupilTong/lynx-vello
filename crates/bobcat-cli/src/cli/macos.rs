@@ -162,6 +162,7 @@ struct MacApplication {
     painter: Option<Painter>,
     view: Option<LynxView<ViewResources>>,
     device: Option<DeviceSize>,
+    monitor: Option<MonitorHandle>,
     event_requester: Arc<ProxyWakeup>,
     adapter: Option<PlatformAdapter>,
     window: Option<Arc<Window>>,
@@ -217,6 +218,7 @@ impl MacApplication {
             painter: None,
             view: None,
             device: None,
+            monitor: None,
             event_requester,
             adapter: None,
             window: None,
@@ -336,6 +338,7 @@ impl MacApplication {
         self.painter = Some(painter);
         self.view = Some(view);
         self.device = Some(device);
+        self.monitor = Some(monitor);
         self.vsync = window.current_monitor().and_then(|monitor| {
             let requester = Arc::clone(&self.event_requester);
             DisplayLink::new(monitor.native_id(), move || {
@@ -368,12 +371,17 @@ impl MacApplication {
     }
 
     fn follow_monitor(&mut self) -> Result<(), CliError> {
-        let device = self
-            .window()
-            .and_then(|window| window.current_monitor())
-            .as_ref()
-            .map(device_size);
-        let (Some(device), Some(view)) = (device, &self.view) else {
+        let Some(monitor) = self.window().and_then(|window| window.current_monitor()) else {
+            return Ok(());
+        };
+        let device = device_size(&monitor);
+        if self.monitor.as_ref() != Some(&monitor) {
+            self.monitor = Some(monitor);
+            if let Some(painter) = &self.painter {
+                painter.refresh();
+            }
+        }
+        let Some(view) = &self.view else {
             return Ok(());
         };
         if self.device == Some(device) {

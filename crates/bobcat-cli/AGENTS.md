@@ -58,10 +58,14 @@ owed.
 The window's monitor is its screen. `ViewSources::screen` is the monitor in
 physical pixels and `ViewSources::device` is its logical size, what a browser's
 `device-width` reads; no monitor is a start failure, never a fallback to the
-viewport. A move or a scale-factor change that lands the window on a monitor of
-another size sends that size through `LynxView::set_device_size`; `SystemInfo`
-keeps the startup monitor. The headless CLI and `bobcat-server` pass their
-capture size as both.
+viewport. A move or a scale-factor change that lands the window on another
+monitor (winit's `MonitorHandle` equality, the display's UUID on macOS) calls
+`Painter::refresh`, which `crates/bobcat-core/docs/painter.md` asks of a
+window host on an output change and which costs the window one present.
+Either event sends the monitor's logical size through
+`LynxView::set_device_size` when it differs from the last size sent.
+`SystemInfo` keeps the startup monitor. The headless CLI and `bobcat-server`
+pass their capture size as both.
 
 It renders one page: one group, one `create_lynx_view` given the author CSS and
 entry MTS URL as a `ViewSources`, and the preserved `ScriptFinished` edge
