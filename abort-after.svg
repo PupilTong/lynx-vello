@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="610" viewBox="0 0 1040 610">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#444"/></marker></defs>
+<rect x="0" y="0" width="1040" height="610" fill="#ffffff"/>
+<text x="20" y="32" font-family="sans-serif" font-size="19" font-weight="bold" fill="#111">After: bobcat:abort installs AbortController and AbortSignal; listeners take a signal</text>
+<rect x="20" y="48" width="320" height="362" rx="8" fill="#f4f5f7" stroke="#c9ccd1"/>
+<text x="32" y="68" font-family="sans-serif" font-size="13" font-weight="bold" fill="#333">Main-thread realm + frame ShadowRealm child</text>
+<rect x="360" y="48" width="320" height="362" rx="8" fill="#f4f5f7" stroke="#c9ccd1"/>
+<text x="372" y="68" font-family="sans-serif" font-size="13" font-weight="bold" fill="#333">BTS (worker realm)</text>
+<rect x="700" y="48" width="320" height="362" rx="8" fill="#f4f5f7" stroke="#c9ccd1"/>
+<text x="712" y="68" font-family="sans-serif" font-size="13" font-weight="bold" fill="#333">Shared modules (both runtimes)</text>
+<rect x="40" y="80" width="280" height="36" rx="6" fill="#ffffff" stroke="#7a808a" stroke-width="1.2"/>
+<text x="50" y="99" font-family="monospace" font-size="13" font-weight="bold" fill="#111">boot module / bobcat:frame-boot</text>
+<line x1="180" y1="116" x2="180" y2="148" stroke="#444" stroke-width="1.4" marker-end="url(#arr)"/>
+<rect x="40" y="148" width="280" height="76" rx="6" fill="#ffffff" stroke="#2e8b42" stroke-width="2.2"/>
+<text x="50" y="167" font-family="monospace" font-size="13" font-weight="bold" fill="#111">bobcat:runtime</text>
+<text x="50" y="185" font-family="sans-serif" font-size="12" fill="#333">imports bobcat:timers (setTimeout ...)</text>
+<text x="50" y="201" font-family="sans-serif" font-size="12" fill="#2e8b42">imports bobcat:abort</text>
+<line x1="180" y1="224" x2="180" y2="318" stroke="#444" stroke-width="1.4" marker-end="url(#arr)"/>
+<text x="186" y="275.0" font-family="sans-serif" font-size="11" fill="#555">installs globals</text>
+<rect x="40" y="318" width="280" height="60" rx="6" fill="#e7f6ea" stroke="#2e8b42" stroke-width="2.2"/>
+<text x="50" y="337" font-family="monospace" font-size="13" font-weight="bold" fill="#111">globals</text>
+<text x="50" y="355" font-family="sans-serif" font-size="12" fill="#2e8b42">AbortController, AbortSignal</text>
+<text x="50" y="371" font-family="sans-serif" font-size="12" fill="#333">native Lepus has neither</text>
+<circle cx="312" cy="318" r="11" fill="#e65100"/>
+<text x="312" y="322.5" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="bold" fill="#ffffff">4</text>
+<rect x="380" y="80" width="280" height="116" rx="6" fill="#ffffff" stroke="#2e8b42" stroke-width="2.2"/>
+<text x="390" y="99" font-family="monospace" font-size="13" font-weight="bold" fill="#111">bobcat:bts</text>
+<text x="390" y="117" font-family="sans-serif" font-size="12" fill="#333">import bobcat:worker</text>
+<text x="390" y="133" font-family="sans-serif" font-size="12" fill="#333">import bobcat:timers</text>
+<text x="390" y="149" font-family="sans-serif" font-size="12" fill="#2e8b42">import bobcat:abort</text>
+<text x="390" y="165" font-family="sans-serif" font-size="12" fill="#333">import bobcat:websocket</text>
+<text x="390" y="181" font-family="sans-serif" font-size="12" fill="#333">import bobcat:event-source</text>
+<line x1="520" y1="196" x2="520" y2="318" stroke="#444" stroke-width="1.4" marker-end="url(#arr)"/>
+<text x="526" y="261.0" font-family="sans-serif" font-size="11" fill="#555">installs globals</text>
+<rect x="380" y="318" width="280" height="60" rx="6" fill="#e7f6ea" stroke="#2e8b42" stroke-width="2.2"/>
+<text x="390" y="337" font-family="monospace" font-size="13" font-weight="bold" fill="#111">globals</text>
+<text x="390" y="355" font-family="sans-serif" font-size="12" fill="#2e8b42">AbortController, AbortSignal</text>
+<text x="390" y="371" font-family="sans-serif" font-size="12" fill="#333">native: lynx-core polyfill here</text>
+<circle cx="652" cy="318" r="11" fill="#e65100"/>
+<text x="652" y="322.5" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="bold" fill="#ffffff">4</text>
+<rect x="720" y="80" width="280" height="74" rx="6" fill="#ffffff" stroke="#2e8b42" stroke-width="2.2"/>
+<text x="730" y="99" font-family="monospace" font-size="13" font-weight="bold" fill="#111">bobcat:timers</text>
+<text x="730" y="117" font-family="sans-serif" font-size="12" fill="#333">setTimeout, setInterval ... (globals)</text>
+<text x="730" y="133" font-family="sans-serif" font-size="12" fill="#2e8b42">+ runAfter(delay, task)</text>
+<circle cx="992" cy="80" r="11" fill="#e65100"/>
+<text x="992" y="84.5" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="bold" fill="#ffffff">3</text>
+<rect x="720" y="166" width="280" height="74" rx="6" fill="#e7f6ea" stroke="#2e8b42" stroke-width="2.2"/>
+<text x="730" y="185" font-family="monospace" font-size="13" font-weight="bold" fill="#111">bobcat:abort   (new)</text>
+<text x="730" y="203" font-family="sans-serif" font-size="12" fill="#2e8b42">AbortController, AbortSignal</text>
+<text x="730" y="219" font-family="sans-serif" font-size="12" fill="#2e8b42">AbortSignal.abort / timeout / any</text>
+<circle cx="992" cy="166" r="11" fill="#e65100"/>
+<text x="992" y="170.5" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="bold" fill="#ffffff">2</text>
+<line x1="860" y1="166" x2="860" y2="156" stroke="#444" stroke-width="1.4" marker-end="url(#arr)"/>
+<text x="868" y="162" font-family="sans-serif" font-size="11" fill="#555">runAfter</text>
+<rect x="720" y="256" width="280" height="60" rx="6" fill="#ffffff" stroke="#2e8b42" stroke-width="2.2"/>
+<text x="730" y="275" font-family="monospace" font-size="13" font-weight="bold" fill="#111">bobcat:event-target</text>
+<text x="730" y="293" font-family="sans-serif" font-size="12" fill="#333">addEventListener: capture, once</text>
+<text x="730" y="309" font-family="sans-serif" font-size="12" fill="#2e8b42">+ signal option, abortState</text>
+<circle cx="992" cy="256" r="11" fill="#e65100"/>
+<text x="992" y="260.5" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="bold" fill="#ffffff">1</text>
+<line x1="860" y1="240" x2="860" y2="256" stroke="#444" stroke-width="1.4" marker-end="url(#arr)"/>
+<rect x="720" y="332" width="280" height="60" rx="6" fill="#ffffff" stroke="#2e8b42" stroke-width="2.2"/>
+<text x="730" y="351" font-family="monospace" font-size="13" font-weight="bold" fill="#111">bobcat:element</text>
+<text x="730" y="369" font-family="sans-serif" font-size="12" fill="#333">__AddEventListener: capture, once</text>
+<text x="730" y="385" font-family="sans-serif" font-size="12" fill="#2e8b42">+ signal option (shared reader)</text>
+<circle cx="992" cy="332" r="11" fill="#e65100"/>
+<text x="992" y="336.5" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="bold" fill="#ffffff">1</text>
+<rect x="20" y="424" width="1000" height="118" rx="8" fill="#ffffff" stroke="#c9ccd1"/>
+<text x="32" y="444" font-family="sans-serif" font-size="13" font-weight="bold" fill="#333">References and unchanged boundary</text>
+<text x="32" y="466" font-family="sans-serif" font-size="12.5" fill="#222">native Lynx: lynx-core&#x27;s EventEmitter polyfill on the BTS only; Lepus has none</text>
+<text x="32" y="488" font-family="sans-serif" font-size="12.5" fill="#222">web-core: the browser&#x27;s standard classes on the BTS (Worker) and the MTS (iframe window)</text>
+<text x="32" y="510" font-family="sans-serif" font-size="12.5" fill="#222">bobcat-core (Rust): BUILTIN_MODULES registers the bytecode (+1 entry, bobcat:abort); no host member added, bobcat-internal:host unchanged</text>
+<rect x="20" y="566" width="18" height="14" fill="#e7f6ea" stroke="#2e8b42" stroke-width="2"/>
+<text x="44" y="578" font-family="sans-serif" font-size="12" fill="#333">added or changed by this PR</text>
+<circle cx="250" cy="573" r="11" fill="#e65100"/>
+<text x="250" y="577.5" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="bold" fill="#ffffff">n</text>
+<text x="266" y="578" font-family="sans-serif" font-size="12" fill="#333">review focus item n: (1) signal listener option, (2) AbortSignal.any, (3) timeout timer, (4) threads that get the globals</text>
+</svg>
