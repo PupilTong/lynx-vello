@@ -27,7 +27,7 @@
     "@lynx-js/types": "catalog:",
     "@rsbuild/core": "catalog:",
     "@rstest/core": "0.12.6",
-    "@types/react": "18.3.28",
+    "@types/react": "19.3.3",
     "cross-env": "^10.1.0",
     "source-map": "^0.8.0",
     "typescript": "catalog:"

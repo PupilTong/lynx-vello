@@ -3,6 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 
 import { createContext, useContext, useEffect, useState } from '@lynx-js/react';
+import type { JSX } from '@lynx-js/react';
 
 // ---------------------------------------------------------------------------
 // Types

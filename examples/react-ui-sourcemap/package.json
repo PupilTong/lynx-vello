@@ -17,7 +17,7 @@
     "@lynx-js/template-webpack-plugin": "catalog:",
     "@lynx-js/types": "catalog:",
     "@rsbuild/core": "catalog:",
-    "@types/react": "18.3.28",
+    "@types/react": "19.3.3",
     "typescript": "catalog:"
   }
 }

@@ -17,8 +17,8 @@
     "@lynx-js/rsbuild-plugin": "catalog:",
     "@lynx-js/types": "catalog:",
     "@rsbuild/core": "catalog:",
-    "@rsbuild/plugin-babel": "1.1.2",
-    "@types/react": "18.3.28",
+    "@rsbuild/plugin-babel": "2.1.0",
+    "@types/react": "19.3.3",
     "babel-plugin-react-compiler": "1.0.0",
     "typescript": "catalog:"
   }
