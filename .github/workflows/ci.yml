@@ -27,7 +27,7 @@ jobs:
       CC: clang-22
       CXX: clang++-22
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
 
@@ -142,7 +142,7 @@ jobs:
     name: test + coverage + macOS clippy (macOS)
     runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","lynx-vello-macos-gpu"]') || 'macos-latest' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
 
@@ -197,14 +197,14 @@ jobs:
       # rendering that differs only on this runner can be read.
       - name: Upload golden diffs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: golden-diffs
           path: crates/*/tests/artifacts/
           if-no-files-found: ignore
 
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v5
+        uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: lcov.info
@@ -266,7 +266,7 @@ jobs:
       CC_wasm32_unknown_unknown: clang-22
       AR_wasm32_unknown_unknown: llvm-ar-22
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
 
@@ -357,7 +357,7 @@ jobs:
         # resolves is what `deploy-pages` publishes under.
         if: github.event_name == 'push'
         id: pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
       - name: Build GitHub Pages
         run: pnpm --filter github-pages build
@@ -368,7 +368,7 @@ jobs:
 
       - name: Upload Pages artifact
         if: github.event_name == 'push'
-        uses: actions/upload-pages-artifact@v4
+        uses: actions/upload-pages-artifact@v5
         with:
           path: packages/github-pages/dist
 
@@ -404,7 +404,7 @@ jobs:
       # is then tested over a native mock. The one program left
       # out is the bobcat-wasm Workers': they are typed against wasm-pack's
       # glue, so the `browser` job's package build checks them.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Set up workspace JavaScript
         uses: ./.github/actions/setup-javascript
@@ -450,7 +450,7 @@ jobs:
       CXX: clang++-22
       WGPU_BACKEND: vulkan
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
 
@@ -507,7 +507,7 @@ jobs:
       CC: clang-22
       CXX: clang++-22
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
 
