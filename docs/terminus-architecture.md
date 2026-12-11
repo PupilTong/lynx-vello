@@ -1411,7 +1411,7 @@ is taken and replaced by one of the new size, under the same id, when it is
 not, and leased by the painter while its commit draws it. Every
 bitmap is a texture of its own, bound and sampled whole as an external texture,
 so a nearest-neighbour draw (`image-rendering: pixelated`) samples at the
-position computed. `vello_gpu` 0.4 has no image atlas any more (its atlas holds
+position computed. `vello_gpu` 0.5 has no image atlas (removed in 0.4; its atlas holds
 glyphs only), and samples at most one external texture per strip draw
 (`EXTERNAL_TEXTURE_SLOT_COUNT`): strips that alternate between two textures
 are split into runs, one draw call each. Fonts with `sbix`/`CBDT` bitmap

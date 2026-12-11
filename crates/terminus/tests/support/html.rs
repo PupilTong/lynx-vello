@@ -75,7 +75,7 @@ fn tag_of(source: &Handle) -> &str {
         panic!("fragment importer expected an element");
     };
     let text_block = attrs.borrow().iter().any(|attr| {
-        attr.name.local.as_ref() == "class"
+        attr.name.local == local_name!("class")
             && attr
                 .value
                 .split_whitespace()
@@ -101,14 +101,14 @@ fn import_onto(dom: &mut Document<()>, id: NodeId, source: &Handle) {
     if let Some(attr) = attrs
         .borrow()
         .iter()
-        .find(|attr| attr.name.local.as_ref() == "style")
+        .find(|attr| attr.name.local == local_name!("style"))
     {
         dom.set_inline_style(id, attr.value.as_ref());
     }
     if let Some(attr) = attrs
         .borrow()
         .iter()
-        .find(|attr| attr.name.local.as_ref() == "class")
+        .find(|attr| attr.name.local == local_name!("class"))
     {
         dom.set_classes(id, attr.value.as_ref());
     }

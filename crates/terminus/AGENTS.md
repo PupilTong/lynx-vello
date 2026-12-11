@@ -472,7 +472,7 @@ Subsystems:
   (`BitmapLeases::write_picture`): one texture and one texture id per
   picture, written in place, reallocated under the same id when the size
   changes or a platform frame needs a usage the texture lacks, never an atlas
-  (`vello_gpu` 0.4's atlas holds glyphs only). A URL picture's platform frame
+  (`vello_gpu` 0.5's atlas holds glyphs only). A URL picture's platform frame
   is uploaded through its writer the moment it is described, keyed on the
   descriptor minted for it (`ImageDescriptor::platform`), leased, and released
   to the store in the same adoption (`BitmapLeases::upload_frame`); without a

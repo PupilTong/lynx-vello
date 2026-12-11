@@ -484,6 +484,28 @@ Not reproduced, as parley's own change:
 - Parley's one-pass content widths now count an empty layout's indent and measure a box as an atom (`a_positive_indent_…`, `a_hanging_indent_…`): the cases where they differ from the two breaks moved, never the two breaks' answer.
 - Shaping moved to HarfRust 0.15; a font whose descender is positive is read as its magnitude; the shaping context across a box is its U+FFFC, so cursive joining no longer runs across an atomic box.
 
+### Parley 0.14, not taken (2026-12-12)
+
+The API port is small: `StyleRunBuilder::push_style` takes a `parent`
+(`None` is what 0.13 did), `LayoutContext::style_run_builder` takes no text,
+and `InlineBox` has no `kind`. With it, every `seldon` test passes but two,
+both on behaviour 0.14 corrects: a box that starts between the two regional
+indicators of one flag keeps the opportunity between the flags after it (the
+last approximation listed in `crates/seldon/src/text/inline/edge.rs`), and
+trailing white space of left-to-right text in a right-to-left paragraph is
+reset to the paragraph level and hangs at the end edge (UAX #9 L1, the limit
+recorded in `docs/tracking/deviations.md` with
+`an_rtl_container_sets_the_paragraph_level`).
+
+What holds it back: 0.14 applies no letter-spacing inside a run of a cursive
+script (CSS Text 4 §8.2.1; Arabic, Syriac, N'Ko, Mongolian and three more),
+and an inline box edge cluster's mark has the `Inherited` script, so next to
+Arabic text it joins the Arabic run and its advance, written as
+letter-spacing, is dropped. On Ahem, `ب` + a box with 10px start and end
+edges around `بب` + `ب` lays out 60px wide on 0.13 and 40px on 0.14; with
+spaces around the box, 80px and 60px. Taking 0.14 needs another way to give
+an edge its advance in cursive text.
+
 ### D. Paint — closed
 
 A gradient-valued `color` on a **nested** run used to be ignored: the tile the

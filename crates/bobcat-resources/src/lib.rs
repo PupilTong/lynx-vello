@@ -242,6 +242,11 @@ enum CodeDriver<S: Store, A: AsyncStore> {
     },
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn library_error(error: &libloading::Error) -> String {
+    std::error::Error::source(error).map_or_else(|| error.to_string(), ToString::to_string)
+}
+
 fn code_config(budget: u64) -> ArtifactConfig {
     ArtifactConfig {
         budget_bytes: budget,

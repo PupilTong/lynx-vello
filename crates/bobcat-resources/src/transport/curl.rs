@@ -302,9 +302,11 @@ impl Curl {
             // and are safe to run in any process; nothing here executes
             // untrusted code beyond loading the system library by its
             // well-known name.
-            match unsafe { Library::new(candidate) } {
+            match unsafe { Library::new(*candidate) } {
                 Ok(library) => return Self::from_library(library),
-                Err(error) => failures.push(format!("{candidate}: {error}")),
+                Err(error) => {
+                    failures.push(format!("{candidate}: {}", crate::library_error(&error)));
+                }
             }
         }
         Err(TransportError::Unavailable(if failures.is_empty() {
@@ -324,8 +326,9 @@ impl Curl {
                 let symbol = unsafe { library.get::<$crate::transport::curl::Raw<_>>($name) }
                     .map_err(|error| {
                         TransportError::Unavailable(format!(
-                            "{} is missing: {error}",
-                            String::from_utf8_lossy(&$name[..$name.len() - 1])
+                            "{} is missing: {}",
+                            String::from_utf8_lossy(&$name[..$name.len() - 1]),
+                            crate::library_error(&error)
                         ))
                     })?;
                 *symbol

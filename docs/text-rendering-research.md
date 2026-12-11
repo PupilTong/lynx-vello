@@ -88,6 +88,32 @@ cached outline quads at `ty.floor()`, `replay_glyphs` pre-biases device Y by
 `+0.5 px` on eligible outline runs so `ty.floor()` becomes `⌊ty + 0.5⌋`
 round-half-up, matching Chromium/Skia's unhinted baseline rounding.
 
+Renderer update, 2026-12-12: `vello_gpu` 0.5, `vello_common` 0.5 and `glifo`
+0.6 (on skrifa 0.50). The routing above, the speculative cache lookup it
+avoids and the `+0.5 px` baseline bias are unchanged: glifo 0.6's renderer is
+the same code as 0.5's, and its glyph module changed only in the hint cache.
+Two things moved under the atlas. `vello_common`'s `MultiAtlasManager` packs
+every page in shelves (`etagere`) instead of guillotine rectangles
+(linebender/vello#2107): an allocation no longer gets slower as a page
+fragments, glyph heights are rounded up to shelf heights, and a page holds
+fewer than 64k glyphs. `RenderSettings::with_hint_cache_config` now sets how
+many hinting instances a renderer keeps; terminus keeps the default of 16,
+glifo 0.5's fixed value. Two did not. The glyph cache's eviction
+(`GlyphCacheConfig`: an entry unused for 64 frames goes, checked every 64
+frames) is still not configurable through `vello_gpu`: `Resources` builds it
+with `GlyphCacheConfig::default()` (a TODO in `vello_gpu`'s `src/text.rs`).
+And `Renderer::render` still renders each atlas page it touches with
+`render_to_atlas`, which submits its own command buffer per page.
+Measured on 2026-12-12 (headless `measure` example, release, 390x844 at DPR
+2, `MallocLargeCache=0`, interleaved runs, medians, Apple M1 Max under load):
+over the 24 showcase benchmark cards the footprint, the heap and the
+instructions to the first frame are unchanged (geometric means within
+±0.5 %), and countdown's steady footprint fell from 50.9 to 46.9 MB with the
+`vello_gpu`/`vello_common`/`glifo` upgrade alone (five rounds; its heap and
+its peak did not fall). Against renders of the same tests before the
+upgrade, 326 of 340 rewritten goldens are pixel-identical and 14 differ in
+37 glyph-edge pixels, each by one level in one channel.
+
 ## Short answer
 
 Painting glyphs *correctly* is done: `terminus::paint::text` already drives

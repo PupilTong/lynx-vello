@@ -59,7 +59,7 @@ DOM + CSS engine). We replace that browser-hosted implementation with a native,
 cross-platform engine built on:
 
 - **[stylo](https://github.com/servo/stylo)** — CSS parsing/cascade/computed-style engine (Servo's)
-- **[vello_gpu](https://github.com/linebender/vello)** (0.4) — the rasterizer, from the
+- **[vello_gpu](https://github.com/linebender/vello)** (0.5) — the rasterizer, from the
   linebender Vello project: sparse strips generated on the CPU and composited on wgpu 30.
   The paint walk records terminus's own display list, which each render replays into a
   `vello_gpu::Scene`. Canvas 2D draws (`terminus::link::html::canvas`), made through host

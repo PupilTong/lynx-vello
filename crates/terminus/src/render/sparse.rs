@@ -61,7 +61,8 @@ use vello_gpu::filter_effects::{EdgeMode, Filter, FilterPrimitive};
 use vello_gpu::{
     AtlasConfig, ClearSettings, Image, ImageSource, LayersConfig, MemorySettings, PaintType,
     Pixmap, RectU16, RenderOptions, RenderSettings, RenderTarget, RenderTargetConfig, Renderer,
-    Resources, Scene, SizeU16, TargetInit, TextureBindings, TextureId, TextureRegion, Tint,
+    ResetOptions, Resources, Scene, SizeU16, TargetInit, TextureBindings, TextureId, TextureRegion,
+    Tint,
 };
 
 use super::gpu::SharedGpu;
@@ -507,7 +508,7 @@ fn positive_uniform_scale_without_skew(run: &GlyphRun) -> Option<f64> {
         .then_some(d)
 }
 
-/// `glifo` 0.5 probes `atlas_cacher.get(key)` speculatively *before* checking
+/// `glifo` 0.6 probes `atlas_cacher.get(key)` speculatively *before* checking
 /// `supports_atlas_caching`, and `GlyphCacheKey` omits rotation, skew
 /// (including synthetic oblique `glyph_transform`), mirroring, and non-uniform
 /// scale. Route only positive uniform-scale, skew-free runs through the GPU
@@ -528,7 +529,7 @@ fn can_use_gpu_glyph_atlas(
     can_use_gpu_glyph_atlas_for_kind(kind, run)
 }
 
-/// `glifo` 0.5's `render_outline_glyph_from_atlas` bakes horizontal subpixel
+/// `glifo` 0.6's `render_outline_glyph_from_atlas` bakes horizontal subpixel
 /// buckets into the atlas slot (`tx.floor() + subpixel_offset`) but uses no
 /// vertical subpixel buckets and still places the quad at `ty.floor()`,
 /// truncating fractional baselines upward by up to 1 px instead of rounding to
@@ -650,8 +651,7 @@ impl StripScene {
     }
 
     pub fn fill(&mut self, list: &DisplayList) -> u32 {
-        let (width, height) = (self.scene.width(), self.scene.height());
-        self.scene.reset_and_resize(width, height);
+        self.scene.reset();
         let stats = replay(
             &mut self.scene,
             list,
@@ -2137,7 +2137,10 @@ impl SparseBackend {
             .get_or_insert_with(|| shared.checkout(device, queue, *format))
             .as_mut();
         let started = ClockInstant::now();
-        scene.reset_and_resize(w, h);
+        scene.reset_with(ResetOptions {
+            size: Some((w, h)),
+            shrink: false,
+        });
         let underlay = base_color.components[3] > 0.0 && list.blends_at_root();
         if underlay {
             scene.set_transform(Affine::IDENTITY);

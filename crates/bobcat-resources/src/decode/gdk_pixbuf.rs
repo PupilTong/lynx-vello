@@ -82,9 +82,11 @@ fn load() -> Result<Loaded, DecodeError> {
         for candidate in candidates {
             // SAFETY: loading a system library by its well-known name; its
             // constructors are the ordinary GLib ones.
-            match unsafe { Library::new(candidate) } {
+            match unsafe { Library::new(*candidate) } {
                 Ok(library) => return Ok(library),
-                Err(error) => failures.push(format!("{candidate}: {error}")),
+                Err(error) => {
+                    failures.push(format!("{candidate}: {}", crate::library_error(&error)));
+                }
             }
         }
         Err(DecodeError::Unavailable(failures.join("; ")))
@@ -100,8 +102,9 @@ fn load() -> Result<Loaded, DecodeError> {
             let looked_up = unsafe { $library.get::<super::gdk_pixbuf::Raw<_>>($name) };
             let symbol = looked_up.map_err(|error| {
                 DecodeError::Unavailable(format!(
-                    "{} is missing: {error}",
-                    String::from_utf8_lossy(&$name[..$name.len() - 1])
+                    "{} is missing: {}",
+                    String::from_utf8_lossy(&$name[..$name.len() - 1]),
+                    crate::library_error(&error)
                 ))
             })?;
             *symbol
