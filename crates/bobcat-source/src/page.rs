@@ -19,13 +19,20 @@
 //! Every card body registered here is wrapped in a preamble, one physical
 //! line long so the body keeps its own line numbering. This crate is what
 //! wraps it, because the engine adds nothing to a script: it loads each as
-//! the fetcher answered it. A `main-thread` section is the module's default
-//! export because what `ReactLynx` calls is its value. A BTS body is a
-//! `CommonJS` file that answers through `module.exports`, as web-core's chunk
-//! wrapper runs it, and an XML page's background-thread script takes that
-//! same shape. Any other named Lepus chunk is wrapped in nothing: the realm
-//! compiles it as a function body, so an `import` could not appear in it
-//! anyway.
+//! the fetcher answered it. The preamble's bindings are the module's top
+//! level, and a statement body runs in a function nested inside it
+//! (`CHUNK_SCOPE_OPEN`), so the body's own declarations shadow those names
+//! rather than redeclare them, as in web-core's function wrappers; the body
+//! therefore cannot hold an `import` or `export` declaration or a top-level
+//! `await`. The engine itself accepts either shape: a module whose own top
+//! level uses the preamble's names, as module bytecode from an embedder may
+//! be, is one too. A `main-thread` section is the module's default export
+//! because what `ReactLynx` calls is its value, an expression that declares
+//! nothing at the top level. A BTS body is a `CommonJS` file that answers
+//! through `module.exports`, as web-core's chunk wrapper runs it, and an XML
+//! page's background-thread script takes that same shape. Any other named
+//! Lepus chunk is wrapped in nothing: the realm compiles it as a function
+//! body.
 
 use std::sync::Arc;
 
@@ -492,24 +499,39 @@ fn register_web_page(
     Ok(())
 }
 
+pub const CHUNK_SCOPE_OPEN: &str = "(function () { ";
+
+pub const CHUNK_SCOPE_CLOSE: &str = "\n})();";
+
 #[must_use]
 pub fn bts_module_source(body: &str) -> String {
     commonjs_module_source(bobcat_core::BTS_CHUNK_PREAMBLE, body)
 }
 
 pub(crate) fn commonjs_module_source(preamble: &str, body: &str) -> String {
-    const COMMONJS: &str = "const module = {exports: {}}; const exports = module.exports;";
+    const COMMONJS: &str = "const module = {exports: {}}; const exports = module.exports; ";
     const EXPORT: &str = "\nexport default module.exports;";
 
-    [preamble, COMMONJS, body, EXPORT].concat()
+    [
+        preamble,
+        COMMONJS,
+        CHUNK_SCOPE_OPEN,
+        body,
+        CHUNK_SCOPE_CLOSE,
+        EXPORT,
+    ]
+    .concat()
 }
 
 #[must_use]
 pub fn mts_entry_source(body: &str) -> String {
-    let mut source = String::with_capacity(bobcat_core::MTS_CHUNK_PREAMBLE.len() + body.len());
-    source.push_str(bobcat_core::MTS_CHUNK_PREAMBLE);
-    source.push_str(body);
-    source
+    [
+        bobcat_core::MTS_CHUNK_PREAMBLE,
+        CHUNK_SCOPE_OPEN,
+        body,
+        CHUNK_SCOPE_CLOSE,
+    ]
+    .concat()
 }
 
 pub(crate) fn background_boot_source(input: &Url, has_app_service: bool) -> String {
@@ -788,8 +810,8 @@ mod tests {
     #[test]
     fn web_bundle_exposes_config_entry_and_input_url() {
         let input = Url::parse("https://example.test/card.web.bundle").expect("test URL");
-        let page = PageSource::from_bytes(&input, &web_bundle(Some("export {};")))
-            .expect("valid web bundle");
+        let page =
+            PageSource::from_bytes(&input, &web_bundle(Some(";"))).expect("valid web bundle");
 
         assert_eq!(page.input_url(), &input);
         assert_eq!(
@@ -828,7 +850,7 @@ mod tests {
     #[test]
     fn the_bts_boot_script_registers_the_bundle_under_the_inputs_own_url() {
         let input = Url::parse("https://cdn.example/app/card.web.bundle").expect("test URL");
-        let mut template = crate::web::decode(&web_bundle(Some("export {};"))).unwrap();
+        let mut template = crate::web::decode(&web_bundle(Some(";"))).unwrap();
         template
             .manifest
             .insert("/app-service.js".into(), "module.exports = {};".into());
@@ -856,7 +878,7 @@ mod tests {
     #[test]
     fn manifest_paths_and_string_custom_sections_register_under_the_input_url() {
         let input = Url::parse("https://cdn.example/app/card.web.bundle").expect("test URL");
-        let mut template = crate::web::decode(&web_bundle(Some("export {};"))).unwrap();
+        let mut template = crate::web::decode(&web_bundle(Some(";"))).unwrap();
         template
             .manifest
             .insert("/app-service.js".into(), "module.exports = {};".into());
@@ -908,15 +930,15 @@ mod tests {
         assert_eq!(
             module,
             format!(
-                "{}const module = {{exports: {{}}}}; const exports = module.exports;\
-                 module.exports = 21 * 2;\nexport default module.exports;",
+                "{}const module = {{exports: {{}}}}; const exports = module.exports; \
+                 (function () {{ module.exports = 21 * 2;\n}})();\nexport default module.exports;",
                 bobcat_core::BTS_CHUNK_PREAMBLE
             )
         );
         assert_eq!(
             module.lines().count(),
-            2,
-            "one line for the body, one for the export it answers through"
+            3,
+            "one line for the body, one closing its function, one for the export it answers through"
         );
     }
 
@@ -931,7 +953,7 @@ mod tests {
 
     #[test]
     fn a_json_body_is_registered_as_the_json_it_is() {
-        let mut template = crate::web::decode(&web_bundle(Some("export {};"))).unwrap();
+        let mut template = crate::web::decode(&web_bundle(Some(";"))).unwrap();
         template
             .manifest
             .insert("/data.json".into(), r#"{"message": "hi"}"#.into());
@@ -945,7 +967,7 @@ mod tests {
 
     #[test]
     fn a_main_thread_section_is_no_bts_body() {
-        let mut template = crate::web::decode(&web_bundle(Some("export {};"))).unwrap();
+        let mut template = crate::web::decode(&web_bundle(Some(";"))).unwrap();
         template
             .manifest
             .insert("/app-service.js".into(), "module.exports = {};".into());
@@ -959,7 +981,9 @@ mod tests {
         let section = script_at(&page, "file:///tmp/card.web.bundle/card__main-thread.js");
         assert!(section.starts_with(bobcat_core::MTS_CHUNK_PREAMBLE));
         assert!(
-            section.ends_with("const a = 1; module.exports = a;\nexport default module.exports;"),
+            section.ends_with(
+                "(function () { const a = 1; module.exports = a;\n})();\nexport default module.exports;"
+            ),
             "{section}"
         );
         assert!(!section.starts_with(bobcat_core::BTS_CHUNK_PREAMBLE));
@@ -973,18 +997,20 @@ mod tests {
     const THREE_LINES: &str = "first();\nsecond();\nthird();";
 
     fn assert_mts_entry_of_three_lines(source: &str, what: &str) {
+        use bobcat_core::MTS_CHUNK_PREAMBLE;
         assert_eq!(
             source,
-            format!("{}{THREE_LINES}", bobcat_core::MTS_CHUNK_PREAMBLE),
+            format!("{MTS_CHUNK_PREAMBLE}{CHUNK_SCOPE_OPEN}{THREE_LINES}{CHUNK_SCOPE_CLOSE}"),
             "{what}"
         );
         let lines: Vec<&str> = source.lines().collect();
         assert_eq!(
             lines,
             [
-                format!("{}first();", bobcat_core::MTS_CHUNK_PREAMBLE).as_str(),
+                format!("{MTS_CHUNK_PREAMBLE}{CHUNK_SCOPE_OPEN}first();").as_str(),
                 "second();",
-                "third();"
+                "third();",
+                "})();"
             ],
             "{what}: every line of the body keeps its number"
         );
@@ -1026,7 +1052,7 @@ mod tests {
     #[test]
     fn non_root_lepus_chunks_register_under_the_container() {
         let input = Url::parse("https://example.test/card.web.bundle").expect("test URL");
-        let mut template = crate::web::decode(&web_bundle(Some("export {};"))).unwrap();
+        let mut template = crate::web::decode(&web_bundle(Some(";"))).unwrap();
         template
             .lepus_code
             .insert("A &/中".into(), "globalThis.chunkRan = true;".into());
@@ -1041,7 +1067,7 @@ mod tests {
             "globalThis.chunkRan = true;",
             "a chunk is registered verbatim: no preamble, nothing to import"
         );
-        assert_eq!(entry_script(&page), mts_entry_source("export {};"));
+        assert_eq!(entry_script(&page), mts_entry_source(";"));
 
         let resources = resources();
         page.register_with(&resources);
@@ -1075,7 +1101,7 @@ mod tests {
             if (app.require('entry.js').value !== 42) throw Error('module exports');
         "#;
 
-        let mut template = crate::web::decode(&web_bundle(Some("export {};"))).unwrap();
+        let mut template = crate::web::decode(&web_bundle(Some(";"))).unwrap();
         template.manifest.insert(
             "/app-service.js".into(),
             format!("'use strict';\nconst app = lynxCoreInject.tt;\n{CARD}"),
@@ -1121,6 +1147,39 @@ mod tests {
             assert!(Instant::now() < deadline, "BTS did not become ready");
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
+    }
+
+    #[tokio::test]
+    async fn a_card_body_may_declare_the_names_its_runtime_binds() {
+        let mut template = crate::web::decode(&web_bundle(Some(
+            r"
+            var lynx = 'card lynx';
+            function console() {}
+            let SystemInfo = 1;
+            const __CreatePage = 2;
+            class NativeModules {}
+            if (lynx !== 'card lynx' || typeof console !== 'function' || __CreatePage !== 2)
+                throw Error('the main-thread body did not get its own declarations');
+        ",
+        )))
+        .unwrap();
+        template.manifest.insert(
+            "/app-service.js".into(),
+            r"
+            var setTimeout = 'card timer';
+            function window() {}
+            let lynxCoreInject = 1;
+            const global = 2;
+            class Component {}
+            var exports = 3;
+            if (setTimeout !== 'card timer' || typeof window !== 'function' || exports !== 3)
+                throw Error('the background body did not get its own declarations');
+            console.log('card declarations checked');
+            "
+            .into(),
+        );
+        let page = PageSource::from_template_with_background(&input_url(), template).unwrap();
+        boots_and_logs(&page, &resources(), "card declarations checked").await;
     }
 
     #[test]
@@ -1254,11 +1313,9 @@ mod tests {
             (r#"{"enableCssInheritance": "true"}"#, false),
             ("{}", false),
         ] {
-            let page = PageSource::from_bytes(
-                &input_url(),
-                &web_bundle_with_config(config, Some("export {};")),
-            )
-            .expect("valid web bundle");
+            let page =
+                PageSource::from_bytes(&input_url(), &web_bundle_with_config(config, Some(";")))
+                    .expect("valid web bundle");
 
             assert_eq!(page.config().enable_css_inheritance, expected, "{config}");
             assert_eq!(
@@ -1583,7 +1640,7 @@ mod tests {
     #[test]
     fn a_deferred_page_that_fails_to_decode_registers_nothing() {
         let input = input_url();
-        let mut bytes = web_bundle(Some("export {};"));
+        let mut bytes = web_bundle(Some(";"));
         push_section(
             &mut bytes,
             crate::web::SectionLabel::StyleInfo as u32,

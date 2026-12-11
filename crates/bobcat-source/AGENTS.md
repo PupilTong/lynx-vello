@@ -58,7 +58,11 @@ the `CommonJS` shape a BTS body has (`commonjs_module_source`;
 `docs/tracking/deviations.md`). Any other named Lepus chunk is
 registered verbatim, since the realm compiles it as a function body over those
 same names; a `.json` body is verbatim too, its URL telling the loader to
-parse it.
+parse it. In the root, XML and `CommonJS` shapes the body itself runs in a
+function nested in the module, between `CHUNK_SCOPE_OPEN` and
+`CHUNK_SCOPE_CLOSE`, so a body may declare a name its preamble binds, as it
+may under web-core's function wrappers; the `main-thread` expression shape
+declares nothing at the top level and has no such function.
 
 **One `ContainerSources` for every container.** A `.web.bundle` is
 registered by one path whoever asked for it: a page (`PageSource` holds one),

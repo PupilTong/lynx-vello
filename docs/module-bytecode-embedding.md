@@ -90,6 +90,13 @@ does. A Lepus chunk module is evaluated once, by the first
 `globalThis` on every call (`packages/bobcat-element/src/main-thread-runtime.ts`).
 `MTS_CHUNK_PREAMBLE` and `BTS_CHUNK_PREAMBLE` are the same imports as source
 text; a test renders the lists back to them (`crates/bobcat-core/src/esm.rs`).
+The engine accepts a script at the module's own top level. `bobcat-source`
+puts a statement script from source text in a function nested in the module
+instead (`bobcat_source::mts_entry_source` and `bts_module_source`, between
+`CHUNK_SCOPE_OPEN` and `CHUNK_SCOPE_CLOSE`), so the script's own
+declarations of those names shadow the imports rather than redeclare them in
+the module's scope, which is a `SyntaxError` (`docs/lynx-xml-template.md`); a
+converter that compiles those functions' output accepts the same scripts.
 
 An entry and a source script of the same container at one URL is
 `SourceError::ConflictingSection`; a path that occurs twice in the section is
