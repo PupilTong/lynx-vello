@@ -25,10 +25,15 @@ fixtures on native and Wasm) pin them. This is deliberately not a fuzzer. See
 caps on a legacy JSON named stylesheet's `{{--name}}` fallbacks.
 
 The SVG image parse (`terminus`'s `ImageEvent::parse_document`, over
-`roxmltree`) is an external-byte boundary too, and it does not hold that
-property: a document nested deeply enough overflows the parsing thread's
-stack and takes the process down (`docs/svg-dom-design.md`, section 9,
-"Risk: element nesting is not bounded before the XML parse").
+`roxmltree`) is an external-byte boundary too. Its element nesting is bounded
+after the parse: `roxmltree` 0.21.2 and later parse nested elements without
+recursing once per level, and the walk over the result stops at
+`MAX_NESTING` (`docs/svg-dom-design.md`, section 9, "Element nesting is
+bounded after the XML parse", with the measurement). The dev and test
+profiles build `roxmltree` unoptimised, where 0.21.1 overflowed a 2 MiB stack
+below 200 levels, so `terminus`'s `depth_past_the_bound_is_cut` and
+`nesting_past_the_bound_is_skipped` (266 levels, the second on a 2 MiB
+thread) fail if the parse recurses per level again.
 
 ## The unsafe floor
 

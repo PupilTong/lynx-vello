@@ -25,10 +25,11 @@
 > describe the registry, the host protocol and the raster cache, with
 > "converter" read as the parse in `tree/xml/` plus the recorder. The
 > nesting pre-scan section 7 describes ("Nesting bound", `nesting::bound`,
-> `TooDeep`) was removed on 2026-11-25 by a user decision, and `roxmltree`'s
-> dev profile is `opt-level = 3`: element nesting is no longer bounded before
-> `roxmltree` parses it (`docs/svg-dom-design.md`, "Risk: element nesting is
-> not bounded before the XML parse").
+> `TooDeep`) was removed on 2026-11-25 by a user decision: element nesting is
+> no longer bounded before `roxmltree` parses it, which from 0.21.2 it does
+> without recursing once per level, and the workspace no longer sets an
+> `opt-level` for `roxmltree` (`docs/svg-dom-design.md`, "Element nesting is
+> bounded after the XML parse").
 
 > **2026-11-23.** The component's document tag is now `lynx-svg`
 > (`crates/bobcat-core/src/main/tree/lynx_svg.rs`); the tag `svg` is left

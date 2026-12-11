@@ -47,9 +47,9 @@ Subsystems:
   `DOMParser`, crate-private. `XmlMarkup::parse(bytes, unqualified)`
   (`tree/xml/markup.rs`) reads
   bytes into an owned `Send + Sync` value (`with_xml`: UTF-8, `roxmltree`;
-  nothing bounds element nesting before `roxmltree`, whose recursion can
-  overflow the parsing thread's stack: `docs/svg-dom-design.md`, "Risk:
-  element nesting is not bounded before the XML parse"). The walk keeps no
+  nothing bounds element nesting before `roxmltree`, which from 0.21.2 parses
+  it without recursing once per level: `docs/svg-dom-design.md`, "Element
+  nesting is bounded after the XML parse"). The walk keeps no
   element deeper than `MAX_NESTING`. It keeps the elements of the namespaces the tree
   has elements for that XML builds (`XmlNamespace`: SVG only), an element in
   no namespace read in `unqualified` or dropped when that is `None`, any

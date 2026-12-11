@@ -472,10 +472,10 @@ module is their one caller. `XmlMarkup::parse(bytes, unqualified)`
 document into an owned `Send + Sync` value, so a resource fetcher can parse
 off the document's thread. The prologue (`with_xml`) takes UTF-8 only,
 parses with `roxmltree` (DTDs allowed) and fails with an `XmlError`. Nothing
-bounds element nesting before `roxmltree`, which recurses once per nested
-element, so a document nested deeper than the parsing thread's stack holds
-overflows it (`docs/svg-dom-design.md`, "Risk: element nesting is not
-bounded before the XML parse"). One walk, at most `MAX_NESTING` levels deep,
+bounds element nesting before `roxmltree`, which from 0.21.2 parses nested
+elements in a loop, so the stack it uses does not grow with the depth
+(`docs/svg-dom-design.md`, "Element nesting is bounded after the XML
+parse"). One walk, at most `MAX_NESTING` levels deep,
 keeps the elements whose
 namespace is one the tree has elements for that XML content builds
 (`XmlNamespace`, SVG only today), each recording its namespace; an element in
