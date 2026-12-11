@@ -22,10 +22,14 @@ entry vector, filed on a node's first layout write, so a node that is never
 laid out allocates no entry and a text node — which `LayoutTree::children`
 leaves out, so the engine never writes a box for it — never does. `Document::layout`/`render` size the
 index to the arena's slot bound in one resize, and a covered key with no entry
-reads as "never laid out" (an empty layout cache). They reserve the entry
-vector for the live elements and a quarter more whenever its capacity falls
-short of the live elements, so a commit that adds a few elements does not move
-it, and a page that keeps growing regrows it by a quarter, not by doubling.
+reads as "never laid out" (an empty layout cache). Before any entry is filed
+they reserve the entry vector for exactly the live elements, so a page that
+commits once reserves nothing for growth, and the reservation `render` makes
+before its style flush and the one `layout` makes after it are both exact.
+Once entries exist, a commit whose live elements exceed the capacity reserves
+the live elements and a quarter more: a later commit that adds fewer elements
+than that quarter does not move the vector, and a page that keeps growing
+regrows it by a quarter, not by doubling.
 
 Identity and storage share one slab (`tree/arena.rs`): a `NodeId` is one
 53-bit value, the node's slab key in the low 32 bits and a 21-bit generation

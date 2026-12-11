@@ -752,8 +752,13 @@ impl DocumentLayoutState {
             self.index.resize(slots, NO_ENTRY);
         }
         if self.entries.capacity() < elements {
+            let headroom = if self.entries.is_empty() {
+                0
+            } else {
+                elements / 4
+            };
             self.entries
-                .reserve_exact(elements + elements / 4 - self.entries.len());
+                .reserve_exact(elements + headroom - self.entries.len());
         }
     }
 
@@ -1156,7 +1161,16 @@ mod tests {
     }
 
     #[test]
-    fn a_first_layout_files_its_entries_into_one_reservation_with_headroom() {
+    fn a_reservation_made_before_any_entry_is_filed_is_exact() {
+        let mut layout = DocumentLayoutState::new();
+        layout.ensure_covers(8, 4);
+        assert_eq!(layout.entries.capacity(), 4);
+        layout.ensure_covers(8, 6);
+        assert_eq!(layout.entries.capacity(), 6);
+    }
+
+    #[test]
+    fn a_first_layout_reserves_its_elements_exactly_and_a_growth_adds_a_quarter() {
         let mut document = crate::tree::document::Document::new(
             crate::tree::document::tests::device(),
             "page",
@@ -1179,21 +1193,27 @@ mod tests {
         let elements = document.arenas().live_elements();
         let entries = &document.layout_state().entries;
         assert!(entries.len() > 100 && entries.len() <= elements);
-        let (filed, reserved) = (entries.len(), entries.capacity());
+        let filed = entries.len();
+        assert_eq!(entries.capacity(), elements, "one exact reservation");
+
+        add_views(&mut document, 10);
+        document.layout();
+        let elements = document.arenas().live_elements();
+        let entries = &document.layout_state().entries;
+        assert!(entries.len() > filed);
+        let reserved = entries.capacity();
         assert_eq!(
             reserved,
             elements + elements / 4,
-            "one reservation with a quarter of headroom"
+            "a growth reserves the elements and a quarter, not double"
         );
 
         add_views(&mut document, 10);
         document.layout();
-        let entries = &document.layout_state().entries;
-        assert!(entries.len() > filed);
         assert_eq!(
-            entries.capacity(),
+            document.layout_state().entries.capacity(),
             reserved,
-            "elements within the headroom file into the same reservation"
+            "elements within the quarter file into the same reservation"
         );
 
         add_views(&mut document, 100);
@@ -1202,7 +1222,7 @@ mod tests {
         assert_eq!(
             document.layout_state().entries.capacity(),
             elements + elements / 4,
-            "past the headroom the reservation grows to the elements and a quarter, not double"
+            "past the quarter the reservation grows to the elements and a quarter again"
         );
     }
 
