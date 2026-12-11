@@ -2255,7 +2255,8 @@ fn register_cancel_test_assets(resources: &Resources) {
     resources
         .register(
             "app:///page/main.js",
-            bobcat_source::mts_entry_source(
+            [
+                bobcat_core::MTS_CHUNK_PREAMBLE,
                 r"
                 await new Promise(function (resolve) {
                     lynx.fetchBundle('/page/cancel.bundle', {}).then(function (info) {
@@ -2267,7 +2268,8 @@ fn register_cancel_test_assets(resources: &Resources) {
                     });
                 });
                 ",
-            ),
+            ]
+            .concat(),
             Some("text/javascript"),
         )
         .unwrap();

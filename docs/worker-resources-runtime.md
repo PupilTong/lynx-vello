@@ -40,9 +40,10 @@ the root module, which is the script, has settled. Worker termination or
 view release cancels outstanding completions and discards late results.
 
 A BTS entry uses this path. An XML page's background-thread script is a card
-body: `bobcat-source` registered it after `BTS_CHUNK_PREAMBLE`, so it has
-`lynx` and the rest of that list without importing them, and must not import
-any of them (a second binding of one is a `SyntaxError`). A raw BTS entry,
+body: `bobcat-source` registered it after `BTS_CHUNK_PREAMBLE`, inside a
+function nested in that module, so it has `lynx` and the rest of that list
+without importing them and may declare any of them itself, which shadows the
+preamble's binding. A raw BTS entry,
 which no source front end wrote, imports its runtime bindings, `lynx`
 included, from `bobcat:bts-runtime` itself. The BTS starts from nothing
 fetched: its root module is the registered bootstrap `bobcat:bts`, which

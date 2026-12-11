@@ -31,7 +31,7 @@ pub(crate) enum DisplayMode {
 }
 
 pub(crate) fn display_mode<T>(node: &Node<T>, display: Display) -> DisplayMode {
-    mode_of(display, node.is_lynx_text())
+    mode_of(node.used_display(display), node.is_lynx_text())
 }
 
 fn mode_of(display: Display, lynx_text: bool) -> DisplayMode {
@@ -346,6 +346,7 @@ mod tests {
     use seldon::style::Display;
 
     use super::{DisplayMode, StyleView, TextRunView, mode_of};
+    use crate::tree::custom::UsedDisplay;
 
     #[test]
     fn supported_lynx_displays_map_to_layout_modes() {
@@ -374,6 +375,26 @@ mod tests {
             Display::Inline,
         ] {
             assert_eq!(mode_of(display, true), DisplayMode::Text, "{display:?}");
+        }
+    }
+
+    #[test]
+    fn a_used_display_rule_keeps_none_contents_and_its_list_and_replaces_the_rest() {
+        let rule = UsedDisplay {
+            keeps: &[Display::Grid],
+            otherwise: Display::Linear,
+        };
+        for (computed, used) in [
+            (Display::None, Display::None),
+            (Display::Contents, Display::Contents),
+            (Display::Grid, Display::Grid),
+            (Display::Flex, Display::Linear),
+            (Display::GridLanes, Display::Linear),
+            (Display::LynxRelative, Display::Linear),
+            (Display::Block, Display::Linear),
+            (Display::Inline, Display::Linear),
+        ] {
+            assert_eq!(rule.of(computed), used, "{computed:?}");
         }
     }
 

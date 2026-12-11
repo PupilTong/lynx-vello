@@ -52,6 +52,7 @@ use std::rc::Rc;
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use stylo::LocalName;
+use stylo::values::computed::Display;
 
 use crate::event::{ElementEvent, EventDetail};
 use crate::tree::document::{DOCUMENT_ELEMENT_NODE_ID, Document, NodeId, NodeSlot};
@@ -73,6 +74,10 @@ pub trait CustomElement<T> {
 
     fn is_lynx_text(&self) -> bool {
         false
+    }
+
+    fn used_display(&self) -> Option<UsedDisplay> {
+        None
     }
 
     fn constructed(&self, document: &mut Document<T>, element: NodeId) {
@@ -128,6 +133,23 @@ pub trait CustomElement<T> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UsedDisplay {
+    pub keeps: &'static [Display],
+    pub otherwise: Display,
+}
+
+impl UsedDisplay {
+    #[must_use]
+    pub fn of(self, display: Display) -> Display {
+        if display.is_none() || display.is_contents() || self.keeps.contains(&display) {
+            display
+        } else {
+            self.otherwise
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MethodCall<'a> {
     pub name: &'a str,
     pub params: &'a str,
@@ -152,7 +174,7 @@ pub enum MethodError {
 pub(crate) struct DefinitionId(NonZeroU32);
 
 impl DefinitionId {
-    fn index(self) -> usize {
+    pub(crate) fn index(self) -> usize {
         self.0.get() as usize - 1
     }
 }
@@ -388,6 +410,7 @@ impl<T> Document<T> {
             .collect();
         let events = element.observed_events();
         let lynx_text = element.is_lynx_text();
+        let used_display = element.used_display();
         self.custom_elements
             .observed_events
             .extend(events.iter().copied());
@@ -407,6 +430,9 @@ impl<T> Document<T> {
         self.custom_elements
             .by_name
             .insert(name.clone(), definition);
+        if let Some(rule) = used_display {
+            self.arenas_mut().set_used_display(definition, rule);
+        }
 
         let arenas = self.arenas();
         let existing = arenas.ids().find(|&id| {
@@ -432,6 +458,9 @@ impl<T> Document<T> {
                 root.custom_definition = Some(definition);
                 if lynx_text {
                     root.mark_lynx_text();
+                }
+                if used_display.is_some() {
+                    root.mark_used_display();
                 }
                 root.set_custom_state(CustomElementState::Constructing);
                 root.mark_custom_subtree_may_contain();
@@ -658,11 +687,15 @@ impl<T> Document<T> {
             return;
         };
         let lynx_text = self.custom_elements.definitions[definition.index()].lynx_text;
+        let used_display = self.arenas().used_display(definition).is_some();
         {
             let node = self.live_node_mut(element);
             node.custom_definition = Some(definition);
             if lynx_text {
                 node.mark_lynx_text();
+            }
+            if used_display {
+                node.mark_used_display();
             }
             node.set_custom_state(CustomElementState::Constructing);
             node.mark_custom_subtree_may_contain();

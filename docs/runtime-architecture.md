@@ -1564,8 +1564,9 @@ application has the bindings it needs, `lynx` included, as imports of
 `bobcat:bts-runtime`, without a dependency back to the bootstrap that starts
 it. A card body — a compiled bundle's body, or an XML page's background-thread
 script — has them from the `BTS_CHUNK_PREAMBLE` `bobcat-source` prefixed it
-with, and must not import any of them itself (a second binding is a
-`SyntaxError`); a raw entry imports them explicitly.
+with, and runs in a function nested inside that module, so its own
+declarations of those names shadow them, as in web-core's chunk wrapper, and
+it holds no `import` declaration; a raw entry imports them explicitly.
 `bobcat:bts` is a registered module (`packages/bobcat-element/src/bts.ts`)
 that is the BTS realm's root module, as every worker's root module is the
 module at its URL, so nothing is fetched to start the BTS, and its `Start`

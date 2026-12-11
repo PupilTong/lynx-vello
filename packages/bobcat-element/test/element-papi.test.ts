@@ -2218,6 +2218,36 @@ describe("event listeners", () => {
     ]);
   });
 
+  it("removes a listener when its signal aborts, and withdraws from the signal when removed", () => {
+    const { inner } = tree();
+    // The part of an `AbortSignal` the option reads; `abort.test.ts` runs
+    // the real class.
+    const state: eventTarget.AbortState = { reason: undefined, algorithms: new Set() };
+    const signal = { [eventTarget.abortState]: state };
+    let runs = 0;
+    const handler = () => {
+      runs += 1;
+    };
+    const kept = () => {};
+    __AddEventListener(inner, "tap", handler, { signal });
+    __AddEventListener(inner, "tap", kept, { signal, capture: true });
+    __RemoveEventListener(inner, "tap", kept, { capture: true });
+    expect(state.algorithms.size).toBe(1);
+
+    dispatch([inner], "tap");
+    state.reason = "stop";
+    for (const algorithm of state.algorithms) algorithm();
+    dispatch([inner], "tap");
+    __AddEventListener(inner, "tap", handler, { signal });
+    dispatch([inner], "tap");
+
+    expect(runs).toBe(1);
+    expect(mock.named("listenerClosed")).toEqual([
+      ["listenerClosed", __GetElementUniqueID(inner), "tap"],
+    ]);
+    expect(() => __AddEventListener(inner, "tap", handler, { signal: {} })).toThrow(TypeError);
+  });
+
   it("matches the event name case-insensitively on both sides", () => {
     const { inner } = tree();
     let runs = 0;

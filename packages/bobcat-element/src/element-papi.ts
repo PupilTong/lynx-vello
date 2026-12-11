@@ -43,7 +43,7 @@ import {
   timelineMilliseconds,
 } from "bobcat-internal:host";
 import type { ElementAnimationRequest, NodeQueryRequest, QueryNode } from "bobcat:selector-query";
-import { domError } from "bobcat:event-target";
+import { type AbortState, domError, signalOption } from "bobcat:event-target";
 import { __BobcatPublishEvent, __BobcatSendExposureRecords } from "bobcat:runtime";
 import { splitRecord } from "bobcat:record";
 // Read only when a frame's `src`, `data` or `global-props` is written, or its
@@ -598,6 +598,9 @@ interface Registration {
   callback: Function;
   once: boolean;
   removed: boolean;
+  /** The signal it was registered with, and the removal filed there. */
+  signal?: AbortState;
+  abort?: () => void;
 }
 type ListenerLists = Map<string, [Registration[], Registration[]]>;
 
@@ -3749,6 +3752,10 @@ function addListener(
     // string handler is a background-thread name, supported by __AddEvent.
     return undefined;
   }
+  const signal = signalOption(options);
+  if (signal?.reason !== undefined) {
+    return undefined;
+  }
   const name = String(eventName).toLowerCase();
   const settings =
     (options ?? undefined) as Record<string, unknown> | undefined;
@@ -3757,11 +3764,17 @@ function addListener(
   if (list.some((registration) => registration.callback === callback)) {
     return undefined;
   }
-  list.push({
+  const registration: Registration = {
     callback,
     once: Boolean(settings?.["once"]),
     removed: false,
-  });
+  };
+  list.push(registration);
+  if (signal !== undefined) {
+    registration.signal = signal;
+    registration.abort = () => dropListener(handle, name, phase, registration);
+    signal.algorithms.add(registration.abort);
+  }
   if (phase === CAPTURE) {
     adjustCaptureCount(nodeIdOf(handle), name, 1);
   }
@@ -3780,30 +3793,43 @@ function removeListener(
   options: unknown,
 ): undefined {
   const name = String(eventName).toLowerCase();
-  const byName = listenersOf(handle);
-  const lists = byName?.get(name);
-  if (lists === undefined) {
-    return undefined;
-  }
   const settings =
     (options ?? undefined) as Record<string, unknown> | undefined;
   const phase = settings?.["capture"] ? CAPTURE : BUBBLE;
-  const list = lists[phase];
-  const index = list.findIndex(
+  const registration = listenersOf(handle)?.get(name)?.[phase].find(
     (registration) => registration.callback === callback,
   );
-  if (index === -1) {
+  if (registration !== undefined) {
+    dropListener(handle, name, phase, registration);
+  }
+  return undefined;
+}
+
+/**
+ * Takes one registration out, by identity: what `removeEventListener` does
+ * once it has found it, and what its `signal` does when it aborts.
+ */
+function dropListener(
+  handle: Handle,
+  name: string,
+  phase: typeof CAPTURE | typeof BUBBLE,
+  registration: Registration,
+): undefined {
+  const list = listenersOf(handle)?.get(name)?.[phase];
+  const index = list === undefined ? -1 : list.indexOf(registration);
+  if (list === undefined || index === -1) {
     return undefined;
   }
   // Marked as well as spliced, because a dispatch in progress iterates a
   // copy: the standard says a listener removed by an earlier one must not
   // run, and the copy alone cannot know that.
-  const [removed] = list.splice(index, 1);
-  if (removed !== undefined) {
-    removed.removed = true;
-    if (phase === CAPTURE) {
-      adjustCaptureCount(nodeIdOf(handle), name, -1);
-    }
+  list.splice(index, 1);
+  registration.removed = true;
+  if (registration.abort !== undefined) {
+    registration.signal?.algorithms.delete(registration.abort);
+  }
+  if (phase === CAPTURE) {
+    adjustCaptureCount(nodeIdOf(handle), name, -1);
   }
   reconcile(handle, name);
   return undefined;

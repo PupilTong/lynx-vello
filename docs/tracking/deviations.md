@@ -2261,44 +2261,58 @@ consequential choice about whether to follow the spec or the quirk.
   with overlapping method names. No single "the" behavior to copy — treat
   native Lynx's virtualized-position-map model as the reference since that's
   what `list.scrollToPosition`/`getVisibleCells` actually need.
-- **`scroll-view` and `list` take their display mode from
-  `defaultDisplayLinear` here; web-core gives neither of them that**, for two
-  different reasons. `scroll-view` is pinned linear:
-  `scroll-view { --lynx-display: linear !important }` in `scroll-view.css`,
-  which the page-config sheet's `[lynx-default-display-linear=false] *` cannot
-  outrank, so on the current container-query path a page built with the flag
-  off still gets a linear scroller in a browser. `x-list` is the opposite — it
-  is in `linear.css`'s common block but in neither the list that enables the
-  `--lynx-display-toggle` nor the one that swaps
-  `flex-direction`/`flex-wrap`/`justify-content` by mode, and `x-list.css`
-  writes `display: flex; flex-direction: column` outright, so a list is a flex
-  container in a browser whichever way the flag is set. **Decision (user,
-  2026-08-21): the UA sheet treats a scroller's display like a view's** — one
-  rule, one switch, and no per-tag exception. That is deliberate, and the
-  alternative is not a different UA rule: `!important` is exactly what
-  [docs/style-assumptions.md](../style-assumptions.md) §D.15 forbids in this
-  sheet (web-elements' defaults are author origin, ours are user-agent origin,
-  and an important UA declaration would outrank author `!important` instead of
-  losing to it). §D.15 gained one exception on 2026-09-03 —
-  `display: -lynx-text` on `text`/`inline-text`, plain from 2026-10-15 so
-  that `display: none` still hides a text, and gone since 2026-10-17, when a
-  text became a paragraph by its element kind and the value was removed —
-  and this row is the case that exception deliberately
-  does **not** cover: a scroller's display is a
-  *default*, gated on page config by web-core itself, where the only question
-  is which layout mode the box gets; a text's inline-ness is a *structural
-  invariant* Lynx establishes at tree-mutation time and no author CSS can
-  undo. So §D.15 still hands forced modes to the layout engine's element
-  policy — which is the piece not yet built, and what this row records. It
-  shows only with `defaultDisplayLinear` off for `scroll-view` and only with it
-  on for `list`, and with the main axis pinned the same way in both modes what
-  is left to differ is how a child is sized —
-  `linear-weight`/`linear-weight-sum` against
-  `flex-grow`/`flex-shrink`/`flex-basis` — and that a linear container never
-  wraps.
+- **A `scroll-view` lays out linear whatever its `display`** *(user ruling,
+  2026-12-11)*. Native marks every scroll-view (and every list) a scroller
+  when it flushes its props
+  (`lynx/core/renderer/dom/fiber/fiber_element.cc:4085-4088`), and Starlight
+  lays out a scroller linear unless its `display` is `none`, whatever
+  `display` it computes and whatever `defaultDisplayLinear` says
+  (`lynx/core/renderer/starlight/style/layout_computed_style.cc:78-84`).
+  web-core pins the same mode at author origin,
+  `display: flex !important; --lynx-display: linear !important`
+  (`scroll-view.css:6-9`), which the page-config sheet cannot outrank. Here
+  the scroll-view's definition gives a `UsedDisplay` that keeps nothing and
+  lays out linear otherwise (`CustomElement::used_display`,
+  `crates/bobcat-core/src/main/tree/scroll_container.rs`); terminus applies it
+  after the cascade, always keeping `none` and `contents`, as HTML's button
+  layout lets an element choose its box's layout. A plain UA
+  `scroll-view { display: linear }` outside the switch keeps the computed
+  value in step. The user chose this over a UA
+  `display: linear !important`, which would outrank every author
+  declaration, `display: none` among them, and the UA rules that hide an
+  element's children (`image > *`, `lynx-svg > *`, `list > …`). Two
+  conflicts with web-core, both settled toward native: an author
+  `display: none` without `!important` hides a scroll-view here and in
+  native, while in web-core it loses to `flex !important` and the
+  scroll-view stays shown; and an author `display: contents` takes the box
+  away here, where web-core keeps it. Until 2026-12-11 a scroll-view took
+  its display from `defaultDisplayLinear` like a view (user decision
+  2026-08-21, "one rule, one switch").
+- **A `list` lays out by `list-type` whatever its `display`** *(user
+  rulings, 2026-12-11)*. Native lays out a list linear in Starlight
+  (`fiber_element.cc:4085-4088`, `list_element.cc:625`) only to size its
+  cells: their position is the platform list's, by `list-type`
+  (`lynx/core/renderer/starlight/layout/layout_object.cc:150-151`). Here a
+  flow list is `display: grid` and a waterfall list `display: grid-lanes`
+  from the UA sheet, and the list's definition gives a `UsedDisplay` that
+  keeps those two and lays out every other display but `none` and
+  `contents` linear (`crates/bobcat-core/src/main/tree/list.rs`); a plain
+  `list { display: linear }` sits outside the `defaultDisplayLinear` switch.
+  The user chose a rule fixed per definition over one that follows
+  `list-type` per element, so two cases leave native: an author `display`
+  other than `grid`/`grid-lanes` on a flow or waterfall list gives a linear
+  list, where native keeps its columns; and an author `display: grid` or
+  `grid-lanes` on a list without `list-type` keeps that display, where
+  native lays it out linear. web-core differs from both: `x-list.css` writes
+  `display: flex; flex-direction: column` outright, `x-list` is in neither
+  of `linear.css`'s per-mode lists, and the flow/waterfall grid sits on a
+  shadow `::part(content)` box, so a list without `list-type` is a flex
+  container in a browser whichever way the flag is set. Until 2026-12-11 a
+  list without `list-type` took its display from `defaultDisplayLinear`
+  (the 2026-08-21 decision).
 - **A `scroll-view` is a scroll container and an axis, and nothing else** —
-  the UA sheet gives the tag the container block (border box, configured
-  display), the scrolling axis with its clipped cross axis, the matching main
+  the UA sheet gives the tag the container block (border box, `display:
+  linear`), the scrolling axis with its clipped cross axis, the matching main
   axis in both display modes, and `enable-scroll="false"`. The rest of what
   `scroll-view.css` carries is absent: fading edges, scrollbar visibility
   (`enable-scrollbar`/`scroll-bar-enable`), scroll snapping
@@ -4885,6 +4899,40 @@ consequential choice about whether to follow the spec or the quirk.
   lynx-core: the HTML Standard's `EventSource` is a global of the background
   thread, and `lynx.EventSource` is undefined. Whether to build lynx-core's
   class, behaviours above included, is not ruled.
+- **`AbortController` and `AbortSignal`: native installs lynx-core's
+  polyfill on the BTS, web-core passes the browser's through on both
+  threads** (2026-12-11, conflict reported, no ruling). Native's
+  (`js_libraries/lynx-core/src/index.card.ts:47-48`, the class in
+  `src/modules/fetch/AbortController.ts`) is an `EventEmitter`:
+  `addEventListener` takes no options (line 65), so `once`, `capture` and
+  `handleEvent` objects do nothing; `onabort` runs before the listeners
+  rather than in registration order (lines 57-62); `dispatchEvent` of any
+  object whose `type` is `"abort"` aborts the signal (lines 53-56); `abort()`
+  has no "already aborted" check, so every call fires the listeners again
+  (lines 88-100); its `Symbol.toStringTag` is `"[object AbortSignal]"`
+  (line 49), so `Object.prototype.toString` answers
+  `"[object [object AbortSignal]]"`; and it has no `throwIfAborted`, no
+  `AbortSignal.abort`, `timeout` or `any`, and no `signal` listener option.
+  The main thread (Lepus) has neither class. web-core's BTS is a browser
+  Worker and its MTS an iframe window
+  (`web-core/ts/client/mainthread/createIFrameRealm.ts`), and neither its
+  chunk wrapper (`web-core/ts/types/BTSChunk.ts:5-45`) nor the lynx-core
+  web build it loads (`lynx-core/src/index.web.ts`) replaces the browser's
+  classes. This engine implements the DOM Standard's classes on both
+  threads (standards-policy bucket 1, web-core's thread set):
+  `packages/bobcat-element/src/abort.ts`. A card that relies on one of
+  native's behaviours above behaves as it does under web-core instead.
+- **`AbortController` and `AbortSignal` differ from the browser's**
+  (2026-12-11, no ruling). A reason the engine makes is an `Error` whose
+  `name` is `AbortError` or `TimeoutError`, as every `DOMException` here is
+  (`domError`). A signal made by `AbortSignal.any` stays reachable from its
+  sources until they abort, where the standard holds it weakly and keeps it
+  only while it has `abort` listeners or abort algorithms: with no `fetch`,
+  nothing here makes one per request. A pending `AbortSignal.timeout` is a
+  pending timer of its realm, so it keeps a closed `ShadowRealm` child until
+  it fires, as a pending `setTimeout` does (`crates/bobcat-core/src/realm/child.rs`,
+  `unneeded`). A plain worker that imports `bobcat:abort` also gets the timer
+  globals, because the module imports `bobcat:timers`.
 - **Accessibility**: Lynx has **no implicit ARIA-like semantic
   roles/focusability** (nothing is focusable/announced unless explicitly
   opted in via `accessibility-element`), and `accessibility-traits` is a flat

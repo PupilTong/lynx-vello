@@ -962,9 +962,10 @@ mod tests {
         .unwrap();
         let xml = br#"<lynx engine-version="4.2">
             <script thread="main">
-                import { callNativeModule } from 'bobcat:native-modules';
+                const modules = import('bobcat:native-modules');
                 globalThis.renderPage = function () {
-                    callNativeModule('Probe', 'record', []);
+                    modules.then(({ callNativeModule }) =>
+                        callNativeModule('Probe', 'record', []));
                     const page = __CreatePage('0', 0);
                     __FlushElementTree(page);
                 };
@@ -1045,15 +1046,16 @@ mod tests {
         })
         .unwrap();
         let xml = br#"<lynx engine-version="4.2"><script thread="main">
-            import { callNativeModule } from 'bobcat:native-modules';
+            const modules = import('bobcat:native-modules');
             globalThis.renderPage = function () {
                 const page = __CreatePage('0', 0);
                 __FlushElementTree(page);
-                callNativeModule('Probe', 'start', [() => {
-                    __AppendElement(page, __CreateView(0));
-                    __FlushElementTree(page);
-                    callNativeModule('Probe', 'done', []);
-                }]);
+                modules.then(({ callNativeModule }) =>
+                    callNativeModule('Probe', 'start', [() => {
+                        __AppendElement(page, __CreateView(0));
+                        __FlushElementTree(page);
+                        callNativeModule('Probe', 'done', []);
+                    }]));
             };
         </script></lynx>"#;
         let screenshot = executor
@@ -1733,7 +1735,8 @@ mod tests {
 
         let stalled = br#"<lynx engine-version="4.2">
             <script thread="main">
-                await new Promise(() => {});
+                const end = Date.now() + 500;
+                while (Date.now() < end) {}
             </script>
         </lynx>"#;
         let timed_out = executor
