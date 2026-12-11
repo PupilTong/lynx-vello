@@ -1162,10 +1162,10 @@ function elementHandleOf(nodeId: number): Handle | undefined {
 
 /**
  * [`elementHandleOf`] for a node script is being handed: a list's
- * placeholder with no handle yet gets one ([`placeholderHandle`]).
+ * placeholder with no handle yet gets one ([`placeholderHandleOf`]).
  */
 function elementHandleNaming(nodeId: number): Handle | undefined {
-  return nodeId === documentNodeId ? undefined : handleOf(nodeId) ?? placeholderHandle(nodeId);
+  return nodeId === documentNodeId ? undefined : handleOf(nodeId) ?? placeholderHandleOf(nodeId);
 }
 
 /**
@@ -1175,7 +1175,7 @@ function elementHandleNaming(nodeId: number): Handle | undefined {
  * placeholder gets its handle here as it would from a query.
  */
 export function __BobcatHandleOf(nodeId: number): object | undefined {
-  return handleOf(nodeId) ?? placeholderHandle(nodeId);
+  return handleOf(nodeId) ?? placeholderHandleOf(nodeId);
 }
 
 function nodeIdOf(handle: unknown): number {
@@ -2033,23 +2033,32 @@ type ListCallback = ((...args: unknown[]) => unknown) | null | undefined;
  * A list's element children right now, by node id.
  *
  * web-core reads `element.children`, a *live* `HTMLCollection`, at every
- * step of the two loops in [`updateListInfo`]. Here one read is a host call
- * that returns packed `f64` ids, so reading it once and keeping that array
- * in step with edits keeps a batch linear in the list's length.
+ * step of its two `update-list-info` loops. Here one read is a host call
+ * that returns packed `f64` ids, so it is read once rather than at every
+ * step, which keeps a batch linear in the list's length. [`updateListInfo`]
+ * reads it for its removals alone and does not keep it in step with them:
+ * `removeAction`'s positions index the list as the batch found it, and the
+ * insertions' positions are the host's to resolve (`createPlaceholders`).
+ * [`fillAround`] reads it once per fill and keeps it in step with the cells
+ * it builds.
  */
 function listChildren(listNodeId: number): number[] {
   return Array.from(new Float64Array(childElementIds(listNodeId)));
 }
 
 /**
- * The one live handle for a list child, which a list child always has.
+ * The one live handle for a list child other than a placeholder that has
+ * none: a cell `componentAtIndex` answered, or a child a batch removes that
+ * [`handlelessPlaceholders`] does not hold.
  *
  * `__GetChildren`'s invariant, in the other place that depends on it: a
  * connected element's handle is held by its parent's, up to the permanent
- * page handle, and these children were appended by a `componentAtIndex` the
- * card is still holding. Undefined therefore means the ownership graph and
- * the tree disagree, and minting a second handle for a node whose first has
- * died would leave the host holding a node no handle names.
+ * page handle, and such a child is either a cell appended by a
+ * `componentAtIndex` the card is still holding or a placeholder whose handle
+ * was minted when script was handed it. Undefined therefore means the
+ * ownership graph and the tree disagree, and minting a second handle for a
+ * node whose first has died would leave the host holding a node no handle
+ * names.
  */
 function listChildHandle(nodeId: number, what: string): Handle {
   const handle = handleOf(nodeId);
@@ -2062,8 +2071,11 @@ function listChildHandle(nodeId: number, what: string): Handle {
 }
 
 /**
- * Set on the handle of a cell's placeholder: a `list-item` this file
- * inserted where `componentAtIndex` has not built the cell yet.
+ * Set on a handle minted for a list's placeholder ([`mintPlaceholder`]): a
+ * `list-item` the host inserted (`createPlaceholders`) where
+ * `componentAtIndex` has not built the cell yet. A placeholder script was
+ * never handed has no handle to carry it; its id is in
+ * [`handlelessPlaceholders`] instead.
  */
 const placeholderSymbol = Symbol("placeholder");
 
@@ -2224,21 +2236,43 @@ function mintPlaceholder(
 }
 
 /**
- * [`mintPlaceholder`] for a node whose list is not at hand: undefined unless
- * `nodeId` is a placeholder some list holds with no handle, and also when
- * that list's handle is gone, since the list cannot be connected then and
- * neither can the placeholder.
+ * [`mintPlaceholder`] for a node whose list's handle is not at hand:
+ * undefined unless `nodeId` is a placeholder the list `listNodeId` holds
+ * with no handle, and also when that list's handle is gone, since the list
+ * cannot be connected then and neither can the placeholder. Only that
+ * list's set is read: a placeholder without a handle is always its list's
+ * child, so a caller that knows the node's parent names the one list that
+ * can hold it.
  */
-function placeholderHandle(nodeId: number): Handle | undefined {
-  for (const [listNodeId, placeholders] of handlelessPlaceholders) {
-    if (placeholders.has(nodeId)) {
-      const list = handleOf(listNodeId);
-      return list === undefined
-        ? undefined
-        : mintPlaceholder(list, listNodeId, placeholders, nodeId);
-    }
+function placeholderHandle(listNodeId: number, nodeId: number): Handle | undefined {
+  const placeholders = handlelessPlaceholders.get(listNodeId);
+  if (placeholders?.has(nodeId) !== true) {
+    return undefined;
   }
-  return undefined;
+  const list = handleOf(listNodeId);
+  return list === undefined
+    ? undefined
+    : mintPlaceholder(list, listNodeId, placeholders, nodeId);
+}
+
+/**
+ * [`placeholderHandle`] under `nodeId`'s parent, which the host is asked
+ * for only while some list holds a placeholder without a handle. An id the
+ * host refuses as no node id at all — one the background thread named in a
+ * query — names no placeholder either, so its refusal answers undefined, as
+ * a node no list holds does.
+ */
+function placeholderHandleOf(nodeId: number): Handle | undefined {
+  if (handlelessPlaceholders.size === 0) {
+    return undefined;
+  }
+  let listNodeId: number | null;
+  try {
+    listNodeId = parentNode(nodeId);
+  } catch {
+    return undefined;
+  }
+  return listNodeId === null ? undefined : placeholderHandle(listNodeId, nodeId);
 }
 
 /** Takes `nodeId` out of its list's [`handlelessPlaceholders`]. */
@@ -5245,13 +5279,16 @@ function dispatchStateOf(event: unknown): DispatchState | undefined {
  *
  * A list's placeholder with no handle gets one here when it is the first
  * step, the only step one can be, having no children: a dispatch hands its
- * target to whatever listens.
+ * target to whatever listens. The second step is then its list — the path
+ * goes from a node to its assigned slot or else to its parent, and a list
+ * has no shadow root to hold a slot — so only that list's placeholders are
+ * looked in.
  */
 function firstHeldIndex(values: readonly unknown[], steps: number): number {
-  if (steps > 0 && handlelessPlaceholders.size > 0) {
+  if (steps > 1 && handlelessPlaceholders.size > 0) {
     const target = Number(values[0]);
     if (handleOf(target) === undefined) {
-      placeholderHandle(target);
+      placeholderHandle(Number(values[2]), target);
     }
   }
   let first = 0;
@@ -5786,7 +5823,7 @@ function queryHandles(
   const handles: Handle[] = new Array(ids.length);
   for (let i = 0; i < ids.length; i += 1) {
     const nodeId = ids[i]!;
-    const handle = handleOf(nodeId) ?? placeholderHandle(nodeId);
+    const handle = handleOf(nodeId) ?? placeholderHandleOf(nodeId);
     if (handle === undefined) {
       throw new Error(
         `a queried live node has no handle: element ${nodeId}`,

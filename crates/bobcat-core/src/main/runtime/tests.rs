@@ -8461,6 +8461,59 @@ fn release_element_frees_only_a_placeholder_with_no_element_children() {
 }
 
 #[test]
+fn a_unique_id_query_finds_a_placeholder_and_nothing_for_an_id_the_host_refuses() {
+    let (mut js_runtime, mut runtime, _elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            r"
+                globalThis.renderPage = function () {
+                  const page = __CreatePage('card', 0);
+                  globalThis.list = __CreateList(0, null, null);
+                  __AppendElement(page, list);
+                  __SetAttribute(list, 'update-list-info', {
+                    insertAction: [{ position: 0 }],
+                    removeAction: [],
+                  });
+                  __UpdateListCallbacks(list, () => undefined, () => undefined, null);
+                };
+                ",
+            "app:///list.js",
+        )
+        .expect("the list protocol");
+    runtime
+        .evaluate_module(
+            &mut js_runtime,
+            r"
+                import { childElementIds } from 'bobcat-internal:host';
+                import { __BobcatQueryNodes, __GetElementUniqueID } from 'bobcat:element';
+                const query = (identifier) => __BobcatQueryNodes({
+                  bobcat: 'runtime', method: 'nodeQuery', operation: 'invoke',
+                  token: {
+                    type: 2, identifier, component_id: '', first_only: true,
+                    root_unique_id: undefined,
+                  },
+                  params: { method: 'boundingClientRect', params: {} },
+                });
+                for (const identifier of ['-1', String(2 ** 32), String(2 ** 60)]) {
+                  const answer = query(identifier);
+                  if (answer.code !== 2) {
+                    throw new Error(`${identifier}: ${JSON.stringify(answer)}`);
+                  }
+                }
+                const [placeholder] = new Float64Array(
+                  childElementIds(__GetElementUniqueID(globalThis.list)),
+                );
+                const found = query(String(placeholder));
+                if (found.code !== 0) throw new Error(`the placeholder: ${JSON.stringify(found)}`);
+                ",
+            "app:///unique-id-query.js",
+            "querying by unique id",
+        )
+        .expect("a query by unique id answers code 2 for an id that names no node");
+}
+
+#[test]
 fn a_timeout_runs_once_with_the_arguments_it_was_given() {
     let (mut js_runtime, mut runtime, _elements) = runtime();
     runtime

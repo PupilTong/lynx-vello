@@ -199,7 +199,10 @@ set) when `__GetChildren`, `__QuerySelector`/`__QuerySelectorAll`,
 `__BobcatQueryNodes` or `__BobcatHandleOf` answers the placeholder, or when
 a dispatch targets it (`firstHeldIndex`, which is how a reveal reaches the
 list's listener); from then on it is an ordinary handle, released by
-collection. A placeholder without a handle that its cell replaces (the run
+collection. Each looks in one list's set, the node's parent's: a dispatch
+reads it from its path's second step, the others ask the host's
+`parentNode`, and only while some list holds a placeholder without a
+handle. A placeholder without a handle that its cell replaces (the run
 `fillAround` builds) or a batch removes is freed at once by
 `releaseElement`, which detaches and drops it and counts no removal toward
 the deferred collection, and the ones still in a list when the list's handle
