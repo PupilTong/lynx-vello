@@ -21,7 +21,8 @@ same `Rc<RefCell<DocumentSlot>>`, `ViewOutbox` and thread, through the same
 `Worker` members over a worker owner of its own, and it has no
 `bobcat-internal:native-modules`. `createPage` and
 `flushElementTree` are the same code in every realm (a child's flush may
-park for the listed sheets and the painter binding as the page's would).
+park for the listed sheets as the page's would, and holds its frame while no
+painter has bound the view).
 Node ids are document-global and each realm's `bobcat:element` has its own
 handle table; a child's `__CreatePage` answers the page root
 `__BobcatUsePageRoot(nodeId)` chose, a handle held by the module and never

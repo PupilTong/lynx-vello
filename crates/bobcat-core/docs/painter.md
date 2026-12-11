@@ -27,12 +27,16 @@ resolved pixels, the target's compose key, since commit ids restart at one
 per document — rebases the frame clock onto the view's timeline
 epoch, seeds the frame-post sequence past what has been serviced, and writes
 its metrics into the seat's watch: **the painter owns device metrics**, and
-that write is also what binds the view. Detaching resets the same minus the
-target and leaves the watch alone, so the last frame stays up while the next
-page loads and no later flush parks. An offscreen painter still captures that
-frame, which its target keeps. A window painter renders a capture from its
-adopted frame, and detaching drops that frame, so a detached window painter
-refuses a capture until it is attached and adopts a frame again.
+that write is also what binds the view. Until then the view runs its realm and
+holds what it commits; the first entry after the write publishes the newest
+commit, at the painter's size, and then the `ScriptFinished` a boot that
+finished meanwhile owes (`docs/realm-boot.md`). Detaching resets the same
+minus the target and leaves the watch alone, so the last frame stays up while
+the next page loads and the view it left goes on publishing. An offscreen
+painter still captures that frame, which its target keeps. A window painter
+renders a capture from its adopted frame, and detaching drops that frame, so a
+detached window painter refuses a capture until it is attached and adopts a
+frame again.
 
 Every entry point first polls the link, adopting the newest `Published` with
 the bitmaps it draws before noticing a view that has gone, so a commit published
@@ -59,7 +63,8 @@ presented an unchanged composition twice acquires no swap-chain image, so only
 a refresh makes its next frame acquire, find a swap chain gone out of date and
 present again. Engine events are
 enqueued and wake the host through the group's `EventRequester` for the next
-`LynxView::pump`: `ScriptFinished` (entry-module boot), `StartupFailed`
+`LynxView::pump`: `ScriptFinished` (entry-module boot, reported once a
+painter has bound the view and a frame is published), `StartupFailed`
 (source/configuration/boot failure), `ScriptRunError` (main-thread app code
 that threw, or a host call into the realm that failed — the entry's
 evaluation, a module load, a `Future` settle, a page update, an animation

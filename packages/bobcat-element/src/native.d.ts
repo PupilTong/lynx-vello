@@ -407,8 +407,10 @@ interface BobcatNative {
    * The first call waits for every author stylesheet the view listed and
    * mounts them in listed order before anything is styled; a sheet that
    * failed to load throws `loading stylesheet <url>: <reason>`. Before a
-   * painter has bound the view it then waits for the binding. The same in
-   * every realm, a frame's `ShadowRealm` child included.
+   * painter has bound the view the frame it commits is held, not published,
+   * and the call returns; the first entry after the binding publishes the
+   * newest commit. The same in every realm, a frame's `ShadowRealm` child
+   * included.
    *
    * `pipelineId` is the `pipelineOptions.pipelineID` the flush was called
    * with, as a number (`0` for none), and `timingFlag` its

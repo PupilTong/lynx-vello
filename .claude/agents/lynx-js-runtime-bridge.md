@@ -200,14 +200,15 @@ Landed and not to be regressed:
   with the response URL) before completing it, and a Worker's script URL is
   joined in Rust, by URL rules, to the entry URL JavaScript holds and hands to
   `createWorker` (one that does not resolve starts nothing and throws a
-  synchronous `SyntaxError`). The only two things boot waits on are both
-  inside its first `__FlushElementTree`: every listed author sheet, success or
-  failure, mounted in listed order before the document is styled (a failed
-  one is `StartupFailed(Script)` naming it, also where app code settled it
-  first and caught the error: `DocumentSlot` keeps the first failure and
-  throws it from every later settle), then the painter binding. Until
-  the sheets have settled the epilogue's `commit_if_dirty` skips rather than
-  waits, so no frame is published without them.
+  synchronous `SyntaxError`). The only thing boot waits on is inside its
+  first `__FlushElementTree`: every listed author sheet, success or failure,
+  mounted in listed order before the document is styled (a failed one is
+  `StartupFailed(Script)` naming it, also where app code settled it first and
+  caught the error: `DocumentSlot` keeps the first failure and throws it from
+  every later settle). Before a painter binds the view, the flush holds its
+  frame and returns, and `ScriptFinished` follows the first published frame.
+  Until the sheets have settled the epilogue's `commit_if_dirty` skips rather
+  than waits, so no frame is published without them.
   `consume_messages` on `bobcat-workers` never awaits the deliveries it
   queued, because `Terminate` is in band behind them.
 - **Only `StartupFailed` and `Panicked` end a view** (`EngineEvent::is_fatal`,

@@ -1335,41 +1335,24 @@ impl DocumentSlot {
         self.settle_sheets(thread)?;
         self.adopt_metrics();
         self.sync_names();
+        Ok(self.commit_frame())
+    }
+
+    fn commit_frame(&mut self) -> u64 {
         self.sync_content_detection();
         self.sync_container_timing();
         let frame = self.document_mut().commit();
         #[cfg(feature = "devtools")]
         self.devtools_document_changed();
-        let mut commit_id = frame.commit_id();
+        let commit_id = frame.commit_id();
         if self.bound {
             self.held = None;
             self.outbox.publish_frame(frame);
-            self.request_wanted_images();
-            return Ok(commit_id);
-        }
-        self.held = Some(frame);
-        self.request_wanted_images();
-        let mut metrics = self.metrics.clone();
-        let token = self.outbox.token().clone();
-        thread.wait(async move {
-            tokio::select! {
-                biased;
-                () = token.cancelled() => Err("view was released".to_owned()),
-                named = metrics.wait_for(Option::is_some) => named
-                    .map(|_| ())
-                    .map_err(|_| "the view's seat is gone".to_owned()),
-            }
-        })?;
-        self.adopt_metrics();
-        if self.document_mut().needs_render() {
-            self.held = Some(self.document_mut().commit());
-        }
-        if let Some(frame) = self.held.take() {
-            commit_id = frame.commit_id();
-            self.outbox.publish_frame(frame);
+        } else {
+            self.held = Some(frame);
         }
         self.request_wanted_images();
-        Ok(commit_id)
+        commit_id
     }
 
     fn settle_sheets(&mut self, thread: &crate::jobs::JsThreadHandle) -> Result<(), String> {
@@ -1404,18 +1387,7 @@ impl DocumentSlot {
         }
         self.adopt_metrics();
         if self.document_mut().needs_render() {
-            self.sync_content_detection();
-            self.sync_container_timing();
-            let frame = self.document_mut().commit();
-            #[cfg(feature = "devtools")]
-            self.devtools_document_changed();
-            if self.bound {
-                self.held = None;
-                self.outbox.publish_frame(frame);
-            } else {
-                self.held = Some(frame);
-            }
-            self.request_wanted_images();
+            self.commit_frame();
         } else if self.bound
             && let Some(frame) = self.held.take()
         {

@@ -20,10 +20,12 @@
 //! commands sent before it, so main applies it behind them wherever the
 //! marker stands.
 //!
-//! The painter's device metrics are observed state too, not a command: a
-//! flush before any painter has bound parks the job it runs in, and no other
-//! job runs while one is parked, so a command carrying them would never be
-//! read.
+//! The painter's device metrics are observed state too, not a command: only
+//! the newest metrics mean anything, and the realm reads them where no
+//! command is applied. The document is built at them when a painter attached
+//! before the realm opened, and every entry's commit adopts them, so the
+//! frame held while no painter had bound the view goes out in the first
+//! entry after the binding, whatever that entry is.
 
 use std::cell::{Cell, RefCell};
 use std::collections::hash_map::Entry;
@@ -644,6 +646,10 @@ impl ViewOutbox {
             published.frame = Some(frame);
         });
         self.requester.request_event();
+    }
+
+    pub(crate) fn has_published_frame(&self) -> bool {
+        self.frames.borrow().frame.is_some()
     }
 
     pub(crate) fn set_name_routed(&self, name: Arc<str>, routed: bool) {

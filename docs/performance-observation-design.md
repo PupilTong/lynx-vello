@@ -505,7 +505,7 @@ after a mark was recorded does not receive it (no `buffered` replay).
 | `paintingUiOperationExecuteStart/End` | `CommitTiming.frame_build_*` | main |
 | `layoutUiOperationExecuteStart/End` | `PresentedFrame.compose_*` | painter |
 | `paintEnd`, `pipelineEnd` | `PresentedFrame.presented` of the first presented frame whose `commit_id ≥` the pipeline's | painter |
-| `loadBundleEnd` | the flush that committed the first frame returned | main |
+| `loadBundleEnd` | boot's first flush returned; before a painter binds the view, that is before any frame is published | main |
 | framework marks (`diffVdomStart`, `patchChangesStart`, …) | BTS/MTS `_markTiming(id, key)` | the caller's |
 | `lynxFcp` | `first_paint.presented − loadBundleStart` | derived |
 | `fcp`, `totalFcp` | `first_paint.presented − prepareTemplateStart`, `− openTime` | derived, needs `ExtraTiming` |

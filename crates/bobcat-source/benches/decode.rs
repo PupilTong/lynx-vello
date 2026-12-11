@@ -18,8 +18,9 @@
 //! registry, and waits for the entry's first statement to log. The script is
 //! one statement followed by a comment that makes up the size, so the compile
 //! (a code-cache hit after the first call) is a scan rather than a parse. No
-//! painter is attached: boot parks at its first flush, after the entry ran, and
-//! the view is dropped outside the timed region. The cases live here because
+//! painter is attached: the first flush holds its frame and returns, the view
+//! publishes no frame and reports no `ScriptFinished`, and it is dropped
+//! outside the timed region. The cases live here because
 //! `bobcat-resources` has no bench target, and this binary already depends on
 //! it and on the decoder that builds the container.
 

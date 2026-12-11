@@ -250,7 +250,8 @@ worker runtime, and so does each `<frame>` card it shows.
 
 MTS boot does not await BTS: `ScriptFinished` means MTS boot finished — the
 entry module evaluated, its top-level await settled, and its first flush
-committed. The BTS Worker's state is no part of it, so a BTS entry whose
+committed — and a frame is published, once a painter has bound the view. The
+BTS Worker's state is no part of it, so a BTS entry whose
 top-level await never settles does not keep the view from becoming ready. A BTS
 entry that throws is reported like any worker script: `reportError` in the
 worker realm surfaces it at the `Worker`'s `error` event and as a nonfatal

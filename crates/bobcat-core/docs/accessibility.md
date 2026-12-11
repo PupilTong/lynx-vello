@@ -131,7 +131,7 @@ out together with the frame committed in that entry. Otherwise
 since the last one), compares
 `Document::committed_frame`'s commit id with the last one sent, which covers
 every frame `Document::commit` produced in the entry (`commit_if_dirty`, the
-two in `commit_flush`) and a frame held while the view has no painter, and
+one in `commit_flush`) and a frame held while the view has no painter, and
 reads the offsets; it sends nothing when all three are empty or unchanged.
 Every job that reaches the realm runs through `owner::enter`, whose epilogue
 calls `after_timers` and so `settle_entry` once: every command

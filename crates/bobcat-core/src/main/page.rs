@@ -92,7 +92,8 @@ pub(super) struct Page {
     frame_due: Cell<Option<FramePost>>,
     applied: Cell<u64>,
     pending_begin_frame: Cell<Option<u64>>,
-    boot_reported: Cell<bool>,
+    boot_settled: Cell<bool>,
+    boot_report_owed: Cell<bool>,
     frame_activity: Cell<bool>,
     content_visibility_posted: Cell<bool>,
     intersections_posted: Cell<bool>,
@@ -125,7 +126,8 @@ impl Page {
             frame_due: Cell::new(None),
             applied: Cell::new(0),
             pending_begin_frame: Cell::new(None),
-            boot_reported: Cell::new(false),
+            boot_settled: Cell::new(false),
+            boot_report_owed: Cell::new(false),
             frame_activity: Cell::new(false),
             content_visibility_posted: Cell::new(false),
             intersections_posted: Cell::new(false),
@@ -595,18 +597,22 @@ impl RealmOwner for Page {
     }
 
     fn booted(&self) -> bool {
-        self.boot_reported.get()
+        self.boot_settled.get()
     }
 
     fn mark_booted(&self) {
-        self.boot_reported.set(true);
+        self.boot_settled.set(true);
     }
 
     fn on_booted(&self) {
-        self.outbox.engine_event(EngineEvent::ScriptFinished);
+        self.boot_report_owed.set(true);
     }
 
     fn after_boot(&self) {
+        if self.boot_report_owed.get() && self.outbox.has_published_frame() {
+            self.boot_report_owed.set(false);
+            self.outbox.engine_event(EngineEvent::ScriptFinished);
+        }
         if let Some(seq) = self.pending_begin_frame.take() {
             self.outbox.begin_frame_serviced(seq);
         }

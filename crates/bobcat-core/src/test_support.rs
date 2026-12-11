@@ -7,6 +7,12 @@
 //! replaces instead is the *host*: an [`InlineFetcher`] answers every source
 //! request from a string it was given, and a painter with nowhere to draw
 //! pays for no GPU device.
+//!
+//! The painter is built before the view and attached as soon as the view
+//! exists. The fetcher answers the entry inside `create_lynx_view`, so with
+//! the painter built afterwards boot could finish unbound, and whatever a
+//! later entry reported before the binding would come before
+//! `ScriptFinished` and be taken by [`wait_for_boot`] as part of boot.
 
 use std::future::Future;
 use std::rc::Rc;
@@ -518,6 +524,15 @@ impl TestViewSpec {
             fetch_requests: Mutex::default(),
         });
         block_on(async move {
+            let mut painter = match (with_painter, target) {
+                (false, _) => None,
+                (true, TestTarget::None) => Some(Painter::without_output(width, height, 1.0)),
+                (true, TestTarget::Offscreen) => Some(
+                    Painter::new(DrawTarget::Offscreen, width, height, 1.0)
+                        .await
+                        .expect("the test painter's target is built"),
+                ),
+            };
             let owned_group = match existing_group {
                 Some(_) => None,
                 None => Some(
@@ -547,20 +562,9 @@ impl TestViewSpec {
                     sources,
                 )
                 .expect("the test view is built");
-            let painter = if with_painter {
-                let mut painter = match target {
-                    TestTarget::None => Painter::without_output(width, height, 1.0),
-                    TestTarget::Offscreen => {
-                        Painter::new(DrawTarget::Offscreen, width, height, 1.0)
-                            .await
-                            .expect("the test painter's target is built")
-                    }
-                };
+            if let Some(painter) = &mut painter {
                 painter.attach(&view).expect("a fresh view takes a painter");
-                Some(painter)
-            } else {
-                None
-            };
+            }
             (view, painter)
         })
     }
@@ -592,13 +596,15 @@ pub(crate) fn wait_for_boot(engine: &mut TestEngine) {
                 EngineEvent::ScriptFinished => {
                     assert!(
                         engine.published_frame().is_some(),
-                        "boot's flush publishes before ScriptFinished is pumped"
+                        "a frame is published before ScriptFinished is pumped"
                     );
                     engine.after_boot.extend(events);
                     return;
                 }
                 EngineEvent::StartupFailed(error) => panic!("the view did not boot: {error}"),
-                EngineEvent::ScriptRunError(error) => panic!("the entry module failed: {error}"),
+                EngineEvent::ScriptRunError(error) => {
+                    panic!("a script failed before ScriptFinished was reported: {error}")
+                }
                 EngineEvent::Panicked(error) => panic!("the engine panicked: {error}"),
                 _ => {}
             }

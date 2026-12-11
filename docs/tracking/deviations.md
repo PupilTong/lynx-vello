@@ -3923,9 +3923,10 @@ consequential choice about whether to follow the spec or the quirk.
   - *Only a container with a `root` Lepus chunk boots in a frame*: the boot
     loads `<U>/root.js`.
   - *The nested card's first flush is queued a microtask after its
-    `renderPage`*, as the page boot queues its own; until the page's first
-    flush has settled the listed sheets and the painter binding, a child's
-    flush commits nothing and the epilogue's commit catches up.
+    `renderPage`*, as the page boot queues its own; a child's flush is the
+    page's flush code, so it waits for the listed sheets the page's flush has
+    not settled yet, and before a painter binds the view its commit is held as
+    the page's are.
 
 - **`markdown` / `x-markdown` (2026-10-14)** — Lynx-only (bucket 2): native
   registers `markdown`, web-core `x-markdown`; both are defined, on one

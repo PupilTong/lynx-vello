@@ -279,6 +279,19 @@ impl Harness {
         panic!("{what}");
     }
 
+    async fn until_in_time(&mut self, what: &str, mut ready: impl FnMut(&mut Self) -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !ready(self) {
+            assert!(
+                std::time::Instant::now() < deadline && !self.owner.is_finished(),
+                "{what}: {:?}",
+                self.events
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            self.turn().await;
+        }
+    }
+
     fn answer(&mut self, url: &str, source: &str) {
         let (_, completion) = self.sources.pop().expect("a source request is outstanding");
         completion.complete(Ok(LoadedSource::Module {
@@ -1853,43 +1866,150 @@ fn a_frame_held_before_the_binding_never_replaces_a_newer_one() {
     });
 }
 
+const TICKING_BOX: &str = r"
+globalThis.renderPage = function () {
+  const page = __CreatePage('card', 0);
+  const box = __CreateView(0);
+  __AppendElement(page, box);
+  globalThis.box = box;
+  setTimeout(() => {
+    __AddInlineStyle(box, 'width', '17px');
+    console.log('ticked');
+  }, 1);
+};
+";
+
+fn logged(harness: &Harness, message: &str) -> usize {
+    console_messages(&harness.events)
+        .iter()
+        .filter(|logged| *logged == message)
+        .count()
+}
+
+async fn probe_box(harness: &mut Harness) -> (f32, bool, Option<u64>) {
+    let (probe, probed) = std::sync::mpsc::channel();
+    harness
+        .commands
+        .send(ToMain::Probe(Box::new(move |document| {
+            let page = document.document_element().id();
+            let box_id = document.get(page).expect("the page is live").child_ids()[0];
+            let width = document
+                .rounded_layout(box_id)
+                .expect("laid out")
+                .size
+                .width;
+            let _ = probe.send((
+                width,
+                document.needs_render(),
+                document.committed_frame().map(|frame| frame.commit_id()),
+            ));
+        })))
+        .expect("the view is serving");
+    let mut seen = None;
+    harness
+        .until("the probe never ran", |_| {
+            seen = probed.try_recv().ok();
+            seen.is_some()
+        })
+        .await;
+    seen.expect("the probe answered")
+}
+
+async fn boot_unbound(harness: &mut Harness, entry: &str) {
+    harness
+        .until("the view never asked for its entry", |h| {
+            !h.sources.is_empty()
+        })
+        .await;
+    harness.answer_entry("app:///main.js", entry);
+    harness
+        .until_in_time("the realm ran nothing after an unbound boot", |h| {
+            logged(h, "ticked") > 0
+        })
+        .await;
+    harness.background = Some(harness.background_worker());
+}
+
 #[test]
-fn an_unbound_view_holds_its_first_frame_and_publishes_it_on_the_binding() {
+fn an_unbound_view_runs_its_jobs_and_holds_their_newest_commit() {
     on_a_js_thread(|thread| async move {
         let (context, workers) = group(&thread);
         let mut harness = Harness::unbound(context, workers);
-        harness
-            .until("the view never asked for its entry", |harness| {
-                !harness.sources.is_empty()
-            })
-            .await;
-        harness.answer_entry("app:///main.js", ONE_BOX);
+        boot_unbound(&mut harness, TICKING_BOX).await;
 
-        for _ in 0..64 {
-            harness.turn().await;
-        }
+        let (width, dirty, newest) = probe_box(&mut harness).await;
+        assert_eq!(
+            (width, dirty),
+            (17.0, false),
+            "the timer's job changed the tree and committed it"
+        );
         assert_eq!(
             harness.view.published.commit(),
             None,
-            "the frame boot committed is held rather than published"
+            "the commit is held while no painter has bound the view"
         );
-        assert!(!harness.finished(), "and MTS boot has not finished");
+        assert!(!harness.finished(), "and no boot is reported");
 
         harness.metrics.send_replace(Some(CREATE_VIEWPORT));
         harness
-            .until("the binding never published the held frame", |harness| {
-                harness.view.published.commit().is_some()
+            .until("the binding never published the held frame", |h| {
+                h.view.published.commit().is_some()
             })
             .await;
+        assert_eq!(
+            harness.view.published.commit(),
+            newest,
+            "the frame the binding published is the newest commit"
+        );
         let frame = harness
             .view
             .published
             .frame()
             .expect("a frame is published");
         assert_eq!(committed_at(&frame), metrics_of(CREATE_VIEWPORT));
+    });
+}
+
+#[test]
+fn script_finished_waits_for_the_binding_and_follows_the_first_frame() {
+    on_a_js_thread(|thread| async move {
+        let (context, workers) = group(&thread);
+        let mut harness = Harness::unbound(context, workers);
+        boot_unbound(&mut harness, TICKING_BOX).await;
+        for _ in 0..64 {
+            harness.turn().await;
+        }
+        assert!(
+            !harness.finished() && harness.view.published.commit().is_none(),
+            "a boot that ended unbound reports nothing: {:?}",
+            harness.events
+        );
+
+        harness.metrics.send_replace(Some(CREATE_VIEWPORT));
+        let mut published_first = true;
         harness
-            .until("boot never finished", |harness| harness.finished())
+            .until("boot never finished once bound", |h| {
+                let finished = h.finished();
+                published_first &= !finished || h.view.published.commit().is_some();
+                finished
+            })
             .await;
+        assert!(
+            published_first,
+            "ScriptFinished was pumped before the frame it reports"
+        );
+        for _ in 0..64 {
+            harness.turn().await;
+        }
+        assert_eq!(
+            harness
+                .events
+                .iter()
+                .filter(|event| matches!(event, EngineEvent::ScriptFinished))
+                .count(),
+            1,
+            "the owed report is made once"
+        );
     });
 }
 
@@ -1898,15 +2018,8 @@ fn binding_at_other_metrics_recommits_the_held_frame() {
     on_a_js_thread(|thread| async move {
         let (context, workers) = group(&thread);
         let mut harness = Harness::unbound(context, workers);
-        harness
-            .until("the view never asked for its entry", |harness| {
-                !harness.sources.is_empty()
-            })
-            .await;
-        harness.answer_entry("app:///main.js", ONE_BOX);
-        for _ in 0..64 {
-            harness.turn().await;
-        }
+        boot_unbound(&mut harness, TICKING_BOX).await;
+        let (_, _, held) = probe_box(&mut harness).await;
         assert_eq!(harness.view.published.commit(), None);
 
         let painter = Viewport::new(200.0, 100.0).with_device_pixel_ratio(2.0);
@@ -1927,6 +2040,15 @@ fn binding_at_other_metrics_recommits_the_held_frame() {
             metrics_of(painter),
             "the held frame was discarded and recomputed at the painter's size"
         );
+        assert!(
+            held.is_some_and(|held| frame.commit_id() > held),
+            "a commit newer than the held one went out"
+        );
+        assert_eq!(
+            probe_box(&mut harness).await.0,
+            17.0,
+            "and it carries what the realm committed while unbound"
+        );
         harness
             .until("boot never finished", |harness| harness.finished())
             .await;
@@ -1934,20 +2056,48 @@ fn binding_at_other_metrics_recommits_the_held_frame() {
 }
 
 #[test]
-fn a_view_released_while_its_first_flush_is_parked_never_finishes() {
+fn a_view_no_painter_binds_runs_its_timers_and_never_finishes() {
     on_a_js_thread(|thread| async move {
         let (context, workers) = group(&thread);
         let mut harness = Harness::unbound(context, workers);
         harness
-            .until("the view never asked for its entry", |harness| {
-                !harness.sources.is_empty()
+            .until("the view never asked for its entry", |h| {
+                !h.sources.is_empty()
             })
             .await;
-        harness.answer_entry("app:///main.js", ONE_BOX);
-        for _ in 0..64 {
-            harness.turn().await;
-        }
+        harness.answer_entry(
+            "app:///main.js",
+            r"
+globalThis.renderPage = function () {
+  __AppendElement(__CreatePage('card', 0), __CreateView(0));
+  setInterval(() => console.log('tick'), 1);
+};
+",
+        );
+        harness
+            .until_in_time("the unbound view's timers never fired", |h| {
+                logged(h, "tick") >= 3
+            })
+            .await;
         harness.background = Some(harness.background_worker());
+        assert!(
+            !harness.finished(),
+            "a view no painter bound reports no boot"
+        );
+        assert_eq!(
+            harness.view.published.commit(),
+            None,
+            "and publishes no frame"
+        );
+    });
+}
+
+#[test]
+fn a_view_released_before_any_painter_bound_it_never_finishes() {
+    on_a_js_thread(|thread| async move {
+        let (context, workers) = group(&thread);
+        let mut harness = Harness::unbound(context, workers);
+        boot_unbound(&mut harness, TICKING_BOX).await;
         assert!(!harness.finished());
 
         harness.view.token.cancel();
@@ -1964,8 +2114,45 @@ fn a_view_released_while_its_first_flush_is_parked_never_finishes() {
         );
         assert!(
             !harness.finished(),
-            "and a view that ended mid-flush reports no boot"
+            "and the report the boot owed went with it"
         );
+    });
+}
+
+#[test]
+fn an_unbound_view_holds_up_no_sibling() {
+    on_a_js_thread(|thread| async move {
+        let (context, workers) = group(&thread);
+        let mut unbound = Harness::unbound(Rc::clone(&context), workers);
+        unbound
+            .until("A never asked for its entry", |h| !h.sources.is_empty())
+            .await;
+        unbound.answer_entry("app:///main.js", ONE_BOX);
+        unbound
+            .until("A never reached its flush", started_background)
+            .await;
+
+        let mut sibling = Harness::sibling(
+            context,
+            ViewSources::new("app:///", "app:///b.js", SCREEN, DEVICE, "en-US"),
+        );
+        sibling
+            .until("B never asked for its entry", |h| !h.sources.is_empty())
+            .await;
+        sibling.answer_entry("app:///b.js", ONE_BOX);
+        sibling
+            .until("B never booted beside an unbound sibling", |h| h.finished())
+            .await;
+        assert!(sibling.view.published.commit().is_some());
+        assert!(
+            !unbound.finished() && unbound.view.published.commit().is_none(),
+            "A stays unreported until a painter binds it"
+        );
+
+        unbound.metrics.send_replace(Some(CREATE_VIEWPORT));
+        unbound
+            .until("A never finished once bound", |h| h.finished())
+            .await;
     });
 }
 

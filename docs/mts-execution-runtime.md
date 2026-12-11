@@ -31,17 +31,19 @@ The flush follows jobs already queued by the hooks. A job may enqueue another
 job behind the flush: `render -> job 1 -> flush -> job 2` is expected. The await
 keeps the flush in the boot completion/failure path; it does not await hook
 results or drain jobs recursively inside a host callback. This flush is also
-where boot waits, and the only place it does, on two things in this order.
-First the view's listed author stylesheets: before anything is styled the
-first flush waits for every one of them, success or failure, parking the job
-it runs in on each answer that has not arrived and mounting them in listed
-order, so the first frame is styled and listed order is cascade order. A sheet
-that failed to load, or that the fetcher answered with something else, makes
-the flush throw `loading stylesheet <url>: <reason>`, which fails the boot
-with `StartupFailed(LynxViewError::Script(..))`; a flush the card makes itself
-throws to the card. Then the painter binding: before the first binding the
-flush holds its frame and parks the job it runs in. A release while either
-wait is parked throws there, which fails the boot. Until the sheets have
+where boot waits, and the only place it does, on one thing: the view's listed
+author stylesheets. Before anything is styled the first flush waits for every
+one of them, success or failure, parking the job it runs in on each answer
+that has not arrived and mounting them in listed order, so the first frame is
+styled and listed order is cascade order. A sheet that failed to load, or that
+the fetcher answered with something else, makes the flush throw
+`loading stylesheet <url>: <reason>`, which fails the boot with
+`StartupFailed(LynxViewError::Script(..))`; a flush the card makes itself
+throws to the card. A release while that wait is parked throws there, which
+fails the boot. The flush does not wait for a painter: before the first
+binding it holds its frame and returns, the realm goes on running, and the
+first entry after the binding publishes the newest commit and then reports
+the finished boot as `ScriptFinished`. Until the sheets have
 settled, the page epilogue's implicit commit does nothing rather than wait:
 the epilogue runs after every entry, and a commit without the sheets would
 publish an unstyled frame. The existing outer

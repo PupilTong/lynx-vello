@@ -1,4 +1,10 @@
 //! Shared test scaffolding: a scriptable `ResourceFetcher` double.
+//!
+//! `solo_view` builds the painter before the view and attaches it as soon as
+//! the view exists. A double answers the entry inside `create_lynx_view`, so
+//! with the painter built afterwards boot could finish unbound, and whatever
+//! a later entry reported before the binding would come before
+//! `ScriptFinished` and be taken by `wait_for_script` as part of boot.
 
 #![allow(dead_code)]
 
@@ -31,6 +37,7 @@ where
     F: ResourceFetcher<PlatformFrame = std::convert::Infallible> + 'static,
     B: FnOnce(ImageReports) -> F,
 {
+    let mut painter = Painter::new(target, width, height, device_pixel_ratio).await?;
     let view = LynxGroup::new(event_requester, StyleThreads::Auto)
         .await?
         .create_lynx_view(
@@ -41,7 +48,6 @@ where
             Vec::new(),
             sources,
         )?;
-    let mut painter = Painter::new(target, width, height, device_pixel_ratio).await?;
     painter.attach(&view)?;
     Ok((view, painter))
 }

@@ -2,8 +2,8 @@
 //! that is the channels themselves.
 //!
 //! The painters here are never pumped and draw nowhere. One is attached
-//! wherever a test waits past boot's first `__FlushElementTree`, because that
-//! flush parks until a painter binds the view.
+//! wherever a test waits for `ScriptFinished`, because a view reports its
+//! boot only once a painter has bound it and its first frame is out.
 
 use std::time::{Duration, Instant};
 
