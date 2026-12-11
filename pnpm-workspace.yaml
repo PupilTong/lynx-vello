@@ -6,7 +6,6 @@ packages:
 enablePrePostScripts: false
 engineStrict: true
 hoistWorkspacePackages: true
-ignorePatchFailures: false
 optimisticRepeatInstall: true
 publicHoistPattern: []
 resolutionMode: "lowest-direct"
