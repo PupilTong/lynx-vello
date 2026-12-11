@@ -60,7 +60,11 @@ impl Default for QuickJsConfig {
                 max_stack_size: None,
                 execution_timeout: None,
                 strip_source: false,
-                gc_threshold: Some(BOOT_GC_THRESHOLD),
+                gc_threshold: if cfg!(target_arch = "wasm32") {
+                    None
+                } else {
+                    Some(BOOT_GC_THRESHOLD)
+                },
             },
         }
     }
@@ -930,6 +934,22 @@ mod tests {
                 .execution_timeout,
             Some(Duration::from_millis(20))
         );
+    }
+
+    #[test]
+    fn only_a_native_runtime_holds_collections_off_while_it_boots() {
+        let native = !cfg!(target_arch = "wasm32");
+        assert_eq!(
+            QuickJsConfig::default().runtime_options.gc_threshold,
+            native.then_some(BOOT_GC_THRESHOLD),
+        );
+        let runtime = ScriptRuntime::new().expect("the runtime");
+        assert_eq!(
+            runtime.end_boot(),
+            native,
+            "a wasm32 runtime is on QuickJS's schedule from the start and owes no collection"
+        );
+        assert_eq!(runtime.boot_collection_owed(), native);
     }
 
     #[test]

@@ -637,6 +637,15 @@ rotated runs, p = 0.007). An allocator of our own that grows memory 2 MiB at a
 time removed that difference and let light pages use 14–22 MB; by user ruling
 of 2026-12-08 the standard library's allocator was kept instead.
 
+Both QuickJS runtimes of a group collect on QuickJS's own schedule from
+their creation here. A native build holds collections off while the first
+view boots, with a 64 MiB threshold and one collection owed once the boot
+ends (`docs/runtime-architecture.md`); on this target the garbage a boot
+keeps until then would raise the shared memory's high-water mark for the
+life of the page, since the memory never shrinks, so
+`QuickJsConfig::default` (`crates/bobcat-core/src/main/quickjs.rs`) sets no
+boot threshold on `wasm32` and no collection is owed.
+
 Each Worker core spawns takes its stack and its TLS block from that heap when
 it starts. The stack is sized per thread: core writes the size a thread asks
 for into its Worker script's URL fragment (`#stack-size=<bytes>`), which

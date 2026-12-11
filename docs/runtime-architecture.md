@@ -1180,30 +1180,47 @@ a collection reaches its finalizers. That collection covers every realm on the
 runtime, so releasing one view or worker also collects what the other realms
 on that runtime left unreachable. The worker runtime has no removal-driven
 trigger: between two realm releases it is collected only on QuickJS's own
-allocation pressure, and once after its first BTS entry has loaded (below).
+allocation pressure, and, on a native build, once after its first BTS entry
+has loaded (below).
 
-Neither runtime collects while the group's first view boots. QuickJS starts
-a collection when an object allocation would take its heap past a
-threshold, 256 KiB at first and 1.5 times the heap after each collection, so
-a boot that grows a realm to 20 MB collects the whole heap about ten times.
-Both runtimes are built with the threshold at `BOOT_GC_THRESHOLD` (64 MiB,
-`main/quickjs.rs`) instead, and `ScriptRuntime` keeps it there until the boot
-ends: on `bobcat-main` when an MTS realm has booted (its boot module settled,
-which is after its first frame was published), on `bobcat-workers` when a BTS
-has marked `loadBackgroundEnd` (its entry evaluated). The boot's end owes one
+On a native build neither runtime collects while the group's first view
+boots. QuickJS starts a collection when an object allocation would take its
+heap past a threshold, 256 KiB at first and 1.5 times the heap after each
+collection, so a boot that grows a realm to 20 MB collects the whole heap
+about ten times. Both runtimes are built with the threshold at
+`BOOT_GC_THRESHOLD` (64 MiB, `main/quickjs.rs`) instead, and `ScriptRuntime`
+keeps it there until the boot ends: on `bobcat-main` when an MTS realm has
+booted (its boot module settled, which is after its first frame was
+published), on `bobcat-workers` when a BTS has marked `loadBackgroundEnd`
+(its entry evaluated). The boot's end owes one
 collection: the page reports it to `DeferredGc` beside its pending removals,
 so it waits for idle as they do, and the worker queues a
 `JobKind::GarbageCollect` job `DEFERRED_COLLECTION_DELAY` later, which a
-failure reports under `Scene::Collect`. The first explicit collection of a
-runtime, that one or any other, sets the threshold to 1.5 times the heap it
-leaves (`malloc_size`, read from `JS_ComputeMemoryUsage`), which is QuickJS's
-own rule after a collection, and from then on the runtime is on QuickJS's
-schedule, a later view's boot included. A heap that reaches the cap is
-collected by QuickJS as usual. 64 MiB is the smallest of 16, 32 and 64 MiB
-at which no boot collection is left on the ten-thousand-row list, whose BTS
-heap reaches about 31 MB; the boot's cyclic garbage stays until the owed
-collection (4 to 6.5 MB of heap at that card's first frame, as measured
-2026-12-11), and the peak heap and footprint do not change.
+failure reports under `Scene::Collect`. The first collection that goes
+through `ScriptRuntime::run_gc` — the owed one, a removal-driven or safety
+collection, the one a page's `before_release` runs — sets the threshold to
+1.5 times the heap it leaves
+(`malloc_size`, read from `JS_ComputeMemoryUsage`), which is QuickJS's own
+rule after a collection, and from then on the runtime is on QuickJS's
+schedule, a later view's boot included. The collection the bridge makes
+when it releases a realm (`JS_RunGC` in `qjs_context_free`, above) does not
+go through `run_gc`: it neither ends the boot nor moves the threshold. A
+heap that reaches the cap is collected by QuickJS as usual, which sets the
+threshold to 1.5 times what that collection leaves. A BTS whose entry never
+settles never marks `loadBackgroundEnd`, so the worker runtime's boot does
+not end and, with no removal-driven collection on that thread, it keeps the
+cap until that collection of QuickJS's own. 64 MiB is the smallest of 16,
+32 and 64 MiB at which no boot collection is left on the ten-thousand-row
+list, whose BTS heap reaches about 31 MB; the boot's cyclic garbage stays
+until the owed collection (4 to 6.5 MB of heap at that card's first frame,
+as measured 2026-12-11), and the peak heap and footprint do not change.
+
+A `wasm32` build has no boot cap: both runtimes are on QuickJS's schedule
+from their creation and owe no collection (`QuickJsConfig::default` leaves
+`gc_threshold` unset there). Every Worker of an instance runs on one shared
+`WebAssembly.Memory`, which never shrinks (`docs/browser-wasm.md`), so the
+garbage a boot kept until its owed collection would raise the memory's
+high-water mark for the life of the page.
 
 `load_module` waits for its answer outside any job and reads it with
 `module_answer`, the one reading of an answer to a module request, which
