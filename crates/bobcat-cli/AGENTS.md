@@ -180,6 +180,17 @@ allocator over `std::alloc::System` and passes `cli::run_measured` a
 `bobcat` binary have neither, and `bobcat` behaves as before.
 `run_measured` takes the same arguments as `bobcat`.
 
+Neither program changes the system allocator's settings (user ruling,
+2026-12-11); a comparison between engines sets the same ones in the
+environment of each, since libmalloc reads them only when a process starts.
+They move the footprint a reading reports: on macOS 26.6.2, in libmalloc's
+default mode the pages of freed blocks stay in the footprint, and
+`malloc_zone_pressure_relief(NULL, 0)` returned 0 bytes on every benchmark
+card. Started with `MallocLargeCache=0`, the same binary measured footprint
+−9.3% at the first frame, −14.5% at `steady` and −9.0% at its peak, and
+startup +1.3% (12 benchmark cards, headless at 390x844 and device-pixel
+ratio 2, against the default mode).
+
 A measured run's startup is the time from `decode-start` to the first frame
 (headless) or the first contentful paint (headed). Before `decode-start` it
 does, in this order and each followed by a reading, the steps that startup
