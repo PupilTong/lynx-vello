@@ -388,6 +388,34 @@ fn a_worker_answers_what_the_group_posts_and_carries_the_name_it_was_given() {
 }
 
 #[test]
+fn a_worker_that_imports_abort_runs_its_signals_on_the_realm_timers() {
+    let mut group = Group::new();
+    let key = group.start(
+        "import 'bobcat:worker'; import 'bobcat:abort';
+const controller = new AbortController();
+addEventListener('message', () => postMessage('aborted listener'), { signal: controller.signal });
+addEventListener('message', (event) => postMessage('kept ' + event.data));
+controller.abort();
+const timeout = AbortSignal.timeout(1);
+const any = AbortSignal.any([new AbortController().signal, timeout]);
+any.onabort = () => postMessage([any.reason.name, timeout.aborted, any.reason === timeout.reason].join(' '));",
+    );
+    assert_eq!(group.message(0), wire("TimeoutError true true"));
+    group.post(key, "ping");
+    assert_eq!(group.message(0), wire("kept ping"));
+}
+
+#[test]
+fn the_bts_has_abort_controller_and_abort_signal_as_globals() {
+    let mut group = Group::new();
+    group.start(
+        "import 'bobcat:bts'; \
+         postMessage([typeof AbortController, typeof AbortSignal.any].join(' '));",
+    );
+    assert_eq!(group.message(0), wire("function function"));
+}
+
+#[test]
 fn a_structured_value_survives_a_round_trip_through_two_worker_realms() {
     let mut group = Group::new();
     group.start(

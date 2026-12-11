@@ -1,11 +1,13 @@
-// Imported for their effects, first: the BTS's global scope, its timers and
-// its `WebSocket` and `EventSource` come from these imports of its own. The
-// engine installs none of them in any worker realm, so `self`, `name`,
-// `postMessage`, `onmessage`, `setTimeout`, `WebSocket` and the rest exist in
-// the BTS realm because this module imports them, and they are in place
-// before anything imported after them is evaluated.
+// Imported for their effects, first: the BTS's global scope, its timers, its
+// `AbortController` and its `WebSocket` and `EventSource` come from these
+// imports of its own. The engine installs none of them in any worker realm,
+// so `self`, `name`, `postMessage`, `onmessage`, `setTimeout`,
+// `AbortController`, `WebSocket` and the rest exist in the BTS realm because
+// this module imports them, and they are in place before anything imported
+// after them is evaluated.
 import "bobcat:worker";
 import "bobcat:timers";
+import "bobcat:abort";
 import "bobcat:websocket";
 import "bobcat:event-source";
 import { __BobcatStartBTS } from "bobcat:bts-runtime";

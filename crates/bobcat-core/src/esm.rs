@@ -47,6 +47,8 @@ pub(crate) const EVENT_SOURCE_MODULE_SPECIFIER: &str = "bobcat:event-source";
 
 pub(crate) const TIMER_MODULE_SPECIFIER: &str = "bobcat:timers";
 
+pub(crate) const ABORT_MODULE_SPECIFIER: &str = "bobcat:abort";
+
 pub(crate) const FUTURE_MODULE_SPECIFIER: &str = "bobcat:future";
 
 pub(crate) const REQUIRE_MODULE_SPECIFIER: &str = "bobcat:module";
@@ -336,6 +338,7 @@ pub(crate) const BUILTIN_MODULES: &[BuiltinModule] = &[
     builtin_module!(FRAME_MODULE_SPECIFIER, "frame"),
     builtin_module!(FRAME_BOOT_MODULE_SPECIFIER, "frame-boot"),
     builtin_module!(TIMER_MODULE_SPECIFIER, "timers"),
+    builtin_module!(ABORT_MODULE_SPECIFIER, "abort"),
     builtin_module!(FUTURE_MODULE_SPECIFIER, "future"),
     builtin_module!(REQUIRE_MODULE_SPECIFIER, "module"),
     builtin_module!(SECTION_URL_MODULE_SPECIFIER, "section-url"),

@@ -79,6 +79,16 @@ function stop(id: unknown): undefined {
 }
 
 /**
+ * A one-shot task on the realm's timer schedule that no global names, for
+ * the modules here whose standard waits on a timer (`AbortSignal.timeout`):
+ * a card that replaces `setTimeout` does not change them.
+ */
+export function runAfter(delay: number, task: () => void): undefined {
+  start(task, delay, [], false);
+  return undefined;
+}
+
+/**
  * Runs the timer the host has taken from its schedule.
  */
 export function __BobcatRunTimer(id: number): undefined {

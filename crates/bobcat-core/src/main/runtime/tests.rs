@@ -10264,6 +10264,29 @@ async function frameRealm() {
 ";
 
 #[test]
+fn the_main_thread_realm_and_a_frame_child_have_abort_controllers() {
+    let (mut js, mut runtime, _elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js,
+            &format!(
+                r"{FRAME_REALM}
+        const controller = new AbortController();
+        let heard = '';
+        controller.signal.onabort = () => {{ heard = controller.signal.reason.name; }};
+        controller.abort();
+        if (heard !== 'AbortError') throw Error('main thread: ' + heard);
+        if (Object.keys(globalThis).includes('AbortSignal')) throw Error('an enumerable global');
+        const realm = await frameRealm();
+        if (realm.evaluate('AbortSignal.abort(7).reason') !== 7) throw Error('frame child');
+    "
+            ),
+            "app:///abort.js",
+        )
+        .unwrap();
+}
+
+#[test]
 fn a_shadow_realm_links_the_document_built_ins() {
     let (mut js, mut runtime, _elements) = runtime();
     runtime

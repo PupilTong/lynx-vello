@@ -41,6 +41,7 @@ import { __BobcatQueryNodes, __BobcatSwitchExposure, type ExposureRecord } from 
 import * as elementPAPI from "bobcat:element";
 import type { NodeQueryRequest } from "bobcat:selector-query";
 import "bobcat:timers";
+import "bobcat:abort";
 import { cancelAnimationFrame, clearAnimationFrames, requestAnimationFrame } from "bobcat:animation-frame";
 import { createSystemInfo } from "bobcat:system-info";
 import { initialProcessor as getInitialProcessor, globalProps, initData, loadModuleSync, nativeModuleTable, hasStyleSheet, preloadStyleSheet, adoptStyleSheet,
