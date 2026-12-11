@@ -8324,6 +8324,109 @@ fn a_list_frees_the_placeholders_no_handle_names_without_owing_a_collection() {
 }
 
 #[test]
+fn a_list_whose_component_at_index_answers_no_number_reveals_past_its_first_region() {
+    const CELLS: usize = 400;
+    let (mut js_runtime, mut runtime, elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            &format!(
+                r"
+                globalThis.renderPage = function () {{
+                  const page = __CreatePage('card', 0);
+                  const list = __CreateList(0, null, null);
+                  __SetID(list, 'cells');
+                  __SetInlineStyles(list, 'width:100px;height:100px');
+                  __AppendElement(page, list);
+                  __SetAttribute(list, 'update-list-info', {{
+                    insertAction: Array.from({{ length: {CELLS} }}, (_, position) => ({{ position }})),
+                    removeAction: [],
+                  }});
+                  const asked = [];
+                  __UpdateListCallbacks(list, (element, id, index) => {{
+                    asked.push(index);
+                    __SetAttribute(element, 'data-asked', asked.join(','));
+                  }}, () => undefined, null);
+                }};
+                "
+            ),
+            "app:///unanswered-list.js",
+        )
+        .expect("the list protocol");
+    let placeholders = list_children(&elements, "cells");
+    assert_eq!(placeholders.len(), CELLS);
+    let list_attribute = |name: &str| {
+        elements
+            .tree()
+            .document_element()
+            .children()
+            .find(|node| node.attribute("id").as_deref() == Some("cells"))
+            .expect("the list element")
+            .attribute(name)
+            .map(std::borrow::Cow::into_owned)
+    };
+    assert_eq!(list_attribute("l-list-unanswered"), None);
+
+    runtime.commit_if_dirty();
+    assert!(
+        runtime
+            .dispatch_content_visibility_changes(&mut js_runtime)
+            .is_empty(),
+        "an answer that is no number throws nothing",
+    );
+    let asked: Vec<usize> = list_attribute("data-asked")
+        .expect("componentAtIndex was asked for the revealed placeholders")
+        .split(',')
+        .map(|index| index.parse().expect("an index"))
+        .collect();
+    assert_eq!(
+        asked,
+        (0..asked.len()).collect::<Vec<_>>(),
+        "the first commit reveals the placeholders the region holds at their estimates"
+    );
+    assert_eq!(
+        list_attribute("l-list-unanswered").as_deref(),
+        Some(""),
+        "the list is marked"
+    );
+    assert_eq!(list_children(&elements, "cells"), placeholders);
+
+    runtime.commit_if_dirty();
+    let revealed: Vec<usize> = elements
+        .tree()
+        .take_content_visibility_changes()
+        .into_iter()
+        .filter(|change| !change.skipped)
+        .map(|change| {
+            placeholders
+                .iter()
+                .position(|&placeholder| placeholder == change.node)
+                .expect("only placeholders change")
+        })
+        .collect();
+    assert!(
+        revealed.len() > asked.len(),
+        "under the mark each revealed placeholder lays out at 0 and lets the next ones in, \
+         pass after pass: {revealed:?} after {asked:?}"
+    );
+    assert_eq!(
+        revealed,
+        (asked.len()..asked.len() + revealed.len()).collect::<Vec<_>>()
+    );
+    let tree = elements.tree();
+    for &index in &asked {
+        assert_eq!(
+            tree.rounded_layout(placeholders[index])
+                .expect("a laid out placeholder")
+                .size
+                .height,
+            0.0,
+            "placeholder {index}, revealed by the first commit, collapses in the next"
+        );
+    }
+}
+
+#[test]
 fn collecting_a_list_s_handle_frees_the_placeholders_no_handle_names() {
     let (mut js_runtime, mut runtime, elements) = runtime();
     runtime

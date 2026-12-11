@@ -864,11 +864,19 @@ and §D.16 with what the wire format actually permits.)*
       a contained box, so a list's own size never answers to its cells and a
       list with no declared size is a zero-height scroller.
       Under `list[l-lazy-cells]` (2026-10-27), a list whose cells
-      `update-list-info` builds lazily, the estimate is the empty
-      placeholder's alone: `list-item:not(:empty)` is `contain-intrinsic-size:
-      none auto none` (`auto none none` horizontally) and `list-item:empty`
-      is `overflow-anchor: none`. A list whose cells a card appends keeps the
-      estimate on every cell.
+      `update-list-info` builds lazily, the estimate is the placeholder's
+      alone. A placeholder is a `list-item` carrying `l-list-placeholder`,
+      a child of the list or of a `wrapper` child of it, and every other
+      `list-item` there, empty or not, is `contain-intrinsic-size: none auto
+      none` (`auto none none` horizontally). Every placeholder is
+      `overflow-anchor: none`, and one under a list without
+      `l-list-unanswered` is also `contain: size layout paint` (2026-12-11),
+      so its estimate sizes it whether it skips or not. A list gets
+      `l-list-unanswered` the first time its `componentAtIndex` answers no
+      number or throws, and from then on its placeholders are not
+      size-contained: a revealed one collapses to 0
+      (`crates/bobcat-core/docs/element-papi.md`). A list whose cells a card
+      appends keeps the estimate on every cell.
     - **Per-attribute UA `display` rules select the layout mode.**
       `list[list-type="flow"] { display: grid }` and
       `list[list-type="waterfall"] { display: grid-lanes }` are plain

@@ -973,9 +973,10 @@ next frame tick calls `Document::resume_relevance` to continue it. A lazy
 `<list>`'s placeholders are size-contained, so a revealed one keeps its
 estimate and a pass reveals only what the region holds; without that, a
 revealed placeholder would lay out at 0 and pull the next ones in, a few per
-pass, until the cap. One whose `componentAtIndex` built no cell is left
-without it on purpose, so the region does reach the next ones
-(`l-list-unanswered`, `crates/bobcat-core/docs/element-papi.md`). The bit
+pass, until the cap. A list whose `componentAtIndex` has built no cell for
+some placeholder has that size containment taken off all its placeholders on
+purpose, so the region does reach the next ones (`l-list-unanswered`,
+`crates/bobcat-core/docs/element-papi.md`). The bit
 itself is layout-side per-element state in a slot-keyed side table on
 `TreeArenas` (`layout/relevance.rs`) — never a Stylo `ElementState` and never a
 restyle trigger — read through `StyleView`'s `CoreStyle::skips_contents`

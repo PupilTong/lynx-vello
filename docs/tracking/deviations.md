@@ -2490,7 +2490,7 @@ consequential choice about whether to follow the spec or the quirk.
     (accepted by the user, 2026-10-27; the
     `basic-element-list-estimated-main-axis-size-px` frames show it).
   - The list carries an `l-lazy-cells` attribute the card never wrote, which
-    `__GetAttributes` and selectors see.
+    `__GetAttributeNames` and selectors see.
   - A built cell carries no size estimate (`contain-intrinsic-size: none auto
     none`), where web-core's cell keeps `estimated-main-axis-size-px` or
     `100cqh`. It is built because its placeholder was relevant and is laid
@@ -2523,23 +2523,29 @@ consequential choice about whether to follow the spec or the quirk.
     was built for it; ReactLynx's `enqueueComponent` returns early for a sign
     it never issued anyway.
   - A `<list-item defer>` cell does not take its placeholder's place.
-    ReactLynx's `componentAtIndex` answers a `Promise` for it (`undefined` in
-    a production build) and, once the background thread has rendered the
-    item, appends the cell to the list itself and flushes it with
-    `{operationID, elementID, listID}`
+    ReactLynx's `componentAtIndex` answers `undefined` for it (a `Promise`
+    in ReactLynx's test build), throws when asked again while the item is
+    pending, and, once the background thread has rendered the item, appends
+    the cell to the list itself and flushes it with `{operationID,
+    elementID, listID}`
     (`lynx-stack/packages/react/runtime/src/snapshot/list/list.ts`). That
     flush is not handled, so the deferred cell is appended at the list's
     end, as it was before placeholders were size-contained (2026-12-11), and
     as web-core, whose `__FlushElementTree` reads no `listID`, leaves it
-    too. The placeholder stays where it was and carries
-    `l-list-unanswered`, which `__GetAttributeNames` and selectors see;
-    `buildCell` writes it on every placeholder whose `componentAtIndex`
-    answers no number or throws. It takes away the size containment that
-    holds a revealed placeholder at its estimate
-    (`crates/bobcat-core/docs/element-papi.md`), so once revealed the
+    too. The placeholder stays where it was.
+  - A list whose `componentAtIndex` has once answered no number, or thrown,
+    carries `l-list-unanswered` from then on, which `__GetAttributeNames`
+    and selectors see; `buildCell` writes it. Under it the UA sheet sizes
+    every placeholder of the list as before placeholders were
+    size-contained (`crates/bobcat-core/docs/element-papi.md`): a revealed
     placeholder collapses to 0 and the relevance region goes on to the
-    placeholders after it: `componentAtIndex` is asked for every item the
-    list can bring into the region, which is web-core's end state.
+    placeholders after it, so `componentAtIndex` is asked for every item the
+    list can bring into the region, which is web-core's end state. A
+    `componentAtIndex` that throws for every index is therefore called for
+    every placeholder as the reveal walk reaches it, each throw reported on
+    its own, as before the size containment; web-core calls it for the items
+    of a batch in order until the first throw, which ends that batch's loop
+    (`createElementAPI.ts:461-499`).
   - Native's `list` builds cells the same way, from its layout's preload
     window, and also recycles them; recycling (`enqueueComponent` when a cell
     leaves, a reuse pool) is not built here.

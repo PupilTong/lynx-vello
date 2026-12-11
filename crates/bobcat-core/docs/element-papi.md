@@ -159,14 +159,21 @@ limit. With it, a commit reveals only the placeholders its region holds at
 their estimates, and each keeps that size until its cell replaces it. The rule
 reaches no element the card built: `buildCell` puts the card's cell in the
 placeholder's place and strips `l-list-placeholder` from it. Nor does it
-reach a placeholder whose `componentAtIndex` answered no number or threw:
-`buildCell` writes `l-list-unanswered` on that one (for a throw, before the
-exception goes on), and the size containment is the rule for
-`[l-list-placeholder]:not([l-list-unanswered])` alone, so once revealed it
-collapses to 0 and the region goes on to the placeholders after it, which
-are asked for their cells in turn. That is ReactLynx's `<list-item defer>`:
-its `componentAtIndex` answers a `Promise` (`undefined` in a production
-build, `snapshot/list/list.ts`) and, once the background thread has
+reach the placeholders of a list whose `componentAtIndex` has answered no
+number or thrown: `buildCell` writes `l-list-unanswered` onto that list the
+first time (for a throw, before the exception goes on), and never removes
+it, and the size containment is the rule for placeholders under
+`list[l-lazy-cells]:not([l-list-unanswered])` alone. Under the mark every
+placeholder of the list is sized as before the size containment: once
+revealed it collapses to 0, and a commit goes on to the placeholders after
+it, a region per relevance pass up to the pass limit, each asked for its
+cell in turn. The mark goes on the list, not on the placeholder that got no
+cell, because the placeholders after a marked placeholder would still be
+size-contained: each would be revealed at its estimate and asked for its
+cell before it collapsed, one region per commit and delivery. That is
+ReactLynx's `<list-item defer>`: its `componentAtIndex` answers `undefined`
+(a `Promise` in ReactLynx's test build, `snapshot/list/list.ts`), throws when
+asked again while the item is pending, and, once the background thread has
 rendered the item, appends the cell to the list and flushes it with
 `{operationID, elementID, listID}`. That flush is not handled here, so a
 deferred cell stays at the list's end, as it did before placeholders were

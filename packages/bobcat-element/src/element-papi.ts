@@ -836,6 +836,7 @@ interface Handle {
   [placeholderSymbol]?: true | undefined;
   [placeholderCountSymbol]?: number;
   [lazyCellsSymbol]?: true | undefined;
+  [unansweredSymbol]?: true | undefined;
 }
 
 function listenersOf(handle: Handle): ListenerLists | undefined {
@@ -2087,6 +2088,9 @@ const placeholderCountSymbol = Symbol("placeholderCount");
 /** On a list's handle: the list carries [`LAZY_CELLS_ATTRIBUTE`]. */
 const lazyCellsSymbol = Symbol("lazyCells");
 
+/** On a list's handle: the list carries [`LIST_UNANSWERED_ATTRIBUTE`]. */
+const unansweredSymbol = Symbol("unanswered");
+
 /**
  * Written onto a list the first time a batch inserts placeholders into it,
  * and never removed: the UA sheet's rules for a list whose cells are built
@@ -2108,16 +2112,24 @@ const LAZY_CELLS_ATTRIBUTE = "l-lazy-cells";
 const LIST_PLACEHOLDER_ATTRIBUTE = "l-list-placeholder";
 
 /**
- * Attribute [`buildCell`] writes on a placeholder whose `componentAtIndex`
- * answered no number or threw. The UA sheet holds a placeholder at its
- * estimate with size containment only while it lacks this attribute
- * (`crates/bobcat-core/src/main/tree/list.rs`), so one that got no cell
- * collapses to 0 once revealed, and the relevance region reaches the
- * placeholders after it: each of them is asked for its cell in turn.
+ * Written onto a list by [`buildCell`] the first time its `componentAtIndex`
+ * answers no number or throws, and never removed. The UA sheet holds a
+ * placeholder at its estimate with size containment only under a list
+ * without it (`crates/bobcat-core/src/main/tree/list.rs`), so under it a
+ * revealed placeholder collapses to 0, as before placeholders were
+ * size-contained, and the relevance region reaches the placeholders after
+ * it in the same commit: each of them is asked for its cell in turn.
  * ReactLynx's `<list-item defer>` is such a cell: its `componentAtIndex`
- * answers a `Promise` (`undefined` in a production build) and, once the
- * background thread has rendered the item, appends the cell to the list
- * itself.
+ * answers `undefined` (a `Promise` in ReactLynx's test build), throws when
+ * asked again while the item is pending, and, once the background thread
+ * has rendered the item, appends the cell to the list itself.
+ *
+ * It is the list's and not the placeholder's: a mark on each placeholder
+ * leaves the ones after it size-contained, so each would be revealed at its
+ * estimate, asked for its cell and marked before it collapsed, and a list
+ * whose items all defer would be revealed one region per commit and
+ * delivery. Under the list's mark a commit reveals one region per relevance
+ * pass, up to the pass limit.
  */
 const LIST_UNANSWERED_ATTRIBUTE = "l-list-unanswered";
 
@@ -2383,10 +2395,11 @@ function buildRevealedCell(event: DispatchedEvent): undefined {
  * Builds the cell for the placeholder at `index` of `list`'s children and
  * puts it in the placeholder's place, answering the cell's sign, or
  * undefined when the list has no `componentAtIndex` or it answered no
- * number, in which case the placeholder stays. A placeholder
- * `componentAtIndex` answered no number for, or threw for, is marked
- * [`LIST_UNANSWERED_ATTRIBUTE`] before this returns or the exception goes
- * on, so it is no longer held at its estimate.
+ * number, in which case the placeholder stays. When `componentAtIndex`
+ * answers no number, or throws, the list is marked
+ * [`LIST_UNANSWERED_ATTRIBUTE`] ([`markUnanswered`]) before this returns or
+ * the exception goes on, so none of its placeholders is held at its
+ * estimate any longer.
  *
  * `componentAtIndex` appends a cell it builds (ReactLynx's `list.ts:202`)
  * and answers a reused one detached. A placeholder with a handle is replaced
@@ -2421,11 +2434,11 @@ function buildCell(
       false,
     );
   } catch (error) {
-    setAttribute(placeholderNodeId, LIST_UNANSWERED_ATTRIBUTE, "");
+    markUnanswered(list, listNodeId);
     throw error;
   }
   if (typeof sign !== "number") {
-    setAttribute(placeholderNodeId, LIST_UNANSWERED_ATTRIBUTE, "");
+    markUnanswered(list, listNodeId);
     return undefined;
   }
   const cell = listChildHandle(sign, "componentAtIndex answered");
@@ -2447,6 +2460,19 @@ function buildCell(
   cell[placeholderSymbol] = undefined;
   countPlaceholders(list, -1);
   return sign;
+}
+
+/**
+ * Writes [`LIST_UNANSWERED_ATTRIBUTE`] onto the list the first time it is
+ * called for it; later calls cross nothing, so a `componentAtIndex` that
+ * answers no number for every item restyles the list's children once.
+ */
+function markUnanswered(list: Handle, listNodeId: number): undefined {
+  if (list[unansweredSymbol] !== true) {
+    setAttribute(listNodeId, LIST_UNANSWERED_ATTRIBUTE, "");
+    list[unansweredSymbol] = true;
+  }
+  return undefined;
 }
 
 /**

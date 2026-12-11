@@ -41,8 +41,8 @@
 //! Under `l-lazy-cells` an unbuilt cell is told apart by `l-list-placeholder`
 //! rather than by `:empty`, so an empty built cell (`<list-item />`) keeps
 //! its measured size. A placeholder is size-contained at its estimate unless
-//! it carries `l-list-unanswered`, written when `componentAtIndex` built no
-//! cell for it: that one collapses once revealed and lets the next ones in.
+//! its list carries `l-list-unanswered`, written once `componentAtIndex` built
+//! no cell: then a revealed placeholder collapses and lets the next ones in.
 //!
 //! Sticky cell attributes match the value `"true"` rather than presence,
 //! because `__SetAttribute` stringifies a boolean. Gaps are the author's own
@@ -122,8 +122,8 @@ list[l-lazy-cells] > list-item[l-list-placeholder],
 list[l-lazy-cells] > wrapper > list-item[l-list-placeholder] {
   overflow-anchor: none;
 }
-list[l-lazy-cells] > list-item[l-list-placeholder]:not([l-list-unanswered]),
-list[l-lazy-cells] > wrapper > list-item[l-list-placeholder]:not([l-list-unanswered]) {
+list[l-lazy-cells]:not([l-list-unanswered]) > list-item[l-list-placeholder],
+list[l-lazy-cells]:not([l-list-unanswered]) > wrapper > list-item[l-list-placeholder] {
   contain: size layout paint;
 }
 list[sticky="true"] list-item[sticky-top="true"],
@@ -1113,35 +1113,29 @@ mod tests {
     }
 
     #[test]
-    fn a_placeholder_component_at_index_built_no_cell_for_collapses_once_revealed() {
-        let (mut document, list) = list_page("width: 200px; height: 200px");
-        document.set_attribute(list, "l-lazy-cells", "");
-        let placeholder = |document: &mut LynxDocument, parent: NodeId, unanswered: bool| {
+    fn placeholders_are_size_contained_only_under_a_list_not_marked_unanswered() {
+        let (mut document, unanswered) = list_page("width: 200px; height: 200px");
+        let waiting = child(&mut document, "list", "width: 200px; height: 200px");
+        let placeholder = |document: &mut LynxDocument, parent: NodeId| {
             let placeholder = cell(document, parent, "");
             document.set_attribute(placeholder, "l-list-placeholder", "");
             document.set_attribute(placeholder, "estimated-main-axis-size-px", "50");
-            if unanswered {
-                document.set_attribute(placeholder, "l-list-unanswered", "");
-            }
             placeholder
         };
-        let unanswered = placeholder(&mut document, list, true);
-        let waiting = placeholder(&mut document, list, false);
-        let wrapper = element_under(&mut document, list, "wrapper", "");
-        let wrapped_unanswered = placeholder(&mut document, wrapper, true);
-        let wrapped_waiting = placeholder(&mut document, wrapper, false);
+        let [unanswered_cells, waiting_cells] = [unanswered, waiting].map(|list| {
+            document.set_attribute(list, "l-lazy-cells", "");
+            let direct = placeholder(&mut document, list);
+            let wrapper = element_under(&mut document, list, "wrapper", "");
+            [direct, placeholder(&mut document, wrapper)]
+        });
+        let placeholders = [unanswered_cells, waiting_cells].concat();
         assert!(document.render());
-
-        for (placeholder, contain) in [
-            (unanswered, "layout paint"),
-            (wrapped_unanswered, "layout paint"),
-            (waiting, "size layout paint"),
-            (wrapped_waiting, "size layout paint"),
-        ] {
-            assert_eq!(value(&document, placeholder, "contain"), contain);
-            assert_eq!(value(&document, placeholder, "overflow-anchor"), "none");
+        for &placeholder in &placeholders {
+            assert_eq!(
+                value(&document, placeholder, "contain"),
+                "size layout paint"
+            );
         }
-        let placeholders = [unanswered, waiting, wrapped_unanswered, wrapped_waiting];
         let revealed: Vec<_> = document
             .take_content_visibility_changes()
             .into_iter()
@@ -1152,16 +1146,26 @@ mod tests {
             placeholders.iter().all(|p| revealed.contains(p)),
             "every placeholder is revealed"
         );
+
+        document.set_attribute(unanswered, "l-list-unanswered", "");
+        assert!(document.render());
+        for (cells, contain) in [
+            (unanswered_cells, "layout paint"),
+            (waiting_cells, "size layout paint"),
+        ] {
+            for placeholder in cells {
+                assert_eq!(value(&document, placeholder, "contain"), contain);
+                assert_eq!(value(&document, placeholder, "overflow-anchor"), "none");
+            }
+        }
         assert_eq!(
-            placeholders.map(|p| rect(&document, p)),
+            [unanswered_cells, waiting_cells].map(|cells| cells.map(|p| rect(&document, p))),
             [
-                (0.0, 0.0, 200.0, 0.0),
-                (0.0, 0.0, 200.0, 50.0),
-                (0.0, 50.0, 200.0, 0.0),
-                (0.0, 50.0, 200.0, 50.0),
+                [(0.0, 0.0, 200.0, 0.0), (0.0, 0.0, 200.0, 0.0)],
+                [(0.0, 0.0, 200.0, 50.0), (0.0, 50.0, 200.0, 50.0)],
             ],
-            "a revealed placeholder that got no cell collapses, one still waiting for its \
-             cell keeps its estimate",
+            "a revealed placeholder collapses under the marked list, direct or wrapped, and \
+             keeps its estimate under the other",
         );
     }
 
