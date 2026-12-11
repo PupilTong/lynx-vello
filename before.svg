@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="560" viewBox="0 0 960 560" font-family="sans-serif">
+  <rect width="960" height="560" fill="#ffffff"/>
+  <text x="24" y="36" font-size="20" font-weight="bold" fill="#1f2328">Before: the card body shares the module scope with the runtime imports</text>
+
+  <!-- source front end -->
+  <rect x="24" y="60" width="250" height="150" rx="8" fill="#f6f8fa" stroke="#57606a"/>
+  <text x="40" y="86" font-size="15" font-weight="bold" fill="#1f2328">bobcat-source</text>
+  <text x="40" y="110" font-size="13" fill="#1f2328">mts_entry_source(body)</text>
+  <text x="40" y="130" font-size="13" fill="#1f2328">bts_module_source(body)</text>
+  <text x="40" y="150" font-size="13" fill="#1f2328">commonjs_module_source(…)</text>
+  <text x="40" y="178" font-size="12" fill="#57606a">= preamble + body</text>
+  <text x="40" y="196" font-size="12" fill="#57606a">(+ export for CommonJS)</text>
+
+  <line x1="274" y1="135" x2="318" y2="135" stroke="#57606a" stroke-width="2"/>
+  <polygon points="318,129 330,135 318,141" fill="#57606a"/>
+
+  <!-- MTS module -->
+  <rect x="332" y="60" width="604" height="210" rx="8" fill="#fff8f8" stroke="#cf222e" stroke-width="3"/>
+  <text x="348" y="86" font-size="15" font-weight="bold" fill="#1f2328">root.js — ONE ES module scope (MTS entry)</text>
+  <rect x="348" y="98" width="572" height="48" rx="4" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="358" y="118" font-family="monospace" font-size="12" fill="#1f2328">import { __Card__, lynx, console, SystemInfo, … } from "bobcat:runtime";</text>
+  <text x="358" y="136" font-family="monospace" font-size="12" fill="#1f2328">import { __CreatePage, __CreateView, … } from "bobcat:element";</text>
+  <rect x="348" y="156" width="572" height="62" rx="4" fill="#ffffff" stroke="#57606a"/>
+  <text x="358" y="176" font-family="monospace" font-size="12" fill="#1f2328">var lynx = 'card lynx';        // card body, same scope</text>
+  <text x="358" y="194" font-family="monospace" font-size="12" fill="#1f2328">function console() {}</text>
+  <text x="358" y="212" font-family="monospace" font-size="12" fill="#1f2328">const __CreatePage = 2;</text>
+  <text x="348" y="248" font-size="14" font-weight="bold" fill="#cf222e">✗ SyntaxError: a second binding of an imported name in the module scope</text>
+
+  <!-- BTS module -->
+  <rect x="332" y="290" width="604" height="210" rx="8" fill="#fff8f8" stroke="#cf222e" stroke-width="3"/>
+  <text x="348" y="316" font-size="15" font-weight="bold" fill="#1f2328">app-service.js — ONE ES module scope (BTS CommonJS body)</text>
+  <rect x="348" y="328" width="572" height="66" rx="4" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="358" y="348" font-family="monospace" font-size="12" fill="#1f2328">import { lynx, setTimeout, Component, … } from "bobcat:bts-runtime";</text>
+  <text x="358" y="366" font-family="monospace" font-size="12" fill="#1f2328">const postMessage = undefined, window = undefined, … global = undefined;</text>
+  <text x="358" y="384" font-family="monospace" font-size="12" fill="#1f2328">const module = {exports: {}}; const exports = module.exports;</text>
+  <rect x="348" y="402" width="572" height="44" rx="4" fill="#ffffff" stroke="#57606a"/>
+  <text x="358" y="420" font-family="monospace" font-size="12" fill="#1f2328">var setTimeout = …; function window() {}   // card body</text>
+  <text x="358" y="438" font-family="monospace" font-size="12" fill="#1f2328">export default module.exports;</text>
+  <text x="348" y="478" font-size="14" font-weight="bold" fill="#cf222e">✗ SyntaxError — legal under web-core, where these names are parameters</text>
+
+  <!-- web-core reference -->
+  <rect x="24" y="290" width="290" height="210" rx="8" fill="#f6f8fa" stroke="#57606a" stroke-dasharray="6 4"/>
+  <text x="40" y="316" font-size="15" font-weight="bold" fill="#1f2328">web-core (compat target)</text>
+  <text x="40" y="342" font-size="13" fill="#1f2328">MTS chunk:</text>
+  <text x="40" y="362" font-family="monospace" font-size="12" fill="#1f2328">(function(){ "use strict";</text>
+  <text x="40" y="380" font-family="monospace" font-size="12" fill="#1f2328">  … body … })()</text>
+  <text x="40" y="408" font-size="13" fill="#1f2328">BTS chunk:</text>
+  <text x="40" y="428" font-family="monospace" font-size="12" fill="#1f2328">new Function(...params, body)</text>
+  <text x="40" y="460" font-size="12" fill="#57606a">body declarations live in a</text>
+  <text x="40" y="478" font-size="12" fill="#57606a">function scope of their own</text>
+
+  <text x="24" y="536" font-size="13" fill="#57606a">Unchanged and not shown: named Lepus chunks (already compiled as a function body over parameters), the `main-thread` expression section.</text>
+</svg>

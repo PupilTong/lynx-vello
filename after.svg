@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="640" viewBox="0 0 960 640" font-family="sans-serif">
+  <rect width="960" height="640" fill="#ffffff"/>
+  <text x="24" y="36" font-size="20" font-weight="bold" fill="#1f2328">After: the card body runs in a function nested inside the preamble module</text>
+
+  <!-- source front end -->
+  <rect x="24" y="60" width="250" height="190" rx="8" fill="#f6f8fa" stroke="#bf8700" stroke-width="3"/>
+  <text x="40" y="86" font-size="15" font-weight="bold" fill="#1f2328">bobcat-source</text>
+  <text x="40" y="110" font-size="13" fill="#1f2328">mts_entry_source(body)</text>
+  <text x="40" y="130" font-size="13" fill="#1f2328">bts_module_source(body)</text>
+  <text x="40" y="150" font-size="13" fill="#1f2328">commonjs_module_source(…)</text>
+  <text x="40" y="178" font-size="12" fill="#57606a">= preamble + CHUNK_SCOPE_OPEN</text>
+  <text x="40" y="196" font-size="12" fill="#57606a">  + body + CHUNK_SCOPE_CLOSE</text>
+  <text x="40" y="214" font-size="12" fill="#57606a">  (+ export for CommonJS)</text>
+  <text x="40" y="238" font-size="12" font-weight="bold" fill="#bf8700">① new constants live here</text>
+
+  <line x1="274" y1="150" x2="318" y2="150" stroke="#57606a" stroke-width="2"/>
+  <polygon points="318,144 330,150 318,156" fill="#57606a"/>
+
+  <!-- MTS module -->
+  <rect x="332" y="60" width="604" height="230" rx="8" fill="#f6f8fa" stroke="#57606a"/>
+  <text x="348" y="86" font-size="15" font-weight="bold" fill="#1f2328">root.js — module scope holds only the preamble</text>
+  <rect x="348" y="98" width="572" height="48" rx="4" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="358" y="118" font-family="monospace" font-size="12" fill="#1f2328">import { __Card__, lynx, console, … } from "bobcat:runtime";</text>
+  <text x="358" y="136" font-family="monospace" font-size="12" fill="#1f2328">import { __CreatePage, … } from "bobcat:element"; (function () {</text>
+  <rect x="364" y="154" width="556" height="80" rx="4" fill="#dafbe1" stroke="#1a7f37" stroke-width="3"/>
+  <text x="374" y="174" font-family="monospace" font-size="12" fill="#1f2328">var lynx = 'card lynx';        // shadows the import</text>
+  <text x="374" y="192" font-family="monospace" font-size="12" fill="#1f2328">function console() {}</text>
+  <text x="374" y="210" font-family="monospace" font-size="12" fill="#1f2328">const __CreatePage = 2;</text>
+  <text x="374" y="228" font-family="monospace" font-size="12" fill="#1f2328">})();                          // a line of its own</text>
+  <text x="348" y="258" font-size="13" font-weight="bold" fill="#1a7f37">② function scope: declarations shadow, line N of the body stays line N</text>
+  <text x="348" y="278" font-size="13" font-weight="bold" fill="#cf222e">③ no static import/export, no top-level await in a card body (as web-core)</text>
+
+  <!-- BTS module -->
+  <rect x="332" y="306" width="604" height="214" rx="8" fill="#f6f8fa" stroke="#57606a"/>
+  <text x="348" y="332" font-size="15" font-weight="bold" fill="#1f2328">app-service.js — BTS CommonJS body</text>
+  <rect x="348" y="344" width="572" height="66" rx="4" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="358" y="364" font-family="monospace" font-size="12" fill="#1f2328">import { lynx, setTimeout, … } from "bobcat:bts-runtime";</text>
+  <text x="358" y="382" font-family="monospace" font-size="12" fill="#1f2328">const postMessage = undefined, … global = undefined;</text>
+  <text x="358" y="400" font-family="monospace" font-size="12" fill="#1f2328">const module = {exports: {}}; const exports = …; (function () {</text>
+  <rect x="364" y="418" width="556" height="46" rx="4" fill="#dafbe1" stroke="#1a7f37" stroke-width="3"/>
+  <text x="374" y="438" font-family="monospace" font-size="12" fill="#1f2328">var setTimeout = …; function window() {}   // card body</text>
+  <text x="374" y="456" font-family="monospace" font-size="12" fill="#1f2328">})();</text>
+  <text x="358" y="484" font-family="monospace" font-size="12" fill="#1f2328">export default module.exports;</text>
+  <text x="348" y="508" font-size="13" fill="#1f2328">`module.exports = x` inside the body still reaches the export</text>
+
+  <!-- unchanged engine -->
+  <rect x="24" y="306" width="290" height="214" rx="8" fill="#ffffff" stroke="#57606a" stroke-dasharray="6 4"/>
+  <text x="40" y="332" font-size="15" font-weight="bold" fill="#1f2328">Unchanged: bobcat-core</text>
+  <text x="40" y="356" font-size="12" fill="#1f2328">MTS_/BTS_CHUNK_PREAMBLE text</text>
+  <text x="40" y="376" font-size="12" fill="#1f2328">and the *_IMPORTS lists</text>
+  <text x="40" y="400" font-size="12" fill="#1f2328">The engine still accepts a module</text>
+  <text x="40" y="418" font-size="12" fill="#1f2328">whose top level uses the preamble:</text>
+  <text x="40" y="436" font-size="12" fill="#1f2328">label-8 module bytecode, core's</text>
+  <text x="40" y="454" font-size="12" fill="#1f2328">test helper card_entry, and the</text>
+  <text x="40" y="472" font-size="12" font-weight="bold" fill="#bf8700">④ ESM-loader tests moved to it</text>
+
+  <rect x="24" y="540" width="912" height="80" rx="8" fill="#fff8c5" stroke="#bf8700"/>
+  <text x="40" y="564" font-size="13" font-weight="bold" fill="#1f2328">Also unchanged</text>
+  <text x="40" y="586" font-size="12" fill="#1f2328">Named Lepus chunks (compiled as a function body over CHUNK_BINDINGS parameters), the `main-thread` section (`export default` + an expression,</text>
+  <text x="40" y="604" font-size="12" fill="#1f2328">which declares nothing at the module's top level), JSON bodies, and the BTS boot script bobcat-source writes for a compiled bundle.</text>
+</svg>
