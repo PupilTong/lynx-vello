@@ -544,8 +544,11 @@ Subsystems:
   present, and so does a resize that keeps the physical size; a resize to a
   new physical size and lost pixels recompose (a new frame size, a new
   revision of the commit's bitmaps), so each takes the present of the change
-  and its confirming present, as an attach (`forget_target`) does, which drops
-  the composition. `route_input` asks for a frame without changing `Shown`. A
+  and, when a later frame is drawn, its confirming present, as an attach
+  (`forget_target`) does, which drops the composition. A window that owes no
+  further frame (no animation, no pending redraw) presents once and stays at
+  `Shown::Once`, so a present Vulkan rejects then is seen only at the next
+  frame the window draws. `route_input` asks for a frame without changing `Shown`. A
   window host calls `refresh` when it learns of an output, adapter,
   display-mode or HDR change, since the painter owns the surface and wgpu
   drops the present status. A present of an unchanged composition records a

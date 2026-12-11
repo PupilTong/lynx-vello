@@ -42,11 +42,12 @@
 //! of an occlusion take one present, and so does a resize that keeps the
 //! physical size. A resize to a new physical size recomposes, and so do lost
 //! pixels, after which the next adoption describes the frame's bitmaps again
-//! under a new revision: each takes the present of the change and its
-//! confirming present, as an attach does, which drops the composition. The
-//! painter owns the surface and learns no present's outcome, so a window host
-//! calls `refresh` when it learns of an output, adapter, display-mode or HDR
-//! change.
+//! under a new revision: each takes the present of the change and, when a
+//! later frame is drawn, its confirming present, as an attach does, which
+//! drops the composition. A window that owes no further frame presents once
+//! and stays at `Once`. The painter owns the surface and learns no present's
+//! outcome, so a window host calls `refresh` when it learns of an output,
+//! adapter, display-mode or HDR change.
 
 mod gesture;
 mod graphics;

@@ -1362,9 +1362,14 @@ occlusion, which calls it, take one present, and so does a resize that keeps
 the physical size. A resize to a new physical size recomposes, because the
 composition is kept for one frame size, and so do lost pixels, because the
 painter then marks the commit's bitmaps stale and the next adoption describes
-them again under a new revision: each takes the present of the change and its
-confirming present. So does an attach, which drops the composition, so its
-first frame composes anew. The painter owns the surface and learns no
+them again under a new revision: each takes the present of the change and,
+when a later frame is drawn, its confirming present. So does an attach, which
+drops the composition, so its first frame composes anew. A window that owes no
+further frame (no animation and no pending redraw, as on a still page after
+its last commit) presents once and stays at `Once`, so a present Vulkan
+rejects then is seen only at the next frame the window draws; this was the
+case before the skip existed too, since a still page draws no frame after a
+change. The painter owns the surface and learns no
 present's outcome, so a window host calls `refresh` when it learns of an
 output, adapter, display-mode or HDR change. A capture renders the composed
 list into a texture of the window's format made for its readback and dropped

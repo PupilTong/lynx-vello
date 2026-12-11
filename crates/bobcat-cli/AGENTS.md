@@ -52,8 +52,9 @@ ends: the frame a view committed before a fatal event reaches the screen on
 the turn that reports it. The loop always waits —
 a realm timer is not its deadline to keep — and what wakes it for a *frame* is
 the window's own display: while `Painter::owes_frame` holds, a `CVDisplayLink`
-on the window's monitor posts one wakeup per refresh and stops when nothing is
-owed.
+on the monitor the window started on posts one wakeup per refresh and stops
+when nothing is owed. The link is not moved when the window lands on another
+monitor, so frames stay paced by the startup display.
 
 The window's monitor is its screen. `ViewSources::screen` is the monitor in
 physical pixels and `ViewSources::device` is its logical size, what a browser's
