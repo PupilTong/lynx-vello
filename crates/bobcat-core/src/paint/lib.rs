@@ -14,6 +14,16 @@
 //! its host for nothing. It sends only the events some listener in the
 //! document is registered for.
 //!
+//! The view's main thread may hold a commit for the next frame post, so that
+//! the image completions of one display frame are one commit. The painter
+//! wants a frame while one is held and posts it at its next vsync rather than
+//! in a draw: a window draws at every wake, and a vsync comes once per
+//! display frame. A capture waits for a held commit and asks for its frame,
+//! because the frame it would read is older than the document. Either asks
+//! only once its last post to the attached view was serviced, counted against
+//! that view alone: a view counts the posts it serviced from zero, and a
+//! painter moves between views.
+//!
 //! Its scroll physics are fixed in `terminus` rather than passed in, and
 //! they are lynx-ui's `useBounce`, so a page that bounces through
 //! `overscroll-behavior: contain-bounce` and one that bounces through that
@@ -110,6 +120,7 @@ pub struct Painter<P = std::convert::Infallible> {
     frames: Option<watch::Receiver<Published>>,
     published: Published,
     begin_frames_sent: u64,
+    last_post: u64,
     reported: PresentReport,
 }
 
@@ -223,6 +234,7 @@ impl<P: FrameWriter + 'static> Painter<P> {
             frames: None,
             published: Published::default(),
             begin_frames_sent: 0,
+            last_post: 0,
             reported: PresentReport::default(),
         }
     }
@@ -286,6 +298,7 @@ impl<P: FrameWriter + 'static> Painter<P> {
 
     fn forget_view(&mut self) {
         self.published = Published::default();
+        self.last_post = 0;
         self.reported = PresentReport::default();
         self.core.forget_view();
     }
@@ -424,15 +437,17 @@ impl<P: FrameWriter + 'static> Painter<P> {
         self.core.frame()
     }
 
-    fn frame_demand_pending(&self) -> bool {
-        self.seat
-            .upgrade()
-            .is_some_and(|seat| seat.frame_demand.borrow_mut().is_pending())
+    fn frame_wanted(&self) -> bool {
+        self.published.commit_held
+            || self
+                .seat
+                .upgrade()
+                .is_some_and(|seat| seat.frame_demand.borrow_mut().is_pending())
     }
 
     #[must_use]
     pub fn is_animating(&self) -> bool {
-        self.is_attached() && self.core.is_animating(|| self.frame_demand_pending())
+        self.is_attached() && self.core.is_animating(|| self.frame_wanted())
     }
 
     #[allow(
@@ -552,7 +567,15 @@ impl<P: FrameWriter + 'static> Painter<P> {
     pub fn vsync(&mut self) {
         self.poll_link();
         if !self.core.has_failed() && !self.core.is_occluded() {
-            self.deliver_vsync(self.core.now_seconds());
+            let now = self.core.now_seconds();
+            self.deliver_vsync(now);
+            self.post_held_commit(now);
+        }
+    }
+
+    fn post_held_commit(&mut self, now: f64) {
+        if self.published.commit_held && self.last_post <= self.published.begin_frame_serviced {
+            let _ = self.begin_frame(now, true);
         }
     }
 
@@ -576,6 +599,7 @@ impl<P: FrameWriter + 'static> Painter<P> {
         let fence = seat.commands.sent();
         let post = (main_ticks_due || always).then(|| {
             self.begin_frames_sent += 1;
+            self.last_post = self.begin_frames_sent;
             FramePost {
                 now,
                 seq: self.begin_frames_sent,
@@ -622,12 +646,16 @@ impl<P: FrameWriter + 'static> Painter<P> {
 
     pub fn awaits_pictures(&mut self) -> bool {
         self.poll_link();
+        if self.published.commit_held {
+            self.post_held_commit(self.core.now_seconds());
+            return true;
+        }
         self.core.awaits_pictures()
     }
 
     #[must_use]
     pub fn owes_frame(&self) -> bool {
-        self.is_attached() && self.core.owes_frame(|| self.frame_demand_pending())
+        self.is_attached() && self.core.owes_frame(|| self.frame_wanted())
     }
 
     #[cfg(test)]

@@ -421,14 +421,21 @@ impl RealmOwner for Worker {
         if realm.closing.get() {
             return Vec::new();
         }
+        let now = ClockInstant::now();
         let mut failures =
-            crate::timers::run_due_timers(&realm.core.engine, js, &realm.core.timers)
+            crate::timers::run_due_timers(&realm.core.engine, js, &realm.core.timers, now)
                 .unwrap_or_default();
-        failures.extend(realm.core.children.run_due_timers(js).unwrap_or_default());
+        failures.extend(
+            realm
+                .core
+                .children
+                .run_due_timers(js, now)
+                .unwrap_or_default(),
+        );
         failures
     }
 
-    fn after_timers(worker: &Rc<Self>, realm: &mut WorkerRealm) {
+    fn after_timers(worker: &Rc<Self>, realm: &mut WorkerRealm, _js: &ScriptRuntime) {
         if realm.closing.get() {
             owner::terminal(worker, WorkerPayload::Closed);
         }

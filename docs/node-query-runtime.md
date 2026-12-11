@@ -185,8 +185,10 @@ queue without clearing it. Selection captures its root at select time.
   facade. `params` crosses to the main thread as JSON text.
 - The measurement runs no flush. It reports the last completed pass, so a BTS
   query is always current: the entry that queued it has already returned and
-  its epilogue committed, and `setNativeProps` commits before the next request
-  in the same queue. An MTS worklet that mutates and measures inside one job
+  its epilogue committed, or held its commit for the painter's next frame
+  post, in which case the entry that serves the query lays the document out
+  before it runs (`crates/bobcat-core/docs/painter.md`), and `setNativeProps`
+  commits before the next request in the same queue. An MTS worklet that mutates and measures inside one job
   sees the pre-mutation geometry until it calls `__FlushElementTree`, which is
   also the order ReactLynx's own `Element.invoke` uses.
 - `animate` is the background element's operation (`lynx.getElementById(id)`,

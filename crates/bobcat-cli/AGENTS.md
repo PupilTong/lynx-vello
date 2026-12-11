@@ -54,7 +54,12 @@ a realm timer is not its deadline to keep — and what wakes it for a *frame* is
 the window's own display: while `Painter::owes_frame` holds, a `CVDisplayLink`
 on the monitor the window started on posts one wakeup per refresh and stops
 when nothing is owed. The link is not moved when the window lands on another
-monitor, so frames stay paced by the startup display.
+monitor, so frames stay paced by the startup display. A window `CoreVideo`
+gives no link (no monitor reported for it, or a refused link) is paced by
+`vsync::TimerVsync`: while a frame is owed the loop waits until one refresh
+period of the startup monitor has passed (60 Hz when it reports no rate) and
+calls `Painter::vsync` from that turn, since a held image commit's frame is
+posted only from a vsync (`crates/bobcat-core/docs/painter.md`).
 
 The window's monitor is its screen. `ViewSources::screen` is the monitor in
 physical pixels and `ViewSources::device` is its logical size, what a browser's
@@ -128,7 +133,11 @@ action can print the tree from before it; the headless test repeats the
 command until the change appears.
 `tests/fixtures/accessible.lynx.xml` is a page for these two commands. Screenshots are
 captured only through that live prompt — there is no one-shot startup flag —
-and PNG readback happens only on a screenshot.
+and PNG readback happens only on a screenshot. Both modes capture only once
+`Painter::awaits_pictures` is false or ten seconds have passed: headless waits
+in the command, pumping the view, and headed queues the shot and takes it in
+the `about_to_wait` of a later turn, so neither reads a frame older than the
+document while a commit is held for the next frame post.
 
 It must not duplicate runtime, DOM, layout, painting, or source-lowering
 policy: missing MTS/PAPI support remains a precise `bobcat-core` QuickJS error.

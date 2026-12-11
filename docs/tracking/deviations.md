@@ -2054,6 +2054,24 @@ consequential choice about whether to follow the spec or the quirk.
   `mPlaceHolderListener` (`platform/android/.../image/LynxImageManager.java:416-437`)
   sets the drawable on success and does nothing at all on failure, while only
   the source's listener reaches `onImageLoadSuccess`/`onImageLoadError`.
+- **An image's `load` runs before the frame that shows it (2026-12-11).**
+  Image reports a bound view applies alone hold their commit for the
+  painter's next frame post (`crates/bobcat-core/docs/painter.md`), and the
+  `load`/`error` they settled are delivered in an entry of their own before
+  it, so a listener's changes are committed with the image; the delivery
+  lays the document out before it runs a listener, and any other entry that
+  runs script while the commit is held lays it out first, so script that
+  measures reads the box the held commit will show. **Following the
+  browser and web-core**: HTML fires `load` from the task that sets the
+  request completely available (the task that ends the fetch, or a DOM
+  manipulation task for an image already available), and paints at the next
+  rendering opportunity; web-core runs the MTS handler inside the inner `<img>`'s
+  `load` task (`XImage/ImageEvents.ts:45-60`,
+  `web-core/ts/client/mainthread/elementAPIs/WASMJSBinding.ts:223-258`).
+  Native sets the bitmap on the platform view and then sends `load` to the
+  JavaScript thread (`platform/darwin/ios/lynx/ui/image/LynxUIImage.mm:820-878`),
+  so there the image is shown first and the handler's changes follow. Not
+  ruled by the user.
 - **`error` carries `{}`, where native carries a reason.** Native's detail is
   `{errMsg, error_code, lynx_categorized_code}`
   (`ImageErrorCodeUtils.checkImageExceptionCategory`, buckets 1000s/1100s/
@@ -4511,7 +4529,9 @@ consequential choice about whether to follow the spec or the quirk.
   paint; they report the last completed pass and the styles it was computed
   from. **Not a deviation from either reference so much as a contract worth
   stating**, because it is observable: a BTS query is always current (the
-  entry that queued it returned and its epilogue committed), while an MTS
+  entry that queued it returned and its epilogue committed, or held its
+  commit for the painter's next frame post, which the entry that serves the
+  query lays out before it runs), while an MTS
   worklet that mutates and measures in one job reads the pre-mutation geometry
   until it calls `__FlushElementTree` — the order ReactLynx's own
   `Element.invoke` uses, since it flushes *after* the PAPI call. An element no

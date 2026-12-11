@@ -375,7 +375,10 @@ its only home. A window painter's draw posts one frame request,
 `FramePost { now, seq }`, into the view's `ScrollMailbox` per frame while the
 latest committed frame reports an animation it cannot compose alone (see
 "Composite animations compose; the rest tick"); an offscreen `post_frame`
-posts one on every call. Posts coalesce — the latest `now`, the greatest `seq` — and one
+posts one on every call. A window's `vsync` posts one too while main holds a
+commit for it (image reports a bound view applied since its last commit),
+once the last post the painter sent to that view has been serviced.
+Posts coalesce — the latest `now`, the greatest `seq` — and one
 payload-free `ToMain::Posted` marker in the command FIFO stands for all of
 them until main takes them, so a main thread inside a long job accumulates
 nothing. At the marker the page takes the post, and after the last command of
@@ -393,9 +396,9 @@ Starting and cancelling animations belong to the style flush the main thread
 already runs at `__FlushElementTree`.
 
 **Every job starts at the painter's clock.** The realm driver's `enter_now`
-(`realm/owner.rs`) is the body of every job `enter` queues, and
-`Page::open_realm` runs it inline once it has stored the realm. `enter_now`
-runs the page's `before_operation` hook, which reads the clock the painter
+(`realm/owner.rs`) is the body of every job `enter` and `enter_holding`
+queue, and `Page::open_realm` runs it inline once it has stored the realm.
+`enter_now` runs the page's `before_operation` hook, which reads the clock the painter
 last wrote into the mailbox — lock-free, an `AtomicU64` of the `f64` bits —
 and calls `Document::sync_animation_clock` before the entry's operation
 runs: the timeline moves to that instant (never back) and every live
@@ -407,7 +410,12 @@ HTML's order — timelines are current before a task's style change events —
 and it is what lets a restyle while an exported curve covers the element (a
 transition retargeted or reversed, `animation-play-state: paused`) compute
 from the instant the painter showed rather than from the last frame main
-ticked, which may be arbitrarily old. JavaScript runs in a view's realm
+ticked, which may be arbitrarily old. While a commit is held for the
+painter's next frame post, the same hook lays the document out ahead of the
+operation of an entry that cannot hold, and an entry that may hold lays it
+out before its first listener, `<svg>` read or due timer
+(`crates/bobcat-core/docs/painter.md`), so script reads the geometry the held
+commit will show. JavaScript runs in a view's realm
 without the hook in two places: `Page::open_realm` starts the boot module
 before it runs `enter_now`, and the disposal exchange of an ended view runs
 as `after_end` jobs.
@@ -722,7 +730,8 @@ one JavaScript execution boundary, which a view's page shares with every worker
 (see [Realm construction and driving](#realm-construction-and-driving)). It
 queues a job and answers with what that job returned. The job runs the owner's
 `before_operation` hook, which on a page moves the document's animation clock
-to the painter's (see "Animation timeline"), then one synchronous operation
+to the painter's (see "Animation timeline") and lays out what a held commit
+owes (see "Every job starts at the painter's clock"), then one synchronous operation
 under the borrows of the shared runtime and the realm, and then the epilogue.
 The epilogue is one function for both kinds of owner: the steps both have are
 written in it once, and what only a page has is a hook of the page's
@@ -731,8 +740,12 @@ due timers first, because whatever just ran may have armed or
 cleared one and its mutation should ride the same frame (the page's hook also
 ends the batch those callbacks ran, which runs the collection their removals
 may have made due); the commit next, so the frame exists before anything
-implying it; then the `<text>` `layout` reports that commit left, drained
-into the component events (`queue_text_layout_events`); then the resize
+implying it — unless the entry was entered as one that may hold (a burst of
+image reports alone, or a component-event delivery) and ran no JavaScript and
+applied no frame post, in which case a bound view holds that commit for the
+painter's next frame post (`crates/bobcat-core/docs/painter.md`); then the
+`<text>` `layout` reports
+that commit left, drained into the component events (`queue_text_layout_events`); then the resize
 observations that commit moved, updated here and, when an entry was queued,
 posted as one fresh entry (`Page::post_resize_notifications`), which runs the
 observers' handlers and then dispatches `layoutchange` at each element the
@@ -755,7 +768,12 @@ and the component events the entry produced (an `<image>`'s `load`/`error`, a
 `<dialog>`'s `cancel`/`close`, an overlay's `showoverlay`/`dismissoverlay`,
 a `<text>`'s `layout`),
 each posted as one fresh entry rather than run here, so a handler's own
-mutation gets a commit of its own — the boot report, the
+mutation gets a commit of its own; component events are posted once the
+commit ran, or while it is held for a frame post, so an image's `load` runs
+before the frame that shows it, measures the box that frame will show (the
+delivery lays the document out before its first listener, `<svg>` read or due
+timer) and has its
+handler's mutation committed with the image — the boot report, the
 frame-post acknowledgement, the module requests the operation left other than
 the MTS entry's own, the futures it asked to settle, the `@font-face` loads its
 sheets declared, the next timer deadline republished only when it moved, and
@@ -774,7 +792,9 @@ and the release of the realm are `after_end` jobs, which run past the latch and
 the epilogue because the view has already ended. A command opens a burst: the
 rest of what is already queued goes with it, bounded by the length the count
 was taken from, so a host's whole round of input is one entry, one commit and
-one acknowledgement rather than one of each per command. A `ToMain::Posted`
+one acknowledgement rather than one of each per command. A burst of image
+reports alone is one entry whose commit waits for the next frame post, so the
+reports of one display frame are one commit. A `ToMain::Posted`
 marker in the burst adopts the painter's scroll offsets where it stands. The
 frame post it took carries a fence — how many commands the view had been sent
 before the post — and is applied once, after the last command of the first
@@ -1061,13 +1081,16 @@ below. The functions in `realm/owner.rs` are the rest, written once:
 
 - `spawn` starts a task of the owner under a guard that ends the owner if the
   task unwinds;
-- `enter` queues one job and answers with what its operation returned, and
-  `enter_now` is that job's body: it returns `None` for an owner that has
-  ended, borrows the shared runtime (`None` for a runtime that was never
-  built), borrows the realm (`None` before it opened or after its release),
-  runs the owner's `before_operation` hook — a page's moves the document's
-  animation clock to the painter's, and a worker has none — then the
-  operation, and then the epilogue;
+- `enter` queues one job and answers with what its operation returned,
+  `enter_holding` queues one its caller marks as one that may hold its commit
+  for the next frame post, and `enter_now` is that job's body: it returns
+  `None` for an owner that has ended, borrows the shared runtime (`None` for a
+  runtime that was never built), borrows the realm (`None` before it opened
+  or after its release), runs the owner's `before_operation` hook with the
+  runtime and that mark — a page's moves the document's animation clock to
+  the painter's, records the checkpoint generation of an entry that may hold,
+  and while a commit is held lays the document out unless the entry may hold,
+  and a worker has none — then the operation, and then the epilogue;
 - `end` sets the lifetime's latch once, and the call that set it runs the
   owner's `on_end` hook: the acknowledgement of a pending frame post for a
   page, nothing for a worker;
@@ -1097,8 +1120,10 @@ The epilogue's steps and their order are the contract, for both owners:
    there. The callbacks of the batch after that one still run, and what they
    threw is still reported;
 4. `after_timers`: on a page the commit — skipped while a listed sheet is
-   outstanding or has failed — and the posted content-visibility and
-   component-event deliveries; on a worker a `close()`, which ends it with
+   outstanding or has failed, and held for the next frame post by an entry
+   entered as one that may hold that ran no JavaScript and applied no frame
+   post — and the posted content-visibility and component-event
+   deliveries; on a worker a `close()`, which ends it with
    `Closed` through `terminal`;
 5. nothing more, for an owner that step ended;
 6. the boot report, until the root module has settled: a root module that
@@ -2160,6 +2185,10 @@ culled to the encode window, so a producer whose picture is not in it may
 stop. A capture is refused while a drawn picture is
 wanted and unanswered (`Painter::awaits_pictures`); the hosts that capture
 take their turns until it is not, under a deadline of their own.
+`awaits_pictures` is also true while main holds a commit for the next frame
+post, and posts that frame itself once the last post to the attached view was
+serviced, so a capture does not read a frame older than the image reports
+main has applied.
 A commit whose bitmaps cannot be described in the same step is not adopted,
 because a frame indexes its store's bitmaps by draw order and a frame over
 another commit's table would draw the wrong images; that is also why a released
@@ -2228,9 +2257,10 @@ no receiver has to defer one.
   (`crates/bobcat-core/docs/accessibility.md`). Only
   what a host must *act* on rides here.
 - `watch<Published>`, read by any observer and by the painter in particular:
-  the newest committed frame, the listener-name set, and the newest serviced
-  frame post. Observed state rather than history — a painter wants the latest
-  and never the ones it slept through.
+  the newest committed frame, the listener-name set, the newest serviced
+  frame post, and whether main holds a commit for the next frame post
+  (`commit_held`). Observed state rather than history — a painter wants the
+  latest and never the ones it slept through.
 
 One typed wakeup goes back to the embedder alongside them, and a view's worker
 realms report on a fourth channel that belongs to the view rather than to the
@@ -2572,6 +2602,12 @@ without the marker.
   count of applied commands. So an answer applied before a post does not make
   main apply that post's frame one command early, and a frame post never
   waits for an answer.
+- Image reports a burst applied alone are committed by the first frame post
+  applied after them, or earlier by any entry that runs JavaScript or applies
+  another command; the `load`/`error` they settled run in an entry of their
+  own before that commit, as an image's `load` task runs before the rendering
+  that shows it in a browser. Script that runs while they are held reads the
+  geometry they gave: the entry it runs in lays the document out first.
 - An offscreen frame stays deterministic: `post_frame` posts and marks, the
   host waits for `begin_frame_serviced(seq)` (`frame_serviced`), which the
   fence makes imply every command the seat's `CommandSender` sent before the

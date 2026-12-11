@@ -78,9 +78,12 @@ on the runtime-wide checkpoint generation; a `Worker` realm on `bobcat-workers`
 has the same shape minus the document. Nothing is spawned per input: one
 consumer reads each ordered stream with `while let Some(x) = rx.recv().await`.
 Every task reaches the realm through one boundary, the realm driver's `enter`
-(`realm/owner.rs`), which a view's page and every worker share: it queues a job
-that runs the owner's `before_operation` hook, where a page syncs the
-document's animation clock to the painter's, then one synchronous operation
+(`realm/owner.rs`, and `enter_holding` for an entry its caller marks as one
+that may hold its commit for the next frame post), which a view's page and
+every worker share: it queues a job that runs the owner's `before_operation`
+hook, where a page syncs the document's animation clock to the painter's and,
+while a commit is held, lays the document out unless the entry may hold
+([Painter](painter.md)), then one synchronous operation
 under the borrows of the shared runtime and the realm, and then that
 operation's epilogue. The epilogue is one function;
 what only one role has is a hook of that owner's `RealmOwner` impl at a fixed
@@ -125,7 +128,8 @@ page's epilogue after its commit when it changed, which `pump` hands on as
 tree's update as `ViewNotice::AccessibilityUpdate`, which `pump` hands on as
 `EngineEvent::AccessibilityUpdate`, [Accessibility](accessibility.md)); and one
 `watch<Published>` carrying what an observer wants the *latest* of — the newest
-committed frame, the listener-name set, and the newest serviced frame post.
+committed frame, the listener-name set, the newest serviced frame post, and
+whether main holds a commit for the next frame post ([Painter](painter.md)).
 Commands are a FIFO because their arrival order is what they mean; a frame is
 not. `ToMain` carries a `PageUpdate` (the data, global-prop, global-event and
 reload commands a host accepted after observing MTS boot, in host FIFO order),
@@ -143,7 +147,8 @@ which main applies first — and at most one marker is queued per take),
 `ImageEvents`
 (completed or failed host loads, and documents handed over as their bytes —
 no variant can carry pixels, which makes "`ImageData` never crosses a
-channel" a property of the type), and a
+channel" a property of the type; a burst of them alone holds its commit for
+the next frame post, [Painter](painter.md)), and a
 `ModuleCallback` (a native module's answer to one function argument of a call
 the MTS realm made, or its release). The fence counts every command but that
 last one. The seat's `CommandSender` counts what it sends, on the embedder's

@@ -8,9 +8,12 @@
 //! The two directions are deliberately different shapes. Commands are a FIFO,
 //! because the order two of them arrive in is what they mean. What comes back
 //! is split: lifecycle events and resource asks are a FIFO for the same
-//! reason, while the frame, the listener names and the newest serviced
-//! frame post are observed state: a painter wants the latest and never the
-//! ones it slept through, which is what [`Published`] on a watch is.
+//! reason, while the frame, the listener names, the newest serviced frame
+//! post and whether main holds a commit for the next frame post are observed
+//! state: a painter wants the latest and never the ones it slept through,
+//! which is what [`Published`] on a watch is. A held commit is a request for
+//! one frame post, which no FIFO entry could withdraw once the commit it
+//! asked for has happened.
 //!
 //! The painter's scroll offsets and frame requests go into the view's
 //! [`ScrollMailbox`], which keeps the latest per scroll container, with at
@@ -281,6 +284,7 @@ pub(crate) struct Published {
     pub(crate) frame: Option<Arc<CommittedFrame>>,
     pub(crate) listeners: Arc<FxHashSet<Arc<str>>>,
     pub(crate) begin_frame_serviced: u64,
+    pub(crate) commit_held: bool,
 }
 
 impl Published {
@@ -644,8 +648,17 @@ impl ViewOutbox {
     pub(crate) fn publish_frame(&self, frame: Arc<CommittedFrame>) {
         self.frames.send_modify(|published| {
             published.frame = Some(frame);
+            published.commit_held = false;
         });
         self.requester.request_event();
+    }
+
+    pub(crate) fn set_commit_held(&self, held: bool) {
+        if self.frames.send_if_modified(|published| {
+            std::mem::replace(&mut published.commit_held, held) != held
+        }) {
+            self.requester.request_event();
+        }
     }
 
     pub(crate) fn has_published_frame(&self) -> bool {
@@ -720,6 +733,12 @@ impl ViewObserver {
     pub(crate) fn begin_frame_serviced(&mut self) -> u64 {
         self.sync();
         self.published.begin_frame_serviced
+    }
+
+    #[cfg(test)]
+    pub(crate) fn commit_held(&mut self) -> bool {
+        self.sync();
+        self.published.commit_held
     }
 }
 

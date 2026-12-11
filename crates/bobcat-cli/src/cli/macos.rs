@@ -22,7 +22,13 @@
 //! wait out — the engine waits its own out and wakes this thread. The engine
 //! names no interval for a frame either: an animation runs at the rate the
 //! display actually scans out, and a swap chain that had no image to give is
-//! asked again one refresh later rather than on a guess.
+//! asked again one refresh later rather than on a guess. A window `CoreVideo`
+//! gives no display link still owes its frames, and a held image commit is
+//! posted only from a vsync, so while a frame is owed that loop wakes itself
+//! once per refresh period of the window's monitor and calls vsync there.
+//!
+//! A screenshot is taken on a later turn: as the headless one does, it waits
+//! until the painter awaits no picture and no held commit, ten seconds at most.
 //!
 //! Accessibility: an `accesskit_winit` adapter, created while the window is
 //! still hidden, hands the view's tree to `AppKit`. An initial tree request
@@ -41,7 +47,8 @@
 //! window visible: what it times is the page, not the window server. A
 //! locked screen shows no window, so that wait has a limit.
 
-use std::path::Path;
+use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -71,7 +78,7 @@ use crate::cli::ime::ImeBridge;
 use crate::cli::measure::{self, Meter, NO_PROBE_MESSAGE};
 use crate::cli::page::{self, Input, Program};
 use crate::cli::screenshot::save_screenshot;
-use crate::cli::vsync::DisplayLink;
+use crate::cli::vsync::{DisplayLink, TimerVsync, refresh_period};
 use crate::cli::{CliError, Page};
 
 #[derive(Debug)]
@@ -95,6 +102,8 @@ const TAP_POINTER_ID: u32 = 1;
 const WHEEL_LINE_CSS_PX: f32 = 40.0;
 
 const VISIBLE_WITHIN: Duration = Duration::from_secs(10);
+
+const PICTURES_WITHIN: Duration = Duration::from_secs(10);
 
 pub(crate) fn run(start: Page, options: &Options, meter: Option<Meter>) -> Result<(), CliError> {
     let event_loop = EventLoop::<UserEvent>::with_user_event()
@@ -159,6 +168,8 @@ struct MacApplication {
     locale: String,
     preload_scripts: Vec<String>,
     vsync: Option<DisplayLink>,
+    timer_vsync: TimerVsync,
+    screenshots: VecDeque<(PathBuf, Instant)>,
     painter: Option<Painter>,
     view: Option<LynxView<ViewResources>>,
     device: Option<DeviceSize>,
@@ -215,6 +226,8 @@ impl MacApplication {
             locale: options.locale.clone(),
             preload_scripts: options.preload_scripts.clone(),
             vsync: None,
+            timer_vsync: TimerVsync::default(),
+            screenshots: VecDeque::new(),
             painter: None,
             view: None,
             device: None,
@@ -346,7 +359,10 @@ impl MacApplication {
             })
         });
         if self.vsync.is_none() {
-            eprintln!("bobcat: no display link for this window; animations will not be paced");
+            eprintln!(
+                "bobcat: no display link for this window; frames are paced by a timer at the \
+                 monitor's refresh rate"
+            );
         }
         for event in std::mem::take(&mut self.held_adapter_events) {
             self.adapter_event(event);
@@ -408,7 +424,7 @@ impl MacApplication {
                 }
                 println!("Rendering one frame.");
             }
-            Command::Screenshot(path) => self.screenshot(&path),
+            Command::Screenshot(path) => self.screenshot(path),
             Command::SetVsync(_) => {
                 eprintln!(
                     "bobcat: `set vsync` controls the synthetic headless clock; headed mode uses \
@@ -488,18 +504,54 @@ impl MacApplication {
         self.console.prompt();
     }
 
-    fn screenshot(&mut self, path: &Path) {
-        let Some(painter) = self.painter.as_mut() else {
+    fn screenshot(&mut self, path: PathBuf) {
+        if self.painter.is_none() {
             eprintln!("bobcat: no window yet to capture");
             return;
-        };
-        let saved = painter
-            .capture()
-            .map_err(CliError::Engine)
-            .and_then(|shot| save_screenshot(path, shot.size, &shot.pixels));
-        if let Err(error) = saved {
-            eprintln!("bobcat: {error}");
         }
+        self.screenshots
+            .push_back((path, Instant::now() + PICTURES_WITHIN));
+    }
+
+    fn take_screenshots(&mut self) -> Option<Instant> {
+        let Some(painter) = self.painter.as_mut() else {
+            self.screenshots.clear();
+            return None;
+        };
+        while let Some(&(_, deadline)) = self.screenshots.front() {
+            if Instant::now() < deadline && painter.awaits_pictures() {
+                return Some(deadline);
+            }
+            let Some((path, _)) = self.screenshots.pop_front() else {
+                break;
+            };
+            let saved = painter
+                .capture()
+                .map_err(CliError::Engine)
+                .and_then(|shot| save_screenshot(&path, shot.size, &shot.pixels));
+            if let Err(error) = saved {
+                eprintln!("bobcat: {error}");
+            }
+        }
+        None
+    }
+
+    fn vsync_from_timer(&mut self) {
+        if self.vsync.is_none()
+            && self.timer_vsync.take_due(Instant::now())
+            && let Some(painter) = self.painter.as_mut()
+        {
+            painter.vsync();
+        }
+    }
+
+    fn next_timer_vsync(&mut self, owed: bool) -> Option<Instant> {
+        let period = refresh_period(
+            self.monitor
+                .as_ref()
+                .and_then(MonitorHandle::refresh_rate_millihertz),
+        );
+        self.timer_vsync.arm(owed, Instant::now(), period)
     }
 
     fn accessibility_action(&self, request: ActionRequest) {
@@ -894,12 +946,24 @@ impl ApplicationHandler<UserEvent> for MacApplication {
             return;
         }
         self.flush_ime();
+        self.vsync_from_timer();
         self.serve(event_loop);
+        let screenshot = self.take_screenshots();
         let owed = self.painter.as_ref().is_some_and(Painter::owes_frame);
-        if let Some(vsync) = self.vsync.as_mut() {
-            vsync.set_running(owed);
-        }
-        event_loop.set_control_flow(ControlFlow::Wait);
+        let vsync = match self.vsync.as_mut() {
+            Some(link) => {
+                link.set_running(owed);
+                None
+            }
+            None => self.next_timer_vsync(owed),
+        };
+        event_loop.set_control_flow(
+            screenshot
+                .into_iter()
+                .chain(vsync)
+                .min()
+                .map_or(ControlFlow::Wait, ControlFlow::WaitUntil),
+        );
     }
 }
 

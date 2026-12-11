@@ -25,6 +25,8 @@ mod intersection;
 mod layout_change;
 mod page;
 pub(crate) mod quickjs;
+#[cfg(test)]
+pub(crate) use page::DEFERRED_COLLECTION_MAX_AGE;
 pub(crate) mod record;
 #[path = "runtime/lib.rs"]
 pub(crate) mod runtime;

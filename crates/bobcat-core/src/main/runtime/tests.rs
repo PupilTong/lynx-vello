@@ -6600,7 +6600,7 @@ fn an_animated_image_plays_its_own_picture_through_the_realm() {
             "app:///animated-image.js",
         )
         .expect("main-thread script");
-    let _ = runtime.settle_entry();
+    let _ = runtime.settle_entry(false);
     assert!(
         playback_notices(&mut far.0.notices).is_empty(),
         "nothing loaded"
@@ -6612,7 +6612,7 @@ fn an_animated_image_plays_its_own_picture_through_the_realm() {
         height: IMAGE_PIXELS.1,
         animated: true,
     }]);
-    let _ = runtime.settle_entry();
+    let _ = runtime.settle_entry(false);
     let requests = playback_notices(&mut far.0.notices);
     let [
         PlaybackRequest::Play {
@@ -6685,7 +6685,7 @@ fn an_animated_image_plays_its_own_picture_through_the_realm() {
         &mut runtime,
         "0:Animation restarted.|0:Animation paused.|0:Animation resumed.|0:Animation stopped.",
     );
-    let _ = runtime.settle_entry();
+    let _ = runtime.settle_entry(false);
     assert_eq!(
         playback_notices(&mut far.0.notices),
         [
@@ -6746,7 +6746,7 @@ fn a_video_opens_reports_and_answers_its_methods_through_the_realm() {
             "app:///video.js",
         )
         .expect("main-thread script");
-    let _ = runtime.settle_entry();
+    let _ = runtime.settle_entry(false);
     let requests = playback_notices(&mut far.0.notices);
     let [
         PlaybackRequest::Open {
@@ -6816,7 +6816,7 @@ fn a_video_opens_reports_and_answers_its_methods_through_the_realm() {
         &mut runtime,
         r#"play:0:{"success":true}|pause:0:{"success":true}|stop:3:undefined|empty:8"#,
     );
-    let _ = runtime.settle_entry();
+    let _ = runtime.settle_entry(false);
     assert_eq!(
         playback_notices(&mut far.0.notices),
         [MediaCommand::Play, MediaCommand::Pause]
@@ -13484,7 +13484,7 @@ fn the_painter_names_route_pointer_state_only_for_a_rule_or_a_boundary_listener(
             "app:///names.js",
         )
         .expect("main-thread script");
-    let _ = runtime.settle_entry();
+    let _ = runtime.settle_entry(false);
     let routed = |names: &mut PublishedNames| {
         [crate::link::ACTIVE_ROUTE, crate::link::BOUNDARY_ROUTE].map(|name| names.contains(name))
     };
@@ -13503,7 +13503,7 @@ fn the_painter_names_route_pointer_state_only_for_a_rule_or_a_boundary_listener(
         runtime
             .evaluate_module(&mut js_runtime, &source, "app:///step.mjs", "a step")
             .expect("the step runs");
-        let _ = runtime.settle_entry();
+        let _ = runtime.settle_entry(false);
     };
     step("__AddEventListener(page, 'mouseleave', globalThis.listener, {});");
     assert_eq!(routed(&mut names), [false, true]);
@@ -13830,7 +13830,7 @@ fn a_document_created_after_activation_is_observed() {
     assert!(elements.tree().is_observed());
     let (reply, answer) = std::sync::mpsc::channel();
     runtime.observer_sync(reply);
-    let _ = runtime.settle_entry();
+    let _ = runtime.settle_entry(false);
     assert!(
         answer
             .recv_timeout(std::time::Duration::from_secs(30))

@@ -124,7 +124,9 @@ reload the updates go on from the tree before it.
 `DocumentSlot::publish_observation` right after `commit_if_dirty`. It
 returns at once while inactive; otherwise it skips while a startup
 stylesheet is unsettled or failed (when `commit_if_dirty` returns early) or
-while the document `needs_render` (no layout for the current state), so the
+while the document `needs_render`: no layout for the current state, or a
+commit held for the painter's next frame post, which keeps `needs_render`
+true even after an entry laid the document out ahead of its script, so the
 operations stay in the document's log until the document is settled and go
 out together with the frame committed in that entry. Otherwise
 `ObservedView::publish` takes the batch (`None` when nothing was recorded
@@ -133,7 +135,8 @@ since the last one), compares
 every frame `Document::commit` produced in the entry (`commit_if_dirty`, the
 one in `commit_flush`) and a frame held while the view has no painter, and
 reads the offsets; it sends nothing when all three are empty or unchanged.
-Every job that reaches the realm runs through `owner::enter`, whose epilogue
+Every job that reaches the realm runs through `owner::enter` (or
+`owner::enter_holding`), whose epilogue
 calls `after_timers` and so `settle_entry` once: every command
 (`ToMain::Posted`, whose `adopt_scroll_offsets` applies the painter's scroll
 offsets, among them), timers, worker events, font-face loads, module loads

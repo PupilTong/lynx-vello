@@ -8,8 +8,14 @@
 //! It runs only while [`bobcat_core::LynxView::owes_frame`] holds. An idle
 //! window would otherwise be woken sixty times a second to decide it has
 //! nothing to do.
+//!
+//! A window `CoreVideo` gives no link is paced by [`TimerVsync`] instead: the
+//! run loop's own wait, one refresh period of the window's monitor apart (60
+//! Hz when the monitor reports no rate), armed under the same condition the
+//! link runs under.
 
 use std::ffi::c_void;
+use std::time::{Duration, Instant};
 
 #[allow(
     unsafe_code,
@@ -165,5 +171,87 @@ impl Drop for DisplayLink {
             core_video::CVDisplayLinkRelease(self.link);
             drop(Box::from_raw(self.wake));
         }
+    }
+}
+
+const UNREPORTED_REFRESH_PERIOD: Duration = Duration::from_micros(16_667);
+
+pub(crate) fn refresh_period(millihertz: Option<u32>) -> Duration {
+    millihertz
+        .filter(|&millihertz| millihertz > 0)
+        .map_or(UNREPORTED_REFRESH_PERIOD, |millihertz| {
+            Duration::from_secs_f64(1000.0 / f64::from(millihertz))
+        })
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct TimerVsync {
+    due: Option<Instant>,
+}
+
+impl TimerVsync {
+    pub(crate) fn take_due(&mut self, now: Instant) -> bool {
+        if self.due.is_some_and(|due| now >= due) {
+            self.due = None;
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn arm(&mut self, owed: bool, now: Instant, period: Duration) -> Option<Instant> {
+        if !owed {
+            self.due = None;
+            return None;
+        }
+        Some(*self.due.get_or_insert(now + period))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_timer_vsync_comes_due_once_a_period_while_a_frame_is_owed() {
+        let period = Duration::from_millis(16);
+        let start = Instant::now();
+        let mut vsync = TimerVsync::default();
+        assert!(
+            !vsync.take_due(start),
+            "nothing is armed before a frame is owed"
+        );
+        assert_eq!(vsync.arm(true, start, period), Some(start + period));
+        assert_eq!(
+            vsync.arm(true, start + period / 2, period),
+            Some(start + period),
+            "a turn before the vsync keeps its time"
+        );
+        assert!(!vsync.take_due(start + period / 2));
+        assert!(vsync.take_due(start + period));
+        assert!(!vsync.take_due(start + period), "and it comes due once");
+        assert_eq!(
+            vsync.arm(true, start + period, period),
+            Some(start + 2 * period)
+        );
+    }
+
+    #[test]
+    fn a_timer_vsync_stops_once_no_frame_is_owed() {
+        let period = Duration::from_millis(16);
+        let start = Instant::now();
+        let mut vsync = TimerVsync::default();
+        let _ = vsync.arm(true, start, period);
+        assert_eq!(vsync.arm(false, start, period), None);
+        assert!(!vsync.take_due(start + 2 * period));
+    }
+
+    #[test]
+    fn the_refresh_period_is_the_monitors_or_sixty_hertz() {
+        assert_eq!(
+            refresh_period(Some(120_000)),
+            Duration::from_secs_f64(1.0 / 120.0)
+        );
+        assert_eq!(refresh_period(None), UNREPORTED_REFRESH_PERIOD);
+        assert_eq!(refresh_period(Some(0)), UNREPORTED_REFRESH_PERIOD);
     }
 }
