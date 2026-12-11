@@ -2352,6 +2352,12 @@ consequential choice about whether to follow the spec or the quirk.
   answers five UI methods — and cell recycling, which this engine does not
   do at all: a virtualized cell keeps its element and skips its contents,
   which is web-core's model too (`components.md` row 23).
+  A `list-item` is a container like a `view` wherever it is: web-core gives
+  every `list-item` `display: none` and only a list's child, or a child of
+  the list's `lynx-wrapper`, `display: flex` (`x-list.css:63-84`), and that
+  per-tag exception would need `!important` in this sheet, which
+  [style-assumptions.md](../style-assumptions.md) §D.15 forbids. So a stray
+  `list-item` renders, and a cell under any depth of `wrapper` is placed.
   `initial-scroll-index` is built (2026-10-21, next entry).
 - **Scroll anchoring is css-scroll-anchoring-1, not native `list`'s anchor
   manager (2026-10-27).** Ruled: web-core's model, which gets anchoring from

@@ -23,20 +23,10 @@
 //! and the UA default of `-1` stops a list without the hint from inheriting
 //! an outer list's number.
 //!
-//! Where this deliberately leaves web-core:
-//!
-//! - The span count defaults to `1`, not `0`: `repeat(0, 1fr)` is invalid and would drop the
-//!   declaration, and here the sheet is its only reader.
-//! - A horizontal `flow` or `waterfall` list resets `grid-template-columns`, because `grid-lanes`
-//!   reads the absence of a column template as tracks on the block axis; without it a horizontal
-//!   waterfall would stack downwards.
-//! - `waterfall` is `display: grid-lanes`, not JavaScript-positioned cells, and keeps the W3C
-//!   placement tie-break (ruling 2026-09-18).
-//! - A cell is a container like a `view`, not `display: none` outside a list: a per-tag exception
-//!   would need `!important`, which this sheet forbids. So a stray `list-item` renders, and a cell
-//!   under any depth of `wrapper` is placed.
-//! - `wrapper` is exempt from the non-cell suppression, because here both rules share one origin
-//!   and the suppression would win, and `ReactLynx` wraps list children routinely.
+//! Where the sheet deliberately leaves web-core (the span-count default, the
+//! horizontal grid reset, `waterfall` on `grid-lanes`, a cell outside a list,
+//! the `wrapper` exemption) is recorded in `docs/tracking/deviations.md` and
+//! `docs/style-assumptions.md`.
 //!
 //! Under `l-lazy-cells` an unbuilt cell is told apart by `l-list-placeholder`
 //! rather than by `:empty`, so an empty built cell (`<list-item />`) keeps
