@@ -2861,6 +2861,90 @@ fn a_timer_due_in_an_image_entry_commits_that_entry() {
     });
 }
 
+#[test]
+fn an_image_burst_that_applies_a_frame_post_commits() {
+    on_a_js_thread(|thread| async move {
+        let (context, _workers) = group(&thread);
+        let mut owned = OwnedPage::new(context);
+        let booted = owned.boot(UNHEARD_IMAGES).await;
+
+        let fence = owned.page.applied.get() + 2;
+        assert!(owned.scroll.post(
+            [],
+            Some(FramePost {
+                now: 0.5,
+                seq: 1,
+                fence
+            })
+        ));
+        owned.page.apply(vec![ToMain::Posted]).await;
+        assert_eq!(
+            owned.view.published.begin_frame_serviced(),
+            0,
+            "the post waits for the report sent before it"
+        );
+
+        owned
+            .page
+            .apply(vec![image_loaded("app:///a.png", 40, 20)])
+            .await;
+        assert_eq!(owned.view.published.begin_frame_serviced(), 1);
+        assert_eq!(
+            owned.view.published.commit(),
+            Some(booted + 1),
+            "the burst that applied the post committed the report with it"
+        );
+        assert!(!owned.view.published.commit_held());
+    });
+}
+
+const MEASURED_ON_LOAD: &str = r"
+globalThis.runWorklet = (value, params) => value.body(params[0]);
+globalThis.renderPage = function () {
+  const page = __CreatePage('card', 0);
+  const holder = __CreateView(0);
+  __SetInlineStyles(holder, 'display:flex;flex-direction:row;align-items:flex-start');
+  __AppendElement(page, holder);
+  const image = __CreateImage(0);
+  __SetAttribute(image, 'auto-size', 'true');
+  __SetAttribute(image, 'src', 'app:///a.png');
+  __AppendElement(holder, image);
+  const sibling = __CreateView(0);
+  __SetInlineStyles(sibling, 'width:10px;height:10px');
+  __AppendElement(holder, sibling);
+  __AddEvent(image, 'bindEvent', 'load', {
+    type: 'worklet',
+    value: {
+      body: () => __InvokeUIMethod(sibling, 'boundingClientRect', {}, (answer) =>
+        __SetAttribute(sibling, 'data-load', String(answer.data.left))),
+    },
+  });
+};
+";
+
+#[test]
+fn a_load_listener_measures_the_sibling_its_held_report_moved() {
+    on_a_js_thread(|thread| async move {
+        let (context, _workers) = group(&thread);
+        let mut owned = OwnedPage::new(context);
+        let booted = owned.boot(MEASURED_ON_LOAD).await;
+
+        owned
+            .page
+            .apply(vec![image_loaded("app:///a.png", 40, 20)])
+            .await;
+        for _ in 0..TURNS {
+            task::yield_now().await;
+        }
+        assert_eq!(owned.view.published.commit(), Some(booted + 1));
+        assert_eq!(
+            sibling_attribute(&owned.page, "data-load").await,
+            Some("40".to_owned()),
+            "the listener ran after the delivery laid the document out with the held report"
+        );
+    });
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 const LOADING_SVGS: &str = r"
 globalThis.runWorklet = (value, params) => value.body(params[0]);
@@ -3129,6 +3213,53 @@ fn an_svg_load_carries_the_layout_size_for_src_and_content() {
             "and asks the host for nothing"
         );
         assert_eq!(images_seen(&owned.page).await, after_content);
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const ONE_HEARD_SVG: &str = r"
+globalThis.runWorklet = (value, params) => value.body(params[0]);
+globalThis.renderPage = function () {
+  const page = __CreatePage('card', 0);
+  const holder = __CreateView(0);
+  __SetInlineStyles(holder, 'display:flex;flex-direction:row;align-items:flex-start');
+  __AppendElement(page, holder);
+  const svg = __CreateElement('svg', 0);
+  __AppendElement(holder, svg);
+  globalThis.svgs = [svg];
+  __AddEvent(svg, 'bindEvent', 'load', {
+    type: 'worklet',
+    value: {
+      body: (event) => __SetAttribute(svg, 'data-seen', 'load:' + JSON.stringify(event.detail)),
+    },
+  });
+};
+globalThis.updatePage = (data) => {
+  for (const svg of svgs) __SetAttribute(svg, data.name, data.value);
+};
+";
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn an_unsized_svg_s_load_carries_the_box_its_held_report_gave() {
+    on_a_js_thread(|thread| async move {
+        let (context, _workers) = group(&thread);
+        let mut owned = OwnedPage::new(context);
+        owned.boot(ONE_HEARD_SVG).await;
+        write_on_images(&owned.page, "src", "app:///a.svg").await;
+
+        owned
+            .page
+            .apply(vec![host_report("app:///a.svg", &empty_svg(30, 15))])
+            .await;
+        for _ in 0..TURNS {
+            task::yield_now().await;
+        }
+        assert_eq!(
+            images_seen(&owned.page).await,
+            vec![Some(r#"load:{"width":30,"height":15}"#.to_owned())],
+            "the delivery laid the document out before it read the box"
+        );
     });
 }
 

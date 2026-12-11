@@ -57,12 +57,22 @@ class FakeCanvas {
   #listeners = new Map<string, Set<FakeListener>>()
   declare bounds: Bounds
   declare listenerOptions: Map<string, AddEventListenerOptions | undefined>
+  declare ownerDocument: {
+    visibilityState: 'visible'
+    addEventListener: () => void
+    removeEventListener: () => void
+  }
   declare released: number[]
   declare style: { touchAction: string }
 
   constructor(bounds: Bounds) {
     this.bounds = bounds
     this.listenerOptions = new Map()
+    this.ownerDocument = {
+      visibilityState: 'visible',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }
     this.released = []
     this.style = { touchAction: 'pan-y' }
   }

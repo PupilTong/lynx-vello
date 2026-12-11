@@ -2054,7 +2054,8 @@ consequential choice about whether to follow the spec or the quirk.
   `mPlaceHolderListener` (`platform/android/.../image/LynxImageManager.java:416-437`)
   sets the drawable on success and does nothing at all on failure, while only
   the source's listener reaches `onImageLoadSuccess`/`onImageLoadError`.
-- **An image's `load` runs before the frame that shows it (2026-12-11).**
+- **An image's `load` runs before the frame that shows it when no other
+  entry commits in between (2026-12-11).**
   Image reports a bound view applies alone hold their commit for the
   painter's next frame post (`crates/bobcat-core/docs/painter.md`), and the
   `load`/`error` they settled are delivered in an entry of their own before
@@ -2072,6 +2073,34 @@ consequential choice about whether to follow the spec or the quirk.
   JavaScript thread (`platform/darwin/ios/lynx/ui/image/LynxUIImage.mm:820-878`),
   so there the image is shown first and the handler's changes follow. Not
   ruled by the user.
+  The resize, intersection and exposure deliveries the reports' boxes owe
+  (`layoutchange`, an `IntersectionObserver`'s callback,
+  `uiappear`/`uidisappear`) run after the `load`, because only an entry that
+  lays those boxes out finds them. That is web-core's order too: its
+  `layoutchange` is a `ResizeObserver`
+  (`web-elements/src/elements/common/CommonEventsAndMethods.ts`) and its
+  exposure an `IntersectionObserver`
+  (`web-core/ts/client/mainthread/ExposureServices.ts`), which a browser runs
+  in the rendering update after the `load` task. Both orders hold only for
+  reports whose entry holds. A report applied in a burst with another command,
+  or in an entry in which script ran (a timer that came due there), is
+  committed by that entry, whose epilogue posts the resize, intersection and
+  exposure deliveries ahead of the `load`, and the frame that shows the image
+  is published before the `load` runs: the engine's order before 2026-12-11,
+  which differs from web-core's in both. Not ruled by the user.
+  A report whose entry holds is committed ahead of its `load` too when any
+  entry that cannot hold is already queued behind the burst, ahead of the
+  delivery that dispatches the `load`, for example a resize, intersection or
+  content-visibility delivery an earlier entry posted, a `Settle` (the
+  painter's metrics, a sibling view's checkpoint), a timer, a worker message,
+  a module load, a future's settle, an `@font-face` load, a deferred garbage
+  collection, a memory reading or a devtools call. That entry lays the
+  document out and commits, so the image is
+  shown first and the listener's change follows as a commit of its own, the
+  order native has. The resize, intersection and exposure deliveries it finds
+  for the boxes it laid out still run after the `load`, unless a delivery of
+  the same kind is already queued ahead of the `load`'s, which then delivers
+  them before it. Not ruled by the user.
 - **`error` carries `{}`, where native carries a reason.** Native's detail is
   `{errMsg, error_code, lynx_categorized_code}`
   (`ImageErrorCodeUtils.checkImageExceptionCategory`, buckets 1000s/1100s/

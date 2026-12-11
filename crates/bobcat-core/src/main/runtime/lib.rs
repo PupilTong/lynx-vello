@@ -1438,7 +1438,7 @@ impl DocumentSlot {
         if !is_svg(self.document_mut(), node) {
             return (f64::from(width), f64::from(height));
         }
-        self.lay_out_owed();
+        self.lay_out_for_listeners(LOAD_EVENT);
         self.document_mut()
             .bounding_client_rect(node)
             .map_or((0.0, 0.0), |rect| {

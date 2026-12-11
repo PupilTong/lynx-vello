@@ -578,7 +578,24 @@ instead of the engine signal —
 `requestAnimationFrame` where a Worker is given one, a frame-interval timer
 where it is not — because drawing faster than the compositor shows is waste. A
 realm timer is not this loop's to wait out either: the engine waits its own
-out and arms this signal when the entry it ran commits.
+out and arms this signal when the entry it ran commits. A browser gives a
+hidden document's Workers no animation frames, so a painter that owed a frame
+there — an animation, a commit held for the painter's next frame post — would
+keep the loop waiting for one and stop it serving the view until the page was
+shown. The facade therefore relays the canvas's document visibility (the init
+message's `hidden`, then a `bobcat-visibility` per `visibilitychange`). The
+Render Worker records it as the message arrives (`js/display-frame.ts`):
+going hidden ends the display-frame wait the loop is in, while the document
+is hidden the loop waits for engine events alone, whatever the painter owes,
+and showing it ends that wait. That is not done through the request queue,
+because a load queued there waits for the previous page's boot, and that boot
+may be waiting for a frame. The page loops give the painter's occlusion
+(`BobcatRenderer::setOccluded`) each state once, before a pump, where no load
+holds the renderer (a load advances the loop generation before it borrows the
+renderer, and the boot loop runs only between loads), so a visibility change
+reaches the painter at the loop's next turn, also while a load waits in the
+request queue. An occluded painter draws nothing and owes no frame, and the
+held commit waits for the page to be shown.
 An animation therefore crosses nothing. `pump` takes no argument: the animation
 timeline is core's own `web_time` clock, read once per frame on the Render
 Worker after the canvas surface hands over an image. `requestAnimationFrame`'s

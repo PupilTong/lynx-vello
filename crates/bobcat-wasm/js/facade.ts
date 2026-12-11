@@ -18,6 +18,7 @@ import type {
   RenderWorkerMessage,
   RequestFields,
   TextInputFields,
+  VisibilityMessage,
   WheelFields,
   WheelMessage,
 } from './protocol.d.ts'
@@ -677,6 +678,13 @@ class RenderWorkerClient {
   #resolveReady!: () => void
   #readySettled = false
   #worker: Worker
+  /**
+   * The canvas's document, whose visibility the Worker is told of: the init
+   * message carries `hidden`, and every `visibilitychange` after the client
+   * exists, which is before that message is posted, is a
+   * `bobcat-visibility`.
+   */
+  #document: Document
   /** The `<video>` elements of the videos the Render Worker opened. */
   #media: MediaElements
   #onExplorerRequest: BobcatCanvasOptions['onExplorerRequest']
@@ -687,6 +695,7 @@ class RenderWorkerClient {
 
   constructor(
     worker: Worker,
+    document: Document,
     options: Pick<
       BobcatCanvasOptions,
       'onExplorerRequest' | 'onFrameRate' | 'onPerformanceEntry'
@@ -696,6 +705,7 @@ class RenderWorkerClient {
     this.#onFrameRate = options.onFrameRate
     this.#onPerformanceEntry = options.onPerformanceEntry
     this.#worker = worker
+    this.#document = document
     this.#media = new MediaElements((message, transfer = []) => {
       if (this.#fatalError === undefined) {
         this.#worker.postMessage(message, transfer)
@@ -709,10 +719,16 @@ class RenderWorkerClient {
     worker.addEventListener('message', this.#onMessage)
     worker.addEventListener('messageerror', this.#onMessageError)
     worker.addEventListener('error', this.#onError)
+    document.addEventListener('visibilitychange', this.#onVisibilityChange)
   }
 
   get error(): Error | undefined {
     return this.#fatalError
+  }
+
+  /** Whether the canvas's document is hidden now. */
+  get hidden(): boolean {
+    return this.#document.visibilityState === 'hidden'
   }
 
   get ready(): Promise<void> {
@@ -732,10 +748,25 @@ class RenderWorkerClient {
       pending.reject(this.#fatalError)
     }
     this.#pending.clear()
+    this.#document.removeEventListener('visibilitychange', this.#onVisibilityChange)
     this.#worker.terminate()
     this.#media.dispose()
     for (const listener of this.#fatalListeners) {
       listener(this.#fatalError)
+    }
+  }
+
+  #onVisibilityChange = () => {
+    if (this.#fatalError !== undefined) {
+      return
+    }
+    try {
+      this.#worker.postMessage({
+        type: 'bobcat-visibility',
+        hidden: this.hidden,
+      } satisfies VisibilityMessage)
+    } catch (error) {
+      this.#fail(error)
     }
   }
 
@@ -929,6 +960,7 @@ class RenderWorkerClient {
     this.#worker.removeEventListener('message', this.#onMessage)
     this.#worker.removeEventListener('messageerror', this.#onMessageError)
     this.#worker.removeEventListener('error', this.#onError)
+    this.#document.removeEventListener('visibilitychange', this.#onVisibilityChange)
     this.#worker.terminate()
     this.#media.dispose()
   }
@@ -959,6 +991,10 @@ export default function init(): Promise<void> {
  * appended to the canvas's document body has keyboard focus instead: its
  * keys, its `beforeinput` and its input method's compositions are the
  * host's text (`text-input.ts`).
+ *
+ * While the canvas's document is hidden the view draws nothing and goes on
+ * loading and running its page; the frame it owes is drawn once the document
+ * is shown again.
  */
 export class BobcatCanvas {
   #client: RenderWorkerClient
@@ -1077,7 +1113,7 @@ export class BobcatCanvas {
         name: 'bobcat-render',
         type: 'module',
       })
-      client = new RenderWorkerClient(worker, options)
+      client = new RenderWorkerClient(worker, canvas.ownerDocument, options)
       worker.postMessage(
         {
           type: 'bobcat-init',
@@ -1088,6 +1124,7 @@ export class BobcatCanvas {
           deviceWidth: device.width,
           height,
           hardwareConcurrency: hardwareConcurrency(),
+          hidden: client.hidden,
           measureFrameRate: options.onFrameRate !== undefined,
           observePerformance: options.onPerformanceEntry !== undefined,
           screenPixelHeight: screen.height,

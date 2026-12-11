@@ -6411,6 +6411,52 @@ fn an_image_load_carries_its_intrinsic_size_and_does_not_bubble() {
 }
 
 #[test]
+fn an_svg_load_no_listener_hears_lays_nothing_out_while_its_commit_is_held() {
+    let (mut js_runtime, mut runtime, elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            r"
+                globalThis.renderPage = function () {
+                  const page = __CreatePage('card', 0);
+                  const svg = __CreateElement('svg', 0);
+                  __SetAttribute(svg, 'src', 'app:///a.svg');
+                  __AppendElement(page, svg);
+                  globalThis.held = [page, svg];
+                };
+                ",
+            "app:///unheard-svg.js",
+        )
+        .expect("main-thread script");
+    let _ = runtime.settle_entry(false);
+
+    runtime.begin_entry(true);
+    runtime.apply_image_events(&[terminus::link::ImageEvent::parse_document(
+        Arc::from("app:///a.svg"),
+        br#"<svg xmlns="http://www.w3.org/2000/svg" width="30" height="15"/>"#,
+        terminus::link::DocumentKind::Svg,
+    )]);
+    assert!(
+        runtime
+            .settle_entry(true)
+            .contains(Deliveries::COMPONENT_EVENTS)
+    );
+    assert_eq!(elements.slot.borrow().hold, CommitHold::Held);
+
+    runtime.begin_entry(true);
+    assert!(
+        runtime
+            .dispatch_component_events(&mut js_runtime)
+            .is_empty()
+    );
+    assert_eq!(
+        elements.slot.borrow().hold,
+        CommitHold::HeldLayoutOwed,
+        "no listener receives the box a `load` carries, so its delivery laid nothing out"
+    );
+}
+
+#[test]
 fn an_image_error_carries_an_empty_detail() {
     let (mut js_runtime, mut runtime, _elements) = image_page("app:///image-error.js");
     js_set_src(&mut js_runtime, &mut runtime, IMAGE_SOURCE);

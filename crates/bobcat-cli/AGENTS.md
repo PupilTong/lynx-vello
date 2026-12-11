@@ -134,10 +134,18 @@ command until the change appears.
 `tests/fixtures/accessible.lynx.xml` is a page for these two commands. Screenshots are
 captured only through that live prompt — there is no one-shot startup flag —
 and PNG readback happens only on a screenshot. Both modes capture only once
-`Painter::awaits_pictures` is false or ten seconds have passed: headless waits
-in the command, pumping the view, and headed queues the shot and takes it in
-the `about_to_wait` of a later turn, so neither reads a frame older than the
-document while a commit is held for the next frame post.
+`Painter::awaits_pictures` is false or ten seconds have passed, so neither
+reads a frame older than the document while a commit is held for the next
+frame post (`Painter::capture` itself does not wait for one). Headless waits in the
+command, pumping the view, and holds the commands that arrive meanwhile.
+Headed queues the shot and takes it in `about_to_wait`, and the console
+commands that arrive while a shot is queued are held (`ConsoleQueue`) and run
+in their order after it, so a `quit`, or the end of standard input, after a
+`screenshot` exits once the shot is written, and a `tap` after it reaches the
+page after the capture. When the loop exits for another reason (the window
+closed, a fatal event, a `quit` typed before a later `screenshot`), each shot
+not taken is reported as not taken: the queued shots, then the `screenshot`
+commands still held, in their order.
 
 It must not duplicate runtime, DOM, layout, painting, or source-lowering
 policy: missing MTS/PAPI support remains a precise `bobcat-core` QuickJS error.

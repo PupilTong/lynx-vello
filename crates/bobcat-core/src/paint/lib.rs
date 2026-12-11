@@ -18,11 +18,15 @@
 //! the image completions of one display frame are one commit. The painter
 //! wants a frame while one is held and posts it at its next vsync rather than
 //! in a draw: a window draws at every wake, and a vsync comes once per
-//! display frame. A capture waits for a held commit and asks for its frame,
-//! because the frame it would read is older than the document. Either asks
-//! only once its last post to the attached view was serviced, counted against
-//! that view alone: a view counts the posts it serviced from zero, and a
-//! painter moves between views.
+//! display frame. `awaits_pictures` is true while a commit is held and asks
+//! for its frame, because the frame a capture would read is older than the
+//! document. `capture` reads what the painter adopted and is not refused for
+//! a held commit: a caller that captures between frame posts of its own,
+//! without asking, would otherwise be refused whenever main held a commit in
+//! between. A post is asked for only once the last post to the attached view
+//! was serviced, counted against that view alone: a view counts the posts it
+//! serviced from zero, and a painter moves between views. A held commit is
+//! the attached view's, so a painter that lets go of its view lets go of it.
 //!
 //! Its scroll physics are fixed in `terminus` rather than passed in, and
 //! they are lynx-ui's `useBounce`, so a page that bounces through
@@ -409,6 +413,7 @@ impl<P: FrameWriter + 'static> Painter<P> {
     fn release_seat(&mut self) {
         self.seat = Weak::new();
         self.frames = None;
+        self.published.commit_held = false;
     }
 
     fn send(&mut self, now: f64, command: ToMain) {

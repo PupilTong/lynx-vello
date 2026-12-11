@@ -3,7 +3,7 @@ const HIDDEN_GAP_MS = 2000
 const IDLE_REPORT_DELAY_MS = 600
 
 export interface FrameRateTracker {
-  /** Records one served `vsync` frame at the `nextDisplayFrame()` timestamp. */
+  /** Records one served `vsync` frame at the `displayFrames.next()` timestamp. */
   recordFrame(timestamp: number): void
   /**
    * Marks the renderer idle (`!renderer.owesFrame()`), arming a single 600 ms
@@ -16,7 +16,7 @@ export interface FrameRateTracker {
 }
 
 /**
- * Computes frame rate directly from served `nextDisplayFrame()` timestamps over
+ * Computes frame rate directly from served `displayFrames.next()` timestamps over
  * 500 ms windows, preserving the active window across short idle gaps for
  * sparse updates and emitting `0` once after 600 ms with no rendered frames.
  */
@@ -48,7 +48,8 @@ export function createFrameRateTracker(
       if (stopped) return
       clearIdleTimer()
       active = true
-      // A hidden tab can suspend rAF while owesFrame() stays true; start fresh.
+      // rAF can stop while owesFrame() is true (a tab hidden before its
+      // visibility reaches the Worker); start fresh.
       if (
         start === undefined ||
         (previous !== undefined && timestamp - previous > HIDDEN_GAP_MS)

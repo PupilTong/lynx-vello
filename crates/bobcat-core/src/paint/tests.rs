@@ -129,6 +129,28 @@ fn a_held_commit_is_wanted_and_the_next_vsync_posts_its_frame() {
 }
 
 #[test]
+fn an_occluded_painter_posts_no_frame_for_a_held_commit_until_it_is_shown() {
+    let (mut painter, mut main) = detached();
+    main.outbox.set_commit_held(true);
+    painter.set_occluded(true);
+    painter.vsync();
+    assert_eq!(
+        markers(&mut main),
+        0,
+        "an occluded painter's vsync posts nothing"
+    );
+    assert!(take(&main).1.is_none());
+
+    painter.set_occluded(false);
+    painter.vsync();
+    assert_eq!(markers(&mut main), 1);
+    assert!(
+        take(&main).1.is_some(),
+        "the first vsync once shown posts the frame the held commit waits for"
+    );
+}
+
+#[test]
 fn a_capture_waits_for_a_held_commit_and_asks_for_its_frame() {
     let (mut painter, mut main) = detached();
     main.outbox.publish_frame(document().commit());
@@ -147,6 +169,21 @@ fn a_capture_waits_for_a_held_commit_and_asks_for_its_frame() {
     main.outbox.begin_frame_serviced(seq);
     main.outbox.publish_frame(document().commit());
     assert!(!painter.awaits_pictures());
+}
+
+#[test]
+fn a_painter_whose_view_is_gone_awaits_no_held_commit() {
+    let (mut painter, main) = detached();
+    main.outbox.publish_frame(document().commit());
+    main.outbox.set_commit_held(true);
+    assert!(painter.awaits_pictures());
+
+    drop(main);
+    assert!(
+        !painter.awaits_pictures(),
+        "no frame post can commit what a view that is gone held"
+    );
+    assert!(!painter.is_animating());
 }
 
 const STILL_IMAGE_PAGE: &str = r"

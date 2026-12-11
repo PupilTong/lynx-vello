@@ -27,8 +27,10 @@
 //! posted only from a vsync, so while a frame is owed that loop wakes itself
 //! once per refresh period of the window's monitor and calls vsync there.
 //!
-//! A screenshot is taken on a later turn: as the headless one does, it waits
-//! until the painter awaits no picture and no held commit, ten seconds at most.
+//! A screenshot waits, as the headless one does, until the painter awaits no
+//! picture and no held commit, ten seconds at most, and the console commands
+//! after it wait behind it (a `quit` drops no shot); that queue reaches the
+//! application through a trait, so its tests need no window.
 //!
 //! Accessibility: an `accesskit_winit` adapter, created while the window is
 //! still hidden, hands the view's tree to `AppKit`. An initial tree request
@@ -48,7 +50,7 @@
 //! locked screen shows no window, so that wait has a limit.
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -104,6 +106,129 @@ const WHEEL_LINE_CSS_PX: f32 = 40.0;
 const VISIBLE_WITHIN: Duration = Duration::from_secs(10);
 
 const PICTURES_WITHIN: Duration = Duration::from_secs(10);
+
+#[derive(Debug, Default)]
+struct ConsoleQueue {
+    screenshots: VecDeque<(PathBuf, Instant)>,
+    held: VecDeque<Command>,
+}
+
+#[derive(Debug)]
+enum ConsoleTurn {
+    Idle,
+    Wait(Instant),
+    Screenshot(PathBuf),
+    Command(Command),
+}
+
+trait ConsoleHost {
+    fn now(&self) -> Instant;
+
+    fn exiting(&self) -> bool;
+
+    fn awaits_pictures(&mut self) -> bool;
+
+    fn take_screenshot(&mut self, path: &Path);
+
+    fn run(&mut self, command: Command) -> Option<PathBuf>;
+}
+
+impl ConsoleQueue {
+    fn accept(&mut self, command: Command) -> Option<Command> {
+        if self.screenshots.is_empty() && self.held.is_empty() {
+            return Some(command);
+        }
+        self.held.push_back(command);
+        None
+    }
+
+    fn queue_screenshot(&mut self, path: PathBuf, deadline: Instant) {
+        self.screenshots.push_back((path, deadline));
+    }
+
+    fn next(&mut self, now: Instant, awaits_pictures: impl FnOnce() -> bool) -> ConsoleTurn {
+        if let Some(&(_, deadline)) = self.screenshots.front() {
+            if now < deadline && awaits_pictures() {
+                return ConsoleTurn::Wait(deadline);
+            }
+            return self
+                .screenshots
+                .pop_front()
+                .map_or(ConsoleTurn::Idle, |(path, _)| ConsoleTurn::Screenshot(path));
+        }
+        self.held
+            .pop_front()
+            .map_or(ConsoleTurn::Idle, ConsoleTurn::Command)
+    }
+
+    fn drain_screenshots(&mut self) -> impl Iterator<Item = PathBuf> + '_ {
+        let held = self.held.drain(..).filter_map(|command| {
+            if let Command::Screenshot(path) = command {
+                Some(path)
+            } else {
+                None
+            }
+        });
+        self.screenshots.drain(..).map(|(path, _)| path).chain(held)
+    }
+
+    fn receive(&mut self, host: &mut impl ConsoleHost, command: Command) {
+        if let Some(command) = self.accept(command) {
+            self.run(host, command);
+        }
+    }
+
+    fn run(&mut self, host: &mut impl ConsoleHost, command: Command) {
+        if let Some(path) = host.run(command) {
+            let deadline = host.now() + PICTURES_WITHIN;
+            self.queue_screenshot(path, deadline);
+        }
+    }
+
+    fn serve(&mut self, host: &mut impl ConsoleHost) -> Option<Instant> {
+        while !host.exiting() {
+            let now = host.now();
+            match self.next(now, || host.awaits_pictures()) {
+                ConsoleTurn::Idle => return None,
+                ConsoleTurn::Wait(deadline) => return Some(deadline),
+                ConsoleTurn::Screenshot(path) => host.take_screenshot(&path),
+                ConsoleTurn::Command(command) => self.run(host, command),
+            }
+        }
+        None
+    }
+}
+
+struct HeadedConsole<'a> {
+    application: &'a mut MacApplication,
+    event_loop: &'a ActiveEventLoop,
+}
+
+impl ConsoleHost for HeadedConsole<'_> {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    fn exiting(&self) -> bool {
+        self.event_loop.exiting()
+    }
+
+    fn awaits_pictures(&mut self) -> bool {
+        self.application
+            .painter
+            .as_mut()
+            .is_some_and(Painter::awaits_pictures)
+    }
+
+    fn take_screenshot(&mut self, path: &Path) {
+        self.application.take_screenshot(path);
+        self.application.console.prompt();
+    }
+
+    fn run(&mut self, command: Command) -> Option<PathBuf> {
+        self.application.command(self.event_loop, command)
+    }
+}
 
 pub(crate) fn run(start: Page, options: &Options, meter: Option<Meter>) -> Result<(), CliError> {
     let event_loop = EventLoop::<UserEvent>::with_user_event()
@@ -169,7 +294,7 @@ struct MacApplication {
     preload_scripts: Vec<String>,
     vsync: Option<DisplayLink>,
     timer_vsync: TimerVsync,
-    screenshots: VecDeque<(PathBuf, Instant)>,
+    console_queue: ConsoleQueue,
     painter: Option<Painter>,
     view: Option<LynxView<ViewResources>>,
     device: Option<DeviceSize>,
@@ -227,7 +352,7 @@ impl MacApplication {
             preload_scripts: options.preload_scripts.clone(),
             vsync: None,
             timer_vsync: TimerVsync::default(),
-            screenshots: VecDeque::new(),
+            console_queue: ConsoleQueue::default(),
             painter: None,
             view: None,
             device: None,
@@ -407,7 +532,7 @@ impl MacApplication {
         view.set_device_size(device).map_err(CliError::Engine)
     }
 
-    fn command(&mut self, event_loop: &ActiveEventLoop, command: Command) {
+    fn command(&mut self, event_loop: &ActiveEventLoop, command: Command) -> Option<PathBuf> {
         match command {
             Command::Continue => {
                 println!("Continuing with display vsync.");
@@ -424,7 +549,12 @@ impl MacApplication {
                 }
                 println!("Rendering one frame.");
             }
-            Command::Screenshot(path) => self.screenshot(path),
+            Command::Screenshot(path) => {
+                if self.painter.is_some() {
+                    return Some(path);
+                }
+                eprintln!("bobcat: no window yet to capture");
+            }
             Command::SetVsync(_) => {
                 eprintln!(
                     "bobcat: `set vsync` controls the synthetic headless clock; headed mode uses \
@@ -485,7 +615,7 @@ impl MacApplication {
                     if let Some(painter) = &self.painter {
                         painter.refresh();
                     }
-                    return;
+                    return None;
                 }
                 println!("{}", self.accessibility.describe());
             }
@@ -502,38 +632,38 @@ impl MacApplication {
             Command::Invalid(message) => eprintln!("bobcat: {message}"),
         }
         self.console.prompt();
-    }
-
-    fn screenshot(&mut self, path: PathBuf) {
-        if self.painter.is_none() {
-            eprintln!("bobcat: no window yet to capture");
-            return;
-        }
-        self.screenshots
-            .push_back((path, Instant::now() + PICTURES_WITHIN));
-    }
-
-    fn take_screenshots(&mut self) -> Option<Instant> {
-        let Some(painter) = self.painter.as_mut() else {
-            self.screenshots.clear();
-            return None;
-        };
-        while let Some(&(_, deadline)) = self.screenshots.front() {
-            if Instant::now() < deadline && painter.awaits_pictures() {
-                return Some(deadline);
-            }
-            let Some((path, _)) = self.screenshots.pop_front() else {
-                break;
-            };
-            let saved = painter
-                .capture()
-                .map_err(CliError::Engine)
-                .and_then(|shot| save_screenshot(&path, shot.size, &shot.pixels));
-            if let Err(error) = saved {
-                eprintln!("bobcat: {error}");
-            }
-        }
         None
+    }
+
+    fn with_console<T>(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        serve: impl FnOnce(&mut ConsoleQueue, &mut HeadedConsole<'_>) -> T,
+    ) -> T {
+        let mut queue = std::mem::take(&mut self.console_queue);
+        let served = serve(
+            &mut queue,
+            &mut HeadedConsole {
+                application: self,
+                event_loop,
+            },
+        );
+        self.console_queue = queue;
+        served
+    }
+
+    fn take_screenshot(&mut self, path: &Path) {
+        let Some(painter) = self.painter.as_mut() else {
+            eprintln!("bobcat: no window to capture");
+            return;
+        };
+        let saved = painter
+            .capture()
+            .map_err(CliError::Engine)
+            .and_then(|shot| save_screenshot(path, shot.size, &shot.pixels));
+        if let Err(error) = saved {
+            eprintln!("bobcat: {error}");
+        }
     }
 
     fn vsync_from_timer(&mut self) {
@@ -911,7 +1041,11 @@ impl ApplicationHandler<UserEvent> for MacApplication {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
-            UserEvent::Command(command) => self.command(event_loop, command),
+            UserEvent::Command(command) => {
+                self.with_console(event_loop, |queue, console| {
+                    queue.receive(console, command);
+                });
+            }
             UserEvent::Pump => {}
             UserEvent::Vsync => {
                 if let Some(painter) = self.painter.as_mut() {
@@ -948,7 +1082,10 @@ impl ApplicationHandler<UserEvent> for MacApplication {
         self.flush_ime();
         self.vsync_from_timer();
         self.serve(event_loop);
-        let screenshot = self.take_screenshots();
+        let screenshot = self.with_console(event_loop, |queue, console| queue.serve(console));
+        if event_loop.exiting() {
+            return;
+        }
         let owed = self.painter.as_ref().is_some_and(Painter::owes_frame);
         let vsync = match self.vsync.as_mut() {
             Some(link) => {
@@ -964,6 +1101,15 @@ impl ApplicationHandler<UserEvent> for MacApplication {
                 .min()
                 .map_or(ControlFlow::Wait, ControlFlow::WaitUntil),
         );
+    }
+
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        for path in self.console_queue.drain_screenshots() {
+            eprintln!(
+                "bobcat: exiting before the screenshot to {} was taken",
+                path.display()
+            );
+        }
     }
 }
 
@@ -1025,6 +1171,202 @@ fn viewport_metrics(size: PhysicalSize<u32>, scale_factor: f64) -> (f32, f32, f3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn shot(name: &str) -> PathBuf {
+        PathBuf::from(name)
+    }
+
+    #[test]
+    fn a_command_with_nothing_queued_runs_at_once() {
+        let mut queue = ConsoleQueue::default();
+        assert!(matches!(queue.accept(Command::Quit), Some(Command::Quit)));
+        assert!(matches!(
+            queue.next(Instant::now(), || true),
+            ConsoleTurn::Idle
+        ));
+    }
+
+    #[test]
+    fn commands_after_a_screenshot_run_once_it_is_taken() {
+        let start = Instant::now();
+        let mut queue = ConsoleQueue::default();
+        queue.queue_screenshot(shot("a.png"), start + PICTURES_WITHIN);
+        assert!(queue.accept(Command::Tap(1.0, 2.0)).is_none());
+        assert!(queue.accept(Command::Quit).is_none());
+
+        assert!(matches!(
+            queue.next(start, || true),
+            ConsoleTurn::Wait(deadline) if deadline == start + PICTURES_WITHIN
+        ));
+        assert!(matches!(
+            queue.next(start, || false),
+            ConsoleTurn::Screenshot(path) if path == shot("a.png")
+        ));
+        assert!(matches!(
+            queue.next(start, || true),
+            ConsoleTurn::Command(Command::Tap(..))
+        ));
+        assert!(matches!(
+            queue.next(start, || true),
+            ConsoleTurn::Command(Command::Quit)
+        ));
+        assert!(matches!(queue.next(start, || true), ConsoleTurn::Idle));
+    }
+
+    #[test]
+    fn a_screenshot_is_taken_at_its_deadline_whatever_is_awaited() {
+        let start = Instant::now();
+        let mut queue = ConsoleQueue::default();
+        queue.queue_screenshot(shot("a.png"), start + PICTURES_WITHIN);
+        assert!(queue.accept(Command::Quit).is_none());
+        assert!(matches!(
+            queue.next(start + PICTURES_WITHIN, || true),
+            ConsoleTurn::Screenshot(_)
+        ));
+        assert!(matches!(
+            queue.next(start + PICTURES_WITHIN, || true),
+            ConsoleTurn::Command(Command::Quit)
+        ));
+    }
+
+    #[test]
+    fn a_held_screenshot_keeps_the_commands_after_it_waiting() {
+        let start = Instant::now();
+        let mut queue = ConsoleQueue::default();
+        queue.queue_screenshot(shot("a.png"), start + PICTURES_WITHIN);
+        assert!(queue.accept(Command::Screenshot(shot("b.png"))).is_none());
+        assert!(queue.accept(Command::Tap(1.0, 2.0)).is_none());
+        assert!(matches!(
+            queue.next(start, || false),
+            ConsoleTurn::Screenshot(path) if path == shot("a.png")
+        ));
+        let ConsoleTurn::Command(Command::Screenshot(path)) = queue.next(start, || false) else {
+            panic!("the second screenshot command runs next");
+        };
+        queue.queue_screenshot(path, start + PICTURES_WITHIN);
+        assert!(
+            matches!(queue.next(start, || true), ConsoleTurn::Wait(_)),
+            "the tap waits for the second shot too"
+        );
+        assert!(matches!(
+            queue.next(start, || false),
+            ConsoleTurn::Screenshot(path) if path == shot("b.png")
+        ));
+        assert!(matches!(
+            queue.next(start, || false),
+            ConsoleTurn::Command(Command::Tap(..))
+        ));
+    }
+
+    #[test]
+    fn an_exit_hands_over_the_screenshots_not_taken() {
+        let start = Instant::now();
+        let mut queue = ConsoleQueue::default();
+        queue.queue_screenshot(shot("a.png"), start + PICTURES_WITHIN);
+        queue.queue_screenshot(shot("b.png"), start + PICTURES_WITHIN);
+        assert!(queue.accept(Command::Screenshot(shot("c.png"))).is_none());
+        assert!(queue.accept(Command::Tap(1.0, 2.0)).is_none());
+        assert!(queue.accept(Command::Screenshot(shot("d.png"))).is_none());
+        assert_eq!(
+            queue.drain_screenshots().collect::<Vec<_>>(),
+            [shot("a.png"), shot("b.png"), shot("c.png"), shot("d.png")],
+            "the queued shots, then the held screenshot commands, in their order"
+        );
+        assert!(matches!(queue.accept(Command::Quit), Some(Command::Quit)));
+    }
+
+    struct FakeConsole {
+        now: Instant,
+        awaits_pictures: bool,
+        exited: bool,
+        done: Vec<String>,
+    }
+
+    impl FakeConsole {
+        fn new() -> Self {
+            Self {
+                now: Instant::now(),
+                awaits_pictures: false,
+                exited: false,
+                done: Vec::new(),
+            }
+        }
+    }
+
+    impl ConsoleHost for FakeConsole {
+        fn now(&self) -> Instant {
+            self.now
+        }
+
+        fn exiting(&self) -> bool {
+            self.exited
+        }
+
+        fn awaits_pictures(&mut self) -> bool {
+            self.awaits_pictures
+        }
+
+        fn take_screenshot(&mut self, path: &Path) {
+            self.done.push(format!("shot {}", path.display()));
+        }
+
+        fn run(&mut self, command: Command) -> Option<PathBuf> {
+            match command {
+                Command::Screenshot(path) => return Some(path),
+                Command::Quit => self.exited = true,
+                _ => {}
+            }
+            self.done.push(format!("{command:?}"));
+            None
+        }
+    }
+
+    #[test]
+    fn a_quit_after_a_screenshot_exits_once_the_shot_is_taken() {
+        let mut console = FakeConsole::new();
+        let mut queue = ConsoleQueue::default();
+        console.awaits_pictures = true;
+        queue.receive(&mut console, Command::Screenshot(shot("a.png")));
+        queue.receive(&mut console, Command::Quit);
+        queue.receive(&mut console, Command::Tap(1.0, 2.0));
+        assert_eq!(
+            queue.serve(&mut console),
+            Some(console.now + PICTURES_WITHIN)
+        );
+        assert!(console.done.is_empty(), "the quit waits for the shot");
+        assert!(!console.exited);
+
+        console.awaits_pictures = false;
+        assert_eq!(queue.serve(&mut console), None);
+        assert_eq!(
+            console.done,
+            ["shot a.png", "Quit"],
+            "the loop exits after the shot, and the tap after the quit does not run"
+        );
+        assert!(console.exited);
+    }
+
+    #[test]
+    fn a_screenshot_command_held_behind_a_shot_waits_for_its_own_shot() {
+        let mut console = FakeConsole::new();
+        let mut queue = ConsoleQueue::default();
+        console.awaits_pictures = true;
+        queue.receive(&mut console, Command::Screenshot(shot("a.png")));
+        queue.receive(&mut console, Command::Screenshot(shot("b.png")));
+        queue.receive(&mut console, Command::Tap(1.0, 2.0));
+
+        console.now += PICTURES_WITHIN;
+        assert_eq!(
+            queue.serve(&mut console),
+            Some(console.now + PICTURES_WITHIN),
+            "the first shot was taken at its deadline, and the second waits from when it ran"
+        );
+        assert_eq!(console.done, ["shot a.png"]);
+
+        console.awaits_pictures = false;
+        assert_eq!(queue.serve(&mut console), None);
+        assert_eq!(console.done, ["shot a.png", "shot b.png", "Tap(1.0, 2.0)"]);
+    }
 
     #[test]
     fn wheel_deltas_are_normalized_to_css_pixels() {

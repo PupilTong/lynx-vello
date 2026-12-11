@@ -214,17 +214,26 @@ Landed and not to be regressed:
   delivery — holds its commit when it ran no JavaScript and applied no frame
   post (`DocumentSlot::commit_if_dirty`, `Published::commit_held`); the
   `load`/`error` the reports settled run in that delivery, before the frame
-  that shows the image (browser and web-core order). Any entry that runs
-  JavaScript, applies another command or applies a frame post commits as
-  before, with what was held. While a commit is held, script reads the
-  geometry it will show: an entry that cannot hold lays the document out in
-  `before_operation`, and one that may hold before its first listener,
-  `<svg>` read or due timer; read-back members still never lay out. The
-  painter wants a frame: a window posts it at its next `vsync` (a window host
-  calls `vsync` while `owes_frame` is true), an offscreen `post_frame`
-  carries it, and `awaits_pictures` posts it itself, each once the last post
-  sent to the attached view was serviced. An unbound view commits and holds
-  its frame as before.
+  that shows the image and before the resize, intersection and exposure
+  deliveries the image's box owes (browser and web-core order), unless any
+  entry that cannot hold (for example a timer, a `Settle`, a future's settle
+  or an `@font-face` load) is already queued ahead of that delivery: it lays
+  the document out and commits first (`crates/bobcat-core/docs/painter.md`).
+  Every other entry commits as before, with what was held: one of those that
+  ran JavaScript or applied a frame post, and every entry its caller did not
+  mark as one that may hold, a `Settle` that a sibling view's checkpoint
+  queues included. While a commit is held, script reads the geometry it will
+  show: an entry that cannot hold lays the document out in
+  `before_operation`, and one that may hold before it dispatches a name some
+  listener in the document is registered for (so before it reads the `<svg>`
+  box a `load` carries) or runs a due timer; read-back members still never
+  lay out. The painter wants a frame: a window posts it at its next `vsync`
+  (a window host calls `vsync` while `owes_frame` is true), an offscreen
+  `post_frame` carries it, and `awaits_pictures` posts it itself (`capture`
+  does not wait for it, so a host asks `awaits_pictures` first), each once
+  the last post sent to the attached view was serviced; a painter that lets
+  go of its view lets go of the held commit. An unbound view commits and
+  holds its frame as before.
 - **Only `StartupFailed` and `Panicked` end a view** (`EngineEvent::is_fatal`,
   which `LynxView::pump` ends a view on). Boot imports the entry inside a
   `try`/`catch` that raises what it caught again as an unhandled rejection, so

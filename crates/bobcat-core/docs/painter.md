@@ -156,9 +156,17 @@ image's `load` or `error`, a dialog's, an overlay's, a `<text>` layout, focus,
 a selection change) — and only when no JavaScript ran over it and it applied
 no frame post. JavaScript is a change of the runtime's checkpoint generation
 over the entry: a listener counts, and so does a timer that came due in the
-epilogue. Every other entry — one that runs JavaScript, applies another
-command or applies a frame post — commits as before, and its commit carries
-what was held. While a frame committed before the binding waits to be
+epilogue. Every other entry commits as before, and its commit carries what was
+held: one of those two that ran JavaScript or applied a frame post, and every
+entry its caller did not mark as one that may hold — the boot entries, a
+burst with any other command, a timer, a worker or BTS message, a module
+load, a future's settle, a `@font-face` load, a garbage collection, a memory
+reading, a devtools call, the resize, intersection and content-visibility
+deliveries, and a `Settle`, which the painter's metrics (its binding, a
+resize) queue and so does a checkpoint of another view's script on the same
+`bobcat-main`. With two views on one thread, then, a held commit seldom waits
+for its frame post: the other view's next script entry commits it. While a
+frame committed before the binding waits to be
 published, an entry commits and publishes rather than holds, and an unbound
 view commits and holds its frame as before. A held commit is in the view's
 `Published` as `commit_held`, which a publication clears and the page's end
@@ -173,11 +181,14 @@ does, at the hook every entry passes through before its operation
 out (`Document::layout`) before its operation, so a page update, an input
 listener, an animation-frame callback, a timer and a worker or BTS message
 read the box the held reports gave, as each did when every report committed
-in its own entry. An entry that may hold defers that layout to its first
-script: a listener for the event it dispatches, the `<svg>` box a `load`
-carries, or a timer that came due in its epilogue; a burst and a delivery no
-script hears lay nothing out, which is what keeps a burst of reports one
-layout. An entry that cannot hold commits at its end, so its layout ahead
+in its own entry. An entry that may hold defers that layout until it
+dispatches an event whose name some listener in the document is registered
+for, before the dispatch and before it reads the `<svg>` box a `load` carries,
+or until a timer came due in its epilogue. A burst, and a delivery of events
+no listener in the document is registered for, lay nothing out, which is what
+keeps a burst of reports one layout; the test is the name, not the event's
+path, so one `load` listener anywhere in the page makes every image's delivery
+lay out. An entry that cannot hold commits at its end, so its layout ahead
 repeats work only where its own operation changes the layout again.
 
 While a commit is held the painter wants a frame: `is_animating` is true, and
@@ -188,21 +199,32 @@ from a turn of its own about once per display period (`bobcat-cli`'s macOS
 host without a display link); an offscreen painter's next `post_frame`
 carries it, and a headless host that asks `is_animating` posts one.
 `awaits_pictures` is true while a commit is held and posts that frame
-itself. Both post only once the last post the painter sent to the view it is
-attached to has been serviced, so one is outstanding at most; the count is
-the attached view's because each view counts the posts it serviced from zero
-and a painter moves between views (`bobcat-wasm` attaches one painter to
-every page it loads). So a capture neither reads a frame older than the
-document nor waits for a frame its host will not post. **Occlusion defers a
-held commit**: an occluded window owes no frame and its `vsync` does nothing,
-so the commit, and the work done at commit — resize, intersection and
-`<text>` layout events, exposure, `request_wanted_images` — waits until the
-window is visible again or another entry commits; a capture's
-`awaits_pictures` still posts the frame.
+itself. Each posts only once the last post the painter sent to the view it
+is attached to has been serviced, so one is outstanding at most; the count
+is the attached view's because each view counts the posts it serviced from
+zero and a painter moves between views (`bobcat-wasm` attaches one painter
+to every page it loads). So a host that takes its turns until
+`awaits_pictures` is false before it captures, as the CLI and
+`bobcat-server` do, neither reads a frame older than the document nor waits
+for a frame it will not post. `capture` itself does not wait for a held
+commit and is not refused for one — it reads the frame the painter adopted —
+because the test harnesses capture right after a frame post of their own
+without asking, and a refusal for a held commit would fail them whenever an
+image report reached main in between. A held
+commit is the attached view's: a painter that lets go of its view, by
+`detach` or because the view is gone, wants no frame and awaits nothing for
+it. **Occlusion defers a held commit**: an occluded window owes no frame and
+its `vsync` does nothing, so the commit, and the work done at commit —
+resize, intersection and `<text>` layout events, exposure,
+`request_wanted_images` — waits until the window is visible again or another
+entry commits; `awaits_pictures` still posts the frame. `bobcat-wasm` occludes its painter
+while the canvas's document is hidden, because a browser gives a hidden
+document's Workers no animation frames.
 
 The `load` and `error` the reports settled are not held with the commit:
-they are delivered by the component-event entry right after, before the frame
-that shows the image. That is the order of the browser and of web-core. In
+they are delivered by the component-event entry the burst's epilogue posts,
+before the frame that shows the image unless another entry commits in
+between (below). That is the order of the browser and of web-core. In
 HTML's "update the image data" the task that ends the fetch (a DOM
 manipulation task for an image already available) sets the request
 completely available and fires `load`, and "update the rendering" paints at
@@ -213,6 +235,32 @@ and its capture listener runs the MTS handler there and posts the BTS's
 listener's changes are committed with the image by its own entry, because
 that entry runs JavaScript, and the listener runs after the deferred layout
 above, so a handler that measures reads the box the held commit will show.
+The resize, intersection and exposure deliveries the reports' boxes owe
+(`layoutchange`, an `IntersectionObserver`'s callback, `uiappear` and
+`uidisappear`) are found by the epilogue of an entry that has laid those
+boxes out — the delivery, when it laid out for a listener, or the entry that
+commits — and run in entries of their own after it, so they come after the
+`load`, as a browser runs its resize and intersection observers in the
+rendering update that follows the `load` task (web-core's `layoutchange` is a
+`ResizeObserver` and its exposure an `IntersectionObserver`). A report whose
+own entry commits instead — a burst that carries another command, or one in
+which script ran — has them posted by that entry's epilogue, ahead of its
+`load`.
+In a third case the image is shown before its `load` runs: any entry that
+cannot hold and is already queued behind the burst, ahead of the delivery
+that dispatches the `load`, runs first, lays the document out and commits
+what was held, and the listener's change follows as a commit of its own. Such
+an entry is, for example, a resize, intersection or content-visibility
+delivery an entry before the burst posted, a `Settle` (the painter's metrics,
+a sibling view's checkpoint), or a timer, a worker message, a module load, a
+future's settle, an `@font-face` load, a deferred garbage collection, a
+memory reading or a devtools call queued behind the burst before it ran. A
+component-event delivery is not one: while one is queued the burst posts
+none, and the queued one dispatches the `load`. The resize,
+intersection and exposure deliveries that entry finds for the boxes it laid
+out are posted behind the `load`'s delivery and run after the `load`, unless
+a delivery of the same kind is already queued between the two: that one is
+not posted again, and it delivers them ahead of the `load`.
 Native Lynx differs: it sets the bitmap on the platform view and then sends
 `load` to the JavaScript thread
 (`lynx/platform/darwin/ios/lynx/ui/image/LynxUIImage.mm:820-878`).

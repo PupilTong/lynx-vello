@@ -7,6 +7,16 @@
 //! the JSON object Lynx native's `onPerformanceEvent` hands a host
 //! ([`PerformanceEntry::write_lynx_json`]) and crosses as one string that the
 //! facade parses.
+//!
+//! The canvas's document visibility is the painter's occlusion
+//! (`setOccluded`). A browser gives a hidden document's Workers no animation
+//! frames, so the Render Worker waits for none while the document is hidden
+//! (`js/display-frame.ts`). Its page loops pass each state once, before a
+//! pump, so a load waiting in the request queue does not delay it, and
+//! showing the document ends a loop's wait for an engine event. An occluded
+//! painter draws nothing and owes no frame, and what it owes waits for the
+//! page to be shown, as it does for an occluded native window. A painter a
+//! later load builds takes the stored occlusion.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -126,6 +136,11 @@ impl Future for EventWait {
 }
 
 #[wasm_bindgen]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "four independent facts: a host is focused, the boot finished, the document is \
+              hidden, the renderer is disposed"
+)]
 pub struct BobcatRenderer {
     painter: Option<Painter<BrowserFrame>>,
     view: Option<LynxView<ViewResources<BrowserPlatform>>>,
@@ -154,6 +169,7 @@ pub struct BobcatRenderer {
     performance_json: String,
     group: Option<LynxGroup>,
     script_finished: bool,
+    occluded: bool,
     disposed: bool,
 }
 
@@ -282,6 +298,7 @@ impl BobcatRenderer {
                 on_performance,
                 performance_json: String::new(),
                 script_finished: false,
+                occluded: false,
                 disposed: false,
             })
         }
@@ -573,6 +590,17 @@ impl BobcatRenderer {
         }
     }
 
+    #[wasm_bindgen(js_name = setOccluded)]
+    pub fn set_occluded(&mut self, occluded: bool) -> Result<(), JsValue> {
+        self.ensure_running()?;
+        self.occluded = occluded;
+        if let Some(painter) = self.painter.as_mut() {
+            painter.set_occluded(occluded);
+        }
+        self.events.request_event();
+        Ok(())
+    }
+
     #[wasm_bindgen(js_name = dispatchPointer)]
     #[allow(
         clippy::too_many_arguments,
@@ -777,16 +805,16 @@ impl BobcatRenderer {
             .is_none_or(Painter::<BrowserFrame>::has_failed)
         {
             drop(self.painter.take());
-            self.painter = Some(
-                Painter::with_platform_frames(
-                    DrawTarget::window(WindowTarget::OffscreenCanvas(self.canvas.clone())),
-                    self.width,
-                    self.height,
-                    self.device_pixel_ratio,
-                )
-                .await
-                .map_err(js_error)?,
-            );
+            let mut painter = Painter::with_platform_frames(
+                DrawTarget::window(WindowTarget::OffscreenCanvas(self.canvas.clone())),
+                self.width,
+                self.height,
+                self.device_pixel_ratio,
+            )
+            .await
+            .map_err(js_error)?;
+            painter.set_occluded(self.occluded);
+            self.painter = Some(painter);
         }
         let next_resources = self.resources.new_scope();
         let resources = mem::replace(&mut self.resources, next_resources);
