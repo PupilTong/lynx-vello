@@ -47,15 +47,21 @@ order: the response URL is copied and the text compiled (under that URL, in a
 wrapper of the caller's parameter list), JSON-parsed, or copied into the
 realm's own source table and compiled as a module *before* anything of the
 file is evaluated, which is the first point author code can run and so the
-first point another load can replace the buffers the host lent. A module is
-linked during that compile, so the imports it pulls in are loaded — each
-through the same borrowed-until-the-next-load host callback — before its own
-evaluation starts. A module whose evaluation throws fails the load with that
-throw and leaves no rejection behind: QuickJS runs every module body as an
-async function, so the throw rejects that body's promise, each failing
-module's on the path and the evaluation promise, and the shim forgets every
-rejection the evaluation recorded with the thrown value
-(`qjs_rejections_forget_since`), so a caller that catches it has handled it.
+first point another load can reach the host. What the host callback answers
+is parked on the realm and lent to the shim until the shim releases it
+(`QjsRequireRelease`): a module's text and bytecode once they are copied into
+the source table, a CommonJS or JSON file's once it is compiled or parsed, in
+every case before anything of the file runs. The release drops the parked
+text, module bytecode and cached bytes, so the realm keeps none of them while
+the file runs. A module is linked during that compile, so the imports it
+pulls in are loaded — each through the same host callback, each answer
+released once it is copied — before its own evaluation starts. A module
+whose evaluation throws fails the load with that throw and leaves no
+rejection behind: QuickJS runs every module body as an async function, so
+the throw rejects that body's promise, each failing module's on the path
+and the evaluation promise, and the shim forgets every rejection the
+evaluation recorded with the thrown value (`qjs_rejections_forget_since`),
+so a caller that catches it has handled it.
 A realm keeps its copy of a module's text, whether `complete_module` or a
 synchronous load put it there, only until it has made the module: a realm
 compiles a source once, so the shim frees the text then, and a flag, not the

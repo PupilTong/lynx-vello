@@ -312,11 +312,14 @@ enum QjsRequiredKind {
     QJS_REQUIRED_MODULE_BYTECODE = 4,
 };
 
-/* One synchronous source load. The host fills either the three source fields
-   or `error`, and keeps owning both: the buffers are borrowed until the
-   callback is entered again, which a load started from a file's own text
-   does, so C copies the URL and compiles or parses the text before it runs
-   anything of that file's. */
+/* One synchronous source load. The host fills either the source fields or
+   `error`, and keeps owning both. A successful answer is lent until C calls
+   the loader's release (`QjsRequireRelease`), which it does as soon as it
+   has copied the URL and compiled, parsed or copied the text and the
+   bytecode it reads: before it runs anything of that file's, and so before
+   a load started from the file's own text enters the callback again.
+   `error` is lent until the callback is entered again, and C copies it into
+   the exception it throws at once. */
 typedef struct QjsRequiredSource {
     const char *url;
     const uint8_t *text;
@@ -338,6 +341,11 @@ typedef struct QjsRequiredSource {
    import being linked inline, which no list was asked for. */
 typedef int QjsRequireLoad(void *opaque, const char *url,
                            const char *parameters, QjsRequiredSource *source);
+
+/* Ends the loan of the last successful answer: C reads nothing of it after
+   this call. Called once for each successful answer, and never after a
+   failed one, whose loader may have released the realm. */
+typedef void QjsRequireRelease(void *opaque);
 
 /* What a compile left in a realm's compiled queue. */
 enum QjsCompiledKind {
@@ -379,6 +387,7 @@ struct QjsContext {
     QjsModuleNormalize *normalize;
     void *normalize_opaque;
     QjsRequireLoad *require_load;
+    QjsRequireRelease *require_release;
     void *require_opaque;
     /* Inline linking: while it is raised, an import this realm meets is
        resolved through the synchronous loader instead of being deferred to
@@ -1278,26 +1287,33 @@ int qjs_context_complete_module_code(QjsContext *context, const char *name,
    text, with `bytecode` to read in its place and `capture` as
    `qjs_context_complete_module_code` takes them, or module bytecode the host
    vouches for, which is a strict source with no text and takes neither. Same
-   statuses as that completion. */
+   statuses as that completion. `loaded` and `bytecode` are the host's loan,
+   which is released here whatever the status: the source table holds the
+   copies. */
 static int qjs_complete_required(QjsContext *context, const char *name,
                                  const QjsRequiredSource *loaded,
                                  const uint8_t *bytecode,
                                  size_t bytecode_length, int capture) {
+    int status;
+
     if (loaded->kind == QJS_REQUIRED_MODULE_BYTECODE) {
-        return qjs_context_complete_module_code(
+        status = qjs_context_complete_module_code(
             context, name, loaded->url, (const uint8_t *)"", 0, loaded->text,
             loaded->text_length, 0, 1);
+    } else {
+        status = qjs_context_complete_module_code(
+            context, name, loaded->url, loaded->text, loaded->text_length,
+            bytecode, bytecode_length, capture, 0);
     }
-    return qjs_context_complete_module_code(
-        context, name, loaded->url, loaded->text, loaded->text_length,
-        bytecode, bytecode_length, capture, 0);
+    context->require_release(context->require_opaque);
+    return status;
 }
 
 /* Loads one import's source through the host's synchronous loader and copies
    it into this realm.
 
-   The copy is the point: the host lends its buffers only until the next
-   load, and compiling this source is what starts the next one. Bytecode the
+   The copy is the point: the host lends its buffers only until the copy is
+   made, and compiling this source is what starts the next load. Bytecode the
    host answers with is copied with the text, when it is a module's: an
    import is linked as a module whatever the host says it is, so a CommonJS
    wrapper's bytecode is of no use here, and the text compiles with its
@@ -2479,12 +2495,13 @@ static JSValue qjs_require_instance(QjsContext *context,
 /* Compiles one loaded source as an ES module, links it inline and evaluates
    it, for a `require` that has just had its text.
 
-   Everything the host lent is copied or compiled before any body runs: the
-   text and the response URL go into this realm's own source table first, and
-   the compile — linked, so every import in the graph is resolved through the
-   same synchronous loader, recursively — is finished before `JS_EvalFunction`
-   starts the first body. `bytecode` and `capture` go into the source table
-   with the text, as `qjs_context_complete_module_code` takes them. */
+   Everything the host lent is copied before any body runs: the text and the
+   response URL go into this realm's own source table first, which ends the
+   host's loan (`qjs_complete_required`), and the compile — linked, so every
+   import in the graph is resolved through the same synchronous loader,
+   recursively — is finished before `JS_EvalFunction` starts the first body.
+   `bytecode` and `capture` go into the source table with the text, as
+   `qjs_context_complete_module_code` takes them. */
 static JSValue qjs_require_module(QjsContext *context, const char *requested,
                                   const QjsRequiredSource *loaded,
                                   const uint8_t *bytecode,
@@ -2575,17 +2592,18 @@ static JSValue qjs_require_module(QjsContext *context, const char *requested,
    the engine.
 
    The order of what it does is the whole remaining lifetime invariant. The
-   host keeps owning the buffers it filled in, and lends them only until the
-   next load: so the response URL is copied into a string and the text is
-   compiled, parsed or copied into this realm's source table *before*
-   anything of the file runs — for a CommonJS file that is `JS_EvalFunction`,
-   since text closing the wrapper early leaves statements in the enclosing
-   script, and for a module it is the same call, after a compile that has
-   already loaded every import in the graph. Nothing borrowed is read past
-   that point.
+   host keeps owning the buffers it filled in, and lends them until this load
+   releases them, which it does *before* anything of the file runs: the
+   response URL is copied into a string and the text is compiled, parsed or
+   copied into this realm's source table first. For a CommonJS file what
+   runs it is `JS_EvalFunction`, since text closing the wrapper early leaves
+   statements in the enclosing script, and for a module it is the same call,
+   after a compile that has already loaded every import in the graph. Every
+   path out of a load the host answered goes through the release, and
+   nothing borrowed is read past it.
 
    Bytecode the host answers with is borrowed on the same terms and read on
-   the same side of that point. A CommonJS wrapper's is read with
+   the same side of the release. A CommonJS wrapper's is read with
    `JS_ReadObject`, which copies what it keeps, in place of compiling the
    text, and makes the load CommonJS without detection; a module's is copied
    into the source table with the text. Bytes that cannot be read, or that
@@ -2688,12 +2706,14 @@ static JSValue qjs_load_module_sync(JSContext *raw, JSValueConst this_value,
            wants a terminated buffer, and the text the host lends is not one.
            The copy it needs is the copy the load needs anyway. */
         if (loaded.text_length == SIZE_MAX) {
+            context->require_release(context->require_opaque);
             JS_FreeCString(raw, url);
             JS_FreeCString(raw, parameters);
             return JS_ThrowOutOfMemory(raw);
         }
         terminated = malloc(loaded.text_length + 1);
         if (terminated == NULL) {
+            context->require_release(context->require_opaque);
             JS_FreeCString(raw, url);
             JS_FreeCString(raw, parameters);
             return JS_ThrowOutOfMemory(raw);
@@ -2719,6 +2739,7 @@ static JSValue qjs_load_module_sync(JSContext *raw, JSValueConst this_value,
     JS_FreeCString(raw, url);
     response = JS_NewString(raw, loaded.url);
     if (JS_IsException(response)) {
+        context->require_release(context->require_opaque);
         JS_FreeValue(raw, value);
         JS_FreeCString(raw, parameters);
         free(terminated);
@@ -2735,6 +2756,7 @@ static JSValue qjs_load_module_sync(JSContext *raw, JSValueConst this_value,
                         value);
         }
     }
+    context->require_release(context->require_opaque);
     JS_FreeCString(raw, parameters);
     free(terminated);
     if (JS_IsException(value)) {
@@ -2742,7 +2764,6 @@ static JSValue qjs_load_module_sync(JSContext *raw, JSValueConst this_value,
         return JS_EXCEPTION;
     }
     if (kind != QJS_REQUIRED_JSON) {
-        /* Nothing the host lent is read past here. */
         value = JS_EvalFunction(raw, value);
         if (JS_IsException(value)) {
             JS_FreeValue(raw, response);
@@ -2762,6 +2783,7 @@ int qjs_context_register_synchronous_loader(QjsContext *context,
                                            const char *name,
                                            const char *export_name,
                                            QjsRequireLoad *load,
+                                           QjsRequireRelease *release,
                                            void *opaque) {
     JSValue function;
     int status;
@@ -2778,6 +2800,7 @@ int qjs_context_register_synchronous_loader(QjsContext *context,
     JS_FreeValue(context->raw, function);
     if (status == 0) {
         context->require_load = load;
+        context->require_release = release;
         context->require_opaque = opaque;
     }
     return status;
