@@ -23,31 +23,28 @@ minimumReleaseAgeExclude:
 minimumReleaseAgeStrict: false
 
 catalog:
-  # `@lynx-js/react`, `react-rsbuild-plugin`, `template-webpack-plugin` and
-  # `web-core` are the canary builds of lynx-stack commit 02b6e1d2. They carry
-  # lynx-family/lynx-stack#4138, whose encoder writes CSS custom sections as
-  # the `.web.bundle` section 7 (`CustomSectionsStyleInfo`); #4142, which keeps
-  # a section-assembled bundle's `CSS` section there too (a lazy bundle on the
-  # `lynx.fetchBundle` path); and #4066, which delivers the main-thread worklet
-  # runtime through the module graph, so a lazy bundle carries its own. Return
-  # to registry versions once a release carries all three.
-  "@lynx-js/config-rsbuild-plugin": "0.2.3"
+  "@lynx-js/config-rsbuild-plugin": "0.3.1"
+  # Held at 0.4.2. From 0.6.1 its loader (`externals-loading-webpack-plugin`
+  # 0.5.0, lynx-family/lynx-stack#4409) looks an external bundle's background
+  # section up through `lynx.getCustomSectionSync("__sectionMap", url)`,
+  # which the engine's background `lynx` does not provide, so the web-core
+  # e2e `external-bundle` card fails to load its library.
   "@lynx-js/external-bundle-rsbuild-plugin": "0.4.2"
   "@lynx-js/gesture-runtime": "2.1.3"
-  "@lynx-js/lynx-bundle-rslib-config": "0.8.1"
+  "@lynx-js/lynx-bundle-rslib-config": "0.9.1"
   "@lynx-js/lynx-core": "0.1.4"
-  "@lynx-js/motion": "0.0.6"
-  "@lynx-js/preact-devtools": "5.0.1-20260827072047-5f77e12"
-  "@lynx-js/qrcode-rsbuild-plugin": "0.7.2"
-  "@lynx-js/react": "npm:@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2"
-  "@lynx-js/react-rsbuild-plugin": "npm:@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2"
-  "@lynx-js/react-umd": "0.126.1"
-  "@lynx-js/rsbuild-plugin": "0.1.2"
-  "@lynx-js/tailwind-preset": "0.5.1"
-  "@lynx-js/template-webpack-plugin": "npm:@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2"
-  "@lynx-js/types": "4.2.1"
-  "@lynx-js/web-core": "npm:@lynx-js/web-core-canary@0.26.4-canary-20261014-02b6e1d2"
-  "@lynx-js/web-elements": "0.12.11"
+  "@lynx-js/motion": "0.0.9"
+  "@lynx-js/preact-devtools": "5.0.1-20261123125323-a3af24e"
+  "@lynx-js/qrcode-rsbuild-plugin": "0.7.5"
+  "@lynx-js/react": "0.129.6"
+  "@lynx-js/react-rsbuild-plugin": "0.22.6"
+  "@lynx-js/react-umd": "0.129.6"
+  "@lynx-js/rsbuild-plugin": "0.3.0"
+  "@lynx-js/tailwind-preset": "0.6.0"
+  "@lynx-js/template-webpack-plugin": "0.16.11"
+  "@lynx-js/types": "4.4.2"
+  "@lynx-js/web-core": "0.28.0"
+  "@lynx-js/web-elements": "0.12.21"
   "@rsbuild/core": "2.3.10"
   # Node 24's types: CI runs Node 24 and the `engines` field of package.json
   # allows ^22.18 || ^24, so the 25.x and 26.x types would describe APIs
