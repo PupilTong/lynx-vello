@@ -2540,7 +2540,8 @@ consequential choice about whether to follow the spec or the quirk.
   after handing it to `enqueueComponent`
   (`.../web-core/ts/client/mainthread/elementAPIs/createElementAPI.ts:461-499`);
   it keeps no virtualization of its own. This engine services the same batch
-  over the `childElementIds`, `insertBefore` and `removeElement` host members
+  over the `childElementIds`, `createPlaceholders`, `removeElement` and
+  `releaseElement` host members
   (`packages/bobcat-element/src/element-papi.ts`, `updateListInfo`), with
   placeholders standing in for cells not built yet (the entry below), so a
   list's children are real elements under every layout mode and what is left

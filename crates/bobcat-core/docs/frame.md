@@ -42,9 +42,10 @@ named shadow root (`style::add_*_to_shadow`, no listed sheet settled) or, with
 no second argument, on the document after the listed sheets.
 `closeRealm()` sets the calling child's `retired` (the page realm's throws
 `the page realm cannot close itself`), so the release step frees it whoever
-refers to it; after it, the child's `dropElement` answers `undefined` without
-looking, because its handles' finalizers may still run before the realm goes
-and name nodes `resetFrame` already freed. `dropElement` of a frame host does
+refers to it; after it, the child's `dropElement` and `releaseElement`
+answer `undefined` without looking, because its handles' finalizers and its
+list batches may still run before the realm goes and name nodes `resetFrame`
+already freed. `dropElement` of a frame host does
 nothing frame-specific: its shadow tree goes with it. Nodes a closed child
 created and never attached stay until the view ends. A child's event
 registrations are filed in `terminus`'s listener table under its

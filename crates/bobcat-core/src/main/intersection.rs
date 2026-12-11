@@ -172,7 +172,7 @@ impl RealmIntersections {
     }
 }
 
-fn numbers(bytes: &[u8]) -> Option<Vec<f64>> {
+pub(crate) fn numbers(bytes: &[u8]) -> Option<Vec<f64>> {
     let (chunks, remainder) = bytes.as_chunks::<8>();
     remainder.is_empty().then(|| {
         chunks

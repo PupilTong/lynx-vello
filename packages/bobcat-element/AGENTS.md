@@ -179,6 +179,37 @@ or their estimate. On `contentvisibilityautostatechange`, revealed placeholders
 `fillAround` (and `buildCell` strips `l-list-placeholder`), detaching the
 listener once all placeholders are built (`countPlaceholders === 0`).
 
+A placeholder has no handle until script is handed it. A batch's
+placeholders come from one host call, `createPlaceholders(list, positions,
+...itemKeys)`, which creates each `list-item` with `l-list-placeholder` and
+its `item-key`, inserts it at its position (an index into the list's element
+children as the placeholders before it left them, the position the loop it
+replaced read) and answers the ids; the rarer platform info
+(`estimated-main-axis-size-px`, `full-span`, the sticky pair, the estimated
+heights) is written after it with `setAttribute`. The ids are kept per list
+in `handlelessPlaceholders`, a module map keyed by the list's node id, so
+that the registry's cleanup still finds them once the list's handle is
+gone. A handle is minted (`mintPlaceholder`, adopted into the list's child
+set) when `__GetChildren`, `__QuerySelector`/`__QuerySelectorAll`,
+`__BobcatQueryNodes` or `__BobcatHandleOf` answers the placeholder, or when
+a dispatch targets it (`firstHeldIndex`, which is how a reveal reaches the
+list's listener); from then on it is an ordinary handle, released by
+collection. A placeholder without a handle that its cell replaces (the run
+`fillAround` builds) or a batch removes is freed at once by
+`releaseElement`, which detaches and drops it and counts no removal toward
+the deferred collection, and the ones still in a list when the list's handle
+is collected go with the list: the cleanup passes their ids to
+`dropElement(list, placeholders)`. Each placeholder thus costs a set entry
+where a handle cost an object, a `WeakRef`, an index entry and a registry
+record, and a fill owes a collection only for the placeholders dispatches
+handed out, not for every cell it built. The list's first delivery is the
+exception in degree: it has no measured sibling, so it builds every revealed
+placeholder alone, and each of those was handed to its dispatch (ten in
+`a_list_frees_the_placeholders_no_handle_names_without_owing_a_collection`,
+a 100px list whose placeholders stand at `100cqh`). Item keys cross as one
+argument each, so a batch above `PLACEHOLDER_BATCH` (16384) placeholders is
+split: QuickJS refuses a call of more than 65,534 arguments.
+
 The package also owns the event half: a handle is an `EventTarget`, its
 listeners are closures filed on the handle itself under a realm-local symbol,
 and `__AddEventListener` / `__RemoveEventListener` keep the standard's
@@ -230,7 +261,11 @@ takes it out of its parent's set, and then the card's own references going
 away: the subtree's handles become unreachable together and each finalizes into
 one free. A ReactLynx list handing a recycled cell's elements between snapshot
 instances and deleting the old `__elements` array takes nothing away — those
-elements are connected, so their handles are held above them.
+elements are connected, so their handles are held above them. A list's
+placeholders are the one kind of connected element that may have no handle:
+the engine makes them and the card never names one until it is handed it, so
+`element-papi.ts` keeps their ids and frees them itself (the lazy-cell
+protocol above).
 
 The JavaScript layer deliberately does not validate handles: a foreign handle
 resolves to `undefined`, which the private native boundary rejects as a

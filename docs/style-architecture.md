@@ -133,7 +133,7 @@ CSS supplied as text.
 | `bobcat-core` | Opaque `LynxView` and `Painter`; injected resource, image-store, draw-target, and OS-input contracts; private Lynx page policy (`page` root, device construction, UA stylesheet); private engine/tree/runtime; the crate-owned QuickJS realm; the native `bobcat-internal:host` ESM and embedded Element PAPI runtime | Re-exporting `terminus`, exposing engine/tree/document/realm handles, bundle decoding or config parsing, an element-host trait, matcher/cascade/layout/paint algorithms, public `PaintOrder`, or the PAPI member surface itself (that is `packages/bobcat-element`'s) |
 | `terminus::render` (the DOM-free floor) | The `ImageStore` trait an embedder implements; the rasterizer (`vello_gpu`) and its `kurbo`/`peniko`/`wgpu` re-export boundary; headed/headless GPU submission and readback helpers | `Document`, `NodeId`, computed styles, layout, paint order, Lynx runtime vocabulary, or DOM mutation policy |
 | `vendor/stylo` | CSS grammar, selector/rule-tree/cascade primitives, and the maintained Lynx CSS extension grammar behind the `lynx` feature | Runtime protocol, document ownership, bundle ingestion, or host policy |
-| `packages/bobcat-element` (the script half) | The `__*` Element-PAPI members and their arities; Lynx tag vocabulary; handle identity (one plain object per element, carrying its DOM `NodeId` under a realm-local symbol — web-core's `uniqueIdSymbol` shape); Snapshot property/query policy; realm-local event registration; direct named imports from `bobcat-internal:host`; the element ownership graph (a strong per-handle child set, so a connected element's handle is reachable from the permanent page handle) and the `FinalizationRegistry` drop path (cleanup calls the imported `dropElement` at host job checkpoints, which frees that node alone) | Native-ID validation, style/layout/paint behavior, direct DOM access, event-path construction, or any state the native side must gate presentation on |
+| `packages/bobcat-element` (the script half) | The `__*` Element-PAPI members and their arities; Lynx tag vocabulary; handle identity (one plain object per element, carrying its DOM `NodeId` under a realm-local symbol — web-core's `uniqueIdSymbol` shape); Snapshot property/query policy; realm-local event registration; direct named imports from `bobcat-internal:host`; the element ownership graph (a strong per-handle child set, so a connected element's handle is reachable from the permanent page handle; a list's placeholders have no handle until script is handed one, and are freed explicitly) and the `FinalizationRegistry` drop path (cleanup calls the imported `dropElement` at host job checkpoints, which frees that node alone, with a list's placeholders that have no handle) | Native-ID validation, style/layout/paint behavior, direct DOM access, event-path construction, or any state the native side must gate presentation on |
 | `bobcat-source` | Bundle and XML decoding; `StyleInfo` lowering into `PreparsedStyleSheet`, including fragment order and css-id guard synthesis (`lower_style`) | Matching, cascade, runtime state, or reading `enableRemoveCSSScope` |
 | Still unowned | Lynx event dispatch/payload; `rpx` view units; the remaining Element PAPI members | — |
 
@@ -210,7 +210,10 @@ What that covers, and what it does not:
   element children into detached roots); which handles stay alive is the
   script layer's own graph — each holds a strong set of its children's
   handles, rooted at the permanent page handle — so an element cannot be
-  freed while it is connected;
+  freed while it is connected. A list's placeholders, which the runtime makes
+  and the card never names, have no handle until script is handed one; the
+  runtime frees each one it never handed out itself (`releaseElement`, or with
+  its list in `dropElement`);
 - every ReactLynx Snapshot constructor (`__CreateFrame` included), all six tree
   mutation calls (`__AppendElement`, `__InsertElementBefore`, `__RemoveElement`,
   `__ReplaceElement`, `__ReplaceElements`, `__SwapElement`),

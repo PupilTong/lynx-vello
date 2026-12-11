@@ -158,11 +158,31 @@ another layout, build and relevance pass for each pair of them up to the pass
 limit. With it, a commit reveals only the placeholders its region holds at
 their estimates, and each keeps that size until its cell replaces it. The rule
 reaches no element the card built: `buildCell` puts the card's cell in the
-placeholder's place and strips `l-list-placeholder` from it. A batch reads the list's children once and
-keeps that copy in step with its own edits, so it is linear in the list's
-length. `updateAction` is ignored and `componentAtIndexes` is filed and never
-called, as in web-core. Cell *recycling* — a pool, a window,
-`enableReuseNotification` — remains part of the unimplemented list surface.
+placeholder's place and strips `l-list-placeholder` from it. A batch with
+removals reads the list's children once, so it is linear in the list's
+length. `updateAction` is
+ignored and `componentAtIndexes` is filed and never called, as in web-core.
+Cell *recycling* — a pool, a window, `enableReuseNotification` — remains part
+of the unimplemented list surface.
+
+A batch's placeholders cross in one host call, `createPlaceholders(list,
+positions, ...itemKeys)` (`tree::list::insert_placeholders`): the positions
+are packed `f64`s, each an index into the list's element children as the
+placeholders before it left them, a position that is no such index
+appending; the item keys are one string or null argument each. The member
+creates each `list-item`, writes `l-list-placeholder` and its `item-key`,
+inserts it, and answers the new ids as packed `f64`s. Every argument is
+checked before the first placeholder is created. No handle is made for a
+placeholder until script is handed it (`packages/bobcat-element/AGENTS.md`),
+so two members free elements no handle names: `releaseElement(id)` detaches
+and drops one — a placeholder its cell replaced or a batch removed — and,
+unlike `removeElement` and `replaceElement`, counts no removal toward the
+deferred collection, since nothing is left for a collection to free; and
+`dropElement(list, placeholders)`, called by the cleanup of the list's
+handle, frees the placeholders it names, each of which has to be a child of
+the list, after the list. After `closeRealm`, `releaseElement` answers
+`undefined` without looking, as `dropElement` does and for its reason
+(`docs/frame.md`).
 
 `__SetCSSId` writes web-core's `l-css-id` attribute on each element (a
 non-zero id sets it, 0 or a nullish id removes it), and `bobcat-source`'s

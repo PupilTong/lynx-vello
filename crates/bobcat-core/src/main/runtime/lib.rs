@@ -50,8 +50,8 @@ use crate::main::tree::{
     Autoplays, ComponentDetail, ComponentEvent, ComponentEvents, Field, ImageOutcome, ImageSources,
     LynxDocument, MAX_FRAME_DEPTH, PageConfig, SELECTION_CHANGE, START_PLAY_EVENT,
     SelectionReports, Videos, apply_image_events, apply_video_reports, frame_depth,
-    invoke_ui_method, is_svg, is_text, nested_page, new_document, relevance_span,
-    report_selection_changes, reset_frame,
+    insert_placeholders, invoke_ui_method, is_svg, is_text, nested_page, new_document,
+    relevance_span, report_selection_changes, reset_frame,
 };
 use crate::performance::{Opener, OpenerId};
 use crate::realm::child::{ChildHostModules, ChildHostState, ChildKey};
@@ -3199,32 +3199,14 @@ fn install_host_module(
     }
 
     install_tree_mutation_members(engine, handle)?;
+    install_placeholder_members(engine, handle)?;
     install_document_members(engine, handle)?;
     install_attribute_members(engine, handle)?;
     install_exposure_members(engine, handle)?;
     install_readback_members(engine, handle)?;
     animations::install_animation_members(engine, handle)?;
 
-    let tree = Rc::clone(handle);
-    let closed = retired.clone();
-    install(engine, "dropElement", 1, move |arguments| {
-        const NAME: &str = "bobcat-internal:host.dropElement";
-        if closed.as_ref().is_some_and(|closed| closed.get()) {
-            return Ok(HostValue::Undefined);
-        }
-        let node = node_id_argument(NAME, arguments, 0)?;
-        let mut tree = borrow_slot(NAME, &tree)?;
-        let document = tree.document_mut();
-        validate_removable(document, NAME, node)?;
-        if document.is_connected(node) {
-            return Err(format!(
-                "{NAME} was given a connected element: the element ownership \
-                 graph and the tree disagree"
-            ));
-        }
-        document.drop_element(node);
-        Ok(HostValue::Undefined)
-    })?;
+    install_drop_members(engine, handle, retired.clone())?;
 
     let tree = Rc::clone(handle);
     let realm = Rc::clone(timing);
@@ -3240,6 +3222,111 @@ fn install_host_module(
     })?;
 
     install_nested_page_members(engine, handle, key, retired)
+}
+
+fn install_drop_members(
+    engine: &mut ScriptEngine,
+    handle: &Rc<RefCell<DocumentSlot>>,
+    retired: Option<Rc<Cell<bool>>>,
+) -> Result<(), MainThreadError> {
+    let tree = Rc::clone(handle);
+    let closed = retired.clone();
+    install(engine, "dropElement", 1, move |arguments| {
+        const NAME: &str = "bobcat-internal:host.dropElement";
+        if closed.as_ref().is_some_and(|closed| closed.get()) {
+            return Ok(HostValue::Undefined);
+        }
+        let node = node_id_argument(NAME, arguments, 0)?;
+        let placeholders = match argument(arguments, 1) {
+            HostArgument::Undefined => Vec::new(),
+            _ => node_ids_argument(NAME, arguments, 1)?,
+        };
+        let mut tree = borrow_slot(NAME, &tree)?;
+        let document = tree.document_mut();
+        validate_removable(document, NAME, node)?;
+        if document.is_connected(node) {
+            return Err(format!(
+                "{NAME} was given a connected element: the element ownership \
+                 graph and the tree disagree"
+            ));
+        }
+        let mut seen =
+            FxHashSet::with_capacity_and_hasher(placeholders.len(), rustc_hash::FxBuildHasher);
+        for &placeholder in &placeholders {
+            validate_live_element(document, NAME, placeholder)?;
+            if document
+                .get(placeholder)
+                .and_then(terminus::link::Node::parent_id)
+                != Some(node)
+                || !seen.insert(placeholder)
+            {
+                return Err(format!(
+                    "{NAME} was given a placeholder that is not a child of the element, \
+                     or one twice"
+                ));
+            }
+        }
+        document.drop_element(node);
+        for placeholder in placeholders {
+            document.drop_element(placeholder);
+        }
+        Ok(HostValue::Undefined)
+    })?;
+
+    let tree = Rc::clone(handle);
+    let closed = retired;
+    install(engine, "releaseElement", 1, move |arguments| {
+        const NAME: &str = "bobcat-internal:host.releaseElement";
+        if closed.as_ref().is_some_and(|closed| closed.get()) {
+            return Ok(HostValue::Undefined);
+        }
+        let node = node_id_argument(NAME, arguments, 0)?;
+        let mut tree = borrow_slot(NAME, &tree)?;
+        let document = tree.document_mut();
+        validate_removable(document, NAME, node)?;
+        validate_live_element(document, NAME, node)?;
+        document.drop_element(node);
+        Ok(HostValue::Undefined)
+    })?;
+
+    Ok(())
+}
+
+fn install_placeholder_members(
+    engine: &mut ScriptEngine,
+    handle: &Rc<RefCell<DocumentSlot>>,
+) -> Result<(), MainThreadError> {
+    let tree = Rc::clone(handle);
+    install(engine, "createPlaceholders", 2, move |arguments| {
+        const NAME: &str = "bobcat-internal:host.createPlaceholders";
+        let list = node_id_argument(NAME, arguments, 0)?;
+        let positions = intersection::numbers(bytes_argument(NAME, arguments, 1)?)
+            .ok_or_else(|| format!("{NAME} expects an ArrayBuffer of 8-byte positions"))?;
+        let keys = arguments.get(2..).unwrap_or_default();
+        if keys.len() != positions.len() {
+            return Err(format!("{NAME} expects one item key per position"));
+        }
+        let keys = keys
+            .iter()
+            .map(|key| match *key {
+                HostArgument::String(key) => Ok(Some(key)),
+                HostArgument::Undefined | HostArgument::Null => Ok(None),
+                _ => Err(format!(
+                    "{NAME} expects each item key to be a string or null"
+                )),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut handle = borrow_slot(NAME, &tree)?;
+        let document = handle.document_mut();
+        validate_live_element(document, NAME, list)?;
+        Ok(node_ids_bytes(insert_placeholders(
+            document,
+            list,
+            positions.into_iter().zip(keys),
+        )))
+    })?;
+
+    Ok(())
 }
 
 fn install_tree_mutation_members(

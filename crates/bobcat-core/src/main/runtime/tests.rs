@@ -8109,6 +8109,278 @@ fn empty_hydrated_list_item_keeps_its_own_size_without_snapping_to_estimate() {
     }
 }
 
+fn list_children(elements: &DocumentProbe, id: &str) -> Vec<terminus::link::NodeId> {
+    let tree = elements.tree();
+    tree.document_element()
+        .children()
+        .find(|node| node.attribute("id").as_deref() == Some(id))
+        .expect("the list element")
+        .children()
+        .map(terminus::link::Node::id)
+        .collect()
+}
+
+#[test]
+fn create_placeholders_places_each_at_its_position_with_its_key() {
+    let (mut js_runtime, mut runtime, elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            r"
+                import { createPlaceholders } from 'bobcat-internal:host';
+                globalThis.renderPage = function () {
+                  const page = __CreatePage('card', 0);
+                  const list = __CreateList(0, null, null);
+                  __SetID(list, 'cells');
+                  __AppendElement(page, list);
+                  for (const key of ['a', 'b']) {
+                    const cell = __CreateElement('list-item', 0);
+                    __SetAttribute(cell, 'item-key', key);
+                    __AppendElement(list, cell);
+                  }
+                  const listId = __GetElementUniqueID(list);
+                  const positions = new Float64Array([0, 2, 99, 1.5]).buffer;
+                  for (const refused of [
+                    () => createPlaceholders(listId, positions, 'k0', null, 'k2'),
+                    () => createPlaceholders(listId, positions, 'k0', null, 7, undefined),
+                    () => createPlaceholders(listId, new ArrayBuffer(12), null),
+                  ]) {
+                    try {
+                      refused();
+                    } catch {
+                      continue;
+                    }
+                    throw new Error('a malformed batch was accepted');
+                  }
+                  const ids = new Float64Array(
+                    createPlaceholders(listId, positions, 'k0', null, 'k2', undefined),
+                  );
+                  __SetAttribute(list, 'data-created', Array.from(ids).join(','));
+                };
+                ",
+            "app:///placeholders.js",
+        )
+        .expect("the placeholder batch");
+
+    let children = list_children(&elements, "cells");
+    let tree = elements.tree();
+    let described: Vec<_> = children
+        .iter()
+        .map(|&child| {
+            let node = tree.get(child).expect("a live child");
+            (
+                node.attribute("l-list-placeholder")
+                    .map(std::borrow::Cow::into_owned),
+                node.attribute("item-key").map(std::borrow::Cow::into_owned),
+            )
+        })
+        .collect();
+    let placeholder = |key: Option<&str>| (Some(String::new()), key.map(str::to_owned));
+    let cell = |key: &str| (None, Some(key.to_owned()));
+    assert_eq!(
+        described,
+        vec![
+            placeholder(Some("k0")),
+            cell("a"),
+            placeholder(None),
+            cell("b"),
+            placeholder(Some("k2")),
+            placeholder(None),
+        ],
+        "each position is an index into the children the placeholders before it left, \
+         and one that is no index appends"
+    );
+    let list = tree
+        .document_element()
+        .children()
+        .find(|node| node.attribute("id").as_deref() == Some("cells"))
+        .expect("the list element");
+    let created: Vec<_> = [0, 2, 4, 5]
+        .iter()
+        .map(|&at| packed_node_id(children[at]).to_string())
+        .collect();
+    assert_eq!(
+        list.attribute("data-created").as_deref(),
+        Some(created.join(",").as_str()),
+        "the answer names the placeholders in the batch's order, and the refused batches \
+         created none"
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one batch, two reveals and one removal batch"
+)]
+fn a_list_frees_the_placeholders_no_handle_names_without_owing_a_collection() {
+    const CELLS: usize = 400;
+    let (mut js_runtime, mut runtime, elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            &format!(
+                r"
+                globalThis.renderPage = function () {{
+                  const page = __CreatePage('card', 0);
+                  const list = __CreateList(0, null, null);
+                  __SetID(list, 'cells');
+                  __SetInlineStyles(list, 'width:100px;height:100px');
+                  __AppendElement(page, list);
+                  const file = () => __UpdateListCallbacks(
+                    list,
+                    (element) => {{
+                      const cell = __CreateElement('list-item', 0);
+                      const row = __CreateView(0);
+                      __SetInlineStyles(row, 'height:5px');
+                      __AppendElement(cell, row);
+                      __AppendElement(element, cell);
+                      return __GetElementUniqueID(cell);
+                    }},
+                    () => undefined,
+                    null,
+                  );
+                  __SetAttribute(list, 'update-list-info', {{
+                    insertAction: Array.from({{ length: {CELLS} }}, (_, position) => ({{ position }})),
+                    removeAction: [],
+                  }});
+                  file();
+                  globalThis.clear = () => {{
+                    __SetAttribute(list, 'update-list-info', {{
+                      insertAction: [],
+                      removeAction: Array.from({{ length: {CELLS} }}, (_, position) => position),
+                    }});
+                    file();
+                  }};
+                }};
+                "
+            ),
+            "app:///list.js",
+        )
+        .expect("the list protocol");
+    let placeholders = list_children(&elements, "cells");
+    assert_eq!(placeholders.len(), CELLS);
+    assert_eq!(runtime.slot.borrow().removals, 0);
+
+    let mut round = || {
+        runtime.commit_if_dirty();
+        assert!(
+            runtime
+                .dispatch_content_visibility_changes(&mut js_runtime)
+                .is_empty(),
+            "building the revealed cells throws nothing",
+        );
+        let children = list_children(&elements, "cells");
+        let tree = elements.tree();
+        let (freed, handed): (Vec<_>, Vec<_>) = placeholders
+            .iter()
+            .copied()
+            .filter(|placeholder| !children.contains(placeholder))
+            .partition(|&placeholder| tree.get(placeholder).is_none());
+        (children, freed.len(), handed.len())
+    };
+    let (_, freed, handed) = round();
+    assert!(
+        freed == 0 && handed > 0,
+        "the first delivery builds each revealed placeholder alone, and a dispatch hands \
+         each to script: {freed} freed, {handed} replaced with a handle"
+    );
+    let (children, freed, handed) = round();
+    assert!(
+        freed > handed,
+        "the run built around a revealed placeholder frees the placeholders it replaced \
+         that no handle names: {freed} freed, {handed} replaced with a handle"
+    );
+    assert_eq!(
+        runtime.slot.borrow().removals as usize,
+        handed,
+        "only a placeholder a dispatch was handed is left for a collection"
+    );
+
+    let built = children.len() - children.iter().filter(|c| placeholders.contains(c)).count();
+    let removals = runtime.slot.borrow().removals as usize;
+    runtime
+        .evaluate_module(
+            &mut js_runtime,
+            "globalThis.clear();",
+            "app:///clear.js",
+            "clearing",
+        )
+        .expect("the removal batch");
+    assert_eq!(list_children(&elements, "cells"), Vec::new());
+    {
+        let tree = elements.tree();
+        for placeholder in children.iter().filter(|c| placeholders.contains(c)) {
+            assert!(
+                tree.get(*placeholder).is_none(),
+                "a removed placeholder no handle names is freed at once"
+            );
+        }
+    }
+    assert_eq!(
+        runtime.slot.borrow().removals as usize - removals,
+        built,
+        "the removed cells alone owe a collection"
+    );
+}
+
+#[test]
+fn collecting_a_list_s_handle_frees_the_placeholders_no_handle_names() {
+    let (mut js_runtime, mut runtime, elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            r"
+                globalThis.renderPage = function () {
+                  const page = __CreatePage('card', 0);
+                  let list = __CreateList(0, null, null);
+                  __SetID(list, 'cells');
+                  __AppendElement(page, list);
+                  __SetAttribute(list, 'update-list-info', {
+                    insertAction: [{ position: 0 }, { position: 1 }, { position: 2 }],
+                    removeAction: [],
+                  });
+                  __UpdateListCallbacks(list, () => undefined, () => undefined, null);
+                  globalThis.unmount = () => {
+                    __RemoveElement(page, list);
+                    list = undefined;
+                  };
+                };
+                ",
+            "app:///list-drop.js",
+        )
+        .expect("the list protocol");
+    let placeholders = list_children(&elements, "cells");
+    assert_eq!(placeholders.len(), 3);
+    let list = elements
+        .tree()
+        .get(placeholders[0])
+        .and_then(terminus::link::Node::parent_id)
+        .expect("the list");
+
+    runtime
+        .evaluate_module(
+            &mut js_runtime,
+            "globalThis.unmount();",
+            "app:///unmount.js",
+            "unmounting",
+        )
+        .expect("the unmount");
+    runtime
+        .collect_garbage(&mut js_runtime)
+        .expect("collection");
+    runtime
+        .collect_garbage(&mut js_runtime)
+        .expect("collection");
+    let tree = elements.tree();
+    assert!(tree.get(list).is_none(), "the list's handle was collected");
+    for placeholder in placeholders {
+        assert!(
+            tree.get(placeholder).is_none(),
+            "a placeholder no handle names goes with its list"
+        );
+    }
+}
+
 #[test]
 fn a_timeout_runs_once_with_the_arguments_it_was_given() {
     let (mut js_runtime, mut runtime, _elements) = runtime();
@@ -8710,7 +8982,7 @@ fn a_frame_realm_declares_the_page_members() {
         .unwrap();
 }
 
-const MTS_HOST_MEMBERS: [&str; 75] = [
+const MTS_HOST_MEMBERS: [&str; 77] = [
     "adoptStyleSheet",
     "animateElement",
     "attributeNames",
@@ -8726,6 +8998,7 @@ const MTS_HOST_MEMBERS: [&str; 75] = [
     "createElement",
     "createIntersectionObserver",
     "createPage",
+    "createPlaceholders",
     "createRawText",
     "createWorker",
     "dispatchEvent",
@@ -8759,6 +9032,7 @@ const MTS_HOST_MEMBERS: [&str; 75] = [
     "preloadStyleSheet",
     "queryElementIds",
     "releaseAnimation",
+    "releaseElement",
     "removeAttribute",
     "removeElement",
     "replaceElement",

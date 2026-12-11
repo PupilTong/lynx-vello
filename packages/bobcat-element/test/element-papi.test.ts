@@ -58,6 +58,8 @@ rstest.mockRequire("bobcat-internal:host", () => {
     replaceElement: native.replaceElement,
     replaceElements: native.replaceElements,
     swapElement: native.swapElement,
+    createPlaceholders: native.createPlaceholders,
+    releaseElement: native.releaseElement,
     dropElement: native.dropElement,
     flushElementTree: native.flushElementTree,
     listenerOpened: native.listenerOpened,
@@ -640,10 +642,57 @@ function createMockBobcat(issuedIds?: number[]): MockBobcat {
       }
       calls.push(["swapElement", a, b]);
     },
-    dropElement: (node: unknown) => {
+    // The real member creates each placeholder where its position says, in
+    // the list's element children as the ones before it left them; this
+    // mock has no node kind but the element, so every child counts.
+    createPlaceholders: (list: unknown, positions: ArrayBuffer, ...itemKeys: unknown[]) => {
+      const listId = nodeId("createPlaceholders", list);
+      const at = Array.from(new Float64Array(positions));
+      if (itemKeys.length !== at.length) {
+        throw new TypeError("createPlaceholders expects one item key per position");
+      }
+      const children = siblingsOf(listId);
+      const ids = at.map((position, index) => {
+        const node = issueNodeId();
+        tags.set(node, "list-item");
+        const values = new Map([["l-list-placeholder", ""]]);
+        const key = itemKeys[index];
+        if (typeof key === "string") {
+          values.set("item-key", key);
+        }
+        attributes.set(node, values);
+        parents.set(node, listId);
+        if (Number.isInteger(position) && position >= 0 && position < children.length) {
+          children.splice(position, 0, node);
+        } else {
+          children.push(node);
+        }
+        return node;
+      });
+      calls.push(["createPlaceholders", listId, at, itemKeys]);
+      return new Float64Array(ids).buffer;
+    },
+    releaseElement: (node: unknown) => {
+      const id = nodeId("releaseElement", node);
+      unlink(id);
+      parents.delete(id);
+      freed.add(id);
+      calls.push(["releaseElement", id]);
+    },
+    dropElement: (node: unknown, placeholders?: unknown) => {
       const id = nodeId("dropElement", node);
       freed.add(id);
-      calls.push(["dropElement", id]);
+      if (placeholders === undefined) {
+        calls.push(["dropElement", id]);
+        return;
+      }
+      const released = Array.from(new Float64Array(placeholders as ArrayBuffer));
+      for (const child of released) {
+        unlink(child);
+        parents.delete(child);
+        freed.add(child);
+      }
+      calls.push(["dropElement", id, released]);
     },
     flushElementTree: () => {
       calls.push(["flushElementTree"]);
@@ -5536,7 +5585,8 @@ describe("update-list-info", () => {
     );
     expect(marks).toEqual([["setAttribute", listId, "l-lazy-cells", ""]]);
     const first = mock.calls.findIndex((call) => call === marks[0]);
-    const firstInsert = mock.calls.findIndex(([name, parent]) => name === "insertBefore" && parent === listId);
+    const firstInsert = mock.calls.findIndex(([name, parent]) => name === "createPlaceholders" && parent === listId);
+    expect(firstInsert).toBeGreaterThan(-1);
     expect(first).toBeLessThan(firstInsert);
   });
 
@@ -6048,6 +6098,243 @@ describe("update-list-info fill-ahead", () => {
     reveal(list, placeholders[10]!);
 
     expect(builtIndices(calls)).toEqual([10, 11, 12, 13, 14]);
+  });
+});
+
+/**
+ * A list's element children, read from the host mock itself: no
+ * placeholder among them is handed to script, so none gets a handle.
+ */
+function childIdsOf(list: object): number[] {
+  return Array.from(new Float64Array(mock.childElementIds(__GetElementUniqueID(list))));
+}
+
+/**
+ * {@link reveal} of a placeholder script was never handed, which the host's
+ * dispatch names by its node id alone.
+ */
+function revealId(list: object, child: number, skipped = false) {
+  const listId = __GetElementUniqueID(list);
+  elementModule.__BobcatDispatchEvent(
+    "contentvisibilityautostatechange",
+    true,
+    0,
+    2,
+    child,
+    child,
+    listId,
+    child,
+    ...extraArguments({}),
+    ...detailArguments({ skipped }),
+  );
+}
+
+describe("update-list-info placeholders without handles", () => {
+  it("creates a batch's placeholders, keys included, in one host call", async () => {
+    const { list, componentAtIndex, enqueueComponent } = listFixture(0);
+    const listId = __GetElementUniqueID(list);
+    mock.calls.length = 0;
+    __SetAttribute(list, "update-list-info", {
+      insertAction: [
+        { position: 0, "item-key": "a" },
+        { position: 1, "item-key": 7, "estimated-main-axis-size-px": 40 },
+        { position: 2, "item-key": null },
+      ],
+      removeAction: [],
+    });
+    __UpdateListCallbacks(list, componentAtIndex, enqueueComponent, null);
+    await drain();
+
+    expect(mock.named("createPlaceholders")).toEqual([
+      ["createPlaceholders", listId, [0, 1, 2], ["a", "7", null]],
+    ]);
+    expect(mock.named("createElement")).toEqual([]);
+    expect(mock.named("insertBefore")).toEqual([]);
+    const ids = childIdsOf(list);
+    // The platform info besides the key is written after the host call.
+    expect(mock.named("setAttribute").filter(([, node]) => node !== listId)).toEqual([
+      ["setAttribute", ids[1], "estimated-main-axis-size-px", "40"],
+    ]);
+  });
+
+  it("splits a batch past the host call's argument limit", async () => {
+    const { list, componentAtIndex, enqueueComponent } = listFixture(0);
+    __SetAttribute(list, "update-list-info", {
+      insertAction: Array.from({ length: 16385 }, (_, position) => ({
+        position,
+        "item-key": `k${position}`,
+      })),
+      removeAction: [],
+    });
+    __UpdateListCallbacks(list, componentAtIndex, enqueueComponent, null);
+    await drain();
+
+    expect(mock.named("createPlaceholders").map((call) => (call[2] as number[]).length))
+      .toEqual([16384, 1]);
+    const ids = childIdsOf(list);
+    expect(ids).toHaveLength(16385);
+    expect(mock.getAttribute(ids[16384]!, "item-key")).toBe("k16384");
+  });
+
+  it("hands script the same handle for a placeholder wherever it is handed one", async () => {
+    const { list, componentAtIndex, enqueueComponent } = listFixture(0);
+    __SetAttribute(list, "update-list-info", {
+      insertAction: [{ position: 0 }, { position: 1 }],
+      removeAction: [],
+    });
+    __UpdateListCallbacks(list, componentAtIndex, enqueueComponent, null);
+    await drain();
+    const [first, second] = childIdsOf(list);
+    mock.answerQuery = () => new Float64Array([second!]).buffer;
+
+    const queried = __QuerySelector(list, "list-item", {});
+    const children = __GetChildren(list);
+    expect(children.map((child) => __GetElementUniqueID(child))).toEqual([first, second]);
+    expect(children[1]).toBe(queried);
+    expect(__GetChildren(list)[0]).toBe(children[0]);
+    expect(__QuerySelectorAll(list, "list-item", {})).toEqual([children[1]]);
+  });
+
+  it("hands a dispatch's listeners the handle script is handed later", async () => {
+    const { list, componentAtIndex, enqueueComponent } = listFixture(0);
+    __SetAttribute(list, "update-list-info", {
+      insertAction: [{ position: 0 }, { position: 1 }],
+      removeAction: [],
+    });
+    __UpdateListCallbacks(list, componentAtIndex, enqueueComponent, null);
+    await drain();
+    const [, second] = childIdsOf(list);
+    const targets: unknown[] = [];
+    __AddEventListener(list, "tap", (event: ListenerEvent) => {
+      targets.push(event.target.elementRefptr);
+    }, {});
+
+    elementModule.__BobcatDispatchEvent(
+      "tap",
+      true,
+      0,
+      2,
+      second,
+      second,
+      __GetElementUniqueID(list),
+      second,
+      ...extraArguments({}),
+      ...detailArguments({}),
+    );
+
+    expect(targets).toHaveLength(1);
+    expect(__GetChildren(list)[1]).toBe(targets[0]);
+  });
+
+  it("frees each placeholder of a run that never had a handle as its cell replaces it", async () => {
+    const { list, cells, calls, componentAtIndex, enqueueComponent } = listFixture(10);
+    __SetAttribute(list, "update-list-info", {
+      insertAction: Array.from({ length: 10 }, (_, position) => ({ position })),
+      removeAction: [],
+    });
+    __UpdateListCallbacks(list, componentAtIndex, enqueueComponent, null);
+    await drain();
+    mock.answerElementMethod = (_id, method) =>
+      method === "boundingClientRect" ? styleRecord("0", "0", "0", "20", "20") : 3;
+    const ids = childIdsOf(list);
+    const cellIds = cells.map((cell) => __GetElementUniqueID(cell));
+
+    // The revealed placeholder is handed to the dispatch, so it has a handle,
+    // which lets go of it when the cell replaces it.
+    revealId(list, ids[4]!);
+    expect(builtIndices(calls)).toEqual([4]);
+    expect(mock.named("replaceElement")).toEqual([["replaceElement", cellIds[4], ids[4]]]);
+    expect(mock.named("releaseElement")).toEqual([]);
+    calls.length = 0;
+    mock.calls.length = 0;
+
+    // ceil((80 - 20) / 20) = 3 after: 6, 7 and 8; ceil((60 - 20) / 20) = 2
+    // before: 4 (built) and 3.
+    mock.answerScrollRelevanceSpan = () => styleRecord("0", "0", "80", "60");
+    revealId(list, ids[5]!);
+    expect(builtIndices(calls)).toEqual([5, 6, 7, 8, 3]);
+    expect(mock.named("replaceElement")).toEqual([["replaceElement", cellIds[5], ids[5]]]);
+    expect(mock.named("releaseElement")).toEqual(
+      [6, 7, 8, 3].map((at) => ["releaseElement", ids[at]]),
+    );
+    expect(mock.named("removeElement")).toEqual([]);
+    expect(childIdsOf(list)).toEqual([...ids.slice(0, 3), ...cellIds.slice(3, 9), ids[9]]);
+  });
+
+  it("frees a removed placeholder that never had a handle and removes one that had", async () => {
+    const { list, calls, componentAtIndex, enqueueComponent } = listFixture(0);
+    __SetAttribute(list, "update-list-info", {
+      insertAction: [{ position: 0 }, { position: 1 }, { position: 2 }],
+      removeAction: [],
+    });
+    __UpdateListCallbacks(list, componentAtIndex, enqueueComponent, null);
+    await drain();
+    const ids = childIdsOf(list);
+    mock.answerQuery = () => new Float64Array([ids[1]!]).buffer;
+    const handed = __QuerySelector(list, "list-item", {});
+    mock.calls.length = 0;
+
+    __SetAttribute(list, "update-list-info", { insertAction: [], removeAction: [0, 1, 2] });
+    __UpdateListCallbacks(list, componentAtIndex, enqueueComponent, null);
+    await drain();
+
+    expect(calls).toEqual([]);
+    expect(mock.named("releaseElement")).toEqual([
+      ["releaseElement", ids[0]],
+      ["releaseElement", ids[2]],
+    ]);
+    expect(mock.named("removeElement")).toEqual([["removeElement", ids[1]]]);
+    expect(childIdsOf(list)).toEqual([]);
+    // The handle script was handed still holds its element.
+    expect(__GetTag(handed!)).toBe("list-item");
+    expect(
+      mock.named("listenerClosed").filter(
+        (call) => call[2] === "contentvisibilityautostatechange",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("hands the host the placeholders without a handle when the list's handle is collected", async () => {
+    // The registry is replaced before the module is evaluated, as the
+    // collection test above does: no test can schedule a collection.
+    rstest.resetModules();
+    const registered: unknown[] = [];
+    let cleanup!: (held: never) => void;
+    const real = globalThis.FinalizationRegistry;
+    globalThis.FinalizationRegistry = class {
+      constructor(callback: (held: never) => void) {
+        cleanup = callback;
+      }
+      register(_target: object, held: unknown) {
+        registered.push(held);
+      }
+      unregister() {}
+    } as unknown as typeof FinalizationRegistry;
+    let papi: typeof elementPapi;
+    try {
+      papi = await import("../src/element-papi.ts");
+    } finally {
+      globalThis.FinalizationRegistry = real;
+    }
+
+    const list = papi.__CreateList(0, null, null);
+    const listId = papi.__GetElementUniqueID(list);
+    papi.__SetAttribute(list, "update-list-info", {
+      insertAction: [{ position: 0 }, { position: 1 }, { position: 2 }],
+      removeAction: [],
+    });
+    papi.__UpdateListCallbacks(list, () => undefined, () => undefined, null);
+    await drain();
+    // No placeholder is registered for collection until script has one.
+    expect(registered).toEqual([listId]);
+
+    const [first, second, third] = Array.from(new Float64Array(mock.childElementIds(listId)));
+    mock.answerQuery = () => new Float64Array([second!]).buffer;
+    papi.__QuerySelector(list, "list-item", {});
+    expect(registered).toEqual([listId, second]);
+
+    cleanup(listId as never);
+    expect(mock.named("dropElement")).toEqual([["dropElement", listId, [first, third]]]);
   });
 });
 

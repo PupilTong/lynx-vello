@@ -361,13 +361,40 @@ interface BobcatNative {
   /** Exchanges two distinct attached elements, in or across parents. */
   swapElement(childA: number, childB: number): void;
   /**
+   * Creates one placeholder `list-item` per position under `list`, carrying
+   * `l-list-placeholder` and, where its key is a string, `item-key`, and
+   * answers their `NodeId`s as packed native-endian `f64`s, in order.
+   *
+   * `positions` is packed native-endian `f64`s, one per placeholder, each an
+   * index into `list`'s element children as the placeholders before it have
+   * left them: the placeholder goes before the child there, or last when the
+   * position is no such index. `itemKeys` holds one string, `null` or
+   * `undefined` per position. Every argument is validated before the first
+   * placeholder is created.
+   */
+  createPlaceholders(
+    list: number,
+    positions: ArrayBuffer,
+    ...itemKeys: (string | null | undefined)[]
+  ): ArrayBuffer;
+  /**
+   * Detaches `nodeId` when it is attached and frees it, as `dropElement`
+   * frees a collected handle's element: for an element no handle names, a
+   * list's placeholder that script is done with. Owes no collection. In a
+   * child that called `closeRealm` it does nothing.
+   */
+  releaseElement(nodeId: number): void;
+  /**
    * Frees the element of a collected handle, and only it: its element
    * children are unlinked into detached roots, and what no handle could name
    * — the text node a `raw-text` reflects — goes with it. A `frame` takes
-   * its shadow tree with it, as every element does. In a child that called
-   * `closeRealm` it does nothing and answers `undefined`.
+   * its shadow tree with it, as every element does. `placeholders`, packed
+   * native-endian `f64`s, names element children no handle names, a list's
+   * placeholders, which are freed with it; each has to be a child of
+   * `nodeId`. In a child that called `closeRealm` it does nothing and
+   * answers `undefined`.
    */
-  dropElement(nodeId: number): void;
+  dropElement(nodeId: number, placeholders?: ArrayBuffer): void;
   /**
    * Commits pending mutations through style and layout.
    *
@@ -654,6 +681,8 @@ declare module "bobcat-internal:host" {
   export const replaceElement: BobcatNative["replaceElement"];
   export const replaceElements: BobcatNative["replaceElements"];
   export const swapElement: BobcatNative["swapElement"];
+  export const createPlaceholders: BobcatNative["createPlaceholders"];
+  export const releaseElement: BobcatNative["releaseElement"];
   export const dropElement: BobcatNative["dropElement"];
   export const flushElementTree: BobcatNative["flushElementTree"];
   /**

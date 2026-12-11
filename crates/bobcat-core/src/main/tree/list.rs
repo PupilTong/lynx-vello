@@ -177,6 +177,10 @@ pub(super) const LIST_TAG: &str = "list";
 
 pub(super) const CELL_TAG: &str = "list-item";
 
+const PLACEHOLDER_ATTRIBUTE: &str = "l-list-placeholder";
+
+const ITEM_KEY: &str = "item-key";
+
 const UPPER_THRESHOLD_ITEM_COUNT: &str = "upper-threshold-item-count";
 
 const LOWER_THRESHOLD_ITEM_COUNT: &str = "lower-threshold-item-count";
@@ -213,6 +217,46 @@ pub(super) fn define(document: &mut LynxDocument, events: ComponentEvents) {
         }),
     );
     document.define(CELL_TAG, Box::new(Cell));
+}
+
+pub(crate) fn insert_placeholders<'a>(
+    document: &mut LynxDocument,
+    list: NodeId,
+    placeholders: impl IntoIterator<Item = (f64, Option<&'a str>)>,
+) -> Vec<NodeId> {
+    let mut children: Vec<NodeId> = element_children(document, list).collect();
+    placeholders
+        .into_iter()
+        .map(|(position, key)| {
+            let placeholder = document.create_element(CELL_TAG, ());
+            document.set_attribute(placeholder, PLACEHOLDER_ATTRIBUTE, "");
+            if let Some(key) = key {
+                document.set_attribute(placeholder, ITEM_KEY, key);
+            }
+            let at = child_position(position, children.len());
+            document.insert_before(list, placeholder, at.map(|at| children[at]));
+            match at {
+                Some(at) => children.insert(at, placeholder),
+                None => children.push(placeholder),
+            }
+            placeholder
+        })
+        .collect()
+}
+
+fn child_position(position: f64, children: usize) -> Option<usize> {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a child count is far inside f64's integers"
+    )]
+    let within = position >= 0.0 && position.fract() == 0.0 && position < children as f64;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "read only when it is a non-negative integer below the child count"
+    )]
+    let index = position as usize;
+    within.then_some(index)
 }
 
 struct Cell;
@@ -479,7 +523,7 @@ fn target_cell(
         let keyed = element_children(document, list).find(|child| {
             document
                 .get(*child)
-                .and_then(|node| node.attribute("item-key"))
+                .and_then(|node| node.attribute(ITEM_KEY))
                 .as_deref()
                 == Some(key)
         });
@@ -555,7 +599,7 @@ pub(super) fn visible_cells(document: &LynxDocument, list: NodeId) -> Vec<Visibl
                     .map(Cow::into_owned)
                     .unwrap_or_default(),
                 item_key: node
-                    .attribute("item-key")
+                    .attribute(ITEM_KEY)
                     .map(Cow::into_owned)
                     .unwrap_or_default(),
                 index,

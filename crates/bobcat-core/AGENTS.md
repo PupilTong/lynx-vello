@@ -83,8 +83,9 @@ the messages it receives and its loop (`docs/accessibility.md`).
 - [The frame element](docs/frame.md) — the `tree::frame` component and the
   `bobcat:frame`/`bobcat:frame-boot` modules.
 - [The Element PAPI runtime](docs/element-papi.md) — the Element PAPI members
-  that answer with a list, `__SetInlineStyles`, `__CreateList`, `__SetCSSId` and
-  `Document::drop_element`.
+  that answer with a list, `__SetInlineStyles`, `__CreateList` and the list
+  placeholder members (`createPlaceholders`, `releaseElement`), `__SetCSSId`
+  and `Document::drop_element`.
 - [Events, observers, exposure and layout events](docs/events.md) — events, the
   IntersectionObserver primitive and the realms' binding of it
   (`main/intersection.rs`) under `lynx.createIntersectionObserver`, Lynx
