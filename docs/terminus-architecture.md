@@ -950,9 +950,18 @@ disagree on its content box when a stretch or a flex size is below its
 intrinsic size, so its overflow must be `clip` on both axes and it must run no
 transform animation: then no reader sees the content box (a parent adds a
 child's content box to its scrollable overflow only for `overflow: visible`,
-and only a scroll container or a transform curve's extent reads its own). The
-frame built before such a flip is the frame the next build would make, but for
-the empty clip scope that a box which does not skip enters. A lazy `<list>`'s
+and only a scroll container or a transform curve's extent reads its own). Since
+nothing lays such a box out again at its flip, its layout cache keeps the
+`content_size` the other path computed. A transform animation that starts on
+the box later restyles it without a layout (a transform change damages
+overflow, not layout), so the build takes the curve's moving extent from that
+size, and when the extent's area exceeds `MAX_MOVING_EXTENT_VIEWPORTS`
+viewports the animation is refused for export and ticks on the main thread
+instead of in the painter until a layout of the box replaces the size. That
+costs performance only, and only for a box whose two paths disagree on its
+content box. The frame built before such a flip is the frame the next build
+would make, but for the empty clip scope that a box which does not skip
+enters. A lazy `<list>`'s
 placeholders are such boxes (`crates/bobcat-core/src/main/tree/list.rs`).
 A later pass asks the elements no pass has decided yet and asks again
 the ones an earlier pass confirmed skipped — a reveal swaps a box's
