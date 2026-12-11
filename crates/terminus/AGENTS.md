@@ -529,28 +529,29 @@ Subsystems:
   image, renders nothing and presents nothing: `begin_draw` reads the clock
   without waiting and samples, unless a fling, glide, bounce or auto-scroll
   moves during the frame, and a frame that will render acquires first and
-  reads the clock after, as before. One present is not enough, because wgpu
-  drops a present's status and Vulkan reports a rejected one only at the next
-  acquire (`Outdated`, `Suboptimal`, `Lost`): a frame that changes the
-  composition leaves `Shown::Once`, so the first unchanged frame after it
+  reads the clock after, as before, except a frame `begin_draw` handed out
+  without an image whose key changed before `finish_draw`, which `finish_draw`
+  acquires and renders at the earlier reading. One present is not enough,
+  because wgpu drops a present's status and Vulkan reports a rejected one only
+  at the next acquire (`Outdated`, `Suboptimal`, `Lost`): a frame that changes
+  the composition leaves `Shown::Once`, so the first unchanged frame after it
   acquires and presents again, and only that second present lets later frames
   skip; a running animation never reaches `Twice`, so its frames do not sample
   for the check. What a capture composes counts as not presented
-  (`Shown::Not`). `refresh`, a resize, the end of an occlusion and lost
-  pixels take one present more and an attach (`forget_target`) drops the
-  composition, so those redraws render; `route_input` asks for a frame without
-  changing `Shown`. A window host calls `refresh` when it learns of an output,
-  adapter, display-mode or HDR change, since the painter owns the surface and
-  wgpu drops the present status. A present of an unchanged composition
-  records a `PresentedFrame` only when no present of its commit was recorded
-  yet, so a capture between adoption and the first window draw does not lose
-  the commit's first paint marks. And a `filter`/`backdrop-filter` bake keys
-  on the
-  bitmaps its own range draws (`FilterGroup::pictures`), so a picture's new
-  frame or a restore recomposes with no commit and re-bakes only the bakes
-  that draw it; each owes one frame, and a picture that names its next
-  change is not counted as animating (its store wakes the host then). It
-  composes each committed frame at its own offsets and posts them back
+  (`Shown::Not`). `refresh`, a resize, the end of an occlusion and lost pixels
+  take one present more and an attach (`forget_target`) drops the composition,
+  so those redraws render; `route_input` asks for a frame without changing
+  `Shown`. A window host calls `refresh` when it learns of an output, adapter,
+  display-mode or HDR change, since the painter owns the surface and wgpu
+  drops the present status. A present of an unchanged composition records a
+  `PresentedFrame` only when no present of its commit was recorded yet, so a
+  capture between adoption and the first window draw does not lose the
+  commit's first paint marks. And a `filter`/`backdrop-filter` bake keys on
+  the bitmaps its own range draws (`FilterGroup::pictures`), so a picture's
+  new frame or a restore recomposes with no commit and re-bakes only the bakes
+  that draw it; each owes one frame, and a picture that names its next change
+  is not counted as animating (its store wakes the host then). It composes
+  each committed frame at its own offsets and posts them back
   (`Painter::drain_changed`); `bobcat-core`'s `Painter` facade is its link to
   one view.
 

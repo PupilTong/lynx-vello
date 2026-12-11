@@ -1320,7 +1320,10 @@ twice in a row (a delay phase, a `steps()` plateau, a clamped scroll
 timeline, a rAF wait that changed nothing) acquires no swap-chain image and
 renders and presents nothing: `begin_draw` reads the clock without waiting on
 the swap chain and samples, and only a frame that will render acquires first
-and reads the clock after it. One present does not let a frame skip, because
+and reads the clock after it. The exception is a frame `begin_draw` handed out
+without an image whose key changed before `finish_draw` (a gesture tick that
+scrolls, for example): `finish_draw` acquires then and renders at the clock
+read before that acquire. One present does not let a frame skip, because
 wgpu drops a present's status: a present Vulkan rejects with
 `VK_ERROR_OUT_OF_DATE_KHR` shows only at the next acquire, where
 `WindowGraphics::acquire` finds the swap chain `Outdated` or `Suboptimal` and

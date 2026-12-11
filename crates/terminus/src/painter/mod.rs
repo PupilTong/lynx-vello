@@ -29,11 +29,14 @@
 //! image acquired. The check reads the clock without waiting on the swap
 //! chain, and is skipped while a scroll moves, since that frame's own ticks
 //! change the key; a frame that renders acquires first and reads the clock
-//! after. What a capture composes counts as not presented. A redraw for a
-//! drawable that may be lost or stale (`refresh`, a resize, the end of an
-//! occlusion, lost pixels) presents once more, an attach composes anew, and
-//! since the window keeps no copy of what it presented, such a redraw and a
-//! capture render the composed list again. The painter owns the surface and
+//! after. The exception is a frame `begin_draw` handed out without an image
+//! whose key changed before `finish_draw` (a gesture tick that scrolls, for
+//! example): `finish_draw` acquires then and renders at the clock read before
+//! that acquire. What a capture composes counts as not presented. A redraw
+//! for a drawable that may be lost or stale (`refresh`, a resize, the end of
+//! an occlusion, lost pixels) presents once more, an attach composes anew,
+//! and since the window keeps no copy of what it presented, such a redraw and
+//! a capture render the composed list again. The painter owns the surface and
 //! learns no present's outcome, so a window host calls `refresh` when it
 //! learns of an output, adapter, display-mode or HDR change.
 
