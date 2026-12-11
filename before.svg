@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="560" viewBox="0 0 1100 560" font-family="sans-serif" font-size="13">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#334155"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1100" height="560" fill="#ffffff"/>
+  <text x="20" y="32" font-size="18" font-weight="bold" fill="#0f172a">Before: the browser embedder has no devtools path</text>
+
+  <!-- Lanes -->
+  <rect x="20" y="52" width="320" height="350" rx="10" fill="#f1f5f9" stroke="#94a3b8"/>
+  <text x="36" y="76" font-weight="bold" fill="#0f172a">Page (browser main thread)</text>
+  <rect x="380" y="52" width="320" height="350" rx="10" fill="#f1f5f9" stroke="#94a3b8"/>
+  <text x="396" y="76" font-weight="bold" fill="#0f172a">Render Worker</text>
+  <rect x="740" y="52" width="340" height="350" rx="10" fill="#f1f5f9" stroke="#94a3b8"/>
+  <text x="756" y="76" font-weight="bold" fill="#0f172a">bobcat-main / bobcat-workers</text>
+
+  <!-- Page lane -->
+  <rect x="40" y="96" width="280" height="54" rx="6" fill="#ffffff" stroke="#64748b"/>
+  <text x="54" y="118" fill="#0f172a">Host page code</text>
+  <text x="54" y="138" fill="#475569">(GitHub Pages demo, an app)</text>
+  <rect x="40" y="180" width="280" height="96" rx="6" fill="#ffffff" stroke="#64748b"/>
+  <text x="54" y="202" font-weight="bold" fill="#0f172a">BobcatCanvas (js/facade.ts)</text>
+  <text x="54" y="224" fill="#334155">create / load / resize / input</text>
+  <text x="54" y="244" fill="#334155">onExplorerRequest, onPerformanceEntry</text>
+  <text x="54" y="266" fill="#b91c1c">no devtools option, no session API</text>
+
+  <!-- Render Worker lane -->
+  <rect x="400" y="180" width="280" height="120" rx="6" fill="#ffffff" stroke="#64748b"/>
+  <text x="414" y="202" font-weight="bold" fill="#0f172a">BobcatRenderer (src/browser.rs)</text>
+  <text x="414" y="224" fill="#334155">load_sources: builds a LynxView</text>
+  <text x="414" y="244" fill="#334155">ViewSources::devtools stays false</text>
+  <text x="414" y="264" fill="#334155">pump: painter, then view events</text>
+  <text x="414" y="286" fill="#334155">woken by EventSignal</text>
+
+  <!-- Core lane -->
+  <rect x="760" y="96" width="300" height="60" rx="6" fill="#ffffff" stroke="#64748b"/>
+  <text x="774" y="120" fill="#0f172a">Page realm + document</text>
+  <text x="774" y="140" fill="#475569">(LynxView's MTS, workers)</text>
+  <rect x="760" y="186" width="300" height="140" rx="6" fill="#ffffff" stroke="#94a3b8" stroke-dasharray="6 4"/>
+  <text x="774" y="208" font-weight="bold" fill="#64748b">CDP backend (bobcat-core devtools)</text>
+  <text x="774" y="230" fill="#64748b">Target, Runtime: bobcat-core</text>
+  <text x="774" y="250" fill="#64748b">DOM, CSS, Overlay: terminus, typed</text>
+  <text x="774" y="270" fill="#64748b">LynxView::devtools_attach(sink)</text>
+  <text x="774" y="290" fill="#64748b">DevtoolsSession::send(text)</text>
+  <text x="774" y="312" fill="#64748b">feature off in every embedder</text>
+  <rect x="752" y="178" width="316" height="156" rx="8" fill="none" stroke="#dc2626" stroke-width="2.5" stroke-dasharray="8 5"/>
+  <circle cx="1068" cy="178" r="13" fill="#dc2626"/>
+  <text x="1063" y="183" fill="#ffffff" font-weight="bold">A</text>
+
+  <!-- Arrows -->
+  <line x1="320" y1="228" x2="398" y2="228" stroke="#334155" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <text x="328" y="218" font-size="11" fill="#334155">postMessage</text>
+  <line x1="680" y1="210" x2="758" y2="140" stroke="#334155" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <text x="688" y="166" font-size="11" fill="#334155">LynxView</text>
+  <path d="M180,276 C180,322 900,322 900,334" fill="none" stroke="#dc2626" stroke-width="2" stroke-dasharray="6 5"/>
+  <text x="420" y="378" fill="#b91c1c" font-weight="bold">no path for CDP text between a page and the backend</text>
+  <circle cx="400" cy="374" r="13" fill="#dc2626"/>
+  <text x="395" y="379" fill="#ffffff" font-weight="bold">B</text>
+
+  <!-- Build band -->
+  <rect x="20" y="420" width="1060" height="120" rx="10" fill="#f8fafc" stroke="#94a3b8"/>
+  <text x="36" y="444" font-weight="bold" fill="#0f172a">Build and checks</text>
+  <text x="36" y="468" fill="#334155">pnpm --filter bobcat-wasm build  →  cargo features: explorer-module</text>
+  <text x="36" y="490" fill="#334155">CI wasm32 clippy of bobcat-wasm: no features; explorer-module</text>
+  <text x="36" y="512" fill="#334155">Local browser check: scripts/render-check.ts (pixels of images and video), its server, Chrome launch and CDP client inside it</text>
+  <text x="36" y="532" fill="#64748b">A: the backend exists and builds for wasm32 but no embedder enables it.  B: the gap this PR fills.</text>
+</svg>

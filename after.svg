@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="760" viewBox="0 0 1100 760" font-family="sans-serif" font-size="13">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#334155"/>
+    </marker>
+    <marker id="arrowBlue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1d4ed8"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1100" height="760" fill="#ffffff"/>
+  <text x="20" y="32" font-size="18" font-weight="bold" fill="#0f172a">After: CDP text between a page and the view (embedder seam only, no transport)</text>
+
+  <!-- Lanes -->
+  <rect x="20" y="52" width="320" height="470" rx="10" fill="#f1f5f9" stroke="#94a3b8"/>
+  <text x="36" y="76" font-weight="bold" fill="#0f172a">Page (browser main thread)</text>
+  <rect x="380" y="52" width="320" height="470" rx="10" fill="#f1f5f9" stroke="#94a3b8"/>
+  <text x="396" y="76" font-weight="bold" fill="#0f172a">Render Worker</text>
+  <rect x="740" y="52" width="340" height="470" rx="10" fill="#f1f5f9" stroke="#94a3b8"/>
+  <text x="756" y="76" font-weight="bold" fill="#0f172a">bobcat-main / bobcat-workers</text>
+
+  <!-- Page lane -->
+  <rect x="40" y="96" width="280" height="60" rx="6" fill="#ffffff" stroke="#64748b"/>
+  <text x="54" y="118" fill="#0f172a">Host page code (the embedder's)</text>
+  <text x="54" y="140" fill="#475569">a frontend or tool; no WebSocket here</text>
+  <rect x="40" y="186" width="280" height="196" rx="6" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.5"/>
+  <text x="54" y="208" font-weight="bold" fill="#0f172a">BobcatCanvas (js/facade.ts)</text>
+  <text x="54" y="230" fill="#1e3a8a">create(..., { devtools: true })</text>
+  <text x="54" y="250" fill="#1e3a8a">attachDevtools({ onMessage, onClose })</text>
+  <text x="54" y="270" fill="#1e3a8a">  → session { send, detach, closed }</text>
+  <text x="54" y="294" fill="#334155">states: attaching → open → closed</text>
+  <text x="54" y="314" fill="#334155">one session per canvas; number = counter</text>
+  <text x="54" y="334" fill="#334155">onClose once: load, view end, dispose,</text>
+  <text x="54" y="352" fill="#334155">fatal error; never after detach()</text>
+  <rect x="32" y="178" width="296" height="212" rx="8" fill="none" stroke="#dc2626" stroke-width="2.5" stroke-dasharray="8 5"/>
+  <circle cx="328" cy="178" r="13" fill="#dc2626"/>
+  <text x="323" y="183" fill="#ffffff" font-weight="bold">1</text>
+
+  <!-- Render Worker lane -->
+  <rect x="400" y="96" width="280" height="150" rx="6" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.5"/>
+  <text x="414" y="118" font-weight="bold" fill="#0f172a">BobcatRenderer (src/browser.rs)</text>
+  <text x="414" y="140" fill="#1e3a8a">devtoolsAttach(n) / devtoolsDetach(n)</text>
+  <text x="414" y="160" fill="#1e3a8a">devtoolsSend(n, text): acts for open n only</text>
+  <text x="414" y="184" fill="#334155">load_sources: close the session before</text>
+  <text x="414" y="202" fill="#334155">the old view drops, post queued, close</text>
+  <text x="414" y="226" fill="#334155">sets ViewSources::devtools from switch</text>
+  <rect x="392" y="172" width="296" height="40" rx="6" fill="none" stroke="#dc2626" stroke-width="2.5" stroke-dasharray="8 5"/>
+  <circle cx="688" cy="172" r="13" fill="#dc2626"/>
+  <text x="683" y="177" fill="#ffffff" font-weight="bold">3</text>
+
+  <rect x="400" y="272" width="280" height="96" rx="6" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.5"/>
+  <text x="414" y="294" font-weight="bold" fill="#0f172a">pump (each Render Worker turn)</text>
+  <text x="414" y="316" fill="#1e3a8a">a. read the closed flag</text>
+  <text x="414" y="336" fill="#1e3a8a">b. post every queued text, in order</text>
+  <text x="414" y="356" fill="#1e3a8a">c. if a was set: drop session, post close</text>
+  <rect x="392" y="264" width="296" height="112" rx="8" fill="none" stroke="#dc2626" stroke-width="2.5" stroke-dasharray="8 5"/>
+  <circle cx="688" cy="264" r="13" fill="#dc2626"/>
+  <text x="683" y="269" fill="#ffffff" font-weight="bold">2</text>
+
+  <rect x="400" y="398" width="280" height="104" rx="6" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.5"/>
+  <text x="414" y="420" font-weight="bold" fill="#0f172a">DevtoolsQueue (src/devtools.rs)</text>
+  <text x="414" y="442" fill="#1e3a8a">impl DevtoolsSink:</text>
+  <text x="414" y="462" fill="#1e3a8a">message: push to Mutex&lt;Vec&lt;String&gt;&gt;, wake</text>
+  <text x="414" y="482" fill="#1e3a8a">closed: set AtomicBool, wake</text>
+
+  <!-- Core lane (unchanged) -->
+  <rect x="760" y="96" width="300" height="60" rx="6" fill="#ffffff" stroke="#64748b"/>
+  <text x="774" y="120" fill="#0f172a">Page realm + document</text>
+  <text x="774" y="140" fill="#475569">(LynxView's MTS, workers)</text>
+  <rect x="760" y="186" width="300" height="196" rx="6" fill="#ffffff" stroke="#64748b"/>
+  <text x="774" y="208" font-weight="bold" fill="#0f172a">CDP backend (bobcat-core devtools)</text>
+  <text x="774" y="230" fill="#334155">Target, Runtime: bobcat-core</text>
+  <text x="774" y="250" fill="#334155">DOM, CSS, Overlay: terminus, typed</text>
+  <text x="774" y="270" fill="#334155">LynxView::devtools_attach(sink)</text>
+  <text x="774" y="290" fill="#334155">DevtoolsSession::send(text)</text>
+  <text x="774" y="312" fill="#334155">sink.message under the outlet lock;</text>
+  <text x="774" y="332" fill="#334155">no message after closed / drop</text>
+  <rect x="774" y="346" width="126" height="24" rx="4" fill="#e2e8f0"/>
+  <text x="782" y="363" font-size="12" fill="#334155">UNCHANGED code</text>
+
+  <!-- Arrows page <-> worker -->
+  <line x1="320" y1="230" x2="398" y2="150" stroke="#1d4ed8" stroke-width="1.8" marker-end="url(#arrowBlue)"/>
+  <line x1="398" y1="320" x2="322" y2="320" stroke="#1d4ed8" stroke-width="1.8" marker-end="url(#arrowBlue)"/>
+  <rect x="40" y="404" width="280" height="108" rx="6" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/>
+  <text x="54" y="424" font-weight="bold" fill="#0f172a">postMessage (js/protocol.d.ts)</text>
+  <text x="54" y="444" font-size="12" fill="#1e3a8a">to Worker: devtoolsAttach / devtoolsDetach</text>
+  <text x="54" y="460" font-size="12" fill="#1e3a8a">requests, bobcat-devtools-send (requestQueue)</text>
+  <text x="54" y="480" font-size="12" fill="#1e3a8a">to page: bobcat-devtools {session, message},</text>
+  <text x="54" y="496" font-size="12" fill="#1e3a8a">bobcat-devtools-closed {session}</text>
+
+  <!-- worker -> core -->
+  <line x1="680" y1="130" x2="758" y2="280" stroke="#1d4ed8" stroke-width="1.8" marker-end="url(#arrowBlue)"/>
+  <text x="690" y="250" font-size="11" fill="#1d4ed8">send(text)</text>
+  <!-- core -> queue -->
+  <path d="M760,340 C720,360 720,430 682,440" fill="none" stroke="#1d4ed8" stroke-width="1.8" marker-end="url(#arrowBlue)"/>
+  <text x="704" y="470" font-size="11" fill="#1d4ed8">message / closed</text>
+  <text x="704" y="484" font-size="11" fill="#1d4ed8">(on the realm's thread)</text>
+  <!-- queue -> pump -->
+  <line x1="540" y1="398" x2="540" y2="370" stroke="#1d4ed8" stroke-width="1.8" marker-end="url(#arrowBlue)"/>
+  <text x="548" y="390" font-size="11" fill="#1d4ed8">EventSignal wake</text>
+
+  <!-- Build band -->
+  <rect x="20" y="540" width="1060" height="204" rx="10" fill="#f8fafc" stroke="#94a3b8"/>
+  <text x="36" y="564" font-weight="bold" fill="#0f172a">Build and checks</text>
+  <text x="36" y="588" fill="#334155">pnpm --filter bobcat-wasm build  →  explorer-module  (unchanged; the GitHub Pages demo's package)</text>
+  <text x="36" y="610" fill="#1e3a8a">pnpm --filter bobcat-wasm build --devtools  →  explorer-module,devtools  (+346,593 bytes of .wasm)</text>
+  <rect x="28" y="596" width="680" height="22" rx="4" fill="none" stroke="#dc2626" stroke-width="2.5" stroke-dasharray="8 5"/>
+  <circle cx="708" cy="596" r="13" fill="#dc2626"/>
+  <text x="703" y="601" fill="#ffffff" font-weight="bold">4</text>
+  <text x="36" y="636" fill="#334155">CI: wasm32 clippy adds explorer-module,devtools; the native devtools steps add bobcat-wasm (src/devtools.rs tests)</text>
+  <text x="36" y="660" fill="#1e3a8a">scripts/devtools-check.ts (new, local, headless Chrome + WebGPU): 11 listed methods, quads, hit test, pixels</text>
+  <text x="36" y="682" fill="#1e3a8a">scripts/browser-harness.ts (new): server, Chrome launch, CDP client, PNG reader moved out of render-check.ts</text>
+  <rect x="28" y="646" width="760" height="44" rx="4" fill="none" stroke="#dc2626" stroke-width="2.5" stroke-dasharray="8 5"/>
+  <circle cx="788" cy="646" r="13" fill="#dc2626"/>
+  <text x="783" y="651" fill="#ffffff" font-weight="bold">5</text>
+  <text x="36" y="708" fill="#334155">scripts/devtools-session.test.ts (new, node --test): the facade's session states with a fake Worker</text>
+  <text x="36" y="732" fill="#64748b">Blue: added by this PR. Grey tag: the backend in bobcat-core and terminus is not modified. Numbers: Review focus items.</text>
+</svg>
