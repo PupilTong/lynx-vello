@@ -50,8 +50,8 @@ use crate::main::tree::{
     Autoplays, ComponentDetail, ComponentEvent, ComponentEvents, Field, ImageOutcome, ImageSources,
     LynxDocument, MAX_FRAME_DEPTH, PageConfig, SELECTION_CHANGE, START_PLAY_EVENT,
     SelectionReports, Videos, apply_image_events, apply_video_reports, frame_depth,
-    insert_placeholders, invoke_ui_method, is_svg, is_text, nested_page, new_document,
-    relevance_span, report_selection_changes, reset_frame,
+    insert_placeholders, invoke_ui_method, is_empty_placeholder, is_svg, is_text, nested_page,
+    new_document, relevance_span, report_selection_changes, reset_frame,
 };
 use crate::performance::{Opener, OpenerId};
 use crate::realm::child::{ChildHostModules, ChildHostState, ChildKey};
@@ -3285,6 +3285,12 @@ fn install_drop_members(
         let document = tree.document_mut();
         validate_removable(document, NAME, node)?;
         validate_live_element(document, NAME, node)?;
+        if !is_empty_placeholder(document, node) {
+            return Err(format!(
+                "{NAME} frees only a list's placeholder: a list-item carrying \
+                 l-list-placeholder with no element children"
+            ));
+        }
         document.drop_element(node);
         Ok(HostValue::Undefined)
     })?;

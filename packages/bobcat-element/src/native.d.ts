@@ -380,8 +380,10 @@ interface BobcatNative {
   /**
    * Detaches `nodeId` when it is attached and frees it, as `dropElement`
    * frees a collected handle's element: for an element no handle names, a
-   * list's placeholder that script is done with. Owes no collection. In a
-   * child that called `closeRealm` it does nothing.
+   * list's placeholder that script is done with. Owes no collection. Throws
+   * for any other element: one that is not a `list-item` carrying
+   * `l-list-placeholder`, or one with element children. In a child that
+   * called `closeRealm` it does nothing.
    */
   releaseElement(nodeId: number): void;
   /**

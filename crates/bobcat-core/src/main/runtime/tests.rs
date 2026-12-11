@@ -8414,6 +8414,53 @@ fn drop_element_frees_the_placeholders_it_names_under_a_nested_page() {
 }
 
 #[test]
+fn release_element_frees_only_a_placeholder_with_no_element_children() {
+    let (mut js_runtime, mut runtime, _elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            r"
+                import {
+                  createElement, dropElement, insertBefore, releaseElement, setAttribute,
+                } from 'bobcat-internal:host';
+                __CreatePage();
+                const placeholder = () => {
+                  const item = createElement('list-item');
+                  setAttribute(item, 'l-list-placeholder', '');
+                  return item;
+                };
+                const holding = placeholder();
+                insertBefore(holding, createElement('view'), null);
+                const cell = createElement('list-item');
+                const view = createElement('view');
+                setAttribute(view, 'l-list-placeholder', '');
+                const outcome = (id) => {
+                  try {
+                    releaseElement(id);
+                    return 'released';
+                  } catch (error) {
+                    return error.message;
+                  }
+                };
+                for (const id of [holding, cell, view]) {
+                  const refused = outcome(id);
+                  if (!refused.includes('with no element children')) {
+                    throw new Error(`element ${id}: ${refused}`);
+                  }
+                  dropElement(id);
+                }
+                const empty = placeholder();
+                if (outcome(empty) !== 'released') throw new Error('an empty placeholder stayed');
+                if (!outcome(empty).includes('stale element id')) {
+                  throw new Error('a released placeholder is still live');
+                }
+                ",
+            "app:///release-element.js",
+        )
+        .expect("releaseElement frees an empty placeholder and refuses every other element");
+}
+
+#[test]
 fn a_timeout_runs_once_with_the_arguments_it_was_given() {
     let (mut js_runtime, mut runtime, _elements) = runtime();
     runtime

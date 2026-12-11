@@ -244,6 +244,12 @@ pub(crate) fn insert_placeholders<'a>(
         .collect()
 }
 
+pub(crate) fn is_empty_placeholder(document: &LynxDocument, node: NodeId) -> bool {
+    document.get(node).is_some_and(|live| {
+        live.tag_name() == Some(CELL_TAG) && live.attribute(PLACEHOLDER_ATTRIBUTE).is_some()
+    }) && element_children(document, node).next().is_none()
+}
+
 fn child_position(position: f64, children: usize) -> Option<usize> {
     #[expect(
         clippy::cast_precision_loss,
