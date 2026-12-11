@@ -1,0 +1,158 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1370" viewBox="0 0 1000 1370" role="img" aria-label="Startup on this branch: bundle decode to the first frame">
+<title>Startup on this branch: bundle decode to the first frame</title>
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker>
+<marker id="ah-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c00000"/></marker>
+<pattern id="hatch" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="12" stroke="#f6d2d2" stroke-width="4"/></pattern>
+</defs>
+<rect x="0" y="0" width="1000" height="1370" fill="#ffffff"/>
+<text x="16.0" y="34.0" font-family="sans-serif" font-size="21" font-weight="bold" fill="#0f172a" text-anchor="start">Startup on this branch: bundle decode to the first frame</text>
+<text x="16.0" y="55.1" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#475569" text-anchor="start">Headless measure run on this branch. Time runs down the page and is not to scale. The order shown is that of a card whose MTS reaches its</text>
+<text x="16.0" y="72.6" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#475569" text-anchor="start">first flush before attach. Red: what this PR changed. Numbers in red circles match Review focus.</text>
+<rect x="16.0" y="91.1" width="292.0" height="32.0" rx="6" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<text x="162.0" y="112.1" font-family="sans-serif" font-size="15" font-weight="bold" fill="#0f172a" text-anchor="middle">embedder thread (bobcat-cli)</text>
+<rect x="326.0" y="91.1" width="414.0" height="32.0" rx="6" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<text x="533.0" y="112.1" font-family="sans-serif" font-size="15" font-weight="bold" fill="#0f172a" text-anchor="middle">bobcat-main: the view's MTS realm</text>
+<rect x="758.0" y="91.1" width="226.0" height="32.0" rx="6" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<text x="871.0" y="112.1" font-family="sans-serif" font-size="15" font-weight="bold" fill="#0f172a" text-anchor="middle">bobcat-workers: BTS realm</text>
+<rect x="16.0" y="139.1" width="292.0" height="50.2" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="25.0" y="159.6" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">decode-start: Program::decode,</text>
+<text x="25.0" y="177.8" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">Program::register</text>
+<rect x="16.0" y="201.3" width="292.0" height="68.4" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="25.0" y="221.8" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">LynxGroup::new: starts bobcat-main</text>
+<text x="25.0" y="240.0" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">and bobcat-workers, one QuickJS</text>
+<text x="25.0" y="258.2" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">runtime on each</text>
+<rect x="16.0" y="281.7" width="292.0" height="68.4" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="25.0" y="302.2" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">create_lynx_view: asks the fetcher for</text>
+<text x="25.0" y="320.4" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">the sheets and the entry, hands the</text>
+<text x="25.0" y="338.6" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">view to bobcat-main</text>
+<rect x="326.0" y="281.7" width="414.0" height="50.2" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="335.0" y="302.2" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">open the MTS realm; the boot module imports the entry</text>
+<text x="335.0" y="320.4" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">(app code)</text>
+<path d="M308.0,299.7 L324.0,299.7" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#ah)"/>
+<rect x="326.0" y="343.9" width="414.0" height="50.2" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="335.0" y="364.4" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">new Worker(BTS); renderPage builds the tree through</text>
+<text x="335.0" y="382.6" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">the Element PAPI</text>
+<rect x="326.0" y="406.1" width="414.0" height="50.2" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6"/>
+<text x="365.0" y="426.6" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">__SetInlineStyles: each property name's CSS form</text>
+<text x="335.0" y="444.8" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">is computed once and kept in a Map</text>
+<circle cx="347.0" cy="421.0" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="347.0" y="425.5" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">6</text>
+<rect x="326.0" y="486.3" width="414.0" height="68.4" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6"/>
+<text x="365.0" y="506.8" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">syncFirstScreen: JSON.stringify(__root) on the</text>
+<text x="335.0" y="525.0" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">fork's fast paths (quickjs#8): colorful-view 3.5 ms, 10k</text>
+<text x="335.0" y="543.2" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">list 13.4 ms</text>
+<circle cx="347.0" cy="501.2" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="347.0" y="505.7" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">2</text>
+<rect x="326.0" y="584.7" width="414.0" height="68.4" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6"/>
+<text x="365.0" y="605.2" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">update-list-info batch: one createPlaceholders host</text>
+<text x="335.0" y="623.4" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">call; a placeholder stays a node id until script is handed</text>
+<text x="335.0" y="641.6" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">it</text>
+<circle cx="347.0" cy="599.6" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="347.0" y="604.1" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">4</text>
+<rect x="326.0" y="683.1" width="414.0" height="68.4" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="335.0" y="703.6" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">first __FlushElementTree: settle the listed sheets, then</text>
+<text x="335.0" y="721.8" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">commit: style → layout → build → relevance, up to 4</text>
+<text x="335.0" y="740.0" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">passes</text>
+<rect x="326.0" y="763.5" width="414.0" height="68.4" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6"/>
+<text x="365.0" y="784.0" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">style: such an element is keyed on the rule node</text>
+<text x="335.0" y="802.2" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">below its style attribute, so inline-styled siblings share</text>
+<text x="335.0" y="820.4" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">reset structs (stylo#61)</text>
+<circle cx="347.0" cy="778.4" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="347.0" y="782.9" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">6</text>
+<rect x="326.0" y="843.9" width="414.0" height="104.8" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6"/>
+<text x="365.0" y="864.4" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">no painter bound yet: the flush holds its frame and</text>
+<text x="335.0" y="882.6" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">returns; while Painter::new runs, bobcat-main runs</text>
+<text x="335.0" y="900.8" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">timers, posted deliveries and image, worker and</text>
+<text x="335.0" y="919.0" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">command entries, and each commit replaces the held</text>
+<text x="335.0" y="937.2" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">frame</text>
+<circle cx="347.0" cy="858.8" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="347.0" y="863.3" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">1</text>
+<rect x="326.0" y="960.7" width="414.0" height="86.6" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6"/>
+<text x="365.0" y="981.2" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">content-visibility rounds: a revealed placeholder</text>
+<text x="335.0" y="999.4" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">keeps its estimate (contain: size), a flip that cannot</text>
+<text x="335.0" y="1017.6" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">change layout or paint costs no pass, and plain stacking</text>
+<text x="335.0" y="1035.8" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">contexts skip the matrix fold: 9 passes on the 10k list</text>
+<circle cx="347.0" cy="975.6" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="347.0" y="980.1" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">5</text>
+<rect x="326.0" y="1059.3" width="414.0" height="68.4" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="335.0" y="1079.8" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">after attach: the first epilogue adopts the metrics and</text>
+<text x="335.0" y="1098.0" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">publishes the newest held frame, or a new commit if the</text>
+<text x="335.0" y="1116.2" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">viewport moved; ScriptFinished follows that frame</text>
+<rect x="326.0" y="1139.7" width="414.0" height="32.0" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="335.0" y="1160.2" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">frame job: begin_frame; the frame is serviced</text>
+<path d="M323.0,846.9 L317.0,846.9 L317.0,1044.3 L323.0,1044.3" fill="none" stroke="#c00000" stroke-width="3"/>
+<rect x="16.0" y="362.1" width="292.0" height="685.2" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6"/>
+<text x="55.0" y="382.6" font-family="sans-serif" font-size="14" font-weight="bold" fill="#0f172a" text-anchor="start">Painter::new</text>
+<text x="25.0" y="400.8" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">GPU instance, adapter and device; the</text>
+<text x="25.0" y="419.0" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">target checks out the renderer for its</text>
+<text x="25.0" y="437.2" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">own format (Rgba8Unorm headless,</text>
+<text x="25.0" y="455.4" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">the surface format in a window, so a</text>
+<text x="25.0" y="473.6" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">window's first draw compiles nothing).</text>
+<text x="25.0" y="491.8" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">A release build clears wgpu's</text>
+<text x="25.0" y="510.0" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">indirect-call validation. About 21 ms</text>
+<text x="25.0" y="528.2" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">headless in the first-flush commit's</text>
+<text x="25.0" y="546.4" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">measurement.</text>
+<circle cx="37.0" cy="377.0" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="37.0" y="381.5" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">7</text>
+<rect x="16.0" y="1059.3" width="292.0" height="50.2" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="25.0" y="1079.8" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">attach: writes the painter's metrics into</text>
+<text x="25.0" y="1098.0" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">the view's watch</text>
+<path d="M308.0,1079.3 L324.0,1079.3" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#ah)"/>
+<rect x="16.0" y="1121.5" width="292.0" height="104.8" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6"/>
+<text x="55.0" y="1142.0" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">post_frame, then wait: check</text>
+<text x="25.0" y="1160.2" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">frame_serviced, then pump, so the last</text>
+<text x="25.0" y="1178.4" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">pump before the draw hands over the</text>
+<text x="25.0" y="1196.6" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">commit's image requests (a window</text>
+<text x="25.0" y="1214.8" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">turn pumps, draws, pumps)</text>
+<circle cx="37.0" cy="1136.4" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="37.0" y="1140.9" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">8</text>
+<path d="M308.0,1141.5 L324.0,1157.7" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#ah)"/>
+<rect x="16.0" y="1266.3" width="292.0" height="50.2" rx="6" fill="#e8f5e9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="25.0" y="1286.8" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">draw: the first frame (the first-frame</text>
+<text x="25.0" y="1305.0" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">reading ends startup)</text>
+<path d="M326.0,1163.7 L310.0,1284.3" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#ah)"/>
+<path d="M56.0,1229.3 L56.0,1263.3" fill="none" stroke="#475569" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#ah)"/>
+<text x="66.0" y="1251.3" font-family="sans-serif" font-size="13" font-weight="normal" fill="#475569" text-anchor="start">waits until the frame is serviced</text>
+<rect x="758.0" y="343.9" width="226.0" height="68.4" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="767.0" y="364.4" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">BTS realm: app-service.js; its</text>
+<text x="767.0" y="382.6" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">evaluation ends at</text>
+<text x="767.0" y="400.8" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">loadBackgroundEnd</text>
+<path d="M740.0,361.9 L756.0,361.9" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#ah)"/>
+<rect x="758.0" y="576.7" width="226.0" height="86.6" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="767.0" y="597.2" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">JSON.parse of the root text,</text>
+<text x="767.0" y="615.4" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">then hydration: beside the</text>
+<text x="767.0" y="633.6" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">MTS, ends after the first</text>
+<text x="767.0" y="651.8" font-family="sans-serif" font-size="14" font-weight="normal" fill="#0f172a" text-anchor="start">frame on most cards</text>
+<path d="M740.0,540.7 L756.0,590.7" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#ah)"/>
+<rect x="758.0" y="703.3" width="226.0" height="207.0" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6"/>
+<text x="797.0" y="723.4" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">Natively both runtimes</text>
+<text x="767.0" y="740.9" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">boot with a 64 MiB threshold:</text>
+<text x="767.0" y="758.5" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">no GC ran during boot on the</text>
+<text x="767.0" y="776.0" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">five cards counted. Each</text>
+<text x="767.0" y="793.6" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">runtime then owes one:</text>
+<text x="767.0" y="811.1" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">bobcat-main runs it at idle,</text>
+<text x="767.0" y="828.7" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">bobcat-workers 32 ms after</text>
+<text x="767.0" y="846.2" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">loadBackgroundEnd; then</text>
+<text x="767.0" y="863.8" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">QuickJS's own schedule.</text>
+<text x="767.0" y="881.3" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">wasm32 keeps QuickJS's</text>
+<text x="767.0" y="898.9" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">schedule.</text>
+<circle cx="779.0" cy="718.0" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="779.0" y="722.5" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">3</text>
+<text x="732.0" y="475.3" font-family="sans-serif" font-size="12.5" font-weight="normal" fill="#475569" text-anchor="end">no collection</text>
+<text x="732.0" y="573.7" font-family="sans-serif" font-size="12.5" font-weight="normal" fill="#475569" text-anchor="end">no collection</text>
+<text x="732.0" y="672.1" font-family="sans-serif" font-size="12.5" font-weight="normal" fill="#475569" text-anchor="end">no collection</text>
+<rect x="520.0" y="1179.7" width="150.0" height="20.0" rx="10" fill="#ffffff" stroke="#c00000" stroke-width="2"/>
+<text x="595.0" y="1194.2" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#c00000" text-anchor="middle">owed GC, at idle</text>
+<rect x="770.0" y="420.3" width="170.0" height="20.0" rx="10" fill="#ffffff" stroke="#c00000" stroke-width="2"/>
+<text x="855.0" y="434.8" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#c00000" text-anchor="middle">owed GC, 32 ms later</text>
+<rect x="16.0" y="1334.5" width="34.0" height="20.0" rx="5" fill="#fff0f0" stroke="#c00000" stroke-width="2.4"/>
+<text x="60.0" y="1349.5" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">changed by this PR</text>
+<rect x="206.0" y="1334.5" width="44.0" height="20.0" rx="10" fill="#ffffff" stroke="#c00000" stroke-width="2"/>
+<text x="228.0" y="1349.0" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#c00000" text-anchor="middle">GC</text>
+<text x="260.0" y="1349.5" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">a QuickJS collection</text>
+<circle cx="428.0" cy="1344.5" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="428.0" y="1349.0" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">1</text>
+<text x="446.0" y="1349.5" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">Review focus item</text>
+<text x="586.0" y="1349.5" font-family="sans-serif" font-size="13" font-weight="normal" fill="#475569" text-anchor="start">Figures: release build, 390×844 at DPR 2, medians from the commits</text>
+</svg>
