@@ -1,4 +1,9 @@
 //! The shipped fetcher drives real startup through concrete source completions.
+//!
+//! An entry that tests the ESM loader itself, with `import` declarations or
+//! top-level `await`, is registered as a module whose own top level follows
+//! the MTS preamble, a shape the engine accepts; a card body from
+//! `mts_entry_source` runs inside a function and can hold neither.
 
 mod support;
 
@@ -12,6 +17,10 @@ use bobcat_core::{
 use bobcat_resources::{Resources, ResourcesConfig, ViewResources};
 use bobcat_source::{PageSource, mts_entry_source};
 use support::{DEVICE, SCREEN, setup, view};
+
+fn module_entry(body: &str) -> String {
+    [bobcat_core::MTS_CHUNK_PREAMBLE, body].concat()
+}
 
 fn boot(
     view: &mut LynxView<ViewResources>,
@@ -244,7 +253,7 @@ async fn workers_load_relative_to_entry_and_route_back_to_their_own_views() {
         (&first_resources, "blue", "app:///nested/first.js"),
         (&second_resources, "red", "app:///nested/second.js"),
     ] {
-        resources.register(entry, mts_entry_source(r"
+        resources.register(entry, module_entry(r"
             import { Worker } from 'bobcat-internal';
             const page = __CreatePage();
             const box = __CreateView();
@@ -354,11 +363,11 @@ async fn xml_background_loads_esm_through_the_view_fetcher() {
             lynx.getJSContext().dispatchEvent({type: 'initialize', data: null});
           ]]></script>
           <script thread="background"><![CDATA[
-            const {value} = await import('app:///dep.js');
-            await new Promise(resolve => setTimeout(resolve, 1));
-            if (value !== 42) throw Error('source value');
             lynx.getCoreContext().addEventListener('initialize', () => {
-                lynx.reportError('BTS sources ready');
+                import('app:///dep.js').then(({value}) => {
+                    if (value !== 42) throw Error('source value');
+                    lynx.reportError('BTS sources ready');
+                });
             });
           ]]></script>
         </lynx>
@@ -486,7 +495,7 @@ async fn dynamic_import_loads_relative_static_dependencies_and_waits_for_top_lev
     resources
         .register(
             "app:///page/main.js",
-            mts_entry_source(
+            module_entry(
                 r"
             const path = './chunks/unused/../answer.js';
             const [first, second] = await Promise.all([import(path), import('./chunks/answer.js')]);
@@ -555,7 +564,7 @@ async fn import_failures_reject_promises_and_an_uncaught_one_is_reported_before_
         resources
             .register(
                 "app:///main.js",
-                mts_entry_source(source),
+                module_entry(source),
                 Some("text/javascript"),
             )
             .unwrap();
@@ -609,7 +618,7 @@ async fn sibling_views_can_import_the_same_urls_with_independent_module_instance
     resources
         .register(
             "app:///main.js",
-            mts_entry_source(
+            module_entry(
                 r"
         const module = await import('./shared.js');
         if (module.value !== 42 || globalThis.runs !== 1) throw Error('realm isolation');

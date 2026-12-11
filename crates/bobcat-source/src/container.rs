@@ -1009,7 +1009,8 @@ mod tests {
         let body = "\"use strict\";first();\nmodule.exports = second;";
         let expected = format!(
             "{MTS_CHUNK_PREAMBLE}const module = {{exports: {{}}}}; \
-             const exports = module.exports;{body}\nexport default module.exports;"
+             const exports = module.exports; (function () {{ {body}\n}})();\n\
+             export default module.exports;"
         );
         for name in [
             "child__main-thread",
@@ -1028,7 +1029,11 @@ mod tests {
         assert!(lines[0].ends_with("\"use strict\";first();"));
         assert_eq!(
             lines[1..],
-            ["module.exports = second;", "export default module.exports;"],
+            [
+                "module.exports = second;",
+                "})();",
+                "export default module.exports;"
+            ],
             "every line of the body keeps its number"
         );
     }

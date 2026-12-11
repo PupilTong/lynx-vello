@@ -174,11 +174,12 @@ plain object registered with a JS `FinalizationRegistry` that directly invokes
 its callback (`docs/destruction-runtime.md`). A raw BTS application entry
 imports its bindings from `bobcat:bts-runtime` itself, `lynx` included. An XML
 page's background-thread script is a card body instead: `bobcat-source`
-registered it after `BTS_CHUNK_PREAMBLE`, so it has `lynx` and the rest of that
-list without importing them, and must not import any of them (a second binding
-is a `SyntaxError`). Neither runtime installs `globalThis.lynx`. XML uses this
-identical startup path, and the bootstrap contains no application source and
-does not fetch it in advance. A
+registered it after `BTS_CHUNK_PREAMBLE`, inside a function nested in that
+module (`bobcat_source::CHUNK_SCOPE_OPEN`), so it has `lynx` and the rest of
+that list without importing them and may declare any of them itself, which
+shadows the preamble's binding. Neither runtime installs `globalThis.lynx`.
+XML uses this identical startup path, and the bootstrap contains no
+application source and does not fetch it in advance. A
 worker carries a `HostOutbox` (`WorkerStart.sources`) that sends module
 requests, its own script's included, directly to the view's resource host.
 ESM completion and timers

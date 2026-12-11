@@ -571,31 +571,38 @@ already in scope, because the engine adds nothing to a script it loads:
   `Reporter`, `print` and `global` — to `undefined`; and a `module` object
   with its `exports`. `export default module.exports` follows the body.
 
-Either list is one physical line with the body's first line on it, so an
-error in a body reports the line it has in the body, and on any line after
-the first the column too. On the body's first line a column is offset by the
-prefix's length, which for a minified body written on one line is every
-column it has. A body uses those names without importing them, and must not
-import any of them itself: a second binding of one of them in the same module
-is a `SyntaxError`. A body may still import anything else, statically or with
-`import()`.
+The preamble's bindings are the module's top level, and the body runs inside
+a function nested in it: `bobcat_source::CHUNK_SCOPE_OPEN`,
+`(function () { `, ends the preamble's line, and `CHUNK_SCOPE_CLOSE`, a line
+of its own reading `})();`, follows the body. Web-core runs both bodies
+inside a function as well, the main-thread one in an IIFE
+(`MTS_CODE_WRAPPER_PREFIX` in `decode.worker.ts`) and the background one as
+`new Function(...paramNames, jsContent)` (`createChunkLoading.ts`). Either
+prefix is one physical line with the body's first line on it, so an error in
+a body reports the line it has in the body, and on any line after the first
+the column too. On the body's first line a column is offset by the prefix's
+length, which for a minified body written on one line is every column it
+has.
 
-The background body is module code, where web-core's chunk wrapper is a
-sloppy function body (`new Function(...paramNames, jsContent)` in
-`createChunkLoading.ts`), so a body web-core runs can fail here:
+A body uses the preamble's names without importing them. Its own top-level
+`var`, `let`, `const`, function or class declaration of one of them —
+`lynx`, `console`, `module`, `exports`, `window`, `global` and the rest —
+declares a variable of the body's function that shadows the preamble's
+binding, where in a module's own scope it would be a second binding and a
+`SyntaxError`. Since the body is a function body, it holds no `import` or
+`export` declaration and no top-level `await`, as in web-core; it may load
+modules with `import()`.
 
-- A top-level `var` or function declaration of a name the preamble binds —
-  `module`, `exports`, `global`, `print`, `lynx`, `Component` and the rest —
-  is a `SyntaxError` here, a second binding of that name in the module's
-  scope. In web-core it is legal: a function body may redeclare a parameter
-  that way, and `SystemInfo`, `Card` and `Component` are not parameters
-  there at all (web-core passes `Card` and `Component` only to a card whose
-  `cardType` is not `react`, and `xmlToTasmJSON` gives an XML page `react`).
-  A `let`, `const` or `class` declaration of one of web-core's parameters is
-  a `SyntaxError` in both.
-- A body's own `export default` is a second default export beside the one
-  the wrapper appends, a `SyntaxError`. (In web-core any `export` is one,
-  since a function body is not a module.)
+What still differs from web-core's background wrapper, a sloppy function
+whose parameters are the names:
+
+- A `let`, `const` or `class` declaration of one of web-core's parameters is
+  a `SyntaxError` there and a shadowing declaration here.
+- A `var` of a preamble name without an initializer starts as `undefined`
+  here, where in web-core it is the parameter itself and keeps its value.
+- An assignment to a preamble name the body does not declare is an
+  assignment to an import or a `const`, a `TypeError` here; in web-core it
+  assigns the parameter.
 - The body is strict, as all module code is: an assignment to an undeclared
   name throws a `ReferenceError` instead of creating a global, and the
   top-level `this` is `undefined` instead of the global object.

@@ -237,8 +237,9 @@ same Worker `fetch` and decoded in the Render Worker too, by the browser's own
 an image crosses to the main thread. `loadLynxXml(url)` fetches an
 XML envelope once, decodes it with the web loader's replacement-mode UTF-8
 behavior, parses it with `bobcat-source::xml`, registers any raw stylesheet
-and its main-thread body — prefixed with `MTS_CHUNK_PREAMBLE`, as `bobcat-source`
-registers every card body — and hands them to the same `load`; both are
+and its main-thread body — prefixed with `MTS_CHUNK_PREAMBLE` and run in a
+function nested in that module, as `bobcat-source` registers every card body —
+and hands them to the same `load`; both are
 repeatable. The exported `LYNX_XML_PAGE_CONFIG` names the source format's
 fixed page defaults, which a host may still deliberately override. The optional background body is
 registered, as the `CommonJS` chunk web-core runs it as, at its section URL,
