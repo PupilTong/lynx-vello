@@ -10,8 +10,8 @@ catalogs:
       specifier: 0.3.1
       version: 0.3.1
     '@lynx-js/external-bundle-rsbuild-plugin':
-      specifier: 0.4.2
-      version: 0.4.2
+      specifier: 0.6.0
+      version: 0.6.0
     '@lynx-js/gesture-runtime':
       specifier: 2.1.3
       version: 2.1.3
@@ -361,7 +361,7 @@ importers:
     devDependencies:
       '@lynx-js/external-bundle-rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.4.2(@rsbuild/core@2.3.10)
+        version: 0.6.0(@rsbuild/core@2.3.10)
       '@lynx-js/lynx-bundle-rslib-config':
         specifier: 'catalog:'
         version: 0.9.1(@rslib/core@1.1.2(typescript@7.0.2))
@@ -401,7 +401,7 @@ importers:
     devDependencies:
       '@lynx-js/external-bundle-rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.4.2(@rsbuild/core@2.3.10)
+        version: 0.6.0(@rsbuild/core@2.3.10)
       '@lynx-js/lynx-bundle-rslib-config':
         specifier: 'catalog:'
         version: 0.9.1(@rslib/core@1.1.2(typescript@7.0.2))
@@ -821,7 +821,7 @@ importers:
     devDependencies:
       '@lynx-js/external-bundle-rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.4.2(@rsbuild/core@2.3.10)
+        version: 0.6.0(@rsbuild/core@2.3.10)
       '@lynx-js/lynx-bundle-rslib-config':
         specifier: 'catalog:'
         version: 0.9.1(@rslib/core@1.1.2(typescript@7.0.2))
@@ -1281,11 +1281,11 @@ packages:
     engines: {node: '>=18'}
     hasBin: true
 
-  '@lynx-js/external-bundle-rsbuild-plugin@0.4.2':
-    resolution: {integrity: sha512-4WOKOwtzQJncLiNWTsfoVIeTQLVcr3MOPok6ZN7Fr4urdXHU/dUk1HJT15SMKhB1GbGzm7pDpXVNH6XfJMj6YA==}
+  '@lynx-js/external-bundle-rsbuild-plugin@0.6.0':
+    resolution: {integrity: sha512-fLUPlpW+vCvlC68CiGr+ZHeWefVkNd/hUFcV0YSN+MJLRwJtMRif/hy/dJQcFphuTu7kqEOgQ8z9yD2yQzLaQw==}
     engines: {node: '>=18'}
     peerDependencies:
-      '@lynx-js/rspeedy': ^0.16.0 || ^0.17.0
+      '@lynx-js/rspeedy': ^0.16.0 || ^0.17.0 || ^0.18.0 || ^0.19.0
       '@rsbuild/core': ^2.0.0
     peerDependenciesMeta:
       '@lynx-js/rspeedy':
@@ -1293,8 +1293,8 @@ packages:
       '@rsbuild/core':
         optional: true
 
-  '@lynx-js/externals-loading-webpack-plugin@0.2.1':
-    resolution: {integrity: sha512-G0dPKL15arGUxVfMxPluzQCBHs2v/ozBxGcmzVrptHWObCxy80ve6M90kE9ZsbRdJS3VKtplc8Wws53kBZ4IpQ==}
+  '@lynx-js/externals-loading-webpack-plugin@0.4.0':
+    resolution: {integrity: sha512-UJQ9PRwWsHeKmkxcF5OYc63fGqbEuhsfiml2mzlrqVz0pUNvxFzUhoTBUT9Yj1l6w/LcqdMADwsBLhUsbWXyqA==}
     engines: {node: '>=18'}
 
   '@lynx-js/gesture-runtime@2.1.3':
@@ -4283,7 +4283,7 @@ snapshots:
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:
-      '@jridgewell/sourcemap-codec': 1.5.5
+      '@jridgewell/sourcemap-codec': 1.6.0
       '@jridgewell/trace-mapping': 0.3.31
 
   '@jridgewell/remapping@2.3.5':
@@ -4418,13 +4418,13 @@ snapshots:
 
   '@lynx-js/debug-metadata@0.1.0': {}
 
-  '@lynx-js/external-bundle-rsbuild-plugin@0.4.2(@rsbuild/core@2.3.10)':
+  '@lynx-js/external-bundle-rsbuild-plugin@0.6.0(@rsbuild/core@2.3.10)':
     dependencies:
-      '@lynx-js/externals-loading-webpack-plugin': 0.2.1
+      '@lynx-js/externals-loading-webpack-plugin': 0.4.0
     optionalDependencies:
       '@rsbuild/core': 2.3.10
 
-  '@lynx-js/externals-loading-webpack-plugin@0.2.1': {}
+  '@lynx-js/externals-loading-webpack-plugin@0.4.0': {}
 
   '@lynx-js/gesture-runtime@2.1.3(@lynx-js/react@0.129.6(@lynx-js/types@4.4.2)(@types/react@19.3.3))(@lynx-js/types@4.4.2)':
     dependencies:
@@ -4679,7 +4679,7 @@ snapshots:
       detect-libc: 2.1.2
       is-glob: 4.0.3
       node-addon-api: 7.1.1
-      picomatch: 4.0.5
+      picomatch: 4.0.7
     optionalDependencies:
       '@parcel/watcher-android-arm64': 2.6.0
       '@parcel/watcher-darwin-arm64': 2.6.0
@@ -5706,9 +5706,9 @@ snapshots:
     dependencies:
       reusify: 1.1.0
 
-  fdir@6.5.0(picomatch@4.0.5):
+  fdir@6.5.0(picomatch@4.0.7):
     optionalDependencies:
-      picomatch: 4.0.5
+      picomatch: 4.0.7
 
   fill-range@7.1.1:
     dependencies:
@@ -6769,8 +6769,8 @@ snapshots:
 
   tinyglobby@0.2.17:
     dependencies:
-      fdir: 6.5.0(picomatch@4.0.5)
-      picomatch: 4.0.5
+      fdir: 6.5.0(picomatch@4.0.7)
+      picomatch: 4.0.7
 
   tinypool@2.2.0: {}
 
@@ -6867,8 +6867,8 @@ snapshots:
   vite@7.3.6(@types/node@24.19.4)(jiti@1.21.7)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.51.4):
     dependencies:
       esbuild: 0.28.1
-      fdir: 6.5.0(picomatch@4.0.5)
-      picomatch: 4.0.5
+      fdir: 6.5.0(picomatch@4.0.7)
+      picomatch: 4.0.7
       postcss: 8.5.34
       rollup: 4.62.2
       tinyglobby: 0.2.17
