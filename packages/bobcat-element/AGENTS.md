@@ -218,9 +218,9 @@ where a handle cost an object, a `WeakRef`, an index entry and a registry
 record, and a fill owes a collection only for the placeholders dispatches
 handed out, not for every cell it built. The list's first delivery is the
 exception in degree: it has no measured sibling, so it builds every revealed
-placeholder alone, and each of those was handed to its dispatch (ten in
+placeholder alone, and each of those was handed to its dispatch (as in
 `a_list_frees_the_placeholders_no_handle_names_without_owing_a_collection`,
-a 100px list whose placeholders stand at `100cqh`). Item keys cross as one
+a 100px list whose size-contained placeholders stand at `100cqh`). Item keys cross as one
 argument each, so a batch above `PLACEHOLDER_BATCH` (16384) placeholders is
 split: QuickJS refuses a call of more than 65,534 arguments.
 

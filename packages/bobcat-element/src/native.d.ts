@@ -389,9 +389,10 @@ interface BobcatNative {
    */
   releaseElement(nodeId: number): void;
   /**
-   * Frees the element of a collected handle, and only it: outside a shadow
-   * tree its element children are unlinked into detached roots, inside one
-   * they are freed with it, and what no handle could name — the text node a
+   * Frees the element of a collected handle. Outside a shadow tree only it
+   * is freed and its element children are unlinked into detached roots;
+   * inside one its element children are freed with it. What no handle could
+   * name — the text node a
    * `raw-text` reflects — goes with it. A `frame` takes its shadow tree with
    * it, as every element does. `placeholders`, packed native-endian `f64`s,
    * names element children no handle names, a list's placeholders; each has

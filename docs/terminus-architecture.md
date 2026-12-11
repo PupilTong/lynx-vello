@@ -962,7 +962,9 @@ costs performance only, and only for a box whose two paths disagree on its
 content box. The frame built before such a flip is the frame the next build
 would make, but for the empty clip scope that a box which does not skip
 enters. A lazy `<list>`'s
-placeholders are such boxes (`crates/bobcat-core/src/main/tree/list.rs`).
+placeholders are such boxes (`crates/bobcat-core/src/main/tree/list.rs`),
+unless their list carries `l-list-unanswered`, under which they are not
+size-contained and each of their flips costs a pass.
 A later pass asks the elements no pass has decided yet and asks again
 the ones an earlier pass confirmed skipped — a reveal swaps a box's
 `contain-intrinsic-size` for its real size and moves every box after it — but
@@ -972,8 +974,8 @@ for main-thread ticks (`CommittedFrame::needs_main_ticks`), and the host's
 next frame tick calls `Document::resume_relevance` to continue it. A lazy
 `<list>`'s placeholders are size-contained, so a revealed one keeps its
 estimate and a pass reveals only what the region holds; without that, a
-revealed placeholder would lay out at 0 and pull the next ones in, a few per
-pass, until the cap. A list whose `componentAtIndex` has built no cell for
+revealed placeholder would lay out at 0, and the placeholders after it would
+enter the region, a few per pass, until the cap. A list whose `componentAtIndex` has built no cell for
 some placeholder has that size containment taken off all its placeholders on
 purpose, so the region does reach the next ones (`l-list-unanswered`,
 `crates/bobcat-core/docs/element-papi.md`). The bit

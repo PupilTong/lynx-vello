@@ -154,8 +154,8 @@ cells — including empty `<list-item />` cells — carry
 paint`, so the estimate sizes it whether it skips or not: without size
 containment a revealed placeholder is an empty box laid out at 0, the
 placeholders after it move into the relevance region, and the commit runs
-another layout, build and relevance pass for each pair of them up to the pass
-limit. With it, a commit reveals only the placeholders its region holds at
+another layout, build and relevance pass for each region of them up to the
+pass limit. With it, a commit reveals only the placeholders its region holds at
 their estimates, and each keeps that size until its cell replaces it. The rule
 reaches no element the card built: `buildCell` puts the card's cell in the
 placeholder's place and strips `l-list-placeholder` from it. Nor does it

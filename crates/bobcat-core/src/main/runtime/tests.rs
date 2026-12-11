@@ -8406,8 +8406,8 @@ fn a_list_whose_component_at_index_answers_no_number_reveals_past_its_first_regi
         .collect();
     assert!(
         revealed.len() > asked.len(),
-        "under the mark each revealed placeholder lays out at 0 and lets the next ones in, \
-         pass after pass: {revealed:?} after {asked:?}"
+        "under the mark each revealed placeholder lays out at 0, so the placeholders after it \
+         enter the region, pass after pass: {revealed:?} after {asked:?}"
     );
     assert_eq!(
         revealed,

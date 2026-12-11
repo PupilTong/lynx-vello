@@ -2538,7 +2538,11 @@ consequential choice about whether to follow the spec or the quirk.
     flush is not handled, so the deferred cell is appended at the list's
     end, as it was before placeholders were size-contained (2026-12-11), and
     as web-core, whose `__FlushElementTree` reads no `listID`, leaves it
-    too. The placeholder stays where it was.
+    too. The placeholder stays where it was. ReactLynx takes that deferred
+    path only for a list with `custom-list-name="list-container"`; on any
+    other list its `componentAtIndex` throws `Unsupported: ...` for every
+    deferred item, so such a list is marked as below and reports one error
+    per deferred item the reveal walk reaches.
   - A list whose `componentAtIndex` has once answered no number, or thrown,
     carries `l-list-unanswered` from then on, which `__GetAttributeNames`
     and selectors see; `buildCell` writes it. Under it the UA sheet sizes

@@ -32,7 +32,8 @@
 //! rather than by `:empty`, so an empty built cell (`<list-item />`) keeps
 //! its measured size. A placeholder is size-contained at its estimate unless
 //! its list carries `l-list-unanswered`, written once `componentAtIndex` built
-//! no cell: then a revealed placeholder collapses and lets the next ones in.
+//! no cell: then a revealed placeholder lays out at 0, so the placeholders
+//! after it enter the relevance region.
 //!
 //! Sticky cell attributes match the value `"true"` rather than presence,
 //! because `__SetAttribute` stringifies a boolean. Gaps are the author's own
@@ -1083,7 +1084,7 @@ mod tests {
                 revealed,
                 (0..=8).collect::<Vec<_>>(),
                 "horizontal={horizontal}: the scrollport and one more reach 400px, \
-                 and no revealed placeholder collapses to let the next ones in",
+                 and no revealed placeholder lays out at 0, so none after them enter the region",
             );
             for (index, &placeholder) in placeholders.iter().enumerate() {
                 #[expect(clippy::cast_precision_loss, reason = "an index below 20")]
