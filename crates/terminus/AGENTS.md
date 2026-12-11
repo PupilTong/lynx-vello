@@ -536,12 +536,17 @@ Subsystems:
   at the next acquire (`Outdated`, `Suboptimal`, `Lost`): a frame that changes
   the composition leaves `Shown::Once`, so the first unchanged frame after it
   acquires and presents again, and only that second present lets later frames
-  skip; a running animation never reaches `Twice`, so its frames do not sample
-  for the check. What a capture composes counts as not presented
-  (`Shown::Not`). `refresh`, a resize, the end of an occlusion and lost pixels
-  take one present more and an attach (`forget_target`) drops the composition,
-  so those redraws render; `route_input` asks for a frame without changing
-  `Shown`. A window host calls `refresh` when it learns of an output, adapter,
+  skip. A plateau (the unchanged frames after a change) shorter than two
+  frames therefore saves nothing: a composition that changes every second
+  vsync renders on every vsync. A running animation never reaches `Twice`, so
+  its frames do not sample for the check. What a capture composes counts as
+  not presented (`Shown::Not`). `refresh` and the end of an occlusion take one
+  present, and so does a resize that keeps the physical size; a resize to a
+  new physical size and lost pixels recompose (a new frame size, a new
+  revision of the commit's bitmaps), so each takes the present of the change
+  and its confirming present, as an attach (`forget_target`) does, which drops
+  the composition. `route_input` asks for a frame without changing `Shown`. A
+  window host calls `refresh` when it learns of an output, adapter,
   display-mode or HDR change, since the painter owns the surface and wgpu
   drops the present status. A present of an unchanged composition records a
   `PresentedFrame` only when no present of its commit was recorded yet, so a

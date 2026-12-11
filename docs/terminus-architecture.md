@@ -1341,7 +1341,11 @@ the window's presents of the composed state (`Shown`): a frame that changes
 the composition presents it once (`Once`), the first unchanged frame after it
 acquires and presents it again (`Twice`), and only later unchanged frames
 skip, so a rejected present is seen by that acquire rather than leaving the
-composition before it on screen until the plateau ends. A running animation
+composition before it on screen until the plateau ends. A plateau (the
+unchanged frames after a change) shorter than two frames therefore saves
+nothing, since the frame after each change presents again: a composition that
+changes every second vsync renders on every vsync, where one present per
+composition would render on every second one. A running animation
 changes its composition every frame and never reaches `Twice`, so
 `begin_draw` does not sample its curves for the check. The check is skipped
 while a fling, glide, bounce or auto-scroll moves, because that frame's own
@@ -1349,10 +1353,15 @@ scroll tick changes the key after `begin_draw`. Leaving an acquired image
 unpresented would not take its place: discarding one is a no-op on wgpu's
 Vulkan swap chain, so the image would stay acquired. What a capture composes
 counts as not presented (`Not`), so the window presents it twice too. A
-redraw for a drawable that may be lost or stale — `refresh`, a resize, the end
-of an occlusion, lost pixels — presents the composed list once more
-(`refresh` takes `Twice` back to `Once`), and an attach drops the composition,
-so its first frame composes anew. The painter owns the surface and learns no
+redraw for a drawable that may be lost or stale renders the composed list
+again. `refresh` takes `Twice` back to `Once`, so a refresh and the end of an
+occlusion, which calls it, take one present, and so does a resize that keeps
+the physical size. A resize to a new physical size recomposes, because the
+composition is kept for one frame size, and so do lost pixels, because the
+painter then marks the commit's bitmaps stale and the next adoption describes
+them again under a new revision: each takes the present of the change and its
+confirming present. So does an attach, which drops the composition, so its
+first frame composes anew. The painter owns the surface and learns no
 present's outcome, so a window host calls `refresh` when it learns of an
 output, adapter, display-mode or HDR change. A capture renders the composed
 list into a texture of the window's format made for its readback and dropped

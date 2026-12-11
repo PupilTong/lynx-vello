@@ -354,7 +354,14 @@ image at all (`Painter::begin_draw`): its reading is taken without the wait,
 it samples, ticks and posts as any frame does, and it renders and presents
 nothing. The first unchanged frame after a change still acquires and presents
 once more, because a present the swap chain rejected shows only at the next
-acquire (`docs/terminus-architecture.md`). An
+acquire (`docs/terminus-architecture.md`), so a plateau (the unchanged frames
+after a change) shorter than two frames saves nothing: a composition that
+changes every second vsync renders on every vsync. One kind of frame renders
+at a reading taken before its acquire: a frame `begin_draw` handed out without
+an image, whose compose key changed before `Painter::finish_draw` (a gesture
+tick that scrolls, for example), is acquired by `finish_draw` and rendered at
+the reading `begin_draw` took, so the acquire's wait falls between its reading
+and its render. An
 offscreen painter has no swap chain
 and samples immediately; the reading its `post_frame` took rides in the
 `PostedFrame` it answers, and `draw_posted` draws at that same instant.

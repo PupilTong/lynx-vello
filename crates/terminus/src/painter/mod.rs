@@ -17,28 +17,36 @@
 //!
 //! A window frame whose compose key and animation samples equal those the
 //! window presented twice in a row (`Shown::Twice`) takes no swap-chain image
-//! and renders nothing: it only samples, so an animation's delay or a
-//! `steps()` hold costs no render. One present does not let a frame skip,
-//! because wgpu drops a present's status: a present Vulkan rejects as out of
-//! date shows only at the next acquire, which reports `Outdated`, `Suboptimal`
-//! or `Lost`. So the first unchanged frame after a composition's first present
-//! acquires and presents it again. A running animation changes its
-//! composition every frame and never reaches `Twice`, so its frames do not
-//! sample for the check. Leaving an acquired image unpresented would not take
-//! the place of a skip, because wgpu's Vulkan swap chain keeps a discarded
-//! image acquired. The check reads the clock without waiting on the swap
-//! chain, and is skipped while a scroll moves, since that frame's own ticks
-//! change the key; a frame that renders acquires first and reads the clock
-//! after. The exception is a frame `begin_draw` handed out without an image
-//! whose key changed before `finish_draw` (a gesture tick that scrolls, for
-//! example): `finish_draw` acquires then and renders at the clock read before
-//! that acquire. What a capture composes counts as not presented. A redraw
-//! for a drawable that may be lost or stale (`refresh`, a resize, the end of
-//! an occlusion, lost pixels) presents once more, an attach composes anew,
-//! and since the window keeps no copy of what it presented, such a redraw and
-//! a capture render the composed list again. The painter owns the surface and
-//! learns no present's outcome, so a window host calls `refresh` when it
-//! learns of an output, adapter, display-mode or HDR change.
+//! and renders nothing: it only samples. One present does not let a frame
+//! skip, because wgpu drops a present's status: a present Vulkan rejects as
+//! out of date shows only at the next acquire, which reports `Outdated`,
+//! `Suboptimal` or `Lost`. So the first unchanged frame after a composition's
+//! first present acquires and presents it again, and only the unchanged
+//! frames after that one skip: an animation's delay or a `steps()` hold
+//! renders its first two frames and skips the rest, and a plateau (the
+//! unchanged frames after a change) shorter than two frames saves nothing, so
+//! a composition that changes every second vsync renders on every vsync. A
+//! running animation changes its composition every frame and never reaches
+//! `Twice`, so its frames do not sample for the check. Leaving an acquired
+//! image unpresented would not take the place of a skip, because wgpu's
+//! Vulkan swap chain keeps a discarded image acquired. The check reads the
+//! clock without waiting on the swap chain, and is skipped while a scroll
+//! moves, since that frame's own ticks change the key; a frame that renders
+//! acquires first and reads the clock after. The exception is a frame
+//! `begin_draw` handed out without an image whose key changed before
+//! `finish_draw` (a gesture tick that scrolls, for example): `finish_draw`
+//! acquires then and renders at the clock read before that acquire. What a
+//! capture composes counts as not presented. A redraw for a drawable that may
+//! be lost or stale renders the composed list again, since the window keeps
+//! no copy of what it presented, and so does a capture. `refresh` and the end
+//! of an occlusion take one present, and so does a resize that keeps the
+//! physical size. A resize to a new physical size recomposes, and so do lost
+//! pixels, after which the next adoption describes the frame's bitmaps again
+//! under a new revision: each takes the present of the change and its
+//! confirming present, as an attach does, which drops the composition. The
+//! painter owns the surface and learns no present's outcome, so a window host
+//! calls `refresh` when it learns of an output, adapter, display-mode or HDR
+//! change.
 
 mod gesture;
 mod graphics;

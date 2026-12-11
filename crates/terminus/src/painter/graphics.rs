@@ -16,7 +16,11 @@
 //! is free, so acquiring is where back-pressure lands; waiting up front puts
 //! the whole frame, the clock reading included, on the near side of that
 //! pipeline, so what is sampled is the frame being produced for the next
-//! refresh.
+//! refresh. The exception is a frame the painter's `begin_draw` handed out
+//! without an image, because the window had presented its composition twice,
+//! whose compose key changed before `finish_draw` (a gesture tick that
+//! scrolls, for example): `finish_draw` acquires its image then and renders
+//! it at the clock reading `begin_draw` took, before that acquire's wait.
 //!
 //! The surface is created on the instance of the process's [`SharedGpu`]
 //! and drawn with its device, so a window renders on the features and limits
