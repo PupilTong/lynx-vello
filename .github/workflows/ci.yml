@@ -327,7 +327,7 @@ jobs:
       - name: Install wasm-pack
         uses: taiki-e/install-action@v2
         with:
-          tool: wasm-pack@0.13.1
+          tool: wasm-pack@0.15.1
 
       - name: Build threaded wasm-bindgen bindings and the TypeScript facade
         # wasm-pack first, then TypeScript 7 emits `dist/`: the Workers are
@@ -549,7 +549,7 @@ jobs:
         # rebuilds after a fresh checkout. Benchmark linking remains uncached.
         uses: mozilla-actions/sccache-action@v0.0.11
         with:
-          version: v0.18.0
+          version: v0.21.0
 
       - name: Build benchmarks (CodSpeed, memory)
         # `cargo build --benches` underneath, in the bench profile: fat LTO

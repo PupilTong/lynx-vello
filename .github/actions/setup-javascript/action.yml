@@ -22,7 +22,7 @@ runs:
     - uses: pnpm/action-setup@v6
     - uses: actions/setup-node@v7
       with:
-        node-version: 24.15.0
+        node-version: 24.24.0
         # The self-hosted runner keeps the store above between jobs. A remote
         # archive restore took over two minutes in run 38881455287.
         cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
