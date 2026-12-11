@@ -197,13 +197,19 @@ may name (`tree::list::is_empty_placeholder`); any module can import the
 member, and freeing a live element a handle names would leave that handle
 naming a freed node. And `dropElement(list, placeholders)`, called by the
 cleanup of the list's handle, frees the placeholders it names, each of which
-has to be a child of the list, before the list. Each is unlinked from the
-list as it is dropped, so the list's own drop no longer reaches it: an
-element dropped inside a shadow tree — a list under a frame's nested page,
-or that page itself — frees its element children with it (`terminus`'s
-`Document::drop_element`), and a placeholder dropped after it would name a
-freed node, which `drop_element` asserts against on `bobcat-main`. After
-`closeRealm`, `releaseElement` answers `undefined` without looking, as
+has to be a child of the list, after the list, and only those still live
+then. Outside a shadow tree the list's drop leaves them detached roots
+(`terminus`'s `Document::drop_element`), and dropping a detached root
+unlinks it from nothing. Inside one — a list under a frame's nested page, or
+that page itself — the list's drop frees its element children with it, and
+dropping one of them again would name a freed node, which `drop_element`
+asserts against on `bobcat-main`. The list goes first because a placeholder
+dropped before it is unlinked from it, and each unlink marks the list's
+child list changed: under a list whose children's style counts siblings
+(the UA rule `list[initial-scroll-index] > *` reads `sibling-index()`), that
+marks every remaining child for a restyle, so freeing the placeholders of a
+10,000-row list one by one would cost time quadratic in the list's length.
+After `closeRealm`, `releaseElement` answers `undefined` without looking, as
 `dropElement` does and for its reason (`docs/frame.md`).
 
 `__SetCSSId` writes web-core's `l-css-id` attribute on each element (a
@@ -237,11 +243,12 @@ runs. The background thread's `lynx.getElementById(id).animate(…)` reaches
 the same operation as an `animate` node query (`__BobcatQueryNodes`), over a
 table of its own, as web-core's two tables are.
 
-`Document::drop_element` frees exactly the node the collected handle named: its
-**element** children are unlinked and go on as detached roots, each held by its
-own handle, while what no handle could ever name goes with it — host-owned text
-nodes and a host's shadow tree in full. Generated `raw-text` content has no DOM
-node. Ordinary element removals below `HIGH_WATERMARK_REMOVALS` (2048) defer
+`Document::drop_element` frees exactly the node the collected handle named:
+outside a shadow tree its **element** children are unlinked and go on as
+detached roots, each held by its own handle, and inside one (a frame's nested
+page and what is under it) they are freed with it. What no handle could ever
+name goes with it in both cases — host-owned text nodes and a host's shadow
+tree in full. Generated `raw-text` content has no DOM node. Ordinary element removals below `HIGH_WATERMARK_REMOVALS` (2048) defer
 `JS_RunGC` to a group-wide coalesced idle/post-publish `JobKind::GarbageCollect`
 job (`DeferredGc`, driven inside `group_task`) after frame publication so `Painter`
 renders in parallel without commit stalls; only batches crossing

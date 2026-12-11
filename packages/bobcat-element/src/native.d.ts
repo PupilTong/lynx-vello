@@ -387,14 +387,15 @@ interface BobcatNative {
    */
   releaseElement(nodeId: number): void;
   /**
-   * Frees the element of a collected handle, and only it: its element
-   * children are unlinked into detached roots, and what no handle could name
-   * — the text node a `raw-text` reflects — goes with it. A `frame` takes
-   * its shadow tree with it, as every element does. `placeholders`, packed
-   * native-endian `f64`s, names element children no handle names, a list's
-   * placeholders, which are freed before it, each unlinked from `nodeId` as
-   * it is dropped; each has to be a child of `nodeId`. In a child that
-   * called `closeRealm` it does nothing and answers `undefined`.
+   * Frees the element of a collected handle, and only it: outside a shadow
+   * tree its element children are unlinked into detached roots, inside one
+   * they are freed with it, and what no handle could name — the text node a
+   * `raw-text` reflects — goes with it. A `frame` takes its shadow tree with
+   * it, as every element does. `placeholders`, packed native-endian `f64`s,
+   * names element children no handle names, a list's placeholders; each has
+   * to be a child of `nodeId`, and each that `nodeId`'s drop left a detached
+   * root is freed after it. In a child that called `closeRealm` it does
+   * nothing and answers `undefined`.
    */
   dropElement(nodeId: number, placeholders?: ArrayBuffer): void;
   /**

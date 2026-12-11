@@ -482,12 +482,14 @@ import { frameConnectionChanged, frameDataChanged, frameSourceChanged } from "bo
 // - **A handle is the one thing that holds its element.** Collection is the
 //   only way it lets go, web-core's model: every non-page handle is
 //   registered with a FinalizationRegistry whose cleanup calls the native
-//   `dropElement`, which frees that element and nothing else — its element
-//   children are unlinked and go on as detached roots, each held by its own
-//   handle, while the text node a `raw-text` reflects goes with it, because
-//   no handle could ever name one. Cleanup runs as a pending job at the
-//   host's job checkpoints, and never at realm teardown, so the last
-//   committed tree survives the bootstrap realm.
+//   `dropElement`, which frees that element: outside a shadow tree its
+//   element children are unlinked and go on as detached roots, each held by
+//   its own handle, and inside one (a frame's nested page and what is under
+//   it) they are freed with it, while the text node a `raw-text` reflects
+//   goes with it in both cases, because no handle could ever name one.
+//   Cleanup runs as a pending job at the host's job checkpoints, and never
+//   at realm teardown, so the last committed tree survives the bootstrap
+//   realm.
 // - **A handle holds the handles of its children**, in the set under
 //   [`ownedChildren`], maintained by the six tree mutations. That is what
 //   makes the rule above safe: the page's handle is permanent, so every

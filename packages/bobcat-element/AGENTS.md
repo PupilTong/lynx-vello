@@ -243,11 +243,12 @@ none, since a connected element always has one. `parentComponentUniqueID` and
 is the only way a handle lets go of its element — web-core's model, where a
 swept `WeakRef` is what ends a wrapper. Every non-page handle is registered
 with a `FinalizationRegistry` whose cleanup calls the imported native
-`dropElement`, which frees that element and nothing else; cleanup runs as a
-pending job at the host's job checkpoints, and never at realm teardown, which
-preserves the last committed tree. A collection comes from QuickJS's allocation
-pressure, or from the runtime itself: ordinary removals below
-`HIGH_WATERMARK_REMOVALS` (2048) schedule a coalesced deferred collection on
+`dropElement`, which frees that element and, outside a shadow tree, nothing
+else (inside one its element children go with it, `native.d.ts`); cleanup
+runs as a pending job at the host's job checkpoints, and never at realm
+teardown, which preserves the last committed tree. A collection comes from
+QuickJS's allocation pressure, or from the runtime itself: ordinary removals
+below `HIGH_WATERMARK_REMOVALS` (2048) schedule a coalesced deferred collection on
 `bobcat-main` (`DeferredGc`, `JobKind::GarbageCollect`) after frame publication
 and an idle slack window (debounced across active `begin_frame`/`vsync` bursts
 up to `SOFT_WATERMARK_REMOVALS` or `DEFERRED_COLLECTION_MAX_AGE`), while

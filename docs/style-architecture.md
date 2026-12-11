@@ -206,8 +206,9 @@ What that covers, and what it does not:
   script misuse surfaces as a JavaScript exception before entering `terminus`;
 - plain JavaScript handle objects minted by the Element PAPI runtime, with
   `FinalizationRegistry` collection as the one way a handle lets go of its
-  node (`Document::drop_element`, which frees that node and unlinks its
-  element children into detached roots); which handles stay alive is the
+  node (`Document::drop_element`, which frees that node and, outside a
+  shadow tree, unlinks its element children into detached roots; inside one
+  it frees them with it); which handles stay alive is the
   script layer's own graph — each holds a strong set of its children's
   handles, rooted at the permanent page handle — so an element cannot be
   freed while it is connected. A list's placeholders, which the runtime makes
