@@ -1315,20 +1315,36 @@ here makes an indirect call. Window presents
 acquired swap-chain texture (rendering unscaled — cropped or clear-padded —
 during live resize until surface reconfiguration). When `animation_now` is
 active, `Painter` compares sampled `SampledAnimations` alongside the compose
-key. A window frame whose key and samples equal what the window last
-presented (a delay phase, a `steps()` plateau, a clamped scroll timeline, a
-rAF wait that changed nothing) acquires no swap-chain image and renders and
-presents nothing: `begin_draw` reads the clock without waiting on the swap
-chain and samples, and only a frame that will render acquires first and reads
-the clock after it. The check is skipped while a fling, glide, bounce or
-auto-scroll moves, because that frame's own scroll tick changes the key after
-`begin_draw`. Leaving an acquired image unpresented would not take its place:
-discarding one is a no-op on wgpu's Vulkan swap chain, so the image would stay
-acquired. A redraw for a drawable that may be lost or stale — `refresh`, a
-resize, the end of an occlusion, lost pixels, an attach, or a capture that
-composed what the window has not presented — renders the composed list
-again. A capture renders the composed list into a texture of the window's
-format made for its readback and dropped after it. A window therefore holds
+key. A window frame whose key and samples equal those the window presented
+twice in a row (a delay phase, a `steps()` plateau, a clamped scroll
+timeline, a rAF wait that changed nothing) acquires no swap-chain image and
+renders and presents nothing: `begin_draw` reads the clock without waiting on
+the swap chain and samples, and only a frame that will render acquires first
+and reads the clock after it. One present does not let a frame skip, because
+wgpu drops a present's status: a present Vulkan rejects with
+`VK_ERROR_OUT_OF_DATE_KHR` shows only at the next acquire, where
+`WindowGraphics::acquire` finds the swap chain `Outdated` or `Suboptimal` and
+reconfigures it, or `Lost` and fails the draw. The painter therefore counts
+the window's presents of the composed state (`Shown`): a frame that changes
+the composition presents it once (`Once`), the first unchanged frame after it
+acquires and presents it again (`Twice`), and only later unchanged frames
+skip, so a rejected present is seen by that acquire rather than leaving the
+composition before it on screen until the plateau ends. A running animation
+changes its composition every frame and never reaches `Twice`, so
+`begin_draw` does not sample its curves for the check. The check is skipped
+while a fling, glide, bounce or auto-scroll moves, because that frame's own
+scroll tick changes the key after `begin_draw`. Leaving an acquired image
+unpresented would not take its place: discarding one is a no-op on wgpu's
+Vulkan swap chain, so the image would stay acquired. What a capture composes
+counts as not presented (`Not`), so the window presents it twice too. A
+redraw for a drawable that may be lost or stale — `refresh`, a resize, the end
+of an occlusion, lost pixels — presents the composed list once more
+(`refresh` takes `Twice` back to `Once`), and an attach drops the composition,
+so its first frame composes anew. The painter owns the surface and learns no
+present's outcome, so a window host calls `refresh` when it learns of an
+output, adapter, display-mode or HDR change. A capture renders the composed
+list into a texture of the window's format made for its readback and dropped
+after it. A window therefore holds
 no window-sized texture of its own; keeping one would turn those redraws into
 blits, but would keep 5,266,560 bytes (390 × 844 CSS px at scale 2) for the
 window's life after the first such redraw. The stack is held weakly and goes with the last target; a native one is

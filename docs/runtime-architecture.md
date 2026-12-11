@@ -349,9 +349,12 @@ whole frame on the near side of the pipeline — what is sampled is the frame
 being produced for the next refresh, not one produced a pipeline-depth earlier.
 The wait is the embedder's own turn spent waiting for its display, and it
 touches no document and takes no lock. A frame whose compose key and
-animation samples equal what the window last presented takes no image at all
-(`Painter::begin_draw`): its reading is taken without the wait, it samples,
-ticks and posts as any frame does, and it renders and presents nothing. An
+animation samples equal those the window presented twice in a row takes no
+image at all (`Painter::begin_draw`): its reading is taken without the wait,
+it samples, ticks and posts as any frame does, and it renders and presents
+nothing. The first unchanged frame after a change still acquires and presents
+once more, because a present the swap chain rejected shows only at the next
+acquire (`docs/terminus-architecture.md`). An
 offscreen painter has no swap chain
 and samples immediately; the reading its `post_frame` took rides in the
 `PostedFrame` it answers, and `draw_posted` draws at that same instant.

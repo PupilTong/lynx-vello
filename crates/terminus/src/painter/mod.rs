@@ -15,18 +15,27 @@
 //! reports the occlusion state on every change of it, showing a window
 //! included, and a window that was never occluded held no frame back.
 //!
-//! A window frame whose compose key and animation samples equal what the
-//! window last presented takes no swap-chain image and renders nothing: it
-//! only samples, so an animation's delay or a `steps()` hold costs no render.
-//! Leaving an acquired image unpresented would not do the same, because
-//! wgpu's Vulkan swap chain keeps a discarded image acquired. The check reads
-//! the clock without waiting on the swap chain, and is skipped while a scroll
-//! moves, since that frame's own ticks change the key; a frame that renders
-//! acquires first and reads the clock after. A redraw that exists because the
-//! drawable may be lost or stale (an attach, `refresh`, a resize, the end of an
-//! occlusion, lost pixels, a capture that composed what the window has not
-//! presented) still renders, and since the window keeps no copy of what it
-//! presented, such a redraw and a capture render the composed list again.
+//! A window frame whose compose key and animation samples equal those the
+//! window presented twice in a row (`Shown::Twice`) takes no swap-chain image
+//! and renders nothing: it only samples, so an animation's delay or a
+//! `steps()` hold costs no render. One present does not let a frame skip,
+//! because wgpu drops a present's status: a present Vulkan rejects as out of
+//! date shows only at the next acquire, which reports `Outdated`, `Suboptimal`
+//! or `Lost`. So the first unchanged frame after a composition's first present
+//! acquires and presents it again. A running animation changes its
+//! composition every frame and never reaches `Twice`, so its frames do not
+//! sample for the check. Leaving an acquired image unpresented would not take
+//! the place of a skip, because wgpu's Vulkan swap chain keeps a discarded
+//! image acquired. The check reads the clock without waiting on the swap
+//! chain, and is skipped while a scroll moves, since that frame's own ticks
+//! change the key; a frame that renders acquires first and reads the clock
+//! after. What a capture composes counts as not presented. A redraw for a
+//! drawable that may be lost or stale (`refresh`, a resize, the end of an
+//! occlusion, lost pixels) presents once more, an attach composes anew, and
+//! since the window keeps no copy of what it presented, such a redraw and a
+//! capture render the composed list again. The painter owns the surface and
+//! learns no present's outcome, so a window host calls `refresh` when it
+//! learns of an output, adapter, display-mode or HDR change.
 
 mod gesture;
 mod graphics;
@@ -506,6 +515,13 @@ struct ComposeSpan {
     end: ClockInstant,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    Not,
+    Once,
+    Twice,
+}
+
 #[derive(Clone, Copy)]
 struct Rendered {
     span: Option<ComposeSpan>,
@@ -568,7 +584,7 @@ pub struct Painter {
     scroll_intents: ScrollIntents,
     composed: Option<(ComposeKey, FrameSize)>,
     composed_animations: Option<SampledAnimations>,
-    shows_composed: Cell<bool>,
+    shown: Cell<Shown>,
     composed_uses_frame_scene: bool,
     composed_scene: DisplayList,
     composed_filters: Vec<Option<Texture>>,
@@ -1354,7 +1370,7 @@ impl Painter {
             scroll_intents: ScrollIntents::new(),
             composed: None,
             composed_animations: None,
-            shows_composed: Cell::new(false),
+            shown: Cell::new(Shown::Not),
             composed_uses_frame_scene: false,
             composed_scene: DisplayList::new(),
             composed_filters: Vec::new(),
@@ -1495,10 +1511,7 @@ impl Painter {
     }
 
     pub fn forget_target(&mut self) {
-        self.composed = None;
-        self.composed_animations = None;
-        self.shows_composed.set(false);
-        self.composed_uses_frame_scene = false;
+        self.invalidate_composed();
         self.composed_filters.clear();
         self.composed_vectors.clear();
         self.output.forget();
@@ -1636,7 +1649,9 @@ impl Painter {
     }
 
     pub fn refresh(&self) {
-        self.shows_composed.set(false);
+        if self.shown.get() == Shown::Twice {
+            self.shown.set(Shown::Once);
+        }
         self.redraw_pending.set(true);
     }
 
@@ -1674,6 +1689,7 @@ impl Painter {
     fn invalidate_composed(&mut self) {
         self.composed = None;
         self.composed_animations = None;
+        self.shown.set(Shown::Not);
         self.composed_uses_frame_scene = false;
     }
 
@@ -1720,28 +1736,10 @@ impl Painter {
                 Some(sampled) => self.composed_animations.as_ref() == Some(sampled),
             };
         if unchanged {
-            let Some(acquired) = acquired else {
-                return Ok(None);
+            return match acquired {
+                Some(acquired) => self.present_composed(frame, acquired),
+                None => Ok(None),
             };
-            let start = self.paint_timing.enabled.then(ClockInstant::now);
-            let Output::Window(graphics) = &mut self.output else {
-                unreachable!("a window frame is only begun on a window");
-            };
-            let scene = cached_scene(self.composed_uses_frame_scene, &self.composed_scene, frame);
-            let rendered = graphics.render_and_present(scene, acquired);
-            self.shows_composed.set(rendered.is_ok());
-            self.sync_lost_pixels();
-            rendered?;
-            let recorded = self
-                .paint_timing
-                .last_presented
-                .is_some_and(|last| last.commit_id == frame.commit_id());
-            return Ok((!recorded).then(|| Rendered {
-                span: start.map(|start| ComposeSpan {
-                    start,
-                    end: ClockInstant::now(),
-                }),
-            }));
         }
         let start = self.paint_timing.enabled.then(ClockInstant::now);
         let Self {
@@ -1786,7 +1784,6 @@ impl Painter {
             }
             None => output.render(scene, size),
         };
-        self.shows_composed.set(presents && rendered.is_ok());
         self.sync_lost_pixels();
         match rendered {
             Ok(()) => {
@@ -1796,6 +1793,8 @@ impl Painter {
                 });
                 self.composed = Some((key, size));
                 self.composed_animations = sampled;
+                self.shown
+                    .set(if presents { Shown::Once } else { Shown::Not });
                 self.composed_uses_frame_scene = uses_frame_scene;
                 Ok(Some(Rendered { span }))
             }
@@ -1804,6 +1803,36 @@ impl Painter {
                 Err(error)
             }
         }
+    }
+
+    fn present_composed(
+        &mut self,
+        frame: &CommittedFrame,
+        acquired: AcquiredFrame,
+    ) -> Result<Option<Rendered>, PainterError> {
+        let start = self.paint_timing.enabled.then(ClockInstant::now);
+        let Output::Window(graphics) = &mut self.output else {
+            unreachable!("a window frame is only begun on a window");
+        };
+        let scene = cached_scene(self.composed_uses_frame_scene, &self.composed_scene, frame);
+        let rendered = graphics.render_and_present(scene, acquired);
+        self.shown.set(match (&rendered, self.shown.get()) {
+            (Err(_), _) => Shown::Not,
+            (Ok(()), Shown::Not) => Shown::Once,
+            (Ok(()), Shown::Once | Shown::Twice) => Shown::Twice,
+        });
+        self.sync_lost_pixels();
+        rendered?;
+        let recorded = self
+            .paint_timing
+            .last_presented
+            .is_some_and(|last| last.commit_id == frame.commit_id());
+        Ok((!recorded).then(|| Rendered {
+            span: start.map(|start| ComposeSpan {
+                start,
+                end: ClockInstant::now(),
+            }),
+        }))
     }
 
     fn key_of(&self, frame: &CommittedFrame) -> ComposeKey {
@@ -1815,7 +1844,7 @@ impl Painter {
     }
 
     fn shows(&self, frame: &CommittedFrame, now: f64) -> bool {
-        if !self.shows_composed.get()
+        if self.shown.get() != Shown::Twice
             || self.composed != Some((self.key_of(frame), self.frame_size))
         {
             return false;
@@ -1883,7 +1912,9 @@ impl Painter {
         let key = self.key_of(&frame);
         let acquired = match acquired {
             Some(acquired) => acquired,
-            None if self.shows_composed.get() && self.composed == Some((key, self.frame_size)) => {
+            None if self.shown.get() == Shown::Twice
+                && self.composed == Some((key, self.frame_size)) =>
+            {
                 return Ok(());
             }
             None => match self.acquire()? {
@@ -2437,6 +2468,14 @@ mod painter_tests {
     }
 
     #[cfg(target_os = "macos")]
+    fn acquires(painter: &Painter) -> u64 {
+        match &painter.output {
+            super::Output::Window(graphics) => graphics.acquires,
+            _ => unreachable!("a window painter"),
+        }
+    }
+
+    #[cfg(target_os = "macos")]
     fn draw(painter: &mut Painter) {
         let window_frame = painter
             .begin_draw()
@@ -2449,10 +2488,13 @@ mod painter_tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn a_window_draws_nothing_on_an_animation_plateau_and_a_stale_drawable_still_draws() {
+    fn a_window_presents_a_plateau_twice_then_acquires_nothing_and_a_stale_drawable_still_draws() {
         use objc2_quartz_core::CAMetalLayer;
 
         use super::FrameSize;
+
+        const BOTH: (bool, bool) = (true, true);
+        const NEITHER: (bool, bool) = (false, false);
 
         let mut document: Document<()> = Document::new(device(), "page", ());
         document.add_stylesheet(
@@ -2475,45 +2517,74 @@ mod painter_tests {
         let frame = document.commit();
         assert!(frame.has_live_curves());
 
+        let size = FrameSize {
+            width: 200,
+            height: 200,
+        };
         let layer = CAMetalLayer::new();
-        let mut painter = window_painter(
-            &layer,
-            FrameSize {
-                width: 200,
-                height: 200,
-            },
-        );
+        let mut painter = window_painter(&layer, size);
         assert!(painter.adopt(Some(frame), Some(&NoImages)));
         let draws_at = |painter: &mut Painter, at: f64| {
             painter.clock_mut().pin(at);
-            let before = presents(painter);
+            let (acquired, presented) = (acquires(painter), presents(painter));
             draw(painter);
-            presents(painter) > before
+            (acquires(painter) > acquired, presents(painter) > presented)
         };
-        assert!(draws_at(&mut painter, 0.1), "the first frame draws");
-        assert!(
-            !draws_at(&mut painter, 0.5),
-            "the delay plateau draws nothing"
+        assert_eq!(draws_at(&mut painter, 0.1), BOTH, "the first frame draws");
+        assert_eq!(
+            draws_at(&mut painter, 0.5),
+            BOTH,
+            "the first frame of the delay acquires, so a rejected present is seen, and presents \
+             the composition once more"
         );
-        assert!(
-            painter.is_animating(|| false),
-            "and the painter keeps sampling"
+        assert_eq!(
+            draws_at(&mut painter, 0.6),
+            NEITHER,
+            "later frames of the delay neither acquire nor present"
         );
         painter.refresh();
-        assert!(draws_at(&mut painter, 0.6), "refresh draws on a plateau");
-        assert!(!draws_at(&mut painter, 0.7));
-        assert!(draws_at(&mut painter, 1.1), "entering step 0 draws");
-        assert!(
-            !draws_at(&mut painter, 1.5),
-            "the step 0 hold draws nothing"
+        assert_eq!(
+            draws_at(&mut painter, 0.7),
+            BOTH,
+            "refresh draws on a plateau"
+        );
+        assert_eq!(draws_at(&mut painter, 0.8), NEITHER);
+        assert_eq!(
+            draws_at(&mut painter, 1.1),
+            BOTH,
+            "a skipping window still samples, so entering step 0 draws"
+        );
+        assert_eq!(
+            draws_at(&mut painter, 1.2),
+            BOTH,
+            "the first frame of the step 0 hold presents it once more"
+        );
+        assert_eq!(
+            draws_at(&mut painter, 1.5),
+            NEITHER,
+            "then the hold neither acquires nor presents"
         );
         painter.set_occluded(true);
         painter.set_occluded(false);
-        assert!(draws_at(&mut painter, 1.6), "the end of an occlusion draws");
-        assert!(painter.resize(150.0, 150.0, 1.0).expect("a valid viewport"));
-        assert!(draws_at(&mut painter, 1.7), "a resize draws");
-        assert!(!draws_at(&mut painter, 1.8));
-        assert!(draws_at(&mut painter, 2.1), "entering step 1 draws");
+        assert_eq!(
+            draws_at(&mut painter, 1.6),
+            BOTH,
+            "the end of an occlusion draws"
+        );
+        assert_eq!(draws_at(&mut painter, 1.65), NEITHER);
+        assert!(painter.resize(100.0, 100.0, 2.0).expect("a valid viewport"));
+        assert_eq!(
+            painter.frame_size(),
+            size,
+            "the same physical size, so the compose key is unchanged"
+        );
+        assert_eq!(
+            draws_at(&mut painter, 1.7),
+            BOTH,
+            "a resize draws though its compose key and samples are unchanged"
+        );
+        assert_eq!(draws_at(&mut painter, 1.8), NEITHER);
+        assert_eq!(draws_at(&mut painter, 2.1), BOTH, "entering step 1 draws");
         drop(painter);
         drop(layer);
     }
@@ -2559,9 +2630,22 @@ mod painter_tests {
             "and records the first paint"
         );
         let presented = painter.last_presented().expect("a present is recorded");
+        draw(&mut painter);
+        assert_eq!(
+            (acquires(&painter), presents(&painter)),
+            (2, 2),
+            "the window had not presented what the capture composed, so its first present \
+             does not let the next frame skip"
+        );
+        draw(&mut painter);
+        assert_eq!(
+            (acquires(&painter), presents(&painter)),
+            (2, 2),
+            "a second present in a row does"
+        );
         painter.refresh();
         draw(&mut painter);
-        assert_eq!(presents(&painter), 2);
+        assert_eq!(presents(&painter), 3);
         assert_eq!(
             painter.last_presented().map(|paint| paint.presented),
             Some(presented.presented),
@@ -2602,10 +2686,20 @@ mod painter_tests {
             .expect("the first frame presented");
         assert_eq!(presents(&attached), 1);
         draw(&mut attached);
-        assert_eq!(presents(&attached), 1, "an unchanged frame draws nothing");
+        assert_eq!(
+            presents(&attached),
+            2,
+            "the first unchanged frame presents the composition once more"
+        );
+        draw(&mut attached);
+        assert_eq!(
+            presents(&attached),
+            2,
+            "a later unchanged frame draws nothing"
+        );
         attached.refresh();
         draw(&mut attached);
-        assert_eq!(presents(&attached), 2, "a refresh redraws");
+        assert_eq!(presents(&attached), 3, "a refresh redraws");
         assert_eq!(
             attached.last_presented().map(|frame| frame.presented),
             Some(presented.presented),

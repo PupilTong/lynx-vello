@@ -52,7 +52,12 @@ target and IO primitives, and relay OS facts in
 (`Painter::{dispatch_input, resize, set_occluded, refresh, pump, tick, capture}`
 and `LynxView::pump`); they never start or steer the pipeline. Occlusion only
 gates drawing, so a host whose platform drops a window's contents calls
-`refresh()` to have them drawn again. Engine events are
+`refresh()` to have them drawn again. A window host also calls `refresh()`
+when it learns of an output, adapter, display-mode or HDR change, since the
+painter owns the surface and wgpu drops the present status: a window that has
+presented an unchanged composition twice acquires no swap-chain image, so only
+a refresh makes its next frame acquire, find a swap chain gone out of date and
+present again. Engine events are
 enqueued and wake the host through the group's `EventRequester` for the next
 `LynxView::pump`: `ScriptFinished` (entry-module boot), `StartupFailed`
 (source/configuration/boot failure), `ScriptRunError` (main-thread app code

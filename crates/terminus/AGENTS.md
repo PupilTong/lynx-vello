@@ -524,19 +524,28 @@ Subsystems:
   the commit, the scroll generation and the revision of what the commit's
   image draws resolve to, plus equality of the sampled `SampledAnimations`
   when `animation_now` is active (delay phases, `steps()` plateaus, and
-  clamped scroll timelines). A window frame whose key and samples equal what
-  the window last presented (`shows_composed`) acquires no swap-chain image,
-  renders nothing and presents nothing: `begin_draw` reads the clock without
-  waiting and samples, unless a fling, glide, bounce or auto-scroll moves
-  during the frame, and a frame that will render acquires first and reads the
-  clock after, as before. `refresh`, a resize, the end of an occlusion, lost
-  pixels, an attach (`forget_target`) and a capture that composed what the
-  window has not presented clear `shows_composed`, so those redraws render;
-  `route_input` asks for a frame without clearing it. Such a redraw records a
-  `PresentedFrame` only when no present of its commit was recorded yet, so a
-  capture between adoption and the first window draw does not lose the
-  commit's first paint marks. And a
-  `filter`/`backdrop-filter` bake keys on the
+  clamped scroll timelines). A window frame whose key and samples equal those
+  the window presented twice in a row (`Shown::Twice`) acquires no swap-chain
+  image, renders nothing and presents nothing: `begin_draw` reads the clock
+  without waiting and samples, unless a fling, glide, bounce or auto-scroll
+  moves during the frame, and a frame that will render acquires first and
+  reads the clock after, as before. One present is not enough, because wgpu
+  drops a present's status and Vulkan reports a rejected one only at the next
+  acquire (`Outdated`, `Suboptimal`, `Lost`): a frame that changes the
+  composition leaves `Shown::Once`, so the first unchanged frame after it
+  acquires and presents again, and only that second present lets later frames
+  skip; a running animation never reaches `Twice`, so its frames do not sample
+  for the check. What a capture composes counts as not presented
+  (`Shown::Not`). `refresh`, a resize, the end of an occlusion and lost
+  pixels take one present more and an attach (`forget_target`) drops the
+  composition, so those redraws render; `route_input` asks for a frame without
+  changing `Shown`. A window host calls `refresh` when it learns of an output,
+  adapter, display-mode or HDR change, since the painter owns the surface and
+  wgpu drops the present status. A present of an unchanged composition
+  records a `PresentedFrame` only when no present of its commit was recorded
+  yet, so a capture between adoption and the first window draw does not lose
+  the commit's first paint marks. And a `filter`/`backdrop-filter` bake keys
+  on the
   bitmaps its own range draws (`FilterGroup::pictures`), so a picture's new
   frame or a restore recomposes with no commit and re-bakes only the bakes
   that draw it; each owes one frame, and a picture that names its next

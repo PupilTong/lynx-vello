@@ -6,10 +6,10 @@
 //! straight into the acquired swap-chain image, and a capture renders into a
 //! texture made for its readback and dropped after it, so the window holds no
 //! window-sized texture of its own. The painter acquires no image for a frame
-//! whose composition the window already shows; a redraw for a drawable that
-//! may be lost or stale renders the composed list again. A kept copy would
-//! turn those redraws into blits, but it would stay allocated for the
-//! window's life after the first one.
+//! whose composition the window presented twice in a row; a redraw for a
+//! drawable that may be lost or stale renders the composed list again. A kept
+//! copy would turn those redraws into blits, but it would stay allocated for
+//! the window's life after the first one.
 //!
 //! A frame that renders acquires its swap-chain image first. On
 //! `PresentMode::AutoVsync` the swap chain hands over an image only once one
@@ -63,6 +63,8 @@ pub(super) struct WindowGraphics {
     filters: FilterTextures,
     vectors: VectorTextures,
     fragments: FragmentTextures,
+    #[cfg(all(test, target_os = "macos", feature = "painter-test-utils"))]
+    pub(super) acquires: u64,
     #[cfg(all(test, target_os = "macos", feature = "painter-test-utils"))]
     pub(super) presents: u64,
 }
@@ -135,6 +137,8 @@ impl WindowGraphics {
             vectors: VectorTextures::default(),
             fragments: FragmentTextures::default(),
             #[cfg(all(test, target_os = "macos", feature = "painter-test-utils"))]
+            acquires: 0,
+            #[cfg(all(test, target_os = "macos", feature = "painter-test-utils"))]
             presents: 0,
         })
     }
@@ -159,6 +163,10 @@ impl WindowGraphics {
 
     pub(super) fn acquire(&mut self, size: FrameSize) -> Result<FrameAcquisition, PainterError> {
         self.configure_for(size);
+        #[cfg(all(test, target_os = "macos", feature = "painter-test-utils"))]
+        {
+            self.acquires += 1;
+        }
         let (texture, reconfigure_after) = match self.surface.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(texture) => (texture, false),
             wgpu::CurrentSurfaceTexture::Suboptimal(texture) => (texture, true),
