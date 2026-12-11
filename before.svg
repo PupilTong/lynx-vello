@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" width="1100" height="540" viewBox="0 0 1100 540" font-family="sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+  </defs>
+  <rect width="1100" height="540" fill="#ffffff"/>
+  <text x="24" y="38" font-size="20" font-weight="bold" fill="#111">Before: a scroll-view's layout mode follows its computed display</text>
+
+  <rect x="24" y="76" width="230" height="64" rx="6" fill="#eef3fb" stroke="#4a6fa5" stroke-width="1.5"/>
+  <text x="36" y="102" font-size="14" font-weight="bold" fill="#111">PageConfig</text>
+  <text x="36" y="124" font-size="13" fill="#333">defaultDisplayLinear (on / off)</text>
+
+  <rect x="300" y="62" width="400" height="98" rx="6" fill="#fff0f0" stroke="#c62828" stroke-width="2.5"/>
+  <text x="312" y="86" font-size="14" font-weight="bold" fill="#111">UA sheet (bobcat-core ua_sheet.rs)</text>
+  <text x="312" y="108" font-size="13" font-family="monospace" fill="#111">on:  page, view, scroll-view, list, …</text>
+  <text x="312" y="126" font-size="13" font-family="monospace" fill="#111">     { display: linear }</text>
+  <text x="312" y="148" font-size="13" font-family="monospace" fill="#111">off: no rule, initial display: flex</text>
+  <path d="M254,108 L298,108" stroke="#444" stroke-width="1.5" fill="none" marker-end="url(#arrow)"/>
+
+  <rect x="300" y="196" width="400" height="64" rx="6" fill="#f5f5f5" stroke="#777" stroke-width="1.5"/>
+  <text x="312" y="222" font-size="14" font-weight="bold" fill="#111">Author CSS on &lt;scroll-view&gt;</text>
+  <text x="312" y="244" font-size="13" font-family="monospace" fill="#111">display: flex | grid | relative | none</text>
+
+  <rect x="760" y="120" width="300" height="80" rx="6" fill="#eef3fb" stroke="#4a6fa5" stroke-width="1.5"/>
+  <text x="772" y="148" font-size="14" font-weight="bold" fill="#111">stylo cascade</text>
+  <text x="772" y="172" font-size="13" fill="#333">computed display</text>
+  <path d="M700,112 L758,150" stroke="#444" stroke-width="1.5" fill="none" marker-end="url(#arrow)"/>
+  <path d="M700,228 L758,180" stroke="#444" stroke-width="1.5" fill="none" marker-end="url(#arrow)"/>
+
+  <rect x="300" y="306" width="470" height="132" rx="6" fill="#fff0f0" stroke="#c62828" stroke-width="2.5"/>
+  <text x="312" y="332" font-size="14" font-weight="bold" fill="#111">terminus layout::style::display_mode(node, display)</text>
+  <text x="312" y="356" font-size="13" font-family="monospace" fill="#111">none          → None</text>
+  <text x="312" y="376" font-size="13" font-family="monospace" fill="#111">contents      → Contents</text>
+  <text x="312" y="396" font-size="13" font-family="monospace" fill="#111">is_lynx_text  → Text</text>
+  <text x="312" y="416" font-size="13" font-family="monospace" fill="#111">otherwise     → mode of the computed display</text>
+  <circle cx="770" cy="306" r="14" fill="#c62828"/>
+  <text x="770" y="311" font-size="14" font-weight="bold" fill="#ffffff" text-anchor="middle">A</text>
+  <path d="M910,200 L910,372 L772,372" stroke="#444" stroke-width="1.5" fill="none" marker-end="url(#arrow)"/>
+
+  <rect x="24" y="326" width="230" height="90" rx="6" fill="#eef3fb" stroke="#4a6fa5" stroke-width="1.5"/>
+  <text x="36" y="352" font-size="14" font-weight="bold" fill="#111">seldon algorithm</text>
+  <text x="36" y="376" font-size="13" fill="#333">Flex | Grid | Linear |</text>
+  <text x="36" y="396" font-size="13" fill="#333">Relative | …</text>
+  <path d="M300,372 L256,372" stroke="#444" stroke-width="1.5" fill="none" marker-end="url(#arrow)"/>
+
+  <text x="24" y="476" font-size="13" fill="#c62828" font-weight="bold">A</text>
+  <text x="44" y="476" font-size="13" fill="#111">For a scroll-view the mode is whatever display computes: switch off gives flex, author display: flex / grid gives flex / grid.</text>
+  <text x="44" y="498" font-size="13" fill="#111">Native Lynx and web-core both lay every scroll-view out linear (layout_computed_style.cc:80-84; scroll-view.css:6-9).</text>
+  <text x="44" y="520" font-size="13" fill="#555">Red outline: the parts this PR changes.</text>
+</svg>
