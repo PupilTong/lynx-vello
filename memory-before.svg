@@ -1,11 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1013" viewBox="0 0 1000 1013" role="img" aria-label="What the process holds at main (c5e571a8f): one view, at rest after its first frame">
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1017" viewBox="0 0 1000 1017" role="img" aria-label="What the process holds at main (c5e571a8f): one view, at rest after its first frame">
 <title>What the process holds at main (c5e571a8f): one view, at rest after its first frame</title>
 <defs>
 <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker>
 <marker id="ah-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c00000"/></marker>
 <pattern id="hatch" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="12" stroke="#f6d2d2" stroke-width="4"/></pattern>
 </defs>
-<rect x="0" y="0" width="1000" height="1013" fill="#ffffff"/>
+<rect x="0" y="0" width="1000" height="1017" fill="#ffffff"/>
 <text x="16.0" y="34.0" font-family="sans-serif" font-size="20" font-weight="bold" fill="#0f172a" text-anchor="start">What the process holds at main (c5e571a8f): one view, at rest after its first frame</text>
 <text x="16.0" y="55.1" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#475569" text-anchor="start">Red dashed: what this PR changes. Numbers in red circles match Review focus. Sizes are quoted from the commit messages (release build,</text>
 <text x="16.0" y="72.6" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#475569" text-anchor="start">headless 390×844 at DPR 2 unless noted).</text>
@@ -16,7 +16,7 @@
 <rect x="26.0" y="133.1" width="948.0" height="49.0" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
 <text x="35.0" y="153.2" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">libmalloc in its default mode: the pages of freed blocks stay in the footprint, and malloc_zone_pressure_relief(NULL, 0) returned 0 bytes</text>
 <text x="35.0" y="170.7" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">on every benchmark card (macOS 26.6.2). This PR does not change it.</text>
-<rect x="16.0" y="198.1" width="480.0" height="411.9" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<rect x="16.0" y="198.1" width="480.0" height="416.4" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
 <rect x="16.0" y="198.1" width="480.0" height="30.0" rx="8" fill="#e2e8f0" stroke="none" stroke-width="1"/>
 <rect x="16.0" y="220.1" width="480.0" height="8.0" rx="0" fill="#e2e8f0" stroke="none" stroke-width="1"/>
 <text x="256.0" y="218.1" font-family="sans-serif" font-size="14.5" font-weight="bold" fill="#0f172a" text-anchor="middle">bobcat-main: the document (terminus)</text>
@@ -51,7 +51,7 @@
 <text x="35.0" y="588.6" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">reset longhand never hits it and clones its reset structs</text>
 <circle cx="47.0" cy="565.6" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
 <text x="47.0" y="570.1" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">6</text>
-<rect x="504.0" y="198.1" width="480.0" height="217.2" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<rect x="504.0" y="198.1" width="480.0" height="252.3" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
 <rect x="504.0" y="198.1" width="480.0" height="30.0" rx="8" fill="#e2e8f0" stroke="none" stroke-width="1"/>
 <rect x="504.0" y="220.1" width="480.0" height="8.0" rx="0" fill="#e2e8f0" stroke="none" stroke-width="1"/>
 <text x="744.0" y="218.1" font-family="sans-serif" font-size="14.5" font-weight="bold" fill="#0f172a" text-anchor="middle">JS realms (QuickJS)</text>
@@ -60,85 +60,87 @@
 <text x="523.0" y="275.8" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">view boots: 256 KiB, then 1.5 × the heap after each collection</text>
 <circle cx="535.0" cy="252.8" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
 <text x="535.0" y="257.3" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">3</text>
-<rect x="514.0" y="297.2" width="460.0" height="49.0" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
-<text x="553.0" y="317.3" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">each realm keeps its copy of a module's text for its life: the</text>
-<text x="523.0" y="334.8" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">MTS root and the BTS app-service.js, 41.8 to 225.6 KB each</text>
+<rect x="514.0" y="297.2" width="460.0" height="84.2" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="553.0" y="317.3" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">each realm keeps its copy of a module's text for its life (the</text>
+<text x="523.0" y="334.8" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">MTS root and the BTS app-service.js, 41.8 to 225.6 KB each)</text>
+<text x="523.0" y="352.4" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">and the cached bytecode its last load read (a BTS:</text>
+<text x="523.0" y="369.9" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">app-service.js's, 166 to 560 KB)</text>
 <circle cx="535.0" cy="311.9" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
 <text x="535.0" y="316.4" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">10</text>
-<rect x="514.0" y="356.2" width="460.0" height="49.0" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
-<text x="553.0" y="376.3" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">list placeholders: a full element handle per row (about 326 B</text>
-<text x="523.0" y="393.9" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">each in the MTS runtime), freed after the deferred collection</text>
-<circle cx="535.0" cy="370.9" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
-<text x="535.0" y="375.4" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">4</text>
-<rect x="504.0" y="421.3" width="480.0" height="188.7" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
-<rect x="504.0" y="421.3" width="480.0" height="30.0" rx="8" fill="#e2e8f0" stroke="none" stroke-width="1"/>
-<rect x="504.0" y="443.3" width="480.0" height="8.0" rx="0" fill="#e2e8f0" stroke="none" stroke-width="1"/>
-<text x="744.0" y="441.3" font-family="sans-serif" font-size="14.5" font-weight="bold" fill="#0f172a" text-anchor="middle">resources (vant) and the CLI</text>
-<rect x="514.0" y="461.3" width="460.0" height="49.0" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
-<text x="553.0" y="481.4" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">vant memory tier: a preloaded bytecode artifact stays until</text>
-<text x="523.0" y="498.9" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">the 32 MiB budget trims it: 125 to 332 KB per script</text>
-<circle cx="535.0" cy="476.0" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
-<text x="535.0" y="480.5" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">10</text>
-<rect x="514.0" y="520.4" width="460.0" height="49.0" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
-<text x="553.0" y="540.4" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">headless session: the bundle's bytes are kept for the whole</text>
-<text x="523.0" y="558.0" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">session (88.5 to 455.4 KB)</text>
-<circle cx="535.0" cy="535.0" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
-<text x="535.0" y="539.5" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">10</text>
-<text x="16.0" y="640.0" font-family="sans-serif" font-size="15.5" font-weight="bold" fill="#0f172a" text-anchor="start">GPU, per draw target</text>
-<rect x="16.0" y="650.0" width="480.0" height="311.3" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
-<rect x="16.0" y="650.0" width="480.0" height="30.0" rx="8" fill="#e2e8f0" stroke="none" stroke-width="1"/>
-<rect x="16.0" y="672.0" width="480.0" height="8.0" rx="0" fill="#e2e8f0" stroke="none" stroke-width="1"/>
-<text x="256.0" y="670.0" font-family="sans-serif" font-size="14.5" font-weight="bold" fill="#0f172a" text-anchor="middle">headless (offscreen) target</text>
-<rect x="26.0" y="690.0" width="460.0" height="49.0" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
-<text x="65.0" y="710.1" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">device: a release build also compiles 2 wgpu indirect-call</text>
-<text x="35.0" y="727.6" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">validation compute pipelines</text>
-<circle cx="47.0" cy="704.7" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
-<text x="47.0" y="709.2" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">7</text>
-<rect x="26.0" y="749.0" width="460.0" height="49.0" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
-<text x="65.0" y="769.1" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">one Rgba8Unorm vello_gpu renderer, which</text>
-<text x="35.0" y="786.7" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">SharedRaster::new builds with every GPU stack, a window's too</text>
-<circle cx="47.0" cy="763.7" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
-<text x="47.0" y="768.2" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">7</text>
-<rect x="26.0" y="808.1" width="460.0" height="49.0" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
-<text x="65.0" y="828.2" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">glyph atlas: 1024×1024 pages, 4 MiB each, allocated whole</text>
-<text x="35.0" y="845.7" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">at the first glyph cached on it; at most 8 (32 MiB)</text>
-<circle cx="47.0" cy="822.8" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
-<text x="47.0" y="827.3" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">12</text>
-<rect x="26.0" y="867.1" width="460.0" height="84.2" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
-<text x="65.0" y="887.2" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">fragment tiles, at most 32 MiB: a render bakes every missing</text>
-<text x="35.0" y="904.8" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">visible tile, one GPU submission each; a visible tile that does not</text>
-<text x="35.0" y="922.3" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">fit takes the room of visible tiles after it, which are baked again on</text>
-<text x="35.0" y="939.9" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">every render</text>
-<circle cx="47.0" cy="881.8" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
-<text x="47.0" y="886.3" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">13</text>
-<rect x="504.0" y="650.0" width="480.0" height="311.3" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
-<rect x="504.0" y="650.0" width="480.0" height="30.0" rx="8" fill="#e2e8f0" stroke="none" stroke-width="1"/>
-<rect x="504.0" y="672.0" width="480.0" height="8.0" rx="0" fill="#e2e8f0" stroke="none" stroke-width="1"/>
-<text x="744.0" y="670.0" font-family="sans-serif" font-size="14.5" font-weight="bold" fill="#0f172a" text-anchor="middle">macOS window target</text>
-<rect x="514.0" y="690.0" width="460.0" height="66.6" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
-<text x="553.0" y="710.1" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">two renderers: the stack's Rgba8Unorm one, which the</text>
-<text x="523.0" y="727.6" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">window uses to bake and capture, and a Bgra8Unorm one</text>
-<text x="523.0" y="745.2" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">compiled in its first draw</text>
-<circle cx="535.0" cy="704.7" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
-<text x="535.0" y="709.2" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">7</text>
-<rect x="514.0" y="766.6" width="460.0" height="66.6" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
-<text x="553.0" y="786.7" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">a window-sized Rgba8Unorm texture and a TextureBlitter,</text>
-<text x="523.0" y="804.2" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">built by the redraw a visibility report asks for and kept for the</text>
-<text x="523.0" y="821.8" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">window's life: 5,266,560 B at 390×844, scale 2</text>
-<circle cx="535.0" cy="781.3" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
-<text x="535.0" y="785.8" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">11</text>
-<rect x="514.0" y="843.2" width="460.0" height="66.6" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
-<text x="553.0" y="863.3" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">a frame of an unchanged composition (an animation's delay</text>
-<text x="523.0" y="880.8" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">or steps() hold) blits that texture into a newly acquired</text>
-<text x="523.0" y="898.4" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">swap-chain image</text>
-<circle cx="535.0" cy="857.9" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
-<text x="535.0" y="862.4" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">11</text>
-<rect x="514.0" y="919.8" width="460.0" height="31.5" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
-<text x="523.0" y="939.9" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">glyph atlas and fragment tiles as in the headless target</text>
-<rect x="16.0" y="979.3" width="34.0" height="20.0" rx="5" fill="#fff0f0" stroke="#c00000" stroke-width="2.4" stroke-dasharray="8 5"/>
-<text x="60.0" y="994.3" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">changed by this PR</text>
-<circle cx="222.0" cy="989.3" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
-<text x="222.0" y="993.8" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">9</text>
-<text x="240.0" y="994.3" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">Review focus item</text>
-<text x="400.0" y="994.3" font-family="sans-serif" font-size="13" font-weight="normal" fill="#475569" text-anchor="start">MB = 2^20 bytes; heap is the counting allocator's live bytes</text>
+<rect x="514.0" y="391.4" width="460.0" height="49.0" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="553.0" y="411.4" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">list placeholders: a full element handle per row (about 326 B</text>
+<text x="523.0" y="429.0" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">each in the MTS runtime), freed after the deferred collection</text>
+<circle cx="535.0" cy="406.0" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="535.0" y="410.5" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">4</text>
+<rect x="504.0" y="456.4" width="480.0" height="158.1" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<rect x="504.0" y="456.4" width="480.0" height="30.0" rx="8" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<rect x="504.0" y="478.4" width="480.0" height="8.0" rx="0" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<text x="744.0" y="476.4" font-family="sans-serif" font-size="14.5" font-weight="bold" fill="#0f172a" text-anchor="middle">resources (vant) and the CLI</text>
+<rect x="514.0" y="496.4" width="460.0" height="49.0" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="553.0" y="516.5" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">vant memory tier: a preloaded bytecode artifact stays until</text>
+<text x="523.0" y="534.0" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">the 32 MiB budget trims it: 125 to 332 KB per script</text>
+<circle cx="535.0" cy="511.1" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="535.0" y="515.6" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">10</text>
+<rect x="514.0" y="555.5" width="460.0" height="49.0" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="553.0" y="575.5" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">headless session: the bundle's bytes are kept for the whole</text>
+<text x="523.0" y="593.1" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">session (88.5 to 455.4 KB)</text>
+<circle cx="535.0" cy="570.1" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="535.0" y="574.6" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">10</text>
+<text x="16.0" y="644.5" font-family="sans-serif" font-size="15.5" font-weight="bold" fill="#0f172a" text-anchor="start">GPU, per draw target</text>
+<rect x="16.0" y="654.5" width="480.0" height="311.3" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<rect x="16.0" y="654.5" width="480.0" height="30.0" rx="8" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<rect x="16.0" y="676.5" width="480.0" height="8.0" rx="0" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<text x="256.0" y="674.5" font-family="sans-serif" font-size="14.5" font-weight="bold" fill="#0f172a" text-anchor="middle">headless (offscreen) target</text>
+<rect x="26.0" y="694.5" width="460.0" height="49.0" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="65.0" y="714.6" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">device: a release build also compiles 2 wgpu indirect-call</text>
+<text x="35.0" y="732.1" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">validation compute pipelines</text>
+<circle cx="47.0" cy="709.2" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="47.0" y="713.7" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">7</text>
+<rect x="26.0" y="753.5" width="460.0" height="49.0" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="65.0" y="773.6" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">one Rgba8Unorm vello_gpu renderer, which</text>
+<text x="35.0" y="791.2" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">SharedRaster::new builds with every GPU stack, a window's too</text>
+<circle cx="47.0" cy="768.2" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="47.0" y="772.7" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">7</text>
+<rect x="26.0" y="812.6" width="460.0" height="49.0" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="65.0" y="832.7" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">glyph atlas: 1024×1024 pages, 4 MiB each, allocated whole</text>
+<text x="35.0" y="850.2" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">at the first glyph cached on it; at most 8 (32 MiB)</text>
+<circle cx="47.0" cy="827.3" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="47.0" y="831.8" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">12</text>
+<rect x="26.0" y="871.6" width="460.0" height="84.2" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="65.0" y="891.7" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">fragment tiles, at most 32 MiB: a render bakes every missing</text>
+<text x="35.0" y="909.3" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">visible tile, one GPU submission each; a visible tile that does not</text>
+<text x="35.0" y="926.8" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">fit takes the room of visible tiles after it, which are baked again on</text>
+<text x="35.0" y="944.4" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">every render</text>
+<circle cx="47.0" cy="886.3" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="47.0" y="890.8" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">13</text>
+<rect x="504.0" y="654.5" width="480.0" height="311.3" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<rect x="504.0" y="654.5" width="480.0" height="30.0" rx="8" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<rect x="504.0" y="676.5" width="480.0" height="8.0" rx="0" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<text x="744.0" y="674.5" font-family="sans-serif" font-size="14.5" font-weight="bold" fill="#0f172a" text-anchor="middle">macOS window target</text>
+<rect x="514.0" y="694.5" width="460.0" height="66.6" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="553.0" y="714.6" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">two renderers: the stack's Rgba8Unorm one, which the</text>
+<text x="523.0" y="732.1" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">window uses to bake and capture, and a Bgra8Unorm one</text>
+<text x="523.0" y="749.7" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">compiled in its first draw</text>
+<circle cx="535.0" cy="709.2" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="535.0" y="713.7" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">7</text>
+<rect x="514.0" y="771.1" width="460.0" height="66.6" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="553.0" y="791.2" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">a window-sized Rgba8Unorm texture and a TextureBlitter,</text>
+<text x="523.0" y="808.7" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">built by the redraw a visibility report asks for and kept for the</text>
+<text x="523.0" y="826.3" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">window's life: 5,266,560 B at 390×844, scale 2</text>
+<circle cx="535.0" cy="785.8" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="535.0" y="790.3" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">11</text>
+<rect x="514.0" y="847.7" width="460.0" height="66.6" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="553.0" y="867.8" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">a frame of an unchanged composition (an animation's delay</text>
+<text x="523.0" y="885.3" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">or steps() hold) blits that texture into a newly acquired</text>
+<text x="523.0" y="902.9" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">swap-chain image</text>
+<circle cx="535.0" cy="862.4" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="535.0" y="866.9" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">11</text>
+<rect x="514.0" y="924.3" width="460.0" height="31.5" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="523.0" y="944.4" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">glyph atlas and fragment tiles as in the headless target</text>
+<rect x="16.0" y="983.8" width="34.0" height="20.0" rx="5" fill="#fff0f0" stroke="#c00000" stroke-width="2.4" stroke-dasharray="8 5"/>
+<text x="60.0" y="998.8" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">changed by this PR</text>
+<circle cx="222.0" cy="993.8" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="222.0" y="998.3" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">9</text>
+<text x="240.0" y="998.8" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">Review focus item</text>
+<text x="400.0" y="998.8" font-family="sans-serif" font-size="13" font-weight="normal" fill="#475569" text-anchor="start">MB = 2^20 bytes; heap is the counting allocator's live bytes</text>
 </svg>
