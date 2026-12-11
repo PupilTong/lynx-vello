@@ -426,7 +426,11 @@ Subsystems:
   for rotations/scales, capped at 32 MiB native / 16 MiB wasm32, recycled
   across commits and cleared on `forget`; eviction never takes a tile the
   render being prepared shows, so visible tiles past the cap draw as vectors
-  rather than being baked again on every render, one GPU submission per bake),
+  rather than being baked again on every render, one GPU submission per bake;
+  a render bakes at most 8 missing tiles (`MAX_BAKES_PER_RENDER`), the first
+  ones the compose program draws, and draws the other missing ones as vectors
+  until later renders bake them, because each bake is a command buffer of its
+  own and their driver memory grows with how many one render submits),
   and the rasterizer `render::raster::Raster`,
   which replays a display list into `vello_gpu` (`render::sparse`), drawing
   eligible glyphs through `vello_gpu`'s `glifo` glyph atlas by default

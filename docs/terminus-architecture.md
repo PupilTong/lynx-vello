@@ -1438,17 +1438,30 @@ its own pushes — and fills the run's paint over that area under a `SrcIn`
 blend layer before the layer closes; `vello_gpu` takes a destructive blend
 only as a layer's blend mode, not as the scene's. Outline glyphs draw the same
 in both. The render target, readback
-buffer, filter bakes and vector raster cache stay per target. `render::blur` is the third seam, and the
-one narrow exception to the floor's DOM-freedom: `FilterTextures::prepare`
-reads a `CommittedFrame`'s filter side table and calls the frame's own
+buffer, filter bakes, vector raster cache and fragment tile cache stay per
+target. From a commit's second render on, the fragment tile cache
+(`render::fragment_textures::FragmentTextures`) bakes the visible tiles of
+eligible fragments into textures that the composition draws in place of the
+tiles' items. A render bakes at most eight missing tiles, the first ones the
+compose program draws, and draws the other missing ones as vectors, as it
+draws the tiles past the cache's byte cap; the renders after it bake the next
+ones. Each bake is a `vello_gpu` render with a command buffer of its own, and
+the driver memory those buffers take grows with how many one render submits:
+the countdown card, whose commits come every few renders, peaked at about
+230 MB under forced redraws when a render baked every missing tile, and at
+about 104 MB with eight per render. `render::blur` is the third seam, and one
+of the render modules that read a `CommittedFrame`: `FilterTextures::prepare`
+reads the frame's filter side table and calls the frame's own
 `bake_filter`, because a bake *is* a partial replay of that frame's compose
 program. It binds one of two samplers per entry — clamp-to-edge for a
 `filter: blur()` group's transparent margin, `MirrorRepeat` for a backdrop's
 marginless crop — renders an entry that `reads_canvas` over the canvas colour
 `prepare` is given and every other over transparent black, and skips the
 whole gaussian at σ = 0, which only a colour-only `backdrop-filter` reaches. It still knows nothing about nodes, computed styles, layout or paint
-order — the frame hands it device-pixel geometry and an opaque op range — and
-nothing else in `render` names a frame at all. `FilterTextures` caches each internal plane's `@group(0)` `(texture, sampler)`
+order — the frame hands it device-pixel geometry and an opaque op range. The
+fragment tile cache reads a frame's fragments and compose program,
+`render::vector_textures` its vector draws, and `render::gpu` hands the frame
+to all three. `FilterTextures` caches each internal plane's `@group(0)` `(texture, sampler)`
 bind groups (`clamp` and `mirror`) and packs every pass's `Params` into one
 dynamic-offset `@group(1)` buffer upload per baked group; each baked blur group
 submits its own command encoder before the next group writes uniform staging at
