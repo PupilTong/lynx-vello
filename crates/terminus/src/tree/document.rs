@@ -636,7 +636,7 @@ impl<T> Document<T> {
         while let Some((current, in_shadow_tree)) = stack.pop() {
             self.assert_not_pinned(current);
             let children: Vec<NodeId> = self.live(current).child_ids().to_vec();
-            for child in children {
+            for child in children.into_iter().rev() {
                 if !in_shadow_tree && self.live(child).is_element() {
                     self.unlink_from_doomed_parent(child, current);
                 } else {
