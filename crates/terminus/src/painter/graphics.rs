@@ -447,6 +447,12 @@ mod tests {
             height: 72,
         };
         let mut window = window_over(&layer, first);
+        assert_eq!(
+            window.raster.format(),
+            wgpu::TextureFormat::Bgra8Unorm,
+            "a CAMetalLayer offers no Rgba8Unorm, so this capture reads a Bgra8Unorm texture \
+             back through read_texture's channel swap"
+        );
         let mut headless = Headless::new().expect("a usable GPU adapter is mandatory");
         assert!(
             Arc::ptr_eq(&window.gpu, headless.gpu()),

@@ -718,7 +718,7 @@ mod tests {
     use crate::peniko::{Color, Fill};
 
     #[test]
-    fn a_release_build_clears_indirect_call_validation_and_a_debug_build_keeps_wgpus_flags() {
+    fn the_instance_flags_branch_clears_indirect_call_validation_only_for_release() {
         let indirect = wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL;
         let built = wgpu::InstanceFlags::from_build_config();
         assert!(built.contains(indirect), "wgpu sets it by default");
