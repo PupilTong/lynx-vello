@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="640" viewBox="0 0 1000 640">
+<defs>
+<marker id="ah" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0 0, 9 3.5, 0 7" fill="#4b5563"/></marker>
+<marker id="ah-red" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><polygon points="0 0, 9 3.5, 0 7" fill="#dc2626"/></marker>
+</defs>
+<rect width="1000" height="640" fill="#ffffff"/>
+<text x="20" y="28" font-family="sans-serif" font-size="16" font-weight="bold" fill="#111827">After (feature native-element-render): a painter can target a retained tree of platform elements</text>
+<rect x="10" y="44" width="980" height="150" fill="#f3f4f6" stroke="#d1d5db"/><text x="20" y="62" font-family="sans-serif" font-size="12" fill="#6b7280">bobcat-main (document thread)</text><rect x="10" y="204" width="980" height="250" fill="#f3f4f6" stroke="#d1d5db"/><text x="20" y="222" font-family="sans-serif" font-size="12" fill="#6b7280">embedder thread (Render Worker in the browser)</text><rect x="10" y="464" width="980" height="160" fill="#f3f4f6" stroke="#d1d5db"/><text x="20" y="482" font-family="sans-serif" font-size="12" fill="#6b7280">browser UI thread (facade)</text><rect x="30" y="72" width="250" height="100" rx="6" fill="#ffffff" stroke="#4b5563" stroke-width="1.5"/>
+<text x="40" y="92" font-family="sans-serif" font-size="13" font-weight="bold" fill="#111827">Document</text>
+<text x="40" y="110" font-family="monospace" font-size="11" fill="#374151">stylo cascade, seldon layout</text>
+<text x="40" y="125" font-family="monospace" font-size="11" fill="#374151">commit: paint-order build</text>
+<text x="40" y="140" font-family="monospace" font-size="11" fill="#374151">set_native_elements_recorded</text><rect x="360" y="72" width="290" height="100" rx="6" fill="#ffffff" stroke="#4b5563" stroke-width="1.5"/>
+<text x="370" y="92" font-family="sans-serif" font-size="13" font-weight="bold" fill="#111827">CommittedFrame</text>
+<text x="370" y="110" font-family="monospace" font-size="11" fill="#374151">display list, paint order, slots</text>
+<text x="370" y="125" font-family="monospace" font-size="11" fill="#374151">BoxTree</text><rect x="690" y="72" width="285" height="100" rx="6" fill="#ffffff" stroke="#dc2626" stroke-width="2.5"/>
+<text x="700" y="92" font-family="sans-serif" font-size="13" font-weight="bold" fill="#111827">1  NativeElements (frame part)</text>
+<text x="700" y="110" font-family="monospace" font-size="11" fill="#374151">one entry per BoxTree box:</text>
+<text x="700" y="125" font-family="monospace" font-size="11" fill="#374151">kind, style Arc, rect, text, image</text>
+<text x="700" y="140" font-family="monospace" font-size="11" fill="#374151">one pass per commit, switch on only</text><line x1="280" y1="122" x2="358" y2="122" stroke="#4b5563" stroke-width="1.5" marker-end="url(#ah)"/>
+<text x="325.0" y="116.0" font-family="sans-serif" font-size="11" fill="#4b5563">commit</text><line x1="650" y1="122" x2="688" y2="122" stroke="#dc2626" stroke-width="2" marker-end="url(#ah-red)"/><rect x="30" y="232" width="290" height="100" rx="6" fill="#ffffff" stroke="#4b5563" stroke-width="1.5"/>
+<text x="40" y="252" font-family="sans-serif" font-size="13" font-weight="bold" fill="#111827">Painter (terminus + bobcat-core)</text>
+<text x="40" y="270" font-family="monospace" font-size="11" fill="#374151">adopt newest frame</text>
+<text x="40" y="285" font-family="monospace" font-size="11" fill="#374151">input routing, gestures, scroll</text>
+<text x="40" y="300" font-family="monospace" font-size="11" fill="#374151">unchanged for GPU targets</text><line x1="500" y1="172" x2="190" y2="230" stroke="#4b5563" stroke-width="1.5" marker-end="url(#ah)"/>
+<text x="350" y="205" font-family="sans-serif" font-size="11" fill="#4b5563">watch, latest wins</text><rect x="30" y="350" width="290" height="86" rx="6" fill="#f9fafb" stroke="#9ca3af" stroke-width="1.5"/>
+<text x="40" y="370" font-family="sans-serif" font-size="13" font-weight="bold" fill="#6b7280">Output::Window / Offscreen</text>
+<text x="40" y="388" font-family="monospace" font-size="11" fill="#374151">vello_gpu, wgpu (unchanged)</text><line x1="175" y1="332" x2="175" y2="348" stroke="#4b5563" stroke-width="1.5" marker-end="url(#ah)"/><rect x="360" y="232" width="290" height="100" rx="6" fill="#ffffff" stroke="#dc2626" stroke-width="2.5"/>
+<text x="370" y="252" font-family="sans-serif" font-size="13" font-weight="bold" fill="#111827">2  Output::Native + differ</text>
+<text x="370" y="270" font-family="monospace" font-size="11" fill="#374151">state = what was last SENT</text>
+<text x="370" y="285" font-family="monospace" font-size="11" fill="#374151">removes, then pre-order walk</text>
+<text x="370" y="300" font-family="monospace" font-size="11" fill="#374151">scroll offsets from scroll intents</text><line x1="320" y1="282" x2="358" y2="282" stroke="#dc2626" stroke-width="2" marker-end="url(#ah-red)"/><line x1="832" y1="172" x2="560" y2="230" stroke="#dc2626" stroke-width="2" marker-end="url(#ah-red)"/>
+<text x="600" y="205" font-family="sans-serif" font-size="11" fill="#dc2626">attach turns the switch on; record rides the frame</text><rect x="690" y="232" width="285" height="100" rx="6" fill="#ffffff" stroke="#dc2626" stroke-width="2.5" stroke-dasharray="6 3"/>
+<text x="700" y="252" font-family="sans-serif" font-size="13" font-weight="bold" fill="#111827">3  trait NativeElementHost</text>
+<text x="700" y="270" font-family="monospace" font-size="11" fill="#374151">create insert remove set_frame</text>
+<text x="700" y="285" font-family="monospace" font-size="11" fill="#374151">set_style set_text set_image</text>
+<text x="700" y="300" font-family="monospace" font-size="11" fill="#374151">set_scroll_offset clear flush</text><line x1="650" y1="282" x2="688" y2="282" stroke="#dc2626" stroke-width="2" marker-end="url(#ah-red)"/><rect x="690" y="350" width="285" height="86" rx="6" fill="#ffffff" stroke="#dc2626" stroke-width="2.5"/>
+<text x="700" y="370" font-family="sans-serif" font-size="13" font-weight="bold" fill="#111827">4  BrowserElements + JS sink</text>
+<text x="700" y="388" font-family="monospace" font-size="11" fill="#374151">primitive arguments only</text>
+<text x="700" y="403" font-family="monospace" font-size="11" fill="#374151">one batch per flush</text><line x1="832" y1="332" x2="832" y2="348" stroke="#dc2626" stroke-width="2" marker-end="url(#ah-red)"/><rect x="690" y="492" width="285" height="110" rx="6" fill="#ffffff" stroke="#dc2626" stroke-width="2.5"/>
+<text x="700" y="512" font-family="sans-serif" font-size="13" font-weight="bold" fill="#111827">5  NativeElementTree</text>
+<text x="700" y="530" font-family="monospace" font-size="11" fill="#374151">shadow root of the host element</text>
+<text x="700" y="545" font-family="monospace" font-size="11" fill="#374151">Box: div (absolute), Inline: span</text>
+<text x="700" y="560" font-family="monospace" font-size="11" fill="#374151">Text: text node, image: img</text>
+<text x="700" y="575" font-family="monospace" font-size="11" fill="#374151">engine scrolls: scrollLeft/Top</text><line x1="832" y1="436" x2="832" y2="490" stroke="#dc2626" stroke-width="2" marker-end="url(#ah-red)"/>
+<text x="600" y="470" font-family="sans-serif" font-size="11" fill="#dc2626">postMessage bobcat-native-elements</text><rect x="30" y="492" width="290" height="110" rx="6" fill="#ffffff" stroke="#4b5563" stroke-width="1.5"/>
+<text x="40" y="512" font-family="sans-serif" font-size="13" font-weight="bold" fill="#111827">BobcatCanvas facade</text>
+<text x="40" y="530" font-family="monospace" font-size="11" fill="#374151">option nativeElementRender</text>
+<text x="40" y="545" font-family="monospace" font-size="11" fill="#374151">input, resize, text input: unchanged,</text>
+<text x="40" y="560" font-family="monospace" font-size="11" fill="#374151">listeners on the host element</text><line x1="175" y1="492" x2="175" y2="438" stroke="#4b5563" stroke-width="1.5" marker-end="url(#ah)"/>
+<text x="183" y="478" font-family="sans-serif" font-size="11" fill="#4b5563">input</text><rect x="360" y="492" width="290" height="110" rx="6" fill="#f9fafb" stroke="#9ca3af" stroke-width="1.5"/>
+<text x="370" y="512" font-family="sans-serif" font-size="13" font-weight="bold" fill="#6b7280">&lt;canvas&gt; path</text>
+<text x="370" y="530" font-family="monospace" font-size="11" fill="#374151">unchanged; still the default</text><text x="20" y="626" font-family="sans-serif" font-size="11" fill="#dc2626">red: new in this PR (numbers match the review focus). Grey: unchanged GPU path. Dashed: the public host boundary other platforms implement later.</text></svg>
