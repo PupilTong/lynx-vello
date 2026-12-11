@@ -17,8 +17,39 @@
 // A target here has no parent, so an event's path is the target alone. No
 // realm has a `DOMException` class, so `domError` is the one shape every
 // module here throws one as.
+//
+// `AbortSignal` is `bobcat:abort`'s, which imports this module, so the part
+// of a signal that `addEventListener`'s `signal` option reads is declared here
+// under `abortState`. A listener's removal is filed with its signal only while
+// the listener is registered, so a signal holds a target no longer than that.
 
 const eventTargetListeners = Symbol("eventTargetListeners");
+
+/** The key an `AbortSignal` keeps its `AbortState` under. */
+export const abortState = Symbol("abortState");
+
+/** What the DOM Standard keeps on an `AbortSignal`, as far as a listener needs it. */
+export interface AbortState {
+  /** `undefined` until the signal is aborted, which is how the standard defines "aborted". */
+  reason: unknown;
+  /** The abort algorithms, run once in order when the signal aborts. */
+  readonly algorithms: Set<() => void>;
+}
+
+/**
+ * `AddEventListenerOptions.signal`, converted as WebIDL converts it: absent,
+ * or an `AbortSignal`, or a `TypeError`.
+ */
+export function signalOption(options: unknown): AbortState | undefined {
+  const signal = listenerOption(options, "signal");
+  if (signal === undefined) return undefined;
+  if (
+    signal !== null && typeof signal === "object" && Object.hasOwn(signal, abortState)
+  ) {
+    return (signal as { [abortState]: AbortState })[abortState];
+  }
+  throw new TypeError("the 'signal' listener option must be an AbortSignal");
+}
 
 /** What a dispatch writes on an `Event`, under a module-private key. */
 interface EventState {
@@ -205,6 +236,26 @@ interface RuntimeEventListener {
   callback: Function | object;
   capture: boolean;
   once: boolean;
+  /** The signal it was registered with, and the removal filed there. */
+  signal?: AbortState;
+  abort?: () => void;
+}
+
+/** Takes one registration out of a target's list, by identity. */
+function dropListener(
+  target: EventTarget,
+  name: string,
+  listener: RuntimeEventListener,
+): undefined {
+  const listeners = target[eventTargetListeners].get(name);
+  const index = listeners === undefined ? -1 : listeners.indexOf(listener);
+  if (listeners === undefined || index === -1) return undefined;
+  listeners.splice(index, 1);
+  if (listeners.length === 0) {
+    target[eventTargetListeners].delete(name);
+  }
+  if (listener.abort !== undefined) listener.signal?.algorithms.delete(listener.abort);
+  return undefined;
 }
 
 /**
@@ -316,11 +367,17 @@ export class EventTarget {
     callback: unknown,
     options?: unknown,
   ): undefined {
-    if (callback === null || callback === undefined) {
-      return undefined;
-    }
-    if (typeof callback !== "function" && typeof callback !== "object") {
+    if (
+      callback !== null && callback !== undefined &&
+      typeof callback !== "function" && typeof callback !== "object"
+    ) {
       throw new TypeError("an event listener must be a function or object");
+    }
+    const signal = signalOption(options);
+    if (
+      callback === null || callback === undefined || signal?.reason !== undefined
+    ) {
+      return undefined;
     }
 
     const name = String(eventName);
@@ -338,11 +395,17 @@ export class EventTarget {
     ) {
       return undefined;
     }
-    listeners.push({
+    const listener: RuntimeEventListener = {
       callback,
       capture,
       once: Boolean(listenerOption(options, "once")),
-    });
+    };
+    listeners.push(listener);
+    if (signal !== undefined) {
+      listener.signal = signal;
+      listener.abort = () => dropListener(this, name, listener);
+      signal.algorithms.add(listener.abort);
+    }
     return undefined;
   }
 
@@ -360,16 +423,10 @@ export class EventTarget {
       return undefined;
     }
     const capture = captureOf(options);
-    const index = listeners.findIndex(
-      (listener) =>
-        listener.callback === callback && listener.capture === capture,
+    const listener = listeners.find(
+      (entry) => entry.callback === callback && entry.capture === capture,
     );
-    if (index !== -1) {
-      listeners.splice(index, 1);
-      if (listeners.length === 0) {
-        this[eventTargetListeners].delete(name);
-      }
-    }
+    if (listener !== undefined) dropListener(this, name, listener);
     return undefined;
   }
 

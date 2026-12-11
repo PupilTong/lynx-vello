@@ -4849,6 +4849,40 @@ consequential choice about whether to follow the spec or the quirk.
   lynx-core: the HTML Standard's `EventSource` is a global of the background
   thread, and `lynx.EventSource` is undefined. Whether to build lynx-core's
   class, behaviours above included, is not ruled.
+- **`AbortController` and `AbortSignal`: native installs lynx-core's
+  polyfill on the BTS, web-core passes the browser's through on both
+  threads** (2026-12-11, conflict reported, no ruling). Native's
+  (`js_libraries/lynx-core/src/index.card.ts:47-48`, the class in
+  `src/modules/fetch/AbortController.ts`) is an `EventEmitter`:
+  `addEventListener` takes no options (line 65), so `once`, `capture` and
+  `handleEvent` objects do nothing; `onabort` runs before the listeners
+  rather than in registration order (lines 57-62); `dispatchEvent` of any
+  object whose `type` is `"abort"` aborts the signal (lines 53-56); `abort()`
+  has no "already aborted" check, so every call fires the listeners again
+  (lines 88-100); its `Symbol.toStringTag` is `"[object AbortSignal]"`
+  (line 49), so `Object.prototype.toString` answers
+  `"[object [object AbortSignal]]"`; and it has no `throwIfAborted`, no
+  `AbortSignal.abort`, `timeout` or `any`, and no `signal` listener option.
+  The main thread (Lepus) has neither class. web-core's BTS is a browser
+  Worker and its MTS an iframe window
+  (`web-core/ts/client/mainthread/createIFrameRealm.ts`), and neither its
+  chunk wrapper (`web-core/ts/types/BTSChunk.ts:5-45`) nor the lynx-core
+  web build it loads (`lynx-core/src/index.web.ts`) replaces the browser's
+  classes. This engine implements the DOM Standard's classes on both
+  threads (standards-policy bucket 1, web-core's thread set):
+  `packages/bobcat-element/src/abort.ts`. A card that relies on one of
+  native's behaviours above behaves as it does under web-core instead.
+- **`AbortController` and `AbortSignal` differ from the browser's**
+  (2026-12-11, no ruling). A reason the engine makes is an `Error` whose
+  `name` is `AbortError` or `TimeoutError`, as every `DOMException` here is
+  (`domError`). A signal made by `AbortSignal.any` stays reachable from its
+  sources until they abort, where the standard holds it weakly and keeps it
+  only while it has `abort` listeners or abort algorithms: with no `fetch`,
+  nothing here makes one per request. A pending `AbortSignal.timeout` is a
+  pending timer of its realm, so it keeps a closed `ShadowRealm` child until
+  it fires, as a pending `setTimeout` does (`crates/bobcat-core/src/realm/child.rs`,
+  `unneeded`). A plain worker that imports `bobcat:abort` also gets the timer
+  globals, because the module imports `bobcat:timers`.
 - **Accessibility**: Lynx has **no implicit ARIA-like semantic
   roles/focusability** (nothing is focusable/announced unless explicitly
   opted in via `accessibility-element`), and `accessibility-traits` is a flat

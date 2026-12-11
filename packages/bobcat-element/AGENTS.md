@@ -7,7 +7,7 @@ toolchain and testing. Read this file before reading or changing code under
 
 The dependency-free TypeScript sources of the ESMs `bobcat-core` preloads into
 its QuickJS realms, one file per module. Both of a group's runtimes register
-all twenty-eight, as `esm.rs`'s `BUILTIN_MODULES` lists them in the order of
+all twenty-nine, as `esm.rs`'s `BUILTIN_MODULES` lists them in the order of
 `src/tsconfig.json`'s `paths` (a unit test holds the two equal):
 `src/lynx-modules.ts` as `bobcat:lynx-modules`, `src/global-event-emitter.ts`
 as `bobcat:global-event-emitter`, `src/selector-query.ts` as
@@ -28,7 +28,12 @@ export the host delivers entries to; see
 fetch, the `ShadowRealm`, the call into the child), `src/frame-boot.ts` as
 `bobcat:frame-boot` (a nested card's boot inside that child, its BTS Worker
 included), `src/timers.ts` as
-`bobcat:timers`, `src/future.ts` as `bobcat:future`, `src/module.ts` as
+`bobcat:timers`, `src/abort.ts` as `bobcat:abort` (the DOM Standard's
+`AbortController` and `AbortSignal`, installed as globals when imported:
+`bobcat:runtime` imports it for the main-thread realm and a frame's child,
+`bobcat:bts` for the BTS, a plain worker script itself; `AbortSignal.timeout`
+waits through `bobcat:timers`'s `runAfter`, not the `setTimeout` global),
+`src/future.ts` as `bobcat:future`, `src/module.ts` as
 `bobcat:module`, `src/section-url.ts` as `bobcat:section-url`,
 `src/bundle-fetch.ts` as `bobcat:bundle-fetch`, `src/diagnostics.ts` as
 `bobcat:diagnostics` (every realm's `console` and `reportError`: the one value
@@ -39,9 +44,11 @@ plain `Worker` has a global `console` and still no global
 `src/event-target.ts` as
 `bobcat:event-target` (it also exports `reportException`, which hands an
 exception to the reporter the realm's runtime installed; the `Event`,
-`MessageEvent` and `CloseEvent` classes, none of them a global; and
+`MessageEvent` and `CloseEvent` classes, none of them a global;
 `domError`, the `Error` named after a `DOMException` that every module
-here throws where the standard throws one),
+here throws where the standard throws one; and `abortState` and
+`signalOption`, the part of an `AbortSignal` that `addEventListener`'s
+`signal` option reads, which element handles share),
 `src/animation-frame.ts` as `bobcat:animation-frame` (every realm's
 `requestAnimationFrame`/`cancelAnimationFrame`, the demand it sends the host,
 and the `__BobcatBeginFrame` a vsync calls in any realm that asked for one),

@@ -181,6 +181,14 @@ would host it:
   (`packages/bobcat-element/src/lynx-modules.ts`). `nativeApp.readScript`
   stays absent by design, because source text never becomes a JavaScript
   value here.
+- **`AbortSignal.any`'s weak dependent set.** A dependent signal is held
+  strongly by each of its sources until that source aborts
+  (`packages/bobcat-element/src/abort.ts`). The standard's weak set, with
+  its rule that a dependent stays only while it has `abort` listeners or
+  abort algorithms, matters once something makes a dependent per request
+  over a long-lived source; nothing here does, since there is no `fetch`.
+  Building it means a `WeakRef` per dependent in the source and a strong
+  reference from the source while the dependent has listeners.
 - **What `WebSocket` and `EventSource` do not do yet.** Both are globals of
   every worker realm that imports `bobcat:websocket` and
   `bobcat:event-source`, the BTS included (`crates/bobcat-core/docs/network.md`).
