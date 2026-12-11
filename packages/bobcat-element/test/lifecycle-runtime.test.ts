@@ -1298,9 +1298,10 @@ describe("runtime events and diagnostics", () => {
     mts.lynx.resumeExposure();
     mts.lynx.setObserverFrameRate({forPageRect: 10, forExposureCheck: 10});
     // `on`, then `sendEvent`, which a resume does not read.
-    expect(switchExposure.mock.calls.splice(0)).toEqual([
+    expect(switchExposure.mock.calls).toEqual([
       [false, true], [false, false], [false, true], [true, false],
     ]);
+    switchExposure.mockClear();
 
     const start = toMain.length;
     bts.stopExposure();

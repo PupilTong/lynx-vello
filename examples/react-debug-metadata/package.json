@@ -26,10 +26,10 @@
     "@lynx-js/rsbuild-plugin": "catalog:",
     "@lynx-js/types": "catalog:",
     "@rsbuild/core": "catalog:",
-    "@rstest/core": "0.11.2",
+    "@rstest/core": "0.12.6",
     "@types/react": "18.3.28",
     "cross-env": "^10.1.0",
-    "source-map": "^0.7.6",
+    "source-map": "^0.8.0",
     "typescript": "catalog:"
   }
 }

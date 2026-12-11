@@ -58,11 +58,11 @@ catalogs:
       specifier: 0.12.11
       version: 0.12.11
     '@rsbuild/core':
-      specifier: 2.2.4
-      version: 2.2.4
+      specifier: 2.3.10
+      version: 2.3.10
     '@types/node':
-      specifier: 24.13.2
-      version: 24.13.2
+      specifier: 24.19.4
+      version: 24.19.4
     typescript:
       specifier: 7.0.2
       version: 7.0.2
@@ -100,10 +100,10 @@ catalogs:
 
 overrides:
   '@lynx-js/tasm': 0.0.53
-  '@rspack/core': 2.2.4
-  '@rsbuild/core>@rspack/core': 2.2.4
-  '@rsdoctor/rspack-plugin>@rspack/core': 2.2.4
-  '@rsdoctor/types>@rspack/core': 2.2.4
+  '@rspack/core': 2.3.7
+  '@rsbuild/core>@rspack/core': 2.3.7
+  '@rsdoctor/rspack-plugin>@rspack/core': 2.3.7
+  '@rsdoctor/types>@rspack/core': 2.3.7
 
 importers:
 
@@ -111,37 +111,37 @@ importers:
     devDependencies:
       '@lynx-js/template-webpack-plugin':
         specifier: 'catalog:'
-        version: '@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.8.1)'
+        version: '@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.9.1)'
       '@rsbuild/core':
         specifier: 'catalog:'
-        version: 2.2.4
+        version: 2.3.10
       '@rslib/core':
-        specifier: 1.0.1
-        version: 1.0.1(typescript@7.0.2)
+        specifier: 1.1.2
+        version: 1.1.2(typescript@7.0.2)
       '@rspack/core':
-        specifier: 2.2.4
-        version: 2.2.4(@swc/helpers@0.5.23)
+        specifier: 2.3.7
+        version: 2.3.7(@swc/helpers@0.5.24)
       '@types/node':
         specifier: 'catalog:'
-        version: 24.13.2
+        version: 24.19.4
       tslib:
-        specifier: 2.8.1
-        version: 2.8.1
+        specifier: 2.9.1
+        version: 2.9.1
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
       vitest:
         specifier: ^3.2.4
-        version: 3.2.6(@types/node@24.13.2)(jiti@1.21.7)(sass-embedded@1.104.1)(sass@1.104.1)(supports-color@8.1.1)(terser@5.49.0)
+        version: 3.2.6(@types/node@24.19.4)(jiti@1.21.7)(sass-embedded@1.108.2)(sass@1.108.2)(supports-color@8.1.1)(terser@5.51.4)
       webpack:
-        specifier: 5.109.0
-        version: 5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)
+        specifier: 5.113.0
+        version: 5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2)
 
   crates/bobcat-wasm:
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
-        version: 24.13.2
+        version: 24.19.4
       binaryen:
         specifier: 132.0.0
         version: 132.0.0
@@ -163,19 +163,19 @@ importers:
         version: 5.0.1-20260827072047-5f77e12
       '@lynx-js/qrcode-rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.7.2(@rsbuild/core@2.2.4)
+        version: 0.7.2(@rsbuild/core@2.3.10)
       '@lynx-js/react-rsbuild-plugin':
         specifier: 'catalog:'
-        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))'
+        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)(svgo@4.0.2))'
       '@lynx-js/rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.1.2(@lynx-js/lynx-core@0.1.4)(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))
+        version: 0.1.2(@lynx-js/lynx-core@0.1.4)(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)(svgo@4.0.2))
       '@lynx-js/types':
         specifier: 'catalog:'
         version: 4.2.1
       '@rsbuild/core':
         specifier: 'catalog:'
-        version: 2.2.4
+        version: 2.3.10
       '@types/react':
         specifier: 18.3.28
         version: 18.3.28
@@ -197,19 +197,19 @@ importers:
         version: 5.0.1-20260827072047-5f77e12
       '@lynx-js/qrcode-rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.7.2(@rsbuild/core@2.2.4)
+        version: 0.7.2(@rsbuild/core@2.3.10)
       '@lynx-js/react-rsbuild-plugin':
         specifier: 'catalog:'
-        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))'
+        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))'
       '@lynx-js/rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.1.2(@lynx-js/lynx-core@0.1.4)(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))
+        version: 0.1.2(@lynx-js/lynx-core@0.1.4)(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))
       '@lynx-js/types':
         specifier: 'catalog:'
         version: 4.2.1
       '@rsbuild/core':
         specifier: 'catalog:'
-        version: 2.2.4
+        version: 2.3.10
       '@types/react':
         specifier: 18.3.28
         version: 18.3.28
@@ -228,16 +228,16 @@ importers:
         version: 5.0.1-20260827072047-5f77e12
       '@lynx-js/qrcode-rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.7.2(@rsbuild/core@2.2.4)
+        version: 0.7.2(@rsbuild/core@2.3.10)
       '@lynx-js/react-rsbuild-plugin':
         specifier: 'catalog:'
-        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))'
+        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))'
       '@lynx-js/types':
         specifier: 'catalog:'
         version: 4.2.1
       '@rsbuild/core':
         specifier: 'catalog:'
-        version: 2.2.4
+        version: 2.3.10
       '@types/react':
         specifier: 18.3.28
         version: 18.3.28
@@ -256,22 +256,22 @@ importers:
     devDependencies:
       '@lynx-js/qrcode-rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.7.2(@rsbuild/core@2.2.4)
+        version: 0.7.2(@rsbuild/core@2.3.10)
       '@lynx-js/react-rsbuild-plugin':
         specifier: 'catalog:'
-        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))'
+        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))'
       '@lynx-js/rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.1.2(@lynx-js/lynx-core@0.1.4)(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))
+        version: 0.1.2(@lynx-js/lynx-core@0.1.4)(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))
       '@lynx-js/types':
         specifier: 'catalog:'
         version: 4.2.1
       '@rsbuild/core':
         specifier: 'catalog:'
-        version: 2.2.4
+        version: 2.3.10
       '@rsbuild/plugin-babel':
         specifier: 1.1.2
-        version: 1.1.2(@rsbuild/core@2.2.4)(supports-color@8.1.1)
+        version: 1.1.2(@rsbuild/core@2.3.10)(supports-color@8.1.1)
       '@types/react':
         specifier: 18.3.28
         version: 18.3.28
@@ -293,22 +293,22 @@ importers:
         version: 5.0.1-20260827072047-5f77e12
       '@lynx-js/qrcode-rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.7.2(@rsbuild/core@2.2.4)
+        version: 0.7.2(@rsbuild/core@2.3.10)
       '@lynx-js/react-rsbuild-plugin':
         specifier: 'catalog:'
-        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))'
+        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))'
       '@lynx-js/rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.1.2(@lynx-js/lynx-core@0.1.4)(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))
+        version: 0.1.2(@lynx-js/lynx-core@0.1.4)(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))
       '@lynx-js/types':
         specifier: 'catalog:'
         version: 4.2.1
       '@rsbuild/core':
         specifier: 'catalog:'
-        version: 2.2.4
+        version: 2.3.10
       '@rstest/core':
-        specifier: 0.11.2
-        version: 0.11.2
+        specifier: 0.12.6
+        version: 0.12.6
       '@types/react':
         specifier: 18.3.28
         version: 18.3.28
@@ -316,8 +316,8 @@ importers:
         specifier: ^10.1.0
         version: 10.1.0
       source-map:
-        specifier: ^0.7.6
-        version: 0.7.6
+        specifier: ^0.8.0
+        version: 0.8.0
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
@@ -333,19 +333,19 @@ importers:
         version: 5.0.1-20260827072047-5f77e12
       '@lynx-js/qrcode-rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.7.2(@rsbuild/core@2.2.4)
+        version: 0.7.2(@rsbuild/core@2.3.10)
       '@lynx-js/react-rsbuild-plugin':
         specifier: 'catalog:'
-        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))'
+        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))'
       '@lynx-js/rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.1.2(@lynx-js/lynx-core@0.1.4)(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))
+        version: 0.1.2(@lynx-js/lynx-core@0.1.4)(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))
       '@lynx-js/types':
         specifier: 'catalog:'
         version: 4.2.1
       '@rsbuild/core':
         specifier: 'catalog:'
-        version: 2.2.4
+        version: 2.3.10
       '@types/react':
         specifier: 18.3.28
         version: 18.3.28
@@ -361,19 +361,19 @@ importers:
     devDependencies:
       '@lynx-js/external-bundle-rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.4.2(@rsbuild/core@2.2.4)
+        version: 0.4.2(@rsbuild/core@2.3.10)
       '@lynx-js/lynx-bundle-rslib-config':
         specifier: 'catalog:'
-        version: 0.8.1(@rslib/core@1.0.1(typescript@7.0.2))
+        version: 0.8.1(@rslib/core@1.1.2(typescript@7.0.2))
       '@lynx-js/preact-devtools':
         specifier: 'catalog:'
         version: 5.0.1-20260827072047-5f77e12
       '@lynx-js/qrcode-rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.7.2(@rsbuild/core@2.2.4)
+        version: 0.7.2(@rsbuild/core@2.3.10)
       '@lynx-js/react-rsbuild-plugin':
         specifier: 'catalog:'
-        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))'
+        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))'
       '@lynx-js/react-umd':
         specifier: 'catalog:'
         version: 0.126.1
@@ -382,7 +382,7 @@ importers:
         version: 4.2.1
       '@rsbuild/core':
         specifier: 'catalog:'
-        version: 2.2.4
+        version: 2.3.10
       '@types/react':
         specifier: 18.3.28
         version: 18.3.28
@@ -401,10 +401,10 @@ importers:
     devDependencies:
       '@lynx-js/external-bundle-rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.4.2(@rsbuild/core@2.2.4)
+        version: 0.4.2(@rsbuild/core@2.3.10)
       '@lynx-js/lynx-bundle-rslib-config':
         specifier: 'catalog:'
-        version: 0.8.1(@rslib/core@1.0.1(typescript@7.0.2))
+        version: 0.8.1(@rslib/core@1.1.2(typescript@7.0.2))
       '@lynx-js/lynx-core':
         specifier: 'catalog:'
         version: 0.1.4
@@ -413,7 +413,7 @@ importers:
         version: 5.0.1-20260827072047-5f77e12
       '@lynx-js/react-rsbuild-plugin':
         specifier: 'catalog:'
-        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))'
+        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))'
       '@lynx-js/react-umd':
         specifier: 'catalog:'
         version: 0.126.1
@@ -422,13 +422,13 @@ importers:
         version: 4.2.1
       '@lynx-js/web-core':
         specifier: 'catalog:'
-        version: '@lynx-js/web-core-canary@0.26.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.8.1)'
+        version: '@lynx-js/web-core-canary@0.26.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.9.1)'
       '@lynx-js/web-elements':
         specifier: 'catalog:'
-        version: 0.12.11(tslib@2.8.1)
+        version: 0.12.11(tslib@2.9.1)
       '@rsbuild/core':
         specifier: 'catalog:'
-        version: 2.2.4
+        version: 2.3.10
       '@types/react':
         specifier: 18.3.28
         version: 18.3.28
@@ -450,19 +450,19 @@ importers:
         version: 5.0.1-20260827072047-5f77e12
       '@lynx-js/qrcode-rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.7.2(@rsbuild/core@2.2.4)
+        version: 0.7.2(@rsbuild/core@2.3.10)
       '@lynx-js/react-rsbuild-plugin':
         specifier: 'catalog:'
-        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))'
+        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))'
       '@lynx-js/rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.1.2(@lynx-js/lynx-core@0.1.4)(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))
+        version: 0.1.2(@lynx-js/lynx-core@0.1.4)(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))
       '@lynx-js/types':
         specifier: 'catalog:'
         version: 4.2.1
       '@rsbuild/core':
         specifier: 'catalog:'
-        version: 2.2.4
+        version: 2.3.10
       '@types/react':
         specifier: 18.3.28
         version: 18.3.28
@@ -481,19 +481,19 @@ importers:
         version: 5.0.1-20260827072047-5f77e12
       '@lynx-js/qrcode-rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.7.2(@rsbuild/core@2.2.4)
+        version: 0.7.2(@rsbuild/core@2.3.10)
       '@lynx-js/react-rsbuild-plugin':
         specifier: 'catalog:'
-        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))'
+        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))'
       '@lynx-js/rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.1.2(@lynx-js/lynx-core@0.1.4)(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))
+        version: 0.1.2(@lynx-js/lynx-core@0.1.4)(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))
       '@lynx-js/types':
         specifier: 'catalog:'
         version: 4.2.1
       '@rsbuild/core':
         specifier: 'catalog:'
-        version: 2.2.4
+        version: 2.3.10
       '@types/react':
         specifier: 18.3.28
         version: 18.3.28
@@ -515,19 +515,19 @@ importers:
         version: 5.0.1-20260827072047-5f77e12
       '@lynx-js/qrcode-rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.7.2(@rsbuild/core@2.2.4)
+        version: 0.7.2(@rsbuild/core@2.3.10)
       '@lynx-js/react-rsbuild-plugin':
         specifier: 'catalog:'
-        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))'
+        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))'
       '@lynx-js/rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.1.2(@lynx-js/lynx-core@0.1.4)(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))
+        version: 0.1.2(@lynx-js/lynx-core@0.1.4)(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))
       '@lynx-js/types':
         specifier: 'catalog:'
         version: 4.2.1
       '@rsbuild/core':
         specifier: 'catalog:'
-        version: 2.2.4
+        version: 2.3.10
       '@types/react':
         specifier: 18.3.28
         version: 18.3.28
@@ -549,16 +549,16 @@ importers:
         version: 5.0.1-20260827072047-5f77e12
       '@lynx-js/qrcode-rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.7.2(@rsbuild/core@2.2.4)
+        version: 0.7.2(@rsbuild/core@2.3.10)
       '@lynx-js/react-rsbuild-plugin':
         specifier: 'catalog:'
-        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))'
+        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))'
       '@lynx-js/types':
         specifier: 'catalog:'
         version: 4.2.1
       '@rsbuild/core':
         specifier: 'catalog:'
-        version: 2.2.4
+        version: 2.3.10
       '@types/react':
         specifier: 18.3.28
         version: 18.3.28
@@ -577,19 +577,19 @@ importers:
         version: 5.0.1-20260827072047-5f77e12
       '@lynx-js/qrcode-rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.7.2(@rsbuild/core@2.2.4)
+        version: 0.7.2(@rsbuild/core@2.3.10)
       '@lynx-js/react-rsbuild-plugin':
         specifier: 'catalog:'
-        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))'
+        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))'
       '@lynx-js/template-webpack-plugin':
         specifier: 'catalog:'
-        version: '@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.8.1)'
+        version: '@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.9.1)'
       '@lynx-js/types':
         specifier: 'catalog:'
         version: 4.2.1
       '@rsbuild/core':
         specifier: 'catalog:'
-        version: 2.2.4
+        version: 2.3.10
       '@types/react':
         specifier: 18.3.28
         version: 18.3.28
@@ -606,18 +606,18 @@ importers:
         specifier: ^2.1.1
         version: 2.1.1
       tailwind-merge:
-        specifier: ^3.6.0
-        version: 3.6.0
+        specifier: ^3.7.3
+        version: 3.7.3
     devDependencies:
       '@lynx-js/config-rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.2.3(@rsbuild/core@2.2.4)
+        version: 0.2.3(@rsbuild/core@2.3.10)
       '@lynx-js/qrcode-rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.7.2(@rsbuild/core@2.2.4)
+        version: 0.7.2(@rsbuild/core@2.3.10)
       '@lynx-js/react-rsbuild-plugin':
         specifier: 'catalog:'
-        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))'
+        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))'
       '@lynx-js/tailwind-preset':
         specifier: 'catalog:'
         version: 0.5.1(tailwindcss@3.4.19)
@@ -626,13 +626,13 @@ importers:
         version: 4.2.1
       '@rsbuild/core':
         specifier: 'catalog:'
-        version: 2.2.4
+        version: 2.3.10
       '@types/react':
         specifier: 18.3.28
         version: 18.3.28
       rsbuild-plugin-tailwindcss:
         specifier: 0.2.4
-        version: 0.2.4(@rsbuild/core@2.2.4)(tailwindcss@3.4.19)
+        version: 0.2.4(@rsbuild/core@2.3.10)(tailwindcss@3.4.19)
       tailwindcss:
         specifier: ^3.4.19
         version: 3.4.19
@@ -643,11 +643,11 @@ importers:
   packages/bobcat-element:
     devDependencies:
       '@rstest/core':
-        specifier: 0.11.8
-        version: 0.11.8
+        specifier: 0.12.6
+        version: 0.12.6
       '@types/node':
         specifier: 'catalog:'
-        version: 24.13.2
+        version: 24.19.4
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
@@ -663,22 +663,22 @@ importers:
     devDependencies:
       '@lynx-js/qrcode-rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.7.2(@rsbuild/core@2.2.4)
+        version: 0.7.2(@rsbuild/core@2.3.10)
       '@lynx-js/react-rsbuild-plugin':
         specifier: 'catalog:'
-        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))'
+        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))'
       '@lynx-js/types':
         specifier: 'catalog:'
         version: 4.2.1
       '@rsbuild/core':
         specifier: 'catalog:'
-        version: 2.2.4
+        version: 2.3.10
       '@rsbuild/plugin-sass':
-        specifier: 2.0.1
-        version: 2.0.1(@rsbuild/core@2.2.4)
+        specifier: 2.1.0
+        version: 2.1.0(@rsbuild/core@2.3.10)
       '@types/node':
         specifier: 'catalog:'
-        version: 24.13.2
+        version: 24.19.4
       '@types/react':
         specifier: 18.3.28
         version: 18.3.28
@@ -743,25 +743,25 @@ importers:
     devDependencies:
       '@lynx-js/qrcode-rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.7.2(@rsbuild/core@2.2.4)
+        version: 0.7.2(@rsbuild/core@2.3.10)
       '@lynx-js/react-rsbuild-plugin':
         specifier: 'catalog:'
-        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))'
+        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))'
       '@lynx-js/rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.1.2(@lynx-js/lynx-core@0.1.4)(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))
+        version: 0.1.2(@lynx-js/lynx-core@0.1.4)(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))
       '@lynx-js/types':
         specifier: 'catalog:'
         version: 4.2.1
       '@rsbuild/core':
         specifier: 'catalog:'
-        version: 2.2.4
+        version: 2.3.10
       '@rsbuild/plugin-sass':
-        specifier: 2.0.1
-        version: 2.0.1(@rsbuild/core@2.2.4)
+        specifier: 2.1.0
+        version: 2.1.0(@rsbuild/core@2.3.10)
       '@types/node':
         specifier: 'catalog:'
-        version: 24.13.2
+        version: 24.19.4
       '@types/react':
         specifier: 18.3.28
         version: 18.3.28
@@ -782,11 +782,11 @@ importers:
         specifier: workspace:*
         version: link:../explorer-showcase
       '@rsbuild/core':
-        specifier: 2.2.4
-        version: 2.2.4
+        specifier: 2.3.10
+        version: 2.3.10
       '@types/node':
         specifier: 'catalog:'
-        version: 24.13.2
+        version: 24.19.4
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
@@ -799,16 +799,16 @@ importers:
     devDependencies:
       '@lynx-js/react-rsbuild-plugin':
         specifier: 'catalog:'
-        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))'
+        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))'
       '@lynx-js/template-webpack-plugin':
         specifier: 'catalog:'
-        version: '@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.8.1)'
+        version: '@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.9.1)'
       '@lynx-js/types':
         specifier: 'catalog:'
         version: 4.2.1
       '@rsbuild/core':
         specifier: 'catalog:'
-        version: 2.2.4
+        version: 2.3.10
       '@types/react':
         specifier: 18.3.28
         version: 18.3.28
@@ -821,84 +821,22 @@ importers:
     devDependencies:
       '@lynx-js/external-bundle-rsbuild-plugin':
         specifier: 'catalog:'
-        version: 0.4.2(@rsbuild/core@2.2.4)
+        version: 0.4.2(@rsbuild/core@2.3.10)
       '@lynx-js/lynx-bundle-rslib-config':
         specifier: 'catalog:'
-        version: 0.8.1(@rslib/core@1.0.1(typescript@7.0.2))
+        version: 0.8.1(@rslib/core@1.1.2(typescript@7.0.2))
       '@lynx-js/react-rsbuild-plugin':
         specifier: 'catalog:'
-        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))'
+        version: '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))'
       '@rsbuild/core':
         specifier: 'catalog:'
-        version: 2.2.4
+        version: 2.3.10
 
 packages:
 
   '@alloc/quick-lru@5.2.0':
     resolution: {integrity: sha512-UrcABB+4bUrFABwbluTIBErXwvbsU/V7TZWfmbgJfbkwiBuziS9gxdODUyuiecfdGQ85jglMW6juS3+z5TsKLw==}
     engines: {node: '>=10'}
-
-  '@ast-grep/napi-darwin-arm64@0.45.3':
-    resolution: {integrity: sha512-rMZJ6frSpR/xSbeV4hiA9WR5hHqk3rVYX8lOqEoUCaUnjEuFXvHdGN4WawJ8pVDq/IqM1UnTtsDSYgUdVmO5DA==}
-    engines: {node: '>= 10'}
-    cpu: [arm64]
-    os: [darwin]
-
-  '@ast-grep/napi-darwin-x64@0.45.3':
-    resolution: {integrity: sha512-tIclZ5pM+YSgk8NNTBoTkaclbS39cU5lbVfSrFWX4LUnxXfUPG+F+ppxyFjKwJTBELsGHEO4LdX3/Lc+FDwPNA==}
-    engines: {node: '>= 10'}
-    cpu: [x64]
-    os: [darwin]
-
-  '@ast-grep/napi-linux-arm64-gnu@0.45.3':
-    resolution: {integrity: sha512-Bm8F7/oRHQkDXbjH+gBi9oB5huJ0q12r/AIOMIypf5PWlAVvh206Tsw468phw4Oh6kd4Ad1Z+gflNW1MutgK2g==}
-    engines: {node: '>= 10'}
-    cpu: [arm64]
-    os: [linux]
-    libc: [glibc]
-
-  '@ast-grep/napi-linux-arm64-musl@0.45.3':
-    resolution: {integrity: sha512-yr5xcRerV41GeRxmZ8SKbfGeyZRhQePoNNCgTAb4OrWMelWwbMI80aY7/IlF2bo1sN40BSW4hZdGIO/akTd1RQ==}
-    engines: {node: '>= 10'}
-    cpu: [arm64]
-    os: [linux]
-    libc: [musl]
-
-  '@ast-grep/napi-linux-x64-gnu@0.45.3':
-    resolution: {integrity: sha512-lluRK3hxfHMQdFuVID6seAKVx4FH0kEwF6rCh5/I40Sf3EtNR2UCBXAqd6RBA6hqlSckktvBxCfw+h4aescDmg==}
-    engines: {node: '>= 10'}
-    cpu: [x64]
-    os: [linux]
-    libc: [glibc]
-
-  '@ast-grep/napi-linux-x64-musl@0.45.3':
-    resolution: {integrity: sha512-09wJQKq86LqILqQtw0+X09SzhcPwUnMVFKyia7S3XLbLqSeQpAMF55Y+zll53JRQ1dCzFEZJyvTT/7j9vwfE3w==}
-    engines: {node: '>= 10'}
-    cpu: [x64]
-    os: [linux]
-    libc: [musl]
-
-  '@ast-grep/napi-win32-arm64-msvc@0.45.3':
-    resolution: {integrity: sha512-/HiVgw2cdtzXLDLoG4eBBcauekNXewfagy7qiVbjkVu/KcCH8dJ9lpj8DzeWwuBNtZxuD8jpiwP0M1pz3Bc3uw==}
-    engines: {node: '>= 10'}
-    cpu: [arm64]
-    os: [win32]
-
-  '@ast-grep/napi-win32-ia32-msvc@0.45.3':
-    resolution: {integrity: sha512-/gwJrJQUw65uNtAFcG2rtSTr117Gqqy3bfjaljCPKsa65dTeRcMMnjKLlZ6V9/g8z+4Xf78kdhp5ECbir4yfSw==}
-    engines: {node: '>= 10'}
-    cpu: [ia32]
-    os: [win32]
-
-  '@ast-grep/napi-win32-x64-msvc@0.45.3':
-    resolution: {integrity: sha512-CEZAMAsaDoQoVE3MT2c/ry3/ydfyaqlTjxv8DK5PG355SrdAYPgevGC2Me6tz4dhphJin89Y20VsnrS5UrYV5Q==}
-    engines: {node: '>= 10'}
-    cpu: [x64]
-    os: [win32]
-
-  '@ast-grep/napi@0.45.3':
-    resolution: {integrity: sha512-bjJsUt0g3UCwbn9bjv7MnoR15rszSm79yPCXn4DWWK0NuYUUqBU/srtNMR4WnpfR7TnfBRdYFoqSNx0pGCNWJg==}
-    engines: {node: '>= 10'}
 
   '@babel/code-frame@7.29.7':
     resolution: {integrity: sha512-Aup7aUOfpbAUg2ROOJN6Iw5f9DMBlzu0mIkm/malLQFN/YQgO48wCj0Kxa3sEHJvPVFg7siR+qRInwXd2qhQKw==}
@@ -1052,14 +990,14 @@ packages:
   '@colordx/core@5.5.0':
     resolution: {integrity: sha512-3PxTH8itZzltK0U9jTwVVnjLXvnDYuq3m+QXsHkENxWiPRh4WaoLcs1SQjqgZ55kS+QyirpH5BVwzP2gMVG6EQ==}
 
-  '@emnapi/core@1.11.3':
-    resolution: {integrity: sha512-zLpS5asjEb7lq8jYLq37N6XKaE41DIexlY1rF/z4/tIl3wo13Sqm28fRyfIsKZD+NZ8mM5RoKkpW/rBcuoSZSg==}
+  '@emnapi/core@2.0.0-beta.3':
+    resolution: {integrity: sha512-KA+gOBtbifRATmUa/Gpf5C2B2EJ0r4brHUT3XSgACeHREcuiObXH56xd+B3fFsEFbUT04VBEe6MuZiCtMp0tQg==}
 
-  '@emnapi/runtime@1.11.3':
-    resolution: {integrity: sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA==}
+  '@emnapi/runtime@2.0.0-beta.3':
+    resolution: {integrity: sha512-ayb/PyyLzpwRyFVxeC0uoEHu59QlB1iWGcGsOpXQcaB/Dc+uGfBmNmpCHp3HmTT0t8lSsMmg3j7+tdJW/TlHjQ==}
 
-  '@emnapi/wasi-threads@1.2.3':
-    resolution: {integrity: sha512-ELEBe8PsLvvJ6QMr0zLt8ffvOHW/dc1m3CEzNMg7aJUv3bMaoDtw2TXyDAwkYBuroxxuHEwhRTLJSe5sya547g==}
+  '@emnapi/wasi-threads@2.2.0':
+    resolution: {integrity: sha512-JP7OYH38Q7+pyTAe14raZHLQIK7BDKbdwji+Xi3pcd/6QkJYQH3SX4wu6EplGrGJWRepoNzedfm0G3B9Z4e9Rw==}
 
   '@epic-web/invariant@1.0.0':
     resolution: {integrity: sha512-lrTPqgvfFQtR/eY/qkIzp98OGdNJu0m5ji3q/nJI8v3SXkRKEnWiOxMmbvcSoAIzv/cGiuvRy57k4suKQSAdwA==}
@@ -1624,11 +1562,12 @@ packages:
     resolution: {integrity: sha512-yXuMiTALLNvkDz8hG+0KdkBodnyJDvyfr8bdIq6zMP9X8JAoBC/czc1HIhUgYEJ3Zee5F/vGKjNxcoSx2t1E6w==}
     engines: {node: '>=18'}
 
-  '@napi-rs/wasm-runtime@1.1.6':
-    resolution: {integrity: sha512-ZLv/JdUfkvOy9eCnnBaGfiO+XimbjebAeO+MRQqD/B+FR1tnRN0tpKSJHRbE8sFfS6aqsXZ67TQjfwfsxULVbg==}
+  '@napi-rs/wasm-runtime@1.2.7':
+    resolution: {integrity: sha512-zJccwplOAbgfZju95IUHazLnx9RAPtPN2YGJXI6UbrgeaR9QfPjGrQL6ERkSAtnVCA4Q+83ApGyaX5zdpCaKkQ==}
+    engines: {node: ^20.19.0 || ^22.13.0 || >=23.5.0}
     peerDependencies:
-      '@emnapi/core': ^1.7.1
-      '@emnapi/runtime': ^1.7.1
+      '@emnapi/core': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3
+      '@emnapi/runtime': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3
 
   '@nodelib/fs.scandir@2.1.5':
     resolution: {integrity: sha512-vq24Bq3ym5HEQm2NKCr3yXDwjc7vTsEThRDnkp2DK9p1uqLR+DHurm/NOTo0KG7HYHU7eppKZj3MyqYuMBf62g==}
@@ -1862,38 +1801,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@rsbuild/core@2.1.13':
-    resolution: {integrity: sha512-Z+6MzmjOio4+bFZQ24k+7ge/oNCOdXIunAssrswTNE8AIf6mcyXpJZevRXRiOEMZasRPA8VNyh+9JngQLg729Q==}
-    engines: {node: ^20.19.0 || >=22.12.0}
-    hasBin: true
-    peerDependencies:
-      core-js: '>= 3.0.0'
-    peerDependenciesMeta:
-      core-js:
-        optional: true
-
-  '@rsbuild/core@2.1.9':
-    resolution: {integrity: sha512-yqf1hFZ3wbMYI431LqsxLH3r0VZkfyarVKTf7kMeIiGe0YLwsrgsfp+sKpIyVkQkq60J0qyp6l/CoqqsQZqEwQ==}
-    engines: {node: ^20.19.0 || >=22.12.0}
-    hasBin: true
-    peerDependencies:
-      core-js: '>= 3.0.0'
-    peerDependenciesMeta:
-      core-js:
-        optional: true
-
-  '@rsbuild/core@2.2.4':
-    resolution: {integrity: sha512-36Znklavtu2iSp7tGsn4VLRmMik60N50SFrimSORypBaGHHreDq/IpdSFJiu9xXdy4SmzK9LkTlmvSJ9L4gvfQ==}
-    engines: {node: ^20.19.0 || >=22.12.0}
-    hasBin: true
-    peerDependencies:
-      core-js: '>= 3.0.0'
-    peerDependenciesMeta:
-      core-js:
-        optional: true
-
-  '@rsbuild/core@2.2.6':
-    resolution: {integrity: sha512-+BoNmacdQ2j9ysUunVUm2CTK7Aff70l4P/m29R5AWjd2vCU+X7bo6u3geMMJV0+j/JUHzoccC1ERIEhzqnD3Xg==}
+  '@rsbuild/core@2.3.10':
+    resolution: {integrity: sha512-XNxlOagAU9yMszSZLmOOO1CSNbSEErg7Y4S8PxjE8OreJCjWb5PFfEc/xtpzULtM2ZqFShMLzQ5XsAD7BwIE2A==}
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
     peerDependencies:
@@ -1918,109 +1827,109 @@ packages:
       '@rsbuild/core':
         optional: true
 
-  '@rsbuild/plugin-sass@2.0.1':
-    resolution: {integrity: sha512-BZRpVTZW+za+sv84nYYdIjR7XwVqyS8+1wAha/7BvQ1igdzlmT6xPd6h4jTWfNzdHuzIHZsuWY7kPS/ybzcndA==}
+  '@rsbuild/plugin-sass@2.1.0':
+    resolution: {integrity: sha512-VPVmjtDIw9AuYOPkpmf6w2dXdKlXvK47Sis+JUw1yxZCdOKNQe/T8YdqnQ1gOLBnfIu3eKAS0d/yzxfjD/zJcw==}
     peerDependencies:
       '@rsbuild/core': ^2.0.0
     peerDependenciesMeta:
       '@rsbuild/core':
         optional: true
 
-  '@rslib/core@1.0.1':
-    resolution: {integrity: sha512-FsUgiFALdgPQDM41OEYmt18J4061Vcm/fW2RXkZcwlO56PNaAEu2vtk+i8iH0lPEpCK79OaJPYjUzygOj4pPpA==}
+  '@rslib/core@1.1.2':
+    resolution: {integrity: sha512-BZV5B5V726CXigN8Iv2dtue+fmluv4no2vVNM+saOS3SjvI4wdZtpwoT1cDzqZNOpESPGESq501O5G0gvOIWng==}
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
     peerDependencies:
       '@microsoft/api-extractor': ^7
-      typescript: ^5 || ^6 || ^7
+      typescript: ^5 || ^6 || ^7 || ^7.1.0-0
     peerDependenciesMeta:
       '@microsoft/api-extractor':
         optional: true
       typescript:
         optional: true
 
-  '@rspack/binding-darwin-arm64@2.2.4':
-    resolution: {integrity: sha512-PmwL+7nlD58tvGi2tUct2D6HzPsCeICvNpfgznzFjvrGlmPOm7pn5ahaevEf0C5QRHldf97qShekits4bzArsQ==}
+  '@rspack/binding-darwin-arm64@2.3.7':
+    resolution: {integrity: sha512-Xr9mO9ZYPOXXBvpBAxguJbtpCfdG28LOviejGN6ocyB4I8xDcxvaw84m9vY1I3LFqx+tT+CdmF5UQ0HBFDUyJg==}
     cpu: [arm64]
     os: [darwin]
 
-  '@rspack/binding-darwin-x64@2.2.4':
-    resolution: {integrity: sha512-eFVBlPe/32eNaC5oIQFIfMRIic/+670iK+hep4eFSuDzJPC2QBXviSDrNRIdshTFNirCquR1+idT0XI74JYBjw==}
+  '@rspack/binding-darwin-x64@2.3.7':
+    resolution: {integrity: sha512-qYvKOfAFBUWCJDGvJXWA58+WZXY0Aw+0vLpU7CIvL4+CGJnrLNNZ1j6llTDJp1OmRvA8Nb8XI+h2iIeM3dLy1Q==}
     cpu: [x64]
     os: [darwin]
 
-  '@rspack/binding-linux-arm64-gnu@2.2.4':
-    resolution: {integrity: sha512-/gyHP8DVezbTzey3wCknCRSKHzxZmfOAVtoNhNfQ2+9+wNaZUKjjaGuLc/IOc1CVeZ9cE30bNzJdun+/F9KNrg==}
+  '@rspack/binding-linux-arm64-gnu@2.3.7':
+    resolution: {integrity: sha512-O77j/y+6OqWb6efrZPNsLkH/xXqH6vhLzj0reQWz2B0rXwrOOTD9/ssnnxpjsMkObRHOVV1+zeFt4bTu8d63jw==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@rspack/binding-linux-arm64-musl@2.2.4':
-    resolution: {integrity: sha512-eNXOvP4hKpRozCLsutbGU7R8mQ9S3OaSbgK5T/aitEAeIzFMorkcbVJopVKwEDLxrNSTfndTedefkYN+pdhsYQ==}
+  '@rspack/binding-linux-arm64-musl@2.3.7':
+    resolution: {integrity: sha512-eOzdf7gws4HeY728CG/cZ3/1TApGPMJJqDAKVjFnJe9vumT3v1r8viZPSBJzlF9CCIdxJGLJUZzqGvAJkhOuFA==}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
 
-  '@rspack/binding-linux-ppc64-gnu@2.2.4':
-    resolution: {integrity: sha512-WmlhV3nXgiKiSAFc5QVSYgurbTyF+fGUgd59JWsMCPmqwgTmNyjq6mjmoa6fzKtX/4+oKFUBBn4CdO1uCKU/ww==}
+  '@rspack/binding-linux-ppc64-gnu@2.3.7':
+    resolution: {integrity: sha512-O7rWmhU45AegzRJX6R6y3V3tt2BxUx+465pZk3VAO4Rz+6+u9UfXFXFFuUPggi2lxXU6tmP/vZYr3BMEFkGlGQ==}
     cpu: [ppc64]
     os: [linux]
     libc: [glibc]
 
-  '@rspack/binding-linux-riscv64-gnu@2.2.4':
-    resolution: {integrity: sha512-EGqzydSCvB1o8aVk0H+HM1npAk63ZRR8jSTqzY0GQ4nz+30LHZ/Ah1Eba91OsUAgfKwk3ffP5a7EoizH24m2Rg==}
+  '@rspack/binding-linux-riscv64-gnu@2.3.7':
+    resolution: {integrity: sha512-7IO/QPr9i13ZAu7AQe2UYA3KTosi34UB2IU/+wioX70VwM8LwJz1PCNH/mX3BjHSZ1OILSTu2sbMajt7+v92zQ==}
     cpu: [riscv64]
     os: [linux]
     libc: [glibc]
 
-  '@rspack/binding-linux-riscv64-musl@2.2.4':
-    resolution: {integrity: sha512-5A5vzbvNBvuAQ4ZGEAdVl8gcFowgqCCVz3fCh12Jq3WHynl3J4JHAMnVQMs7A/KmaBhwKYDtO4FUvWh5V/BNKA==}
+  '@rspack/binding-linux-riscv64-musl@2.3.7':
+    resolution: {integrity: sha512-imAdb2fymmdo028HPYBZ8Oea3x8uqmPVn7Qsv5DVxz+JaXfBDG6Q7AjVkYVAHnKS3Km4eG4SvJw2i4SVB+6/WQ==}
     cpu: [riscv64]
     os: [linux]
     libc: [musl]
 
-  '@rspack/binding-linux-s390x-gnu@2.2.4':
-    resolution: {integrity: sha512-AWGTTx5ZkMe/hHTjpbIdxJ2xzMrSaL+01zpzV2LpGhheiXeDmwId9yYEEG8vwtzzVmz8lS5VBRIdy3Kx/k4m8A==}
+  '@rspack/binding-linux-s390x-gnu@2.3.7':
+    resolution: {integrity: sha512-nPCRRAfldULgZqMIcCoXUt5ZpEJ5mXSBotz2hUzlnOP8PRbaL/8L7w1uaC1MyeadC8OgKPy6TcKqqCPJFE1aPQ==}
     cpu: [s390x]
     os: [linux]
     libc: [glibc]
 
-  '@rspack/binding-linux-x64-gnu@2.2.4':
-    resolution: {integrity: sha512-wzVC7AkyGD0rAdV41pKxwokvdAEY47HazjdUd3Pq2MT/rHNkhgsbCOVbrl4Ts2vQqiLrFfnnNZs383492oIrQw==}
+  '@rspack/binding-linux-x64-gnu@2.3.7':
+    resolution: {integrity: sha512-ehPKsAY6AbnYYB/yk9nJKBZG8YfKW+1oURtyuYjNS3/kcZXA41eEzVEZ0sSkYQlfZa5iQm2BRhMAasQX4nHWQA==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@rspack/binding-linux-x64-musl@2.2.4':
-    resolution: {integrity: sha512-Gpxo27eJ+r53ebWdm8FIg6jtlEOr4T5Yit7FgF8Ib9U78Et9qGcbnvVQONHjz8gUe2hvwg9QQ1EJZechSpVB8A==}
+  '@rspack/binding-linux-x64-musl@2.3.7':
+    resolution: {integrity: sha512-jya34up8kTufU7zvZEZB8ouf8QcCXYpNJpBJcoKI/maNQ3lYI//hPL9tI1/XqA85CDbhCRF+Oq3namiIhAYKrw==}
     cpu: [x64]
     os: [linux]
     libc: [musl]
 
-  '@rspack/binding-wasm32-wasi@2.2.4':
-    resolution: {integrity: sha512-Ak0PYNbyQd/0d7xsuCCBvc/V9+S8+NoHHv5dzlHepa6udSF7zKDxv9MxRMdhIIBrgn+8GMHQb3ohwW1XjzmONg==}
+  '@rspack/binding-wasm32-wasi@2.3.7':
+    resolution: {integrity: sha512-7cnWrQqtl+qcYOJSx5Xkr9V0gKeuujFcTGlBbCxWen+KUD4Y3lAUY3aUxS7x1GT/kfsiptB/3ovF4e+pCFQHDw==}
     cpu: [wasm32]
 
-  '@rspack/binding-win32-arm64-msvc@2.2.4':
-    resolution: {integrity: sha512-OVynh1BYpAKSdvopHR4P/Qy1y17YgF3qLGcRYDGTvwAYOX7EyHS/7YK8BX12T2dDZV2UhEa2t98fNncX5H/O3Q==}
+  '@rspack/binding-win32-arm64-msvc@2.3.7':
+    resolution: {integrity: sha512-kCZtLUQ0SiAAsvrWMWbS6RQk6VED1iMFHGc5XkvVg7nX6o3Ww7NNjiEIJqyg4W7ucgXhtRMcmqDjk2q8xe6ImA==}
     cpu: [arm64]
     os: [win32]
 
-  '@rspack/binding-win32-ia32-msvc@2.2.4':
-    resolution: {integrity: sha512-Q3yuEY/ayWjF0dO6Guj1cPH97jyaazNXRUzZz5/qz1BuuCPUaV7/LMUz1HHKOqxCw13dPFWoYRMFC92ntH/jKg==}
+  '@rspack/binding-win32-ia32-msvc@2.3.7':
+    resolution: {integrity: sha512-P8/GVtYX8/JdGhIee8NroDyVdbCrb1bWfG3nPYt64CtDEbzwoqvX4RNJX6o+znMl0cFzF3MHkKkVp6nQhDzUgQ==}
     cpu: [ia32]
     os: [win32]
 
-  '@rspack/binding-win32-x64-msvc@2.2.4':
-    resolution: {integrity: sha512-syTl1zbNQPj0HuiPEqSHT/wfLGxDCjrG17UaK1sIauZjDKisIyzN3DYE+WYuRy6wSNQ02jhPFmsvdxgntfQKFw==}
+  '@rspack/binding-win32-x64-msvc@2.3.7':
+    resolution: {integrity: sha512-JFKxwuFAB4fwHUEw76tCtsqY5ZZDJaeN3viKQAvrYJSZ5jtVAW0Sq70VtOx1lzHVpkZQkp93vGIAdnn2cNHg8A==}
     cpu: [x64]
     os: [win32]
 
-  '@rspack/binding@2.2.4':
-    resolution: {integrity: sha512-KoH5Wofyt1+egnqWF3pr8ItiYQiLgrHYLHOAn4YpzIMsGc8zDur3dCIhrhJ1uhbD3O7zkKqav4he3bo1kAmX9Q==}
+  '@rspack/binding@2.3.7':
+    resolution: {integrity: sha512-lMHhmXZ56jQrnEw+Kp9HAJh10B93e+40faL+k6oVCzA8g1kqL/HpI1IzyAZBm8rXM3xXbVIlaDjafqmS9FB2vQ==}
 
-  '@rspack/core@2.2.4':
-    resolution: {integrity: sha512-p8/w2i3viGQDVaqbHZtKpBwQNG7rY+Bf8iwu3i+d4KHwC1+VMLc4fBD30qU+cAHuUtsdx15sicvTVz3CniYOlg==}
+  '@rspack/core@2.3.7':
+    resolution: {integrity: sha512-x6t5d6jq3o3hlzwj9DDhogjxqAB63nygS/gAPtDsUN61JTHZHdkieDZQoCfTbxFwuKnfcLJb/oTqwY9P1bNUQQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
     peerDependencies:
       '@module-federation/runtime-tools': ^0.24.1 || ^2.0.0
@@ -2034,21 +1943,8 @@ packages:
   '@rspack/lite-tapable@1.1.5':
     resolution: {integrity: sha512-uzB782zJbFTM3ta+e2Glikx36dca/6Y+DXyvFN+wb0Tx5ItIW+g03A0t3amP3LGzPHSkb0k81VHCm4jxLQwfag==}
 
-  '@rstest/core@0.11.2':
-    resolution: {integrity: sha512-/CTLkvogDGozY+bCYsc+sKJDDsU/LvDdEZC545+QO1Iv9ds+6vgSWuA+Q2iQF3cReeSkOI9ySARfFemcCoSKpQ==}
-    engines: {node: ^20.19.0 || >=22.12.0}
-    hasBin: true
-    peerDependencies:
-      happy-dom: ^20.8.3
-      jsdom: '*'
-    peerDependenciesMeta:
-      happy-dom:
-        optional: true
-      jsdom:
-        optional: true
-
-  '@rstest/core@0.11.8':
-    resolution: {integrity: sha512-XworMa277b5Cf4/Box18frFjWGP4dO/NIals+Ck/Q8nhe1z1t8j0P67zh6rv5xTdE3CCEfItICGvdjzz6VRhLg==}
+  '@rstest/core@0.12.6':
+    resolution: {integrity: sha512-pOOij4Gj7h9fOJiRhcQ7zmVK+l3wSINpocwlsgq34ri60UOl9FACf5qyu7LMS2A3P4feqPdKmwS7QAT3vPk5ww==}
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
     peerDependencies:
@@ -2063,8 +1959,100 @@ packages:
   '@sinclair/typebox@0.34.52':
     resolution: {integrity: sha512-XiMQh7qqVlxZzcVD+kkGMNGMzcTrDMLWI7S4x7z1MkCkbDPrekpZXEUK0eZqZFMuHQg2a2DZOcDIh9o5v3Gonw==}
 
-  '@swc/helpers@0.5.23':
-    resolution: {integrity: sha512-5lSsMOTXURePglDfvuAQUqkGek9Hg2kksOYay2m0+XR++b2NWYL/4sWyuvVBIs8oKnJaxkdi9whaL/sqN13afw==}
+  '@swc-next/parser-binding-darwin-arm64@0.10.1':
+    resolution: {integrity: sha512-lWMqNiG+2mlPO7eYkHMTPGMavuFAeSpk6a7Y/QRoF3Fp/YKMdZbIsFOjoE9fCHEBYZU3Ekvu+eI1LlvsmRV6vw==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@swc-next/parser-binding-darwin-x64@0.10.1':
+    resolution: {integrity: sha512-snXg/YQHwlqTeerjfbXg+Y/RqGxlj07NdyDe019fIIcQUIO8WcAbWRirdd9I9Pq1PYRk/hGAGsIH126tMeWW/g==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@swc-next/parser-binding-linux-arm-gnueabihf@0.10.1':
+    resolution: {integrity: sha512-9YFfxbr4vOiNjHlEqVt9b7dP8apl1c+BJwXa+o6n9Fl77CW3AdyKsjWJ7MpuIyWOLPkvZNmlXqK6+mB0FUY5og==}
+    cpu: [arm]
+    os: [linux]
+
+  '@swc-next/parser-binding-linux-arm64-gnu@0.10.1':
+    resolution: {integrity: sha512-6RrewiP3pgjWWaVOQc0ISzBZTwlzheamP+Gtnep1h8OYMjvchnv9qCO/g4k7N/bF12aWTleOD9NRSpDz2hZ3/g==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@swc-next/parser-binding-linux-arm64-musl@0.10.1':
+    resolution: {integrity: sha512-ejcsBWQOU3k4xOYim/G2YfGCr6I31T0QgS6MEXpr4LvsY3VKvO8oc/tD1Re5ZudfYI27QyonN0I/ttT8n4hjzw==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  '@swc-next/parser-binding-linux-ppc64-gnu@0.10.1':
+    resolution: {integrity: sha512-TGfE80YXASMAiaXVt6ZlK31et5XWH3IlrsRvK1SyRCK/iLgGfC2lsiP1JdVbP50w+Ii/GsSysSttQgVN3vHCzA==}
+    cpu: [ppc64]
+    os: [linux]
+    libc: [glibc]
+
+  '@swc-next/parser-binding-linux-riscv64-gnu@0.10.1':
+    resolution: {integrity: sha512-jUEblD+3y7BSNWYiUuzax0WAlPz2JGUn0/O5l+5UuC7zvBZ+ZLXi8in94my6+M9GuWgJYMZyJLwnhIjXvy2IUg==}
+    cpu: [riscv64]
+    os: [linux]
+    libc: [glibc]
+
+  '@swc-next/parser-binding-linux-riscv64-musl@0.10.1':
+    resolution: {integrity: sha512-7ycFxlcugiTk98xU5UkVF3qY8Xv4Hhmm0uTRIvthDRbzt0e6veUd5CMn9tdszQUKZDMxKECX99hvKXrrqY6iWQ==}
+    cpu: [riscv64]
+    os: [linux]
+    libc: [musl]
+
+  '@swc-next/parser-binding-linux-s390x-gnu@0.10.1':
+    resolution: {integrity: sha512-sTwJj4LaetzIY70+Wb0A8wUIYOz5Kor63Vae7WvR4VGhl/9QDNM6R498HakCI09OJh8JPVvPPbOE1WIxRxjyeQ==}
+    cpu: [s390x]
+    os: [linux]
+    libc: [glibc]
+
+  '@swc-next/parser-binding-linux-x64-gnu@0.10.1':
+    resolution: {integrity: sha512-r5jIqQPWGlYQwg6sIYbtHjRJwxrBmvRk5o+bb4J4XWjmDqcfZBc8S961/bs/TyQURtdeqixQR8dqnRBqTA5tcA==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@swc-next/parser-binding-linux-x64-musl@0.10.1':
+    resolution: {integrity: sha512-5BwM0mcRB8jO4gQuEzZCqf27nXk3VOdclGbHEvGAb/uUaRVdjdB5d46UWRnTLqDxuMYkgl89NTZPD83CebLibA==}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  '@swc-next/parser-binding-win32-arm64-msvc@0.10.1':
+    resolution: {integrity: sha512-lbdgrSbuJA9r8LPn6e5qFxERUxJD/k3oiubmZe4yfbzB5Vj1I4D19LQkB3ImMVQO3Mr9RHp4WFlXIz1uVdAWmA==}
+    cpu: [arm64]
+    os: [win32]
+
+  '@swc-next/parser-binding-win32-ia32-msvc@0.10.1':
+    resolution: {integrity: sha512-x7Jj+n93PD9j4zEK57YAza18R42c/2xEGBfUm/BH8zJeMLfAu6nKRE2AM//oz7G+lrlANl9Y36qGwq00/OLuhg==}
+    cpu: [ia32]
+    os: [win32]
+
+  '@swc-next/parser-binding-win32-x64-msvc@0.10.1':
+    resolution: {integrity: sha512-rgHABjjDpxATjGSlzemozTPhh/njjdeKK1Uwx5T6nLcdAEPmf/DDa7HTGPGB+LwqvrRxGa2qRT5h63rZ3nuejg==}
+    cpu: [x64]
+    os: [win32]
+
+  '@swc-next/parser@0.10.1':
+    resolution: {integrity: sha512-d0zpSFs0b4sG3Scno76ZJNe2MRB/S3WxC79pufznFwp5rfNMlL53cY/yggshdf38hJf/qflqH652Ef/G8SxWFQ==}
+    peerDependencies:
+      '@swc-next/parser-binding-wasm': 0.10.1
+    peerDependenciesMeta:
+      '@swc-next/parser-binding-wasm':
+        optional: true
+
+  '@swc-next/types@0.10.1':
+    resolution: {integrity: sha512-CfmAr3x2ivlSszuiIL4l1OU7FKqXes6nx0bz/7Um8PhKQgPTNTnKVCvr1Vvysz4QtKTHSJSEdAVu/lJcdiGVwQ==}
+
+  '@swc-next/walker@0.10.1':
+    resolution: {integrity: sha512-uAf/yNcL/QBjne2dheZTT9KlEM3VTzf8TXX3I0R7GrHscU8U7gwILxzPAvr/GwRoxb15jlTvpkoiEftTk83e4A==}
+
+  '@swc/helpers@0.5.24':
+    resolution: {integrity: sha512-6tcXo4kA8HgGO7AVmawB57RYi/piBPYVHVcO6dXjX+SZw8GoHmi262sp4v2Ha2kNP9Cx84qei27yT+fjS1lxgg==}
 
   '@tybys/wasm-util@0.10.3':
     resolution: {integrity: sha512-F3fo1MYrRJYL3zER0OUOmkutjr1Vp23m7OsSgp7nq4SP6OqX6C/56XFIPAl5bt3zaBRjmW7SGz3u/6LwFpYcOg==}
@@ -2104,6 +2092,9 @@ packages:
 
   '@types/node@24.13.2':
     resolution: {integrity: sha512-fRa09kZTgu8o71KFcDjUFuc7F+dEbZYZmkI0mg5YBTRs0yMKjYHsq/c0urDKeDb+D5qVgXOdFcuu+DZPKOITwA==}
+
+  '@types/node@24.19.4':
+    resolution: {integrity: sha512-s04odlR3ksJrLu7QLi+pddkWLD0RmSbcP9KuWn2/ozQKAp/YgwBC/6x9kJj8yAzZnGPfxePm7zm7nysVPCRagw==}
 
   '@types/prop-types@15.7.15':
     resolution: {integrity: sha512-F6bEyamV9jKGAFBEmlQnesRPGOQqS2+Uwi0Em15xenOxHaf2hv6L8YCVn3rPdPJOiJfPiCnLIRyvwVaqMY3MIw==}
@@ -2329,9 +2320,18 @@ packages:
   acorn@8.17.0:
     resolution: {integrity: sha512-xRQbDb9BnwDafYNn6Vwl839DYVjqXYb1XVGtWAZ1kcDc6iwAL4hg3B1dZlRiuENFeO2H53gFG3in621AdERVAg==}
     engines: {node: '>=0.4.0'}
+    hasBin: true
 
   ajv-formats@2.1.1:
     resolution: {integrity: sha512-Wx0Kx52hxE7C18hkMEggYlEifqWZtYaRgouJor+WMdPnQyEK13vgEWyVNup7SoeeoLMsr4kf5h6dOW11I15MUA==}
+    peerDependencies:
+      ajv: ^8.0.0
+    peerDependenciesMeta:
+      ajv:
+        optional: true
+
+  ajv-formats@3.0.1:
+    resolution: {integrity: sha512-8iUql50EUR+uUcdRQ3HDqa6EVyo3docL8g5WJ3FNcWmu62IbkGUue/pEyLBW8VGKKucTPgqeks4fIU1DA4yowQ==}
     peerDependencies:
       ajv: ^8.0.0
     peerDependenciesMeta:
@@ -2392,6 +2392,7 @@ packages:
   baseline-browser-mapping@2.11.3:
     resolution: {integrity: sha512-sbT0Ui/CZwyAyy7icT1Gw5P1LKRlFaHwaF6tDCW5YHq2X5SeeZFphBuIagopSfwSSZq3sQcbmEL072yphxm7ew==}
     engines: {node: '>=6.0.0'}
+    hasBin: true
 
   big.js@5.2.2:
     resolution: {integrity: sha512-vyL2OymJxmarO8gxMr0mhChsO9QGwhynfuu4+MHTAW6czfq9humCB7rKpUjDd9YUiDPU4mzpyupFSvOClAwbmQ==}
@@ -2413,6 +2414,7 @@ packages:
   browserslist@4.28.7:
     resolution: {integrity: sha512-JxV13hNrFxqjOc8alRbq9dK1MM79NEXYpma2B2J4wAtpWS5zIEIKqWPGCl7N4o7Uc7B7itylh7SuDujATRyyTw==}
     engines: {node: ^6 || ^7 || ^8 || ^9 || ^10 || ^11 || ^12 || >=13.7}
+    hasBin: true
 
   buffer-from@1.1.2:
     resolution: {integrity: sha512-E+XQCRwSbaaiChtv6k6Dwgc+bx+Bs6vuKJHHl5kox/BaKbhiXzqQOwK4cO22yElGp2OCmjwVhT3HmxgyPGnJfQ==}
@@ -2470,6 +2472,9 @@ packages:
   ci-info@4.4.0:
     resolution: {integrity: sha512-77PSwercCZU2Fc4sX94eF8k8Pxte6JAwL4/ICZLFjJLqegs7kCuAsqqj/70NQF6TvDpgFjkubQB2FW2ZZddvQg==}
     engines: {node: '>=8'}
+
+  cjs-module-lexer@2.3.0:
+    resolution: {integrity: sha512-lmNyBzi6iYiqyrExTctfmjd8tInx+dHu9PBomTfH5RXS53c27JMFJgzNv5TyAnm3PgGf+MLy0+Ws41/HlVxdKQ==}
 
   clsx@2.1.1:
     resolution: {integrity: sha512-eYm0QWBtUrBWZWG0d386OGAw16Z995PiOVo2B7bjWSbHedGl5e0ZWaq65kOGgUSNesEIDkB9ISbTg/JK9dhCZA==}
@@ -2662,8 +2667,8 @@ packages:
     resolution: {integrity: sha512-/kyM18EfinwXZbno9FyUGeFh87KC8HRQBQGildHZbEuRyWFOmv1U10o9BBp8XVZDVNNuQKyIGIu5ZYAAXJ0V2Q==}
     engines: {node: '>= 4'}
 
-  enhanced-resolve@5.24.3:
-    resolution: {integrity: sha512-PwKooW9JUzh5chmYfHM3IQl5OkK2u2Nm011MgeZrss3JmFraUx/fqrf78kk8GUMYoibx/14MdwTl/1WKkG7TpQ==}
+  enhanced-resolve@5.27.2:
+    resolution: {integrity: sha512-Cpp3nuaI7ZdgEsvVP6zzk08uxrfGTSUnDwijv6PZfe8qHjcUYv5X9bJF71WTt5HwOeaeVandf9zACK4jcWroNw==}
     engines: {node: '>=10.13.0'}
 
   entities@4.5.0:
@@ -2697,9 +2702,6 @@ packages:
   es-module-lexer@1.7.0:
     resolution: {integrity: sha512-jEQoCwk8hyb2AZziIOLhDqpm5+2ww5uIE6lkO/6jcOCusfk6LhMHpXXfBLXTZ7Ydyt0j4VoUQv6uGNYbdW+kBA==}
 
-  es-module-lexer@2.3.1:
-    resolution: {integrity: sha512-shc1dbU90Yl/xq1QrC7QRtfcwURZuVRfPhZbDoldJ1cn1gzDvBaBWlv0eFolj5+0znnPJz5TXLxsN77X/12KTA==}
-
   es-object-atoms@1.1.2:
     resolution: {integrity: sha512-HWcBoN6NileqtSydK2FqHbS/LoDd2pqrnQHLyJzBj4kOp/ky2MWMN694xOfkK8/SnUsW2DH7EfyVlydKCsm1Zw==}
     engines: {node: '>= 0.4'}
@@ -2719,22 +2721,6 @@ packages:
   escalade@3.2.0:
     resolution: {integrity: sha512-WUj2qlxaQtO4g6Pq5c29GTcWGDyd8itL8zTlipgECz3JesAiiOKotd8JU6otB3PACgG6xkJUyVhboMS+bje/jA==}
     engines: {node: '>=6'}
-
-  eslint-scope@5.1.1:
-    resolution: {integrity: sha512-2NxwbF/hZ0KpepYN0cNbo+FN6XoK7GaHlQhgx/hIZl6Va0bF45RQOOwhLIy8lQDbuCiadSLCBnH2CFYquit5bw==}
-    engines: {node: '>=8.0.0'}
-
-  esrecurse@4.3.0:
-    resolution: {integrity: sha512-KmfKL3b6G+RXvP8N1vr3Tq1kL/oCFgn2NYXEtqP8/L3pKapUA4G8cFVaoF3SU323CD4XypR/ffioHmkti6/Tag==}
-    engines: {node: '>=4.0'}
-
-  estraverse@4.3.0:
-    resolution: {integrity: sha512-39nnKffWz8xN1BU/2c79n9nB9HDzo0niYUqx6xyqUnyoAnQyyWpOTdZEeiCch8BBu515t4wp9ZmgVfVhn9EBpw==}
-    engines: {node: '>=4.0'}
-
-  estraverse@5.3.0:
-    resolution: {integrity: sha512-MMdARuVEQziNTeJD8DgMqmhwR11BRQ/cBP+pLtYdSTnf3MIO8fFeiINEbX36ZdNlfU/7A9f3gUw49B3oQsvwBA==}
-    engines: {node: '>=4.0'}
 
   estree-walker@3.0.3:
     resolution: {integrity: sha512-7RUKfXgSMMkzt6ZuXmqapOurLGPPfgj6l9uRZ7lRGolvk0y2yocc35LdcxKC5PQZdn2DMqioAQ2NoWcrTKmm6g==}
@@ -3092,11 +3078,12 @@ packages:
     resolution: {integrity: sha512-aU5EJuIN2WDemCcAp2vFBfp/m4EAhWJnUNSSw0ixs7/kXbd6Pg64EmwJkNdFhB8aWt1sH2CTXrLxo/iAGV3oPQ==}
     engines: {node: '>= 0.6'}
 
-  minimizer-webpack-plugin@5.6.1:
-    resolution: {integrity: sha512-DoeAZz8Q1C1znwsUzej1fdoi4jCf7/+Em27ouLqfK/+3m8G+D7yDhUwrc3CNhjSzGUN1kn7Iv4sWmjflQHenpw==}
+  minimizer-webpack-plugin@5.16.0:
+    resolution: {integrity: sha512-jUhMjI2Bmz5M4QGZUfPSIoowY9fIl+bFqGm4ZKadKrEreK2JDVaqtBwPcwincRvWg4b0lawKzdcb8Ag/4+WLwg==}
     engines: {node: '>= 10.13.0'}
     peerDependencies:
       '@minify-html/node': '*'
+      '@napi-rs/image': '*'
       '@swc/core': '*'
       '@swc/css': '*'
       '@swc/html': '*'
@@ -3105,12 +3092,17 @@ packages:
       csso: '*'
       esbuild: '*'
       html-minifier-terser: '*'
+      imagemin: '*'
       lightningcss: '*'
       postcss: '*'
+      sharp: '*'
+      svgo: '*'
       uglify-js: '*'
       webpack: ^5.1.0
     peerDependenciesMeta:
       '@minify-html/node':
+        optional: true
+      '@napi-rs/image':
         optional: true
       '@swc/core':
         optional: true
@@ -3128,9 +3120,15 @@ packages:
         optional: true
       html-minifier-terser:
         optional: true
+      imagemin:
+        optional: true
       lightningcss:
         optional: true
       postcss:
+        optional: true
+      sharp:
+        optional: true
+      svgo:
         optional: true
       uglify-js:
         optional: true
@@ -3165,8 +3163,10 @@ packages:
     resolution: {integrity: sha512-bzlKTyNJ7+LdGIIwy8ijFpIqEQIvafahV7eYykJ8Cvh42EdJeODoJ6gUJXpQJvej1BddH8OqTXZNE/KfbWAu8Q==}
     engines: {node: ^10 || ^12 || ^13.7 || ^14 || >=15.0.1}
 
-  neo-async@2.6.2:
-    resolution: {integrity: sha512-Yd3UES5mWCSqR+qNT93S3UoYUkqAZ9lLg8a7g9rimsWmYGK8cVToA4/sF3RrshdyV3sAGMXVUmpMYOw+dLpOuw==}
+  nanoid@3.3.20:
+    resolution: {integrity: sha512-uKdg2G3GNCKQn9byYOpxbGqrT2fGO5KRt5J/8b3pok8rT6qxGWF6hxMyJiEYtAf+FVyYuD9hRaDqX5uPFYJ4ZQ==}
+    engines: {node: ^10 || ^12 || ^13.7 || ^14 || >=15.0.1}
+    hasBin: true
 
   node-addon-api@7.1.1:
     resolution: {integrity: sha512-5m3bsyrjFWE1xf7nz7YXdN4udnVtXK6/Yfgn5qnahL6bCkf2yKt4k3nuTKAtT4r3IG8JNR2ncsIMdZuAzJjHQQ==}
@@ -3460,6 +3460,10 @@ packages:
     resolution: {integrity: sha512-g50586zr4bZmwFiTlflMu8E0bDTb5I5gertgwAKmsdUlTQIhZtunzUlD1WSzwcVWPoAVpsrA6vlfCD7oXvRwgg==}
     engines: {node: ^10 || ^12 || >=14}
 
+  postcss@8.5.34:
+    resolution: {integrity: sha512-P1Qzj0XXZjMda74C7qiVnBG90UKNbyNUAOeQRBW8X63RsIMV57gevRqjnkELdwtZ/S2/uQFksJhmwuN8xShLPw==}
+    engines: {node: ^10 || ^12 || >=14}
+
   punycode.js@2.3.1:
     resolution: {integrity: sha512-uxFIHU0YlHYhDQtV4R9J6a52SLx28BCjT+4ieh7IGbgwVJWO+km431c4yRlREUAsAmt/uMjQUyQHNEPf0M39CA==}
     engines: {node: '>=6'}
@@ -3517,13 +3521,13 @@ packages:
     resolution: {integrity: sha512-RFnrW4lhXA3s3eqHDZvN654g8OTjzRfqpIRJYczCGB6HzphckVAi/Qh4tbPUbRuDi7s1Llv8g/NspLkttY3gTA==}
     engines: {node: '>=18.0.0', npm: '>=8.0.0'}
 
-  rsbuild-plugin-dts@1.0.1:
-    resolution: {integrity: sha512-vzLhs8v1SuRd0qyIWue5caaM2A1lGImuH+cQAX71KnNpS9BZHyHRBHHXBFp9jp610XJnLlkBATyPclqUfGtCAA==}
+  rsbuild-plugin-dts@1.1.2:
+    resolution: {integrity: sha512-cSTszYVgk1YgvpVvAlVvK0z49OuGe0G3sD8vmBChMJ9GWcCYN5C/MPzZNVL7UxQ4NdcFkxbll69nseoy0JWcfg==}
     engines: {node: ^20.19.0 || >=22.12.0}
     peerDependencies:
       '@microsoft/api-extractor': ^7
       '@rsbuild/core': ^2.0.0
-      typescript: ^5 || ^6 || ^7
+      typescript: ^5 || ^6 || ^7 || ^7.1.0-0
     peerDependenciesMeta:
       '@microsoft/api-extractor':
         optional: true
@@ -3557,125 +3561,127 @@ packages:
     resolution: {integrity: sha512-x/+Cz4YrimQxQccJf5mKEbIa1NzeCRNI5Ecl/ekmlYaampdNLPalVyIcCZNNH3MvmqBugV5TMYZXv0ljslUlaw==}
     engines: {node: '>= 0.4'}
 
-  sass-embedded-all-unknown@1.104.1:
-    resolution: {integrity: sha512-toyMCyUKkT6DsYlHuKZGjd8T6WltaW4TGX07F7HnF4tNJM5m/8VaVsd74zrq3QSPqGE9JjxIDK4NrNc/QY9pkA==}
+  sass-embedded-all-unknown@1.108.2:
+    resolution: {integrity: sha512-VlIJTjCc82VhLKV7EAPJ4fdJn/EM0q0djOzYBjmsuK1i95b1oVKS6NPa4qQMjeKq3LPTsNyH6eYHZTHKCMhIzw==}
     cpu: ['!arm', '!arm64', '!riscv64', '!x64']
 
-  sass-embedded-android-arm64@1.104.1:
-    resolution: {integrity: sha512-yW3BVW4YFpN2vu2cVQ+Pz5JrRTvoIz36aCdo+J/Mo1A9gEN8eVPV/AL7aeZ803YdKgIitd3qw3pY4wpmT6TXNg==}
+  sass-embedded-android-arm64@1.108.2:
+    resolution: {integrity: sha512-9OWtObry0k/4u+ervuEcgcMM1YVZCqZbcPxGkXuuDjykbWyyvcaVZ1F+8Fup7wod6BVGqbiQfgdfsXd4zsbcPg==}
     engines: {node: '>=14.0.0'}
     cpu: [arm64]
     os: [android]
 
-  sass-embedded-android-arm@1.104.1:
-    resolution: {integrity: sha512-g/XPAJYAzSSQZFP4xCdGD0HLKB4mf24cJ/+5Nls8rMool3jNkBv9+AFO4EV0b+RxN8rLcEsMccH1CR64yIFYcQ==}
+  sass-embedded-android-arm@1.108.2:
+    resolution: {integrity: sha512-18L7VPiIqT/nUOy9bo+dhURVGrRE1c3qClueOEQu4AlkuCs8atnSErkA4icMo4pklzY2XQ3NCRhKfaCe66Lbuw==}
     engines: {node: '>=14.0.0'}
     cpu: [arm]
     os: [android]
 
-  sass-embedded-android-riscv64@1.104.1:
-    resolution: {integrity: sha512-ZYY8oMKQS7Q/6FBoC8w3T16O3MucDe3xv8iKym41Nht5uvLCGGpm4fC4OF5nlv7wQkJv8oactYddGG3Wd0Rqkg==}
+  sass-embedded-android-riscv64@1.108.2:
+    resolution: {integrity: sha512-K5Hgenk+cfq+eZ5rqfpf6DyqkpZjawmAEpPBBcZFNFpsEdfu2F1L2ld0cFYGmifz7V54Kh9Q9MIhG/5ma3EAAg==}
     engines: {node: '>=14.0.0'}
     cpu: [riscv64]
     os: [android]
 
-  sass-embedded-android-x64@1.104.1:
-    resolution: {integrity: sha512-5WZKC4lSfjMIjzZdQUlYQUAV+UiatBhD8w28U7cYLLj4/dMgEPOBd4g3VMv0BwpgH2JOaycMS42dXq29W2bcDg==}
+  sass-embedded-android-x64@1.108.2:
+    resolution: {integrity: sha512-HalOpck3jfo6+PNjDGeohrfswMStSPdvcsHFdWkF8wib5aTwrpirFTY3ZdtGBXLlg5fccN6c3kQGUwMlOZRobw==}
     engines: {node: '>=14.0.0'}
     cpu: [x64]
     os: [android]
 
-  sass-embedded-darwin-arm64@1.104.1:
-    resolution: {integrity: sha512-oatuHzn0NsEg0d9Dcze6CuWUPvuETtMxRK4cv0eRAg7p6R0vHnv5GZRyWG6gEy3nc/ha/L+GtTasWVU82f4jrQ==}
+  sass-embedded-darwin-arm64@1.108.2:
+    resolution: {integrity: sha512-wca4RdevELodsjjk+4K1lqhzVfnBf0nCvvtw7YEpbXxGgkMJhHDbh/mf8Gyy3zCKISls9MKm7dPU23G8GGnmeQ==}
     engines: {node: '>=14.0.0'}
     cpu: [arm64]
     os: [darwin]
 
-  sass-embedded-darwin-x64@1.104.1:
-    resolution: {integrity: sha512-gql/5sHGzUTVwuHfM3QLCDeb6NYwen+LLj22gz81C2NKHF/4nUtDyh4N+fURWdT7J0/EhtMOd0+FLML3sGNP7g==}
+  sass-embedded-darwin-x64@1.108.2:
+    resolution: {integrity: sha512-MJnsh5mVPA2Hy7XKaryfAwUCoDy4MuCkcDbe0Jj4j7F7iaVAhX2dPAyvBvMGBIhhMEeFfYlkxYX/Lhbl+7x8SQ==}
     engines: {node: '>=14.0.0'}
     cpu: [x64]
     os: [darwin]
 
-  sass-embedded-linux-arm64@1.104.1:
-    resolution: {integrity: sha512-sVWUKXNTu8sP3X95Df0xo/t49Ce5IseTIMqXHxhFBKVmx7gf7kBWNLK0wH5ym+4khc+B5nNJPgq4IxpelG8tMQ==}
+  sass-embedded-linux-arm64@1.108.2:
+    resolution: {integrity: sha512-DQGGHEe+P1cv3ydBC0Gyh8I42X7xRIOBF+/1o5DyEuexMLHEEF7ZI9rmu8xJfBJv6lW0r8Gsrjke09c63dAOaQ==}
     engines: {node: '>=14.0.0'}
     cpu: [arm64]
     os: [linux]
     libc: glibc
 
-  sass-embedded-linux-arm@1.104.1:
-    resolution: {integrity: sha512-WfmshPJOp9vUKxgp8wZ2ncaKBbyrlW9J51M2aUQHWECjMNxTULnGOHWSmD7FViXv4zwn1Co5FIFQUipW7RCxtA==}
+  sass-embedded-linux-arm@1.108.2:
+    resolution: {integrity: sha512-OdsYCHqp5oh3vLqJCov4xXKeEUWS0+8ff+HIofWgTQYEC9Z3+3SYMRiNiGO37Qxt+QNsKXSvo+hsIqVMrfHHfw==}
     engines: {node: '>=14.0.0'}
     cpu: [arm]
     os: [linux]
     libc: glibc
 
-  sass-embedded-linux-musl-arm64@1.104.1:
-    resolution: {integrity: sha512-H7b+LzZ/w8pwNExInM8HDHraqvxCMdUc5ZRGU/aSJJhZ9HjeRKBjF3GxaisVHnx7o18j1l4VQ5cLBL9tTmNzZw==}
+  sass-embedded-linux-musl-arm64@1.108.2:
+    resolution: {integrity: sha512-pYa1W4FYqMPsTMNi4/T76AEcqXpgUntzHpaJUsK+TaxQ+Y9+oaOxPL5mVz+Rg+RBj1UOHJRJ4GO86hVrF8dUqg==}
     engines: {node: '>=14.0.0'}
     cpu: [arm64]
     os: [linux]
     libc: musl
 
-  sass-embedded-linux-musl-arm@1.104.1:
-    resolution: {integrity: sha512-k0cQ/CxBzFVYiQEObg6CpF6CUglkdEhi/DZgZXQbwC27kbGGY+fatmIs/cFPJL2z1ulACwoAr86RQUFzYvw5eg==}
+  sass-embedded-linux-musl-arm@1.108.2:
+    resolution: {integrity: sha512-TEjaziqiHj08QHZztOD26HQAkdC5mQLvFj+GMv8sUCxgEPAusDR/bx6KieWfNqAhajXte9aczwdjYVsURMp7KA==}
     engines: {node: '>=14.0.0'}
     cpu: [arm]
     os: [linux]
     libc: musl
 
-  sass-embedded-linux-musl-riscv64@1.104.1:
-    resolution: {integrity: sha512-9DYdn4wfrkidjxJVtEd2iCx8HKdZe+uF82GDmrYEZhgu4NjVE6a4fQyW7OLwzn3erZMHKBaObBOH1d37DnXI1A==}
+  sass-embedded-linux-musl-riscv64@1.108.2:
+    resolution: {integrity: sha512-g+6V6IIYK3dRF7fYQBppNRCtnZl22JncUhmYLL8eTqTIiBpjhIFXavguVX6Z0JW0ZMvlqL3K2TmDMh3sVXpeDA==}
     engines: {node: '>=14.0.0'}
     cpu: [riscv64]
     os: [linux]
     libc: musl
 
-  sass-embedded-linux-musl-x64@1.104.1:
-    resolution: {integrity: sha512-5xz+nAr01b6yaRdrGVgE7lNvm1lGFjwNdUvnz+teidvHCbD5oTcbhrRVrnDoLHHvq5n3Jve9TzWaaHhezaEfHA==}
+  sass-embedded-linux-musl-x64@1.108.2:
+    resolution: {integrity: sha512-X2XN+HepJ3+GGDrvBc13Qn0DqQh8rs7C6N6qA/IrUvNcWvhCTdB2G3pBYsSds61LiQM26S+pAwFirX4SbwIMRw==}
     engines: {node: '>=14.0.0'}
     cpu: [x64]
     os: [linux]
     libc: musl
 
-  sass-embedded-linux-riscv64@1.104.1:
-    resolution: {integrity: sha512-oWryPJWTXK5adtlz/FD7wd2kS4I0CEgp6mWLUVb4oMFURMLz9bA9fO87D7lc4SV++lds7T51PU1kykCbOvNHMg==}
+  sass-embedded-linux-riscv64@1.108.2:
+    resolution: {integrity: sha512-GL5t80FVizbU1QgJI3eh8125ZtR8i//csqDqncrIwzDBioJwxIYNNhLdKHpp5DjCdD9qst04p4KG1aVM+XPw/Q==}
     engines: {node: '>=14.0.0'}
     cpu: [riscv64]
     os: [linux]
     libc: glibc
 
-  sass-embedded-linux-x64@1.104.1:
-    resolution: {integrity: sha512-j/sX/yKTx/wJKepC5/ISlR6kPeSuHKThf76D2za5i2VnbHg0MN19jQq3WMorowR3kRghqt6azs3awogG+e7IRA==}
+  sass-embedded-linux-x64@1.108.2:
+    resolution: {integrity: sha512-9SNMGIYzfdMAflPlNLQro9gIWbrbrSibwffatFaEmjMPBHqy2gNwg7VuzDRHBygbSqsrsqfhokYGchCyzCZI9Q==}
     engines: {node: '>=14.0.0'}
     cpu: [x64]
     os: [linux]
     libc: glibc
 
-  sass-embedded-unknown-all@1.104.1:
-    resolution: {integrity: sha512-RaMsYZB5mRioL4qhoI7T5mmNb2OunakbPTJW2cuu3MeIULnGoxo7Wd5QKFxeQvF7sSQL57RuaQ+q9pH+/pQ9Fg==}
+  sass-embedded-unknown-all@1.108.2:
+    resolution: {integrity: sha512-FYjLjAyr5BxEI2oAB+nT4OkrQZmEcQz8sVRQbxFUtw30MbEZN8WjEEbjqxQjSw4IaYhA8PuUAjvZoTyvcoRYdA==}
     os: ['!android', '!darwin', '!linux', '!win32']
 
-  sass-embedded-win32-arm64@1.104.1:
-    resolution: {integrity: sha512-fS6DL7lcnTPclqGLF4xRt8egZlFY9cU23d57ufbWqaUbCFu9JTu0+8qB4jMxfx1la6byi3GoSTfbnNOLfWv8sw==}
+  sass-embedded-win32-arm64@1.108.2:
+    resolution: {integrity: sha512-7TGjLKlKjAwWIZhM+VrXzc1jj/Z/88bLqf3/jJSkzM2vbsj6kDp7F0DmIs9wJ0KBLAMnu5ZOCFDG61oJfJuT8Q==}
     engines: {node: '>=14.0.0'}
     cpu: [arm64]
     os: [win32]
 
-  sass-embedded-win32-x64@1.104.1:
-    resolution: {integrity: sha512-/c4N2A93Ckms6DuRFVftKYISuI1tyC8gmlVJ8WaWFzgCBN/Swq2rARJIBUNeuxlmxjmYXfd3+2f/u887K63wbA==}
+  sass-embedded-win32-x64@1.108.2:
+    resolution: {integrity: sha512-zgy9m/e47V0Ib2fDmpAqDO6seFqeVa+cgYitdsMEp704x8e+diybz2fg7rsdGXqa/XlGR2dzT7vtcFSbZkF44w==}
     engines: {node: '>=14.0.0'}
     cpu: [x64]
     os: [win32]
 
-  sass-embedded@1.104.1:
-    resolution: {integrity: sha512-7LxbtPJ1MWKVbhzOnGx1sHTkHTcHVJ9hbgVsU29p/8gY1VeXt19fcJFr5xsx2f6zfrrR3FeOcYMt0uYDLAxpgw==}
+  sass-embedded@1.108.2:
+    resolution: {integrity: sha512-+T+jag2BFS2RKipKF80uCAuNztA8VC7T9PU716xMe9Ob1Su4uDZf9vj0JBeSxcQo1vy6EMdiwZFXTRmvuAhl0g==}
     engines: {node: '>=20.19.0'}
+    hasBin: true
 
-  sass@1.104.1:
-    resolution: {integrity: sha512-yDA+1aIG3EHgN4V/BvuhCvu61FF6hEd4e+9DxikUm9U0CAGuvdIZ/UYy7qbOxjhbbWQraoyLlMuzdRGOSV5Bmw==}
+  sass@1.108.2:
+    resolution: {integrity: sha512-kugK8djotnG9HQRPTOf36asKYlxg8rWWsNLYHOgWDIVOiZQqlRfKBgF4XXM6kfw146kIDMvm57B4GIkvDSyTzA==}
     engines: {node: '>=20.19.0'}
+    hasBin: true
 
   sax@1.6.1:
     resolution: {integrity: sha512-42tBVwLWnaQvW5zc4HbZrTuWccECCZfBi92FDuwtqxasH+JbPB3/FOKb1m222K42R4WxuxzzMsTswfzgtSu64Q==}
@@ -3684,6 +3690,16 @@ packages:
   schema-utils@4.3.3:
     resolution: {integrity: sha512-eflK8wEtyOE6+hsaRVPxvUKYCpRgzLqDTb8krvAsRIwOGlHoSgYLgBXoubGgLd2fT41/OUYdb48v4k4WWHQurA==}
     engines: {node: '>= 10.13.0'}
+
+  schema-utils@4.8.6:
+    resolution: {integrity: sha512-p1AakpIb7UaoNejuUDx3I4Szh1rRrTurfbHpdyeUvOLWeZ+2D93xepCWWb1bhA9l/Ca0msnHIxtRAVXknESeHA==}
+    engines: {node: '>= 10.13.0'}
+    hasBin: true
+    peerDependencies:
+      webpack: ^5.0.0
+    peerDependenciesMeta:
+      webpack:
+        optional: true
 
   semver@6.3.1:
     resolution: {integrity: sha512-BR7VvDCVHO+q2xBEWskxS6DJE1qRnb7DxzUrogb71CWoSficBxYsiAGd+Kl0mmq/MprG9yArRkyrQxTO6XjMzA==}
@@ -3735,6 +3751,10 @@ packages:
     resolution: {integrity: sha512-UXWMKhLOwVKb728IUtQPXxfYU+usdybtUrK/8uGE8CQMvrhOpwvzDBwj0QhSL7MQc7vIsISBG8VQ8+IDQxpfQA==}
     engines: {node: '>=0.10.0'}
 
+  source-map-js@1.3.0:
+    resolution: {integrity: sha512-pdUVfIWcK0kCgK831ibqkZDcL7I9zljjOu0TQFnA+fiQ6y1CYqYB7RkTOHHO45FGMg5P/Mvk/+4ToQ7gAYAL5Q==}
+    engines: {node: '>=6.0.0'}
+
   source-map-support@0.5.21:
     resolution: {integrity: sha512-uBHU3L3czsIyYXKX88fdrGovxdSCoTGDRZ6SYXtSRxLZUzHg5P/66Ht6uoUlHu9EZod+inXhKo3qQgwXUT/y1w==}
 
@@ -3742,8 +3762,8 @@ packages:
     resolution: {integrity: sha512-UjgapumWlbMhkBgzT7Ykc5YXUT46F0iKu8SGXq0bcwP5dz/h0Plj6enJqjz1Zbq2l5WaqYnrVbwWOWMyF3F47g==}
     engines: {node: '>=0.10.0'}
 
-  source-map@0.7.6:
-    resolution: {integrity: sha512-i5uvt8C3ikiWeNZSVZNWcfZPItFQOsYTUAOkcUPGd8DqDy1uOUikjt5dG+uRlwyvR108Fb9DOd4GvXfT0N2/uQ==}
+  source-map@0.8.0:
+    resolution: {integrity: sha512-d8EqvL+k/SOXCreS/SUzg2ciyHqBBLcN/yuRjFsbvVhHTE2pgei7oAhmPM7kWFbkX6OSMQfUq4KbkF3au9lhYQ==}
     engines: {node: '>= 12'}
 
   stackback@0.0.2:
@@ -3805,8 +3825,8 @@ packages:
     resolution: {integrity: sha512-gAQ9qrUN/UCypHtGFbbe7Rc/f9bzO88IwrG8TDo/aMKAApKyD6E3W4Cm0EfhfBb6Z6SKt59tTCTfD+n1xmAvMg==}
     engines: {node: '>=16.0.0'}
 
-  tailwind-merge@3.6.0:
-    resolution: {integrity: sha512-uxL7qAVQriqRQPAyK3pj66VqskWqoZ37PW94jwOTwNfq/z9oyu1V+eqrZqtR2+fCiXdYOZe/Modt8GtvqNzu+w==}
+  tailwind-merge@3.7.3:
+    resolution: {integrity: sha512-mso1nJGehpi+6B8vjy21KqSBRiH07O2gTohSaf7TjbNTYRtT8CHqKJ+6IykDEhfE8e1UpKX7Cx5WjL3QI7jbrQ==}
 
   tailwindcss@3.4.19:
     resolution: {integrity: sha512-3ofp+LL8E+pK/JuPLPggVAIaEuhvIz4qNcf3nA1Xn2o/7fb7s/TYpHhwGDv1ZU3PkBluUVaF8PyCHcm48cKLWQ==}
@@ -3816,9 +3836,14 @@ packages:
     resolution: {integrity: sha512-uxc/zpqFg6x7C8vOE7lh6Lbda8eEL9zmVm/PLeTPBRhh1xCgdWaQ+J1CUieGpIfm2HdtsUpRv+HshiasBMcc6A==}
     engines: {node: '>=6'}
 
-  terser@5.49.0:
-    resolution: {integrity: sha512-SNiDnXyHSrxVcIOtVbULzcTmniUiwcV7Nwdyj1twVubeTmbjoa8p69KKDpfkdoOavuM4/GRm1+ykI8qqnavHoA==}
+  tapable@2.3.6:
+    resolution: {integrity: sha512-PLvwBVHOkT+I3o03s88ZTNf9xid1+7kS5qGKxIXUsC8iEfpmvRYCzptLiajDcpbS8tVmMUlAFQk9NdgF1UUQWA==}
+    engines: {node: '>=6'}
+
+  terser@5.51.4:
+    resolution: {integrity: sha512-VPi1CkDvCWLGUVIToctNBG+NdHbSXwOPjHJnQ3pdB0XknaldnI76wSkAFOGxV2ZdkzOP5d6gpQ5c58XvDghRvw==}
     engines: {node: '>=10'}
+    hasBin: true
 
   thenify-all@1.6.0:
     resolution: {integrity: sha512-RNxQH/qI8/t3thXJDwcstUO4zeqo64+Uy/+sNVRBx4Xn2OX+OZ9oP+iJnNFqplFra2ZUVeKCSa2oVWi3T4uVmA==}
@@ -3866,6 +3891,9 @@ packages:
   tslib@2.8.1:
     resolution: {integrity: sha512-oJFu94HQb+KVduSUQL7wnpmqnfmLsOA/nAh6b6EH0wCEoK0/mPeXU6c3wKDV83MkOuHPRHtSXKKU99IBazS/2w==}
 
+  tslib@2.9.1:
+    resolution: {integrity: sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA==}
+
   typed-array-buffer@1.0.3:
     resolution: {integrity: sha512-nAYYwfY3qnzX30IkA6AQZjVbtK6duGontcQm1WSG1MD94YLqK0515GNApXkoxKOWMusVssAHWLh9SeaoefYFGw==}
     engines: {node: '>= 0.4'}
@@ -3895,6 +3923,9 @@ packages:
 
   undici-types@7.18.2:
     resolution: {integrity: sha512-AsuCzffGHJybSaRrmr5eHr81mwJU3kjw6M+uprWvCXiNeN9SOGwQ3Jn8jb8m3Z6izVgknn1R0FTCEAP2QrLY/w==}
+
+  undici-types@7.24.6:
+    resolution: {integrity: sha512-WRNW+sJgj5OBN4/0JpHFqtqzhpbnV0GuB+OozA9gCL7a993SmU+1JBZCzLNxYsbMfIeDL+lTsphD5jN5N+n0zg==}
 
   update-browserslist-db@1.2.3:
     resolution: {integrity: sha512-Js0m9cx+qOgDxo0eMiFGEueWztz+d4+M3rGlmKPT+T4IS/jP4ylw3Nwpu6cpTTP8R1MAC1kF4VbdLt3ARf209w==}
@@ -3983,16 +4014,16 @@ packages:
   wasm-feature-detect@1.8.0:
     resolution: {integrity: sha512-zksaLKM2fVlnB5jQQDqKXXwYHLQUVH9es+5TOOHwGOVJOCeRBCiPjwSg+3tN2AdTCzjgli4jijCH290kXb/zWQ==}
 
-  watchpack@2.5.2:
-    resolution: {integrity: sha512-6i/00NBjP4yGPs+caKSyRfpTF/8Torsu0MOW3mMzIbhgISFder8i7xbqgHlLMwJrdiN8ndBV3UA1/AfzPSr+jg==}
+  watchpack@2.6.4:
+    resolution: {integrity: sha512-5H3Tce2GfzWbcr9VnSqyak2whFaONw4BdmI5BDnMXold4qSlCFd64XaMQESRh2vkDKmdUkv6rUo17UvZ9f9nXw==}
     engines: {node: '>=10.13.0'}
 
-  webpack-sources@3.5.1:
-    resolution: {integrity: sha512-jyuiGJdtvY434z5bUZrjz67v76/ePNvFZTp9Mdz29IlH4+GPsgyGjiv0fKI+M7BdkU6ADjulUcKAd3tUK3WlEw==}
+  webpack-sources@3.7.1:
+    resolution: {integrity: sha512-mcxs7A2LsEdwsNqQburqS4QHPR2Ca3NGplUakn6J5GPQvnVZ4oD4IM4FJcT3f8AVN2e2EsjuIVxKj4rorHvyuQ==}
     engines: {node: '>=10.13.0'}
 
-  webpack@5.109.0:
-    resolution: {integrity: sha512-vomrngskVVXEZF9sMZfYAd4pXZUnfaWdJGlF+BTNF+gJBCKYCQBnOeVPlrh39Ewl7nlCsirDplMy6o5g9xJHBg==}
+  webpack@5.113.0:
+    resolution: {integrity: sha512-q54iF0LNaAAdLEt3al9qMXC2zARvcx7LVKjHp+ExjCRkGx0M8TmawGHAXykXwofWzxhNzPTAh3kLVXvNg0El4A==}
     engines: {node: '>=10.13.0'}
     hasBin: true
     peerDependencies:
@@ -4031,45 +4062,6 @@ packages:
 snapshots:
 
   '@alloc/quick-lru@5.2.0': {}
-
-  '@ast-grep/napi-darwin-arm64@0.45.3':
-    optional: true
-
-  '@ast-grep/napi-darwin-x64@0.45.3':
-    optional: true
-
-  '@ast-grep/napi-linux-arm64-gnu@0.45.3':
-    optional: true
-
-  '@ast-grep/napi-linux-arm64-musl@0.45.3':
-    optional: true
-
-  '@ast-grep/napi-linux-x64-gnu@0.45.3':
-    optional: true
-
-  '@ast-grep/napi-linux-x64-musl@0.45.3':
-    optional: true
-
-  '@ast-grep/napi-win32-arm64-msvc@0.45.3':
-    optional: true
-
-  '@ast-grep/napi-win32-ia32-msvc@0.45.3':
-    optional: true
-
-  '@ast-grep/napi-win32-x64-msvc@0.45.3':
-    optional: true
-
-  '@ast-grep/napi@0.45.3':
-    optionalDependencies:
-      '@ast-grep/napi-darwin-arm64': 0.45.3
-      '@ast-grep/napi-darwin-x64': 0.45.3
-      '@ast-grep/napi-linux-arm64-gnu': 0.45.3
-      '@ast-grep/napi-linux-arm64-musl': 0.45.3
-      '@ast-grep/napi-linux-x64-gnu': 0.45.3
-      '@ast-grep/napi-linux-x64-musl': 0.45.3
-      '@ast-grep/napi-win32-arm64-msvc': 0.45.3
-      '@ast-grep/napi-win32-ia32-msvc': 0.45.3
-      '@ast-grep/napi-win32-x64-msvc': 0.45.3
 
   '@babel/code-frame@7.29.7':
     dependencies:
@@ -4283,18 +4275,18 @@ snapshots:
 
   '@colordx/core@5.5.0': {}
 
-  '@emnapi/core@1.11.3':
+  '@emnapi/core@2.0.0-beta.3':
     dependencies:
-      '@emnapi/wasi-threads': 1.2.3
+      '@emnapi/wasi-threads': 2.2.0
       tslib: 2.8.1
     optional: true
 
-  '@emnapi/runtime@1.11.3':
+  '@emnapi/runtime@2.0.0-beta.3':
     dependencies:
       tslib: 2.8.1
     optional: true
 
-  '@emnapi/wasi-threads@1.2.3':
+  '@emnapi/wasi-threads@2.2.0':
     dependencies:
       tslib: 2.8.1
     optional: true
@@ -4518,15 +4510,15 @@ snapshots:
     dependencies:
       '@lynx-js/webpack-runtime-globals': 0.0.8
 
-  '@lynx-js/config-rsbuild-plugin@0.2.3(@rsbuild/core@2.2.4)':
+  '@lynx-js/config-rsbuild-plugin@0.2.3(@rsbuild/core@2.3.10)':
     dependencies:
       '@lynx-js/type-config': 4.2.0
     optionalDependencies:
-      '@rsbuild/core': 2.2.4
+      '@rsbuild/core': 2.3.10
 
-  '@lynx-js/css-extract-webpack-plugin-canary@0.11.1(@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.8.1))':
+  '@lynx-js/css-extract-webpack-plugin-canary@0.11.1(@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.9.1))':
     dependencies:
-      '@lynx-js/template-webpack-plugin': '@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.8.1)'
+      '@lynx-js/template-webpack-plugin': '@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.9.1)'
 
   '@lynx-js/css-serializer-canary@0.1.9':
     dependencies:
@@ -4540,25 +4532,25 @@ snapshots:
 
   '@lynx-js/debug-metadata-canary@0.1.0': {}
 
-  '@lynx-js/debug-metadata-rsbuild-plugin-canary@0.2.3(@rsbuild/core@2.2.4)':
+  '@lynx-js/debug-metadata-rsbuild-plugin-canary@0.2.3(@rsbuild/core@2.3.10)':
     dependencies:
       '@lynx-js/debug-metadata': '@lynx-js/debug-metadata-canary@0.1.0'
     optionalDependencies:
-      '@rsbuild/core': 2.2.4
+      '@rsbuild/core': 2.3.10
 
-  '@lynx-js/debug-metadata-rsbuild-plugin@0.2.3(@rsbuild/core@2.2.4)':
+  '@lynx-js/debug-metadata-rsbuild-plugin@0.2.3(@rsbuild/core@2.3.10)':
     dependencies:
       '@lynx-js/debug-metadata': 0.1.0
     optionalDependencies:
-      '@rsbuild/core': 2.2.4
+      '@rsbuild/core': 2.3.10
 
   '@lynx-js/debug-metadata@0.1.0': {}
 
-  '@lynx-js/external-bundle-rsbuild-plugin@0.4.2(@rsbuild/core@2.2.4)':
+  '@lynx-js/external-bundle-rsbuild-plugin@0.4.2(@rsbuild/core@2.3.10)':
     dependencies:
       '@lynx-js/externals-loading-webpack-plugin': 0.2.1
     optionalDependencies:
-      '@rsbuild/core': 2.2.4
+      '@rsbuild/core': 2.3.10
 
   '@lynx-js/externals-loading-webpack-plugin@0.2.1': {}
 
@@ -4569,9 +4561,9 @@ snapshots:
 
   '@lynx-js/internal-preact@11.0.0-rc.1-20260903085447-f95471a': {}
 
-  '@lynx-js/lynx-bundle-rslib-config@0.8.1(@rslib/core@1.0.1(typescript@7.0.2))':
+  '@lynx-js/lynx-bundle-rslib-config@0.8.1(@rslib/core@1.1.2(typescript@7.0.2))':
     dependencies:
-      '@rslib/core': 1.0.1(typescript@7.0.2)
+      '@rslib/core': 1.1.2(typescript@7.0.2)
 
   '@lynx-js/lynx-core@0.1.4': {}
 
@@ -4592,14 +4584,14 @@ snapshots:
       errorstacks: 2.4.2
       htm: 3.1.1
 
-  '@lynx-js/qrcode-rsbuild-plugin@0.7.2(@rsbuild/core@2.2.4)':
+  '@lynx-js/qrcode-rsbuild-plugin@0.7.2(@rsbuild/core@2.3.10)':
     optionalDependencies:
-      '@rsbuild/core': 2.2.4
+      '@rsbuild/core': 2.3.10
 
-  '@lynx-js/react-alias-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.2.4)':
+  '@lynx-js/react-alias-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.3.10)':
     optionalDependencies:
       '@lynx-js/react': '@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28)'
-      '@rsbuild/core': 2.2.4
+      '@rsbuild/core': 2.3.10
 
   '@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28)':
     dependencies:
@@ -4610,26 +4602,54 @@ snapshots:
     transitivePeerDependencies:
       - preact-render-to-string
 
-  '@lynx-js/react-refresh-webpack-plugin-canary@0.4.4-canary-20261014-02b6e1d2(@lynx-js/react-webpack-plugin-canary@0.13.0-canary-20261014-02b6e1d2(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.8.1)))':
+  '@lynx-js/react-refresh-webpack-plugin-canary@0.4.4-canary-20261014-02b6e1d2(@lynx-js/react-webpack-plugin-canary@0.13.0-canary-20261014-02b6e1d2(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.9.1)))':
     dependencies:
-      '@lynx-js/react-webpack-plugin': '@lynx-js/react-webpack-plugin-canary@0.13.0-canary-20261014-02b6e1d2(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.8.1))'
+      '@lynx-js/react-webpack-plugin': '@lynx-js/react-webpack-plugin-canary@0.13.0-canary-20261014-02b6e1d2(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.9.1))'
 
-  '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))':
+  '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)(svgo@4.0.2))':
     dependencies:
-      '@lynx-js/css-extract-webpack-plugin': '@lynx-js/css-extract-webpack-plugin-canary@0.11.1(@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.8.1))'
-      '@lynx-js/react-alias-rsbuild-plugin': '@lynx-js/react-alias-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.2.4)'
-      '@lynx-js/react-refresh-webpack-plugin': '@lynx-js/react-refresh-webpack-plugin-canary@0.4.4-canary-20261014-02b6e1d2(@lynx-js/react-webpack-plugin-canary@0.13.0-canary-20261014-02b6e1d2(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.8.1)))'
-      '@lynx-js/react-webpack-plugin': '@lynx-js/react-webpack-plugin-canary@0.13.0-canary-20261014-02b6e1d2(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.8.1))'
-      '@lynx-js/rsbuild-plugin': '@lynx-js/rsbuild-plugin-canary@0.1.5-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))'
+      '@lynx-js/css-extract-webpack-plugin': '@lynx-js/css-extract-webpack-plugin-canary@0.11.1(@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.9.1))'
+      '@lynx-js/react-alias-rsbuild-plugin': '@lynx-js/react-alias-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.3.10)'
+      '@lynx-js/react-refresh-webpack-plugin': '@lynx-js/react-refresh-webpack-plugin-canary@0.4.4-canary-20261014-02b6e1d2(@lynx-js/react-webpack-plugin-canary@0.13.0-canary-20261014-02b6e1d2(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.9.1)))'
+      '@lynx-js/react-webpack-plugin': '@lynx-js/react-webpack-plugin-canary@0.13.0-canary-20261014-02b6e1d2(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.9.1))'
+      '@lynx-js/rsbuild-plugin': '@lynx-js/rsbuild-plugin-canary@0.1.5-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)(svgo@4.0.2))'
       '@lynx-js/runtime-config-webpack-plugin': '@lynx-js/runtime-config-webpack-plugin-canary@0.0.1'
       '@lynx-js/runtime-wrapper-webpack-plugin': '@lynx-js/runtime-wrapper-webpack-plugin-canary@0.2.4'
-      '@lynx-js/template-webpack-plugin': '@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.8.1)'
+      '@lynx-js/template-webpack-plugin': '@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.9.1)'
       '@lynx-js/use-sync-external-store': '@lynx-js/use-sync-external-store-canary@1.5.0(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))'
       background-only: background-only-canary@0.0.1
       tiny-invariant: 1.3.3
     optionalDependencies:
       '@lynx-js/react': '@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28)'
-      '@rsbuild/core': 2.2.4
+      '@rsbuild/core': 2.3.10
+    transitivePeerDependencies:
+      - '@lynx-js/animax'
+      - '@lynx-js/lynx-core'
+      - '@parcel/css'
+      - '@swc/css'
+      - clean-css
+      - csso
+      - esbuild
+      - lightningcss
+      - tslib
+      - webpack
+
+  '@lynx-js/react-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))':
+    dependencies:
+      '@lynx-js/css-extract-webpack-plugin': '@lynx-js/css-extract-webpack-plugin-canary@0.11.1(@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.9.1))'
+      '@lynx-js/react-alias-rsbuild-plugin': '@lynx-js/react-alias-rsbuild-plugin-canary@0.21.0-canary-20261014-02b6e1d2(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@rsbuild/core@2.3.10)'
+      '@lynx-js/react-refresh-webpack-plugin': '@lynx-js/react-refresh-webpack-plugin-canary@0.4.4-canary-20261014-02b6e1d2(@lynx-js/react-webpack-plugin-canary@0.13.0-canary-20261014-02b6e1d2(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.9.1)))'
+      '@lynx-js/react-webpack-plugin': '@lynx-js/react-webpack-plugin-canary@0.13.0-canary-20261014-02b6e1d2(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.9.1))'
+      '@lynx-js/rsbuild-plugin': '@lynx-js/rsbuild-plugin-canary@0.1.5-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))'
+      '@lynx-js/runtime-config-webpack-plugin': '@lynx-js/runtime-config-webpack-plugin-canary@0.0.1'
+      '@lynx-js/runtime-wrapper-webpack-plugin': '@lynx-js/runtime-wrapper-webpack-plugin-canary@0.2.4'
+      '@lynx-js/template-webpack-plugin': '@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.9.1)'
+      '@lynx-js/use-sync-external-store': '@lynx-js/use-sync-external-store-canary@1.5.0(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))'
+      background-only: background-only-canary@0.0.1
+      tiny-invariant: 1.3.3
+    optionalDependencies:
+      '@lynx-js/react': '@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28)'
+      '@rsbuild/core': 2.3.10
     transitivePeerDependencies:
       - '@lynx-js/animax'
       - '@lynx-js/lynx-core'
@@ -4644,10 +4664,10 @@ snapshots:
 
   '@lynx-js/react-umd@0.126.1': {}
 
-  '@lynx-js/react-webpack-plugin-canary@0.13.0-canary-20261014-02b6e1d2(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.8.1))':
+  '@lynx-js/react-webpack-plugin-canary@0.13.0-canary-20261014-02b6e1d2(@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28))(@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.9.1))':
     dependencies:
       '@lynx-js/debug-metadata': '@lynx-js/debug-metadata-canary@0.1.0'
-      '@lynx-js/template-webpack-plugin': '@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.8.1)'
+      '@lynx-js/template-webpack-plugin': '@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.9.1)'
       '@lynx-js/webpack-runtime-globals': '@lynx-js/webpack-runtime-globals-canary@0.0.8'
       tiny-invariant: 1.3.3
     optionalDependencies:
@@ -4662,19 +4682,19 @@ snapshots:
     transitivePeerDependencies:
       - preact-render-to-string
 
-  '@lynx-js/rsbuild-plugin-canary@0.1.5-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))':
+  '@lynx-js/rsbuild-plugin-canary@0.1.5-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)(svgo@4.0.2))':
     dependencies:
       '@lynx-js/cache-events-webpack-plugin': '@lynx-js/cache-events-webpack-plugin-canary@0.2.1'
       '@lynx-js/chunk-loading-webpack-plugin': '@lynx-js/chunk-loading-webpack-plugin-canary@0.4.2'
-      '@lynx-js/debug-metadata-rsbuild-plugin': '@lynx-js/debug-metadata-rsbuild-plugin-canary@0.2.3(@rsbuild/core@2.2.4)'
+      '@lynx-js/debug-metadata-rsbuild-plugin': '@lynx-js/debug-metadata-rsbuild-plugin-canary@0.2.3(@rsbuild/core@2.3.10)'
       '@lynx-js/runtime-wrapper-webpack-plugin': '@lynx-js/runtime-wrapper-webpack-plugin-canary@0.2.4'
-      '@lynx-js/template-webpack-plugin': '@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.8.1)'
+      '@lynx-js/template-webpack-plugin': '@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.9.1)'
       '@lynx-js/web-rsbuild-server-middleware': '@lynx-js/web-rsbuild-server-middleware-canary@0.26.4-canary-20261014-02b6e1d2'
       '@lynx-js/webpack-dev-transport': '@lynx-js/webpack-dev-transport-canary@0.4.0'
       '@lynx-js/websocket': '@lynx-js/websocket-canary@0.0.4'
-      '@rsbuild/plugin-css-minimizer': 2.0.1(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))
+      '@rsbuild/plugin-css-minimizer': 2.0.1(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)(svgo@4.0.2))
     optionalDependencies:
-      '@rsbuild/core': 2.2.4
+      '@rsbuild/core': 2.3.10
     transitivePeerDependencies:
       - '@lynx-js/animax'
       - '@lynx-js/lynx-core'
@@ -4687,19 +4707,69 @@ snapshots:
       - tslib
       - webpack
 
-  '@lynx-js/rsbuild-plugin@0.1.2(@lynx-js/lynx-core@0.1.4)(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.8.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))':
+  '@lynx-js/rsbuild-plugin-canary@0.1.5-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))':
+    dependencies:
+      '@lynx-js/cache-events-webpack-plugin': '@lynx-js/cache-events-webpack-plugin-canary@0.2.1'
+      '@lynx-js/chunk-loading-webpack-plugin': '@lynx-js/chunk-loading-webpack-plugin-canary@0.4.2'
+      '@lynx-js/debug-metadata-rsbuild-plugin': '@lynx-js/debug-metadata-rsbuild-plugin-canary@0.2.3(@rsbuild/core@2.3.10)'
+      '@lynx-js/runtime-wrapper-webpack-plugin': '@lynx-js/runtime-wrapper-webpack-plugin-canary@0.2.4'
+      '@lynx-js/template-webpack-plugin': '@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.9.1)'
+      '@lynx-js/web-rsbuild-server-middleware': '@lynx-js/web-rsbuild-server-middleware-canary@0.26.4-canary-20261014-02b6e1d2'
+      '@lynx-js/webpack-dev-transport': '@lynx-js/webpack-dev-transport-canary@0.4.0'
+      '@lynx-js/websocket': '@lynx-js/websocket-canary@0.0.4'
+      '@rsbuild/plugin-css-minimizer': 2.0.1(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))
+    optionalDependencies:
+      '@rsbuild/core': 2.3.10
+    transitivePeerDependencies:
+      - '@lynx-js/animax'
+      - '@lynx-js/lynx-core'
+      - '@parcel/css'
+      - '@swc/css'
+      - clean-css
+      - csso
+      - esbuild
+      - lightningcss
+      - tslib
+      - webpack
+
+  '@lynx-js/rsbuild-plugin@0.1.2(@lynx-js/lynx-core@0.1.4)(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)(svgo@4.0.2))':
     dependencies:
       '@lynx-js/cache-events-webpack-plugin': 0.2.1
       '@lynx-js/chunk-loading-webpack-plugin': 0.4.2
-      '@lynx-js/debug-metadata-rsbuild-plugin': 0.2.3(@rsbuild/core@2.2.4)
+      '@lynx-js/debug-metadata-rsbuild-plugin': 0.2.3(@rsbuild/core@2.3.10)
       '@lynx-js/runtime-wrapper-webpack-plugin': 0.2.4
-      '@lynx-js/template-webpack-plugin': 0.16.1(@lynx-js/lynx-core@0.1.4)(tslib@2.8.1)
+      '@lynx-js/template-webpack-plugin': 0.16.1(@lynx-js/lynx-core@0.1.4)(tslib@2.9.1)
       '@lynx-js/web-rsbuild-server-middleware': 0.26.1
       '@lynx-js/webpack-dev-transport': 0.4.0
       '@lynx-js/websocket': 0.0.4
-      '@rsbuild/plugin-css-minimizer': 2.0.1(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))
+      '@rsbuild/plugin-css-minimizer': 2.0.1(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)(svgo@4.0.2))
     optionalDependencies:
-      '@rsbuild/core': 2.2.4
+      '@rsbuild/core': 2.3.10
+    transitivePeerDependencies:
+      - '@lynx-js/animax'
+      - '@lynx-js/lynx-core'
+      - '@parcel/css'
+      - '@swc/css'
+      - clean-css
+      - csso
+      - esbuild
+      - lightningcss
+      - tslib
+      - webpack
+
+  '@lynx-js/rsbuild-plugin@0.1.2(@lynx-js/lynx-core@0.1.4)(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(tslib@2.9.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))':
+    dependencies:
+      '@lynx-js/cache-events-webpack-plugin': 0.2.1
+      '@lynx-js/chunk-loading-webpack-plugin': 0.4.2
+      '@lynx-js/debug-metadata-rsbuild-plugin': 0.2.3(@rsbuild/core@2.3.10)
+      '@lynx-js/runtime-wrapper-webpack-plugin': 0.2.4
+      '@lynx-js/template-webpack-plugin': 0.16.1(@lynx-js/lynx-core@0.1.4)(tslib@2.9.1)
+      '@lynx-js/web-rsbuild-server-middleware': 0.26.1
+      '@lynx-js/webpack-dev-transport': 0.4.0
+      '@lynx-js/websocket': 0.0.4
+      '@rsbuild/plugin-css-minimizer': 2.0.1(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))
+    optionalDependencies:
+      '@rsbuild/core': 2.3.10
     transitivePeerDependencies:
       - '@lynx-js/animax'
       - '@lynx-js/lynx-core'
@@ -4730,12 +4800,12 @@ snapshots:
 
   '@lynx-js/tasm@0.0.53': {}
 
-  '@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.8.1)':
+  '@lynx-js/template-webpack-plugin-canary@0.16.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.9.1)':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@lynx-js/css-serializer': '@lynx-js/css-serializer-canary@0.1.9'
       '@lynx-js/tasm': 0.0.53
-      '@lynx-js/web-core': '@lynx-js/web-core-canary@0.26.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.8.1)'
+      '@lynx-js/web-core': '@lynx-js/web-core-canary@0.26.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.9.1)'
       '@lynx-js/webpack-runtime-globals': '@lynx-js/webpack-runtime-globals-canary@0.0.8'
       '@rspack/lite-tapable': 1.1.5
       css-tree: 3.2.1
@@ -4746,12 +4816,12 @@ snapshots:
       - '@lynx-js/lynx-core'
       - tslib
 
-  '@lynx-js/template-webpack-plugin@0.16.1(@lynx-js/lynx-core@0.1.4)(tslib@2.8.1)':
+  '@lynx-js/template-webpack-plugin@0.16.1(@lynx-js/lynx-core@0.1.4)(tslib@2.9.1)':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@lynx-js/css-serializer': 0.1.9
       '@lynx-js/tasm': 0.0.53
-      '@lynx-js/web-core': 0.26.1(@lynx-js/lynx-core@0.1.4)(tslib@2.8.1)
+      '@lynx-js/web-core': 0.26.1(@lynx-js/lynx-core@0.1.4)(tslib@2.9.1)
       '@lynx-js/webpack-runtime-globals': 0.0.8
       '@rspack/lite-tapable': 1.1.5
       css-tree: 3.2.1
@@ -4772,37 +4842,37 @@ snapshots:
     dependencies:
       '@lynx-js/react': '@lynx-js/react-canary@0.128.0-canary-20261014-02b6e1d2(@lynx-js/types@4.2.1)(@types/react@18.3.28)'
 
-  '@lynx-js/web-core-canary@0.26.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.8.1)':
+  '@lynx-js/web-core-canary@0.26.4-canary-20261014-02b6e1d2(@lynx-js/lynx-core@0.1.4)(tslib@2.9.1)':
     dependencies:
       '@lynx-js/css-serializer': '@lynx-js/css-serializer-canary@0.1.9'
-      '@lynx-js/web-elements': '@lynx-js/web-elements-canary@0.12.14-canary-20261014-02b6e1d2(tslib@2.8.1)'
+      '@lynx-js/web-elements': '@lynx-js/web-elements-canary@0.12.14-canary-20261014-02b6e1d2(tslib@2.9.1)'
       '@lynx-js/web-worker-rpc': '@lynx-js/web-worker-rpc-canary@0.26.4-canary-20261014-02b6e1d2'
       wasm-feature-detect: 1.8.0
     optionalDependencies:
       '@lynx-js/lynx-core': 0.1.4
-      tslib: 2.8.1
+      tslib: 2.9.1
 
-  '@lynx-js/web-core@0.26.1(@lynx-js/lynx-core@0.1.4)(tslib@2.8.1)':
+  '@lynx-js/web-core@0.26.1(@lynx-js/lynx-core@0.1.4)(tslib@2.9.1)':
     dependencies:
       '@lynx-js/css-serializer': 0.1.9
-      '@lynx-js/web-elements': 0.12.11(tslib@2.8.1)
+      '@lynx-js/web-elements': 0.12.11(tslib@2.9.1)
       '@lynx-js/web-worker-rpc': 0.26.1
       wasm-feature-detect: 1.8.0
     optionalDependencies:
       '@lynx-js/lynx-core': 0.1.4
-      tslib: 2.8.1
+      tslib: 2.9.1
 
-  '@lynx-js/web-elements-canary@0.12.14-canary-20261014-02b6e1d2(tslib@2.8.1)':
+  '@lynx-js/web-elements-canary@0.12.14-canary-20261014-02b6e1d2(tslib@2.9.1)':
     dependencies:
       dompurify: 3.4.16
       markdown-it: 15.0.2
-      tslib: 2.8.1
+      tslib: 2.9.1
 
-  '@lynx-js/web-elements@0.12.11(tslib@2.8.1)':
+  '@lynx-js/web-elements@0.12.11(tslib@2.9.1)':
     dependencies:
       dompurify: 3.4.15
       markdown-it: 15.0.2
-      tslib: 2.8.1
+      tslib: 2.9.1
 
   '@lynx-js/web-rsbuild-server-middleware-canary@0.26.4-canary-20261014-02b6e1d2': {}
 
@@ -4828,10 +4898,10 @@ snapshots:
     dependencies:
       eventemitter3: 5.0.4
 
-  '@napi-rs/wasm-runtime@1.1.6(@emnapi/core@1.11.3)(@emnapi/runtime@1.11.3)':
+  '@napi-rs/wasm-runtime@1.2.7(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)':
     dependencies:
-      '@emnapi/core': 1.11.3
-      '@emnapi/runtime': 1.11.3
+      '@emnapi/core': 2.0.0-beta.3
+      '@emnapi/runtime': 2.0.0-beta.3
       '@tybys/wasm-util': 0.10.3
     optional: true
 
@@ -4979,35 +5049,14 @@ snapshots:
   '@rollup/rollup-win32-x64-msvc@4.62.2':
     optional: true
 
-  '@rsbuild/core@2.1.13':
+  '@rsbuild/core@2.3.10':
     dependencies:
-      '@rspack/core': 2.2.4(@swc/helpers@0.5.23)
-      '@swc/helpers': 0.5.23
+      '@rspack/core': 2.3.7(@swc/helpers@0.5.24)
+      '@swc/helpers': 0.5.24
     transitivePeerDependencies:
       - '@module-federation/runtime-tools'
 
-  '@rsbuild/core@2.1.9':
-    dependencies:
-      '@rspack/core': 2.2.4(@swc/helpers@0.5.23)
-      '@swc/helpers': 0.5.23
-    transitivePeerDependencies:
-      - '@module-federation/runtime-tools'
-
-  '@rsbuild/core@2.2.4':
-    dependencies:
-      '@rspack/core': 2.2.4(@swc/helpers@0.5.23)
-      '@swc/helpers': 0.5.23
-    transitivePeerDependencies:
-      - '@module-federation/runtime-tools'
-
-  '@rsbuild/core@2.2.6':
-    dependencies:
-      '@rspack/core': 2.2.4(@swc/helpers@0.5.23)
-      '@swc/helpers': 0.5.23
-    transitivePeerDependencies:
-      - '@module-federation/runtime-tools'
-
-  '@rsbuild/plugin-babel@1.1.2(@rsbuild/core@2.2.4)(supports-color@8.1.1)':
+  '@rsbuild/plugin-babel@1.1.2(@rsbuild/core@2.3.10)(supports-color@8.1.1)':
     dependencies:
       '@babel/core': 7.29.7(supports-color@8.1.1)
       '@babel/plugin-proposal-decorators': 7.29.7(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)
@@ -5016,16 +5065,16 @@ snapshots:
       '@types/babel__core': 7.20.5
       reduce-configs: 1.1.2
     optionalDependencies:
-      '@rsbuild/core': 2.2.4
+      '@rsbuild/core': 2.3.10
     transitivePeerDependencies:
       - supports-color
 
-  '@rsbuild/plugin-css-minimizer@2.0.1(@rsbuild/core@2.2.4)(csso@5.0.5)(esbuild@0.28.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))':
+  '@rsbuild/plugin-css-minimizer@2.0.1(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)(svgo@4.0.2))':
     dependencies:
-      css-minimizer-webpack-plugin: 8.0.0(csso@5.0.5)(esbuild@0.28.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))
+      css-minimizer-webpack-plugin: 8.0.0(csso@5.0.5)(esbuild@0.28.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)(svgo@4.0.2))
       reduce-configs: 1.1.2
     optionalDependencies:
-      '@rsbuild/core': 2.2.4
+      '@rsbuild/core': 2.3.10
     transitivePeerDependencies:
       - '@parcel/css'
       - '@swc/css'
@@ -5035,118 +5084,190 @@ snapshots:
       - lightningcss
       - webpack
 
-  '@rsbuild/plugin-sass@2.0.1(@rsbuild/core@2.2.4)':
+  '@rsbuild/plugin-css-minimizer@2.0.1(@rsbuild/core@2.3.10)(csso@5.0.5)(esbuild@0.28.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))':
+    dependencies:
+      css-minimizer-webpack-plugin: 8.0.0(csso@5.0.5)(esbuild@0.28.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))
+      reduce-configs: 1.1.2
+    optionalDependencies:
+      '@rsbuild/core': 2.3.10
+    transitivePeerDependencies:
+      - '@parcel/css'
+      - '@swc/css'
+      - clean-css
+      - csso
+      - esbuild
+      - lightningcss
+      - webpack
+
+  '@rsbuild/plugin-sass@2.1.0(@rsbuild/core@2.3.10)':
     dependencies:
       deepmerge: 4.3.1
       loader-utils: 2.0.4
-      postcss: 8.5.23
+      postcss: 8.5.34
       reduce-configs: 2.0.1
-      sass-embedded: 1.104.1
+      sass-embedded: 1.108.2
     optionalDependencies:
-      '@rsbuild/core': 2.2.4
+      '@rsbuild/core': 2.3.10
 
-  '@rslib/core@1.0.1(typescript@7.0.2)':
+  '@rslib/core@1.1.2(typescript@7.0.2)':
     dependencies:
-      '@rsbuild/core': 2.2.6
-      rsbuild-plugin-dts: 1.0.1(@rsbuild/core@2.2.6)(typescript@7.0.2)
+      '@rsbuild/core': 2.3.10
+      rsbuild-plugin-dts: 1.1.2(@rsbuild/core@2.3.10)(typescript@7.0.2)
     optionalDependencies:
       typescript: 7.0.2
     transitivePeerDependencies:
       - '@module-federation/runtime-tools'
+      - '@swc-next/parser-binding-wasm'
       - core-js
 
-  '@rspack/binding-darwin-arm64@2.2.4':
+  '@rspack/binding-darwin-arm64@2.3.7':
     optional: true
 
-  '@rspack/binding-darwin-x64@2.2.4':
+  '@rspack/binding-darwin-x64@2.3.7':
     optional: true
 
-  '@rspack/binding-linux-arm64-gnu@2.2.4':
+  '@rspack/binding-linux-arm64-gnu@2.3.7':
     optional: true
 
-  '@rspack/binding-linux-arm64-musl@2.2.4':
+  '@rspack/binding-linux-arm64-musl@2.3.7':
     optional: true
 
-  '@rspack/binding-linux-ppc64-gnu@2.2.4':
+  '@rspack/binding-linux-ppc64-gnu@2.3.7':
     optional: true
 
-  '@rspack/binding-linux-riscv64-gnu@2.2.4':
+  '@rspack/binding-linux-riscv64-gnu@2.3.7':
     optional: true
 
-  '@rspack/binding-linux-riscv64-musl@2.2.4':
+  '@rspack/binding-linux-riscv64-musl@2.3.7':
     optional: true
 
-  '@rspack/binding-linux-s390x-gnu@2.2.4':
+  '@rspack/binding-linux-s390x-gnu@2.3.7':
     optional: true
 
-  '@rspack/binding-linux-x64-gnu@2.2.4':
+  '@rspack/binding-linux-x64-gnu@2.3.7':
     optional: true
 
-  '@rspack/binding-linux-x64-musl@2.2.4':
+  '@rspack/binding-linux-x64-musl@2.3.7':
     optional: true
 
-  '@rspack/binding-wasm32-wasi@2.2.4':
+  '@rspack/binding-wasm32-wasi@2.3.7':
     dependencies:
-      '@emnapi/core': 1.11.3
-      '@emnapi/runtime': 1.11.3
-      '@napi-rs/wasm-runtime': 1.1.6(@emnapi/core@1.11.3)(@emnapi/runtime@1.11.3)
+      '@emnapi/core': 2.0.0-beta.3
+      '@emnapi/runtime': 2.0.0-beta.3
+      '@napi-rs/wasm-runtime': 1.2.7(@emnapi/core@2.0.0-beta.3)(@emnapi/runtime@2.0.0-beta.3)
     optional: true
 
-  '@rspack/binding-win32-arm64-msvc@2.2.4':
+  '@rspack/binding-win32-arm64-msvc@2.3.7':
     optional: true
 
-  '@rspack/binding-win32-ia32-msvc@2.2.4':
+  '@rspack/binding-win32-ia32-msvc@2.3.7':
     optional: true
 
-  '@rspack/binding-win32-x64-msvc@2.2.4':
+  '@rspack/binding-win32-x64-msvc@2.3.7':
     optional: true
 
-  '@rspack/binding@2.2.4':
+  '@rspack/binding@2.3.7':
     optionalDependencies:
-      '@rspack/binding-darwin-arm64': 2.2.4
-      '@rspack/binding-darwin-x64': 2.2.4
-      '@rspack/binding-linux-arm64-gnu': 2.2.4
-      '@rspack/binding-linux-arm64-musl': 2.2.4
-      '@rspack/binding-linux-ppc64-gnu': 2.2.4
-      '@rspack/binding-linux-riscv64-gnu': 2.2.4
-      '@rspack/binding-linux-riscv64-musl': 2.2.4
-      '@rspack/binding-linux-s390x-gnu': 2.2.4
-      '@rspack/binding-linux-x64-gnu': 2.2.4
-      '@rspack/binding-linux-x64-musl': 2.2.4
-      '@rspack/binding-wasm32-wasi': 2.2.4
-      '@rspack/binding-win32-arm64-msvc': 2.2.4
-      '@rspack/binding-win32-ia32-msvc': 2.2.4
-      '@rspack/binding-win32-x64-msvc': 2.2.4
+      '@rspack/binding-darwin-arm64': 2.3.7
+      '@rspack/binding-darwin-x64': 2.3.7
+      '@rspack/binding-linux-arm64-gnu': 2.3.7
+      '@rspack/binding-linux-arm64-musl': 2.3.7
+      '@rspack/binding-linux-ppc64-gnu': 2.3.7
+      '@rspack/binding-linux-riscv64-gnu': 2.3.7
+      '@rspack/binding-linux-riscv64-musl': 2.3.7
+      '@rspack/binding-linux-s390x-gnu': 2.3.7
+      '@rspack/binding-linux-x64-gnu': 2.3.7
+      '@rspack/binding-linux-x64-musl': 2.3.7
+      '@rspack/binding-wasm32-wasi': 2.3.7
+      '@rspack/binding-win32-arm64-msvc': 2.3.7
+      '@rspack/binding-win32-ia32-msvc': 2.3.7
+      '@rspack/binding-win32-x64-msvc': 2.3.7
 
-  '@rspack/core@2.2.4(@swc/helpers@0.5.23)':
+  '@rspack/core@2.3.7(@swc/helpers@0.5.24)':
     dependencies:
-      '@rspack/binding': 2.2.4
+      '@rspack/binding': 2.3.7
     optionalDependencies:
-      '@swc/helpers': 0.5.23
+      '@swc/helpers': 0.5.24
 
   '@rspack/lite-tapable@1.1.5': {}
 
-  '@rstest/core@0.11.2':
+  '@rstest/core@0.12.6':
     dependencies:
-      '@rsbuild/core': 2.1.9
+      '@rsbuild/core': 2.3.10
       '@types/chai': 5.2.3
-    transitivePeerDependencies:
-      - '@module-federation/runtime-tools'
-      - core-js
-
-  '@rstest/core@0.11.8':
-    dependencies:
-      '@rsbuild/core': 2.1.13
-      '@types/chai': 5.2.3
+      cjs-module-lexer: 2.3.0
     transitivePeerDependencies:
       - '@module-federation/runtime-tools'
       - core-js
 
   '@sinclair/typebox@0.34.52': {}
 
-  '@swc/helpers@0.5.23':
+  '@swc-next/parser-binding-darwin-arm64@0.10.1':
+    optional: true
+
+  '@swc-next/parser-binding-darwin-x64@0.10.1':
+    optional: true
+
+  '@swc-next/parser-binding-linux-arm-gnueabihf@0.10.1':
+    optional: true
+
+  '@swc-next/parser-binding-linux-arm64-gnu@0.10.1':
+    optional: true
+
+  '@swc-next/parser-binding-linux-arm64-musl@0.10.1':
+    optional: true
+
+  '@swc-next/parser-binding-linux-ppc64-gnu@0.10.1':
+    optional: true
+
+  '@swc-next/parser-binding-linux-riscv64-gnu@0.10.1':
+    optional: true
+
+  '@swc-next/parser-binding-linux-riscv64-musl@0.10.1':
+    optional: true
+
+  '@swc-next/parser-binding-linux-s390x-gnu@0.10.1':
+    optional: true
+
+  '@swc-next/parser-binding-linux-x64-gnu@0.10.1':
+    optional: true
+
+  '@swc-next/parser-binding-linux-x64-musl@0.10.1':
+    optional: true
+
+  '@swc-next/parser-binding-win32-arm64-msvc@0.10.1':
+    optional: true
+
+  '@swc-next/parser-binding-win32-ia32-msvc@0.10.1':
+    optional: true
+
+  '@swc-next/parser-binding-win32-x64-msvc@0.10.1':
+    optional: true
+
+  '@swc-next/parser@0.10.1':
     dependencies:
-      tslib: 2.8.1
+      '@swc-next/types': 0.10.1
+    optionalDependencies:
+      '@swc-next/parser-binding-darwin-arm64': 0.10.1
+      '@swc-next/parser-binding-darwin-x64': 0.10.1
+      '@swc-next/parser-binding-linux-arm-gnueabihf': 0.10.1
+      '@swc-next/parser-binding-linux-arm64-gnu': 0.10.1
+      '@swc-next/parser-binding-linux-arm64-musl': 0.10.1
+      '@swc-next/parser-binding-linux-ppc64-gnu': 0.10.1
+      '@swc-next/parser-binding-linux-riscv64-gnu': 0.10.1
+      '@swc-next/parser-binding-linux-riscv64-musl': 0.10.1
+      '@swc-next/parser-binding-linux-s390x-gnu': 0.10.1
+      '@swc-next/parser-binding-linux-x64-gnu': 0.10.1
+      '@swc-next/parser-binding-linux-x64-musl': 0.10.1
+      '@swc-next/parser-binding-win32-arm64-msvc': 0.10.1
+      '@swc-next/parser-binding-win32-ia32-msvc': 0.10.1
+      '@swc-next/parser-binding-win32-x64-msvc': 0.10.1
+
+  '@swc-next/types@0.10.1': {}
+
+  '@swc-next/walker@0.10.1': {}
+
+  '@swc/helpers@0.5.24': {}
 
   '@tybys/wasm-util@0.10.3':
     dependencies:
@@ -5198,6 +5319,10 @@ snapshots:
   '@types/node@24.13.2':
     dependencies:
       undici-types: 7.18.2
+
+  '@types/node@24.19.4':
+    dependencies:
+      undici-types: 7.24.6
 
   '@types/prop-types@15.7.15': {}
 
@@ -5285,13 +5410,13 @@ snapshots:
       chai: 5.3.3
       tinyrainbow: 2.0.0
 
-  '@vitest/mocker@3.2.6(vite@7.3.6(@types/node@24.13.2)(jiti@1.21.7)(sass-embedded@1.104.1)(sass@1.104.1)(terser@5.49.0))':
+  '@vitest/mocker@3.2.6(vite@7.3.6(@types/node@24.19.4)(jiti@1.21.7)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.51.4))':
     dependencies:
       '@vitest/spy': 3.2.6
       estree-walker: 3.0.3
       magic-string: 0.30.21
     optionalDependencies:
-      vite: 7.3.6(@types/node@24.13.2)(jiti@1.21.7)(sass-embedded@1.104.1)(sass@1.104.1)(terser@5.49.0)
+      vite: 7.3.6(@types/node@24.19.4)(jiti@1.21.7)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.51.4)
 
   '@vitest/pretty-format@3.2.6':
     dependencies:
@@ -5406,6 +5531,10 @@ snapshots:
   acorn@8.17.0: {}
 
   ajv-formats@2.1.1(ajv@8.20.0):
+    optionalDependencies:
+      ajv: 8.20.0
+
+  ajv-formats@3.0.1(ajv@8.20.0):
     optionalDependencies:
       ajv: 8.20.0
 
@@ -5555,6 +5684,8 @@ snapshots:
 
   ci-info@4.4.0: {}
 
+  cjs-module-lexer@2.3.0: {}
+
   clsx@2.1.1: {}
 
   color-convert@2.0.1:
@@ -5588,7 +5719,12 @@ snapshots:
     dependencies:
       postcss: 8.5.23
 
-  css-minimizer-webpack-plugin@8.0.0(csso@5.0.5)(esbuild@0.28.1)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)):
+  css-declaration-sorter@7.4.0(postcss@8.5.34):
+    dependencies:
+      postcss: 8.5.34
+    optional: true
+
+  css-minimizer-webpack-plugin@8.0.0(csso@5.0.5)(esbuild@0.28.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)(svgo@4.0.2)):
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       cssnano: 7.1.9(postcss@8.5.23)
@@ -5596,7 +5732,20 @@ snapshots:
       postcss: 8.5.23
       schema-utils: 4.3.3
       serialize-javascript: 7.0.7
-      webpack: 5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)
+      webpack: 5.113.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)(svgo@4.0.2)
+    optionalDependencies:
+      csso: 5.0.5
+      esbuild: 0.28.1
+
+  css-minimizer-webpack-plugin@8.0.0(csso@5.0.5)(esbuild@0.28.1)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2)):
+    dependencies:
+      '@jridgewell/trace-mapping': 0.3.31
+      cssnano: 7.1.9(postcss@8.5.23)
+      jest-worker: 30.4.1
+      postcss: 8.5.23
+      schema-utils: 4.3.3
+      serialize-javascript: 7.0.7
+      webpack: 5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2)
     optionalDependencies:
       csso: 5.0.5
       esbuild: 0.28.1
@@ -5657,15 +5806,62 @@ snapshots:
       postcss-svgo: 7.1.3(postcss@8.5.23)
       postcss-unique-selectors: 7.0.7(postcss@8.5.23)
 
+  cssnano-preset-default@7.0.17(postcss@8.5.34):
+    dependencies:
+      browserslist: 4.28.7
+      css-declaration-sorter: 7.4.0(postcss@8.5.34)
+      cssnano-utils: 5.0.3(postcss@8.5.34)
+      postcss: 8.5.34
+      postcss-calc: 10.1.1(postcss@8.5.34)
+      postcss-colormin: 7.0.10(postcss@8.5.34)
+      postcss-convert-values: 7.0.12(postcss@8.5.34)
+      postcss-discard-comments: 7.0.8(postcss@8.5.34)
+      postcss-discard-duplicates: 7.0.4(postcss@8.5.34)
+      postcss-discard-empty: 7.0.3(postcss@8.5.34)
+      postcss-discard-overridden: 7.0.3(postcss@8.5.34)
+      postcss-merge-longhand: 7.0.7(postcss@8.5.34)
+      postcss-merge-rules: 7.0.11(postcss@8.5.34)
+      postcss-minify-font-values: 7.0.3(postcss@8.5.34)
+      postcss-minify-gradients: 7.0.5(postcss@8.5.34)
+      postcss-minify-params: 7.0.9(postcss@8.5.34)
+      postcss-minify-selectors: 7.1.2(postcss@8.5.34)
+      postcss-normalize-charset: 7.0.3(postcss@8.5.34)
+      postcss-normalize-display-values: 7.0.3(postcss@8.5.34)
+      postcss-normalize-positions: 7.0.4(postcss@8.5.34)
+      postcss-normalize-repeat-style: 7.0.4(postcss@8.5.34)
+      postcss-normalize-string: 7.0.3(postcss@8.5.34)
+      postcss-normalize-timing-functions: 7.0.3(postcss@8.5.34)
+      postcss-normalize-unicode: 7.0.9(postcss@8.5.34)
+      postcss-normalize-url: 7.0.3(postcss@8.5.34)
+      postcss-normalize-whitespace: 7.0.3(postcss@8.5.34)
+      postcss-ordered-values: 7.0.4(postcss@8.5.34)
+      postcss-reduce-initial: 7.0.9(postcss@8.5.34)
+      postcss-reduce-transforms: 7.0.3(postcss@8.5.34)
+      postcss-svgo: 7.1.3(postcss@8.5.34)
+      postcss-unique-selectors: 7.0.7(postcss@8.5.34)
+    optional: true
+
   cssnano-utils@5.0.3(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
+
+  cssnano-utils@5.0.3(postcss@8.5.34):
+    dependencies:
+      postcss: 8.5.34
+    optional: true
 
   cssnano@7.1.9(postcss@8.5.23):
     dependencies:
       cssnano-preset-default: 7.0.17(postcss@8.5.23)
       lilconfig: 3.1.3
       postcss: 8.5.23
+
+  cssnano@7.1.9(postcss@8.5.34):
+    dependencies:
+      cssnano-preset-default: 7.0.17(postcss@8.5.34)
+      lilconfig: 3.1.3
+      postcss: 8.5.34
+    optional: true
 
   csso@5.0.5:
     dependencies:
@@ -5758,7 +5954,7 @@ snapshots:
 
   emojis-list@3.0.0: {}
 
-  enhanced-resolve@5.24.3:
+  enhanced-resolve@5.27.2:
     dependencies:
       graceful-fs: 4.2.11
       tapable: 2.3.3
@@ -5839,8 +6035,6 @@ snapshots:
 
   es-module-lexer@1.7.0: {}
 
-  es-module-lexer@2.3.1: {}
-
   es-object-atoms@1.1.2:
     dependencies:
       es-errors: 1.3.0
@@ -5892,19 +6086,6 @@ snapshots:
 
   escalade@3.2.0: {}
 
-  eslint-scope@5.1.1:
-    dependencies:
-      esrecurse: 4.3.0
-      estraverse: 4.3.0
-
-  esrecurse@4.3.0:
-    dependencies:
-      estraverse: 5.3.0
-
-  estraverse@4.3.0: {}
-
-  estraverse@5.3.0: {}
-
   estree-walker@3.0.3:
     dependencies:
       '@types/estree': 1.0.9
@@ -5947,7 +6128,7 @@ snapshots:
     dependencies:
       motion-dom: 13.2.0
       motion-utils: 13.0.0
-      tslib: 2.8.1
+      tslib: 2.9.1
     optionalDependencies:
       react: 19.2.8
 
@@ -6260,18 +6441,31 @@ snapshots:
 
   mime-db@1.54.0: {}
 
-  minimizer-webpack-plugin@5.6.1(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)):
+  minimizer-webpack-plugin@5.16.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)(svgo@4.0.2)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)(svgo@4.0.2)):
     dependencies:
-      '@jridgewell/trace-mapping': 0.3.31
       jest-worker: 27.5.1
-      schema-utils: 4.3.3
-      terser: 5.49.0
-      webpack: 5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)
+      schema-utils: 4.8.6(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)(svgo@4.0.2))
+      terser: 5.51.4
+      webpack: 5.113.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)(svgo@4.0.2)
     optionalDependencies:
       cssnano: 7.1.9(postcss@8.5.23)
       csso: 5.0.5
       esbuild: 0.28.1
       postcss: 8.5.23
+      svgo: 4.0.2
+
+  minimizer-webpack-plugin@5.16.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2)):
+    dependencies:
+      jest-worker: 27.5.1
+      schema-utils: 4.8.6(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))
+      terser: 5.51.4
+      webpack: 5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2)
+    optionalDependencies:
+      cssnano: 7.1.9(postcss@8.5.34)
+      csso: 5.0.5
+      esbuild: 0.28.1
+      postcss: 8.5.34
+      svgo: 4.0.2
 
   motion-dom@13.0.0:
     dependencies:
@@ -6286,7 +6480,7 @@ snapshots:
   motion@13.0.0(react@19.2.8):
     dependencies:
       framer-motion: 13.2.0(react@19.2.8)
-      tslib: 2.8.1
+      tslib: 2.9.1
     optionalDependencies:
       react: 19.2.8
 
@@ -6300,7 +6494,7 @@ snapshots:
 
   nanoid@3.3.16: {}
 
-  neo-async@2.6.2: {}
+  nanoid@3.3.20: {}
 
   node-addon-api@7.1.1:
     optional: true
@@ -6369,6 +6563,13 @@ snapshots:
       postcss-selector-parser: 7.1.4
       postcss-value-parser: 4.2.0
 
+  postcss-calc@10.1.1(postcss@8.5.34):
+    dependencies:
+      postcss: 8.5.34
+      postcss-selector-parser: 7.1.4
+      postcss-value-parser: 4.2.0
+    optional: true
+
   postcss-colormin@7.0.10(postcss@8.5.23):
     dependencies:
       '@colordx/core': 5.5.0
@@ -6377,28 +6578,65 @@ snapshots:
       postcss: 8.5.23
       postcss-value-parser: 4.2.0
 
+  postcss-colormin@7.0.10(postcss@8.5.34):
+    dependencies:
+      '@colordx/core': 5.5.0
+      browserslist: 4.28.7
+      caniuse-api: 3.0.0
+      postcss: 8.5.34
+      postcss-value-parser: 4.2.0
+    optional: true
+
   postcss-convert-values@7.0.12(postcss@8.5.23):
     dependencies:
       browserslist: 4.28.7
       postcss: 8.5.23
       postcss-value-parser: 4.2.0
 
+  postcss-convert-values@7.0.12(postcss@8.5.34):
+    dependencies:
+      browserslist: 4.28.7
+      postcss: 8.5.34
+      postcss-value-parser: 4.2.0
+    optional: true
+
   postcss-discard-comments@7.0.8(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
       postcss-selector-parser: 7.1.4
 
+  postcss-discard-comments@7.0.8(postcss@8.5.34):
+    dependencies:
+      postcss: 8.5.34
+      postcss-selector-parser: 7.1.4
+    optional: true
+
   postcss-discard-duplicates@7.0.4(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
+
+  postcss-discard-duplicates@7.0.4(postcss@8.5.34):
+    dependencies:
+      postcss: 8.5.34
+    optional: true
 
   postcss-discard-empty@7.0.3(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
 
+  postcss-discard-empty@7.0.3(postcss@8.5.34):
+    dependencies:
+      postcss: 8.5.34
+    optional: true
+
   postcss-discard-overridden@7.0.3(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
+
+  postcss-discard-overridden@7.0.3(postcss@8.5.34):
+    dependencies:
+      postcss: 8.5.34
+    optional: true
 
   postcss-import@15.1.0(postcss@8.5.23):
     dependencies:
@@ -6425,6 +6663,13 @@ snapshots:
       postcss-value-parser: 4.2.0
       stylehacks: 7.0.11(postcss@8.5.23)
 
+  postcss-merge-longhand@7.0.7(postcss@8.5.34):
+    dependencies:
+      postcss: 8.5.34
+      postcss-value-parser: 4.2.0
+      stylehacks: 7.0.11(postcss@8.5.34)
+    optional: true
+
   postcss-merge-rules@7.0.11(postcss@8.5.23):
     dependencies:
       browserslist: 4.28.7
@@ -6433,10 +6678,25 @@ snapshots:
       postcss: 8.5.23
       postcss-selector-parser: 7.1.4
 
+  postcss-merge-rules@7.0.11(postcss@8.5.34):
+    dependencies:
+      browserslist: 4.28.7
+      caniuse-api: 3.0.0
+      cssnano-utils: 5.0.3(postcss@8.5.34)
+      postcss: 8.5.34
+      postcss-selector-parser: 7.1.4
+    optional: true
+
   postcss-minify-font-values@7.0.3(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
       postcss-value-parser: 4.2.0
+
+  postcss-minify-font-values@7.0.3(postcss@8.5.34):
+    dependencies:
+      postcss: 8.5.34
+      postcss-value-parser: 4.2.0
+    optional: true
 
   postcss-minify-gradients@7.0.5(postcss@8.5.23):
     dependencies:
@@ -6445,12 +6705,28 @@ snapshots:
       postcss: 8.5.23
       postcss-value-parser: 4.2.0
 
+  postcss-minify-gradients@7.0.5(postcss@8.5.34):
+    dependencies:
+      '@colordx/core': 5.5.0
+      cssnano-utils: 5.0.3(postcss@8.5.34)
+      postcss: 8.5.34
+      postcss-value-parser: 4.2.0
+    optional: true
+
   postcss-minify-params@7.0.9(postcss@8.5.23):
     dependencies:
       browserslist: 4.28.7
       cssnano-utils: 5.0.3(postcss@8.5.23)
       postcss: 8.5.23
       postcss-value-parser: 4.2.0
+
+  postcss-minify-params@7.0.9(postcss@8.5.34):
+    dependencies:
+      browserslist: 4.28.7
+      cssnano-utils: 5.0.3(postcss@8.5.34)
+      postcss: 8.5.34
+      postcss-value-parser: 4.2.0
+    optional: true
 
   postcss-minify-selectors@7.1.2(postcss@8.5.23):
     dependencies:
@@ -6459,6 +6735,15 @@ snapshots:
       cssesc: 3.0.0
       postcss: 8.5.23
       postcss-selector-parser: 7.1.4
+
+  postcss-minify-selectors@7.1.2(postcss@8.5.34):
+    dependencies:
+      browserslist: 4.28.7
+      caniuse-api: 3.0.0
+      cssesc: 3.0.0
+      postcss: 8.5.34
+      postcss-selector-parser: 7.1.4
+    optional: true
 
   postcss-nested@6.2.0(postcss@8.5.23):
     dependencies:
@@ -6469,30 +6754,65 @@ snapshots:
     dependencies:
       postcss: 8.5.23
 
+  postcss-normalize-charset@7.0.3(postcss@8.5.34):
+    dependencies:
+      postcss: 8.5.34
+    optional: true
+
   postcss-normalize-display-values@7.0.3(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
       postcss-value-parser: 4.2.0
+
+  postcss-normalize-display-values@7.0.3(postcss@8.5.34):
+    dependencies:
+      postcss: 8.5.34
+      postcss-value-parser: 4.2.0
+    optional: true
 
   postcss-normalize-positions@7.0.4(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
       postcss-value-parser: 4.2.0
 
+  postcss-normalize-positions@7.0.4(postcss@8.5.34):
+    dependencies:
+      postcss: 8.5.34
+      postcss-value-parser: 4.2.0
+    optional: true
+
   postcss-normalize-repeat-style@7.0.4(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
       postcss-value-parser: 4.2.0
+
+  postcss-normalize-repeat-style@7.0.4(postcss@8.5.34):
+    dependencies:
+      postcss: 8.5.34
+      postcss-value-parser: 4.2.0
+    optional: true
 
   postcss-normalize-string@7.0.3(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
       postcss-value-parser: 4.2.0
 
+  postcss-normalize-string@7.0.3(postcss@8.5.34):
+    dependencies:
+      postcss: 8.5.34
+      postcss-value-parser: 4.2.0
+    optional: true
+
   postcss-normalize-timing-functions@7.0.3(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
       postcss-value-parser: 4.2.0
+
+  postcss-normalize-timing-functions@7.0.3(postcss@8.5.34):
+    dependencies:
+      postcss: 8.5.34
+      postcss-value-parser: 4.2.0
+    optional: true
 
   postcss-normalize-unicode@7.0.9(postcss@8.5.23):
     dependencies:
@@ -6500,15 +6820,34 @@ snapshots:
       postcss: 8.5.23
       postcss-value-parser: 4.2.0
 
+  postcss-normalize-unicode@7.0.9(postcss@8.5.34):
+    dependencies:
+      browserslist: 4.28.7
+      postcss: 8.5.34
+      postcss-value-parser: 4.2.0
+    optional: true
+
   postcss-normalize-url@7.0.3(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
       postcss-value-parser: 4.2.0
 
+  postcss-normalize-url@7.0.3(postcss@8.5.34):
+    dependencies:
+      postcss: 8.5.34
+      postcss-value-parser: 4.2.0
+    optional: true
+
   postcss-normalize-whitespace@7.0.3(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
       postcss-value-parser: 4.2.0
+
+  postcss-normalize-whitespace@7.0.3(postcss@8.5.34):
+    dependencies:
+      postcss: 8.5.34
+      postcss-value-parser: 4.2.0
+    optional: true
 
   postcss-ordered-values@7.0.4(postcss@8.5.23):
     dependencies:
@@ -6516,16 +6855,36 @@ snapshots:
       postcss: 8.5.23
       postcss-value-parser: 4.2.0
 
+  postcss-ordered-values@7.0.4(postcss@8.5.34):
+    dependencies:
+      cssnano-utils: 5.0.3(postcss@8.5.34)
+      postcss: 8.5.34
+      postcss-value-parser: 4.2.0
+    optional: true
+
   postcss-reduce-initial@7.0.9(postcss@8.5.23):
     dependencies:
       browserslist: 4.28.7
       caniuse-api: 3.0.0
       postcss: 8.5.23
 
+  postcss-reduce-initial@7.0.9(postcss@8.5.34):
+    dependencies:
+      browserslist: 4.28.7
+      caniuse-api: 3.0.0
+      postcss: 8.5.34
+    optional: true
+
   postcss-reduce-transforms@7.0.3(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
       postcss-value-parser: 4.2.0
+
+  postcss-reduce-transforms@7.0.3(postcss@8.5.34):
+    dependencies:
+      postcss: 8.5.34
+      postcss-value-parser: 4.2.0
+    optional: true
 
   postcss-selector-parser@6.1.4:
     dependencies:
@@ -6543,10 +6902,23 @@ snapshots:
       postcss-value-parser: 4.2.0
       svgo: 4.0.2
 
+  postcss-svgo@7.1.3(postcss@8.5.34):
+    dependencies:
+      postcss: 8.5.34
+      postcss-value-parser: 4.2.0
+      svgo: 4.0.2
+    optional: true
+
   postcss-unique-selectors@7.0.7(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
       postcss-selector-parser: 7.1.4
+
+  postcss-unique-selectors@7.0.7(postcss@8.5.34):
+    dependencies:
+      postcss: 8.5.34
+      postcss-selector-parser: 7.1.4
+    optional: true
 
   postcss-value-parser@4.2.0: {}
 
@@ -6555,6 +6927,12 @@ snapshots:
       nanoid: 3.3.16
       picocolors: 1.1.1
       source-map-js: 1.2.1
+
+  postcss@8.5.34:
+    dependencies:
+      nanoid: 3.3.20
+      picocolors: 1.1.1
+      source-map-js: 1.3.0
 
   punycode.js@2.3.1: {}
 
@@ -6643,18 +7021,21 @@ snapshots:
       '@rollup/rollup-win32-x64-msvc': 4.62.2
       fsevents: 2.3.3
 
-  rsbuild-plugin-dts@1.0.1(@rsbuild/core@2.2.6)(typescript@7.0.2):
+  rsbuild-plugin-dts@1.1.2(@rsbuild/core@2.3.10)(typescript@7.0.2):
     dependencies:
-      '@ast-grep/napi': 0.45.3
-      '@rsbuild/core': 2.2.6
+      '@rsbuild/core': 2.3.10
+      '@swc-next/parser': 0.10.1
+      '@swc-next/walker': 0.10.1
     optionalDependencies:
       typescript: 7.0.2
+    transitivePeerDependencies:
+      - '@swc-next/parser-binding-wasm'
 
-  rsbuild-plugin-tailwindcss@0.2.4(@rsbuild/core@2.2.4)(tailwindcss@3.4.19):
+  rsbuild-plugin-tailwindcss@0.2.4(@rsbuild/core@2.3.10)(tailwindcss@3.4.19):
     dependencies:
       tailwindcss: 3.4.19
     optionalDependencies:
-      '@rsbuild/core': 2.2.4
+      '@rsbuild/core': 2.3.10
 
   run-parallel@1.2.0:
     dependencies:
@@ -6683,65 +7064,65 @@ snapshots:
       es-errors: 1.3.0
       is-regex: 1.2.1
 
-  sass-embedded-all-unknown@1.104.1:
+  sass-embedded-all-unknown@1.108.2:
     dependencies:
-      sass: 1.104.1
+      sass: 1.108.2
     optional: true
 
-  sass-embedded-android-arm64@1.104.1:
+  sass-embedded-android-arm64@1.108.2:
     optional: true
 
-  sass-embedded-android-arm@1.104.1:
+  sass-embedded-android-arm@1.108.2:
     optional: true
 
-  sass-embedded-android-riscv64@1.104.1:
+  sass-embedded-android-riscv64@1.108.2:
     optional: true
 
-  sass-embedded-android-x64@1.104.1:
+  sass-embedded-android-x64@1.108.2:
     optional: true
 
-  sass-embedded-darwin-arm64@1.104.1:
+  sass-embedded-darwin-arm64@1.108.2:
     optional: true
 
-  sass-embedded-darwin-x64@1.104.1:
+  sass-embedded-darwin-x64@1.108.2:
     optional: true
 
-  sass-embedded-linux-arm64@1.104.1:
+  sass-embedded-linux-arm64@1.108.2:
     optional: true
 
-  sass-embedded-linux-arm@1.104.1:
+  sass-embedded-linux-arm@1.108.2:
     optional: true
 
-  sass-embedded-linux-musl-arm64@1.104.1:
+  sass-embedded-linux-musl-arm64@1.108.2:
     optional: true
 
-  sass-embedded-linux-musl-arm@1.104.1:
+  sass-embedded-linux-musl-arm@1.108.2:
     optional: true
 
-  sass-embedded-linux-musl-riscv64@1.104.1:
+  sass-embedded-linux-musl-riscv64@1.108.2:
     optional: true
 
-  sass-embedded-linux-musl-x64@1.104.1:
+  sass-embedded-linux-musl-x64@1.108.2:
     optional: true
 
-  sass-embedded-linux-riscv64@1.104.1:
+  sass-embedded-linux-riscv64@1.108.2:
     optional: true
 
-  sass-embedded-linux-x64@1.104.1:
+  sass-embedded-linux-x64@1.108.2:
     optional: true
 
-  sass-embedded-unknown-all@1.104.1:
+  sass-embedded-unknown-all@1.108.2:
     dependencies:
-      sass: 1.104.1
+      sass: 1.108.2
     optional: true
 
-  sass-embedded-win32-arm64@1.104.1:
+  sass-embedded-win32-arm64@1.108.2:
     optional: true
 
-  sass-embedded-win32-x64@1.104.1:
+  sass-embedded-win32-x64@1.108.2:
     optional: true
 
-  sass-embedded@1.104.1:
+  sass-embedded@1.108.2:
     dependencies:
       '@bufbuild/protobuf': 2.15.0
       colorjs.io: 0.7.1
@@ -6751,26 +7132,26 @@ snapshots:
       sync-child-process: 1.0.2
       varint: 6.0.0
     optionalDependencies:
-      sass-embedded-all-unknown: 1.104.1
-      sass-embedded-android-arm: 1.104.1
-      sass-embedded-android-arm64: 1.104.1
-      sass-embedded-android-riscv64: 1.104.1
-      sass-embedded-android-x64: 1.104.1
-      sass-embedded-darwin-arm64: 1.104.1
-      sass-embedded-darwin-x64: 1.104.1
-      sass-embedded-linux-arm: 1.104.1
-      sass-embedded-linux-arm64: 1.104.1
-      sass-embedded-linux-musl-arm: 1.104.1
-      sass-embedded-linux-musl-arm64: 1.104.1
-      sass-embedded-linux-musl-riscv64: 1.104.1
-      sass-embedded-linux-musl-x64: 1.104.1
-      sass-embedded-linux-riscv64: 1.104.1
-      sass-embedded-linux-x64: 1.104.1
-      sass-embedded-unknown-all: 1.104.1
-      sass-embedded-win32-arm64: 1.104.1
-      sass-embedded-win32-x64: 1.104.1
+      sass-embedded-all-unknown: 1.108.2
+      sass-embedded-android-arm: 1.108.2
+      sass-embedded-android-arm64: 1.108.2
+      sass-embedded-android-riscv64: 1.108.2
+      sass-embedded-android-x64: 1.108.2
+      sass-embedded-darwin-arm64: 1.108.2
+      sass-embedded-darwin-x64: 1.108.2
+      sass-embedded-linux-arm: 1.108.2
+      sass-embedded-linux-arm64: 1.108.2
+      sass-embedded-linux-musl-arm: 1.108.2
+      sass-embedded-linux-musl-arm64: 1.108.2
+      sass-embedded-linux-musl-riscv64: 1.108.2
+      sass-embedded-linux-musl-x64: 1.108.2
+      sass-embedded-linux-riscv64: 1.108.2
+      sass-embedded-linux-x64: 1.108.2
+      sass-embedded-unknown-all: 1.108.2
+      sass-embedded-win32-arm64: 1.108.2
+      sass-embedded-win32-x64: 1.108.2
 
-  sass@1.104.1:
+  sass@1.108.2:
     dependencies:
       chokidar: 5.0.0
       immutable: 5.1.9
@@ -6787,6 +7168,24 @@ snapshots:
       ajv: 8.20.0
       ajv-formats: 2.1.1(ajv@8.20.0)
       ajv-keywords: 5.1.0(ajv@8.20.0)
+
+  schema-utils@4.8.6(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)(svgo@4.0.2)):
+    dependencies:
+      '@types/json-schema': 7.0.15
+      ajv: 8.20.0
+      ajv-formats: 3.0.1(ajv@8.20.0)
+      ajv-keywords: 5.1.0(ajv@8.20.0)
+    optionalDependencies:
+      webpack: 5.113.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)(svgo@4.0.2)
+
+  schema-utils@4.8.6(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2)):
+    dependencies:
+      '@types/json-schema': 7.0.15
+      ajv: 8.20.0
+      ajv-formats: 3.0.1(ajv@8.20.0)
+      ajv-keywords: 5.1.0(ajv@8.20.0)
+    optionalDependencies:
+      webpack: 5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2)
 
   semver@6.3.1: {}
 
@@ -6852,6 +7251,8 @@ snapshots:
 
   source-map-js@1.2.1: {}
 
+  source-map-js@1.3.0: {}
+
   source-map-support@0.5.21:
     dependencies:
       buffer-from: 1.1.2
@@ -6859,7 +7260,7 @@ snapshots:
 
   source-map@0.6.1: {}
 
-  source-map@0.7.6: {}
+  source-map@0.8.0: {}
 
   stackback@0.0.2: {}
 
@@ -6904,6 +7305,13 @@ snapshots:
       postcss: 8.5.23
       postcss-selector-parser: 7.1.4
 
+  stylehacks@7.0.11(postcss@8.5.34):
+    dependencies:
+      browserslist: 4.28.7
+      postcss: 8.5.34
+      postcss-selector-parser: 7.1.4
+    optional: true
+
   sucrase@3.35.1:
     dependencies:
       '@jridgewell/gen-mapping': 0.3.13
@@ -6940,7 +7348,7 @@ snapshots:
 
   sync-message-port@1.2.0: {}
 
-  tailwind-merge@3.6.0: {}
+  tailwind-merge@3.7.3: {}
 
   tailwindcss@3.4.19:
     dependencies:
@@ -6972,7 +7380,9 @@ snapshots:
 
   tapable@2.3.3: {}
 
-  terser@5.49.0:
+  tapable@2.3.6: {}
+
+  terser@5.51.4:
     dependencies:
       '@jridgewell/source-map': 0.3.11
       acorn: 8.17.0
@@ -7013,6 +7423,8 @@ snapshots:
   ts-interface-checker@0.1.13: {}
 
   tslib@2.8.1: {}
+
+  tslib@2.9.1: {}
 
   typed-array-buffer@1.0.3:
     dependencies:
@@ -7081,6 +7493,8 @@ snapshots:
 
   undici-types@7.18.2: {}
 
+  undici-types@7.24.6: {}
+
   update-browserslist-db@1.2.3(browserslist@4.28.7):
     dependencies:
       browserslist: 4.28.7
@@ -7091,13 +7505,13 @@ snapshots:
 
   varint@6.0.0: {}
 
-  vite-node@3.2.4(@types/node@24.13.2)(jiti@1.21.7)(sass-embedded@1.104.1)(sass@1.104.1)(supports-color@8.1.1)(terser@5.49.0):
+  vite-node@3.2.4(@types/node@24.19.4)(jiti@1.21.7)(sass-embedded@1.108.2)(sass@1.108.2)(supports-color@8.1.1)(terser@5.51.4):
     dependencies:
       cac: 6.7.14
       debug: 4.4.3(supports-color@8.1.1)
       es-module-lexer: 1.7.0
       pathe: 2.0.3
-      vite: 7.3.6(@types/node@24.13.2)(jiti@1.21.7)(sass-embedded@1.104.1)(sass@1.104.1)(terser@5.49.0)
+      vite: 7.3.6(@types/node@24.19.4)(jiti@1.21.7)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.51.4)
     transitivePeerDependencies:
       - '@types/node'
       - jiti
@@ -7112,7 +7526,7 @@ snapshots:
       - tsx
       - yaml
 
-  vite@7.3.6(@types/node@24.13.2)(jiti@1.21.7)(sass-embedded@1.104.1)(sass@1.104.1)(terser@5.49.0):
+  vite@7.3.6(@types/node@24.19.4)(jiti@1.21.7)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.51.4):
     dependencies:
       esbuild: 0.28.1
       fdir: 6.5.0(picomatch@4.0.5)
@@ -7121,18 +7535,18 @@ snapshots:
       rollup: 4.62.2
       tinyglobby: 0.2.17
     optionalDependencies:
-      '@types/node': 24.13.2
+      '@types/node': 24.19.4
       fsevents: 2.3.3
       jiti: 1.21.7
-      sass: 1.104.1
-      sass-embedded: 1.104.1
-      terser: 5.49.0
+      sass: 1.108.2
+      sass-embedded: 1.108.2
+      terser: 5.51.4
 
-  vitest@3.2.6(@types/node@24.13.2)(jiti@1.21.7)(sass-embedded@1.104.1)(sass@1.104.1)(supports-color@8.1.1)(terser@5.49.0):
+  vitest@3.2.6(@types/node@24.19.4)(jiti@1.21.7)(sass-embedded@1.108.2)(sass@1.108.2)(supports-color@8.1.1)(terser@5.51.4):
     dependencies:
       '@types/chai': 5.2.3
       '@vitest/expect': 3.2.6
-      '@vitest/mocker': 3.2.6(vite@7.3.6(@types/node@24.13.2)(jiti@1.21.7)(sass-embedded@1.104.1)(sass@1.104.1)(terser@5.49.0))
+      '@vitest/mocker': 3.2.6(vite@7.3.6(@types/node@24.19.4)(jiti@1.21.7)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.51.4))
       '@vitest/pretty-format': 3.2.7
       '@vitest/runner': 3.2.6
       '@vitest/snapshot': 3.2.6
@@ -7150,11 +7564,11 @@ snapshots:
       tinyglobby: 0.2.17
       tinypool: 1.1.1
       tinyrainbow: 2.0.0
-      vite: 7.3.6(@types/node@24.13.2)(jiti@1.21.7)(sass-embedded@1.104.1)(sass@1.104.1)(terser@5.49.0)
-      vite-node: 3.2.4(@types/node@24.13.2)(jiti@1.21.7)(sass-embedded@1.104.1)(sass@1.104.1)(supports-color@8.1.1)(terser@5.49.0)
+      vite: 7.3.6(@types/node@24.19.4)(jiti@1.21.7)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.51.4)
+      vite-node: 3.2.4(@types/node@24.19.4)(jiti@1.21.7)(sass-embedded@1.108.2)(sass@1.108.2)(supports-color@8.1.1)(terser@5.51.4)
       why-is-node-running: 2.3.0
     optionalDependencies:
-      '@types/node': 24.13.2
+      '@types/node': 24.19.4
     transitivePeerDependencies:
       - jiti
       - less
@@ -7171,36 +7585,33 @@ snapshots:
 
   wasm-feature-detect@1.8.0: {}
 
-  watchpack@2.5.2:
+  watchpack@2.6.4:
     dependencies:
       graceful-fs: 4.2.11
 
-  webpack-sources@3.5.1: {}
+  webpack-sources@3.7.1: {}
 
-  webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23):
+  webpack@5.113.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)(svgo@4.0.2):
     dependencies:
       '@types/estree': 1.0.9
       '@types/json-schema': 7.0.15
       '@webassemblyjs/ast': 1.14.1
       '@webassemblyjs/wasm-edit': 1.14.1
       '@webassemblyjs/wasm-parser': 1.14.1
-      acorn: 8.17.0
       browserslist: 4.28.7
       chrome-trace-event: 1.0.4
-      enhanced-resolve: 5.24.3
-      es-module-lexer: 2.3.1
-      eslint-scope: 5.1.1
+      enhanced-resolve: 5.27.2
       events: 3.3.0
       graceful-fs: 4.2.11
       mime-db: 1.54.0
-      minimizer-webpack-plugin: 5.6.1(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)(webpack@5.109.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23))
-      neo-async: 2.6.2
-      schema-utils: 4.3.3
-      tapable: 2.3.3
-      watchpack: 2.5.2
-      webpack-sources: 3.5.1
+      minimizer-webpack-plugin: 5.16.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)(svgo@4.0.2)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)(svgo@4.0.2))
+      schema-utils: 4.8.6(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.23))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.23)(svgo@4.0.2))
+      tapable: 2.3.6
+      watchpack: 2.6.4
+      webpack-sources: 3.7.1
     transitivePeerDependencies:
       - '@minify-html/node'
+      - '@napi-rs/image'
       - '@swc/core'
       - '@swc/css'
       - '@swc/html'
@@ -7209,8 +7620,47 @@ snapshots:
       - csso
       - esbuild
       - html-minifier-terser
+      - imagemin
       - lightningcss
       - postcss
+      - sharp
+      - svgo
+      - uglify-js
+
+  webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2):
+    dependencies:
+      '@types/estree': 1.0.9
+      '@types/json-schema': 7.0.15
+      '@webassemblyjs/ast': 1.14.1
+      '@webassemblyjs/wasm-edit': 1.14.1
+      '@webassemblyjs/wasm-parser': 1.14.1
+      browserslist: 4.28.7
+      chrome-trace-event: 1.0.4
+      enhanced-resolve: 5.27.2
+      events: 3.3.0
+      graceful-fs: 4.2.11
+      mime-db: 1.54.0
+      minimizer-webpack-plugin: 5.16.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2)(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))
+      schema-utils: 4.8.6(webpack@5.113.0(cssnano@7.1.9(postcss@8.5.34))(csso@5.0.5)(esbuild@0.28.1)(postcss@8.5.34)(svgo@4.0.2))
+      tapable: 2.3.6
+      watchpack: 2.6.4
+      webpack-sources: 3.7.1
+    transitivePeerDependencies:
+      - '@minify-html/node'
+      - '@napi-rs/image'
+      - '@swc/core'
+      - '@swc/css'
+      - '@swc/html'
+      - clean-css
+      - cssnano
+      - csso
+      - esbuild
+      - html-minifier-terser
+      - imagemin
+      - lightningcss
+      - postcss
+      - sharp
+      - svgo
       - uglify-js
 
   which-boxed-primitive@1.1.1:

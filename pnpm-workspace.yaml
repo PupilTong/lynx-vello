@@ -19,7 +19,7 @@ minimumReleaseAgeExclude:
   - "@rsbuild/*"
   - "@rslib/*"
   - "@rstest/*"
-  - rsbuild-plugin-dts@1.0.1
+  - rsbuild-plugin-dts@1.1.2
 minimumReleaseAgeStrict: false
 
 catalog:
@@ -48,15 +48,18 @@ catalog:
   "@lynx-js/types": "4.2.1"
   "@lynx-js/web-core": "npm:@lynx-js/web-core-canary@0.26.4-canary-20261014-02b6e1d2"
   "@lynx-js/web-elements": "0.12.11"
-  "@rsbuild/core": "2.2.4"
-  "@types/node": "24.13.2"
+  "@rsbuild/core": "2.3.10"
+  # Node 24's types: CI runs Node 24 and the `engines` field of package.json
+  # allows ^22.18 || ^24, so the 25.x and 26.x types would describe APIs
+  # those runtimes lack.
+  "@types/node": "24.19.4"
   # The workspace compiler: every program is type-checked, and the bobcat-wasm
   # facade emitted, by TypeScript 7.
   typescript: "7.0.2"
 
 catalogs:
   rspack:
-    "@rspack/core": "2.2.4"
+    "@rspack/core": "2.3.7"
   # The examples the Explorer showcase opens, taken from the pkg.pr.new preview
   # of https://github.com/lynx-family/lynx-examples/pull/440 (web platform
   # bundles in the binary template), pinned to its head commit 74e8136 so the
