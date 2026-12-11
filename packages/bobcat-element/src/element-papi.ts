@@ -590,8 +590,12 @@ const BUBBLING_PHASE = 3;
  * registration order, which is firing order.
  *
  * On the handle, not in a map keyed by it — see the header's note on
- * QuickJS's `WeakMap` — so a registration can never be what keeps its
- * element alive: it dies with the handle, and nothing else reaches it.
+ * QuickJS's `WeakMap` — so a registration is not what keeps its element
+ * alive: it dies with the handle, and nothing else reaches it. The exception
+ * is a registration made with a `signal`: the removal it files on that
+ * signal holds the handle, which stays reachable from the signal until the
+ * listener is removed or the signal aborts ([`dropListener`] withdraws the
+ * removal on every path).
  */
 const listenersSymbol = Symbol("listeners");
 interface Registration {
@@ -2248,7 +2252,8 @@ function isPlaceholder(listNodeId: number, nodeId: number): boolean {
  * The handle of a list's placeholder that had none, minted as script is
  * handed it. From here on it is an ordinary handle: filed in the list's child
  * set while it is the list's child, and freed by a collection, as every
- * other handle is, once script and the list both let go of it.
+ * other handle is, once script and the list both let go of it and no
+ * listener registered on it with a `signal` holds it ([`listenersSymbol`]).
  */
 function mintPlaceholder(
   list: Handle,
@@ -2413,13 +2418,16 @@ function buildRevealedCell(event: DispatchedEvent): undefined {
  *
  * `componentAtIndex` appends a cell it builds (ReactLynx's `list.ts:202`)
  * and answers a reused one detached. A placeholder with a handle is replaced
- * by it (`replaceElement`) and disowned, so nothing holds it once script
- * lets go. One with none — the run [`fillAround`] builds, unless script was
- * handed it meanwhile, `componentAtIndex` included — has the cell inserted
- * before it and is freed at once ([`releasePlaceholder`]). Either way the
- * list's children keep their positions, with the cell where the placeholder
- * was, so a caller holding the list's children ([`listChildren`]) keeps
- * them in step by writing the sign at `index`.
+ * by it (`replaceElement`) and disowned, so once script lets go nothing holds
+ * it but a listener registered on it with a `signal`, which keeps it
+ * reachable from that signal until the listener is removed or the signal
+ * aborts ([`listenersSymbol`]). One with none — the run [`fillAround`]
+ * builds, unless script was handed it meanwhile, `componentAtIndex`
+ * included — has the cell inserted before it and is freed at once
+ * ([`releasePlaceholder`]). Either way the list's children keep their
+ * positions, with the cell where the placeholder was, so a caller holding
+ * the list's children ([`listChildren`]) keeps them in step by writing the
+ * sign at `index`.
  */
 function buildCell(
   list: Handle,

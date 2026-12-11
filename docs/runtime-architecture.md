@@ -1194,11 +1194,14 @@ collection, so a boot that grows a realm to 20 MB collects the whole heap
 about ten times. Both runtimes are built with the threshold at
 `BOOT_GC_THRESHOLD` (64 MiB, `main/quickjs.rs`) instead, and `ScriptRuntime`
 keeps it there until the boot ends: on `bobcat-main` when an MTS realm has
-booted (its boot module settled, which is after its first frame was
-published), on `bobcat-workers` when a BTS has marked `loadBackgroundEnd`
-(its entry evaluated). The boot's end owes one
-collection: the page reports it to `DeferredGc` beside its pending removals,
-so it waits for idle as they do, and the worker queues a
+booted (in the epilogue that finds its boot module settled,
+`Page::after_settles`: that is after a frame was published only if a painter
+had bound the view by that epilogue, whose `commit_if_dirty` publishes the
+held frame before the boot check, and otherwise the newest commit is still
+held and no frame has been published), on `bobcat-workers`
+when a BTS has marked `loadBackgroundEnd` (its entry evaluated). The boot's
+end owes one collection: the page reports it to `DeferredGc` beside its
+pending removals, so it waits for idle as they do, and the worker queues a
 `JobKind::GarbageCollect` job `DEFERRED_COLLECTION_DELAY` later, which a
 failure reports under `Scene::Collect`. The first collection that goes
 through `ScriptRuntime::run_gc` — the owed one, a removal-driven or safety

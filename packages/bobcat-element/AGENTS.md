@@ -250,8 +250,11 @@ DOM `NodeId` under a realm-local symbol (web-core's `uniqueIdSymbol` shape) —
 one object per element for its whole life, so every PAPI return of an element
 yields the same object and no handle is ever minted after the first. There is
 no `retain`: a future query member that has to answer with a handle for a node
-whose handle has died must fail loudly, and so must a dispatch whose target has
-none, since a connected element always has one. `parentComponentUniqueID` and
+whose handle has died must fail loudly. A dispatch does not fail on a step with
+no handle: a list's placeholder, the one connected element that may have none,
+is given its handle when it is the target (`firstHeldIndex`), and any other
+step this realm holds no handle for is skipped, a target whose handle has died
+included (`walkEvent`). `parentComponentUniqueID` and
 `__CreatePage`'s arguments are accepted for PAPI shape and unused. Collection
 is the only way a handle lets go of its element — web-core's model, where a
 swept `WeakRef` is what ends a wrapper. Every non-page handle is registered

@@ -2234,11 +2234,11 @@ consequential choice about whether to follow the spec or the quirk.
   `linear.css`'s common block and in the linear *item* rules, but in neither
   the `--lynx-display-toggle` list `defaultDisplayLinear` drives nor the
   `[lynx-default-overflow-visible="true"] x-view` escape, so a browser gives it
-  a row flex box that always clips whichever way the two switches are set. That
-  is the same shape of divergence `scroll-view` and `list` record above, and
-  for the same reason: a per-tag exception would have to be `!important`, which
-  [docs/style-assumptions.md](../style-assumptions.md) §D.15 forbids in this
-  sheet.
+  a row flex box that always clips whichever way the two switches are set.
+  `scroll-view` and `list` had the same shape of divergence until 2026-12-11,
+  when each took a layout mode of its own from its definition's `UsedDisplay`
+  (their entries below); the two blur-view tags have no such rule and follow
+  both switches as a view does.
 - **Almost every built-in component exposes a bespoke imperative JS method
   surface** (`invoke()`-based RPC: `scrollTo`, `getScrollInfo`,
   `setInputFilter`, `startAnimate`, etc.) instead of standard DOM
@@ -2313,9 +2313,10 @@ consequential choice about whether to follow the spec or the quirk.
 - **A `scroll-view` is a scroll container and an axis, and nothing else** —
   the UA sheet gives the tag the container block (border box, `display:
   linear`), the scrolling axis with its clipped cross axis, the matching main
-  axis in both display modes, and `enable-scroll="false"`. The rest of what
-  `scroll-view.css` carries is absent: fading edges, scrollbar visibility
-  (`enable-scrollbar`/`scroll-bar-enable`), scroll snapping
+  axis (`linear-direction`, which its linear layout reads, with
+  `flex-direction` set to the same value), and `enable-scroll="false"`. The
+  rest of what `scroll-view.css` carries is absent: fading edges, scrollbar
+  visibility (`enable-scrollbar`/`scroll-bar-enable`), scroll snapping
   (`item-snap`/`paging-enabled`), and the threshold-observer parts behind
   `scrolltoupper`/`scrolltolower`, which are not needed: since 2026-10-20 the
   component decides both events from the element's own `scroll` (the Lynx
@@ -2693,17 +2694,23 @@ consequential choice about whether to follow the spec or the quirk.
   2. *How the UA sheet selects it* — **decided (user, 2026-09-21):
      per-attribute UA `display` rules.** `list[list-type="waterfall"] { display: grid-lanes }` and
      `list[list-type="flow"] { display: grid }` are written as ordinary
-     declarations in `crates/bobcat-core/src/main/tree/list.rs`, so an author
-     `display` on the list overrides them — the UA sheet may not use
-     `!important` ([style-assumptions.md](../style-assumptions.md) §D.15),
-     and the one recorded exception to that was granted for a structural
-     invariant rather than for a default. It *is* a per-attribute exception to
-     the 2026-08-21 decision in the entry above, and deliberately so: that
-     decision is about which of `linear`/`flex` a container gets from
+     declarations in `crates/bobcat-core/src/main/tree/list.rs` — the UA
+     sheet may not use `!important`
+     ([style-assumptions.md](../style-assumptions.md) §D.15), whose
+     exceptions are for structural facts, not defaults. They were a
+     per-attribute exception to the 2026-08-21 decision, and deliberately so:
+     that decision was about which of `linear`/`flex` a container gets from
      `defaultDisplayLinear`, and a `list-type` is the author naming a layout
-     mode outright, the way `x-list.css:210-264` does. A list with no
-     `list-type` still takes the page-config display like every other
-     container. Recorded in
+     mode outright, the way `x-list.css:210-264` does. Since 2026-12-11 (user
+     ruling, the `list` entry above) the list's definition gives a
+     `UsedDisplay` that keeps `grid` and `grid-lanes` and lays every other
+     display but `none` and `contents` out linear, and the UA sheet writes
+     `list { display: linear }` outside the `defaultDisplayLinear` switch. An
+     author `display` reaches a list's layout only as `none`, `contents`,
+     `grid` or `grid-lanes`, and the switch does not reach it at all: an
+     author `display: flex` on a flow list gives a linear list, and a list
+     with no `list-type` and no author `display` lays out linear whichever
+     way the switch is set. Recorded in
      [style-assumptions.md](../style-assumptions.md) §19.
 
 - **`<viewpager>` (2026-09-28): the authored pager is the scroll container,
