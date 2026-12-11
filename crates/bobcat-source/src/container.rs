@@ -1009,7 +1009,7 @@ mod tests {
         let body = "\"use strict\";first();\nmodule.exports = second;";
         let expected = format!(
             "{MTS_CHUNK_PREAMBLE}const module = {{exports: {{}}}}; \
-             const exports = module.exports; (function () {{ {body}\n}})();\n\
+             const exports = module.exports; (function () {{ \"strip own source\"; {body}\n}})();\n\
              export default module.exports;"
         );
         for name in [

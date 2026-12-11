@@ -4584,6 +4584,16 @@ consequential choice about whether to follow the spec or the quirk.
   calls on every call, so its script also runs on every call. **A lazy container's section is a body too**, so
   MTS's `lynx.loadScript(key, {bundleName})` evaluates it once per realm on
   that thread as well.
+- **A function whose directive prologue holds `"strip own source"` has no
+  source text** (2026-12-12; the QuickJS fork's directive,
+  `crates/bobcat-source/src/page.rs` `CHUNK_SCOPE_OPEN`). A card body runs
+  in a function whose prologue holds that directive, so QuickJS keeps no
+  second copy of the body. The directive is QuickJS's, not the wrapper's:
+  a card function whose own prologue holds the same string gets the
+  native-code form from `Function.prototype.toString`, where a browser
+  returns its source text, as ECMA-262 asks for a function defined in
+  ECMAScript code. The functions a card defines without it keep their
+  source text.
 - **`lynx.fetchBundle` answers native's `{wait, then}` object, not web-core's
   Promise** — native's `ResponsePromise` (`lynx.cc` `FetchBundle`) is a host
   object with exactly `wait(seconds)` and `then(callback)`; `.then` returns

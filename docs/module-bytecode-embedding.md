@@ -97,6 +97,12 @@ instead (`bobcat_source::mts_entry_source` and `bts_module_source`, between
 declarations of those names shadow the imports rather than redeclare them in
 the module's scope, which is a `SyntaxError` (`docs/lynx-xml-template.md`); a
 converter that compiles those functions' output accepts the same scripts.
+That nested function's prologue holds `"strip own source"`, a directive of
+the pinned QuickJS fork (`vendor/quickjs/quickjs.h`), so the module's
+bytecode carries no copy of the script's text as that function's source. A
+function the script defines keeps its own source, for
+`Function.prototype.toString`, unless the runtime that compiles the module
+strips sources (`RuntimeOptions::strip_source`).
 
 An entry and a source script of the same container at one URL is
 `SourceError::ConflictingSection`; a path that occurs twice in the section is

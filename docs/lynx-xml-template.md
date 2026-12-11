@@ -573,8 +573,13 @@ already in scope, because the engine adds nothing to a script it loads:
 
 The preamble's bindings are the module's top level, and the body runs inside
 a function nested in it: `bobcat_source::CHUNK_SCOPE_OPEN`,
-`(function () { `, ends the preamble's line, and `CHUNK_SCOPE_CLOSE`, a line
-of its own reading `})();`, follows the body. Web-core runs both bodies
+`(function () { "strip own source"; `, ends the preamble's line, and
+`CHUNK_SCOPE_CLOSE`, a line of its own reading `})();`, follows the body.
+`"strip own source"` is a directive of the pinned QuickJS fork: the function
+whose directive prologue holds it keeps no copy of its source text, which
+here would be the whole body again, while every function the body defines
+keeps its own for `Function.prototype.toString`. A body's own leading
+`"use strict"` follows it in the same prologue. Web-core runs both bodies
 inside a function as well, the main-thread one in an IIFE
 (`MTS_CODE_WRAPPER_PREFIX` in `decode.worker.ts`) and the background one as
 `new Function(...paramNames, jsContent)` (`createChunkLoading.ts`). Either

@@ -68,7 +68,13 @@ compiles a source once, so the shim frees the text then, and a flag, not the
 text, says the source was answered. The text stays while the compile can
 still fail, a failed read of cached bytecode included, since such a read
 falls back to the text. A source the runtime registered keeps its text for
-every realm that compiles it.
+every realm that compiles it. Of the text, the compiled module keeps what
+QuickJS keeps per function: each function's own source, which
+`Function.prototype.toString` returns and `JS_WriteObject` writes into the
+bytecode, unless the runtime strips sources (`RuntimeOptions::strip_source`)
+or the function's directive prologue holds the pinned fork's
+`"strip own source"`, which drops that one function's source and no other's
+(`bobcat-source`'s `CHUNK_SCOPE_OPEN` holds it).
 
 **Bytecode of host-loaded scripts goes out and comes back in**
 (`docs/resource-cache-design.md`, "PR2"). The bridge compiles in two places

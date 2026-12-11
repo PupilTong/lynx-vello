@@ -24,7 +24,12 @@
 //! (`CHUNK_SCOPE_OPEN`), so the body's own declarations shadow those names
 //! rather than redeclare them, as in web-core's function wrappers; the body
 //! therefore cannot hold an `import` or `export` declaration or a top-level
-//! `await`. The engine itself accepts either shape: a module whose own top
+//! `await`. That function's prologue holds `"strip own source"`, a directive
+//! of the pinned `QuickJS` fork, because realms keep function source text for
+//! `Function.prototype.toString`, and the function's own text would be a
+//! second copy of the body, kept by the realm and by every cached bytecode of
+//! the module, that no script can reach; the functions the body defines keep
+//! theirs. The engine itself accepts either shape: a module whose own top
 //! level uses the preamble's names, as module bytecode from an embedder may
 //! be, is one too. A `main-thread` section is the module's default export
 //! because what `ReactLynx` calls is its value, an expression that declares
@@ -499,7 +504,7 @@ fn register_web_page(
     Ok(())
 }
 
-pub const CHUNK_SCOPE_OPEN: &str = "(function () { ";
+pub const CHUNK_SCOPE_OPEN: &str = "(function () { \"strip own source\"; ";
 
 pub const CHUNK_SCOPE_CLOSE: &str = "\n})();";
 
@@ -931,7 +936,8 @@ mod tests {
             module,
             format!(
                 "{}const module = {{exports: {{}}}}; const exports = module.exports; \
-                 (function () {{ module.exports = 21 * 2;\n}})();\nexport default module.exports;",
+                 (function () {{ \"strip own source\"; module.exports = 21 * 2;\n}})();\n\
+                 export default module.exports;",
                 bobcat_core::BTS_CHUNK_PREAMBLE
             )
         );
@@ -982,7 +988,8 @@ mod tests {
         assert!(section.starts_with(bobcat_core::MTS_CHUNK_PREAMBLE));
         assert!(
             section.ends_with(
-                "(function () { const a = 1; module.exports = a;\n})();\nexport default module.exports;"
+                "(function () { \"strip own source\"; const a = 1; module.exports = a;\n})();\n\
+                 export default module.exports;"
             ),
             "{section}"
         );
@@ -1180,6 +1187,75 @@ mod tests {
         );
         let page = PageSource::from_template_with_background(&input_url(), template).unwrap();
         boots_and_logs(&page, &resources(), "card declarations checked").await;
+    }
+
+    const SOURCES_CHECK: &str = r#"
+        function inner(a) { return a + 1; }
+        function outer() { return function nested() { return 2; }; }
+        class Shape { area() { return 0; } }
+        class Square extends Shape { constructor() { super(); this.side = 1; } }
+        const arrow = (x) => x * 2;
+        const texts = [inner, outer(), Shape, Square, arrow, Shape.prototype.area].map(String);
+        const expected = [
+            "function inner(a) { return a + 1; }",
+            "function nested() { return 2; }",
+            "class Shape { area() { return 0; } }",
+            "class Square extends Shape { constructor() { super(); this.side = 1; } }",
+            "(x) => x * 2",
+            "area() { return 0; }",
+        ];
+        if (texts.join("|") !== expected.join("|")) throw Error("sources: " + texts.join("|"));
+    "#;
+
+    #[tokio::test]
+    async fn functions_a_card_body_defines_keep_their_source_text() {
+        let mut template = crate::web::decode(&web_bundle(Some(&format!(
+            "\"use strict\";{SOURCES_CHECK}"
+        ))))
+        .unwrap();
+        template.manifest.insert(
+            "/app-service.js".into(),
+            format!(
+                "'card body'.length === 9 ? (globalThis.firstRan = true) : null;{SOURCES_CHECK}\
+                 if (globalThis.firstRan !== true) throw Error('the first statement did not run');\n\
+                 console.log('card body sources checked');"
+            ),
+        );
+        let page = PageSource::from_template_with_background(&input_url(), template).unwrap();
+        boots_and_logs(&page, &resources(), "card body sources checked").await;
+    }
+
+    #[test]
+    fn the_function_a_card_body_runs_in_keeps_no_copy_of_the_body() {
+        let runtime = quickjs_rust_bridge::Runtime::new().unwrap();
+        let realm = runtime.create_context().unwrap();
+        assert!(
+            !realm.strips_source(),
+            "the runtime keeps function sources, as a card realm's does"
+        );
+        let inner = "function inner() { return 1; }";
+        let comment = format!("/*{}*/", "x".repeat(64 << 10));
+        let body = |filler: &str| format!("\"use strict\";\n{filler}\n{inner}\ninner();");
+        for wrap in [mts_entry_source, bts_module_source] {
+            let compile = |body: &str| {
+                realm
+                    .compile_module_bytecode("app:///card.js", &wrap(body))
+                    .unwrap()
+            };
+            let (short, long) = (compile(&body("")), compile(&body(&comment)));
+            assert!(
+                long.len() < short.len() + 64,
+                "a {}-byte comment in the body grew its module's bytecode from {} to {} bytes",
+                comment.len(),
+                short.len(),
+                long.len()
+            );
+            assert!(
+                long.windows(inner.len())
+                    .any(|bytes| bytes == inner.as_bytes()),
+                "a function the body defines keeps its own source"
+            );
+        }
     }
 
     #[test]
