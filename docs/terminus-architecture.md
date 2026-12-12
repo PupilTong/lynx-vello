@@ -2781,18 +2781,6 @@ to with no declaration reaching it at all, while Lynx's `display: linear`
 default is a UA-sheet declaration this embedder cascades. The `lynx` feature also enables css-values-5 `if()` and the
 tree-counting functions `sibling-index()` / `sibling-count()`
 (`style/queries/if_condition.rs`, `style/custom_properties.rs`; scope in
-[style-assumptions.md](style-assumptions.md) §27). The fork's rule cache
-(`style/rule_cache.rs`, fork branch `perf/rule-cache-inline-reset`) keys an
-element whose style attribute declares reset longhands on the first rule node
-below that style attribute when every such declaration is a plain value (no
-CSS-wide keyword, no `var()`/`env()`/`attr()`/`if()`, no prioritary or logical
-longhand) and the only nodes above it are its own `!important` part and
-animations or transitions that declare no reset longhand; the element then
-takes the reset structs of an entry whose style attribute declared a subset of
-its own reset longhands and cascades its own again, so siblings that differ
-only in such inline values share the reset structs of their rules. A key holds
-at most eight entries. In a debug build, `STYLO_VERIFY_RULE_CACHE=1` runs every
-cascade that consulted the cache a second time without it and panics when the
-two styles differ. Confirm the tip with
+[style-assumptions.md](style-assumptions.md) §27). Confirm the tip with
 `git -C vendor/stylo rev-parse --short HEAD` before trusting this line — the
 gitlink moves and the prose does not.

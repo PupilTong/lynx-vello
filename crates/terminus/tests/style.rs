@@ -180,66 +180,6 @@ fn style_sharing_distinguishes_siblings_with_different_presentational_hints() {
 }
 
 #[test]
-fn siblings_differing_in_inline_reset_values_share_the_reset_structs_of_their_rules() {
-    let mut doc = document();
-    doc.add_stylesheet(
-        ".c { width: 15%; margin: 1px; border-width: 0; border-style: solid; }",
-        StylesheetOrigin::Author,
-    );
-    let root = doc.document_element().id();
-    let parent = doc.create_element("view", ());
-    doc.append_child(root, parent);
-    let children: Vec<NodeId> = (0..6)
-        .map(|_| {
-            let child = doc.create_element("view", ());
-            doc.add_class(child, "c");
-            doc.append_child(parent, child);
-            child
-        })
-        .collect();
-
-    for round in 0..2 {
-        let color = |index: usize| format!("rgb({round}, {index}, 7)");
-        for (index, &child) in children.iter().enumerate() {
-            doc.set_inline_style_declarations(child, [("background-color", color(index).as_str())]);
-        }
-        doc.layout();
-
-        let styles: Vec<_> = children
-            .iter()
-            .map(|&child| doc.get(child).unwrap().computed_style().unwrap())
-            .collect();
-        let first = &styles[0];
-        for (index, (style, &child)) in styles.iter().zip(&children).enumerate() {
-            assert!(
-                std::ptr::eq(first.get_border(), style.get_border()),
-                "{round} {index}"
-            );
-            assert!(
-                std::ptr::eq(first.get_position(), style.get_position()),
-                "{round} {index}"
-            );
-            assert!(
-                std::ptr::eq(first.get_margin(), style.get_margin()),
-                "{round} {index}"
-            );
-            let text = |property| doc.computed_style_text(child, property, false).unwrap();
-            assert_eq!(text("background-color"), color(index));
-            assert_eq!(text("width"), "15%");
-            assert_eq!(text("margin-left"), "1px");
-            assert_eq!(text("border-top-style"), "solid");
-            assert_eq!(text("border-top-width"), "0px");
-        }
-        for pair in styles.windows(2) {
-            assert!(!std::ptr::eq(
-                pair[0].get_background(),
-                pair[1].get_background()
-            ));
-        }
-    }
-}
-
-#[test]
 fn id_class_and_style_attributes_are_reflected_dom_state() {
     let mut doc = document();
     doc.add_stylesheet(
