@@ -1,0 +1,138 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 660" width="1120" height="660">
+  <defs>
+    <marker id="arrow-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+    </marker>
+    <marker id="arrow-cyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+    </marker>
+  </defs>
+
+  <!-- Opaque canvas background -->
+  <rect x="0" y="0" width="1120" height="660" fill="#0f172a"/>
+
+  <!-- Header -->
+  <text x="32" y="42" fill="#f8fafc" font-family="sans-serif" font-size="22" font-weight="700">AFTER: Terminus Segmented W3C Event Walk &amp; Unified Post-Commit Barrier</text>
+  <text x="32" y="66" fill="#94a3b8" font-family="sans-serif" font-size="13">W3C phase-interleaved HostSegments with 1-call fast path, bidirectional stopPropagation, O(1) HAS_LISTENERS pruning, and HTML §8.1.7.2 barrier</text>
+
+  <!-- Unchanged boundary banner -->
+  <rect x="32" y="84" width="1056" height="40" rx="8" fill="#1e293b" stroke="#475569" stroke-width="1.5"/>
+  <text x="48" y="109" fill="#cbd5e1" font-family="sans-serif" font-size="13" font-weight="600">Unchanged Boundary:</text>
+  <text x="198" y="109" fill="#94a3b8" font-family="sans-serif" font-size="12.5">Painter hit-test &amp; direct zero-wait scroll (InputEvent::default_prevented)  |  Lynx JS events keep no preventDefault() (2026-08-17 ruling)</text>
+
+  <!-- Section 1: Segmented W3C Event Walk -->
+  <rect x="32" y="142" width="710" height="310" rx="10" fill="#0d1f2d" stroke="#34d399" stroke-width="2"/>
+  <circle cx="52" cy="164" r="13" fill="#059669"/>
+  <text x="52" y="169" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="13" font-weight="700">1</text>
+  <text x="74" y="169" fill="#6ee7b7" font-family="sans-serif" font-size="15" font-weight="700">W3C Phase-Interleaved Segmented Walk (terminus::Document::advance_segment)</text>
+
+  <!-- Terminus driver box -->
+  <rect x="52" y="188" width="218" height="128" rx="8" fill="#1e293b" stroke="#38bdf8" stroke-width="1.5"/>
+  <text x="66" y="210" fill="#7dd3fc" font-family="monospace" font-size="12" font-weight="700">advance_segment(&amp;walk)</text>
+  <text x="66" y="230" fill="#e2e8f0" font-family="sans-serif" font-size="11.5">Coalesces contiguous single-key</text>
+  <text x="66" y="246" fill="#e2e8f0" font-family="sans-serif" font-size="11.5">steps (pre-filtered by listener)</text>
+  <text x="66" y="264" fill="#6ee7b7" font-family="sans-serif" font-size="11.5">Common 1-realm case = 1 FFI call</text>
+  <text x="66" y="282" fill="#fde68a" font-family="sans-serif" font-size="11.5">Inline Rust CustomElement hooks</text>
+  <text x="66" y="298" fill="#fde68a" font-family="sans-serif" font-size="11.5">at their exact W3C path step</text>
+
+  <!-- Forward arrows: Seg 1 -> Rust/Card -> Seg 2 -->
+  <line x1="270" y1="224" x2="306" y2="224" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)"/>
+
+  <rect x="310" y="188" width="194" height="128" rx="8" fill="#1e293b" stroke="#34d399" stroke-width="1.5"/>
+  <text x="324" y="209" fill="#6ee7b7" font-family="sans-serif" font-size="12" font-weight="700">Segment(s): Capture -&gt; Bubble</text>
+  <text x="324" y="228" fill="#e2e8f0" font-family="monospace" font-size="11">Page cap -&gt; Rust cap -&gt;</text>
+  <text x="324" y="244" fill="#e2e8f0" font-family="monospace" font-size="11">Card cap/tgt/bub -&gt;</text>
+  <text x="324" y="260" fill="#e2e8f0" font-family="monospace" font-size="11">Rust bub -&gt; Page bub</text>
+  <text x="324" y="280" fill="#7dd3fc" font-family="sans-serif" font-size="11">dispatchStack[depth] reuses 1</text>
+  <text x="324" y="296" fill="#7dd3fc" font-family="sans-serif" font-size="11">DispatchedEvent across splits</text>
+
+  <!-- Return bitmask arrow back to EventWalk -->
+  <line x1="504" y1="224" x2="536" y2="224" stroke="#fbbf24" stroke-width="2" marker-end="url(#arrow-amber)"/>
+
+  <!-- JS Outcome & Replan box -->
+  <rect x="540" y="188" width="184" height="128" rx="8" fill="#1e293b" stroke="#fbbf24" stroke-width="1.8"/>
+  <text x="554" y="209" fill="#fde68a" font-family="monospace" font-size="11.5" font-weight="700">JS Outcome Bitmask</text>
+  <text x="554" y="229" fill="#e2e8f0" font-family="monospace" font-size="11">1: OUTCOME_STOPPED</text>
+  <text x="554" y="246" fill="#e2e8f0" font-family="monospace" font-size="11">2: OUTCOME_IMMEDIATE</text>
+  <text x="554" y="263" fill="#e2e8f0" font-family="monospace" font-size="11">4|(i&lt;&lt;3): REPLAN</text>
+  <text x="554" y="283" fill="#fde68a" font-family="sans-serif" font-size="11">Crosses JS &lt;-&gt; Rust &amp;</text>
+  <text x="554" y="299" fill="#fde68a" font-family="sans-serif" font-size="11">frame realm boundaries</text>
+
+  <!-- Bottom detail bar inside section 1 -->
+  <rect x="52" y="332" width="672" height="104" rx="8" fill="#1e293b" stroke="#38bdf8" stroke-width="1.5"/>
+  <text x="68" y="354" fill="#7dd3fc" font-family="monospace" font-size="12" font-weight="700">Protocol Invariants &amp; Post-Path Global Phase</text>
+  <text x="68" y="375" fill="#e2e8f0" font-family="sans-serif" font-size="11.5">• Target pairs (candidateId, parentId) from Node::parent_id fix handleless &lt;list&gt; placeholders across shadow &lt;slot&gt;.</text>
+  <text x="68" y="394" fill="#e2e8f0" font-family="sans-serif" font-size="11.5">• Same-node stop_propagation allows sibling listeners on the same (node, phase); stop_immediate suppresses them.</text>
+  <text x="68" y="413" fill="#e2e8f0" font-family="sans-serif" font-size="11.5">• Mid-dispatch new path-phase add triggers walk.rewind_after(i); post-path Lynx global-bindEvent skips failed realms.</text>
+  <text x="68" y="429" fill="#94a3b8" font-family="sans-serif" font-size="11">• createPlaceholders validates tag == "list"; obsolete JS capture-count maps removed.</text>
+
+  <!-- Section 2: O(1) HAS_LISTENERS & Target-Aware CommitHold -->
+  <rect x="760" y="142" width="328" height="186" rx="10" fill="#0d1f2d" stroke="#34d399" stroke-width="2"/>
+  <circle cx="780" cy="164" r="13" fill="#059669"/>
+  <text x="780" y="169" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="13" font-weight="700">2</text>
+  <text x="802" y="169" fill="#6ee7b7" font-family="sans-serif" font-size="14.5" font-weight="700">O(1) Pruning &amp; Target-Aware Hold</text>
+
+  <rect x="778" y="186" width="292" height="58" rx="6" fill="#1e293b" stroke="#34d399" stroke-width="1.2"/>
+  <text x="790" y="206" fill="#6ee7b7" font-family="monospace" font-size="11.5">NodeFlags::HAS_LISTENERS (bit 15)</text>
+  <text x="790" y="224" fill="#e2e8f0" font-family="sans-serif" font-size="11.5">0 B Node stride growth; skips HashMap</text>
+  <text x="790" y="238" fill="#94a3b8" font-family="sans-serif" font-size="11">probes in free_node &amp; path walks</text>
+
+  <rect x="778" y="254" width="292" height="60" rx="6" fill="#1e293b" stroke="#fbbf24" stroke-width="1.4"/>
+  <text x="790" y="274" fill="#fde68a" font-family="monospace" font-size="11.5">lay_out_for_dispatch(target, ...)</text>
+  <text x="790" y="292" fill="#e2e8f0" font-family="sans-serif" font-size="11.5">Checks per-target hears_dispatch();</text>
+  <text x="790" y="306" fill="#6ee7b7" font-family="sans-serif" font-size="11">quiet &lt;image&gt; keeps CommitHold intact</text>
+
+  <!-- Section 3: W3C Cancelable & NON_PASSIVE in terminus -->
+  <rect x="760" y="344" width="328" height="108" rx="10" fill="#0d1f2d" stroke="#38bdf8" stroke-width="2"/>
+  <circle cx="780" cy="366" r="13" fill="#0284c7"/>
+  <text x="780" y="371" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="13" font-weight="700">3</text>
+  <text x="802" y="371" fill="#7dd3fc" font-family="sans-serif" font-size="14.5" font-weight="700">W3C Core Cancelable &amp; Non-Passive</text>
+  <text x="778" y="397" fill="#e2e8f0" font-family="monospace" font-size="11.5">ElementEvent::prevent_default()</text>
+  <text x="778" y="415" fill="#e2e8f0" font-family="monospace" font-size="11.5">ListenerKinds::NON_PASSIVE (1 &lt;&lt; 3)</text>
+  <text x="778" y="435" fill="#94a3b8" font-family="sans-serif" font-size="11">Rust/W3C core ready; Lynx JS unchanged</text>
+
+  <!-- Section 4: Unified HTML 8.1.7.2 Post-Commit Barrier -->
+  <rect x="32" y="470" width="1056" height="164" rx="10" fill="#0d1f2d" stroke="#34d399" stroke-width="2"/>
+  <circle cx="52" cy="492" r="13" fill="#059669"/>
+  <text x="52" y="497" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="13" font-weight="700">4</text>
+  <text x="74" y="497" fill="#6ee7b7" font-family="sans-serif" font-size="15" font-weight="700">Unified HTML §8.1.7.2 Post-Commit Barrier (Page::post_deliveries -&gt; deliver_settled)</text>
+
+  <!-- Deliveries bitmask -->
+  <rect x="52" y="520" width="194" height="94" rx="8" fill="#1e293b" stroke="#fbbf24" stroke-width="1.6"/>
+  <text x="66" y="544" fill="#fde68a" font-family="monospace" font-size="12" font-weight="700">deliveries_owed</text>
+  <text x="66" y="564" fill="#e2e8f0" font-family="sans-serif" font-size="11.5">1 posted flag + bitmask</text>
+  <text x="66" y="582" fill="#6ee7b7" font-family="sans-serif" font-size="11">may_hold = true ONLY for</text>
+  <text x="66" y="598" fill="#6ee7b7" font-family="monospace" font-size="10.5">COMPONENT_EVENTS alone</text>
+
+  <line x1="246" y1="567" x2="282" y2="567" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-emerald)"/>
+
+  <!-- Single coalesced barrier box -->
+  <rect x="286" y="514" width="782" height="106" rx="8" fill="#162338" stroke="#34d399" stroke-width="1.5"/>
+  <text x="302" y="536" fill="#6ee7b7" font-family="monospace" font-size="12" font-weight="700">One Job (specific JobKind if 1 bit, JobKind::RenderingUpdate if 2+ bits)</text>
+
+  <!-- 4 sequential stages inside barrier -->
+  <rect x="302" y="548" width="174" height="58" rx="6" fill="#1e293b" stroke="#38bdf8" stroke-width="1.2"/>
+  <text x="314" y="569" fill="#7dd3fc" font-family="sans-serif" font-size="11.5" font-weight="700">1. ComponentEvents</text>
+  <text x="314" y="588" fill="#cbd5e1" font-family="sans-serif" font-size="11">load/scroll/frame/focus</text>
+
+  <line x1="476" y1="577" x2="494" y2="577" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow-cyan)"/>
+
+  <rect x="498" y="548" width="172" height="58" rx="6" fill="#1e293b" stroke="#38bdf8" stroke-width="1.2"/>
+  <text x="510" y="569" fill="#7dd3fc" font-family="sans-serif" font-size="11.5" font-weight="700">2. ResizeObserver</text>
+  <text x="510" y="588" fill="#cbd5e1" font-family="sans-serif" font-size="11">refresh + layoutchange</text>
+
+  <line x1="670" y1="577" x2="688" y2="577" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow-cyan)"/>
+
+  <rect x="692" y="548" width="180" height="58" rx="6" fill="#1e293b" stroke="#38bdf8" stroke-width="1.2"/>
+  <text x="704" y="569" fill="#7dd3fc" font-family="sans-serif" font-size="11.5" font-weight="700">3. Intersection / Exp.</text>
+  <text x="704" y="588" fill="#cbd5e1" font-family="sans-serif" font-size="11">refresh + observers/appear</text>
+
+  <line x1="872" y1="577" x2="890" y2="577" stroke="#38bdf8" stroke-width="2" marker-end="url(#arrow-cyan)"/>
+
+  <rect x="894" y="548" width="158" height="58" rx="6" fill="#1e293b" stroke="#38bdf8" stroke-width="1.2"/>
+  <text x="906" y="569" fill="#7dd3fc" font-family="sans-serif" font-size="11.5" font-weight="700">4. ContentVis</text>
+  <text x="906" y="588" fill="#cbd5e1" font-family="sans-serif" font-size="11">auto state changes</text>
+</svg>

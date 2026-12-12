@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 640" width="1120" height="640">
+  <defs>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f87171"/>
+    </marker>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+    </marker>
+  </defs>
+
+  <!-- Opaque canvas background -->
+  <rect x="0" y="0" width="1120" height="640" fill="#0f172a"/>
+
+  <!-- Header -->
+  <text x="32" y="42" fill="#f8fafc" font-family="sans-serif" font-size="22" font-weight="700">BEFORE: Realm-at-Top Dispatch &amp; Fragmented Post-Commit Delivery</text>
+  <text x="32" y="66" fill="#94a3b8" font-family="sans-serif" font-size="13">Non-W3C cross-realm/component ordering, full-path FFI payloads, document-wide CommitHold layout, and 4 separate post-commit jobs</text>
+
+  <!-- Unchanged boundary banner -->
+  <rect x="32" y="84" width="1056" height="40" rx="8" fill="#1e293b" stroke="#475569" stroke-width="1.5"/>
+  <text x="48" y="109" fill="#cbd5e1" font-family="sans-serif" font-size="13" font-weight="600">Unchanged Boundary:</text>
+  <text x="198" y="109" fill="#94a3b8" font-family="sans-serif" font-size="12.5">Painter hit-test &amp; direct zero-wait scroll (InputEvent::default_prevented)  |  Lynx JS events have no preventDefault() (2026-08-17 ruling)</text>
+
+  <!-- Section 1: Event Dispatch (Left + Center Top) -->
+  <rect x="32" y="142" width="710" height="290" rx="10" fill="#131c31" stroke="#f87171" stroke-width="2" stroke-dasharray="7 4"/>
+  <circle cx="52" cy="164" r="13" fill="#ef4444"/>
+  <text x="52" y="169" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="13" font-weight="700">1</text>
+  <text x="74" y="169" fill="#fca5a5" font-family="sans-serif" font-size="15" font-weight="700">Non-W3C "Every Realm at Path's Top" Walk (2026-10-19 Ruling)</text>
+
+  <!-- Step box: EventWalk -->
+  <rect x="52" y="188" width="215" height="92" rx="8" fill="#1e293b" stroke="#64748b" stroke-width="1.5"/>
+  <text x="66" y="210" fill="#e2e8f0" font-family="monospace" font-size="12" font-weight="700">terminus::EventWalk</text>
+  <text x="66" y="230" fill="#cbd5e1" font-family="sans-serif" font-size="12">At step 0 (top capture):</text>
+  <text x="66" y="248" fill="#fca5a5" font-family="sans-serif" font-size="11.5">Dumps entire unfiltered path</text>
+  <text x="66" y="264" fill="#fca5a5" font-family="sans-serif" font-size="11.5">to every invited realm at once</text>
+
+  <!-- Arrow from EventWalk to Page Realm -->
+  <line x1="267" y1="220" x2="312" y2="220" stroke="#f87171" stroke-width="2" marker-end="url(#arrow-red)"/>
+
+  <!-- Page Realm box -->
+  <rect x="316" y="188" width="190" height="106" rx="8" fill="#1e293b" stroke="#f87171" stroke-width="1.5"/>
+  <text x="330" y="209" fill="#fde68a" font-family="sans-serif" font-size="12.5" font-weight="700">Page Realm (Full Walk)</text>
+  <text x="330" y="228" fill="#cbd5e1" font-family="monospace" font-size="11">capture -&gt; bubble -&gt; global</text>
+  <text x="330" y="246" fill="#fca5a5" font-family="sans-serif" font-size="11">Runs bubble BEFORE card!</text>
+  <text x="330" y="263" fill="#fca5a5" font-family="sans-serif" font-size="11">stopPropagation never exits</text>
+  <text x="330" y="279" fill="#fca5a5" font-family="sans-serif" font-size="11">values[2] breaks on &lt;slot&gt;</text>
+
+  <!-- Arrow Page -> Card -->
+  <line x1="506" y1="240" x2="536" y2="240" stroke="#f87171" stroke-width="2" marker-end="url(#arrow-red)"/>
+
+  <!-- Card Realm box -->
+  <rect x="540" y="188" width="184" height="106" rx="8" fill="#1e293b" stroke="#f87171" stroke-width="1.5"/>
+  <text x="554" y="209" fill="#fde68a" font-family="sans-serif" font-size="12.5" font-weight="700">&lt;frame&gt; Card Realm</text>
+  <text x="554" y="228" fill="#cbd5e1" font-family="monospace" font-size="11">capture -&gt; bubble -&gt; global</text>
+  <text x="554" y="246" fill="#fca5a5" font-family="sans-serif" font-size="11">Runs AFTER page bubble!</text>
+  <text x="554" y="263" fill="#fca5a5" font-family="sans-serif" font-size="11">catchEvent cannot stop</text>
+  <text x="554" y="279" fill="#fca5a5" font-family="sans-serif" font-size="11">parent realm or Rust</text>
+
+  <!-- Rust CustomElement walk below -->
+  <rect x="52" y="318" width="672" height="96" rx="8" fill="#1e293b" stroke="#fbbf24" stroke-width="1.5"/>
+  <text x="68" y="340" fill="#fde68a" font-family="monospace" font-size="12" font-weight="700">Rust CustomElement::handle_event (terminus::Document::advance)</text>
+  <text x="68" y="361" fill="#cbd5e1" font-family="sans-serif" font-size="12">Runs AFTER all JS realms already finished their entire walks (capture + target + bubble).</text>
+  <text x="68" y="381" fill="#fbbf24" font-family="sans-serif" font-size="12">Stop flags are completely isolated: JS stopPropagation cannot stop Rust; Rust stop_propagation cannot stop JS.</text>
+  <text x="68" y="400" fill="#94a3b8" font-family="sans-serif" font-size="11.5">JS element-papi.ts also maintains duplicate captureCountByNodeKey / captureCountByName maps.</text>
+  <line x1="160" y1="280" x2="160" y2="314" stroke="#fbbf24" stroke-width="2" marker-end="url(#arrow-amber)"/>
+
+  <!-- Section 2: Listener lookup & CommitHold (Right Top) -->
+  <rect x="760" y="142" width="328" height="176" rx="10" fill="#131c31" stroke="#fbbf24" stroke-width="2" stroke-dasharray="7 4"/>
+  <circle cx="780" cy="164" r="13" fill="#d97706"/>
+  <text x="780" y="169" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="13" font-weight="700">2</text>
+  <text x="802" y="169" fill="#fde68a" font-family="sans-serif" font-size="14.5" font-weight="700">Unguarded Probes &amp; Hold Blowout</text>
+
+  <rect x="778" y="186" width="292" height="54" rx="6" fill="#1e293b" stroke="#64748b" stroke-width="1.2"/>
+  <text x="790" y="206" fill="#e2e8f0" font-family="monospace" font-size="11.5">Listeners::by_target HashMap</text>
+  <text x="790" y="226" fill="#fca5a5" font-family="sans-serif" font-size="11.5">Probed on every node in free_node &amp; path</text>
+
+  <rect x="778" y="250" width="292" height="54" rx="6" fill="#1e293b" stroke="#f87171" stroke-width="1.2"/>
+  <text x="790" y="270" fill="#fca5a5" font-family="monospace" font-size="11.5">lay_out_for_listeners(name)</text>
+  <text x="790" y="290" fill="#cbd5e1" font-family="sans-serif" font-size="11.5">1 &lt;image bindload&gt; forces layout on ALL images</text>
+
+  <!-- Section 3: No W3C cancelable on terminus (Right Middle) -->
+  <rect x="760" y="334" width="328" height="98" rx="10" fill="#131c31" stroke="#fbbf24" stroke-width="2" stroke-dasharray="7 4"/>
+  <circle cx="780" cy="356" r="13" fill="#d97706"/>
+  <text x="780" y="361" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="13" font-weight="700">3</text>
+  <text x="802" y="361" fill="#fde68a" font-family="sans-serif" font-size="14.5" font-weight="700">No W3C Cancelable / Non-Passive</text>
+  <text x="778" y="388" fill="#cbd5e1" font-family="sans-serif" font-size="12">terminus::ElementEvent has no cancelable /</text>
+  <text x="778" y="406" fill="#cbd5e1" font-family="sans-serif" font-size="12">prevent_default(); ListenerKinds lacks NON_PASSIVE.</text>
+
+  <!-- Section 4: Fragmented post-commit delivery (Bottom full width) -->
+  <rect x="32" y="452" width="1056" height="162" rx="10" fill="#131c31" stroke="#f87171" stroke-width="2" stroke-dasharray="7 4"/>
+  <circle cx="52" cy="474" r="13" fill="#ef4444"/>
+  <text x="52" y="479" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="13" font-weight="700">4</text>
+  <text x="74" y="479" fill="#fca5a5" font-family="sans-serif" font-size="15" font-weight="700">Page::after_timers Posts 4 Independent Post-Commit Jobs (No Coalesced Rendering Barrier)</text>
+
+  <rect x="52" y="502" width="170" height="88" rx="8" fill="#1e293b" stroke="#64748b" stroke-width="1.5"/>
+  <text x="66" y="528" fill="#e2e8f0" font-family="monospace" font-size="12" font-weight="700">settle_entry()</text>
+  <text x="66" y="548" fill="#94a3b8" font-family="sans-serif" font-size="11.5">4 separate *_posted</text>
+  <text x="66" y="566" fill="#94a3b8" font-family="sans-serif" font-size="11.5">Cell&lt;bool&gt; flags</text>
+
+  <!-- 4 fanned-out job boxes -->
+  <line x1="222" y1="546" x2="262" y2="546" stroke="#f87171" stroke-width="2" marker-end="url(#arrow-red)"/>
+
+  <rect x="268" y="502" width="184" height="88" rx="8" fill="#1e293b" stroke="#f87171" stroke-width="1.5"/>
+  <text x="282" y="526" fill="#fca5a5" font-family="monospace" font-size="11.5" font-weight="700">Job 1: ResizeObserver</text>
+  <text x="282" y="546" fill="#cbd5e1" font-family="sans-serif" font-size="11.5">Separate main-thread entry</text>
+  <text x="282" y="564" fill="#94a3b8" font-family="sans-serif" font-size="11">Runs own epilogue + commit</text>
+
+  <rect x="468" y="502" width="184" height="88" rx="8" fill="#1e293b" stroke="#f87171" stroke-width="1.5"/>
+  <text x="482" y="526" fill="#fca5a5" font-family="monospace" font-size="11.5" font-weight="700">Job 2: Intersection</text>
+  <text x="482" y="546" fill="#cbd5e1" font-family="sans-serif" font-size="11.5">Separate main-thread entry</text>
+  <text x="482" y="564" fill="#94a3b8" font-family="sans-serif" font-size="11">Extra turn after resize</text>
+
+  <rect x="668" y="502" width="194" height="88" rx="8" fill="#1e293b" stroke="#f87171" stroke-width="1.5"/>
+  <text x="682" y="526" fill="#fca5a5" font-family="monospace" font-size="11.5" font-weight="700">Job 3: ContentVisibility</text>
+  <text x="682" y="546" fill="#cbd5e1" font-family="sans-serif" font-size="11.5">Separate main-thread entry</text>
+  <text x="682" y="564" fill="#94a3b8" font-family="sans-serif" font-size="11">Runs own epilogue + commit</text>
+
+  <rect x="878" y="502" width="190" height="88" rx="8" fill="#1e293b" stroke="#f87171" stroke-width="1.5"/>
+  <text x="892" y="526" fill="#fca5a5" font-family="monospace" font-size="11.5" font-weight="700">Job 4: ComponentEvent</text>
+  <text x="892" y="546" fill="#cbd5e1" font-family="sans-serif" font-size="11.5">enter_holding(may_hold)</text>
+  <text x="892" y="564" fill="#94a3b8" font-family="sans-serif" font-size="11">Up to 4 epilogues / frame</text>
+</svg>
