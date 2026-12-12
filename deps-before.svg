@@ -1,0 +1,155 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1209" viewBox="0 0 1000 1209" role="img" aria-label="Rust dependencies at main (95efcddb9), versions from Cargo.lock">
+<title>Rust dependencies at main (95efcddb9), versions from Cargo.lock</title>
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker>
+<marker id="ah-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c00000"/></marker>
+<pattern id="hatch" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="12" stroke="#f6d2d2" stroke-width="4"/></pattern>
+</defs>
+<rect x="0" y="0" width="1000" height="1209" fill="#ffffff"/>
+<text x="16.0" y="34.0" font-family="sans-serif" font-size="20" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve">Rust dependencies at main (95efcddb9), versions from <tspan font-family="monospace" font-size="18.40">Cargo.lock</tspan></text>
+<text x="16.0" y="55.1" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#475569" text-anchor="start" xml:space="preserve">Red dashed: what this PR changes (commits 021489987, 5210b8f74 and 30652c666; aa816b2c5 for the atlas settings in box 17). Numbers in</text>
+<text x="16.0" y="72.6" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#475569" text-anchor="start" xml:space="preserve">red circles match Review focus. Versions in the tree are <tspan font-family="monospace" font-size="12.42">Cargo.lock</tspan>'s; comments are those in the root <tspan font-family="monospace" font-size="12.42">Cargo.toml</tspan>'s</text>
+<text x="16.0" y="90.2" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#475569" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">[workspace.dependencies]</tspan>.</text>
+<rect x="16.0" y="110.6" width="480.0" height="447.6" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<rect x="16.0" y="110.6" width="480.0" height="30.0" rx="8" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<rect x="16.0" y="132.6" width="480.0" height="8.0" rx="0" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<text x="256.0" y="130.6" font-family="sans-serif" font-size="14.5" font-weight="bold" fill="#0f172a" text-anchor="middle" xml:space="preserve">rasterizer and text: <tspan font-family="monospace" font-size="13.34">terminus</tspan>, <tspan font-family="monospace" font-size="13.34">seldon</tspan></text>
+<rect x="26.0" y="150.6" width="460.0" height="122.3" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="65.0" y="170.7" font-family="sans-serif" font-size="13.5" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">vello_gpu</tspan> 0.4.0, <tspan font-family="monospace" font-size="12.42">vello_common</tspan> 0.4.0, <tspan font-family="monospace" font-size="12.42">glifo</tspan> 0.5.0,</text>
+<text x="35.0" y="191.3" font-family="sans-serif" font-size="13.5" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">skrifa</tspan> 0.49.0</text>
+<text x="35.0" y="208.8" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">vello_common</tspan> 0.4's <tspan font-family="monospace" font-size="12.42">MultiAtlasManager</tspan> packs glyph atlas</text>
+<text x="35.0" y="226.4" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">pages with <tspan font-family="monospace" font-size="12.42">guillotiere</tspan> 0.7.0 (guillotine packing). <tspan font-family="monospace" font-size="12.42">terminus</tspan>'s</text>
+<text x="35.0" y="243.9" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">atlas settings at main: 1024×1024 pages, at most 8 natively and</text>
+<text x="35.0" y="261.5" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">4 on wasm32 (Review focus 12 changes them).</text>
+<circle cx="47.0" cy="165.3" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="47.0" y="169.8" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">17</text>
+<rect x="26.0" y="282.9" width="460.0" height="66.6" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="35.0" y="303.0" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">terminus</tspan> resets a scene with <tspan font-family="monospace" font-size="12.42">Scene::reset_and_resize</tspan></text>
+<text x="35.0" y="320.5" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">(<tspan font-family="monospace" font-size="12.42">render/sparse.rs:645</tspan>, <tspan font-family="monospace" font-size="12.42">:2153</tspan>;</text>
+<text x="35.0" y="338.1" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">render/sparse/canvas.rs:156</tspan>)</text>
+<rect x="26.0" y="359.5" width="460.0" height="52.0" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="65.0" y="379.6" font-family="sans-serif" font-size="13.5" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">parley</tspan> 0.13.0 (<tspan font-family="monospace" font-size="12.42">seldon</tspan>, <tspan font-family="monospace" font-size="12.42">terminus</tspan>)</text>
+<text x="35.0" y="400.1" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">No comment at its <tspan font-family="monospace" font-size="12.42">Cargo.toml</tspan> entry gives a reason for 0.13.</text>
+<circle cx="47.0" cy="374.2" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="47.0" y="378.7" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">20</text>
+<rect x="26.0" y="421.6" width="460.0" height="69.6" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="65.0" y="441.6" font-family="sans-serif" font-size="13.5" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">wgpu</tspan> 30.0.1 (<tspan font-family="monospace" font-size="12.42">terminus</tspan>, <tspan font-family="monospace" font-size="12.42">vello_gpu</tspan>)</text>
+<text x="35.0" y="462.2" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">Its <tspan font-family="monospace" font-size="12.42">Cargo.toml</tspan> comment: the one wgpu in the tree, the major</text>
+<text x="35.0" y="479.7" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">vello_gpu</tspan> is built against.</text>
+<circle cx="47.0" cy="436.2" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="47.0" y="440.7" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">20</text>
+<rect x="504.0" y="110.6" width="480.0" height="304.5" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<rect x="504.0" y="110.6" width="480.0" height="30.0" rx="8" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<rect x="504.0" y="132.6" width="480.0" height="8.0" rx="0" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<text x="744.0" y="130.6" font-family="sans-serif" font-size="14.5" font-weight="bold" fill="#0f172a" text-anchor="middle" xml:space="preserve">parsers of external bytes: <tspan font-family="monospace" font-size="13.34">bobcat-source</tspan>, <tspan font-family="monospace" font-size="13.34">terminus</tspan></text>
+<rect x="514.0" y="150.6" width="460.0" height="104.7" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="553.0" y="170.7" font-family="sans-serif" font-size="13.5" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">zip</tspan> 8.6.0 (<tspan font-family="monospace" font-size="12.42">bobcat-source</tspan>, <tspan font-family="monospace" font-size="12.42">bobcat-cli</tspan>)</text>
+<text x="523.0" y="191.3" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">An entry is read until its compressed data ends, whatever</text>
+<text x="523.0" y="208.8" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">uncompressed size it declares; <tspan font-family="monospace" font-size="12.42">ZipSource::decode</tspan> refuses an</text>
+<text x="523.0" y="226.4" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">archive whose entries give more than 128 MiB of output in total</text>
+<text x="523.0" y="243.9" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">(<tspan font-family="monospace" font-size="12.42">crates/bobcat-source/src/archive.rs</tspan>).</text>
+<circle cx="535.0" cy="165.3" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="535.0" y="169.8" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">18</text>
+<rect x="514.0" y="265.3" width="460.0" height="139.8" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="553.0" y="285.4" font-family="sans-serif" font-size="13.5" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">roxmltree</tspan> 0.21.1 (<tspan font-family="monospace" font-size="12.42">terminus</tspan>'s XML and SVG image</text>
+<text x="523.0" y="306.0" font-family="sans-serif" font-size="13.5" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve">parse)</text>
+<text x="523.0" y="323.5" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">Parses element content by recursion, once per nested element:</text>
+<text x="523.0" y="341.1" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">an SVG nested about 3,000 levels deep overflows the 2 MiB</text>
+<text x="523.0" y="358.6" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">stack of the native thread that parses it and aborts the process.</text>
+<text x="523.0" y="376.2" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">The dev profile builds <tspan font-family="monospace" font-size="12.42">roxmltree</tspan> at <tspan font-family="monospace" font-size="12.42">opt-level = 3</tspan> to raise the</text>
+<text x="523.0" y="393.7" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">depth a debug build reaches.</text>
+<circle cx="535.0" cy="280.0" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="535.0" y="284.5" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">19</text>
+<rect x="504.0" y="421.1" width="480.0" height="137.1" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<rect x="504.0" y="421.1" width="480.0" height="30.0" rx="8" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<rect x="504.0" y="443.1" width="480.0" height="8.0" rx="0" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<text x="744.0" y="441.1" font-family="sans-serif" font-size="14.5" font-weight="bold" fill="#0f172a" text-anchor="middle" xml:space="preserve"><tspan font-family="monospace" font-size="13.34">&lt;markdown&gt;</tspan>: <tspan font-family="monospace" font-size="13.34">bobcat-core</tspan></text>
+<rect x="514.0" y="461.1" width="460.0" height="87.2" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="553.0" y="481.2" font-family="sans-serif" font-size="13.5" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">linkify</tspan> 0.11.0</text>
+<text x="523.0" y="501.8" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">Its <tspan font-family="monospace" font-size="12.42">Cargo.toml</tspan> comment says what it is for (bare URL and</text>
+<text x="523.0" y="519.3" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">e-mail autolinking, <tspan font-family="monospace" font-size="12.42">markdown-it</tspan>'s linkify) and gives no reason for</text>
+<text x="523.0" y="536.9" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">0.11.</text>
+<circle cx="535.0" cy="475.8" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="535.0" y="480.3" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">20</text>
+<rect x="16.0" y="566.3" width="480.0" height="305.7" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<rect x="16.0" y="566.3" width="480.0" height="30.0" rx="8" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<rect x="16.0" y="588.3" width="480.0" height="8.0" rx="0" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<text x="256.0" y="586.3" font-family="sans-serif" font-size="14.5" font-weight="bold" fill="#0f172a" text-anchor="middle" xml:space="preserve">benchmarks, the <tspan font-family="monospace" font-size="13.34">StyleInfo</tspan> wire format, <tspan font-family="monospace" font-size="13.34">parking_lot</tspan></text>
+<rect x="26.0" y="606.3" width="460.0" height="69.6" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="65.0" y="626.4" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">AGENTS.md</tspan>'s Dependency policy: all crates should track the</text>
+<text x="35.0" y="646.9" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">latest available versions, except <tspan font-family="monospace" font-size="12.42">rkyv</tspan>, held at 0.7 for the</text>
+<text x="35.0" y="664.5" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">StyleInfo</tspan> wire format.</text>
+<circle cx="47.0" cy="621.0" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="47.0" y="625.5" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">20</text>
+<rect x="26.0" y="685.9" width="460.0" height="52.0" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="65.0" y="706.0" font-family="sans-serif" font-size="13.5" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">codspeed-divan-compat</tspan> 5.0.1 (benches)</text>
+<text x="35.0" y="726.5" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">No comment at its <tspan font-family="monospace" font-size="12.42">Cargo.toml</tspan> entry.</text>
+<circle cx="47.0" cy="700.6" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="47.0" y="705.1" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">20</text>
+<rect x="26.0" y="747.9" width="460.0" height="52.0" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="65.0" y="768.0" font-family="sans-serif" font-size="13.5" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">rkyv</tspan> 0.7.46 and <tspan font-family="monospace" font-size="12.42">bytecheck</tspan> 0.6.12</text>
+<text x="35.0" y="788.6" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">No comment at either <tspan font-family="monospace" font-size="12.42">Cargo.toml</tspan> entry.</text>
+<circle cx="47.0" cy="762.6" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="47.0" y="767.1" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">20</text>
+<rect x="26.0" y="810.0" width="460.0" height="52.0" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="65.0" y="830.1" font-family="sans-serif" font-size="13.5" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">parking_lot_core</tspan> 0.9.12</text>
+<text x="35.0" y="850.6" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">No comment at its <tspan font-family="monospace" font-size="12.42">Cargo.toml</tspan> entry.</text>
+<circle cx="47.0" cy="824.7" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="47.0" y="829.2" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">20</text>
+<rect x="504.0" y="566.3" width="480.0" height="305.7" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<rect x="504.0" y="566.3" width="480.0" height="30.0" rx="8" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<rect x="504.0" y="588.3" width="480.0" height="8.0" rx="0" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<text x="744.0" y="586.3" font-family="sans-serif" font-size="14.5" font-weight="bold" fill="#0f172a" text-anchor="middle" xml:space="preserve">one version of each in <tspan font-family="monospace" font-size="13.34">Cargo.lock</tspan></text>
+<rect x="514.0" y="606.3" width="460.0" height="52.0" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="553.0" y="626.4" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">skrifa</tspan> 0.49.0 and <tspan font-family="monospace" font-size="12.42">read-fonts</tspan> 0.46.0: <tspan font-family="monospace" font-size="12.42">parley</tspan> 0.13, <tspan font-family="monospace" font-size="12.42">glifo</tspan></text>
+<text x="523.0" y="646.9" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">0.5 and <tspan font-family="monospace" font-size="12.42">terminus</tspan> read fonts with the same versions</text>
+<circle cx="535.0" cy="621.0" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="535.0" y="625.5" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">20</text>
+<rect x="514.0" y="668.3" width="460.0" height="31.5" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="553.0" y="688.4" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">miniz_oxide</tspan> 0.8.9 (<tspan font-family="monospace" font-size="12.42">png</tspan>, <tspan font-family="monospace" font-size="12.42">flate2</tspan>)</text>
+<circle cx="535.0" cy="683.0" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="535.0" y="687.5" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">20</text>
+<rect x="514.0" y="709.8" width="460.0" height="31.5" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="553.0" y="729.9" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">nix</tspan> 0.31.3, for <tspan font-family="monospace" font-size="12.42">codspeed</tspan> 5.0.1 only</text>
+<circle cx="535.0" cy="724.5" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="535.0" y="729.0" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">20</text>
+<rect x="514.0" y="751.3" width="460.0" height="52.0" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="553.0" y="771.4" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">libloading</tspan> 0.8.9 (<tspan font-family="monospace" font-size="12.42">bobcat-resources</tspan>, <tspan font-family="monospace" font-size="12.42">wgpu-hal</tspan>, <tspan font-family="monospace" font-size="12.42">ash</tspan>,</text>
+<text x="523.0" y="792.0" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">dlib</tspan>, <tspan font-family="monospace" font-size="12.42">khronos-egl</tspan>)</text>
+<circle cx="535.0" cy="766.0" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="535.0" y="770.5" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">20</text>
+<rect x="16.0" y="880.0" width="480.0" height="252.2" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<rect x="16.0" y="880.0" width="480.0" height="30.0" rx="8" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<rect x="16.0" y="902.0" width="480.0" height="8.0" rx="0" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<text x="256.0" y="900.0" font-family="sans-serif" font-size="14.5" font-weight="bold" fill="#0f172a" text-anchor="middle" xml:space="preserve">also changed by this PR, no Review focus item</text>
+<rect x="26.0" y="920.0" width="460.0" height="49.0" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="35.0" y="940.1" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">html5ever</tspan> 0.39.0 and <tspan font-family="monospace" font-size="12.42">markup5ever_rcdom</tspan> 0.39.0+unofficial:</text>
+<text x="35.0" y="957.7" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">dev-dependencies of <tspan font-family="monospace" font-size="12.42">terminus</tspan></text>
+<rect x="26.0" y="979.1" width="460.0" height="66.6" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="35.0" y="999.2" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">libloading</tspan> 0.8.9 in <tspan font-family="monospace" font-size="12.42">bobcat-resources</tspan> (libcurl, gdk-pixbuf): a</text>
+<text x="35.0" y="1016.7" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">load failure is reported with the error's <tspan font-family="monospace" font-size="12.42">Display</tspan>, which holds the</text>
+<text x="35.0" y="1034.3" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">dlerror</tspan> text in 0.8</text>
+<rect x="26.0" y="1055.7" width="460.0" height="66.6" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="35.0" y="1075.8" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">Cargo.lock</tspan> versions this PR changes, <tspan font-family="monospace" font-size="12.42">url</tspan> 2.5.8, <tspan font-family="monospace" font-size="12.42">http</tspan> 1.4.2,</text>
+<text x="35.0" y="1093.3" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">pulldown-cmark</tspan> 0.13.4, <tspan font-family="monospace" font-size="12.42">tokio</tspan> 1.52.3, <tspan font-family="monospace" font-size="12.42">cc</tspan> 1.2.65 and <tspan font-family="monospace" font-size="12.42">naga</tspan></text>
+<text x="35.0" y="1110.9" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">30.0.1 among them</text>
+<rect x="504.0" y="880.0" width="480.0" height="252.2" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<rect x="504.0" y="880.0" width="480.0" height="30.0" rx="8" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<rect x="504.0" y="902.0" width="480.0" height="8.0" rx="0" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<text x="744.0" y="900.0" font-family="sans-serif" font-size="14.5" font-weight="bold" fill="#0f172a" text-anchor="middle" xml:space="preserve">unchanged</text>
+<rect x="514.0" y="920.0" width="460.0" height="49.0" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="523.0" y="940.1" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">icu_properties</tspan> and <tspan font-family="monospace" font-size="12.42">icu_segmenter</tspan> 2.3.0: <tspan font-family="monospace" font-size="12.42">parley_engine</tspan></text>
+<text x="523.0" y="957.7" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">0.13 requires <tspan font-family="monospace" font-size="12.42">icu_segmenter</tspan> ~2.3.0</text>
+<rect x="514.0" y="979.1" width="460.0" height="31.5" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="523.0" y="999.2" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">peniko</tspan> 0.6.1, <tspan font-family="monospace" font-size="12.42">kurbo</tspan> 0.13.1, <tspan font-family="monospace" font-size="12.42">color</tspan> 0.3.3</text>
+<rect x="514.0" y="1020.6" width="460.0" height="31.5" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="523.0" y="1040.7" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.42">wasm_thread</tspan> at the git rev <tspan font-family="monospace" font-size="12.42">Cargo.toml</tspan> names (<tspan font-family="monospace" font-size="12.42">94438ff</tspan>)</text>
+<rect x="16.0" y="1150.3" width="34.0" height="20.0" rx="5" fill="#fff0f0" stroke="#c00000" stroke-width="2.4" stroke-dasharray="8 5"/>
+<text x="60.0" y="1165.3" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">changed by this PR</text>
+<rect x="206.0" y="1150.3" width="34.0" height="20.0" rx="5" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="250.0" y="1165.3" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">unchanged</text>
+<circle cx="345.0" cy="1160.3" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="345.0" y="1164.8" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">17</text>
+<text x="363.0" y="1165.3" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#0f172a" text-anchor="start">Review focus item</text>
+<text x="16.0" y="1191.0" font-family="sans-serif" font-size="13" font-weight="normal" fill="#475569" text-anchor="start" xml:space="preserve">figures: <tspan font-family="monospace" font-size="11.96">docs/svg-dom-design.md</tspan> section 9, <tspan font-family="monospace" font-size="11.96">bobcat-source</tspan>'s <tspan font-family="monospace" font-size="11.96">src/archive.rs</tspan> and <tspan font-family="monospace" font-size="11.96">terminus</tspan>'s <tspan font-family="monospace" font-size="11.96">src/render/sparse.rs</tspan> at 95efcddb9</text>
+</svg>
