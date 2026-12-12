@@ -13,10 +13,12 @@
 // frame; a wait for the engine needs no end, because the turn that follows it
 // gives the hidden state before it pumps. Showing the document ends a wait
 // for the engine begun while it was hidden, since that wait could otherwise
-// last until the engine next has something to say. A state the painter
-// already has is not given again, so a turn that changes nothing makes no
-// renderer call for it. This module imports nothing of the Wasm glue, so
-// Node runs its tests.
+// last until the engine next has something to say. Each such wait has its
+// own entry, removed as the wait ends, by its event or by the showing, so a
+// document that stays hidden holds nothing for a wait that has ended. A state
+// the painter already has is not given again, so a turn that changes nothing
+// makes no renderer call for it. This module imports nothing of the Wasm
+// glue, so Node runs its tests.
 
 /** What the Render Worker's global scope offers for a display frame. */
 export interface DisplayFrameScope {
@@ -72,8 +74,7 @@ export function createDisplayFrames(
   let end: (() => void) | undefined
   let hidden = false
   let occluded: boolean | undefined
-  let shown: Promise<void> | undefined
-  let show: (() => void) | undefined
+  const hiddenWaits = new Set<() => void>()
 
   function release(): void {
     const pending = end
@@ -88,10 +89,11 @@ export function createDisplayFrames(
         release()
         return
       }
-      const wake = show
-      show = undefined
-      shown = undefined
-      wake?.()
+      const waits = [...hiddenWaits]
+      hiddenWaits.clear()
+      for (const wake of waits) {
+        wake()
+      }
     },
     takeOcclusion(): boolean | undefined {
       if (occluded === hidden) {
@@ -107,10 +109,17 @@ export function createDisplayFrames(
       if (!hidden) {
         return event
       }
-      shown ??= new Promise<void>((resolve) => {
-        show = resolve
+      return new Promise<void>((resolve, reject) => {
+        const wake = () => {
+          hiddenWaits.delete(wake)
+          resolve()
+        }
+        hiddenWaits.add(wake)
+        event.then(wake, (error: unknown) => {
+          hiddenWaits.delete(wake)
+          reject(error)
+        })
       })
-      return Promise.race([event, shown])
     },
     next(): Promise<number | undefined> {
       return new Promise((resolve) => {

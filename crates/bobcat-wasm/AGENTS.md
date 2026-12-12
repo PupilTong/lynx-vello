@@ -153,9 +153,11 @@ until the page was shown. The Render Worker therefore records the visibility
 as the message arrives (`js/display-frame.ts`): going hidden ends the
 display-frame wait the loop is in, while the document is hidden the loop
 waits for engine events alone, whatever the painter owes, and showing it ends
-that wait. This is not done through the request queue, because a load queued
-there waits for the previous page's boot, and that boot may be waiting for a
-frame. The page loops give the painter's occlusion
+that wait. Each such wait keeps its own entry, removed as the wait ends, by
+its event or by the showing, so a page that stays hidden keeps nothing for
+the waits that have ended. This is not done through the request queue,
+because a load queued there waits for the previous page's boot, and that boot
+may be waiting for a frame. The page loops give the painter's occlusion
 (`BobcatRenderer::setOccluded`, kept for a painter rebuilt by a later load)
 each state once (`takeOcclusion`), before a pump, at points where no load
 holds the renderer, so a visibility change reaches the painter at the loop's

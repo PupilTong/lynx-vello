@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 
 import { createDisplayFrames } from '../js/display-frame.ts'
+
+// A full collection, which `--expose-gc` names `gc` in a context created
+// after the flag is set.
+setFlagsFromString('--expose-gc')
+const collectGarbage = runInNewContext('gc') as () => void
 
 // A scope whose animation frames run only when the test runs them.
 function createScope() {
@@ -234,4 +241,53 @@ test('each hidden period ends its own engine waits', async () => {
   )
   frames.setHidden(false)
   assert.equal(await wait, undefined)
+})
+
+// Whether the promise `begin` answers is collected once nothing but this
+// function's weak reference names it: each round lets the jobs queued so far
+// run, so that the reference holds it no longer, then collects.
+async function isCollected(begin: () => Promise<unknown>): Promise<boolean> {
+  const wait = new WeakRef(begin())
+  for (let round = 0; round < 8; round += 1) {
+    await new Promise((resolve) => setImmediate(resolve))
+    collectGarbage()
+    if (wait.deref() === undefined) {
+      return true
+    }
+  }
+  return false
+}
+
+test('an engine wait that has ended leaves nothing held while the document stays hidden', async () => {
+  const frames = createDisplayFrames(createScope(), 16)
+  frames.setHidden(true)
+  const engine = createEngineEvent()
+  engine.end()
+
+  for (let wait = 0; wait < 3; wait += 1) {
+    assert.equal(
+      await isCollected(() => frames.waitForEngine(engine.event)),
+      true,
+      `wait ${wait} is held after its event ended it`,
+    )
+  }
+  assert.equal(
+    await isCollected(() => frames.waitForEngine(new Promise<void>(() => undefined))),
+    false,
+    'a wait whose event has not come is held until the document is shown',
+  )
+})
+
+test('a rejected engine event rejects a wait begun while the document is hidden', async () => {
+  const frames = createDisplayFrames(createScope(), 16)
+  frames.setHidden(true)
+  const failure = new Error('the engine stopped')
+  await assert.rejects(frames.waitForEngine(Promise.reject(failure)), failure)
+
+  const collected = await isCollected(() => {
+    const wait = frames.waitForEngine(Promise.reject(failure))
+    wait.catch(() => undefined)
+    return wait
+  })
+  assert.equal(collected, true, 'a rejected wait is held no more than a resolved one')
 })
