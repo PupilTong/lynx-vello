@@ -289,78 +289,149 @@ fn push_text_layout_extras<'a>(
 
 type Arguments<'a> = SmallVec<[HostArgument<'a>; 32]>;
 
-struct Invited {
-    on_path: SmallVec<[ListenerKey; 2]>,
-    globals: SmallVec<[ListenerKey; 2]>,
+const DISPATCH_BEGIN: u32 = 1;
+const DISPATCH_END: u32 = 2;
+const DISPATCH_GLOBAL: u32 = 4;
+
+const OUTCOME_STOPPED: u32 = 1;
+const OUTCOME_IMMEDIATE: u32 = 2;
+const OUTCOME_REPLAN: u32 = 4;
+
+fn live_global_registrants(
+    document: &LynxDocument,
+    steps: &terminus::link::event::EventSteps,
+    registered: &str,
+    bubbles: bool,
+) -> SmallVec<[ListenerKey; 2]> {
+    if !bubbles {
+        return SmallVec::new();
+    }
+    if DOCUMENT_LEVEL_EVENTS.contains(&registered) {
+        document.global_registrants(registered)
+    } else {
+        document.global_registrants_on_path(steps, registered)
+    }
 }
 
-impl Invited {
-    fn read(
-        document: &LynxDocument,
-        steps: &terminus::link::event::EventSteps,
-        name: &str,
-    ) -> Self {
-        let globals = if DOCUMENT_LEVEL_EVENTS.contains(&name) {
-            document.global_registrants(name)
-        } else {
-            document.global_registrants_on_path(steps, name)
+fn hears_dispatch(
+    document: &LynxDocument,
+    target: terminus::link::NodeId,
+    registered: &str,
+    bubbles: bool,
+    composed: bool,
+) -> bool {
+    if document.get(target).is_none() {
+        return false;
+    }
+    if document.observes_event(registered) {
+        return true;
+    }
+    if bubbles
+        && DOCUMENT_LEVEL_EVENTS.contains(&registered)
+        && !document.global_registrants(registered).is_empty()
+    {
+        return true;
+    }
+    document.would_reach_listener(target, registered, bubbles, composed)
+}
+
+fn collect_target_pairs(
+    document: &LynxDocument,
+    steps: &terminus::link::event::EventSteps,
+) -> SmallVec<[(terminus::link::NodeId, Option<terminus::link::NodeId>); 4]> {
+    let mut pairs: SmallVec<[(terminus::link::NodeId, Option<terminus::link::NodeId>); 4]> =
+        SmallVec::new();
+    for step in steps.steps().iter().rev() {
+        if !step.capture {
+            continue;
+        }
+        let Some(node) = document.get(step.node) else {
+            continue;
         };
-        Self {
-            on_path: document.listeners_on_path(steps, name),
-            globals,
+        if node.is_shadow_root() {
+            continue;
+        }
+        let Some(target_node) = document.get(step.target) else {
+            continue;
+        };
+        if !pairs.iter().any(|&(id, _)| id == step.target) {
+            pairs.push((step.target, target_node.parent_id()));
         }
     }
-
-    fn contains(&self, key: ListenerKey) -> bool {
-        self.on_path.contains(&key) || self.globals.contains(&key)
-    }
+    pairs
 }
 
-fn realm_calls(
-    document: &LynxDocument,
-    steps: &terminus::link::event::EventSteps,
-    name: &str,
-    registrants: impl Iterator<Item = ListenerKey>,
-) -> (SmallVec<[ListenerKey; 2]>, Invited) {
-    let invited = Invited::read(document, steps, name);
-    let calls = registrants.filter(|&key| invited.contains(key)).collect();
-    (calls, invited)
-}
-
-fn encode_call<'a>(
-    document: &LynxDocument,
-    steps: &terminus::link::event::EventSteps,
+fn encode_segment_call<'a>(
+    mode: u32,
     name: &'a str,
     bubbles: bool,
     timestamp: f64,
-    detail: CallDetail<'a>,
+    targets: &[(terminus::link::NodeId, Option<terminus::link::NodeId>)],
+    steps: &[terminus::link::event::HostStep],
+    detail: Option<CallDetail<'a>>,
 ) -> Arguments<'a> {
     let mut arguments = Arguments::new();
+    arguments.push(HostArgument::Number(f64::from(mode)));
     arguments.push(HostArgument::String(name));
     arguments.push(HostArgument::Boolean(bubbles));
     arguments.push(HostArgument::Number(timestamp));
-    encode_path(document, steps, &mut arguments);
-    match detail {
-        CallDetail::Event { detail, extras } => {
-            encode_extras(extras, &mut arguments);
-            encode_detail(detail, &mut arguments);
-        }
-        CallDetail::Cloned(detail) => {
-            encode_extras(&[], &mut arguments);
-            match detail {
-                Some(detail) => {
-                    arguments.push(HostArgument::Number(DETAIL_CLONED));
-                    arguments.push(detail);
-                }
-                None => arguments.push(HostArgument::Number(DETAIL_EMPTY)),
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "target count on a path is well inside an f64's exact integers"
+    )]
+    arguments.push(HostArgument::Number(targets.len() as f64));
+    for &(target_id, parent_id) in targets {
+        arguments.push(HostArgument::Number(packed_node_id(target_id)));
+        arguments.push(HostArgument::Number(parent_id.map_or(0.0, packed_node_id)));
+    }
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "segment step count is well inside an f64's exact integers"
+    )]
+    arguments.push(HostArgument::Number(steps.len() as f64));
+    for step in steps {
+        arguments.push(HostArgument::Number(packed_node_id(step.node)));
+        arguments.push(HostArgument::Number(packed_node_id(step.target)));
+        let packed = (step.step_index << 1) | usize::from(step.capture);
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "step index and phase bit are well inside an f64's exact integers"
+        )]
+        arguments.push(HostArgument::Number(packed as f64));
+    }
+    if let Some(detail) = detail {
+        match detail {
+            CallDetail::Event { detail, extras } => {
+                encode_extras(extras, &mut arguments);
+                encode_detail(detail, &mut arguments);
             }
-        }
-        CallDetail::Dispatched => {
-            encode_extras(&[], &mut arguments);
-            arguments.push(HostArgument::Number(DETAIL_DISPATCHED));
+            CallDetail::Cloned(detail) => {
+                encode_extras(&[], &mut arguments);
+                match detail {
+                    Some(detail) => {
+                        arguments.push(HostArgument::Number(DETAIL_CLONED));
+                        arguments.push(detail);
+                    }
+                    None => arguments.push(HostArgument::Number(DETAIL_EMPTY)),
+                }
+            }
+            CallDetail::Dispatched => {
+                encode_extras(&[], &mut arguments);
+                arguments.push(HostArgument::Number(DETAIL_DISPATCHED));
+            }
         }
     }
     arguments
+}
+
+struct DispatchDepthGuard<'a> {
+    slot: &'a RefCell<DocumentSlot>,
+}
+
+impl Drop for DispatchDepthGuard<'_> {
+    fn drop(&mut self) {
+        self.slot.borrow_mut().dispatch_depth -= 1;
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -392,12 +463,162 @@ enum DispatchDetail<'a> {
     },
 }
 
+fn decode_outcome(value: Option<f64>) -> Option<u32> {
+    let number = value?;
+    if !number.is_finite() || number < 0.0 {
+        return Some(0);
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "JS dispatch outcome is a non-negative 32-bit bitmask"
+    )]
+    Some(number as u32)
+}
+
+struct DispatchContext<'a> {
+    slot: &'a RefCell<DocumentSlot>,
+    steps: &'a terminus::link::event::EventSteps,
+    name: &'a str,
+    registered: &'a str,
+    bubbles: bool,
+    timestamp: f64,
+    depth: u32,
+    call_detail: CallDetail<'a>,
+    own: Option<ListenerKey>,
+}
+
+impl<'a> DispatchContext<'a> {
+    fn encode_for(
+        &self,
+        document: &LynxDocument,
+        key: ListenerKey,
+        mode: u32,
+        is_begin: bool,
+        steps: &[terminus::link::event::HostStep],
+    ) -> Arguments<'a> {
+        let (targets, detail_arg) = if is_begin {
+            let target_pairs = collect_target_pairs(document, self.steps);
+            let detail_arg = match self.own {
+                Some(own_key) if own_key == key => CallDetail::Dispatched,
+                _ => self.call_detail,
+            };
+            (target_pairs, Some(detail_arg))
+        } else {
+            (SmallVec::new(), None)
+        };
+        encode_segment_call(
+            mode,
+            self.name,
+            self.bubbles,
+            self.timestamp,
+            &targets,
+            steps,
+            detail_arg,
+        )
+    }
+
+    fn encode_segment(
+        &self,
+        segment: &terminus::link::event::HostSegment,
+        walk_exhausted: bool,
+        opened: &[ListenerKey],
+        ran_global: &[ListenerKey],
+    ) -> (Arguments<'a>, bool, bool, bool) {
+        let is_begin = !opened.contains(&segment.key);
+        let slot = self.slot.borrow();
+        let document = slot.document.as_ref().expect(DOCUMENT_EXISTS);
+        let other_globals = self.bubbles
+            && live_global_registrants(document, self.steps, self.registered, true)
+                .iter()
+                .any(|&key| key != segment.key);
+        let can_fold_end =
+            walk_exhausted && opened.iter().all(|&key| key == segment.key) && !other_globals;
+        let folded_global = can_fold_end && self.bubbles && !ran_global.contains(&segment.key);
+        let mut mode = self.depth << 3;
+        if is_begin {
+            mode |= DISPATCH_BEGIN;
+        }
+        if can_fold_end {
+            mode |= DISPATCH_END;
+        }
+        if folded_global {
+            mode |= DISPATCH_GLOBAL;
+        }
+        let arguments = self.encode_for(document, segment.key, mode, is_begin, &segment.steps);
+        (arguments, is_begin, can_fold_end, folded_global)
+    }
+
+    fn finish_post_realms(
+        &self,
+        realms: &RealmCore,
+        opened: &[ListenerKey],
+        ran_global: &[ListenerKey],
+        failed_realms: &[ListenerKey],
+        call: &mut impl FnMut(ListenerKey, &Arguments<'_>) -> Option<u32>,
+    ) -> bool {
+        let post_realms: SmallVec<[(ListenerKey, bool); 4]> = {
+            let slot = self.slot.borrow();
+            let document = slot.document.as_ref().expect(DOCUMENT_EXISTS);
+            let globals =
+                live_global_registrants(document, self.steps, self.registered, self.bubbles);
+            let mut list: SmallVec<[(ListenerKey, bool); 4]> = SmallVec::new();
+            for key in realms.realm_ids().map(RealmId::listener_key) {
+                let needs_global = globals.contains(&key)
+                    && !ran_global.contains(&key)
+                    && !failed_realms.contains(&key);
+                let needs_close = opened.contains(&key);
+                if needs_global || needs_close {
+                    list.push((key, needs_global));
+                }
+            }
+            for &key in opened {
+                if !list.iter().any(|&(existing, _)| existing == key) {
+                    list.push((key, false));
+                }
+            }
+            list
+        };
+        let mut called = false;
+        for (key, planned_global) in post_realms {
+            let already_open = opened.contains(&key);
+            let needs_global = planned_global
+                && live_global_registrants(
+                    self.slot.borrow().document.as_ref().expect(DOCUMENT_EXISTS),
+                    self.steps,
+                    self.registered,
+                    self.bubbles,
+                )
+                .contains(&key);
+            if !already_open && !needs_global {
+                continue;
+            }
+            let mut mode = DISPATCH_END | (self.depth << 3);
+            if !already_open {
+                mode |= DISPATCH_BEGIN;
+            }
+            if needs_global {
+                mode |= DISPATCH_GLOBAL;
+            }
+            let arguments = {
+                let slot = self.slot.borrow();
+                let document = slot.document.as_ref().expect(DOCUMENT_EXISTS);
+                self.encode_for(document, key, mode, !already_open, &[])
+            };
+            if call(key, &arguments).is_some() {
+                called = true;
+            }
+        }
+        called
+    }
+}
+
 fn run_dispatch(
     slot: &RefCell<DocumentSlot>,
     realms: &RealmCore,
     event: &Dispatch<'_>,
     detail: &DispatchDetail<'_>,
-    mut call: impl FnMut(ListenerKey, &Arguments<'_>) -> bool,
+    mut call: impl FnMut(ListenerKey, &Arguments<'_>) -> Option<u32>,
 ) -> Option<bool> {
     let &Dispatch {
         target,
@@ -413,20 +634,22 @@ fn run_dispatch(
     } else {
         name
     };
-    let (steps, calls, invited) = {
+    let steps = {
         let slot = slot.borrow();
         let document = slot.document.as_ref().expect(DOCUMENT_EXISTS);
-        if document.get(target).is_none()
-            || !(document.has_listeners_for(registered) || document.observes_event(name))
-        {
+        if !hears_dispatch(document, target, registered, bubbles, composed) {
             return None;
         }
-        let registrants = realms.realm_ids().map(RealmId::listener_key);
-        let steps = document.event_steps(target, bubbles, composed);
-        let (calls, invited) = realm_calls(document, &steps, registered, registrants);
-        (steps, calls, invited)
+        document.event_steps(target, bubbles, composed)
     };
-    let mut calls = (!calls.is_empty()).then_some((calls, invited));
+
+    let depth = {
+        let mut slot = slot.borrow_mut();
+        let current = slot.dispatch_depth;
+        slot.dispatch_depth += 1;
+        current
+    };
+    let _depth_guard = DispatchDepthGuard { slot };
 
     let none = EventDetail::None;
     let (heard, call_detail, own) = match *detail {
@@ -435,86 +658,71 @@ fn run_dispatch(
         }
         DispatchDetail::Synthetic { own, detail } => (&none, CallDetail::Cloned(detail), Some(own)),
     };
+    let ctx = DispatchContext {
+        slot,
+        steps: &steps,
+        name,
+        registered,
+        bubbles,
+        timestamp,
+        depth,
+        call_detail,
+        own,
+    };
     let mut walk = slot
         .borrow()
         .document
         .as_ref()
         .expect(DOCUMENT_EXISTS)
-        .event_walk(&steps, name, heard, timestamp);
+        .event_walk(&steps, registered, heard, timestamp);
+    let mut opened: SmallVec<[ListenerKey; 4]> = SmallVec::new();
+    let mut ran_global: SmallVec<[ListenerKey; 4]> = SmallVec::new();
+    let mut failed_realms: SmallVec<[ListenerKey; 2]> = SmallVec::new();
     let mut called = false;
+
     loop {
-        let outcome = slot.borrow_mut().document_mut().advance(&mut walk);
-        let Some(outcome) = outcome else {
+        let segment = slot.borrow_mut().document_mut().advance_segment(&mut walk);
+        let Some(segment) = segment else {
             break;
         };
-        if !outcome.capture {
-            continue;
-        }
-        let Some((calls, invited)) = calls.take() else {
-            continue;
-        };
-        let (arguments, dispatching) = {
-            let slot = slot.borrow();
-            let document = slot.document.as_ref().expect(DOCUMENT_EXISTS);
-            let encode = |detail| encode_call(document, &steps, name, bubbles, timestamp, detail);
-            let dispatching = own
-                .filter(|own| calls.contains(own))
-                .map(|own| (own, encode(CallDetail::Dispatched)));
-            (encode(call_detail), dispatching)
-        };
-        let mut live: Option<Invited> = Some(invited);
-        for &key in &calls {
-            let invited = live.get_or_insert_with(|| {
-                Invited::read(
-                    slot.borrow().document.as_ref().expect(DOCUMENT_EXISTS),
-                    &steps,
-                    registered,
-                )
-            });
-            if !invited.contains(key) {
-                continue;
+        let (arguments, is_begin, can_fold_end, folded_global) =
+            ctx.encode_segment(&segment, walk.is_exhausted(), &opened, &ran_global);
+        let Some(bits) = call(segment.key, &arguments) else {
+            if let Some(pos) = opened.iter().position(|&key| key == segment.key) {
+                opened.remove(pos);
             }
-            let arguments = match &dispatching {
-                Some((own, arguments)) if *own == key => arguments,
-                _ => &arguments,
-            };
-            called |= call(key, arguments);
-            live = None;
+            if !failed_realms.contains(&segment.key) {
+                failed_realms.push(segment.key);
+            }
+            continue;
+        };
+        called = true;
+        if (bits & OUTCOME_REPLAN) != 0 {
+            if is_begin && !opened.contains(&segment.key) {
+                opened.push(segment.key);
+            }
+            walk.rewind_after((bits >> 3) as usize);
+        } else {
+            if can_fold_end {
+                if let Some(pos) = opened.iter().position(|&key| key == segment.key) {
+                    opened.remove(pos);
+                }
+                if folded_global && !ran_global.contains(&segment.key) {
+                    ran_global.push(segment.key);
+                }
+            } else if is_begin {
+                opened.push(segment.key);
+            }
+            if (bits & OUTCOME_IMMEDIATE) != 0 {
+                walk.stop_immediate_propagation();
+            } else if (bits & OUTCOME_STOPPED) != 0 {
+                walk.stop_propagation();
+            }
         }
     }
+
+    called |= ctx.finish_post_realms(realms, &opened, &ran_global, &failed_realms, &mut call);
     Some(called)
-}
-
-fn realm_path_steps<'a>(
-    document: &'a LynxDocument,
-    steps: &'a terminus::link::event::EventSteps,
-) -> impl Iterator<Item = &'a terminus::link::event::EventStep> + 'a {
-    steps.steps().iter().rev().filter(|step| {
-        step.capture
-            && document
-                .get(step.node)
-                .is_some_and(|node| !node.is_shadow_root())
-            && document.get(step.target).is_some()
-    })
-}
-
-fn encode_path(
-    document: &LynxDocument,
-    steps: &terminus::link::event::EventSteps,
-    arguments: &mut Arguments<'_>,
-) {
-    let count_at = arguments.len();
-    arguments.push(HostArgument::Number(0.0));
-    for step in realm_path_steps(document, steps) {
-        arguments.push(HostArgument::Number(packed_node_id(step.node)));
-        arguments.push(HostArgument::Number(packed_node_id(step.target)));
-    }
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a path's steps, far inside an f64's integers"
-    )]
-    let count = ((arguments.len() - count_at - 1) / 2) as f64;
-    arguments[count_at] = HostArgument::Number(count);
 }
 
 fn encode_extras<'a>(extras: Extras<'a>, arguments: &mut Arguments<'a>) {
@@ -761,12 +969,31 @@ impl Deliveries {
     pub(crate) const CONTENT_VISIBILITY: Self = Self(1 << 2);
     pub(crate) const COMPONENT_EVENTS: Self = Self(1 << 3);
 
+    pub(crate) const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub(crate) const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
     const fn with(self, other: Self) -> Self {
         Self(self.0 | other.0)
     }
 
     pub(crate) const fn contains(self, other: Self) -> bool {
         self.0 & other.0 == other.0
+    }
+
+    pub(crate) const fn job_kind(self) -> crate::jobs::JobKind {
+        use crate::jobs::JobKind;
+        match self.0 {
+            1 => JobKind::ResizeObserver,
+            2 => JobKind::Intersection,
+            4 => JobKind::ContentVisibility,
+            8 => JobKind::ComponentEvent,
+            _ => JobKind::RenderingUpdate,
+        }
     }
 }
 
@@ -778,6 +1005,7 @@ struct DocumentSlot {
     document: Option<LynxDocument>,
     metrics: watch::Receiver<Option<Viewport>>,
     commit_policy: CommitPolicy,
+    dispatch_depth: u32,
     component_events: ComponentEvents,
     image_sources: ImageSources,
     videos: Videos,
@@ -851,6 +1079,7 @@ impl DocumentSlot {
             document: None,
             metrics,
             commit_policy: CommitPolicy::new(),
+            dispatch_depth: 0,
             component_events: ComponentEvents::default(),
             image_sources: ImageSources::default(),
             videos: Videos::default(),
@@ -1401,8 +1630,28 @@ impl DocumentSlot {
         self.perform(action);
     }
 
-    fn lay_out_for_listeners(&mut self, name: &str) {
-        if self.commit_policy.layout_owed() && self.listens(name) {
+    fn lay_out_for_dispatch(
+        &mut self,
+        target: terminus::link::NodeId,
+        name: &str,
+        bubbles: bool,
+        composed: bool,
+    ) {
+        if !self.commit_policy.layout_owed() {
+            return;
+        }
+        let lowered;
+        let registered = if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            lowered = name.to_ascii_lowercase();
+            lowered.as_str()
+        } else {
+            name
+        };
+        if self
+            .document
+            .as_ref()
+            .is_some_and(|document| hears_dispatch(document, target, registered, bubbles, composed))
+        {
             self.lay_out_owed();
         }
     }
@@ -1411,7 +1660,7 @@ impl DocumentSlot {
         if !is_svg(self.document_mut(), node) {
             return (f64::from(width), f64::from(height));
         }
-        self.lay_out_for_listeners(LOAD_EVENT);
+        self.lay_out_for_dispatch(node, LOAD_EVENT, false, false);
         self.document_mut()
             .bounding_client_rect(node)
             .map_or((0.0, 0.0), |rect| {
@@ -1818,6 +2067,66 @@ impl MainThreadRuntime {
         owed
     }
 
+    pub(crate) fn deliver_settled(
+        &mut self,
+        js: &mut ScriptRuntime,
+        batch: Deliveries,
+    ) -> Vec<MainThreadError> {
+        let mut failures = Vec::new();
+        if batch.is_empty() {
+            return failures;
+        }
+        if batch != Deliveries::COMPONENT_EVENTS {
+            // Observer work may have joined a component-only job after it
+            // was posted with permission to defer the commit.
+            let mut slot = self.slot.borrow_mut();
+            slot.commit_policy.require_commit();
+            slot.lay_out_owed();
+        }
+        let mut ran_earlier = false;
+        if batch.contains(Deliveries::COMPONENT_EVENTS) {
+            failures.extend(self.dispatch_component_events(js));
+            ran_earlier = true;
+        }
+        if batch.contains(Deliveries::RESIZE) {
+            if ran_earlier {
+                let mut slot = self.slot.borrow_mut();
+                if slot.sheets.is_empty() && slot.failed_sheet.is_none() && slot.needs_render() {
+                    slot.document_mut().layout();
+                    slot.update_resize_observations();
+                }
+            }
+            failures.extend(self.notify_resize_observers(js));
+            ran_earlier = true;
+        }
+        let run_intersections = if ran_earlier {
+            let time = self.timeline_milliseconds();
+            let mut slot = self.slot.borrow_mut();
+            let may_refresh = batch != Deliveries::COMPONENT_EVENTS
+                || slot.commit_policy.hold() == commit_policy::CommitHold::NotHeld;
+            let updated = if may_refresh
+                && slot.sheets.is_empty()
+                && slot.failed_sheet.is_none()
+                && slot.needs_render()
+            {
+                slot.document_mut().layout();
+                slot.update_intersection_observations(time)
+            } else {
+                false
+            };
+            batch.contains(Deliveries::INTERSECTION) || updated || slot.has_pending_exposure()
+        } else {
+            batch.contains(Deliveries::INTERSECTION)
+        };
+        if run_intersections {
+            failures.extend(self.notify_intersection_observers(js));
+        }
+        if batch.contains(Deliveries::CONTENT_VISIBILITY) {
+            failures.extend(self.dispatch_content_visibility_changes(js));
+        }
+        failures
+    }
+
     pub(crate) fn commit_if_dirty(&mut self) {
         self.slot.borrow_mut().commit_if_dirty(false);
     }
@@ -1898,7 +2207,7 @@ impl MainThreadRuntime {
 
     pub(crate) fn begin_frame(&mut self, now: f64) {
         let mut slot = self.slot.borrow_mut();
-        slot.commit_policy.frame_posted();
+        slot.commit_policy.require_commit();
         slot.timeline_milliseconds = now * 1000.0;
         let document = slot.document_mut();
         let _ = document.advance_animations(now);
@@ -2347,7 +2656,9 @@ impl MainThreadRuntime {
         failures: &mut Vec<MainThreadError>,
     ) -> bool {
         let before = failures.len();
-        self.slot.borrow_mut().lay_out_for_listeners(name);
+        self.slot
+            .borrow_mut()
+            .lay_out_for_dispatch(target, name, bubbles, composed);
         let realms = &*self.core;
         let ran = run_dispatch(
             &self.slot,
@@ -2363,7 +2674,7 @@ impl MainThreadRuntime {
             |key, arguments| {
                 let realm = RealmId::from_listener_key(key);
                 let called = match &mut checkpoint {
-                    Checkpoint::Each => realms.call_module_export(
+                    Checkpoint::Each => realms.call_module_export_number(
                         js_runtime,
                         realm,
                         Export::DispatchEvent,
@@ -2373,7 +2684,7 @@ impl MainThreadRuntime {
                         if !called.contains(&realm) {
                             called.push(realm);
                         }
-                        realms.call_module_export_before_operation(
+                        realms.call_module_export_number_before_operation(
                             js_runtime,
                             realm,
                             Export::DispatchEvent,
@@ -2382,11 +2693,11 @@ impl MainThreadRuntime {
                     }
                 };
                 match called {
-                    None => false,
-                    Some(Ok(called)) => called,
+                    None => None,
+                    Some(Ok(number)) => decode_outcome(number),
                     Some(Err(error)) => {
                         failures.push(MainThreadError::from_engine("delivering an event", error));
-                        false
+                        None
                     }
                 }
             },
@@ -3334,6 +3645,9 @@ fn install_placeholder_members(
         let mut handle = borrow_slot(NAME, &tree)?;
         let document = handle.document_mut();
         validate_live_element(document, NAME, list)?;
+        if document.get(list).and_then(terminus::link::Node::tag_name) != Some("list") {
+            return Err(format!("{NAME} expects a <list> element"));
+        }
         Ok(node_ids_bytes(insert_placeholders(
             document,
             list,
@@ -3639,9 +3953,10 @@ fn install_synthetic_event_members(
             &DispatchDetail::Synthetic { own, detail },
             |key, arguments| {
                 let realm = RealmId::from_listener_key(key);
-                match core.call_module_export_nested(realm, Export::DispatchEvent, arguments) {
-                    None => false,
-                    Some(Ok(called)) => called,
+                match core.call_module_export_number_nested(realm, Export::DispatchEvent, arguments)
+                {
+                    None => None,
+                    Some(Ok(number)) => decode_outcome(number),
                     Some(Err(error)) => {
                         let error = MainThreadError::from_engine("delivering an event", error);
                         outbox.engine_event(
@@ -3650,7 +3965,7 @@ fn install_synthetic_event_members(
                             )
                             .event_for(error.into_script_error()),
                         );
-                        false
+                        None
                     }
                 }
             },

@@ -1904,23 +1904,68 @@ function tree() {
  * `bubbles` is the event's own, and the default is what every routed Lynx
  * event is: the two that are not are an `<image>`'s `load` and `error`.
  */
+/** Segmented dispatch mode bits, mirrored from `src/element-papi.ts`. */
+const DISPATCH_BEGIN = 1;
+const DISPATCH_END = 2;
+const DISPATCH_GLOBAL = 4;
+const DISPATCH_FULL = DISPATCH_BEGIN | DISPATCH_END | DISPATCH_GLOBAL;
+
+function segmentedPathArgs(
+  nodes: readonly number[],
+  targeted: readonly number[],
+  bubbles: boolean,
+  targetParents?: ReadonlyMap<number, number>,
+): number[] {
+  const targetPairs: number[] = [];
+  const seenTargets = new Set<number>();
+  for (let i = 0; i < nodes.length; i += 1) {
+    const t = targeted[i] ?? nodes[i]!;
+    if (!seenTargets.has(t)) {
+      seenTargets.add(t);
+      targetPairs.push(t, targetParents?.get(t) ?? 0);
+    }
+  }
+  const steps: number[] = [];
+  let stepIndex = 0;
+  for (let i = nodes.length - 1; i >= 0; i -= 1) {
+    const node = nodes[i]!;
+    const target = targeted[i] ?? node;
+    steps.push(node, target, (stepIndex << 1) | 1);
+    stepIndex += 1;
+  }
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i]!;
+    const target = targeted[i] ?? node;
+    if (bubbles || node === target) {
+      steps.push(node, target, stepIndex << 1);
+      stepIndex += 1;
+    }
+  }
+  return [
+    targetPairs.length / 2,
+    ...targetPairs,
+    steps.length / 3,
+    ...steps,
+  ];
+}
+
 function dispatch(
   path: object[],
   name: string,
   payload: DispatchPayload = {},
   targets?: object[],
   bubbles: boolean = true,
-) {
+): number {
   const nodes = path.map((handle) => __GetElementUniqueID(handle));
   const targeted = targets === undefined
-    ? nodes.map(() => nodes[0])
+    ? nodes.map(() => nodes[0]!)
     : targets.map((handle) => __GetElementUniqueID(handle));
-  elementModule.__BobcatDispatchEvent(
+  return elementModule.__BobcatDispatchEvent(
+    DISPATCH_FULL,
     name,
     bubbles,
     payload.timestamp ?? 0,
-    nodes.length,
-    ...nodes.flatMap((node, index) => [node, targeted[index] ?? node]),
+    ...segmentedPathArgs(nodes, targeted, bubbles),
     ...extraArguments(payload),
     ...detailArguments(payload),
   );
@@ -2325,15 +2370,16 @@ describe("event listeners", () => {
     // `outer` is on the path and registered nothing; the id past it names no
     // handle at all, which is what a step whose handle was collected before
     // its element was freed looks like from here.
+    const rawNodes = [inner, outer, 9999, page].map((step) =>
+      typeof step === "number" ? step : __GetElementUniqueID(step)
+    );
+    const innerUid = __GetElementUniqueID(inner);
     elementModule.__BobcatDispatchEvent(
+      DISPATCH_FULL,
       "tap",
       true,
       0,
-      4,
-      ...[inner, outer, 9999, page].flatMap((step) => [
-        typeof step === "number" ? step : __GetElementUniqueID(step),
-        __GetElementUniqueID(inner),
-      ]),
+      ...segmentedPathArgs(rawNodes, rawNodes.map(() => innerUid), true),
       0,
       DETAIL_POSITION,
       0,
@@ -2419,12 +2465,11 @@ describe("event listeners", () => {
     // and the tree disagreeing, and it is reported rather than swallowed.
     expect(() =>
       elementModule.__BobcatDispatchEvent(
+        DISPATCH_FULL,
         "tap",
         true,
         0,
-        1,
-        uid,
-        999,
+        ...segmentedPathArgs([uid], [999], true),
         0,
         DETAIL_POSITION,
         0,
@@ -3550,11 +3595,16 @@ describe("__AddEvent", () => {
 
     const order: string[] = [];
     const dispatchOn = (path: object[], name: string) => {
-      const ids = path.flatMap((el) => {
-        const id = papi.__GetElementUniqueID(el);
-        return [id, id];
-      });
-      papi.__BobcatDispatchEvent(name, true, 0, path.length, ...ids, 0, 2);
+      const nodes = path.map((el) => papi.__GetElementUniqueID(el));
+      papi.__BobcatDispatchEvent(
+        DISPATCH_FULL,
+        name,
+        true,
+        0,
+        ...segmentedPathArgs(nodes, nodes, true),
+        0,
+        2,
+      );
     };
 
     // Live capture listener on `outer` that must never be skipped by underflow.
@@ -4070,13 +4120,13 @@ describe("editing events", () => {
       seen.push(event);
     }, {});
 
+    const innerUid = __GetElementUniqueID(inner);
     const answer = elementModule.__BobcatDispatchEvent(
+      DISPATCH_FULL,
       "beforeinput",
       true,
       0,
-      1,
-      __GetElementUniqueID(inner),
-      __GetElementUniqueID(inner),
+      ...segmentedPathArgs([innerUid], [innerUid], true),
       0,
       DETAIL_INPUT,
       "insertText",
@@ -4084,7 +4134,7 @@ describe("editing events", () => {
       false,
     );
 
-    expect(answer).toBeUndefined();
+    expect(answer).toBe(0);
     expect(seen).toHaveLength(1);
     for (const member of ["preventDefault", "cancelable", "defaultPrevented"]) {
       expect(member in seen[0]!, member).toBe(false);
@@ -4148,13 +4198,13 @@ describe("timestamp and params", () => {
       seen.push(event.timestamp);
     }, {});
 
+    const innerUid = __GetElementUniqueID(inner);
     elementModule.__BobcatDispatchEvent(
+      DISPATCH_FULL,
       "tap",
       undefined,
       0,
-      1,
-      __GetElementUniqueID(inner),
-      __GetElementUniqueID(inner),
+      ...segmentedPathArgs([innerUid], [innerUid], false),
       0,
       0,
       undefined,
@@ -4217,18 +4267,18 @@ describe("timestamp and params", () => {
 function callsBack(path: object[], targets?: object[], before?: () => void): unknown[] {
   const nodes = path.map((handle) => __GetElementUniqueID(handle));
   const targeted = targets === undefined
-    ? nodes.map(() => nodes[0])
+    ? nodes.map(() => nodes[0]!)
     : targets.map((handle) => __GetElementUniqueID(handle));
   const reported: unknown[] = [];
   mock.answerDispatch = (_node, eventName, bubbles, _composed, timestamp) => {
     before?.();
     try {
       elementModule.__BobcatDispatchEvent(
+        DISPATCH_FULL,
         eventName,
         bubbles,
         timestamp,
-        nodes.length,
-        ...nodes.flatMap((node, index) => [node, targeted[index] ?? node]),
+        ...segmentedPathArgs(nodes, targeted, bubbles),
         0,
         DETAIL_DISPATCHED,
       );
@@ -4358,11 +4408,11 @@ describe("__CreateEvent and __DispatchEvent", () => {
     const nodes = [inner, outer, page].map((handle) => __GetElementUniqueID(handle));
 
     elementModule.__BobcatDispatchEvent(
+      DISPATCH_FULL,
       "custom",
       true,
       5,
-      nodes.length,
-      ...nodes.flatMap((node) => [node, nodes[0]]),
+      ...segmentedPathArgs(nodes, nodes.map(() => nodes[0]!), true),
       0,
       DETAIL_CLONED,
       clone,
@@ -4546,14 +4596,11 @@ describe("__CreateEvent and __DispatchEvent", () => {
     // of this realm's running walks nothing.
     const uid = __GetElementUniqueID(inner);
     elementModule.__BobcatDispatchEvent(
+      DISPATCH_FULL,
       "custom",
       true,
       0,
-      2,
-      uid,
-      uid,
-      __GetElementUniqueID(outer),
-      uid,
+      ...segmentedPathArgs([uid, __GetElementUniqueID(outer)], [uid, uid], true),
       0,
       DETAIL_DISPATCHED,
     );
@@ -4628,11 +4675,11 @@ describe("__CreateEvent and __DispatchEvent", () => {
       // that reaches this realm with a clone, and one reaches this realm's
       // code, which dispatches an event of its own.
       elementModule.__BobcatDispatchEvent(
+        DISPATCH_FULL,
         "keyup",
         true,
         0,
-        uids.length,
-        ...uids.flatMap((uid) => [uid, uids[0]]),
+        ...segmentedPathArgs(uids, uids.map(() => uids[0]!), true),
         0,
         DETAIL_CLONED,
         { k: 1 },
@@ -6174,14 +6221,11 @@ function childIdsOf(list: object): number[] {
 function revealId(list: object, child: number, skipped = false) {
   const listId = __GetElementUniqueID(list);
   elementModule.__BobcatDispatchEvent(
+    DISPATCH_FULL,
     "contentvisibilityautostatechange",
     true,
     0,
-    2,
-    child,
-    child,
-    listId,
-    child,
+    ...segmentedPathArgs([child, listId], [child, child], true, new Map([[child, listId]])),
     ...extraArguments({}),
     ...detailArguments({ skipped }),
   );
@@ -6267,15 +6311,13 @@ describe("update-list-info placeholders without handles", () => {
       targets.push(event.target.elementRefptr);
     }, {});
 
+    const listId = __GetElementUniqueID(list);
     elementModule.__BobcatDispatchEvent(
+      DISPATCH_FULL,
       "tap",
       true,
       0,
-      2,
-      second,
-      second,
-      __GetElementUniqueID(list),
-      second,
+      ...segmentedPathArgs([second!, listId], [second!, second!], true, new Map([[second!, listId]])),
       ...extraArguments({}),
       ...detailArguments({}),
     );
@@ -7151,12 +7193,11 @@ describe("a frame's card", () => {
 
     expect(() =>
       elementModule.__BobcatDispatchEvent(
+        DISPATCH_FULL,
         "tap",
         true,
         0,
-        1,
-        uid,
-        999,
+        ...segmentedPathArgs([uid], [999], true),
         0,
         DETAIL_POSITION,
         0,
@@ -7197,18 +7238,11 @@ describe("a frame's card", () => {
     // steps, then the frame and the page realm's page, which this realm
     // holds no handle for, retargeted to the frame.
     elementModule.__BobcatDispatchEvent(
+      DISPATCH_FULL,
       "tap",
       true,
       0,
-      4,
-      uid,
-      uid,
-      pageUid,
-      uid,
-      frameId,
-      frameId,
-      outer,
-      frameId,
+      ...segmentedPathArgs([uid, pageUid, frameId, outer], [uid, uid, frameId, frameId], true),
       0,
       DETAIL_EMPTY,
     );
@@ -7229,16 +7263,11 @@ describe("a frame's card", () => {
     const uid = __GetElementUniqueID(view);
 
     elementModule.__BobcatDispatchEvent(
+      DISPATCH_FULL,
       "tap",
       true,
       0,
-      3,
-      shadowContent,
-      shadowContent,
-      uid,
-      uid,
-      frameId,
-      frameId,
+      ...segmentedPathArgs([shadowContent, uid, frameId], [shadowContent, uid, frameId], true),
       0,
       DETAIL_EMPTY,
     );
@@ -7268,12 +7297,11 @@ describe("a frame's card", () => {
     // A key's target is the document element, which is no node of a card's
     // tree: the host hands the card the page's path, none of which it holds.
     elementModule.__BobcatDispatchEvent(
+      DISPATCH_FULL,
       "keydown",
       true,
       0,
-      1,
-      documentElement,
-      documentElement,
+      ...segmentedPathArgs([documentElement], [documentElement], true),
       0,
       DETAIL_KEY,
       "a",
@@ -7299,7 +7327,20 @@ describe("a frame's card", () => {
       value: { body: (event: ListenerEvent) => (target = event.target.uid) },
     });
 
-    elementModule.__BobcatDispatchEvent("keydown", true, 0, 0, 0, DETAIL_KEY, "a", "KeyA", false, 0);
+    elementModule.__BobcatDispatchEvent(
+      DISPATCH_FULL,
+      "keydown",
+      true,
+      0,
+      0,
+      0,
+      0,
+      DETAIL_KEY,
+      "a",
+      "KeyA",
+      false,
+      0,
+    );
 
     expect(target).toBe(__GetElementUniqueID(view));
   });
@@ -7308,14 +7349,13 @@ describe("a frame's card", () => {
     const { frameId, view } = card();
     __AddEvent(view, "global-bindEvent", "load", "3:0:load");
 
-    elementModule.__BobcatDispatchEvent("load", false, 0, 0, 0, DETAIL_EMPTY);
+    elementModule.__BobcatDispatchEvent(DISPATCH_FULL, "load", false, 0, 0, 0, 0, DETAIL_EMPTY);
     elementModule.__BobcatDispatchEvent(
+      DISPATCH_FULL,
       "load",
       false,
       0,
-      1,
-      frameId,
-      frameId,
+      ...segmentedPathArgs([frameId], [frameId], false),
       0,
       DETAIL_EMPTY,
     );
@@ -7631,5 +7671,168 @@ describe("element animations", () => {
     mock.answerQuery = () => new Float64Array([]).buffer;
     expect(request(1, "__lynx-inner-js-animation-0")).toBeUndefined();
     expect(mock.named("playAnimation")).toEqual([]);
+  });
+});
+
+describe("segmented dispatch protocol", () => {
+  it("reports propagation outcome bits to the host", () => {
+    const { outer, inner } = tree();
+    let mode: "none" | "stop" | "immediate" = "none";
+    __AddEventListener(inner, "tap", (event: ListenerEvent) => {
+      if (mode === "stop") {
+        event.stopPropagation();
+      } else if (mode === "immediate") {
+        event.stopImmediatePropagation();
+      }
+    }, {});
+    __AddEventListener(outer, "tap", () => {}, {});
+
+    expect(dispatch([inner, outer], "tap")).toBe(0);
+
+    mode = "stop";
+    expect(dispatch([inner, outer], "tap")).toBe(1);
+
+    mode = "immediate";
+    expect(dispatch([inner, outer], "tap")).toBe(3);
+  });
+
+  it("reuses one DispatchedEvent across DISPATCH_BEGIN and DISPATCH_END segments", () => {
+    const { page, outer, inner } = tree();
+    const pageId = __GetElementUniqueID(page);
+    const outerId = __GetElementUniqueID(outer);
+    const innerId = __GetElementUniqueID(inner);
+    const seen: ListenerEvent[] = [];
+    __AddEventListener(page, "tap", (event: ListenerEvent) => {
+      event.marker = "carried";
+      seen.push(event);
+    }, { capture: true });
+    __AddEventListener(outer, "tap", (event: ListenerEvent) => {
+      seen.push(event);
+    }, {});
+
+    const firstOutcome = elementModule.__BobcatDispatchEvent(
+      DISPATCH_BEGIN,
+      "tap",
+      true,
+      42,
+      1,
+      innerId,
+      outerId,
+      1,
+      pageId,
+      innerId,
+      (0 << 1) | 1,
+      0,
+      DETAIL_EMPTY,
+    );
+    expect(firstOutcome).toBe(0);
+
+    const secondOutcome = elementModule.__BobcatDispatchEvent(
+      DISPATCH_END | DISPATCH_GLOBAL,
+      "tap",
+      true,
+      42,
+      0,
+      1,
+      outerId,
+      innerId,
+      4 << 1,
+    );
+    expect(secondOutcome).toBe(0);
+    expect(seen).toHaveLength(2);
+    expect(seen[1]).toBe(seen[0]);
+    expect(seen[1]!.marker).toBe("carried");
+    expect(seen[1]!.currentTarget).toBeNull();
+    expect(seen[1]!.eventPhase).toBe(0);
+  });
+
+  it("mints a handleless placeholder target via parentId even with an intervening shadow slot", async () => {
+    const { list, componentAtIndex, enqueueComponent } = listFixture(0);
+    __SetAttribute(list, "update-list-info", {
+      insertAction: [{ position: 0 }, { position: 1 }],
+      removeAction: [],
+    });
+    __UpdateListCallbacks(list, componentAtIndex, enqueueComponent, null);
+    await drain();
+    const [, second] = childIdsOf(list);
+    const listId = __GetElementUniqueID(list);
+    const slotId = 99_999;
+    const targets: unknown[] = [];
+    __AddEventListener(list, "tap", (event: ListenerEvent) => {
+      targets.push(event.target.elementRefptr);
+    }, {});
+
+    // Even when a foreign shadow `<slot>` sits between `second` and `listId` on
+    // the event path and only `listId` has a listener step, the target pair
+    // `(second, listId)` carries the DOM parent directly so the placeholder gets
+    // its first handle cleanly.
+    const outcome = elementModule.__BobcatDispatchEvent(
+      DISPATCH_FULL,
+      "tap",
+      true,
+      0,
+      1,
+      second!,
+      listId,
+      2,
+      slotId,
+      second!,
+      (1 << 1) | 0,
+      listId,
+      second!,
+      (2 << 1) | 0,
+      ...extraArguments({}),
+      ...detailArguments({}),
+    );
+
+    expect(outcome).toBe(0);
+    expect(targets).toHaveLength(1);
+    expect(__GetChildren(list)[1]).toBe(targets[0]);
+  });
+
+  it("signals OUTCOME_REPLAN with the active stepIndex when a listener opens a new registration", () => {
+    const { outer, inner } = tree();
+    const outerId = __GetElementUniqueID(outer);
+    const innerId = __GetElementUniqueID(inner);
+    const order: string[] = [];
+    __AddEventListener(inner, "tap", () => {
+      order.push("inner");
+      __AddEventListener(outer, "tap", () => order.push("outer-added"), {});
+    }, {});
+
+    // Host initially planned only stepIndex 1 (`inner`, bubble) because `outer`
+    // had no listener yet.
+    const first = elementModule.__BobcatDispatchEvent(
+      DISPATCH_FULL,
+      "tap",
+      true,
+      0,
+      1,
+      innerId,
+      outerId,
+      1,
+      innerId,
+      innerId,
+      1 << 1,
+      0,
+      DETAIL_EMPTY,
+    );
+    expect(first).toBe(4 | (1 << 3));
+
+    // Host rewinds after stepIndex 1, sees `outer`'s new listener at stepIndex 2,
+    // and resumes the same open event on `dispatchStack[0]`.
+    const second = elementModule.__BobcatDispatchEvent(
+      DISPATCH_END | DISPATCH_GLOBAL,
+      "tap",
+      true,
+      0,
+      0,
+      1,
+      outerId,
+      innerId,
+      2 << 1,
+    );
+    expect(second).toBe(0);
+    expect(order).toEqual(["inner", "outer-added"]);
   });
 });

@@ -6220,3 +6220,114 @@ fn tearing_down_view_with_unattached_orphans_drains_finalizers_for_sibling() {
         );
     });
 }
+
+#[test]
+fn un_listened_image_keeps_commit_held_even_when_sibling_image_listens_for_load() {
+    const MIXED_IMAGES: &str = r"
+globalThis.runWorklet = (value, params) => value.body(params[0]);
+globalThis.renderPage = function () {
+  const page = __CreatePage('card', 0);
+  const watched = __CreateImage(0);
+  __SetAttribute(watched, 'auto-size', 'true');
+  __SetAttribute(watched, 'src', 'app:///watched.png');
+  __AddEvent(watched, 'bindEvent', 'load', {
+    type: 'worklet',
+    value: {
+      body: (event) => __SetAttribute(watched, 'data-loaded', event.detail.width + 'x' + event.detail.height),
+    },
+  });
+  __AppendElement(page, watched);
+  const quiet = __CreateImage(0);
+  __SetAttribute(quiet, 'auto-size', 'true');
+  __SetAttribute(quiet, 'src', 'app:///quiet.png');
+  __AppendElement(page, quiet);
+};
+";
+    on_a_js_thread(|thread| async move {
+        let (context, _workers) = group(&thread);
+        let mut owned = OwnedPage::new(context);
+        let booted = owned.boot(MIXED_IMAGES).await;
+
+        let settled = owned.page.epilogue_count();
+        owned
+            .page
+            .apply(vec![image_loaded("app:///quiet.png", 40, 20)])
+            .await;
+        for _ in 0..TURNS {
+            task::yield_now().await;
+        }
+        assert_eq!(
+            owned.page.epilogue_count(),
+            settled + 2,
+            "the image report and its component-event turn ran without forcing an early commit"
+        );
+        assert_eq!(
+            owned.view.published.commit(),
+            Some(booted),
+            "un-listened image load must keep commit held even though another image has bindload"
+        );
+        assert!(owned.view.published.commit_held());
+
+        apply_frame_post(&owned, 1).await;
+        assert_eq!(owned.view.published.commit(), Some(booted + 1));
+        assert!(!owned.view.published.commit_held());
+    });
+}
+
+#[test]
+fn post_commit_deliveries_coalesce_in_html_rendering_update_order() {
+    const COALESCED_BARRIER: &str = r"
+globalThis.renderPage = function () {
+  const page = __CreatePage('card', 0);
+  __SetInlineStyles(page, 'display:flex;flex-direction:column;width:320px;height:200px');
+  const spacer = __CreateView(0);
+  __SetInlineStyles(spacer, 'flex-shrink:0;width:100px;height:500px');
+  __AppendElement(page, spacer);
+  const target = __CreateView(0);
+  __SetInlineStyles(target, 'flex-shrink:0;width:100px;height:40px');
+  __AppendElement(page, target);
+  const log = [];
+  const record = (entry) => {
+    log.push(entry);
+    __SetAttribute(page, 'data-heard', log.join(','));
+  };
+  __AddEventListener(spacer, 'layoutchange', (event) => {
+    record('resize:' + event.detail.width + 'x' + event.detail.height);
+  }, {});
+  __AddEventListener(target, 'uiappear', () => record('appear:target'), {});
+  globalThis.spacer = spacer;
+};
+globalThis.updatePage = function (data) {
+  __SetInlineStyles(globalThis.spacer, 'flex-shrink:0;width:' + data.width + 'px;height:' + data.height + 'px');
+};
+";
+    on_a_js_thread(|thread| async move {
+        let (context, _workers) = group(&thread);
+        let mut owned = OwnedPage::new(context);
+        owned.boot(COALESCED_BARRIER).await;
+        assert_eq!(heard(&owned.page).await, ["resize:100x500"]);
+
+        let settled = owned.page.epilogue_count();
+        owned
+            .page
+            .apply(vec![ToMain::PageUpdate(PageUpdate::Data {
+                data: r#"{"width":140,"height":20}"#.to_owned(),
+                processor_name: String::new(),
+                reset: false,
+            })])
+            .await;
+        for _ in 0..TURNS {
+            task::yield_now().await;
+        }
+        assert_eq!(
+            owned.page.epilogue_count(),
+            settled + 2,
+            "the update and one coalesced RenderingUpdate barrier (not two separate observer entries)"
+        );
+        assert_eq!(
+            heard(&owned.page).await,
+            ["resize:100x500", "resize:140x20", "appear:target"],
+            "ResizeObserver runs before IntersectionObserver/exposure inside the coalesced barrier"
+        );
+    });
+}

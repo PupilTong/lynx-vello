@@ -38,7 +38,7 @@ pub use self::boundary::{BoundaryEvent, BoundaryEvents, BoundaryKind};
 pub use self::detail::{
     EventDetail, TOUCH_ACTIVE, TOUCH_CHANGED, TOUCH_TARGET, TouchPoint, TouchPoints,
 };
-pub use self::element::{ElementEvent, EventPhase, EventWalk, StepOutcome};
+pub use self::element::{ElementEvent, EventPhase, EventWalk, HostSegment, HostStep, StepOutcome};
 pub use self::listeners::{ListenerKey, ListenerKinds, RegistrationChange};
 pub use self::queued::QueuedEventSink;
 use crate::tree::document::{Document, NodeId};

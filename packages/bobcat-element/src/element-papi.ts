@@ -904,118 +904,12 @@ const handlelessPlaceholders: Map<number, Set<number>> = new Map();
  * it alive forever, which a `FinalizationRegistry` is specified to reject.
  * No handle is ever unregistered, so none is registered with a token.
  */
-let captureRegistrationCount = 0;
-const captureCountByName: Map<string, number> = new Map();
-/**
- * Flat per-(nodeId, name) capture registration counts keyed by
- * `${nodeId}\0${name}`, paired with `captureNamesByNodeId` (single `string`
- * when a node has one capture name, `string[]` when it has multiple) so
- * single-capture nodes never allocate an inner `Map` or array.
- */
-const captureCountByNodeKey: Map<string, number> = new Map();
-const captureNamesByNodeId: Map<number, string | string[]> = new Map();
-
-function captureNodeKey(nodeId: number, name: string): string {
-  return `${nodeId}\0${name}`;
-}
-
-function trackCaptureName(nodeId: number, name: string): void {
-  const existing = captureNamesByNodeId.get(nodeId);
-  if (existing === undefined) {
-    captureNamesByNodeId.set(nodeId, name);
-  } else if (typeof existing === "string") {
-    if (existing !== name) {
-      captureNamesByNodeId.set(nodeId, [existing, name]);
-    }
-  } else if (!existing.includes(name)) {
-    existing.push(name);
-  }
-}
-
-function untrackCaptureName(nodeId: number, name: string): void {
-  const existing = captureNamesByNodeId.get(nodeId);
-  if (existing === undefined) {
-    return;
-  }
-  if (typeof existing === "string") {
-    if (existing === name) {
-      captureNamesByNodeId.delete(nodeId);
-    }
-    return;
-  }
-  const index = existing.indexOf(name);
-  if (index === -1) {
-    return;
-  }
-  existing.splice(index, 1);
-  if (existing.length === 1) {
-    captureNamesByNodeId.set(nodeId, existing[0]!);
-  } else if (existing.length === 0) {
-    captureNamesByNodeId.delete(nodeId);
-  }
-}
-
-function applyGlobalCaptureDelta(name: string, appliedDelta: number): void {
-  captureRegistrationCount = Math.max(0, captureRegistrationCount + appliedDelta);
-  const nextGlobal = (captureCountByName.get(name) ?? 0) + appliedDelta;
-  if (nextGlobal <= 0) {
-    captureCountByName.delete(name);
-  } else {
-    captureCountByName.set(name, nextGlobal);
-  }
-}
-
-function adjustCaptureCount(nodeId: number, name: string, delta: number): void {
-  if (delta === 0) {
-    return;
-  }
-  const key = captureNodeKey(nodeId, name);
-  const prevNode = captureCountByNodeKey.get(key) ?? 0;
-  const nextNode = Math.max(0, prevNode + delta);
-  const appliedDelta = nextNode - prevNode;
-  if (appliedDelta === 0) {
-    return;
-  }
-  if (nextNode === 0) {
-    captureCountByNodeKey.delete(key);
-    untrackCaptureName(nodeId, name);
-  } else {
-    captureCountByNodeKey.set(key, nextNode);
-    if (prevNode === 0) {
-      trackCaptureName(nodeId, name);
-    }
-  }
-  applyGlobalCaptureDelta(name, appliedDelta);
-}
-
-function clearNodeCapture(nodeId: number, name: string): void {
-  const key = captureNodeKey(nodeId, name);
-  const count = captureCountByNodeKey.get(key);
-  if (count !== undefined) {
-    captureCountByNodeKey.delete(key);
-    if (count > 0) {
-      applyGlobalCaptureDelta(name, -count);
-    }
-  }
-}
-
 const registry = new FinalizationRegistry(
   (nodeId: number) => {
     handlesByNodeId.delete(nodeId);
     exposureRegistered.delete(nodeId);
     for (const name of globalNodes.keys()) {
       forgetGlobalNode(name, nodeId);
-    }
-    const deadNames = captureNamesByNodeId.get(nodeId);
-    if (deadNames !== undefined) {
-      captureNamesByNodeId.delete(nodeId);
-      if (typeof deadNames === "string") {
-        clearNodeCapture(nodeId, deadNames);
-      } else {
-        for (const name of deadNames) {
-          clearNodeCapture(nodeId, name);
-        }
-      }
     }
     const placeholders = handlelessPlaceholders.get(nodeId);
     if (placeholders === undefined) {
@@ -3739,16 +3633,52 @@ function kindsOf(handle: Handle, name: string): number {
  * of the two things that make an element want it (native's rule; see the
  * host's `hears_exposure`).
  */
+const DISPATCH_BEGIN = 1;
+const DISPATCH_END = 2;
+const DISPATCH_GLOBAL = 4;
+
+const OUTCOME_STOPPED = 1;
+const OUTCOME_IMMEDIATE = 2;
+const OUTCOME_REPLAN = 4;
+
+interface OpenDispatch {
+  name: string;
+  event: DispatchedEvent;
+  firstTarget: number | undefined;
+  targetNodeId: number;
+  targetHandle: Handle | undefined;
+  delivered: boolean;
+}
+
+const dispatchStack: (OpenDispatch | undefined)[] = [];
+let listenerOpenEpoch = 0;
+
+function hasActiveDispatchFor(name: string): boolean {
+  for (let i = 0; i < dispatchStack.length; i += 1) {
+    if (dispatchStack[i]?.name === name) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function reconcile(handle: Handle, name: string): undefined {
   const told = handle[kindsSymbol];
+  const prevKinds = told?.get(name) ?? 0;
   const kinds = kindsOf(handle, name);
-  if (kinds !== (told?.get(name) ?? 0)) {
+  if (kinds !== prevKinds) {
     if (kinds === 0) {
       told?.delete(name);
       listenerClosed(nodeIdOf(handle), name);
     } else {
       (handle[kindsSymbol] ??= new Map()).set(name, kinds);
       listenerOpened(nodeIdOf(handle), name, kinds);
+      if (
+        (kinds & ~prevKinds & (KIND_BUBBLE | KIND_CAPTURE)) !== 0 &&
+        hasActiveDispatchFor(name)
+      ) {
+        listenerOpenEpoch = (listenerOpenEpoch + 1) | 0;
+      }
     }
   }
   if ((kinds & KIND_GLOBAL) !== 0) {
@@ -3835,9 +3765,6 @@ function addListener(
     registration.abort = () => dropListener(handle, name, phase, registration);
     signal.algorithms.add(registration.abort);
   }
-  if (phase === CAPTURE) {
-    adjustCaptureCount(nodeIdOf(handle), name, 1);
-  }
   reconcile(handle, name);
   return undefined;
 }
@@ -3887,9 +3814,6 @@ function dropListener(
   registration.removed = true;
   if (registration.abort !== undefined) {
     registration.signal?.algorithms.delete(registration.abort);
-  }
-  if (phase === CAPTURE) {
-    adjustCaptureCount(nodeIdOf(handle), name, -1);
   }
   reconcile(handle, name);
   return undefined;
@@ -3942,33 +3866,12 @@ function fileEvent(
   if (handler === null || handler === undefined) {
     const maps = handlersOf(handle);
     if (maps !== undefined) {
-      if (slot === STATIC) {
-        const nodeId = nodeIdOf(handle);
-        const existingString = maps[STATIC][STRING_HANDLER].get(name);
-        if (existingString !== undefined && phaseOfType(existingString.type) === CAPTURE) {
-          adjustCaptureCount(nodeId, name, -1);
-        }
-        const existingWorklet = maps[STATIC][WORKLET_HANDLER].get(name);
-        if (existingWorklet !== undefined && phaseOfType(existingWorklet.type) === CAPTURE) {
-          adjustCaptureCount(nodeId, name, -1);
-        }
-      }
       maps[slot][STRING_HANDLER].delete(name);
       maps[slot][WORKLET_HANDLER].delete(name);
     }
   } else if (typeof handler === "string" || typeof handler === "object") {
     const kind = typeof handler === "string" ? STRING_HANDLER : WORKLET_HANDLER;
     const map = handlersFor(handle)[slot][kind];
-    if (slot === STATIC) {
-      const existing = map.get(name);
-      const wasCapture = existing !== undefined && phaseOfType(existing.type) === CAPTURE;
-      const isCapture = phaseOfType(type) === CAPTURE;
-      if (!wasCapture && isCapture) {
-        adjustCaptureCount(nodeIdOf(handle), name, 1);
-      } else if (wasCapture && !isCapture) {
-        adjustCaptureCount(nodeIdOf(handle), name, -1);
-      }
-    }
     map.set(name, { type, name, handler });
   } else {
     // Neither a handler name nor a worklet. web-core's `__AddEvent` matches
@@ -4108,14 +4011,6 @@ export function __SetEvents(element: unknown, events: unknown): undefined {
   const names = new Set<string>();
   const maps = handlersOf(handle);
   if (maps !== undefined) {
-    const nodeId = nodeIdOf(handle);
-    for (const kind of maps[STATIC]) {
-      for (const filed of kind.values()) {
-        if (phaseOfType(filed.type) === CAPTURE) {
-          adjustCaptureCount(nodeId, filed.name, -1);
-        }
-      }
-    }
     for (const slot of maps) {
       for (const kind of slot) {
         for (const name of kind.keys()) {
@@ -4221,15 +4116,8 @@ function targetInfoForHandle(
   };
 }
 
-function targetInfo(
-  nodeId: number,
-): {
-  dataset: Record<string, unknown>;
-  id: string | null;
-  uid: number;
-  elementRefptr: object;
-} {
-  const handle = handleOf(nodeId);
+function targetInfo(nodeId: number): ReturnType<typeof targetInfoForHandle> {
+  const handle = handleOf(nodeId) ?? placeholderHandleOf(nodeId);
   if (handle === undefined) {
     throw new Error(
       `no handle names element ${nodeId}: the element ownership graph and the tree disagree`,
@@ -5389,131 +5277,141 @@ function dispatchStateOf(event: unknown): DispatchState | undefined {
 }
 
 /**
- * The index of the first step this realm holds a handle for, whose target
- * is this realm's `event.target`, or `steps` when there is none. Step `at`
- * is read where it arrived, its node at `values[2 * at]` and the target it
- * sees after it. The steps before the first held one are another realm's or
- * a UA component's shadow content. None — a frame's card hearing a key at
- * the document element, which is no node of its tree, or a synthetic event
- * whose target a component freed — leaves a global pass to run, or nothing
- * at all.
- *
- * A list's placeholder with no handle gets one here when it is the first
- * step, the only step one can be, having no children: a dispatch hands its
- * target to whatever listens. The second step is then its list — the path
- * goes from a node to its assigned slot or else to its parent, and a list
- * has no shadow root to hold a slot — so only that list's placeholders are
- * looked in.
+ * Resolves this realm's initial retargeted `event.target` from the
+ * `(candidateId, parentIdOrZero)` pairs the host sent in innermost-first
+ * order. A list's placeholder with no handle yet gets its first handle here
+ * using the DOM parent id the host read directly from `Node::parent_id`,
+ * independent of shadow `<slot>` nodes on the event path.
  */
-function firstHeldIndex(values: readonly unknown[], steps: number): number {
-  if (steps > 1 && handlelessPlaceholders.size > 0) {
-    const target = Number(values[0]);
-    if (handleOf(target) === undefined) {
-      placeholderHandle(Number(values[2]), target);
+function resolveFirstTarget(
+  values: readonly unknown[],
+  offset: number,
+  targetCount: number,
+): [number, Handle] | undefined {
+  for (let i = 0; i < targetCount; i += 1) {
+    const candidate = Number(values[offset + 2 * i]);
+    const parentId = Number(values[offset + 2 * i + 1]);
+    const handle = handleOf(candidate) ?? (
+      handlelessPlaceholders.size > 0 && parentId > 0
+        ? placeholderHandle(parentId, candidate)
+        : undefined
+    );
+    if (handle !== undefined) {
+      return [candidate, handle];
     }
   }
-  let first = 0;
-  while (first < steps && handleOf(Number(values[2 * first])) === undefined) {
-    first++;
-  }
-  return first;
+  return undefined;
 }
 
 /**
- * The Lynx walk of one event over the steps of its path this realm holds:
- * the standard's capture pass from the far end of the path inwards, its
- * bubble pass back out, then the `global-bindEvent` pass, which is not over
- * the path at all. A path with no step this realm holds runs the global
- * pass alone. The one walk every dispatch runs, a synthetic one
- * ([`__DispatchEvent`]) included, through [`dispatchHostEvent`].
+ * Runs one host-planned segment of a dispatch in this realm.
  *
- * The path is `steps` node/target pairs at the front of `values`,
- * target-first and root-last: the bubble order, which the capture pass reads
- * backwards. `first` is [`firstHeldIndex`]'s answer for it.
+ * The host drives `terminus`'s `EventWalk::advance_segment` and hands each
+ * segment only the steps where this realm actually holds a registration for
+ * `name`, in exact W3C execution order (capture root-inward, then bubble
+ * target-outward), coalescing contiguous steps into one call whenever no
+ * observing `CustomElement` or other realm intervenes.
  *
- * `bubbles` narrows the last two and never the first: a non-bubbling event
- * binds on its at-target steps alone and runs no global pass. See the header.
- *
- * One event object serves all three, so a property one listener writes is
- * there for the next, and the stop flags are its hidden state. Whatever ends
- * the walk — the passes finishing, a stop, or a listener throwing on its way
- * out of this call — the standard's last dispatch step runs: `eventPhase`
- * back to `NONE` and `currentTarget` to null, so an event a listener kept
- * does not go on naming the node the dispatch stopped on. `target` survives,
- * as the standard leaves it.
- *
- * A step whose handle is gone is skipped: its registrations lived on that
- * handle and went with it, and this is the window between the handle
- * becoming unreachable and the cleanup that frees its element.
+ * One `DispatchedEvent` serves every segment of a dispatch in this realm
+ * (stored on `dispatchStack[depth]` across multi-segment splits and cleared
+ * on `DISPATCH_END`). Returns a bitmask of `OUTCOME_STOPPED`,
+ * `OUTCOME_IMMEDIATE`, and `OUTCOME_REPLAN | (stepIndex << 3)`.
  */
-function walkEvent(
-  event: DispatchedEvent,
-  name: string,
+function walkSegment(
+  session: OpenDispatch,
   values: readonly unknown[],
-  steps: number,
-  first: number,
+  stepsAt: number,
+  stepCount: number,
   bubbles: boolean,
-): undefined {
-  const firstTarget = first < steps ? Number(values[2 * first + 1]) : undefined;
-  if (firstTarget === undefined && !bubbles) {
-    return undefined;
-  }
+  runGlobal: boolean,
+  isEnd: boolean,
+  depth: number,
+): number {
+  const { event, name } = session;
   const state = dispatchStateOf(event) as DispatchState;
-  // No node yet for a walk with no step held: its first delivery names one.
-  let targetNodeId = firstTarget ?? NaN;
-  let targetHandle = firstTarget === undefined ? undefined : handleOf(firstTarget);
-  let delivered = false;
+  const prevSlot = dispatchStack[depth];
+  dispatchStack[depth] = session;
 
-  // Points the event at one delivery. `currentTarget` is rebuilt per step,
-  // as web-core rebuilds it per listener invocation; `target` is kept while
-  // it names the same node, so `event.target === event.target` holds across
-  // a walk as it does in a browser, and only its `dataset` is read again —
-  // a `data-*` attribute an earlier listener wrote has to be visible to the
-  // steps after it. `id` is deliberately not refreshed; see the
-  // cached-target note in docs/tracking/dom-events.md.
   const aim = (node: number, target: number, phase: number, nodeHandle: Handle): undefined => {
     state.immediate = false;
     event.eventPhase = phase;
     event.currentTarget = targetInfoForHandle(node, nodeHandle);
-    if (target === targetNodeId) {
-      if (delivered) {
-        event.target.dataset = datasetOf(targetNodeId, targetHandle);
+    if (target === session.targetNodeId) {
+      if (session.delivered) {
+        event.target.dataset = datasetOf(session.targetNodeId, session.targetHandle);
       }
     } else {
-      targetNodeId = target;
-      const nextTargetHandle = handleOf(target);
+      session.targetNodeId = target;
+      const nextTargetHandle = handleOf(target) ?? placeholderHandleOf(target);
       if (nextTargetHandle === undefined) {
         throw new Error(
           `no handle names element ${target}: the element ownership graph and the tree disagree`,
         );
       }
-      targetHandle = nextTargetHandle;
+      session.targetHandle = nextTargetHandle;
       event.target = targetInfoForHandle(target, nextTargetHandle);
     }
-    delivered = true;
+    session.delivered = true;
     return undefined;
   };
 
-  // The string handler, then the worklet, then the `__AddEventListener`
-  // closures, which is web-core's per-node order in both its path walk and
-  // its global-bind delivery. The capture pass walks the path root-first,
-  // the bubble pass target-first.
-  const runPass = (phase: 0 | 1): undefined => {
-    const start = phase === CAPTURE ? steps - 1 : first;
-    const end = phase === CAPTURE ? first - 1 : steps;
-    const step = phase === CAPTURE ? -1 : 1;
-    for (let at = start; at !== end; at += step) {
-      if (state.stopped) {
-        return undefined;
+  const runGlobalPass = (): undefined => {
+    const registered = globalNodes.get(name);
+    if (registered === undefined) {
+      return undefined;
+    }
+    for (const nodeId of [...registered]) {
+      const handle = handleOf(nodeId);
+      if (handle === undefined) {
+        continue;
       }
-      const node = Number(values[2 * at]);
-      const target = Number(values[2 * at + 1]);
+      const maps = handlersOf(handle);
+      const published = maps?.[GLOBAL][STRING_HANDLER].get(name);
+      const worklet = maps?.[GLOBAL][WORKLET_HANDLER].get(name);
+      if (published === undefined && worklet === undefined) {
+        continue;
+      }
+      aim(nodeId, session.firstTarget ?? nodeId, NONE, handle);
+      if (published !== undefined) {
+        runEventHandler(published.handler, event);
+      }
+      if (worklet !== undefined && !state.immediate) {
+        runEventHandler(worklet.handler, event);
+      }
+    }
+    return undefined;
+  };
+
+  let replanned = false;
+  let replanStepIndex = 0;
+  let completed = false;
+
+  try {
+    for (let i = 0; i < stepCount; i += 1) {
+      if (state.stopped) {
+        break;
+      }
+      const base = stepsAt + i * 3;
+      const node = Number(values[base]);
+      const target = Number(values[base + 1]);
+      const packed = Number(values[base + 2]);
+      const phase: 0 | 1 = (packed & 1) !== 0 ? CAPTURE : BUBBLE;
+      const stepIndex = packed >>> 1;
       if (phase === BUBBLE && !bubbles && node !== target) {
         continue;
       }
-      const handle = handleOf(node);
+      const handle = handleOf(node) ?? placeholderHandleOf(node);
       if (handle === undefined) {
         continue;
+      }
+      if (
+        target !== session.targetNodeId &&
+        handleOf(target) === undefined &&
+        placeholderHandleOf(target) === undefined
+      ) {
+        throw new Error(
+          `no handle names element ${target}: the element ownership graph and the tree disagree`,
+        );
       }
       const staticMaps = handle[handlersSymbol]?.[STATIC];
       const published = staticMaps === undefined
@@ -5529,11 +5427,8 @@ function walkEvent(
       ) {
         continue;
       }
+      const epochBefore = listenerOpenEpoch;
       aim(node, target, eventPhaseOf(node, target, phase), handle);
-      // Before either handler rather than after: a `catch` form ends the
-      // walk because of what it is, so it has to end it even when its
-      // handler is a background-thread name delivered asynchronously. Either
-      // kind's form can be the catch.
       if (
         (published !== undefined && isCatchType(published.type)) ||
         (worklet !== undefined && isCatchType(worklet.type))
@@ -5546,129 +5441,107 @@ function walkEvent(
       if (worklet !== undefined && !state.immediate) {
         runEventHandler(worklet.handler, event);
       }
-      // Skipped whole when a handler above stopped immediate propagation:
-      // the rest of this node's registrations is exactly what that
-      // suppresses.
-      if (closures === undefined || state.immediate) {
-        continue;
-      }
-      // A copy, so a callback that adds or removes listeners for this same
-      // node and name changes what the *next* event sees, not this one — the
-      // standard's rule, one level down from the path the host froze.
-      for (const registration of closures.slice()) {
-        if (registration.removed) {
-          continue;
-        }
-        if (registration.once) {
-          removeListener(handle, name, registration.callback, {
-            capture: phase === CAPTURE,
-          });
-        }
-        registration.callback(event);
-        if (state.immediate) {
-          break;
+      if (closures !== undefined && !state.immediate) {
+        for (const registration of closures.slice()) {
+          if (registration.removed) {
+            continue;
+          }
+          if (registration.once) {
+            removeListener(handle, name, registration.callback, {
+              capture: phase === CAPTURE,
+            });
+          }
+          registration.callback(event);
+          if (state.immediate) {
+            break;
+          }
         }
       }
-    }
-    return undefined;
-  };
-
-  // The `global-bindEvent` registrations, in registration order. Not a pass
-  // over the path — a global registration is delivered for every event of
-  // its name whatever path it took — so it runs whether or not a `catch`
-  // ended the walk over the path, which is what web-core's
-  // `common_event_handler` does when it calls `dispatch_global_bind_event`
-  // unconditionally. It runs no closures: `__AddEventListener` carries no
-  // Lynx form and so never files globally. `eventPhase` is `NONE`, since no
-  // step of any path produced the delivery, and `target` is the event's own,
-  // or, with no step held, the registering element itself.
-  const runGlobalPass = (): undefined => {
-    const registered = globalNodes.get(name);
-    if (registered === undefined) {
-      return undefined;
-    }
-    // A snapshot: a handler may file or clear a global registration, and the
-    // set it would change is this one.
-    for (const nodeId of [...registered]) {
-      const handle = handleOf(nodeId);
-      if (handle === undefined) {
-        continue;
-      }
-      const maps = handlersOf(handle);
-      const published = maps?.[GLOBAL][STRING_HANDLER].get(name);
-      const worklet = maps?.[GLOBAL][WORKLET_HANDLER].get(name);
-      if (published === undefined && worklet === undefined) {
-        continue;
-      }
-      aim(nodeId, firstTarget ?? nodeId, NONE, handle);
-      if (published !== undefined) {
-        runEventHandler(published.handler, event);
-      }
-      if (worklet !== undefined && !state.immediate) {
-        runEventHandler(worklet.handler, event);
+      if (!state.stopped && listenerOpenEpoch !== epochBefore) {
+        replanned = true;
+        replanStepIndex = stepIndex;
+        break;
       }
     }
-    return undefined;
-  };
-
-  try {
-    if (captureRegistrationCount > 0 && (captureCountByName.get(name) ?? 0) > 0) {
-      runPass(CAPTURE);
-    }
-    // A non-bubbling event binds on its at-target steps alone, the bubble
-    // pass skipping every other step — the target,
-    // and any shadow host retargeting made stand in for it, which is the same
-    // set the host would have sent had it built a non-bubbling path itself
-    // (`terminus`'s `event_steps` keeps exactly the at-target entries). web-core,
-    // which has no retargeting to carry, narrows to the path's first entry.
-    runPass(BUBBLE);
-    if (bubbles && globalNodes.has(name)) {
+    if (!replanned && runGlobal && bubbles && globalNodes.has(name)) {
+      const savedImmediate = state.immediate;
       runGlobalPass();
+      state.immediate = savedImmediate;
     }
+    completed = true;
   } finally {
     event.eventPhase = NONE;
     event.currentTarget = null;
+    if (!completed || (isEnd && !replanned)) {
+      if (dispatchStack.length > depth) {
+        dispatchStack.length = depth;
+      }
+    } else if (prevSlot !== undefined && dispatchStack[depth] === undefined) {
+      dispatchStack[depth] = prevSlot;
+    }
   }
-  return undefined;
+
+  let outcome = (state.stopped ? OUTCOME_STOPPED : 0) |
+    (state.immediate ? OUTCOME_IMMEDIATE : 0);
+  if (replanned) {
+    outcome |= OUTCOME_REPLAN | (replanStepIndex << 3);
+  }
+  return outcome;
 }
 
 /**
- * One whole dispatch in this realm, the single call the host makes into it
- * per event, at the path's top step, with the whole path.
+ * One host-planned segment of a dispatch in this realm.
  *
- * The host computed the path while it held the document and released it
- * before calling, which is what lets a listener mutate the tree. Everything
- * after that is this file's: one event object, built here, and the Lynx walk
- * over it ([`walkEvent`]).
+ * Arguments:
+ * `(mode, eventName, bubbles, timestamp, targetCount, ...targetParentPairs,
+ *   stepCount, ...nodeTargetPackedTriples, [extraCount, ...extras, detailKind,
+ *   ...detailValues])`
  *
- * The host passes the facts it owns as numbers and this file builds the
- * objects: the `detail` out of the kind it named and the numbers behind it,
- * and — for a position detail — the three touch lists out of the four numbers
- * per point that follow. An event with no touch points carries no such keys
- * at all.
+ * `extras` and `detail*` are present only when `mode & DISPATCH_BEGIN` is set;
+ * continuation and closing segments reuse the open `DispatchedEvent` stored at
+ * `dispatchStack[mode >>> 3]`.
  */
 function dispatchHostEvent(
+  modeValue: unknown,
   eventName: unknown,
   bubbles: unknown,
   timestamp: unknown,
-  stepCount: unknown,
   ...rest: unknown[]
-): undefined {
-  // The path's node/target pairs first, then the extras' count and
-  // name/value pairs, then the detail kind and its values, which run to the
-  // end because a touch event's points have no fixed count. Step `at` is
-  // read where it arrived, its node at `rest[2 * at]` and the target it sees
-  // after it, target-first and root-last: the bubble order, which the
-  // capture pass reads backwards.
-  const steps = Number(stepCount ?? 0);
-  const stepValues = steps * 2;
-  const pairs = Number(rest[stepValues] ?? 0) * 2;
-  const extrasAt = stepValues + 1;
+): number {
+  const mode = Number(modeValue ?? 0);
+  const isBegin = (mode & DISPATCH_BEGIN) !== 0;
+  const isEnd = (mode & DISPATCH_END) !== 0;
+  const runGlobal = (mode & DISPATCH_GLOBAL) !== 0;
+  const depth = mode >>> 3;
+  const isBubbling = Boolean(bubbles);
+  const name = String(eventName).toLowerCase();
+
+  let cursor = 0;
+  const targetCount = Number(rest[cursor++] ?? 0);
+  const targetsAt = cursor;
+  cursor += targetCount * 2;
+  const stepCount = Number(rest[cursor++] ?? 0);
+  const stepsAt = cursor;
+  cursor += stepCount * 3;
+
+  if (!isBegin) {
+    const session = dispatchStack[depth];
+    if (session === undefined) {
+      if (isEnd && dispatchStack.length > depth) {
+        dispatchStack.length = depth;
+      }
+      return 0;
+    }
+    return walkSegment(session, rest, stepsAt, stepCount, isBubbling, runGlobal, isEnd, depth);
+  }
+
+  const pairs = Number(rest[cursor++] ?? 0) * 2;
   const extras = pairs > 0
-    ? extrasOf(rest.slice(extrasAt, extrasAt + pairs))
+    ? extrasOf(rest.slice(cursor, cursor + pairs))
     : undefined;
-  const detailKind = rest[extrasAt + pairs];
-  const detailNumbers = rest.slice(extrasAt + pairs + 1);
+  cursor += pairs;
+  const detailKind = rest[cursor++];
+  const detailNumbers = rest.slice(cursor);
   const kind = Number(detailKind);
   // This realm's own synthetic event, taken out first: a listener's nested
   // `__DispatchEvent` leaves an event of its own there.
@@ -5676,76 +5549,74 @@ function dispatchHostEvent(
   if (kind === DETAIL_DISPATCHED) {
     pendingSynthetic = undefined;
   }
-  const first = firstHeldIndex(rest, steps);
-  const firstTarget = first < steps ? Number(rest[2 * first + 1]) : undefined;
-  if (firstTarget === undefined && !bubbles) {
-    return undefined;
+  if (dispatchStack.length > depth) {
+    dispatchStack.length = depth;
   }
-  const name = String(eventName).toLowerCase();
+
+  const resolved = resolveFirstTarget(rest, targetsAt, targetCount);
+  const firstTarget = resolved?.[0];
+  const firstTargetHandle = resolved?.[1];
+  if (firstTarget === undefined && !isBubbling && stepCount === 0) {
+    return 0;
+  }
   const targetNodeId = firstTarget ?? NaN;
+
+  let event: DispatchedEvent;
   if (kind === DETAIL_DISPATCHED) {
-    // Nothing to walk without the object, which only a call the host makes
-    // for this realm's own dispatch can find here.
     if (dispatched === undefined) {
-      return undefined;
+      return 0;
     }
-    // Its `type`, `detail` and `timestamp` are the ones `__CreateEvent`
-    // gave it; the target is this walk's, as a new event's would be.
-    dispatched.target = firstTarget === undefined
+    dispatched.target = firstTargetHandle === undefined
       ? (null as unknown as DispatchedEvent["target"])
-      : targetInfo(targetNodeId);
-    return walkEvent(dispatched, name, rest, steps, first, Boolean(bubbles));
+      : targetInfoForHandle(targetNodeId, firstTargetHandle);
+    event = dispatched;
+  } else {
+    const stamp = Number(timestamp ?? 0);
+    const origin = kind === DETAIL_POSITION ? pageOrigin() : VIEW_ORIGIN;
+    const detail = extras !== undefined
+      ? layoutDetailOf(name, extras, targetNodeId)
+      : kind === DETAIL_CLONED
+      ? detailNumbers[0] as EventDetail
+      : detailOf(kind, detailNumbers, targetNodeId, origin);
+    event = newEvent(
+      name,
+      firstTargetHandle === undefined
+        ? (null as unknown as DispatchedEvent["target"])
+        : targetInfoForHandle(targetNodeId, firstTargetHandle),
+      detail,
+      Number.isNaN(stamp) ? 0 : stamp,
+      null,
+    );
+    const lists = kind === DETAIL_POSITION
+      ? touchLists(detailNumbers.slice(8), origin)
+      : undefined;
+    if (lists !== undefined) {
+      Object.assign(event, lists);
+    }
+    if (kind === DETAIL_POSITION) {
+      const members = positionMembers(name, detailNumbers, origin);
+      if (members !== undefined) {
+        Object.assign(event, members);
+      }
+    }
+    if (kind === DETAIL_KEY) {
+      Object.assign(event, keyMembers(detailNumbers));
+    }
+    const editing = editingMembers(kind, detailNumbers);
+    if (editing !== undefined) {
+      Object.assign(event, editing);
+    }
   }
-  // A reading the host could not take — a detached painter's, say — reports
-  // the time origin rather than `NaN`.
-  const stamp = Number(timestamp ?? 0);
-  // Read once, and only for a dispatch with a position to shape.
-  const origin = kind === DETAIL_POSITION ? pageOrigin() : VIEW_ORIGIN;
-  // The Lynx `detail`: the extras when the host sent any (built into the
-  // layout events' own shapes), a synthetic event's own `detail` as the
-  // dispatching realm's clone of it, and the default shaping of the W3C
-  // payload otherwise.
-  const detail = extras !== undefined
-    ? layoutDetailOf(name, extras, targetNodeId)
-    : kind === DETAIL_CLONED
-    ? detailNumbers[0] as EventDetail
-    : detailOf(kind, detailNumbers, targetNodeId, origin);
-  const event = newEvent(
+
+  const session: OpenDispatch = {
     name,
-    // With no step held, it is set by the first delivery, before any
-    // listener reads it.
-    firstTarget === undefined
-      ? (null as unknown as DispatchedEvent["target"])
-      : targetInfo(targetNodeId),
-    detail,
-    Number.isNaN(stamp) ? 0 : stamp,
-    null,
-  );
-  // Assigned rather than declared above, so an event that carries no touches
-  // has no such keys at all — the transport would carry three
-  // `undefined`-valued ones to a background handler otherwise. Only a
-  // position detail can have any: its first eight values are the position,
-  // the wheel delta and the pointer members, and the points follow them.
-  const lists = kind === DETAIL_POSITION
-    ? touchLists(detailNumbers.slice(8), origin)
-    : undefined;
-  if (lists !== undefined) {
-    Object.assign(event, lists);
-  }
-  if (kind === DETAIL_POSITION) {
-    const members = positionMembers(name, detailNumbers, origin);
-    if (members !== undefined) {
-      Object.assign(event, members);
-    }
-  }
-  if (kind === DETAIL_KEY) {
-    Object.assign(event, keyMembers(detailNumbers));
-  }
-  const editing = editingMembers(kind, detailNumbers);
-  if (editing !== undefined) {
-    Object.assign(event, editing);
-  }
-  return walkEvent(event, name, rest, steps, first, Boolean(bubbles));
+    event,
+    firstTarget,
+    targetNodeId,
+    targetHandle: firstTargetHandle,
+    delivered: false,
+  };
+  return walkSegment(session, rest, stepsAt, stepCount, isBubbling, runGlobal, isEnd, depth);
 }
 
 /**

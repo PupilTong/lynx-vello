@@ -33,80 +33,55 @@ for the name is delivered to, in registration order, whatever path the event
 took and whether or not a `catch` ended the walk, so a global delivery has
 `eventPhase` `NONE`.
 
-The kernel walks; each realm runs its Lynx walk over the steps it holds
-(scheme D, user ruling 2026-10-18; every realm at the path's top, user ruling
-2026-10-19). The host computes the event path while it holds the document and
-walks it once (`terminus`'s `EventWalk`), and at the path's first capture step
-releases the document and makes one call to each listening realm's Element
-module `__BobcatDispatchEvent` export, the page realm first, then the
-children in construction order — the page realm's through
-`quickjs::ScriptEngine::call_module_export`, a `frame`'s card's through
-`ChildRealms::call_module_export` — every call carrying the same path,
-encoded once before the first (`encode_path`): the standard's bubble steps,
-target-first, as two comma-joined decimal id strings — the nodes, and
-position for position each step's shadow-retargeted target, less the steps
-whose node or target is no longer live and the shadow roots. A frame is a
-plain shadow tree to the dispatch. Each realm skips the steps it holds no
-handle for — the page realm a UA shadow tree's content, which script names
-none of, and every card; a card everything outside its nested page — and its
-`event.target` is the target of the first step it holds, so an event at
-shadow chrome reaches the page realm at its host (routed input events are
-composed, the components' events are not, as HTML and web-core fire them);
-a realm holding no step runs its `global-bindEvent` pass alone, aimed at each
-registering element. Then the name and primitives alone: `bubbles`, the
-`timestamp` (milliseconds on the view's timeline); the extras channel
-(`extraCount`, then name/value pairs: what a Lynx handler reads beside the W3C
-payload, such as a `load`'s size or a `scroll`'s metrics, which the realm makes
-the Lynx `detail`); then the W3C payload's kind and values — for an input
-event the position, the wheel delta, a pointer's `button`, `buttons`,
-`pointerId` and `pointerType` (each `undefined` where the shape has none), and
-four numbers per touch point (`identifier`, `x`, `y`, flags); for a key event
-its `key` and `code` strings, `repeat` and a modifier bitmask; for
-`beforeinput`/`input` the `inputType`, the `data` (or null) and `isComposing`;
-for a composition event its `data`; for a focus event the `relatedTarget`'s
-id (or null). Kernel events
-are W3C-shaped and `element-papi.ts` is the Lynx layer that reshapes them
-(user ruling 2026-10-13; `docs/tracking/dom-events.md`). The realm builds
-the `detail` object, the W3C members on the event object and the three touch
-lists out of them; no JSON is formatted on the host side and none is parsed
-in the realm. One call
-is the realm's whole part of one dispatch, so one event object serves it. The
-realm runs the capture, bubble and `global-bindEvent` passes, derives
-`eventPhase` per step, and ends its walk itself; neither `stopPropagation` nor
-`stopImmediatePropagation` crosses the boundary, so a realm's `catch` ends its
-own walk and no other realm's. In a `frame`'s card `x`/`y` are relative to
-the frame's border box (`boundingClientRect` on the frame, once per position
-dispatch); `clientX`/`clientY`/`pageX`/`pageY` stay the viewport's.
+The kernel drives a W3C phase-interleaved segmented walk (`terminus`'s
+`Document::advance_segment`, user ruling 2026-12-12 superseding the 2026-10-19
+"every realm at the path's top" ruling). The host first gates dispatch with
+target-aware `hears_dispatch` (and `lay_out_for_dispatch` under `CommitHold`),
+computes the event path once (`Document::event_steps`), and loops over
+`Document::advance_segment(&mut walk)` releasing the document before each JS
+segment call to a realm's Element module `__BobcatDispatchEvent` export
+(`call_module_export_number*`):
+- Contiguous steps belonging to a single realm with no intervening hearing
+  `CustomElement` coalesce into **one** `HostSegment`, and when the walk is
+  already exhausted with no other open or global-listening realm, the host
+  folds `DISPATCH_BEGIN | DISPATCH_END | DISPATCH_GLOBAL` into that one FFI
+  call.
+- Multi-segment splits (across an intervening `CustomElement` or `<frame>`
+  realm) carry `DISPATCH_BEGIN` on the first call for a realm at
+  `dispatch_depth`, reuse the exact same `DispatchedEvent` stored on
+  `dispatchStack[depth]` across continuation segments (without re-encoding
+  extras or detail), and close it on `DISPATCH_END`.
+- Each `DISPATCH_BEGIN` passes innermost-first unique `(targetId, parentIdOrZero)`
+  pairs read directly from `Node::parent_id` (so handleless `<list>`
+  placeholders resolve cleanly even across shadow `<slot>` nodes), followed by
+  pre-filtered `(node, target, (stepIndex << 1) | captureFlag)` triples for
+  the steps this segment actually owns.
+- `__BobcatDispatchEvent` returns a numeric bitmask (`OUTCOME_STOPPED = 1`,
+  `OUTCOME_IMMEDIATE = 2`, `OUTCOME_REPLAN = 4 | (stepIndex << 3)`):
+  `stopPropagation` and `stopImmediatePropagation` cross JS↔Rust and `<frame>`
+  realm boundaries with W3C same-node stop semantics, while mid-dispatch
+  additions of a new path-phase bit on the active event name trigger
+  `walk.rewind_after(stepIndex)`.
+- Post-path Lynx `global-bindEvent` runs for `bubbles == true` in realm order
+  (page first, then children) via live `global_registrants_on_path` (or
+  `global_registrants` for `DOCUMENT_LEVEL_EVENTS`: `keydown`, `keyup`),
+  unless that realm threw an uncaught exception during the dispatch.
+- A frame is a plain shadow tree to the dispatch; in a `frame`'s card `x`/`y`
+  are relative to the frame's border box (`boundingClientRect` on the frame,
+  once per position dispatch) while `clientX`/`clientY`/`pageX`/`pageY` stay
+  the viewport's. Kernel events are W3C-shaped and `element-papi.ts` reshapes
+  them into Lynx's `detail` and event members without JSON formatting on the
+  host side (user ruling 2026-10-13; `docs/tracking/dom-events.md`).
 
-Which realms are called is the host's, from `terminus`'s listener table, decided
-before the walk: a realm with a path registration for the name on the path
-in a pass its steps run (`Document::listeners_on_path`), or with a
-`global-bindEvent` for it that the path reaches
-(`Document::global_registrants_on_path`: the registering node's tree root —
-the document node for a light-tree node, a frame's shadow root for a card's
-node — is a node of the path, so a card's global registration hears only the
-events whose path passes through its frame, as web-core's card listens on its
-own shadow root); and, for web-core's document-level names
-(`DOCUMENT_LEVEL_EVENTS`: `keydown`, `keyup`, `WASMJSBinding.ts:30`), with a
-`global-bindEvent` for it anywhere, so a card hears every key. A realm with nothing to run is
-not called; an event nothing on its path listens for calls no realm at all;
-a realm no longer invited when its call comes (the same three queries, read
-again after each call that ran) is skipped then. For a
-path in the document tree the page realm runs exactly the steps the one call
-before the table carried. Each call checkpoints on its own; a call that throws is
-collected into the caller's failure list and the walk goes on. The realm reports per
-(element, name) registrations with their passes: `listenerOpened(node, name,
-kinds)` (1 bubble, 2 capture, 4 global, or'ed; the host replaces the kinds on
-a repeat) and `listenerClosed(node, name)`, from `element-papi.ts`'s
-`reconcile` only; a freed node's rows leave in the document's free path, so a
-collected handle tells the host nothing.
-Nothing crosses back: no event is cancelable from script. The realm's event
-object has no `preventDefault`, `cancelable` or `defaultPrevented` (the
-2026-08-17 ruling stands, `docs/tracking/deviations.md`: a Lynx event object
-has none, and web-core's root listeners are `passive: true`), the editing
-events are dispatched not cancelable, and the editing default actions run
-whatever a listener did. The one veto on a built-in behavior is the embedder's
-`InputEvent::default_prevented`, answered by the input router.
+The 2026-08-17 Lynx JS non-cancelable ruling stands: Lynx JS event objects
+expose no `preventDefault`, `cancelable`, or `defaultPrevented` (while
+`terminus`'s Rust `ElementEvent` / `EventWalk` / `ListenerKinds::NON_PASSIVE`
+support W3C cancelability internally), and `Painter` keeps zero-wait direct
+scrolling with `InputEvent::default_prevented` as the embedder's claim seam.
+The realm reports per-(element, name) registrations through `listenerOpened(node,
+name, kinds)` (1 bubble, 2 capture, 4 global, or'ed) and `listenerClosed(node,
+name)` from `element-papi.ts`'s `reconcile`; freed nodes drop their rows in
+`Document::free_node` guarded by `NodeFlags::HAS_LISTENERS`.
 
 Editable text (`docs/editable-text-design.md`, E2) is wired here.
 `LynxView::edit` sends `ToMain::Edit`; `MainThreadRuntime::apply_edit`
@@ -189,15 +164,25 @@ per document, the last change winning whichever pointer made it, and no
 
 That host side is one function, `MainThreadRuntime::dispatch`, the only place
 an event script hears is delivered. It computes the steps once and drives
-`terminus`'s walk over them (`Document::event_walk`/`Document::advance`) step by
-step, so an engine component whose definition lists the type in
-`CustomElement::observed_events` hears it at its own step; a component's
-`stop_propagation` is the walk's one stop flag and ends the walk after its
-step, which keeps no realm from its call, every call being at the first. What
-the event carries
+`terminus`'s segmented walk (`Document::event_walk`/`Document::advance_segment`),
+so an engine component whose definition lists the type in
+`CustomElement::observed_events` interleaves with realm segments in W3C phase
+order and shares one `stop_propagation` / `stop_immediate_propagation` flag
+with script. What the event carries
 is `terminus::link::event::EventDetail` (one variant per payload shape), which the router
 fills in, `ToMain::DispatchEvent` carries, the Rust walk lends out and
-`encode_detail` turns into the realm's numbers. A name a component observes is
+`encode_detail` turns into the realm's numbers.
+
+Post-commit deliveries (`Deliveries`: `COMPONENT_EVENTS`, `RESIZE`,
+`INTERSECTION`, `CONTENT_VISIBILITY`) are coalesced by `Page` into a single
+HTML §8.1.7.2 Update-the-Rendering delivery barrier (`MainThreadRuntime::deliver_settled`,
+scheduled as `JobKind::RenderingUpdate` when multiple channels coalesce, or the
+channel's specific `JobKind` when only one is owed; `may_hold` stays enabled
+only for `COMPONENT_EVENTS`-only batches). Inside one barrier pass, component
+events run first, then `ResizeObserver` (`layoutchange`), then a layout refresh
+and `IntersectionObserver` / exposure update (so intersection callbacks observe
+layout changes made inside `ResizeObserver` in the same turn), and finally
+`contentvisibilityautostatechange`. A name a component observes is
 in the painter's name set while an element of that component exists, beside
 the listener table's names: `terminus`'s `Document::take_observed_name_changes`
 reports each observed name that became live or stopped being, and

@@ -90,7 +90,6 @@ impl CommitPolicy {
         }
     }
 
-    #[cfg(test)]
     pub(super) const fn hold(&self) -> CommitHold {
         match self.publication {
             Publication::Unbound(_) => CommitHold::NotHeld,
@@ -135,7 +134,9 @@ impl CommitPolicy {
         CommitAction::None
     }
 
-    pub(super) const fn frame_posted(&mut self) {
+    // A frame post or a delivery that gained observer work can no longer
+    // hold a dirty commit through the end of this entry.
+    pub(super) const fn require_commit(&mut self) {
         self.entry = None;
     }
 
@@ -415,13 +416,13 @@ mod tests {
         assert!(!policy.end_entry(|| 8), "script ran over the entry");
 
         let _ = policy.begin_entry(Some(7));
-        policy.frame_posted();
+        policy.require_commit();
         assert!(!policy.end_entry(|| unreachable!("a frame post cleared it")));
 
         let _ = policy.begin_entry(None);
         assert!(!policy.end_entry(|| unreachable!("the entry cannot hold")));
 
-        policy.frame_posted();
+        policy.require_commit();
         assert_eq!(policy.hold(), CommitHold::NotHeld, "a post moves no commit");
     }
 }

@@ -409,12 +409,23 @@ Subsystems:
   Anonymous boxes and backdrops record nothing. Detail in
   `docs/terminus-architecture.md`, "DOM observation".
 - `input/` and `event/` — the `InputEvent` host seam, `Document::event_steps`,
-  which computes a path for a *script* dispatch above,
-  `Document::dispatch_element_event_over`, which walks those same steps here
-  first, delivering to defined `CustomElement`s through `handle_event`, and
-  `Document::dispatch_element_event`, the same walk for an event only the
-  engine hears. `event::EventDetail` is the one description of an event's
-  payload; `CustomElement::observed_events` gates the walk.
+  which computes a path for a dispatch, `Document::advance_segment`
+  (`HostSegment`, `HostStep`), which drives a W3C phase-interleaved walk over
+  both defined `CustomElement`s (`handle_event`) and registered host listener
+  keys (2026-12-12 ruling superseding the 2026-10-19 realm-at-top walk:
+  contiguous single-key runs with no intervening hearing component coalesce
+  into one segment, `stop_propagation` and `stop_immediate_propagation` cross
+  JS↔Rust and cross-realm boundaries with W3C same-node stop semantics, and
+  `EventWalk::rewind_after` re-plans after mid-dispatch listener additions),
+  `Document::dispatch_element_event_over`, `Document::dispatch_element_event`,
+  and `Document::dispatch_cancelable_element_event` (W3C `ElementEvent`
+  `cancelable` / `default_prevented` / `prevent_default()`). `NodeFlags` bit 15
+  (`HAS_LISTENERS`, zero `Node` stride growth) prunes `Listeners::by_target`
+  probes in O(1), and `ListenerKinds::NON_PASSIVE` tracks non-passive
+  registrations (`has_non_passive_listeners_for`,
+  `would_reach_non_passive_listener`). `event::EventDetail` is the one
+  description of an event's payload; `CustomElement::observed_events` gates
+  component delivery.
 - `render/` — the DOM-free floor absorbed from the former `pulsar` crate
   (2026-08-04): `FrameImages`, the `render::gpu` wgpu backend
   (`SharedGpu`: one device, one bitmap table, and a per-format checkout pool

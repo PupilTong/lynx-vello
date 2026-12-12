@@ -179,7 +179,8 @@ The page's side of this is one state, `CommitPolicy`
 the view is `Unbound`, keeping its newest commit for the binding, or `Bound`
 with no hold, a hold, or a hold whose layout the current entry still owes;
 beside it the entry's eligibility, the checkpoint generation an entry that
-may hold began at, which a frame post clears. The binding, an entry's start,
+may hold began at. A frame post or observer work joining a queued
+component delivery clears that eligibility. The binding, an entry's start,
 a layout for script, a frame post, the entry's end, its settle and a commit
 are its events, and what they answer (lay out, hold, commit, publish) is
 done by `DocumentSlot::perform`. It and the page's end (`Page::on_end`),
@@ -195,13 +196,10 @@ out (`Document::layout`) before its operation, so a page update, an input
 listener, an animation-frame callback, a timer and a worker or BTS message
 read the box the held reports gave, as each did when every report committed
 in its own entry. An entry that may hold defers that layout until it
-dispatches an event whose name some listener in the document is registered
-for, before the dispatch and before it reads the `<svg>` box a `load` carries,
-or until a timer came due in its epilogue. A burst, and a delivery of events
-no listener in the document is registered for, lay nothing out, which is what
-keeps a burst of reports one layout; the test is the name, not the event's
-path, so one `load` listener anywhere in the page makes every image's delivery
-lay out. An entry that cannot hold commits at its end, so its layout ahead
+dispatches an event that a component observes or a registration can hear,
+before the dispatch and before it reads the `<svg>` box a `load` carries,
+or until a timer came due in its epilogue. A `load` listener on an unrelated
+image alone does not force layout. An entry that cannot hold commits at its end, so its layout ahead
 repeats work only where its own operation changes the layout again.
 
 While a commit is held the painter wants a frame: `is_animating` is true, and

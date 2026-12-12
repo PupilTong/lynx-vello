@@ -220,14 +220,44 @@ impl ChildRealms {
         })
     }
 
-    pub(crate) fn call_module_export_nested(
+    pub(crate) fn call_module_export_number(
+        &self,
+        js: &mut ScriptRuntime,
+        key: ChildKey,
+        export: Export,
+        arguments: &[HostArgument<'_>],
+    ) -> Option<Result<Option<f64>, ScriptError>> {
+        self.with_child(key, |child| {
+            child
+                .engine
+                .call_module_export_number(js, export, arguments)
+        })
+    }
+
+    pub(crate) fn call_module_export_number_before_operation(
+        &self,
+        js: &mut ScriptRuntime,
+        key: ChildKey,
+        export: Export,
+        arguments: &[HostArgument<'_>],
+    ) -> Option<Result<Option<f64>, ScriptError>> {
+        self.with_child(key, |child| {
+            child
+                .engine
+                .call_module_export_number_before_operation(js, export, arguments)
+        })
+    }
+
+    pub(crate) fn call_module_export_number_nested(
         &self,
         key: ChildKey,
         export: Export,
         arguments: &[HostArgument<'_>],
-    ) -> Option<Result<bool, ScriptError>> {
+    ) -> Option<Result<Option<f64>, ScriptError>> {
         self.with_child(key, |child| {
-            child.engine.call_module_export_nested(export, arguments)
+            child
+                .engine
+                .call_module_export_number_nested(export, arguments)
         })
     }
 

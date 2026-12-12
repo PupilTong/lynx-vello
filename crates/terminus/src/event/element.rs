@@ -36,7 +36,9 @@
 //! makes "nothing a handler raised outlives its step" true by construction
 //! rather than by inspecting every mutation method.
 
-use super::{EventDetail, EventSteps};
+use smallvec::SmallVec;
+
+use super::{EventDetail, EventSteps, ListenerKey};
 use crate::tree::document::{Document, NodeId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -61,8 +63,9 @@ pub struct ElementEvent<'a> {
     target: NodeId,
     current_target: NodeId,
     phase: EventPhase,
-    stopped: bool,
-    immediate: bool,
+    cancelable: bool,
+    default_prevented: bool,
+    stop: ComponentStop,
 }
 
 impl ElementEvent<'_> {
@@ -96,35 +99,137 @@ impl ElementEvent<'_> {
         self.phase
     }
 
+    #[must_use]
+    pub fn cancelable(&self) -> bool {
+        self.cancelable
+    }
+
+    #[must_use]
+    pub fn default_prevented(&self) -> bool {
+        self.default_prevented
+    }
+
+    pub fn prevent_default(&mut self) {
+        if self.cancelable {
+            self.default_prevented = true;
+        }
+    }
+
     pub fn stop_propagation(&mut self) {
-        self.stopped = true;
+        if self.stop == ComponentStop::None {
+            self.stop = ComponentStop::Propagate;
+        }
     }
 
     pub fn stop_immediate_propagation(&mut self) {
-        self.stopped = true;
-        self.immediate = true;
+        self.stop = ComponentStop::Immediate;
     }
 
     #[must_use]
     pub fn propagation_stopped(&self) -> bool {
-        self.stopped
+        self.stop != ComponentStop::None
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct HostStep {
+    pub node: NodeId,
+    pub target: NodeId,
+    pub capture: bool,
+    pub step_index: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostSegment {
+    pub key: ListenerKey,
+    pub steps: SmallVec<[HostStep; 8]>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WalkStop {
+    None,
+    AfterStep,
+    Stopped,
 }
 
 #[derive(Debug)]
 pub struct EventWalk<'a> {
     steps: &'a EventSteps,
     at: usize,
+    key_cursor: usize,
+    component_ran_at: Option<usize>,
     type_name: Option<&'static str>,
+    listener_type_name: &'a str,
     detail: &'a EventDetail,
     timestamp: f64,
-    stopped: bool,
+    cancelable: bool,
+    default_prevented: bool,
+    stop: WalkStop,
 }
 
 impl EventWalk<'_> {
     #[must_use]
+    pub fn with_cancelable(mut self, cancelable: bool) -> Self {
+        self.cancelable = cancelable;
+        self
+    }
+
+    #[must_use]
+    pub fn cancelable(&self) -> bool {
+        self.cancelable
+    }
+
+    #[must_use]
+    pub fn default_prevented(&self) -> bool {
+        self.default_prevented
+    }
+
+    pub fn prevent_default(&mut self) {
+        if self.cancelable {
+            self.default_prevented = true;
+        }
+    }
+
+    pub fn stop_propagation(&mut self) {
+        if self.stop == WalkStop::Stopped {
+            return;
+        }
+        self.stop = if self.key_cursor > 0 {
+            WalkStop::AfterStep
+        } else {
+            WalkStop::Stopped
+        };
+    }
+
+    pub fn stop_immediate_propagation(&mut self) {
+        self.stop = WalkStop::Stopped;
+    }
+
+    #[must_use]
     pub fn propagation_stopped(&self) -> bool {
-        self.stopped
+        self.stop != WalkStop::None
+    }
+
+    #[must_use]
+    pub fn is_exhausted(&self) -> bool {
+        self.stop == WalkStop::Stopped || self.at >= self.steps.steps().len()
+    }
+
+    pub fn rewind_after(&mut self, step_index: usize) {
+        self.at = step_index.saturating_add(1);
+        self.key_cursor = 0;
+        self.component_ran_at = None;
+        if self.stop == WalkStop::AfterStep {
+            self.stop = WalkStop::Stopped;
+        }
+    }
+
+    fn finish_step(&mut self) {
+        self.at += 1;
+        self.key_cursor = 0;
+        if self.stop == WalkStop::AfterStep {
+            self.stop = WalkStop::Stopped;
+        }
     }
 }
 
@@ -133,6 +238,13 @@ pub struct StepOutcome {
     pub node: NodeId,
     pub target: NodeId,
     pub capture: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ComponentStop {
+    None,
+    Propagate,
+    Immediate,
 }
 
 impl<T> Document<T> {
@@ -150,6 +262,26 @@ impl<T> Document<T> {
         }
         let steps = self.event_steps(target, bubbles, composed);
         self.dispatch_element_event_over(&steps, type_name, detail, timestamp);
+    }
+
+    pub fn dispatch_cancelable_element_event(
+        &mut self,
+        target: NodeId,
+        type_name: &'static str,
+        detail: &EventDetail,
+        bubbles: bool,
+        composed: bool,
+        timestamp: f64,
+    ) -> bool {
+        if !self.observes_event(type_name) || self.get(target).is_none() {
+            return true;
+        }
+        let steps = self.event_steps(target, bubbles, composed);
+        let mut walk = self
+            .event_walk(&steps, type_name, detail, timestamp)
+            .with_cancelable(true);
+        while self.advance(&mut walk).is_some() {}
+        !walk.default_prevented()
     }
 
     pub fn dispatch_element_event_over(
@@ -170,31 +302,52 @@ impl<T> Document<T> {
     pub fn event_walk<'a>(
         &self,
         steps: &'a EventSteps,
-        type_name: &str,
+        type_name: &'a str,
         detail: &'a EventDetail,
         timestamp: f64,
     ) -> EventWalk<'a> {
         EventWalk {
             steps,
             at: 0,
+            key_cursor: 0,
+            component_ran_at: None,
             type_name: self.custom_elements_observed_event(type_name).copied(),
+            listener_type_name: type_name,
             detail,
             timestamp,
-            stopped: false,
+            cancelable: false,
+            default_prevented: false,
+            stop: WalkStop::None,
         }
     }
 
     pub fn advance(&mut self, walk: &mut EventWalk<'_>) -> Option<StepOutcome> {
-        while !walk.stopped {
+        while walk.stop != WalkStop::Stopped {
             let step = *walk.steps.steps().get(walk.at)?;
+            let step_index = walk.at;
             walk.at += 1;
+            walk.key_cursor = 0;
             if self.get(step.node).is_none() {
                 continue;
             }
-            if let Some(type_name) = walk.type_name
-                && self.deliver_to_component(walk, type_name, step.node, step.target, step.capture)
-            {
-                return None;
+            if let Some(type_name) = walk.type_name {
+                walk.component_ran_at = Some(step_index);
+                match self.deliver_to_component(
+                    walk,
+                    type_name,
+                    step.node,
+                    step.target,
+                    step.capture,
+                ) {
+                    ComponentStop::Immediate => {
+                        walk.stop = WalkStop::Stopped;
+                        return None;
+                    }
+                    ComponentStop::Propagate => {
+                        walk.stop = WalkStop::Stopped;
+                    }
+                    ComponentStop::None => {}
+                }
             }
             return Some(StepOutcome {
                 node: step.node,
@@ -205,6 +358,122 @@ impl<T> Document<T> {
         None
     }
 
+    pub fn advance_segment(&mut self, walk: &mut EventWalk<'_>) -> Option<HostSegment> {
+        let mut segment_key: Option<ListenerKey> = None;
+        let mut segment_steps: SmallVec<[HostStep; 8]> = SmallVec::new();
+        let mut cached_name_id = self.listeners.id(walk.listener_type_name);
+
+        while walk.stop != WalkStop::Stopped {
+            let Some(&step) = walk.steps.steps().get(walk.at) else {
+                break;
+            };
+            let step_index = walk.at;
+            let Some(live_node) = self.get(step.node) else {
+                walk.finish_step();
+                continue;
+            };
+            if self.get(step.target).is_none() {
+                walk.finish_step();
+                continue;
+            }
+            let is_shadow_root = live_node.is_shadow_root();
+            let has_listeners = live_node.has_listeners();
+
+            if walk.component_ran_at != Some(step_index)
+                && let Some(type_name) = walk.type_name
+            {
+                let has_component = self.step_has_hearing_component(
+                    walk.steps.boundary,
+                    type_name,
+                    step.node,
+                    step.target,
+                    step.capture,
+                );
+                if has_component {
+                    if segment_key.is_some() {
+                        break;
+                    }
+                    walk.component_ran_at = Some(step_index);
+                    match self.deliver_to_component(
+                        walk,
+                        type_name,
+                        step.node,
+                        step.target,
+                        step.capture,
+                    ) {
+                        ComponentStop::Immediate => {
+                            walk.stop = WalkStop::Stopped;
+                            break;
+                        }
+                        ComponentStop::Propagate => walk.stop = WalkStop::AfterStep,
+                        ComponentStop::None => {}
+                    }
+                    cached_name_id = self.listeners.id(walk.listener_type_name);
+                    continue;
+                }
+                walk.component_ran_at = Some(step_index);
+            }
+
+            if !is_shadow_root
+                && has_listeners
+                && let Some(name_id) = cached_name_id
+            {
+                let counts = self.listeners.counts(name_id);
+                if counts.path > 0 && (!step.capture || counts.capture > 0) {
+                    let keys = self
+                        .listeners
+                        .path_keys_for_step(name_id, step.node, step.capture);
+                    if let Some(&key) = keys.get(walk.key_cursor) {
+                        if let Some(active) = segment_key
+                            && active != key
+                        {
+                            break;
+                        }
+                        segment_key = Some(key);
+                        segment_steps.push(HostStep {
+                            node: step.node,
+                            target: step.target,
+                            capture: step.capture,
+                            step_index,
+                        });
+                        walk.key_cursor += 1;
+                        if walk.key_cursor >= keys.len() {
+                            walk.finish_step();
+                        }
+                        continue;
+                    }
+                }
+            }
+
+            walk.finish_step();
+        }
+
+        segment_key.map(|key| HostSegment {
+            key,
+            steps: segment_steps,
+        })
+    }
+
+    fn step_has_hearing_component(
+        &self,
+        boundary: Option<NodeId>,
+        type_name: &'static str,
+        node: NodeId,
+        target: NodeId,
+        capture: bool,
+    ) -> bool {
+        if node == target && capture {
+            return false;
+        }
+        if self.custom_element_hearing(node, type_name).is_some() {
+            return true;
+        }
+        boundary == Some(node)
+            && self
+                .shadow_host(node)
+                .is_some_and(|host| self.custom_element_hearing(host, type_name).is_some())
+    }
+
     fn deliver_to_component(
         &mut self,
         walk: &mut EventWalk<'_>,
@@ -212,10 +481,10 @@ impl<T> Document<T> {
         node: NodeId,
         target: NodeId,
         capture: bool,
-    ) -> bool {
+    ) -> ComponentStop {
         let at_target = node == target;
         if at_target && capture {
-            return false;
+            return ComponentStop::None;
         }
         let (element, handler) = match self.custom_element_hearing(node, type_name) {
             Some(handler) => (node, handler),
@@ -224,11 +493,11 @@ impl<T> Document<T> {
                     self.custom_element_hearing(host, type_name)
                         .map(|handler| (host, handler))
                 }) else {
-                    return false;
+                    return ComponentStop::None;
                 };
                 (host, handler)
             }
-            None => return false,
+            None => return ComponentStop::None,
         };
         let mut event = ElementEvent {
             type_name,
@@ -243,13 +512,14 @@ impl<T> Document<T> {
             } else {
                 EventPhase::Bubbling
             },
-            stopped: false,
-            immediate: false,
+            cancelable: walk.cancelable,
+            default_prevented: walk.default_prevented,
+            stop: ComponentStop::None,
         };
         let base = self.begin_reactions();
         handler.handle_event(self, element, &mut event);
         self.drain_reactions(base);
-        walk.stopped |= event.stopped;
-        event.immediate
+        walk.default_prevented |= event.default_prevented;
+        event.stop
     }
 }

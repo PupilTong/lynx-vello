@@ -50,9 +50,10 @@ impl ListenerKinds {
     pub const PATH_BUBBLE: Self = Self(1);
     pub const PATH_CAPTURE: Self = Self(1 << 1);
     pub const GLOBAL: Self = Self(1 << 2);
+    pub const NON_PASSIVE: Self = Self(1 << 3);
 
     const PATH: u8 = Self::PATH_BUBBLE.0 | Self::PATH_CAPTURE.0;
-    const ALL: u8 = Self::PATH | Self::GLOBAL.0;
+    const ALL: u8 = Self::PATH | Self::GLOBAL.0 | Self::NON_PASSIVE.0;
 
     #[must_use]
     pub const fn empty() -> Self {
@@ -75,6 +76,11 @@ impl ListenerKinds {
     }
 
     #[must_use]
+    pub const fn has_delivery(self) -> bool {
+        self.on_path() || self.global()
+    }
+
+    #[must_use]
     pub const fn contains(self, other: Self) -> bool {
         self.0 & other.0 == other.0
     }
@@ -87,6 +93,11 @@ impl ListenerKinds {
     #[must_use]
     pub const fn global(self) -> bool {
         self.0 & Self::GLOBAL.0 != 0
+    }
+
+    #[must_use]
+    pub const fn is_passive(self) -> bool {
+        self.0 & Self::NON_PASSIVE.0 == 0
     }
 }
 
@@ -106,7 +117,7 @@ pub enum RegistrationChange {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct NameId(u32);
+pub(crate) struct NameId(u32);
 
 #[derive(Debug, Clone, Copy)]
 struct Registration {
@@ -116,10 +127,11 @@ struct Registration {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct Counts {
-    path: u32,
-    capture: u32,
-    global: u32,
+pub(crate) struct Counts {
+    pub(crate) path: u32,
+    pub(crate) capture: u32,
+    pub(crate) global: u32,
+    pub(crate) non_passive: u32,
 }
 
 impl Counts {
@@ -127,15 +139,17 @@ impl Counts {
         self.path += u32::from(kinds.on_path());
         self.capture += u32::from(kinds.contains(ListenerKinds::PATH_CAPTURE));
         self.global += u32::from(kinds.global());
+        self.non_passive += u32::from(kinds.on_path() && !kinds.is_passive());
     }
 
     fn subtract(&mut self, kinds: ListenerKinds) {
         self.path -= u32::from(kinds.on_path());
         self.capture -= u32::from(kinds.contains(ListenerKinds::PATH_CAPTURE));
         self.global -= u32::from(kinds.global());
+        self.non_passive -= u32::from(kinds.on_path() && !kinds.is_passive());
     }
 
-    fn is_zero(self) -> bool {
+    pub(crate) fn is_zero(self) -> bool {
         self.path == 0 && self.global == 0
     }
 }
@@ -156,16 +170,35 @@ pub(crate) struct Listeners {
 }
 
 impl Listeners {
-    pub(crate) fn is_empty(&self) -> bool {
-        self.by_target.is_empty()
-    }
-
-    fn id(&self, name: &str) -> Option<NameId> {
+    pub(crate) fn id(&self, name: &str) -> Option<NameId> {
         self.by_name.get(name).copied()
     }
 
-    fn counts(&self, id: NameId) -> Counts {
+    pub(crate) fn counts(&self, id: NameId) -> Counts {
         self.names[id.0 as usize].counts
+    }
+
+    pub(crate) fn path_keys_for_step(
+        &self,
+        id: NameId,
+        node: NodeId,
+        capture: bool,
+    ) -> SmallVec<[ListenerKey; 2]> {
+        let mut keys = SmallVec::new();
+        let Some(rows) = self.by_target.get(&node) else {
+            return keys;
+        };
+        let wanted = if capture {
+            ListenerKinds::PATH_CAPTURE
+        } else {
+            ListenerKinds::PATH_BUBBLE
+        };
+        for row in rows {
+            if row.name == id && row.kinds.contains(wanted) && !keys.contains(&row.key) {
+                keys.push(row.key);
+            }
+        }
+        keys
     }
 
     fn intern(&mut self, name: &str) -> NameId {
@@ -257,10 +290,14 @@ impl Listeners {
         &self,
         steps: &EventSteps,
         id: NameId,
+        has_listeners: impl Fn(NodeId) -> bool,
         mut visit: impl FnMut(ListenerKey) -> bool,
     ) {
         let mut seen: SmallVec<[ListenerKey; 2]> = SmallVec::new();
         for step in steps.steps().iter().filter(|step| step.capture) {
+            if !has_listeners(step.node) {
+                continue;
+            }
             let Some(rows) = self.by_target.get(&step.node) else {
                 continue;
             };
@@ -280,6 +317,34 @@ impl Listeners {
             }
         }
     }
+
+    fn has_non_passive_on_path(
+        &self,
+        steps: &EventSteps,
+        id: NameId,
+        has_listeners: impl Fn(NodeId) -> bool,
+    ) -> bool {
+        for step in steps.steps().iter().filter(|step| step.capture) {
+            if !has_listeners(step.node) {
+                continue;
+            }
+            let Some(rows) = self.by_target.get(&step.node) else {
+                continue;
+            };
+            let has_bubble_step = steps.bubbles || step.node == step.target;
+            for row in rows {
+                if row.name != id || row.kinds.is_passive() {
+                    continue;
+                }
+                let runs = row.kinds.contains(ListenerKinds::PATH_CAPTURE)
+                    || (has_bubble_step && row.kinds.contains(ListenerKinds::PATH_BUBBLE));
+                if runs {
+                    return true;
+                }
+            }
+        }
+        false
+    }
 }
 
 impl<T> Document<T> {
@@ -290,7 +355,7 @@ impl<T> Document<T> {
         kinds: ListenerKinds,
         key: ListenerKey,
     ) -> RegistrationChange {
-        if kinds.is_empty() {
+        if !kinds.has_delivery() {
             return self.remove_listener(node, name, key);
         }
         if !self.contains_node(node) {
@@ -313,6 +378,7 @@ impl<T> Document<T> {
             }
             return RegistrationChange::Unchanged;
         }
+        let first_for_node = rows.is_empty();
         rows.push(Registration {
             name: id,
             key,
@@ -334,6 +400,9 @@ impl<T> Document<T> {
         } else {
             RegistrationChange::FirstAdded
         };
+        if first_for_node {
+            self.live_node_mut(node).set_has_listeners(true);
+        }
         if self.arenas().is_observed() {
             self.record_listener(node, id, true);
         }
@@ -357,13 +426,17 @@ impl<T> Document<T> {
             return RegistrationChange::Unchanged;
         };
         let row = rows.remove(index);
-        if rows.is_empty() {
+        let emptied = rows.is_empty();
+        if emptied {
             table.by_target.remove(&node);
         }
         if row.kinds.global() {
             Listeners::global_out(&mut table.global_rows, id, node, key);
         }
         let last_removed = Listeners::count_out(&mut table.names, id, row.kinds);
+        if emptied && let Some(live) = self.arenas_mut().get_mut(node) {
+            live.set_has_listeners(false);
+        }
         if self.arenas().is_observed() {
             self.record_listener(node, id, false);
         }
@@ -389,7 +462,8 @@ impl<T> Document<T> {
             !rows.is_empty()
         });
         let mut last_removed = SmallVec::new();
-        by_target.retain(|_, rows| {
+        let mut emptied_nodes: SmallVec<[NodeId; 8]> = SmallVec::new();
+        by_target.retain(|&node, rows| {
             rows.retain(|row| {
                 if row.key != key {
                     return true;
@@ -399,8 +473,18 @@ impl<T> Document<T> {
                 }
                 false
             });
-            !rows.is_empty()
+            if rows.is_empty() {
+                emptied_nodes.push(node);
+                false
+            } else {
+                true
+            }
         });
+        for node in emptied_nodes {
+            if let Some(live) = self.arenas_mut().get_mut(node) {
+                live.set_has_listeners(false);
+            }
+        }
         last_removed
     }
 
@@ -442,6 +526,12 @@ impl<T> Document<T> {
 
     #[must_use]
     pub fn has_listener(&self, node: NodeId, name: &str) -> bool {
+        if !self
+            .get(node)
+            .is_some_and(crate::tree::node::Node::has_listeners)
+        {
+            return false;
+        }
         let table = &self.listeners;
         let Some(id) = table.id(name) else {
             return false;
@@ -465,6 +555,14 @@ impl<T> Document<T> {
     }
 
     #[must_use]
+    pub fn has_non_passive_listeners_for(&self, name: &str) -> bool {
+        let table = &self.listeners;
+        table
+            .id(name)
+            .is_some_and(|id| table.counts(id).non_passive > 0)
+    }
+
+    #[must_use]
     pub fn listeners_on_path(&self, steps: &EventSteps, name: &str) -> SmallVec<[ListenerKey; 2]> {
         let table = &self.listeners;
         let mut reached = SmallVec::new();
@@ -474,10 +572,18 @@ impl<T> Document<T> {
         if table.counts(id).path == 0 {
             return reached;
         }
-        table.visit_on_path(steps, id, |key| {
-            reached.push(key);
-            true
-        });
+        table.visit_on_path(
+            steps,
+            id,
+            |node| {
+                self.get(node)
+                    .is_some_and(crate::tree::node::Node::has_listeners)
+            },
+            |key| {
+                reached.push(key);
+                true
+            },
+        );
         reached
     }
 
@@ -497,10 +603,16 @@ impl<T> Document<T> {
         if counts.global > 0 {
             return true;
         }
-        if counts.path == 0 || !self.contains_node(target) {
+        if counts.path == 0 {
             return false;
         }
+        let Some(target_node) = self.get(target) else {
+            return false;
+        };
         if !bubbles && !composed && counts.capture == 0 {
+            if !target_node.has_listeners() {
+                return false;
+            }
             return table
                 .by_target
                 .get(&target)
@@ -508,11 +620,54 @@ impl<T> Document<T> {
         }
         let steps = self.event_steps(target, bubbles, composed);
         let mut reached = false;
-        table.visit_on_path(&steps, id, |_| {
-            reached = true;
-            false
-        });
+        table.visit_on_path(
+            &steps,
+            id,
+            |node| {
+                self.get(node)
+                    .is_some_and(crate::tree::node::Node::has_listeners)
+            },
+            |_| {
+                reached = true;
+                false
+            },
+        );
         reached
+    }
+
+    #[must_use]
+    pub fn would_reach_non_passive_listener(
+        &self,
+        target: NodeId,
+        name: &str,
+        bubbles: bool,
+        composed: bool,
+    ) -> bool {
+        let table = &self.listeners;
+        let Some(id) = table.id(name) else {
+            return false;
+        };
+        let counts = table.counts(id);
+        if counts.non_passive == 0 {
+            return false;
+        }
+        let Some(target_node) = self.get(target) else {
+            return false;
+        };
+        if !bubbles && !composed && counts.capture == 0 {
+            if !target_node.has_listeners() {
+                return false;
+            }
+            return table.by_target.get(&target).is_some_and(|rows| {
+                rows.iter()
+                    .any(|row| row.name == id && row.kinds.on_path() && !row.kinds.is_passive())
+            });
+        }
+        let steps = self.event_steps(target, bubbles, composed);
+        table.has_non_passive_on_path(&steps, id, |node| {
+            self.get(node)
+                .is_some_and(crate::tree::node::Node::has_listeners)
+        })
     }
 
     #[must_use]

@@ -99,10 +99,8 @@ pub(super) struct Page {
     pending_begin_frame: Cell<Option<u64>>,
     boot: Cell<BootReport>,
     frame_activity: Cell<bool>,
-    content_visibility_posted: Cell<bool>,
-    intersections_posted: Cell<bool>,
-    resizes_posted: Cell<bool>,
-    component_events_posted: Cell<bool>,
+    deliveries_owed: Cell<Deliveries>,
+    deliveries_posted: Cell<bool>,
     lifetime: Lifetime,
     #[cfg(feature = "devtools")]
     console: std::cell::OnceCell<Rc<crate::devtools::runtime::ConsoleTap>>,
@@ -132,10 +130,8 @@ impl Page {
             pending_begin_frame: Cell::new(None),
             boot: Cell::new(BootReport::Running),
             frame_activity: Cell::new(false),
-            content_visibility_posted: Cell::new(false),
-            intersections_posted: Cell::new(false),
-            resizes_posted: Cell::new(false),
-            component_events_posted: Cell::new(false),
+            deliveries_owed: Cell::new(Deliveries::NONE),
+            deliveries_posted: Cell::new(false),
             lifetime,
             #[cfg(feature = "devtools")]
             console: std::cell::OnceCell::new(),
@@ -173,45 +169,16 @@ impl Page {
         });
     }
 
-    fn post_content_visibility_changes(self: &Rc<Self>) {
-        let page = Rc::clone(self);
-        owner::queue(self, JobKind::ContentVisibility, move |runtime, js| {
-            page.content_visibility_posted.set(false);
-            for failure in runtime.dispatch_content_visibility_changes(js) {
-                policy::report(&page, Scene::Listener, failure.into_script_error());
-            }
-        });
-    }
-
-    fn post_intersection_notifications(self: &Rc<Self>) {
-        let page = Rc::clone(self);
-        owner::queue(self, JobKind::Intersection, move |runtime, js| {
-            page.intersections_posted.set(false);
-            for failure in runtime.notify_intersection_observers(js) {
-                policy::report(&page, Scene::Listener, failure.into_script_error());
-            }
-        });
-    }
-
-    fn post_resize_notifications(self: &Rc<Self>) {
-        let page = Rc::clone(self);
-        owner::queue(self, JobKind::ResizeObserver, move |runtime, js| {
-            page.resizes_posted.set(false);
-            for failure in runtime.notify_resize_observers(js) {
-                policy::report(&page, Scene::Listener, failure.into_script_error());
-            }
-        });
-    }
-
-    fn post_component_events(self: &Rc<Self>) {
+    fn post_deliveries(self: &Rc<Self>, kind: JobKind, may_hold: bool) {
         let page = Rc::clone(self);
         drop(owner::enter_holding(
             self,
-            JobKind::ComponentEvent,
-            true,
+            kind,
+            may_hold,
             move |runtime, js| {
-                page.component_events_posted.set(false);
-                for failure in runtime.dispatch_component_events(js) {
+                page.deliveries_posted.set(false);
+                let batch = page.deliveries_owed.replace(Deliveries::NONE);
+                for failure in runtime.deliver_settled(js, batch) {
                     policy::report(&page, Scene::Listener, failure.into_script_error());
                 }
             },
@@ -595,21 +562,11 @@ impl RealmOwner for Page {
 
     fn after_timers(page: &Rc<Self>, runtime: &mut MainThreadRuntime, js: &ScriptRuntime) {
         let owed = runtime.settle_entry(js);
-        if owed.contains(Deliveries::RESIZE) && !page.resizes_posted.replace(true) {
-            page.post_resize_notifications();
-        }
-        if owed.contains(Deliveries::INTERSECTION) && !page.intersections_posted.replace(true) {
-            page.post_intersection_notifications();
-        }
-        if owed.contains(Deliveries::CONTENT_VISIBILITY)
-            && !page.content_visibility_posted.replace(true)
-        {
-            page.post_content_visibility_changes();
-        }
-        if owed.contains(Deliveries::COMPONENT_EVENTS)
-            && !page.component_events_posted.replace(true)
-        {
-            page.post_component_events();
+        let merged = page.deliveries_owed.get().union(owed);
+        page.deliveries_owed.set(merged);
+        if !merged.is_empty() && !page.deliveries_posted.replace(true) {
+            let hold = merged == Deliveries::COMPONENT_EVENTS;
+            page.post_deliveries(merged.job_kind(), hold);
         }
     }
 
