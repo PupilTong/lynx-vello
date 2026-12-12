@@ -511,6 +511,61 @@ an edge its advance in cursive text. The 0.13 widths are asserted by
 `a_box_s_edges_keep_their_advance_inside_arabic_text` in
 `crates/seldon/tests/inline_boxes.rs`.
 
+Parley 0.14 gives a cluster an advance beyond its glyphs in three ways
+only: letter-spacing, which a cursive run moves onto word separators
+(`parley-0.14.0/src/layout/spacing.rs:99-112`); word-spacing, on a cluster
+that starts with U+0020 or U+00A0
+(`parley_engine-0.14.0/src/shape/cluster.rs:163`); and an atomic box's
+width. Each way around the cursive rule was tried or traced on 2026-12-12,
+and none is taken:
+
+- A mark with the edge marks' classes and a script of its own. U+0488,
+  U+0489 and U+A670 are Cyrillic enclosing marks (Me, ccc 0, Joining_Type
+  T, bidi NSM, CM, Extend, the same as U+20DD), so an edge cluster made of
+  one is a Cyrillic run and keeps its letter-spacing; with it the 60px and
+  80px above hold. But the itemizer gives a Common or Inherited character
+  the script of the character before it
+  (`parley_engine-0.14.0/src/itemize.rs:178-185`), so the spaces, digits
+  and punctuation after such an edge, up to the next character with a
+  script of its own, become Cyrillic too: letter-spacing applies to them,
+  and a character the font lacks falls back through the Cyrillic fallback
+  family (`parley-0.14.0/src/shape/mod.rs:271-274`; U+060C ARABIC COMMA
+  after a box's end edge, for one). Measured: `ب` + a box
+  with 10px edges around `بب` + `1ب`, letter-spacing 5px, is 75px wide; the
+  paragraph without the box is 50px, so the 20px of edges are there and the
+  `1` took 5px of letter-spacing an Arabic run does not give it. Putting the
+  script back needs a mark of the cursive script after the carrier (Arabic,
+  Syriac, N'Ko, Mongolian, Mandaic and Hanifi Rohingya have one, Phags-pa
+  none). After an end edge, that mark puts two inserted characters between
+  the box's last character and the next one, and the line-break override
+  sees only two characters back (`LineBreakContext`,
+  `parley_engine-0.14.0/src/break_overrides.rs:11-18`), so the Chromium
+  rules that read that last character would have to be decided when the
+  paragraph is built and carried in a choice among three end marks.
+- U+00A0 between two U+200D. The joining forms on both sides hold (U+200D
+  is join-causing) and U+00A0 keeps the letter-spacing in a cursive run,
+  but U+00A0 is bidi CS rather than NSM, so an end edge between Arabic and
+  Latin text takes the embedding level instead of the Arabic run's; it adds
+  a justification opportunity; its line-break class is GL; and U+200D,
+  unlike a joining-transparent mark, gives a letter the joined form even
+  when the letter on the other side of the edge does not join.
+- An atomic box (U+FFFC with the edge as its width). Its width is not
+  letter-spacing, but the builder sets a soft wrap opportunity on both
+  sides of every box (`parley-0.14.0/src/builder.rs:609-616`), which only
+  the pair override can take back and which cannot tell an edge's U+FFFC
+  from an atom's, and the shaper passes the neighbours the raw text as
+  context (`parley_engine-0.14.0/src/shape/shaper.rs:390-391`), where U+FFFC
+  is Joining_Type U, so the letters on both sides lose their joined forms.
+
+What 0.14 changes in the two corrected tests: in
+`a_box_starting_at_a_regional_indicator_keeps_the_flags_paired`, `🇺` + a
+box with a 10px start edge around `🇸🇫🇷` at 35px lays out two lines, the
+box's fragments at 10–30px on the first and 0–20px on the second; in
+`an_rtl_container_sets_the_paragraph_level`, `aa bb` in a 30px right-to-left
+container hangs the space after `aa` (advance 10) at 0–10px, with `aa` at
+10–30px. `cargo update -p parley` also moves the `icu_*` crates from 2.3 to
+2.4.
+
 Two more facts about taking it. parley, parley_engine, parley_data,
 parley_emoji and fontique 0.14 and parlance 0.1.2 declare
 `rust-version = "1.96"`, and the workspace declares 1.95. And taking 0.14
