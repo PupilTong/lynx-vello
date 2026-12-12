@@ -1449,14 +1449,34 @@ buffer, filter bakes, vector raster cache and fragment tile cache stay per
 target. From a commit's second render on, the fragment tile cache
 (`render::fragment_textures::FragmentTextures`) bakes the visible tiles of
 eligible fragments into textures that the composition draws in place of the
-tiles' items. A render bakes at most eight missing tiles, the first ones the
-compose program draws, and draws the other missing ones as vectors, as it
-draws the tiles past the cache's byte cap; the renders after it bake the next
-ones. Each bake is a `vello_gpu` render with a command buffer of its own, and
-the driver memory those buffers take grows with how many one render submits:
-the countdown card, whose commits come every few renders, peaked at about
-230 MB under forced redraws when a render baked every missing tile, and at
-about 104 MB with eight per render. `render::blur` is the third seam, and one
+tiles' items. Each bake is a `vello_gpu` render with a command buffer of its
+own, and the driver memory those buffers take grows with how many are in
+flight: the countdown card, whose commits come every few renders, peaked at
+about 230 MB under forced redraws when a render baked every missing tile, and
+at about 104 MB with eight per render. Bakes therefore draw on an allowance
+the target carries across renders and commits: it holds eight tiles, so no
+render bakes more, and it regains two per render, so a page that commits every
+few renders bakes at most two per render on average. The missing tiles past it draw as
+vectors, as the tiles past the cache's byte cap do, and the renders after it
+bake the next ones in the compose program's order. A screen often shows tens
+of tiles, because what a clipping element paints is a fragment of its own and
+the Lynx UA sheet clips its elements: on 2026-12-12, at 390x844 and
+device-pixel ratio 3, a render of the showcase benchmark cards showed up to 100
+tiles (countdown), 136 (complicated-text, of which the 32 MiB cap holds 46), 51
+(long-list), 47 (user-info-list), 34 (image-text-waterfall) and 11
+(image-text-list). A scroll or an animation over one commit therefore bakes
+eight tiles on its second render and two on each render after it, drawing the
+rest as vectors as its first render does: complicated-text's 46 tiles took 20
+renders to bake, where eight per render took 6. Tiles live as long as their
+commit, so a render that the previous commit's render count predicts to be its
+commit's last bakes nothing, and a commit that outlives that count bakes again:
+a page that commits every second render (JS animation, a lazy list filling
+cells while it scrolls) bakes no tile that would be drawn once. Over 300 forced
+frames of the countdown card at device-pixel ratio 2 (release, seven
+interleaved runs, medians; a commit came every 1.4 to 5.6 renders), the bakes
+fell from 1327 to 568 and the footprint after the last frame from 102.8 to
+91.6 MB, with the runs of both builds spread over 78 to 109 MB. `render::blur`
+is the third seam, and one
 of the render modules that read a `CommittedFrame`: `FilterTextures::prepare`
 reads the frame's filter side table and calls the frame's own
 `bake_filter`, because a bake *is* a partial replay of that frame's compose

@@ -436,10 +436,14 @@ Subsystems:
   across commits and cleared on `forget`; eviction never takes a tile the
   render being prepared shows, so visible tiles past the cap draw as vectors
   rather than being baked again on every render, one GPU submission per bake;
-  a render bakes at most 8 missing tiles (`MAX_BAKES_PER_RENDER`), the first
-  ones the compose program draws, and draws the other missing ones as vectors
-  until later renders bake them, because each bake is a command buffer of its
-  own and their driver memory grows with how many one render submits),
+  bakes draw on an allowance the target carries across renders and commits,
+  8 tiles full (`BAKE_ALLOWANCE_TILES`, so no render bakes more) and regaining
+  2 per render (`BAKE_REFILL_PER_RENDER`), spent on the first missing tiles the
+  compose program draws while the others draw as vectors until later renders
+  bake them, because each bake is a command buffer of its own and their driver
+  memory grows with how many are in flight; a render bakes nothing when the
+  previous commit's render count says it is its commit's last, and bakes again
+  once the commit outlives that count),
   and the rasterizer `render::raster::Raster`,
   which replays a display list into `vello_gpu` (`render::sparse`), drawing
   eligible glyphs through `vello_gpu`'s `glifo` glyph atlas by default

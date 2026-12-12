@@ -27,16 +27,27 @@
 //! of its own, and re-baking tiles on every render of an unchanged frame
 //! would submit one command buffer per tile and frame.
 //!
-//! A render bakes at most `MAX_BAKES_PER_RENDER` missing tiles, the first ones
-//! the compose program draws, and draws the other missing tiles as vectors, as
-//! it draws those past the byte cap; later renders bake the next ones. Each
-//! bake is a `vello_gpu` render with a command buffer of its own, and the
-//! driver memory those buffers take grows with how many one render submits, so
-//! a page whose commits come every few renders would otherwise pay for every
-//! visible tile in each of them. Draw order needs no sort, since
-//! `collect_visible_tiles` lists the tiles in it, and an unchanged frame lists
-//! them in the same order on every render, so each render continues where the
-//! one before it stopped.
+//! Each bake is a `vello_gpu` render with a command buffer of its own, and the
+//! driver memory those buffers take grows with how many are in flight, so
+//! bakes draw on an allowance the target carries across renders and commits.
+//! It holds eight tiles, so no render bakes more, and regains two a render, so
+//! a page that commits every few renders bakes at most two a render on average.
+//! A screen often shows tens of tiles, because what a clipping element paints is
+//! a fragment of its own and Lynx's UA sheet clips its elements: a scroll or
+//! an animation bakes eight on its second render and two on each one after, in
+//! draw order, which an unchanged frame repeats, and the tiles not baked yet,
+//! or revealed faster than that by a fling, draw as vectors, as on frame 1.
+//!
+//! A tile lives as long as its commit, so one baked on the last render of its
+//! commit costs a bake and saves nothing. The previous commit's render count
+//! predicts this one's: the render that count says is the last bakes nothing,
+//! and a commit that outlives it bakes again, a misprediction costing one
+//! render's delay. A static page renders each commit once and bakes nothing.
+//! Before a scroll, a fling, a composited animation, or the animation a tap or
+//! a navigation starts, a page commits and renders once per change, so those
+//! bake from the second render. JS animation or a lazy list committing every
+//! second render bakes nothing; every third, it bakes on the second render at
+//! most the six tiles its three renders regain.
 
 #![allow(
     clippy::cast_possible_truncation,
@@ -74,7 +85,8 @@ const MIN_SCALE: f64 = 0.5;
 const MAX_MAGNIFICATION: f64 = 1.05;
 const MIN_DETERMINANT: f64 = 1e-6;
 const MAX_VISIBLE_TILES_PER_OP: u64 = 64;
-const MAX_BAKES_PER_RENDER: usize = 8;
+const BAKE_ALLOWANCE_TILES: u32 = 8;
+const BAKE_REFILL_PER_RENDER: u32 = 2;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BakedTile {
@@ -316,6 +328,8 @@ struct FreeTexture {
 pub(crate) struct FragmentTextures {
     commit_id: Option<u64>,
     renders_on_commit: u64,
+    previous_commit_renders: u64,
+    bake_allowance: u32,
     entries: FxHashMap<(u32, u32, u32), TileEntry>,
     free: Vec<FreeTexture>,
     bytes: u64,
@@ -340,6 +354,8 @@ impl std::fmt::Debug for FragmentTextures {
             .debug_struct("FragmentTextures")
             .field("commit_id", &self.commit_id)
             .field("renders_on_commit", &self.renders_on_commit)
+            .field("previous_commit_renders", &self.previous_commit_renders)
+            .field("bake_allowance", &self.bake_allowance)
             .field("resident_tiles", &self.entries.len())
             .field("bytes", &self.bytes)
             .field("budget", &self.budget)
@@ -352,6 +368,8 @@ impl FragmentTextures {
         Self {
             commit_id: None,
             renders_on_commit: 0,
+            previous_commit_renders: 0,
+            bake_allowance: BAKE_ALLOWANCE_TILES,
             entries: FxHashMap::default(),
             free: Vec::new(),
             bytes: 0,
@@ -407,9 +425,12 @@ impl FragmentTextures {
         animations: &SampledAnimations,
     ) -> Result<FragmentPlan<'_>, GpuError> {
         let commit = frame.commit_id();
+        self.bake_allowance =
+            (self.bake_allowance + BAKE_REFILL_PER_RENDER).min(BAKE_ALLOWANCE_TILES);
         if self.commit_id != Some(commit) {
             self.recycle_commit(raster);
             self.commit_id = Some(commit);
+            self.previous_commit_renders = self.renders_on_commit;
             self.renders_on_commit = 1;
             return Ok(FragmentPlan::EMPTY);
         }
@@ -424,7 +445,8 @@ impl FragmentTextures {
         let fragments = frame.fragments();
         let visible_tiles =
             collect_visible_tiles(frame, target, filtered, offset_of, animations, max_side);
-        self.bake_visible_tiles(raster, gpu, fragments, &visible_tiles)?;
+        let renders_again = self.renders_on_commit != self.previous_commit_renders;
+        self.bake_visible_tiles(raster, gpu, fragments, &visible_tiles, renders_again)?;
         self.build_plan(fragments, &visible_tiles, max_side);
         Ok(FragmentPlan {
             fragments: &self.plan_fragments,
@@ -438,6 +460,7 @@ impl FragmentTextures {
         gpu: &SharedGpu,
         fragments: &[DisplayList],
         visible_tiles: &[VisibleTile],
+        renders_again: bool,
     ) -> Result<(), GpuError> {
         let tick = self.tick;
         for tile in visible_tiles {
@@ -445,9 +468,11 @@ impl FragmentTextures {
                 entry.last_used = tick;
             }
         }
-        let mut baked = 0;
+        if !renders_again {
+            return Ok(());
+        }
         for tile in visible_tiles {
-            if baked == MAX_BAKES_PER_RENDER {
+            if self.bake_allowance == 0 {
                 break;
             }
             let key = (tile.fragment, tile.col, tile.row);
@@ -494,7 +519,7 @@ impl FragmentTextures {
                     last_used: tick,
                 },
             );
-            baked += 1;
+            self.bake_allowance -= 1;
             #[cfg(test)]
             {
                 self.bakes += 1;
@@ -1019,23 +1044,57 @@ mod tests {
         assert_within_one(&actual, &expected, "the tile left out draws as vectors");
     }
 
-    #[test]
-    fn each_render_bakes_at_most_eight_tiles_in_draw_order() {
-        let mut gpu = Headless::new().expect("a usable GPU adapter is mandatory");
+    fn eighteen_pairs() -> Doc {
         let mut kinds = ["dot"; 18];
         kinds[4] = "wide";
         kinds[9] = "tall";
         let mut doc = clipped_pairs(&kinds);
+        doc.add_css("page.next { background: #f1f5f9; }");
+        doc.dom.render();
+        doc
+    }
+
+    fn recommit(doc: &mut Doc) -> std::sync::Arc<crate::visual::CommittedFrame> {
+        let root = doc.root;
+        if doc.dom.get(root).is_some_and(|node| node.has_class("next")) {
+            doc.dom.remove_class(root, "next");
+        } else {
+            doc.dom.add_class(root, "next");
+        }
+        doc.dom.commit()
+    }
+
+    fn bakes_on_each_render(
+        gpu: &mut Headless,
+        frame: &crate::visual::CommittedFrame,
+        renders: usize,
+    ) -> Vec<u64> {
+        let sampled = frame.sample_composed_animations(&|_| None, None);
+        (0..renders)
+            .map(|_| {
+                let before = gpu.fragment_textures().bakes();
+                let _ = gpu
+                    .prepare_fragments(frame, (400, 400), &[], &|_| None, &sampled)
+                    .expect("prepare");
+                gpu.fragment_textures().bakes() - before
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_burst_of_eight_bakes_then_two_a_render_in_draw_order() {
+        let mut gpu = Headless::new().expect("a usable GPU adapter is mandatory");
+        let mut doc = eighteen_pairs();
         let frame = doc.dom.commit();
         let sampled = frame.sample_composed_animations(&|_| None, None);
         let visible =
             super::collect_visible_tiles(&frame, (400, 400), &[], &|_| None, &sampled, 8192);
-        assert_eq!(visible.len(), kinds.len(), "each clipped pair is one tile");
+        assert_eq!(visible.len(), 18, "each clipped pair is one tile");
 
         let mut bakes = Vec::new();
         let mut textured = Vec::new();
         let mut pixels = Vec::new();
-        for render in 1..=5 {
+        for render in 1..=8 {
             let plan = gpu
                 .prepare_fragments(&frame, (400, 400), &[], &|_| None, &sampled)
                 .expect("prepare")
@@ -1073,12 +1132,13 @@ mod tests {
         }
         assert_eq!(
             bakes,
-            [0, 8, 16, 18, 18],
-            "a render bakes at most eight tiles and the next renders bake the next ones"
+            [0, 8, 10, 12, 14, 16, 18, 18],
+            "the second render spends the allowance of eight and each later one the two it \
+             regains, on the next tiles in draw order"
         );
-        assert_eq!(textured, [0, 8, 16, 18, 18]);
-        let every_tile_baked = pixels.last().expect("five renders ran");
-        for (render, drawn) in pixels.iter().enumerate().take(4) {
+        assert_eq!(textured, [0, 8, 10, 12, 14, 16, 18, 18]);
+        let every_tile_baked = pixels.last().expect("eight renders ran");
+        for (render, drawn) in pixels.iter().enumerate().take(7) {
             assert_within_one(
                 drawn,
                 every_tile_baked,
@@ -1092,7 +1152,75 @@ mod tests {
     }
 
     #[test]
-    fn a_fragment_split_by_the_bake_limit_draws_its_unbaked_row_as_vectors() {
+    fn a_burst_leaves_the_next_commit_only_what_its_renders_regain() {
+        let mut gpu = Headless::new().expect("a usable GPU adapter is mandatory");
+        let mut doc = eighteen_pairs();
+        let first = doc.dom.commit();
+        assert_eq!(
+            bakes_on_each_render(&mut gpu, &first, 7),
+            [0, 8, 2, 2, 2, 2, 2]
+        );
+        let second = recommit(&mut doc);
+        assert_ne!(second.commit_id(), first.commit_id());
+        assert_eq!(
+            bakes_on_each_render(&mut gpu, &second, 5),
+            [0, 4, 2, 2, 2],
+            "the new commit's second render bakes the four tiles two renders regained"
+        );
+    }
+
+    #[test]
+    fn renders_with_nothing_to_bake_refill_the_allowance_up_to_eight() {
+        let mut gpu = Headless::new().expect("a usable GPU adapter is mandatory");
+        let mut doc = eighteen_pairs();
+        let first = doc.dom.commit();
+        assert_eq!(
+            bakes_on_each_render(&mut gpu, &first, 12),
+            [0, 8, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0]
+        );
+        let second = recommit(&mut doc);
+        assert_eq!(
+            bakes_on_each_render(&mut gpu, &second, 3),
+            [0, 8, 2],
+            "five renders with every tile resident and the new commit's first render refill \
+             the allowance to eight and no further"
+        );
+    }
+
+    #[test]
+    fn a_commit_whose_predecessor_rendered_twice_bakes_nothing_on_its_second_render() {
+        let mut gpu = Headless::new().expect("a usable GPU adapter is mandatory");
+        let mut doc = eighteen_pairs();
+        let first = doc.dom.commit();
+        assert_eq!(bakes_on_each_render(&mut gpu, &first, 2), [0, 8]);
+        for _ in 0..3 {
+            let next = recommit(&mut doc);
+            assert_eq!(
+                bakes_on_each_render(&mut gpu, &next, 2),
+                [0, 0],
+                "a commit predicted to render twice bakes no tile for its last render"
+            );
+            assert_eq!(gpu.fragment_textures().resident_tiles(), 0);
+        }
+    }
+
+    #[test]
+    fn a_commit_that_outlasts_its_short_lived_predecessor_bakes_again() {
+        let mut gpu = Headless::new().expect("a usable GPU adapter is mandatory");
+        let mut doc = eighteen_pairs();
+        let first = doc.dom.commit();
+        assert_eq!(bakes_on_each_render(&mut gpu, &first, 2), [0, 8]);
+        let second = recommit(&mut doc);
+        assert_eq!(
+            bakes_on_each_render(&mut gpu, &second, 5),
+            [0, 0, 6, 2, 2],
+            "the third render outlasts the predecessor's two and bakes the six tiles three \
+             renders regained"
+        );
+    }
+
+    #[test]
+    fn a_fragment_split_by_the_bake_allowance_draws_its_unbaked_row_as_vectors() {
         let mut gpu = Headless::new().expect("a usable GPU adapter is mandatory");
         let mut doc = clipped_pairs(&["dot"; 7]);
         doc.add_css(
@@ -1166,7 +1294,8 @@ mod tests {
         assert_eq!(
             bakes,
             [0, 8, 9, 9],
-            "the second render bakes eight tiles, the third the last one, the fourth none"
+            "the second render spends the allowance of eight, the third bakes the last tile from \
+             the two it regains, the fourth none"
         );
         let mut split = [true; 9];
         split[8] = false;
@@ -1448,12 +1577,14 @@ mod tests {
         let _ = multi.dom.advance_animations(0.0);
         let multi_frame = multi.dom.commit();
         let sampled = multi_frame.sample_composed_animations(&|_| None, Some(0.5));
-        let _ = gpu
-            .prepare_fragments(&multi_frame, (400, 800), &[], &|_| None, &sampled)
-            .expect("frame 1");
+        for render in ["frame 1", "frame 2"] {
+            let _ = gpu
+                .prepare_fragments(&multi_frame, (400, 800), &[], &|_| None, &sampled)
+                .expect(render);
+        }
         let plan = gpu
             .prepare_fragments(&multi_frame, (400, 800), &[], &|_| None, &sampled)
-            .expect("frame 2")
+            .expect("frame 3")
             .to_owned_plan();
         assert!(
             plan.tiles.is_empty(),
