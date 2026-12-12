@@ -1685,15 +1685,18 @@ mod registered_text {
             panic!("expected Module");
         };
         assert!(Arc::ptr_eq(&source, &text));
-        assert_eq!(
-            Artifacts::global().get(engine, key).as_deref(),
-            Some(&b"compiled-text"[..])
-        );
-
         assert!(matches!(
             fast_answer(&warm, &script_url, SourceKind::Script),
             Some(FastAnswer::Immediate(Ok(LoadedSource::Module { .. })))
         ));
+        for _ in 0..2 {
+            assert_eq!(
+                Artifacts::global().get(engine, key).as_deref(),
+                Some(&b"compiled-text"[..])
+            );
+        }
+        let read_again = fast_answer(&warm, &script_url, SourceKind::Script);
+        assert!(matches!(read_again, Some(FastAnswer::Preload { .. })));
 
         Artifacts::global().remove(engine, key);
         let _ = std::fs::remove_dir_all(&dir);

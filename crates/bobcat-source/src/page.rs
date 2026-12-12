@@ -24,20 +24,29 @@
 //! (`CHUNK_SCOPE_OPEN`), so the body's own declarations shadow those names
 //! rather than redeclare them, as in web-core's function wrappers; the body
 //! therefore cannot hold an `import` or `export` declaration or a top-level
-//! `await`. The engine itself accepts either shape: a module whose own top
-//! level uses the preamble's names, as module bytecode from an embedder may
-//! be, is one too. A `main-thread` section is the module's default export
-//! because what `ReactLynx` calls is its value, an expression that declares
-//! nothing at the top level. A BTS body is a `CommonJS` file that answers
-//! through `module.exports`, as web-core's chunk wrapper runs it, and an XML
-//! page's background-thread script takes that same shape. Any other named
-//! Lepus chunk is wrapped in nothing: the realm compiles it as a function
-//! body.
+//! `await`. Such a text ends with a line of its own, after every line of the
+//! body, reading `TOP_LEVEL_FUNCTION_SOURCE_UNUSED`: a comment to any other
+//! engine, on which the bridge drops the source text of the functions at the
+//! module's top level once the text has compiled. Realms keep function
+//! source text for `Function.prototype.toString`, and that function's own
+//! text would be a second copy of the body, kept by the realm and by every
+//! cached bytecode of the module, that no script can reach; the functions the
+//! body defines keep theirs. The engine itself accepts either shape: a module
+//! whose own top level uses the preamble's names, as module bytecode from an
+//! embedder may be, is one too. A `main-thread` section is the module's
+//! default export because what `ReactLynx` calls is its value, an expression
+//! that declares nothing at the top level; it has no such line, since the
+//! function at its top level is the card's own. A BTS body is a `CommonJS`
+//! file that answers through `module.exports`, as web-core's chunk wrapper
+//! runs it, and an XML page's background-thread script takes that same shape.
+//! Any other named Lepus chunk is wrapped in nothing: the realm compiles it
+//! as a function body.
 
 use std::sync::Arc;
 
 use bobcat_core::{
-    DeviceSize, ModuleBytecode, PageConfig, PreparsedStyleSheet, ScreenMetrics, ViewSources,
+    DeviceSize, ModuleBytecode, PageConfig, PreparsedStyleSheet, ScreenMetrics,
+    TOP_LEVEL_FUNCTION_SOURCE_UNUSED, ViewSources,
 };
 use bytes::Bytes;
 use thiserror::Error;
@@ -519,6 +528,8 @@ pub(crate) fn commonjs_module_source(preamble: &str, body: &str) -> String {
         body,
         CHUNK_SCOPE_CLOSE,
         EXPORT,
+        "\n",
+        TOP_LEVEL_FUNCTION_SOURCE_UNUSED,
     ]
     .concat()
 }
@@ -530,6 +541,8 @@ pub fn mts_entry_source(body: &str) -> String {
         CHUNK_SCOPE_OPEN,
         body,
         CHUNK_SCOPE_CLOSE,
+        "\n",
+        TOP_LEVEL_FUNCTION_SOURCE_UNUSED,
     ]
     .concat()
 }
@@ -931,14 +944,16 @@ mod tests {
             module,
             format!(
                 "{}const module = {{exports: {{}}}}; const exports = module.exports; \
-                 (function () {{ module.exports = 21 * 2;\n}})();\nexport default module.exports;",
+                 (function () {{ module.exports = 21 * 2;\n}})();\n\
+                 export default module.exports;\n{TOP_LEVEL_FUNCTION_SOURCE_UNUSED}",
                 bobcat_core::BTS_CHUNK_PREAMBLE
             )
         );
         assert_eq!(
             module.lines().count(),
-            3,
-            "one line for the body, one closing its function, one for the export it answers through"
+            4,
+            "one line for the body, one closing its function, one for the export it answers \
+             through, one saying the top level's function sources are unused"
         );
     }
 
@@ -981,9 +996,10 @@ mod tests {
         let section = script_at(&page, "file:///tmp/card.web.bundle/card__main-thread.js");
         assert!(section.starts_with(bobcat_core::MTS_CHUNK_PREAMBLE));
         assert!(
-            section.ends_with(
-                "(function () { const a = 1; module.exports = a;\n})();\nexport default module.exports;"
-            ),
+            section.ends_with(&format!(
+                "(function () {{ const a = 1; module.exports = a;\n}})();\n\
+                 export default module.exports;\n{TOP_LEVEL_FUNCTION_SOURCE_UNUSED}"
+            )),
             "{section}"
         );
         assert!(!section.starts_with(bobcat_core::BTS_CHUNK_PREAMBLE));
@@ -1000,7 +1016,10 @@ mod tests {
         use bobcat_core::MTS_CHUNK_PREAMBLE;
         assert_eq!(
             source,
-            format!("{MTS_CHUNK_PREAMBLE}{CHUNK_SCOPE_OPEN}{THREE_LINES}{CHUNK_SCOPE_CLOSE}"),
+            format!(
+                "{MTS_CHUNK_PREAMBLE}{CHUNK_SCOPE_OPEN}{THREE_LINES}{CHUNK_SCOPE_CLOSE}\n\
+                 {TOP_LEVEL_FUNCTION_SOURCE_UNUSED}"
+            ),
             "{what}"
         );
         let lines: Vec<&str> = source.lines().collect();
@@ -1010,7 +1029,8 @@ mod tests {
                 format!("{MTS_CHUNK_PREAMBLE}{CHUNK_SCOPE_OPEN}first();").as_str(),
                 "second();",
                 "third();",
-                "})();"
+                "})();",
+                TOP_LEVEL_FUNCTION_SOURCE_UNUSED
             ],
             "{what}: every line of the body keeps its number"
         );
@@ -1180,6 +1200,83 @@ mod tests {
         );
         let page = PageSource::from_template_with_background(&input_url(), template).unwrap();
         boots_and_logs(&page, &resources(), "card declarations checked").await;
+    }
+
+    const SOURCES_CHECK: &str = r#"
+        function inner(a) { return a + 1; }
+        function outer() { return function nested() { return 2; }; }
+        class Shape { area() { return 0; } }
+        class Square extends Shape { constructor() { super(); this.side = 1; } }
+        const arrow = (x) => x * 2;
+        const texts = [inner, outer(), Shape, Square, arrow, Shape.prototype.area].map(String);
+        const expected = [
+            "function inner(a) { return a + 1; }",
+            "function nested() { return 2; }",
+            "class Shape { area() { return 0; } }",
+            "class Square extends Shape { constructor() { super(); this.side = 1; } }",
+            "(x) => x * 2",
+            "area() { return 0; }",
+        ];
+        if (texts.join("|") !== expected.join("|")) throw Error("sources: " + texts.join("|"));
+    "#;
+
+    #[tokio::test]
+    async fn functions_a_card_body_defines_keep_their_source_text() {
+        let mut template = crate::web::decode(&web_bundle(Some(&format!(
+            "\"use strict\";{SOURCES_CHECK}"
+        ))))
+        .unwrap();
+        template.manifest.insert(
+            "/app-service.js".into(),
+            format!(
+                "'card body'.length === 9 ? (globalThis.firstRan = true) : null;{SOURCES_CHECK}\
+                 if (globalThis.firstRan !== true) throw Error('the first statement did not run');\n\
+                 console.log('card body sources checked');"
+            ),
+        );
+        let page = PageSource::from_template_with_background(&input_url(), template).unwrap();
+        boots_and_logs(&page, &resources(), "card body sources checked").await;
+    }
+
+    #[test]
+    fn the_function_a_card_body_runs_in_keeps_no_copy_of_the_body() {
+        let runtime = quickjs_rust_bridge::Runtime::new().unwrap();
+        let realm = runtime.create_context().unwrap();
+        assert!(
+            !realm.strips_source(),
+            "the runtime keeps function sources, as a card realm's does"
+        );
+        let inner = "function inner() { return 1; }";
+        let comment = format!("/*{}*/", "x".repeat(64 << 10));
+        let body = |filler: &str| format!("\"use strict\";\n{filler}\n{inner}\ninner();");
+        for wrap in [mts_entry_source, bts_module_source] {
+            let compile = |text: &str| {
+                realm
+                    .compile_module_bytecode("app:///card.js", text)
+                    .unwrap()
+            };
+            let (short, long) = (compile(&wrap(&body(""))), compile(&wrap(&body(&comment))));
+            assert!(
+                long.len() < short.len() + 64,
+                "a {}-byte comment in the body grew its module's bytecode from {} to {} bytes",
+                comment.len(),
+                short.len(),
+                long.len()
+            );
+            assert!(
+                long.windows(inner.len())
+                    .any(|bytes| bytes == inner.as_bytes()),
+                "a function the body defines keeps its own source"
+            );
+            let wrapped = wrap(&body(&comment));
+            let without_last_line = wrapped
+                .strip_suffix(TOP_LEVEL_FUNCTION_SOURCE_UNUSED)
+                .expect("the wrapped text's last line is the comment");
+            assert!(
+                compile(without_last_line).len() > long.len() + comment.len(),
+                "without that line the function keeps the body as its source"
+            );
+        }
     }
 
     #[test]

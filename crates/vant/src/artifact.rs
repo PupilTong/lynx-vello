@@ -16,6 +16,17 @@
 //! so artifacts are still shared by every engine instance in the process,
 //! and adding a Store later changes no caller.
 //!
+//! An artifact a compile inserted stays in memory until the budget trims
+//! it. One admitted from the store stays for the loads that planned to read
+//! it, since the engine copies what it reads and the store keeps it: each
+//! load whose preload found it, in the store or resident, counts one read,
+//! and the last `get` of those takes it out. Finding it resident and
+//! counting the read are one step under the memory tier's lock, so a second
+//! view that loads the same text before the first view's realm reads it
+//! still finds it. A load that never makes the read it planned, a view ended
+//! before its script ran, leaves the artifact until the budget trims it, as
+//! it does an artifact a compile inserted.
+//!
 //! Both key hashes use fixed keys, since they name content across processes
 //! and runs. An engine typically reads its artifacts with a reader that
 //! trusts its input, so [`decode`] verifies every field and the checksum
@@ -38,6 +49,7 @@
 
 use std::collections::VecDeque;
 use std::hash::Hasher;
+use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
@@ -102,6 +114,7 @@ struct State {
 struct Resident {
     artifact: Bytes,
     last_used: u64,
+    planned_reads: Option<NonZeroUsize>,
 }
 
 impl State {
@@ -110,7 +123,7 @@ impl State {
         self.clock
     }
 
-    fn keep(&mut self, name: Name, artifact: Bytes) -> bool {
+    fn keep(&mut self, name: Name, artifact: Bytes, planned_reads: Option<NonZeroUsize>) -> bool {
         if let Some(previous) = self.entries.remove(&name) {
             self.used -= previous.artifact.len();
         }
@@ -125,6 +138,7 @@ impl State {
             Resident {
                 artifact,
                 last_used,
+                planned_reads,
             },
         );
         self.trim(Some(name));
@@ -221,8 +235,16 @@ impl Artifacts {
         let mut state = self.state();
         let stamp = state.tick();
         let resident = state.entries.get_mut(&(engine, key))?;
-        resident.last_used = stamp;
-        Some(resident.artifact.clone())
+        let artifact = resident.artifact.clone();
+        match resident.planned_reads {
+            Some(reads) if reads == NonZeroUsize::MIN => state.remove((engine, key)),
+            Some(reads) => {
+                resident.planned_reads = NonZeroUsize::new(reads.get() - 1);
+                resident.last_used = stamp;
+            }
+            None => resident.last_used = stamp,
+        }
+        Some(artifact)
     }
 
     #[must_use]
@@ -230,10 +252,19 @@ impl Artifacts {
         self.state().entries.contains_key(&(engine, key))
     }
 
+    fn plan_read(&self, engine: EngineId, key: ArtifactKey) -> bool {
+        let mut state = self.state();
+        let Some(resident) = state.entries.get_mut(&(engine, key)) else {
+            return false;
+        };
+        resident.planned_reads = resident.planned_reads.map(|reads| reads.saturating_add(1));
+        true
+    }
+
     pub fn insert(&self, engine: EngineId, key: ArtifactKey, artifact: Bytes) {
         let name = (engine, key);
         let mut state = self.state();
-        if state.keep(name, artifact) && !state.pending.contains(&name) {
+        if state.keep(name, artifact, None) && !state.pending.contains(&name) {
             if state.pending.len() == PENDING_LIMIT {
                 state.pending.pop_front();
             }
@@ -249,7 +280,11 @@ impl Artifacts {
     fn admitted(&self, engine: EngineId, key: ArtifactKey, artifact: Bytes) -> bool {
         let name = (engine, key);
         let mut state = self.state();
-        let kept = state.keep(name, artifact);
+        let planned_reads = match state.entries.get(&name) {
+            Some(resident) => resident.planned_reads.map(|reads| reads.saturating_add(1)),
+            None => Some(NonZeroUsize::MIN),
+        };
+        let kept = state.keep(name, artifact, planned_reads);
         state.pending.retain(|pending| *pending != name);
         self.sync_pending(&state);
         kept
@@ -558,7 +593,7 @@ impl Index {
             .collect();
         for (variant, len, generation) in variants {
             let key = ArtifactKey { source, variant };
-            if memory.contains(engine, key) {
+            if memory.plan_read(engine, key) {
                 plan.touches.extend(self.mark_used(key, now));
             } else {
                 plan.reads.push(Read {
@@ -1330,6 +1365,69 @@ mod tests {
     }
 
     #[test]
+    fn an_admitted_artifact_leaves_on_its_last_planned_read_and_an_inserted_one_stays() {
+        let artifacts = Artifacts::new(1024);
+        let (admitted, inserted) = (key_of("a", "m"), key_of("b", "m"));
+        artifacts.admit(ENGINE, admitted, bytes(b"aa"));
+        artifacts.insert(ENGINE, inserted, bytes(b"bbb"));
+        assert_eq!(artifacts.get(ENGINE, admitted).as_deref(), Some(&b"aa"[..]));
+        assert!(artifacts.get(ENGINE, admitted).is_none());
+        assert_eq!((artifacts.len(), artifacts.used_bytes()), (1, 3));
+        for _ in 0..2 {
+            assert_eq!(
+                artifacts.get(ENGINE, inserted).as_deref(),
+                Some(&b"bbb"[..])
+            );
+        }
+
+        artifacts.admit(ENGINE, admitted, bytes(b"aa"));
+        artifacts.admit(ENGINE, admitted, bytes(b"aa"));
+        assert_eq!(
+            (artifacts.len(), artifacts.used_bytes()),
+            (2, 5),
+            "a second admit counts a read and keeps one copy"
+        );
+        for _ in 0..2 {
+            assert_eq!(artifacts.get(ENGINE, admitted).as_deref(), Some(&b"aa"[..]));
+        }
+        assert!(!artifacts.contains(ENGINE, admitted));
+
+        artifacts.admit(ENGINE, inserted, bytes(b"bbb"));
+        for _ in 0..2 {
+            assert!(artifacts.get(ENGINE, inserted).is_some());
+        }
+        assert!(
+            artifacts.contains(ENGINE, inserted),
+            "a compile's artifact stays when the store's copy is admitted"
+        );
+
+        artifacts.admit(ENGINE, admitted, bytes(b"aa"));
+        artifacts.insert(ENGINE, admitted, bytes(b"aa"));
+        assert!(artifacts.get(ENGINE, admitted).is_some());
+        assert!(
+            artifacts.contains(ENGINE, admitted),
+            "a compile's artifact replaces the admitted one and stays"
+        );
+    }
+
+    #[test]
+    fn a_planned_read_never_made_leaves_the_artifact_until_the_budget_trims_it() {
+        let artifacts = Artifacts::new(4);
+        let (planned, other) = (key_of("a", "m"), key_of("b", "m"));
+        artifacts.admit(ENGINE, planned, bytes(b"aa"));
+        assert!(artifacts.plan_read(ENGINE, planned));
+        assert!(!artifacts.plan_read(ENGINE, other), "nothing to plan on");
+        assert!(artifacts.get(ENGINE, planned).is_some());
+        assert!(
+            artifacts.contains(ENGINE, planned),
+            "the second load has not read it"
+        );
+        artifacts.insert(ENGINE, other, bytes(b"bbb"));
+        assert!(!artifacts.contains(ENGINE, planned), "trimmed");
+        assert_eq!((artifacts.len(), artifacts.used_bytes()), (1, 3));
+    }
+
+    #[test]
     fn eviction_takes_the_least_recently_used_and_drops_it_from_the_queue() {
         let artifacts = Artifacts::new(10);
         let (a, b, c) = (key_of("a", "m"), key_of("b", "m"), key_of("c", "m"));
@@ -1412,12 +1510,69 @@ mod tests {
         assert_eq!(reopened.len(), 1);
         assert!(reopened.memory().is_empty());
         assert_eq!(reopened.preload(key.source, at(3)), 1);
+        assert!(!reopened.memory().has_pending(), "preloaded, not queued");
+        assert_eq!(reopened.preload(key.source, at(4)), 0, "already resident");
         assert_eq!(
             reopened.memory().get(ENGINE, key).as_deref(),
             Some(&b"bytecode"[..])
         );
-        assert!(!reopened.memory().has_pending(), "preloaded, not queued");
-        assert_eq!(reopened.preload(key.source, at(4)), 0, "already resident");
+        assert!(
+            reopened.memory().contains(ENGINE, key),
+            "the second load planned a read too"
+        );
+        assert_eq!(
+            reopened.memory().get(ENGINE, key).as_deref(),
+            Some(&b"bytecode"[..])
+        );
+        assert!(
+            !reopened.memory().contains(ENGINE, key),
+            "a preloaded artifact leaves memory once each planned read is made"
+        );
+        assert_eq!(
+            reopened.preload(key.source, at(5)),
+            1,
+            "and the store still has it"
+        );
+    }
+
+    #[test]
+    fn two_loads_of_one_text_planned_before_either_read_both_read_the_store_copy() {
+        let store = MemStore::default();
+        let cache = open(&store, 1 << 20, at(0));
+        let key = key_of("text", "module");
+        cache.memory().insert(ENGINE, key, bytes(b"bytecode"));
+        assert_eq!(cache.flush(at(1)), 1);
+        drop(cache);
+
+        for second_plans_after_the_first_admits in [true, false] {
+            let reopened = open(&store, 1 << 20, at(2));
+            let first = reopened.plan_preload(key.source, at(3)).unwrap();
+            let second = if second_plans_after_the_first_admits {
+                assert_eq!(reopened.run_preload(first), 1);
+                assert!(
+                    reopened.plan_preload(key.source, at(3)).is_none(),
+                    "resident: nothing to read, and the read is counted"
+                );
+                None
+            } else {
+                let second = reopened.plan_preload(key.source, at(3)).unwrap();
+                assert_eq!(reopened.run_preload(first), 1);
+                Some(second)
+            };
+            if let Some(second) = second {
+                assert_eq!(reopened.run_preload(second), 1);
+            }
+            for _ in 0..2 {
+                assert_eq!(
+                    reopened.memory().get(ENGINE, key).as_deref(),
+                    Some(&b"bytecode"[..]),
+                    "neither load compiles"
+                );
+            }
+            assert!(!reopened.memory().has_pending(), "nothing to write back");
+            assert!(!reopened.memory().contains(ENGINE, key));
+            assert!(reopened.memory().is_empty());
+        }
     }
 
     #[test]
@@ -1916,16 +2071,26 @@ mod async_tests {
         let reopened = open(&store, 1 << 20, at(2));
         assert_eq!(reopened.len(), 1);
         assert_eq!(block_on(reopened.preload(key.source, at(3))), 1);
-        assert_eq!(
-            reopened.memory().get(ENGINE, key).as_deref(),
-            Some(&b"bytecode"[..])
-        );
         assert!(!reopened.memory().has_pending(), "preloaded, not queued");
         assert_eq!(block_on(reopened.preload(key.source, at(4))), 0);
         assert_eq!(
             store.gets.load(Ordering::Relaxed),
             1,
             "a resident one is not read"
+        );
+        for _ in 0..2 {
+            assert_eq!(
+                reopened.memory().get(ENGINE, key).as_deref(),
+                Some(&b"bytecode"[..]),
+                "one read for each load that planned one"
+            );
+        }
+        assert!(!reopened.memory().contains(ENGINE, key));
+        assert_eq!(block_on(reopened.preload(key.source, at(5))), 1);
+        assert_eq!(
+            store.gets.load(Ordering::Relaxed),
+            2,
+            "one that was read once is read from the store again"
         );
     }
 
@@ -2050,10 +2215,14 @@ mod async_tests {
         assert_eq!(
             block_on(second),
             1,
-            "the second admit replaces identical bytes"
+            "the second admit counts the second load's read"
         );
-        assert!(cache.memory().contains(ENGINE, key));
         assert_eq!(store.inner.touches.load(Ordering::Relaxed), 1);
+        for _ in 0..2 {
+            assert!(cache.memory().get(ENGINE, key).is_some());
+        }
+        assert!(!cache.memory().contains(ENGINE, key));
+        assert!(!cache.memory().has_pending());
     }
 
     #[test]

@@ -7,6 +7,12 @@
 //! replaces instead is the *host*: an [`InlineFetcher`] answers every source
 //! request from a string it was given, and a painter with nowhere to draw
 //! pays for no GPU device.
+//!
+//! The painter is built before the view and attached as soon as the view
+//! exists. The fetcher answers the entry inside `create_lynx_view`, so with
+//! the painter built afterwards boot could finish unbound, and whatever a
+//! later entry reported before the binding would come before
+//! `ScriptFinished` and be taken by [`wait_for_boot`] as part of boot.
 
 use std::future::Future;
 use std::rc::Rc;
@@ -200,6 +206,7 @@ pub(crate) type TestView = LynxView<Rc<InlineFetcher>>;
 pub(crate) struct TestEngine {
     pub(crate) view: TestView,
     pub(crate) painter: Painter,
+    pub(crate) images: terminus::link::ImageReports,
     after_boot: Vec<EngineEvent>,
 }
 
@@ -228,6 +235,14 @@ impl TestEngine {
 
     pub(crate) fn is_animating(&self) -> bool {
         self.painter.is_animating()
+    }
+
+    pub(crate) fn wait_out_boot_entries(&mut self) {
+        let until = Instant::now() + 2 * crate::main::DEFERRED_COLLECTION_MAX_AGE;
+        while Instant::now() < until {
+            let _ = self.pump();
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     pub(crate) fn probe_document<T: Send + 'static>(
@@ -432,20 +447,21 @@ impl TestViewSpec {
     }
 
     pub(crate) fn create_view<R: EventRequester>(self, requester: Arc<R>) -> TestView {
-        let (view, _) = self.build(requester, false);
+        let (view, _, _) = self.build(requester, false);
         view
     }
 
     pub(crate) fn create_view_in(self, group: &LynxGroup) -> TestView {
-        let (view, _) = self.build_in(Some(group), Arc::new(NoWakeup), false);
+        let (view, _, _) = self.build_in(Some(group), Arc::new(NoWakeup), false);
         view
     }
 
     pub(crate) fn create<R: EventRequester>(self, requester: Arc<R>) -> TestEngine {
-        let (view, painter) = self.build(requester, true);
+        let (view, painter, images) = self.build(requester, true);
         TestEngine {
             view,
             painter: painter.expect("a painter was asked for"),
+            images,
             after_boot: Vec::new(),
         }
     }
@@ -454,16 +470,20 @@ impl TestViewSpec {
         self,
         requester: Arc<R>,
         with_painter: bool,
-    ) -> (TestView, Option<Painter>) {
+    ) -> (TestView, Option<Painter>, terminus::link::ImageReports) {
         self.build_in(None, requester, with_painter)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the spec is taken apart once, one field per line"
+    )]
     fn build_in<R: EventRequester>(
         self,
         existing_group: Option<&LynxGroup>,
         requester: Arc<R>,
         with_painter: bool,
-    ) -> (TestView, Option<Painter>) {
+    ) -> (TestView, Option<Painter>, terminus::link::ImageReports) {
         let Self {
             entry,
             background,
@@ -518,6 +538,15 @@ impl TestViewSpec {
             fetch_requests: Mutex::default(),
         });
         block_on(async move {
+            let mut painter = match (with_painter, target) {
+                (false, _) => None,
+                (true, TestTarget::None) => Some(Painter::without_output(width, height, 1.0)),
+                (true, TestTarget::Offscreen) => Some(
+                    Painter::new(DrawTarget::Offscreen, width, height, 1.0)
+                        .await
+                        .expect("the test painter's target is built"),
+                ),
+            };
             let owned_group = match existing_group {
                 Some(_) => None,
                 None => Some(
@@ -531,12 +560,16 @@ impl TestViewSpec {
             let group = existing_group
                 .or(owned_group.as_ref())
                 .expect("a group exists");
+            let mut images = None;
             let view = group
                 .create_lynx_view(
                     width,
                     height,
                     1.0,
-                    |_reports| fetcher,
+                    |reports| {
+                        images = Some(reports);
+                        fetcher
+                    },
                     echo_modules
                         .into_iter()
                         .map(|(name, esm)| {
@@ -547,21 +580,10 @@ impl TestViewSpec {
                     sources,
                 )
                 .expect("the test view is built");
-            let painter = if with_painter {
-                let mut painter = match target {
-                    TestTarget::None => Painter::without_output(width, height, 1.0),
-                    TestTarget::Offscreen => {
-                        Painter::new(DrawTarget::Offscreen, width, height, 1.0)
-                            .await
-                            .expect("the test painter's target is built")
-                    }
-                };
+            if let Some(painter) = &mut painter {
                 painter.attach(&view).expect("a fresh view takes a painter");
-                Some(painter)
-            } else {
-                None
-            };
-            (view, painter)
+            }
+            (view, painter, images.expect("the view built its fetcher"))
         })
     }
 
@@ -572,10 +594,11 @@ impl TestViewSpec {
     }
 
     pub(crate) fn boot_in(self, group: &LynxGroup) -> TestEngine {
-        let (view, painter) = self.build_in(Some(group), Arc::new(NoWakeup), true);
+        let (view, painter, images) = self.build_in(Some(group), Arc::new(NoWakeup), true);
         let mut engine = TestEngine {
             view,
             painter: painter.expect("a painter was asked for"),
+            images,
             after_boot: Vec::new(),
         };
         wait_for_boot(&mut engine);
@@ -592,13 +615,15 @@ pub(crate) fn wait_for_boot(engine: &mut TestEngine) {
                 EngineEvent::ScriptFinished => {
                     assert!(
                         engine.published_frame().is_some(),
-                        "boot's flush publishes before ScriptFinished is pumped"
+                        "a frame is published before ScriptFinished is pumped"
                     );
                     engine.after_boot.extend(events);
                     return;
                 }
                 EngineEvent::StartupFailed(error) => panic!("the view did not boot: {error}"),
-                EngineEvent::ScriptRunError(error) => panic!("the entry module failed: {error}"),
+                EngineEvent::ScriptRunError(error) => {
+                    panic!("a script failed before ScriptFinished was reported: {error}")
+                }
                 EngineEvent::Panicked(error) => panic!("the engine panicked: {error}"),
                 _ => {}
             }

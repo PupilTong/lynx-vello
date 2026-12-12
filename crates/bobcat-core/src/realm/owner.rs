@@ -11,12 +11,23 @@
 //! does not exist until that job stores it; it runs [`enter_now`] inline
 //! once it has, for the realm's first epilogue.
 //!
+//! An entry's caller says whether the entry may hold its commit for the
+//! painter's next frame post ([`enter_holding`]), and the hook before the
+//! operation is told, with the runtime's checkpoint generation: a page holds
+//! only when no script ran over the entry, and lays the document out ahead of
+//! the operation only for an entry that cannot hold.
+//!
 //! Module requests and future settles wait for their answer in a task,
 //! outside any job, and then enter the realm to hand it over. A realm's
 //! `ShadowRealm` children have no entries of their own, because their code
 //! runs inside the owner's, so the epilogue services them beside the realm.
 //! A request for `lynx:<name>` never reaches the host: it is completed from
 //! the bytecode the view's outbox carries.
+//!
+//! A root module that settled is marked booted in one call that carries
+//! whether it was fulfilled: a page keeps the outcome and the report it owes
+//! as one state, and with the outcome in a call of its own, a mark made before
+//! it would leave that state with no report owed.
 //!
 //! Each report goes through a latch of its own on the lifetime, so one end
 //! is one report and a panic after it is still reported. A panic that
@@ -68,20 +79,18 @@ pub(crate) trait RealmOwner: Sized + 'static {
 
     fn panic_row() -> Row<Self::Event>;
 
-    fn before_operation(&self, _realm: &mut Self::Realm) {}
+    fn before_operation(&self, _realm: &mut Self::Realm, _js: &ScriptRuntime, _may_hold: bool) {}
 
     #[cfg(feature = "devtools")]
     fn console(&self) -> Option<&crate::devtools::runtime::ConsoleTap>;
 
     fn run_due_timers(realm: &mut Self::Realm, js: &mut ScriptRuntime) -> Vec<ScriptError>;
 
-    fn after_timers(_owner: &Rc<Self>, _realm: &mut Self::Realm) {}
+    fn after_timers(_owner: &Rc<Self>, _realm: &mut Self::Realm, _js: &ScriptRuntime) {}
 
     fn booted(&self) -> bool;
 
-    fn mark_booted(&self);
-
-    fn on_booted(&self) {}
+    fn mark_booted(&self, fulfilled: bool);
 
     const BOOT_REJECTION: Option<(Scene, Option<&'static str>)>;
 
@@ -142,7 +151,23 @@ where
     T: 'static,
     F: FnOnce(&mut O::Realm, &mut ScriptRuntime) -> T + 'static,
 {
-    run_job(owner, kind, move |owner| enter_now(owner, operation))
+    enter_holding(owner, kind, false, operation)
+}
+
+pub(crate) fn enter_holding<O, T, F>(
+    owner: &Rc<O>,
+    kind: JobKind,
+    may_hold: bool,
+    operation: F,
+) -> impl Future<Output = Option<T>> + use<O, T, F>
+where
+    O: RealmOwner,
+    T: 'static,
+    F: FnOnce(&mut O::Realm, &mut ScriptRuntime) -> T + 'static,
+{
+    run_job(owner, kind, move |owner| {
+        enter_entry(owner, may_hold, operation)
+    })
 }
 
 pub(crate) fn queue<O, F>(owner: &Rc<O>, kind: JobKind, operation: F)
@@ -157,6 +182,14 @@ pub(crate) fn enter_now<O: RealmOwner, T>(
     owner: &Rc<O>,
     operation: impl FnOnce(&mut O::Realm, &mut ScriptRuntime) -> T,
 ) -> Option<T> {
+    enter_entry(owner, false, operation)
+}
+
+fn enter_entry<O: RealmOwner, T>(
+    owner: &Rc<O>,
+    may_hold: bool,
+    operation: impl FnOnce(&mut O::Realm, &mut ScriptRuntime) -> T,
+) -> Option<T> {
     if owner.lifetime().ended() {
         return None;
     }
@@ -166,7 +199,7 @@ pub(crate) fn enter_now<O: RealmOwner, T>(
     };
     let mut realm = owner.realm().borrow_mut();
     let realm = realm.as_deref_mut()?;
-    owner.before_operation(realm);
+    owner.before_operation(realm, js, may_hold);
     let value = operation(realm, js);
     epilogue(owner, realm, js);
     Some(value)
@@ -186,19 +219,16 @@ fn epilogue<O: RealmOwner>(owner: &Rc<O>, realm: &mut O::Realm, js: &mut ScriptR
         return;
     }
     O::core(realm).settle_drawn_canvases();
-    O::after_timers(owner, realm);
+    O::after_timers(owner, realm, js);
     if lifetime.ended() {
         return;
     }
     if !owner.booted() {
         match O::core(realm).engine.module_finished() {
             Ok(false) => {}
-            Ok(true) => {
-                owner.mark_booted();
-                owner.on_booted();
-            }
+            Ok(true) => owner.mark_booted(true),
             Err(error) => {
-                owner.mark_booted();
+                owner.mark_booted(false);
                 if let Some((scene, context)) = O::BOOT_REJECTION {
                     let error = match context {
                         Some(context) => policy::context_of(context, error),

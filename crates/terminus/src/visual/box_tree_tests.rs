@@ -611,7 +611,7 @@ fn the_record_is_absent_while_off_shared_by_a_paint_only_commit_and_dropped_by_t
 
 #[test]
 fn the_record_leaves_the_paint_item_alone() {
-    assert_eq!(std::mem::size_of::<PaintItem>(), 104);
+    assert_eq!(std::mem::size_of::<PaintItem>(), 96);
     assert_eq!(std::mem::size_of::<RenderedBox>(), 24);
 }
 

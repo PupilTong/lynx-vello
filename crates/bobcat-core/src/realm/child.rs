@@ -120,14 +120,18 @@ impl ChildRealms {
         live.insert(index, Rc::new(child));
     }
 
-    pub(crate) fn run_due_timers(&self, js: &mut ScriptRuntime) -> Option<Vec<ScriptError>> {
+    pub(crate) fn run_due_timers(
+        &self,
+        js: &mut ScriptRuntime,
+        now: ClockInstant,
+    ) -> Option<Vec<ScriptError>> {
         let mut failures: Option<Vec<ScriptError>> = None;
         for key in self.keys() {
             if !self.has_armed_timer(key) {
                 continue;
             }
             let ran = self.with_child(key, |child| {
-                crate::timers::run_due_timers(&child.engine, js, &child.timers)
+                crate::timers::run_due_timers(&child.engine, js, &child.timers, now)
             });
             if let Some(Some(thrown)) = ran {
                 failures.get_or_insert_with(Vec::new).extend(thrown);

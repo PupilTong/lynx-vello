@@ -29,7 +29,14 @@ export default defineConfig({
       '@assets': './assets',
     },
   },
-  plugins: [pluginReactLynx(), pluginSass({}), pluginQRCode()],
+  // The benchmark cards are compiled with global CSS and the W3C selector
+  // engine. Both switches are the plugin's defaults; they are written out so
+  // that a change of default upstream cannot change the mode.
+  plugins: [
+    pluginReactLynx({ enableRemoveCSSScope: true, enableCSSSelector: true }),
+    pluginSass({}),
+    pluginQRCode(),
+  ],
   // Upstream builds only native bundles; Bobcat consumes the web ones.
   environments: {
     web: {},

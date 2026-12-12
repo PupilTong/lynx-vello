@@ -2,7 +2,7 @@
 
 `crates/bobcat-wasm` is the `wasm-bindgen` browser embedder and npm facade for
 `wasm32-unknown-unknown`. It builds with shared memory and uses crates.io
-vello_gpu 0.4/wgpu 30. It runs the same core-owned QuickJS engine as native
+vello_gpu 0.5/wgpu 30. It runs the same core-owned QuickJS engine as native
 Bobcat.
 
 ## Execution and ownership
@@ -185,11 +185,14 @@ raw XML loader. Rust's `bobcat-source::xml` parser validates and extracts the se
 the Render Worker. The source uses `<lynx engine-version="...">` and
 `<script thread="main">` / `<script thread="background">`; legacy
 attribute spellings are rejected. Both scripts are registered the way
-`bobcat-source` registers every card body: the main-thread script prefixed
-with `MTS_CHUNK_PREAMBLE`, and the background-thread script as the `CommonJS`
-chunk web-core runs it as, prefixed with `BTS_CHUNK_PREAMBLE`, each on the
-body's own first line. A present stylesheet is registered as CSS
-text and mounted as the view's one sheet by boot's first flush, before anything is styled;
+`bobcat-source` registers every card body, each run as the body of a function
+nested in its module: the main-thread script after `MTS_CHUNK_PREAMBLE`
+(`mts_entry_source`), and the background-thread script as the `CommonJS`
+chunk web-core runs it as, after `BTS_CHUNK_PREAMBLE` (`bts_module_source`).
+`CHUNK_SCOPE_OPEN` ends the preamble's line with the body's first line on it,
+and `CHUNK_SCOPE_CLOSE` is a line of its own. A present stylesheet is
+registered as CSS text and mounted as the view's one sheet by boot's first
+flush, before anything is styled;
 the returned Promise uses the same engine-event completion path as `load`. The
 exported `LYNX_XML_PAGE_CONFIG` supplies the source format's fixed
 `false`/`false`/`true` display/overflow/selector defaults, while callers may
@@ -575,7 +578,24 @@ instead of the engine signal —
 `requestAnimationFrame` where a Worker is given one, a frame-interval timer
 where it is not — because drawing faster than the compositor shows is waste. A
 realm timer is not this loop's to wait out either: the engine waits its own
-out and arms this signal when the entry it ran commits.
+out and arms this signal when the entry it ran commits. A browser gives a
+hidden document's Workers no animation frames, so a painter that owed a frame
+there — an animation, a commit held for the painter's next frame post — would
+keep the loop waiting for one and stop it serving the view until the page was
+shown. The facade therefore relays the canvas's document visibility (the init
+message's `hidden`, then a `bobcat-visibility` per `visibilitychange`). The
+Render Worker records it as the message arrives (`js/display-frame.ts`):
+going hidden ends the display-frame wait the loop is in, while the document
+is hidden the loop waits for engine events alone, whatever the painter owes,
+and showing it ends that wait. That is not done through the request queue,
+because a load queued there waits for the previous page's boot, and that boot
+may be waiting for a frame. The page loops give the painter's occlusion
+(`BobcatRenderer::setOccluded`) each state once, before a pump, where no load
+holds the renderer (a load advances the loop generation before it borrows the
+renderer, and the boot loop runs only between loads), so a visibility change
+reaches the painter at the loop's next turn, also while a load waits in the
+request queue. An occluded painter draws nothing and owes no frame, and the
+held commit waits for the page to be shown.
 An animation therefore crosses nothing. `pump` takes no argument: the animation
 timeline is core's own `web_time` clock, read once per frame on the Render
 Worker after the canvas surface hands over an image. `requestAnimationFrame`'s
@@ -636,6 +656,15 @@ ten-thousand-long-list stayed slower than with a fixed 128 MiB, by 2.9% (28
 rotated runs, p = 0.007). An allocator of our own that grows memory 2 MiB at a
 time removed that difference and let light pages use 14–22 MB; by user ruling
 of 2026-12-08 the standard library's allocator was kept instead.
+
+Both QuickJS runtimes of a group collect on QuickJS's own schedule from
+their creation here. A native build holds collections off while the first
+view boots, with a 64 MiB threshold and one collection owed once the boot
+ends (`docs/runtime-architecture.md`); on this target the garbage a boot
+keeps until then would raise the shared memory's high-water mark for the
+life of the page, since the memory never shrinks, so
+`QuickJsConfig::default` (`crates/bobcat-core/src/main/quickjs.rs`) sets no
+boot threshold on `wasm32` and no collection is owed.
 
 Each Worker core spawns takes its stack and its TLS block from that heap when
 it starts. The stack is sized per thread: core writes the size a thread asks
@@ -808,7 +837,9 @@ ZIP-root paths. Relative resources resolve from the entry's directory; matching
 absolute URLs also use the registry, while other URLs follow the embedder's
 ordinary transport policy. The shared decoder enforces 64 MiB compressed,
 128 MiB actual decompressed output and 4096 entries, rejecting unsafe paths,
-duplicates and symlinks. Stored/deflated, single-disk ZIPs are supported;
+duplicates and symlinks. An entry whose output passes the uncompressed size it
+declares fails the decode with `ZipSourceError::Read` (zip 9.0.1 and later,
+zip-rs/zip2#1022). Stored/deflated, single-disk ZIPs are supported;
 ZIP64 archive directories are outside this bounded package format.
 
 Each browser page receives a separate `Resources::new_scope()`. Registrations

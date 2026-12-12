@@ -43,7 +43,7 @@ use content::{InsertedSegment, MarkerPlaces, NormalizedBlock, WhiteSpaceProcessi
 pub use memo::{BlockConstraint, BlockMetrics};
 pub use offsets::OffsetMap;
 use parley::{
-    Alignment, AlignmentOptions, ContentWidths, InlineBox, InlineBoxKind, Layout,
+    Alignment, AlignmentOptions, ContentWidths, InlineBox, Layout,
     WhiteSpaceCollapse as ParleyWhiteSpace,
 };
 pub use position::used_line_height;
@@ -204,7 +204,7 @@ impl<A: Additions> Flow<A> {
                 breaking: breaking.of(segment.item),
                 hanging: ParleyWhiteSpace::Collapse,
                 source: source(segment.item),
-                extra_spacing: segment.extra_spacing,
+                extra_spacing: 0.0,
             }
         };
         let mut next_inserted = 0;
@@ -579,7 +579,6 @@ pub(in crate::text) fn sized_box(
 ) -> InlineBox {
     InlineBox {
         id: slot as u64,
-        kind: InlineBoxKind::InFlow,
         index,
         width: spec.size.width,
         height: spec.size.height,

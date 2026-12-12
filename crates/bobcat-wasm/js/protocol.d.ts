@@ -59,6 +59,12 @@ export interface InitMessage {
   devicePixelRatio: number
   height: number
   hardwareConcurrency: number
+  /**
+   * Whether the canvas's document was hidden (`visibilityState`) when the
+   * canvas was created, as a page opened in a background tab is. Every
+   * change after it is a `VisibilityMessage`.
+   */
+  hidden: boolean
   measureFrameRate: boolean
   /**
    * Whether the page passed `onPerformanceEntry`. Only then is each view told
@@ -282,6 +288,19 @@ export type MediaEventFields =
 
 export type MediaEventMessage = { type: 'bobcat-media-event'; player: number } & MediaEventFields
 
+/**
+ * The canvas's document was hidden or shown (`visibilitychange`). While the
+ * document is hidden the Render Worker waits for no animation frame and
+ * occludes its painter, because the browser gives a hidden document's
+ * Workers no animation frames: a loop that waited for one would wait until
+ * the page is shown, and the page would stop loading. The Worker answers
+ * nothing.
+ */
+export interface VisibilityMessage {
+  type: 'bobcat-visibility'
+  hidden: boolean
+}
+
 export type FacadeMessage =
   | InitMessage
   | EditMessage
@@ -290,6 +309,7 @@ export type FacadeMessage =
   | MediaFrameMessage
   | PointerMessage
   | RequestMessage
+  | VisibilityMessage
   | WheelMessage
 
 // Render Worker → facade.

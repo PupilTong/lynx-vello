@@ -84,6 +84,8 @@ pub(crate) type RequireLoad = unsafe extern "C" fn(
     source: *mut QjsRequiredSource,
 ) -> c_int;
 
+pub(crate) type RequireRelease = unsafe extern "C" fn(opaque: *mut c_void);
+
 pub(crate) const COMPILED_MODULE: i32 = 0;
 pub(crate) const COMPILED_COMMONJS: i32 = 1;
 
@@ -205,6 +207,7 @@ unsafe extern "C" {
     );
     pub(crate) fn qjs_runtime_set_memory_limit(runtime: *mut QjsRuntime, limit: usize);
     pub(crate) fn qjs_runtime_set_max_stack_size(runtime: *mut QjsRuntime, size: usize);
+    pub(crate) fn qjs_runtime_set_gc_threshold(runtime: *mut QjsRuntime, threshold: usize);
     pub(crate) fn qjs_runtime_set_interrupt_handler(
         runtime: *mut QjsRuntime,
         callback: Option<InterruptCallback>,
@@ -257,6 +260,7 @@ unsafe extern "C" {
         name: *const c_char,
         export_name: *const c_char,
         load: RequireLoad,
+        release: RequireRelease,
         opaque: *mut c_void,
     ) -> c_int;
     pub(crate) fn qjs_module_namespace(

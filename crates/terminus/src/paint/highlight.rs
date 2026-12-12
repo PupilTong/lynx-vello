@@ -58,7 +58,7 @@ pub(super) fn paint<T>(
         border_box.x1 + margin.right,
         border_box.y1 + margin.bottom,
     );
-    let scene = sink.scene_for(item.space);
+    let scene = sink.scene_for(item.space.get_u32());
     if highlight.content.components[3] > 0.0 {
         scene.fill(
             Fill::NonZero,
@@ -206,7 +206,7 @@ mod tests {
 
         let item = element_box(&frame, target);
         let (space, list) = last_fragment(&frame);
-        assert_eq!(space, item.space);
+        assert_eq!(space, item.space.get_u32());
         assert!(matches!(list.items().last(), Some(Item::Fill(_))));
         let fills = solid_fills(list);
         let [.., content, padding, border, margin] = fills.as_slice() else {
@@ -255,7 +255,7 @@ mod tests {
 
         let item = element_box(&frame, target);
         let (space, list) = last_fragment(&frame);
-        assert_eq!(space, item.space);
+        assert_eq!(space, item.space.get_u32());
         let space = space.expect("not the root space");
         let SpaceKind::Scroll(slot) = frame.order.spaces()[space as usize].kind else {
             panic!("a scroll space");

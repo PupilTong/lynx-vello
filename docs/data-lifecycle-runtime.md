@@ -79,11 +79,13 @@ before returning `ScriptFinished`; `is_ready()` exposes the same state. The BTS
 Worker's state plays no part, so a BTS entry whose top-level await never settles
 does not keep the view from becoming ready.
 
-That first flush waits for a painter to bind the view — the metrics an
-attached `Painter` writes into the view's seat, see
-[runtime-architecture.md](runtime-architecture.md) "Document and rendering
-ownership". A view no painter ever attaches to therefore never becomes ready,
-and every host lifecycle operation on it keeps answering `NotReady`.
+That first flush does not wait for a painter, but its frame is published only
+once one binds the view — the metrics an attached `Painter` writes into the
+view's seat, see [runtime-architecture.md](runtime-architecture.md) "Document
+and rendering ownership" — and `ScriptFinished` follows that frame. A view no
+painter ever attaches to therefore never becomes ready, and every host
+lifecycle operation on it keeps answering `NotReady`, while its realm goes on
+running its timers and posted jobs.
 
 Every host lifecycle operation (`update_data`, `reset_data`, `update_global_props`,
 `reload`, and `send_global_event`) returns `EngineError::NotReady` until that MTS

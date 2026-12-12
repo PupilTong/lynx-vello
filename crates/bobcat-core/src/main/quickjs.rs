@@ -15,7 +15,6 @@ use std::fmt;
 use std::panic::{self, AssertUnwindSafe};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-#[cfg(test)]
 use std::time::Duration;
 
 use quickjs_rust_bridge as quickjs;
@@ -28,9 +27,20 @@ use crate::script::{ScriptError, ScriptErrorKind, ScriptErrorPhase, ScriptSource
 
 type HostPanic = Rc<Cell<Option<Box<dyn Any + Send>>>>;
 
+const BOOT_GC_THRESHOLD: usize = 64 * 1024 * 1024;
+
+pub(crate) const DEFERRED_COLLECTION_DELAY: Duration = Duration::from_millis(32);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct QuickJsConfig {
     runtime_options: quickjs::RuntimeOptions,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BootCollection {
+    Booting,
+    Owed,
+    Done,
 }
 
 #[cfg(test)]
@@ -50,6 +60,11 @@ impl Default for QuickJsConfig {
                 max_stack_size: None,
                 execution_timeout: None,
                 strip_source: false,
+                gc_threshold: if cfg!(target_arch = "wasm32") {
+                    None
+                } else {
+                    Some(BOOT_GC_THRESHOLD)
+                },
             },
         }
     }
@@ -90,6 +105,7 @@ pub(crate) struct ScriptRuntime {
     config: QuickJsConfig,
     checkpoint: tokio::sync::watch::Sender<u64>,
     gc_epoch: u64,
+    boot: Cell<BootCollection>,
     artifacts: Arc<vant::artifact::Artifacts>,
 }
 
@@ -105,6 +121,11 @@ impl ScriptRuntime {
             config,
             checkpoint: tokio::sync::watch::channel(0).0,
             gc_epoch: 0,
+            boot: Cell::new(if config.runtime_options.gc_threshold.is_some() {
+                BootCollection::Booting
+            } else {
+                BootCollection::Done
+            }),
             artifacts: Arc::clone(vant::artifact::Artifacts::global()),
         })
     }
@@ -139,6 +160,22 @@ impl ScriptRuntime {
     pub(crate) fn run_gc(&mut self) {
         self.runtime.run_gc();
         self.gc_epoch = self.gc_epoch.wrapping_add(1);
+        if self.boot.replace(BootCollection::Done) != BootCollection::Done {
+            let heap = usize::try_from(self.runtime.memory_usage().malloc_size).unwrap_or(0);
+            self.runtime.set_gc_threshold(heap.saturating_add(heap / 2));
+        }
+    }
+
+    pub(crate) fn end_boot(&self) -> bool {
+        let owed = self.boot.get() != BootCollection::Done;
+        if owed {
+            self.boot.set(BootCollection::Owed);
+        }
+        owed
+    }
+
+    pub(crate) fn boot_collection_owed(&self) -> bool {
+        self.boot.get() == BootCollection::Owed
     }
 
     pub(crate) fn memory_usage(&self) -> quickjs::MemoryUsage {
@@ -896,6 +933,57 @@ mod tests {
                 .runtime_options
                 .execution_timeout,
             Some(Duration::from_millis(20))
+        );
+    }
+
+    #[test]
+    fn only_a_native_runtime_holds_collections_off_while_it_boots() {
+        let native = !cfg!(target_arch = "wasm32");
+        assert_eq!(
+            QuickJsConfig::default().runtime_options.gc_threshold,
+            native.then_some(BOOT_GC_THRESHOLD),
+        );
+        let runtime = ScriptRuntime::new().expect("the runtime");
+        assert_eq!(
+            runtime.end_boot(),
+            native,
+            "a wasm32 runtime is on QuickJS's schedule from the start and owes no collection"
+        );
+        assert_eq!(runtime.boot_collection_owed(), native);
+    }
+
+    #[test]
+    fn a_booting_runtime_collects_when_asked_and_then_on_quickjs_schedule() {
+        const CYCLE: &str =
+            "{ const cycle = {}; cycle.self = cycle; globalThis.ref = new WeakRef(cycle); }";
+        let (mut runtime, engine) = engine();
+        let run = |runtime: &mut ScriptRuntime, source: &str| {
+            engine
+                .execute_script(runtime, source, "app:///gc.js")
+                .expect("the script runs");
+        };
+        let objects = |count: u32| {
+            format!(
+                "(globalThis.kept ??= []).push(Array.from({{ length: {count} }}, (_, i) => ({{ i }})));"
+            )
+        };
+        run(&mut runtime, CYCLE);
+        run(&mut runtime, &objects(100_000));
+        run(
+            &mut runtime,
+            "if (ref.deref() === undefined) throw Error('collected while booting');",
+        );
+        assert!(!runtime.boot_collection_owed());
+        assert!(runtime.end_boot());
+        assert!(runtime.boot_collection_owed());
+        runtime.run_gc();
+        assert!(!runtime.boot_collection_owed());
+        assert!(!runtime.end_boot(), "a runtime boots once");
+        run(&mut runtime, CYCLE);
+        run(&mut runtime, &objects(200_000));
+        run(
+            &mut runtime,
+            "if (ref.deref() !== undefined) throw Error('not collected once the heap grew by half');",
         );
     }
 

@@ -5,7 +5,7 @@
 //! Ahem's em square is exact: every glyph advances one font size, the ascent
 //! is 0.8em, the descent 0.2em and the line gap zero, so at 10px a line of
 //! `line-height: normal` is 10px with the baseline 8px down. Glyphs Ahem has
-//! no outline for — the Hebrew and Han below — still advance 1em.
+//! no outline for — the Hebrew, Arabic and Han below — still advance 1em.
 
 #![allow(clippy::float_cmp)]
 
@@ -345,6 +345,103 @@ fn a_box_s_edges_follow_the_logical_start_and_end_of_mixed_content() {
 }
 
 #[test]
+fn a_box_s_edges_keep_their_advance_inside_arabic_text() {
+    let style = ahem();
+    for (before, after, width, box_span) in [
+        ("\u{628}", "\u{628}", 60.0, (10.0, 50.0)),
+        ("\u{628} ", " \u{628}", 80.0, (20.0, 60.0)),
+    ] {
+        let items = [
+            run(&style, before),
+            open(&style, 10.0, 10.0),
+            run(&style, "\u{628}\u{628}"),
+            CLOSE,
+            run(&style, after),
+        ];
+        let flow = committed(&items, None);
+        assert_eq!(flow.size().width, width, "{before:?}");
+        let [fragment] = fragments_of(&flow, 1)[..] else {
+            panic!("one fragment expected, got {:?}", flow.fragments())
+        };
+        assert_eq!(span(&fragment), box_span, "{before:?}");
+        let mut context = text_context();
+        let mut fresh = InlineFlow::new(&mut context, container(Direction::Ltr), &items);
+        assert_eq!(
+            fresh.max_content_width(&mut context, 0.0),
+            width,
+            "{before:?}"
+        );
+    }
+}
+
+#[test]
+fn a_negative_edge_takes_its_advance_back_inside_arabic_text() {
+    let style = ahem();
+    let items = [
+        run(&style, "\u{628}"),
+        open_in(
+            &style,
+            Direction::Ltr,
+            InlineEdges {
+                start_margin: -5.0,
+                end_margin: -5.0,
+                ..InlineEdges::default()
+            },
+        ),
+        run(&style, "\u{628}\u{628}"),
+        CLOSE,
+        run(&style, "\u{628}"),
+    ];
+    let flow = committed(&items, None);
+    assert_eq!(flow.size().width, 30.0);
+    let mut context = text_context();
+    let mut fresh = InlineFlow::new(&mut context, container(Direction::Ltr), &items);
+    assert_eq!(fresh.max_content_width(&mut context, 0.0), 30.0);
+}
+
+#[test]
+fn an_edge_wider_than_the_text_adds_nothing_to_its_line_box() {
+    let style = ahem();
+    let flow = committed(
+        &[
+            run(&style, "a"),
+            open(&style, 40.0, 40.0),
+            run(&style, "b"),
+            CLOSE,
+            run(&style, "\u{628}"),
+        ],
+        None,
+    );
+    assert_eq!(flow.size().width, 110.0);
+    let [line] = flow.line_geometry()[..] else {
+        panic!("one line expected")
+    };
+    assert_eq!((line.top, line.height, line.baseline), (0.0, 10.0, 8.0));
+}
+
+#[test]
+fn an_end_edge_and_the_start_edge_after_it_each_keep_their_own_box() {
+    let style = ahem();
+    for next in ["c", "\u{e01}"] {
+        let flow = committed(
+            &[
+                run(&style, "a"),
+                open(&style, 0.0, 10.0),
+                run(&style, "b"),
+                CLOSE,
+                open(&style, 10.0, 0.0),
+                run(&style, next),
+                CLOSE,
+            ],
+            None,
+        );
+        assert_eq!(flow.size().width, 50.0, "{next:?}");
+        assert_eq!(span(&fragments_of(&flow, 1)[0]), (10.0, 30.0), "{next:?}");
+        assert_eq!(span(&fragments_of(&flow, 4)[0]), (30.0, 50.0), "{next:?}");
+    }
+}
+
+#[test]
 fn an_edge_is_never_a_soft_wrap_opportunity() {
     let style = ahem();
     let glued = committed(
@@ -426,8 +523,12 @@ fn a_box_starting_at_a_regional_indicator_keeps_the_flags_paired() {
         ],
         Some(35.0),
     );
-    assert_eq!(inside.line_geometry().len(), 1);
-    assert_eq!(runs_of(&inside, 2), [(0, 20.0, 30.0)]);
+    assert_eq!(inside.line_geometry().len(), 2);
+    let spans: Vec<_> = fragments_of(&inside, 1)
+        .iter()
+        .map(|fragment| (fragment.line, span(fragment)))
+        .collect();
+    assert_eq!(spans, [(0, (10.0, 30.0)), (1, (0.0, 20.0))]);
 }
 
 #[test]

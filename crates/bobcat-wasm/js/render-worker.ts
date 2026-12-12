@@ -3,6 +3,7 @@ import initWasm, {
   deliverMediaEvent,
   deliverMediaFrame,
 } from '../pkg/bobcat_wasm.js'
+import { createDisplayFrames } from './display-frame.ts'
 import { createFrameRateTracker, type FrameRateTracker } from './frame-rate.ts'
 import type {
   EditCommand,
@@ -90,34 +91,50 @@ function reportFatal(error: unknown): void {
 // timeline another frame it draws at the display's rate, because drawing
 // faster than the compositor shows is waste. `requestAnimationFrame` is that
 // rate where a Worker is given one; a frame-interval timer stands in where it
-// is not.
+// is not. The canvas's document visibility is recorded on it as each
+// `bobcat-visibility` arrives, outside the request queue: going hidden ends a
+// wait for a display frame, showing the document ends a wait for the engine
+// begun while it was hidden, and while it is hidden the loop waits for no
+// display frame (`display-frame.ts`). The page loops give the painter the
+// recorded visibility before each pump (`pumpPage`), at points where no load
+// holds the renderer: a load advances the generation before it borrows the
+// renderer, `servePage` checks the generation after each wait, and
+// `waitForScriptCompletion` starts only after a load has returned and ends
+// before the next one starts. The visibility therefore reaches the painter at
+// the loop's next turn, also while a load waits in the request queue.
 const FRAME_INTERVAL_MS = 16
-
-function nextDisplayFrame(): Promise<number> {
-  return new Promise((resolve) => {
-    if (typeof self.requestAnimationFrame === 'function') {
-      self.requestAnimationFrame(resolve)
-    } else {
-      setTimeout(() => resolve(performance.now()), FRAME_INTERVAL_MS)
-    }
-  })
-}
+const displayFrames = createDisplayFrames(self, FRAME_INTERVAL_MS)
 
 // One durable wakeup carries everything the engine has to say: a lifecycle
 // event to drain and a frame to draw. A commit resolves it and the same
 // Worker turn presents — no frame clock stands between the two. The clock is
 // only ever the continuation's: a frame the painter still owes — an
-// animation, a swap chain that had no image to give — is taken at this
-// display's rate, and the engine names no interval for it. A realm timer is
-// not this loop's to wait out either: the engine waits its own out and arms
-// this signal when the round it ran commits.
+// animation, a swap chain that had no image to give, a commit the view holds
+// for the painter's next frame post, which only a `vsync` posts — is taken at
+// this display's rate, and the engine names no interval for it. While the
+// document is hidden the loop waits for the engine, or for the document to be
+// shown, whatever the painter owes, and the page goes on loading. A realm
+// timer is not this loop's to wait out either: the engine waits its own out
+// and arms this signal when the round it ran commits.
 async function nextEngineWakeup(): Promise<number | undefined> {
-  if (renderer!.owesFrame()) {
-    return await nextDisplayFrame()
+  if (displayFrames.waitsForFrame(() => renderer!.owesFrame())) {
+    return await displayFrames.next()
   }
   frameRateTracker?.markIdle()
-  await renderer!.waitForEngineEvent()
+  await displayFrames.waitForEngine(renderer!.waitForEngineEvent())
   return undefined
+}
+
+function applyOcclusion(): void {
+  const occluded = displayFrames.takeOcclusion()
+  if (occluded !== undefined) {
+    renderer!.setOccluded(occluded)
+  }
+}
+
+function pumpPage(): boolean {
+  applyOcclusion()
+  return renderer!.pump()
 }
 
 // One Explorer message, built by the engine's `ExplorerModule` on this
@@ -185,6 +202,7 @@ async function initialize(message: InitMessage): Promise<void> {
     throw new Error('Bobcat Render Worker was initialized more than once')
   }
   initialized = true
+  displayFrames.setHidden(message.hidden)
   await initWasm()
   renderer = await BobcatRenderer.create(
     message.canvas,
@@ -205,6 +223,7 @@ async function initialize(message: InitMessage): Promise<void> {
     message.observePerformance ? postPerformanceEntry : undefined,
     postMediaRequest,
   )
+  applyOcclusion()
   observePerformance = message.observePerformance
   running = true
   if (message.measureFrameRate) {
@@ -314,7 +333,7 @@ async function readBoundedBytes(
 }
 
 async function waitForScriptCompletion(): Promise<void> {
-  while (running && renderer !== undefined && !renderer.pump()) {
+  while (running && renderer !== undefined && !pumpPage()) {
     const vsyncTimestamp = await nextEngineWakeup()
     if (vsyncTimestamp !== undefined && running && renderer !== undefined) {
       renderer.vsync()
@@ -338,7 +357,7 @@ async function servePage(generation: number): Promise<void> {
         renderer!.vsync()
         frameRateTracker?.recordFrame(vsyncTimestamp)
       }
-      renderer!.pump()
+      pumpPage()
     }
   }
 }
@@ -645,6 +664,8 @@ self.addEventListener('message', (event) => {
     // The same queue as key input, so a `keydown` the facade posted first
     // reaches the engine first, and for the same reason as pointer input.
     requestQueue = requestQueue.then(dispatch)
+  } else if (message?.type === 'bobcat-visibility') {
+    displayFrames.setHidden(message.hidden)
   } else if (message?.type === 'bobcat-media-frame') {
     // Outside the request queue: a frame touches only its video's picture,
     // never the renderer a load may be borrowing, and waiting would hold a

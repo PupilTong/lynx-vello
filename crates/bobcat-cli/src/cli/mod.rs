@@ -150,14 +150,13 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<(), CliError
             Ok(())
         }
         args::Invocation::Run(options) => {
-            let _ = std::thread::Builder::new()
-                .name("bobcat-fonts".to_owned())
-                .spawn(bobcat_core::preload_system_fonts);
+            preload_fonts_in_background();
             let program = page::Program::load(&options.input)?;
             if options.headless {
-                headless::run(&program, &options, None)
+                let setup = headless::Setup::open(program.url());
+                headless::run(setup, program, &options, None)
             } else {
-                run_headed(program, &options)
+                run_headed(Page::Decoded(program), &options, None)
             }
         }
     }
@@ -170,17 +169,36 @@ pub fn run_measured(
     let meter = measure::Meter::start(probe);
     let args::Invocation::Run(options) = args::parse(arguments)? else {
         return Err(CliError::arguments(
-            "a measured run takes only a `--headless` run, not `--help` or `--version`",
+            "a measured run takes only a run of a card, not `--help` or `--version`",
         ));
     };
-    if !options.headless {
-        return Err(CliError::arguments("a measured run needs `--headless`"));
-    }
     bobcat_core::preload_system_fonts();
     meter.report("fonts");
-    let program = page::Program::load(&options.input)?;
-    meter.report("loaded");
-    headless::run(&program, &options, Some(&meter))
+    let input = page::Input::read(&options.input)?;
+    meter.report("read");
+    if !options.headless {
+        return run_headed(Page::Read(input), &options, Some(meter));
+    }
+    let setup = headless::Setup::open(input.url());
+    meter.report("caches");
+    meter.report("decode-start");
+    let program = page::Program::decode(input)?;
+    headless::run(setup, program, &options, Some(&meter))
+}
+
+#[cfg_attr(
+    not(target_os = "macos"),
+    expect(dead_code, reason = "only the macOS window takes a page")
+)]
+enum Page {
+    Decoded(page::Program),
+    Read(page::Input),
+}
+
+fn preload_fonts_in_background() {
+    let _ = std::thread::Builder::new()
+        .name("bobcat-fonts".to_owned())
+        .spawn(bobcat_core::preload_system_fonts);
 }
 
 fn start_group<R: bobcat_core::EventRequester>(
@@ -207,11 +225,19 @@ fn start_group<R: bobcat_core::EventRequester>(
 }
 
 #[cfg(target_os = "macos")]
-fn run_headed(program: page::Program, options: &args::Options) -> Result<(), CliError> {
-    macos::run(program, options)
+fn run_headed(
+    page: Page,
+    options: &args::Options,
+    meter: Option<measure::Meter>,
+) -> Result<(), CliError> {
+    macos::run(page, options, meter)
 }
 
 #[cfg(not(target_os = "macos"))]
-fn run_headed(_program: page::Program, _options: &args::Options) -> Result<(), CliError> {
+fn run_headed(
+    _page: Page,
+    _options: &args::Options,
+    _meter: Option<measure::Meter>,
+) -> Result<(), CliError> {
     Err(CliError::UnsupportedHeadedPlatform)
 }

@@ -8,15 +8,46 @@ import type { ExplorerMessage } from '../js/protocol.d.ts'
 interface PostedMessage {
   type: string
   config?: unknown
+  hidden?: boolean
   request?: number
 }
 
 type FakeMessageListener = (event: { data: unknown }) => void
 
+class FakeDocument {
+  #listeners = new Set<() => void>()
+  declare visibilityState: 'hidden' | 'visible'
+
+  constructor(visibilityState: 'hidden' | 'visible') {
+    this.visibilityState = visibilityState
+  }
+
+  addEventListener(name: string, listener: () => void): void {
+    if (name === 'visibilitychange') this.#listeners.add(listener)
+  }
+
+  removeEventListener(name: string, listener: () => void): void {
+    if (name === 'visibilitychange') this.#listeners.delete(listener)
+  }
+
+  get listenerCount(): number {
+    return this.#listeners.size
+  }
+
+  setVisibility(visibilityState: 'hidden' | 'visible'): void {
+    this.visibilityState = visibilityState
+    for (const listener of this.#listeners) {
+      listener()
+    }
+  }
+}
+
 class FakeCanvas {
+  declare ownerDocument: FakeDocument
   declare style: { touchAction: string }
 
-  constructor() {
+  constructor(visibilityState: 'hidden' | 'visible' = 'visible') {
+    this.ownerDocument = new FakeDocument(visibilityState)
     this.style = { touchAction: '' }
   }
 
@@ -127,13 +158,14 @@ test.after(() => {
 async function createCanvas(
   t: TestContext,
   onExplorerRequest?: (request: ExplorerRequest) => void,
+  element: FakeCanvas = new FakeCanvas(),
 ): Promise<{
   canvas: Awaited<ReturnType<typeof BobcatCanvas.create>>
   worker: FakeWorker
 }> {
   FakeWorker.instances.length = 0
   const canvas = await BobcatCanvas.create(
-    new FakeCanvas() as unknown as HTMLCanvasElement,
+    element as unknown as HTMLCanvasElement,
     100,
     100,
     1,
@@ -306,4 +338,48 @@ test('a load carries its page data as JSON text, and refuses what JSON cannot ta
   }
 
   await canvas.dispose()
+})
+
+test('the init message carries whether the document is hidden', async (t) => {
+  for (const visibilityState of ['visible', 'hidden'] as const) {
+    const { canvas, worker } = await createCanvas(
+      t,
+      undefined,
+      new FakeCanvas(visibilityState),
+    )
+    const init = worker.messages.find(({ type }) => type === 'bobcat-init')!
+    assert.equal(init.hidden, visibilityState === 'hidden')
+    await canvas.dispose()
+  }
+})
+
+test('each visibility change reaches the Worker until the canvas is disposed', async (t) => {
+  const element = new FakeCanvas()
+  const { canvas, worker } = await createCanvas(t, undefined, element)
+  const visibility = (): (boolean | undefined)[] =>
+    worker.messages
+      .filter(({ type }) => type === 'bobcat-visibility')
+      .map(({ hidden }) => hidden)
+
+  element.ownerDocument.setVisibility('hidden')
+  element.ownerDocument.setVisibility('visible')
+  assert.deepEqual(visibility(), [true, false])
+
+  await canvas.dispose()
+  assert.equal(element.ownerDocument.listenerCount, 0)
+  element.ownerDocument.setVisibility('hidden')
+  assert.deepEqual(visibility(), [true, false])
+})
+
+test('a failed Worker stops relaying the visibility', async (t) => {
+  const element = new FakeCanvas()
+  const { canvas, worker } = await createCanvas(t, undefined, element)
+  worker.emit({ message: 'lost', type: 'bobcat-error' })
+  assert.notEqual(canvas.error, undefined)
+  assert.equal(element.ownerDocument.listenerCount, 0)
+  element.ownerDocument.setVisibility('hidden')
+  assert.equal(
+    worker.messages.filter(({ type }) => type === 'bobcat-visibility').length,
+    0,
+  )
 })

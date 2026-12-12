@@ -184,7 +184,60 @@ preventing empty built `<list-item />` cells from snapping back to `100cqh`
 or their estimate. On `contentvisibilityautostatechange`, revealed placeholders
 (`skipped: false`) build their cells through `componentAtIndex` and
 `fillAround` (and `buildCell` strips `l-list-placeholder`), detaching the
-listener once all placeholders are built (`countPlaceholders === 0`).
+listener once all placeholders are built (`countPlaceholders === 0`). A
+placeholder whose `componentAtIndex` answers no number or throws keeps its
+place, and its list gets `l-list-unanswered` from `buildCell`
+(`markUnanswered`, the first time only, never removed), under which the UA
+sheet size-contains none of the list's placeholders, so a revealed one
+collapses and the region reaches the placeholders after it (ReactLynx's
+`<list-item defer>`; `crates/bobcat-core/docs/element-papi.md`).
+
+A placeholder has no handle until script is handed it. A batch's
+placeholders come from one host call, `createPlaceholders(list, positions,
+...itemKeys)`, which creates each `list-item` with `l-list-placeholder` and
+its `item-key`, inserts it at its position (an index into the list's element
+children as the placeholders before it left them, the position the loop it
+replaced read) and answers the ids; the rarer platform info
+(`estimated-main-axis-size-px`, `full-span`, the sticky pair, the estimated
+heights) is written after it with `setAttribute`. The ids are kept per list
+in `handlelessPlaceholders`, a module map keyed by the list's node id, so
+that the registry's cleanup still finds them once the list's handle is
+gone. Everything of the batch that can run card code — reading an entry's
+fields (a getter, a `Proxy`) and converting them (`Number`, `String`), and
+the removal positions likewise — is read before the batch removes or
+creates anything (`readPlaceholders`), and every id `createPlaceholders`
+answers is filed before the first `setAttribute`: a card's code never sees
+a list child that is neither held by a handle nor filed, and a throw while
+reading changes nothing. The placeholder count (`countPlaceholders`) is
+moved in a `finally`, by what the batch released and created before any
+throw. A handle is minted (`mintPlaceholder`, adopted into the list's child
+set) when `__GetChildren`, `__QuerySelector`/`__QuerySelectorAll`,
+`__BobcatQueryNodes` or `__BobcatHandleOf` answers the placeholder, or when
+a dispatch targets it (`firstHeldIndex`, which is how a reveal reaches the
+list's listener); from then on it is an ordinary handle, released by
+collection. Each looks in one list's set, the node's parent's:
+`__GetChildren` reads the set of the element it was called on, a dispatch
+the set of its path's second step, and the queries
+(`__QuerySelector`/`__QuerySelectorAll`, `__BobcatQueryNodes`,
+`__BobcatHandleOf`) ask the host's `parentNode`, only while some list holds
+a placeholder without a handle. `parentNode` throws for a number that is no
+node id; only `__BobcatQueryNodes`'s root and unique-id lookups, whose ids
+the background thread names, take that error as no element
+(`elementHandleNaming`). A placeholder without a handle that its cell
+replaces (the run `fillAround` builds) or a batch removes is freed at once by
+`releaseElement`, which detaches and drops it and counts no removal toward
+the deferred collection, and the ones still in a list when the list's handle
+is collected go with the list: the cleanup passes their ids to
+`dropElement(list, placeholders)`. Each placeholder thus costs a set entry
+where a handle cost an object, a `WeakRef`, an index entry and a registry
+record, and a fill owes a collection only for the placeholders dispatches
+handed out, not for every cell it built. The list's first delivery is the
+exception in degree: it has no measured sibling, so it builds every revealed
+placeholder alone, and each of those was handed to its dispatch (as in
+`a_list_frees_the_placeholders_no_handle_names_without_owing_a_collection`,
+a 100px list whose size-contained placeholders stand at `100cqh`). Item keys cross as one
+argument each, so a batch above `PLACEHOLDER_BATCH` (16384) placeholders is
+split: QuickJS refuses a call of more than 65,534 arguments.
 
 The package also owns the event half: a handle is an `EventTarget`, its
 listeners are closures filed on the handle itself under a realm-local symbol,
@@ -205,17 +258,21 @@ DOM `NodeId` under a realm-local symbol (web-core's `uniqueIdSymbol` shape) —
 one object per element for its whole life, so every PAPI return of an element
 yields the same object and no handle is ever minted after the first. There is
 no `retain`: a future query member that has to answer with a handle for a node
-whose handle has died must fail loudly, and so must a dispatch whose target has
-none, since a connected element always has one. `parentComponentUniqueID` and
+whose handle has died must fail loudly. A dispatch does not fail on a step with
+no handle: a list's placeholder, the one connected element that may have none,
+is given its handle when it is the target (`firstHeldIndex`), and any other
+step this realm holds no handle for is skipped, a target whose handle has died
+included (`walkEvent`). `parentComponentUniqueID` and
 `__CreatePage`'s arguments are accepted for PAPI shape and unused. Collection
 is the only way a handle lets go of its element — web-core's model, where a
 swept `WeakRef` is what ends a wrapper. Every non-page handle is registered
 with a `FinalizationRegistry` whose cleanup calls the imported native
-`dropElement`, which frees that element and nothing else; cleanup runs as a
-pending job at the host's job checkpoints, and never at realm teardown, which
-preserves the last committed tree. A collection comes from QuickJS's allocation
-pressure, or from the runtime itself: ordinary removals below
-`HIGH_WATERMARK_REMOVALS` (2048) schedule a coalesced deferred collection on
+`dropElement`, which frees that element and, outside a shadow tree, nothing
+else (inside one its element children go with it, `native.d.ts`); cleanup
+runs as a pending job at the host's job checkpoints, and never at realm
+teardown, which preserves the last committed tree. A collection comes from
+QuickJS's allocation pressure, or from the runtime itself: ordinary removals
+below `HIGH_WATERMARK_REMOVALS` (2048) schedule a coalesced deferred collection on
 `bobcat-main` (`DeferredGc`, `JobKind::GarbageCollect`) after frame publication
 and an idle slack window (debounced across active `begin_frame`/`vsync` bursts
 up to `SOFT_WATERMARK_REMOVALS` or `DEFERRED_COLLECTION_MAX_AGE`), while
@@ -237,7 +294,11 @@ takes it out of its parent's set, and then the card's own references going
 away: the subtree's handles become unreachable together and each finalizes into
 one free. A ReactLynx list handing a recycled cell's elements between snapshot
 instances and deleting the old `__elements` array takes nothing away — those
-elements are connected, so their handles are held above them.
+elements are connected, so their handles are held above them. A list's
+placeholders are the one kind of connected element that may have no handle:
+the engine makes them and the card never names one until it is handed it, so
+`element-papi.ts` keeps their ids and frees them itself (the lazy-cell
+protocol above).
 
 The JavaScript layer deliberately does not validate handles: a foreign handle
 resolves to `undefined`, which the private native boundary rejects as a

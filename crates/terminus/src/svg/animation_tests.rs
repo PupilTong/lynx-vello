@@ -64,7 +64,7 @@ fn path_of(frame: &CommittedFrame, node: NodeId) -> Vec<SpaceKind> {
         .items()
         .iter()
         .filter(|item| item.node == node && matches!(item.kind, PaintItemKind::Svg { .. }))
-        .map(|item| item.space)
+        .map(|item| item.space.get_u32())
         .collect();
     assert!(!spaces.is_empty(), "the element draws an item");
     assert!(spaces.windows(2).all(|pair| pair[0] == pair[1]));
@@ -89,7 +89,7 @@ fn placed(frame: &CommittedFrame, now: f64, offset: Vector2D<f32>) -> Vec<(NodeI
         .map(|item| {
             (
                 item.node,
-                samples.css(item.space) * planar(&frame.order.matrix(item.transform)),
+                samples.css(item.space.get_u32()) * planar(&frame.order.matrix(item.transform)),
             )
         })
         .collect()

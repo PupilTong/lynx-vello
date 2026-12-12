@@ -14,7 +14,9 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
-use vello_gpu::{Image, ImageSource, Scene, TextureBindings, TextureId, TextureRegion};
+use vello_gpu::{
+    Image, ImageSource, ResetOptions, Scene, TextureBindings, TextureId, TextureRegion,
+};
 
 use super::{
     BITMAP_USAGE, BitmapKey, Drawing, Missing, Pictures, Replay, SharedRaster, Stats,
@@ -153,7 +155,10 @@ pub(crate) fn encode(
     clear: bool,
     drawable: &dyn Fn(u64) -> bool,
 ) -> Encoded {
-    scene.reset_and_resize(width as u16, height as u16);
+    scene.reset_with(ResetOptions {
+        size: Some((width as u16, height as u16)),
+        shrink: false,
+    });
     let longest = SharedGpu::LIMITS.max_texture_dimension_2d;
     let mut bitmaps: Vec<(TextureId, ImageRef)> = Vec::new();
     let mut reserved: FxHashMap<BitmapKey, TextureId> = FxHashMap::default();

@@ -279,6 +279,19 @@ impl Harness {
         panic!("{what}");
     }
 
+    async fn until_in_time(&mut self, what: &str, mut ready: impl FnMut(&mut Self) -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !ready(self) {
+            assert!(
+                std::time::Instant::now() < deadline && !self.owner.is_finished(),
+                "{what}: {:?}",
+                self.events
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            self.turn().await;
+        }
+    }
+
     fn answer(&mut self, url: &str, source: &str) {
         let (_, completion) = self.sources.pop().expect("a source request is outstanding");
         completion.complete(Ok(LoadedSource::Module {
@@ -1853,43 +1866,150 @@ fn a_frame_held_before_the_binding_never_replaces_a_newer_one() {
     });
 }
 
+const TICKING_BOX: &str = r"
+globalThis.renderPage = function () {
+  const page = __CreatePage('card', 0);
+  const box = __CreateView(0);
+  __AppendElement(page, box);
+  globalThis.box = box;
+  setTimeout(() => {
+    __AddInlineStyle(box, 'width', '17px');
+    console.log('ticked');
+  }, 1);
+};
+";
+
+fn logged(harness: &Harness, message: &str) -> usize {
+    console_messages(&harness.events)
+        .iter()
+        .filter(|logged| *logged == message)
+        .count()
+}
+
+async fn probe_box(harness: &mut Harness) -> (f32, bool, Option<u64>) {
+    let (probe, probed) = std::sync::mpsc::channel();
+    harness
+        .commands
+        .send(ToMain::Probe(Box::new(move |document| {
+            let page = document.document_element().id();
+            let box_id = document.get(page).expect("the page is live").child_ids()[0];
+            let width = document
+                .rounded_layout(box_id)
+                .expect("laid out")
+                .size
+                .width;
+            let _ = probe.send((
+                width,
+                document.needs_render(),
+                document.committed_frame().map(|frame| frame.commit_id()),
+            ));
+        })))
+        .expect("the view is serving");
+    let mut seen = None;
+    harness
+        .until("the probe never ran", |_| {
+            seen = probed.try_recv().ok();
+            seen.is_some()
+        })
+        .await;
+    seen.expect("the probe answered")
+}
+
+async fn boot_unbound(harness: &mut Harness, entry: &str) {
+    harness
+        .until("the view never asked for its entry", |h| {
+            !h.sources.is_empty()
+        })
+        .await;
+    harness.answer_entry("app:///main.js", entry);
+    harness
+        .until_in_time("the realm ran nothing after an unbound boot", |h| {
+            logged(h, "ticked") > 0
+        })
+        .await;
+    harness.background = Some(harness.background_worker());
+}
+
 #[test]
-fn an_unbound_view_holds_its_first_frame_and_publishes_it_on_the_binding() {
+fn an_unbound_view_runs_its_jobs_and_holds_their_newest_commit() {
     on_a_js_thread(|thread| async move {
         let (context, workers) = group(&thread);
         let mut harness = Harness::unbound(context, workers);
-        harness
-            .until("the view never asked for its entry", |harness| {
-                !harness.sources.is_empty()
-            })
-            .await;
-        harness.answer_entry("app:///main.js", ONE_BOX);
+        boot_unbound(&mut harness, TICKING_BOX).await;
 
-        for _ in 0..64 {
-            harness.turn().await;
-        }
+        let (width, dirty, newest) = probe_box(&mut harness).await;
+        assert_eq!(
+            (width, dirty),
+            (17.0, false),
+            "the timer's job changed the tree and committed it"
+        );
         assert_eq!(
             harness.view.published.commit(),
             None,
-            "the frame boot committed is held rather than published"
+            "the commit is held while no painter has bound the view"
         );
-        assert!(!harness.finished(), "and MTS boot has not finished");
+        assert!(!harness.finished(), "and no boot is reported");
 
         harness.metrics.send_replace(Some(CREATE_VIEWPORT));
         harness
-            .until("the binding never published the held frame", |harness| {
-                harness.view.published.commit().is_some()
+            .until("the binding never published the held frame", |h| {
+                h.view.published.commit().is_some()
             })
             .await;
+        assert_eq!(
+            harness.view.published.commit(),
+            newest,
+            "the frame the binding published is the newest commit"
+        );
         let frame = harness
             .view
             .published
             .frame()
             .expect("a frame is published");
         assert_eq!(committed_at(&frame), metrics_of(CREATE_VIEWPORT));
+    });
+}
+
+#[test]
+fn script_finished_waits_for_the_binding_and_follows_the_first_frame() {
+    on_a_js_thread(|thread| async move {
+        let (context, workers) = group(&thread);
+        let mut harness = Harness::unbound(context, workers);
+        boot_unbound(&mut harness, TICKING_BOX).await;
+        for _ in 0..64 {
+            harness.turn().await;
+        }
+        assert!(
+            !harness.finished() && harness.view.published.commit().is_none(),
+            "a boot that ended unbound reports nothing: {:?}",
+            harness.events
+        );
+
+        harness.metrics.send_replace(Some(CREATE_VIEWPORT));
+        let mut published_first = true;
         harness
-            .until("boot never finished", |harness| harness.finished())
+            .until("boot never finished once bound", |h| {
+                let finished = h.finished();
+                published_first &= !finished || h.view.published.commit().is_some();
+                finished
+            })
             .await;
+        assert!(
+            published_first,
+            "ScriptFinished was pumped before the frame it reports"
+        );
+        for _ in 0..64 {
+            harness.turn().await;
+        }
+        assert_eq!(
+            harness
+                .events
+                .iter()
+                .filter(|event| matches!(event, EngineEvent::ScriptFinished))
+                .count(),
+            1,
+            "the owed report is made once"
+        );
     });
 }
 
@@ -1898,15 +2018,8 @@ fn binding_at_other_metrics_recommits_the_held_frame() {
     on_a_js_thread(|thread| async move {
         let (context, workers) = group(&thread);
         let mut harness = Harness::unbound(context, workers);
-        harness
-            .until("the view never asked for its entry", |harness| {
-                !harness.sources.is_empty()
-            })
-            .await;
-        harness.answer_entry("app:///main.js", ONE_BOX);
-        for _ in 0..64 {
-            harness.turn().await;
-        }
+        boot_unbound(&mut harness, TICKING_BOX).await;
+        let (_, _, held) = probe_box(&mut harness).await;
         assert_eq!(harness.view.published.commit(), None);
 
         let painter = Viewport::new(200.0, 100.0).with_device_pixel_ratio(2.0);
@@ -1927,6 +2040,15 @@ fn binding_at_other_metrics_recommits_the_held_frame() {
             metrics_of(painter),
             "the held frame was discarded and recomputed at the painter's size"
         );
+        assert!(
+            held.is_some_and(|held| frame.commit_id() > held),
+            "a commit newer than the held one went out"
+        );
+        assert_eq!(
+            probe_box(&mut harness).await.0,
+            17.0,
+            "and it carries what the realm committed while unbound"
+        );
         harness
             .until("boot never finished", |harness| harness.finished())
             .await;
@@ -1934,20 +2056,48 @@ fn binding_at_other_metrics_recommits_the_held_frame() {
 }
 
 #[test]
-fn a_view_released_while_its_first_flush_is_parked_never_finishes() {
+fn a_view_no_painter_binds_runs_its_timers_and_never_finishes() {
     on_a_js_thread(|thread| async move {
         let (context, workers) = group(&thread);
         let mut harness = Harness::unbound(context, workers);
         harness
-            .until("the view never asked for its entry", |harness| {
-                !harness.sources.is_empty()
+            .until("the view never asked for its entry", |h| {
+                !h.sources.is_empty()
             })
             .await;
-        harness.answer_entry("app:///main.js", ONE_BOX);
-        for _ in 0..64 {
-            harness.turn().await;
-        }
+        harness.answer_entry(
+            "app:///main.js",
+            r"
+globalThis.renderPage = function () {
+  __AppendElement(__CreatePage('card', 0), __CreateView(0));
+  setInterval(() => console.log('tick'), 1);
+};
+",
+        );
+        harness
+            .until_in_time("the unbound view's timers never fired", |h| {
+                logged(h, "tick") >= 3
+            })
+            .await;
         harness.background = Some(harness.background_worker());
+        assert!(
+            !harness.finished(),
+            "a view no painter bound reports no boot"
+        );
+        assert_eq!(
+            harness.view.published.commit(),
+            None,
+            "and publishes no frame"
+        );
+    });
+}
+
+#[test]
+fn a_view_released_before_any_painter_bound_it_never_finishes() {
+    on_a_js_thread(|thread| async move {
+        let (context, workers) = group(&thread);
+        let mut harness = Harness::unbound(context, workers);
+        boot_unbound(&mut harness, TICKING_BOX).await;
         assert!(!harness.finished());
 
         harness.view.token.cancel();
@@ -1964,8 +2114,45 @@ fn a_view_released_while_its_first_flush_is_parked_never_finishes() {
         );
         assert!(
             !harness.finished(),
-            "and a view that ended mid-flush reports no boot"
+            "and the report the boot owed went with it"
         );
+    });
+}
+
+#[test]
+fn an_unbound_view_holds_up_no_sibling() {
+    on_a_js_thread(|thread| async move {
+        let (context, workers) = group(&thread);
+        let mut unbound = Harness::unbound(Rc::clone(&context), workers);
+        unbound
+            .until("A never asked for its entry", |h| !h.sources.is_empty())
+            .await;
+        unbound.answer_entry("app:///main.js", ONE_BOX);
+        unbound
+            .until("A never reached its flush", started_background)
+            .await;
+
+        let mut sibling = Harness::sibling(
+            context,
+            ViewSources::new("app:///", "app:///b.js", SCREEN, DEVICE, "en-US"),
+        );
+        sibling
+            .until("B never asked for its entry", |h| !h.sources.is_empty())
+            .await;
+        sibling.answer_entry("app:///b.js", ONE_BOX);
+        sibling
+            .until("B never booted beside an unbound sibling", |h| h.finished())
+            .await;
+        assert!(sibling.view.published.commit().is_some());
+        assert!(
+            !unbound.finished() && unbound.view.published.commit().is_none(),
+            "A stays unreported until a painter binds it"
+        );
+
+        unbound.metrics.send_replace(Some(CREATE_VIEWPORT));
+        unbound
+            .until("A never finished once bound", |h| h.finished())
+            .await;
     });
 }
 
@@ -2209,6 +2396,551 @@ fn an_image_event_queued_by_a_listener_is_delivered_by_an_entry_of_its_own() {
             image_attributes(&owned.page, "data-loaded").await,
             Some("10x5".to_owned()),
             "the entry that followed delivered what the listener queued",
+        );
+    });
+}
+
+const UNHEARD_IMAGES: &str = r"
+globalThis.renderPage = function () {
+  const page = __CreatePage('card', 0);
+  const holder = __CreateView(0);
+  __SetInlineStyles(holder, 'display:flex;flex-direction:row;align-items:flex-start');
+  __AppendElement(page, holder);
+  for (const source of ['app:///a.png', 'app:///b.png']) {
+    const image = __CreateImage(0);
+    __SetAttribute(image, 'auto-size', 'true');
+    __SetAttribute(image, 'src', source);
+    __AppendElement(holder, image);
+  }
+};
+";
+
+fn image_loaded(source: &str, width: u32, height: u32) -> ToMain {
+    ToMain::ImageEvents(vec![terminus::link::ImageEvent::Loaded {
+        source: Arc::from(source),
+        width,
+        height,
+        animated: false,
+    }])
+}
+
+async fn apply_frame_post(owned: &OwnedPage, seq: u64) {
+    let fence = owned.page.applied.get();
+    assert!(owned.scroll.post(
+        [],
+        Some(FramePost {
+            now: 0.5,
+            seq,
+            fence
+        })
+    ));
+    owned.page.apply(vec![ToMain::Posted]).await;
+}
+
+async fn image_sizes(page: &Rc<Page>) -> Vec<(f32, f32)> {
+    let (answer, read) = std::sync::mpsc::channel();
+    page.apply(vec![ToMain::Probe(Box::new(move |document| {
+        let root = document.document_element().id();
+        let holder = document.get(root).expect("the page is live").child_ids()[0];
+        let sizes = document
+            .get(holder)
+            .expect("the holder is live")
+            .child_ids()
+            .iter()
+            .map(|child| {
+                document
+                    .rounded_layout(*child)
+                    .map_or((0.0, 0.0), |layout| (layout.size.width, layout.size.height))
+            })
+            .collect();
+        let _ = answer.send(sizes);
+    }))])
+    .await;
+    read.try_recv().expect("the probe ran")
+}
+
+#[test]
+fn image_reports_hold_their_commit_until_the_next_frame_post() {
+    on_a_js_thread(|thread| async move {
+        let (context, _workers) = group(&thread);
+        let mut owned = OwnedPage::new(context);
+        owned.boot(UNHEARD_IMAGES).await;
+        assert_eq!(image_sizes(&owned.page).await, vec![(0.0, 0.0), (0.0, 0.0)]);
+        let booted = owned.view.published.commit().expect("the page booted");
+        assert!(!owned.view.published.commit_held());
+
+        let settled = owned.page.epilogue_count();
+        owned
+            .page
+            .apply(vec![image_loaded("app:///a.png", 40, 20)])
+            .await;
+        for _ in 0..TURNS {
+            task::yield_now().await;
+        }
+        assert_eq!(
+            owned.page.epilogue_count(),
+            settled + 2,
+            "the report and the `load` it settled, each an entry of its own"
+        );
+        assert_eq!(owned.view.published.commit(), Some(booted));
+        assert!(
+            owned.view.published.commit_held(),
+            "the painter is asked for the frame the commit waits for"
+        );
+
+        owned
+            .page
+            .apply(vec![image_loaded("app:///b.png", 10, 5)])
+            .await;
+        for _ in 0..TURNS {
+            task::yield_now().await;
+        }
+        assert_eq!(owned.view.published.commit(), Some(booted));
+
+        apply_frame_post(&owned, 1).await;
+        assert_eq!(
+            owned.view.published.commit(),
+            Some(booted + 1),
+            "one commit for both reports"
+        );
+        assert!(!owned.view.published.commit_held());
+        assert_eq!(owned.view.published.begin_frame_serviced(), 1);
+        assert_eq!(
+            image_sizes(&owned.page).await,
+            vec![(40.0, 20.0), (10.0, 5.0)]
+        );
+        assert_eq!(owned.view.published.commit(), Some(booted + 1));
+    });
+}
+
+#[test]
+fn a_burst_with_another_command_commits_what_image_reports_changed() {
+    on_a_js_thread(|thread| async move {
+        let (context, _workers) = group(&thread);
+        let mut owned = OwnedPage::new(context);
+        let booted = owned.boot(UNHEARD_IMAGES).await;
+
+        owned
+            .page
+            .apply(vec![
+                image_loaded("app:///a.png", 40, 20),
+                ToMain::Active(None),
+            ])
+            .await;
+        assert_eq!(owned.view.published.commit(), Some(booted + 1));
+        assert!(!owned.view.published.commit_held());
+
+        owned
+            .page
+            .apply(vec![image_loaded("app:///b.png", 10, 5)])
+            .await;
+        assert_eq!(owned.view.published.commit(), Some(booted + 1));
+        assert!(owned.view.published.commit_held());
+        owned
+            .page
+            .apply(vec![ToMain::PageUpdate(PageUpdate::GlobalEvent {
+                name: "unheard".into(),
+                arguments: "[]".into(),
+            })])
+            .await;
+        assert_eq!(
+            owned.view.published.commit(),
+            Some(booted + 2),
+            "an entry that runs script commits what the report held"
+        );
+        assert!(!owned.view.published.commit_held());
+    });
+}
+
+#[test]
+fn an_image_load_and_what_its_listener_changes_are_one_commit() {
+    on_a_js_thread(|thread| async move {
+        let (context, _workers) = group(&thread);
+        let mut owned = OwnedPage::new(context);
+        owned.boot(LOADING_IMAGE).await;
+        owned
+            .page
+            .apply(vec![ToMain::PageUpdate(PageUpdate::Data {
+                data: r#"{"src":"app:///a.png"}"#.into(),
+                processor_name: String::new(),
+                reset: false,
+            })])
+            .await;
+        let before = owned.view.published.commit().expect("the page committed");
+
+        owned
+            .page
+            .apply(vec![image_loaded("app:///a.png", 40, 20)])
+            .await;
+        for _ in 0..TURNS {
+            task::yield_now().await;
+        }
+        assert_eq!(
+            owned.view.published.commit(),
+            Some(before + 1),
+            "the `load` ran before the frame that shows its image, and both \
+             changes are one commit"
+        );
+        assert!(!owned.view.published.commit_held());
+        assert_eq!(
+            image_attributes(&owned.page, "data-loaded").await,
+            Some("40x20".to_owned())
+        );
+    });
+}
+
+const MEASURING_IMAGE: &str = r"
+globalThis.runWorklet = (value, params) => value.body(params[0]);
+globalThis.renderPage = function () {
+  const page = __CreatePage('card', 0);
+  const image = __CreateImage(0);
+  __SetAttribute(image, 'auto-size', 'true');
+  __SetAttribute(image, 'src', 'app:///a.png');
+  __AppendElement(page, image);
+  __AddEvent(image, 'bindEvent', 'load', {
+    type: 'worklet',
+    value: {
+      body: () => __InvokeUIMethod(image, 'boundingClientRect', {}, (answer) =>
+        __SetAttribute(image, 'data-measured', answer.data.width + 'x' + answer.data.height)),
+    },
+  });
+};
+";
+
+#[test]
+fn a_load_listener_measures_the_box_its_held_report_gave() {
+    on_a_js_thread(|thread| async move {
+        let (context, _workers) = group(&thread);
+        let mut owned = OwnedPage::new(context);
+        let booted = owned.boot(MEASURING_IMAGE).await;
+
+        owned
+            .page
+            .apply(vec![image_loaded("app:///a.png", 40, 20)])
+            .await;
+        for _ in 0..TURNS {
+            task::yield_now().await;
+        }
+        assert_eq!(owned.view.published.commit(), Some(booted + 1));
+        assert_eq!(
+            image_attributes(&owned.page, "data-measured").await,
+            Some("320x160".to_owned()),
+            "the box the held commit shows, laid out before the listener ran"
+        );
+    });
+}
+
+#[test]
+fn a_view_that_ends_holds_no_commit() {
+    on_a_js_thread(|thread| async move {
+        let (context, _workers) = group(&thread);
+        let mut owned = OwnedPage::new(context);
+        owned.boot(UNHEARD_IMAGES).await;
+        owned
+            .page
+            .apply(vec![image_loaded("app:///a.png", 40, 20)])
+            .await;
+        assert!(owned.view.published.commit_held());
+
+        owned.token.cancel();
+        owned.page.apply(vec![update_command(1)]).await;
+        assert!(owned.page.ended());
+        assert!(
+            !owned.view.published.commit_held(),
+            "nothing will commit, so no frame is wanted"
+        );
+    });
+}
+
+const MEASURED_BESIDE_IMAGES: &str = r"
+globalThis.renderPage = function () {
+  const page = __CreatePage('card', 0);
+  const holder = __CreateView(0);
+  __SetInlineStyles(holder, 'display:flex;flex-direction:row;align-items:flex-start');
+  __AppendElement(page, holder);
+  const before = __CreateImage(0);
+  __SetAttribute(before, 'auto-size', 'true');
+  __SetAttribute(before, 'src', 'app:///a.png');
+  __AppendElement(holder, before);
+  const sibling = __CreateView(0);
+  __SetInlineStyles(sibling, 'width:10px;height:10px');
+  __AppendElement(holder, sibling);
+  const after = __CreateImage(0);
+  __SetAttribute(after, 'auto-size', 'true');
+  __SetAttribute(after, 'src', 'app:///b.png');
+  __AppendElement(holder, after);
+  globalThis.sibling = sibling;
+  __AddEventListener(sibling, 'tap', () => measure('tap'));
+};
+globalThis.measure = (name) => __InvokeUIMethod(sibling, 'boundingClientRect', {}, (answer) =>
+  __SetAttribute(sibling, 'data-' + name, String(answer.data.left)));
+globalThis.updatePage = (data) => {
+  if (data.measure) measure('update');
+  if (data.timer) setTimeout(() => measure('timer'), data.timer);
+  if (data.mark) setTimeout(() => __SetAttribute(sibling, 'data-marked', 'yes'), data.mark);
+  if (data.frame) lynx.requestAnimationFrame(() => measure('frame'));
+};
+";
+
+fn page_data(data: &str) -> ToMain {
+    ToMain::PageUpdate(PageUpdate::Data {
+        data: data.into(),
+        processor_name: String::new(),
+        reset: false,
+    })
+}
+
+async fn sibling_of_images(page: &Rc<Page>) -> terminus::link::NodeId {
+    let (answer, read) = std::sync::mpsc::channel();
+    page.apply(vec![ToMain::Probe(Box::new(move |document| {
+        let root = document.document_element().id();
+        let holder = document.get(root).expect("the page is live").child_ids()[0];
+        let _ = answer.send(
+            document
+                .get(holder)
+                .expect("the holder is live")
+                .child_ids()[1],
+        );
+    }))])
+    .await;
+    read.try_recv().expect("the probe ran")
+}
+
+async fn sibling_attribute(page: &Rc<Page>, name: &'static str) -> Option<String> {
+    let sibling = sibling_of_images(page).await;
+    let (answer, read) = std::sync::mpsc::channel();
+    page.apply(vec![ToMain::Probe(Box::new(move |document| {
+        let _ = answer.send(
+            document
+                .get(sibling)
+                .and_then(|node| node.attribute(name))
+                .map(std::borrow::Cow::into_owned),
+        );
+    }))])
+    .await;
+    read.try_recv().expect("the probe ran")
+}
+
+async fn hold_first_image_report(owned: &mut OwnedPage) {
+    owned
+        .page
+        .apply(vec![image_loaded("app:///a.png", 40, 20)])
+        .await;
+    for _ in 0..TURNS {
+        task::yield_now().await;
+    }
+    assert!(
+        owned.view.published.commit_held(),
+        "the report's commit waits for the next frame post"
+    );
+}
+
+#[test]
+fn a_page_update_measures_the_sibling_a_held_image_report_moved() {
+    on_a_js_thread(|thread| async move {
+        let (context, _workers) = group(&thread);
+        let mut owned = OwnedPage::new(context);
+        owned.boot(MEASURED_BESIDE_IMAGES).await;
+        hold_first_image_report(&mut owned).await;
+
+        owned
+            .page
+            .apply(vec![page_data(r#"{"measure":true}"#)])
+            .await;
+        assert_eq!(
+            sibling_attribute(&owned.page, "data-update").await,
+            Some("40".to_owned()),
+            "the update ran after the document was laid out with the held report"
+        );
+    });
+}
+
+#[test]
+fn a_tap_listener_measures_the_sibling_a_held_image_report_moved() {
+    on_a_js_thread(|thread| async move {
+        let (context, _workers) = group(&thread);
+        let mut owned = OwnedPage::new(context);
+        owned.boot(MEASURED_BESIDE_IMAGES).await;
+        let sibling = sibling_of_images(&owned.page).await;
+        hold_first_image_report(&mut owned).await;
+
+        owned.page.apply(vec![tap(sibling)]).await;
+        assert_eq!(
+            sibling_attribute(&owned.page, "data-tap").await,
+            Some("40".to_owned())
+        );
+    });
+}
+
+#[test]
+fn a_timer_measures_the_sibling_a_held_image_report_moved() {
+    on_a_js_thread(|thread| async move {
+        let (context, _workers) = group(&thread);
+        let mut owned = OwnedPage::new(context);
+        owned.boot(MEASURED_BESIDE_IMAGES).await;
+        owned.page.apply(vec![page_data(r#"{"timer":300}"#)]).await;
+        hold_first_image_report(&mut owned).await;
+
+        tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+        assert_eq!(
+            sibling_attribute(&owned.page, "data-timer").await,
+            Some("40".to_owned())
+        );
+    });
+}
+
+#[test]
+fn an_animation_frame_callback_measures_the_sibling_a_held_image_report_moved() {
+    on_a_js_thread(|thread| async move {
+        let (context, _workers) = group(&thread);
+        let mut owned = OwnedPage::new(context);
+        owned.boot(MEASURED_BESIDE_IMAGES).await;
+        owned.page.apply(vec![page_data(r#"{"frame":true}"#)]).await;
+        hold_first_image_report(&mut owned).await;
+
+        owned.page.apply(vec![ToMain::Vsync(16.0)]).await;
+        assert_eq!(
+            sibling_attribute(&owned.page, "data-frame").await,
+            Some("40".to_owned())
+        );
+    });
+}
+
+#[test]
+fn a_timer_due_in_a_later_image_entry_measures_the_sibling_a_held_report_moved() {
+    on_a_js_thread(|thread| async move {
+        let (context, _workers) = group(&thread);
+        let mut owned = OwnedPage::new(context);
+        owned.boot(MEASURED_BESIDE_IMAGES).await;
+        owned.page.apply(vec![page_data(r#"{"timer":300}"#)]).await;
+        hold_first_image_report(&mut owned).await;
+        let held = owned.view.published.commit();
+
+        std::thread::sleep(std::time::Duration::from_millis(450));
+        owned
+            .page
+            .apply(vec![image_loaded("app:///b.png", 10, 5)])
+            .await;
+        assert_eq!(
+            owned.view.published.commit(),
+            held.map(|commit| commit + 1),
+            "the timer ran in the report's own entry, which then committed"
+        );
+        assert_eq!(
+            sibling_attribute(&owned.page, "data-timer").await,
+            Some("40".to_owned()),
+            "and it measured after the document was laid out with the held report"
+        );
+    });
+}
+
+#[test]
+fn a_timer_due_in_an_image_entry_commits_that_entry() {
+    on_a_js_thread(|thread| async move {
+        let (context, _workers) = group(&thread);
+        let mut owned = OwnedPage::new(context);
+        owned.boot(MEASURED_BESIDE_IMAGES).await;
+        owned.page.apply(vec![page_data(r#"{"mark":50}"#)]).await;
+        let before = owned.view.published.commit().expect("the page committed");
+
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        owned
+            .page
+            .apply(vec![image_loaded("app:///a.png", 40, 20)])
+            .await;
+        assert_eq!(
+            owned.view.published.commit(),
+            Some(before + 1),
+            "the timer that came due in the report's entry ran script, so it committed"
+        );
+        assert!(!owned.view.published.commit_held());
+        assert_eq!(
+            sibling_attribute(&owned.page, "data-marked").await,
+            Some("yes".to_owned())
+        );
+    });
+}
+
+#[test]
+fn an_image_burst_that_applies_a_frame_post_commits() {
+    on_a_js_thread(|thread| async move {
+        let (context, _workers) = group(&thread);
+        let mut owned = OwnedPage::new(context);
+        let booted = owned.boot(UNHEARD_IMAGES).await;
+
+        let fence = owned.page.applied.get() + 2;
+        assert!(owned.scroll.post(
+            [],
+            Some(FramePost {
+                now: 0.5,
+                seq: 1,
+                fence
+            })
+        ));
+        owned.page.apply(vec![ToMain::Posted]).await;
+        assert_eq!(
+            owned.view.published.begin_frame_serviced(),
+            0,
+            "the post waits for the report sent before it"
+        );
+
+        owned
+            .page
+            .apply(vec![image_loaded("app:///a.png", 40, 20)])
+            .await;
+        assert_eq!(owned.view.published.begin_frame_serviced(), 1);
+        assert_eq!(
+            owned.view.published.commit(),
+            Some(booted + 1),
+            "the burst that applied the post committed the report with it"
+        );
+        assert!(!owned.view.published.commit_held());
+    });
+}
+
+const MEASURED_ON_LOAD: &str = r"
+globalThis.runWorklet = (value, params) => value.body(params[0]);
+globalThis.renderPage = function () {
+  const page = __CreatePage('card', 0);
+  const holder = __CreateView(0);
+  __SetInlineStyles(holder, 'display:flex;flex-direction:row;align-items:flex-start');
+  __AppendElement(page, holder);
+  const image = __CreateImage(0);
+  __SetAttribute(image, 'auto-size', 'true');
+  __SetAttribute(image, 'src', 'app:///a.png');
+  __AppendElement(holder, image);
+  const sibling = __CreateView(0);
+  __SetInlineStyles(sibling, 'width:10px;height:10px');
+  __AppendElement(holder, sibling);
+  __AddEvent(image, 'bindEvent', 'load', {
+    type: 'worklet',
+    value: {
+      body: () => __InvokeUIMethod(sibling, 'boundingClientRect', {}, (answer) =>
+        __SetAttribute(sibling, 'data-load', String(answer.data.left))),
+    },
+  });
+};
+";
+
+#[test]
+fn a_load_listener_measures_the_sibling_its_held_report_moved() {
+    on_a_js_thread(|thread| async move {
+        let (context, _workers) = group(&thread);
+        let mut owned = OwnedPage::new(context);
+        let booted = owned.boot(MEASURED_ON_LOAD).await;
+
+        owned
+            .page
+            .apply(vec![image_loaded("app:///a.png", 40, 20)])
+            .await;
+        for _ in 0..TURNS {
+            task::yield_now().await;
+        }
+        assert_eq!(owned.view.published.commit(), Some(booted + 1));
+        assert_eq!(
+            sibling_attribute(&owned.page, "data-load").await,
+            Some("40".to_owned()),
+            "the listener ran after the delivery laid the document out with the held report"
         );
     });
 }
@@ -2481,6 +3213,53 @@ fn an_svg_load_carries_the_layout_size_for_src_and_content() {
             "and asks the host for nothing"
         );
         assert_eq!(images_seen(&owned.page).await, after_content);
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const ONE_HEARD_SVG: &str = r"
+globalThis.runWorklet = (value, params) => value.body(params[0]);
+globalThis.renderPage = function () {
+  const page = __CreatePage('card', 0);
+  const holder = __CreateView(0);
+  __SetInlineStyles(holder, 'display:flex;flex-direction:row;align-items:flex-start');
+  __AppendElement(page, holder);
+  const svg = __CreateElement('svg', 0);
+  __AppendElement(holder, svg);
+  globalThis.svgs = [svg];
+  __AddEvent(svg, 'bindEvent', 'load', {
+    type: 'worklet',
+    value: {
+      body: (event) => __SetAttribute(svg, 'data-seen', 'load:' + JSON.stringify(event.detail)),
+    },
+  });
+};
+globalThis.updatePage = (data) => {
+  for (const svg of svgs) __SetAttribute(svg, data.name, data.value);
+};
+";
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn an_unsized_svg_s_load_carries_the_box_its_held_report_gave() {
+    on_a_js_thread(|thread| async move {
+        let (context, _workers) = group(&thread);
+        let mut owned = OwnedPage::new(context);
+        owned.boot(ONE_HEARD_SVG).await;
+        write_on_images(&owned.page, "src", "app:///a.svg").await;
+
+        owned
+            .page
+            .apply(vec![host_report("app:///a.svg", &empty_svg(30, 15))])
+            .await;
+        for _ in 0..TURNS {
+            task::yield_now().await;
+        }
+        assert_eq!(
+            images_seen(&owned.page).await,
+            vec![Some(r#"load:{"width":30,"height":15}"#.to_owned())],
+            "the delivery laid the document out before it read the box"
+        );
     });
 }
 
@@ -5001,6 +5780,50 @@ async fn live_elements(page: &Rc<Page>) -> usize {
     })
     .await
     .expect("the page is live")
+}
+
+fn boot_collection_owed(context: &GroupContext) -> bool {
+    context
+        .js
+        .borrow()
+        .as_ref()
+        .expect("the group's runtime was built")
+        .boot_collection_owed()
+}
+
+#[test]
+fn a_booted_page_owes_one_idle_collection() {
+    on_a_js_thread(|thread| async move {
+        let (context, _workers) = group(&thread);
+        let t0 = ClockInstant::now();
+        context.gc.pause_clock(t0);
+        let mut owned = OwnedPage::new(Rc::clone(&context));
+        owned.boot(ONE_BOX).await;
+        let epoch = gc_epoch(&context);
+        assert!(
+            boot_collection_owed(&context),
+            "the first boot leaves one collection owed"
+        );
+        assert_eq!(
+            context.gc.armed_deadline(),
+            Some(t0 + DEFERRED_COLLECTION_DELAY)
+        );
+        assert!(!context.gc.step_if_due().await, "it waits for idle");
+
+        context.gc.advance_clock(DEFERRED_COLLECTION_DELAY);
+        assert!(context.gc.step_if_due().await);
+        assert_eq!(gc_epoch(&context), epoch + 1);
+        assert!(!boot_collection_owed(&context));
+        assert_eq!(context.gc.armed_deadline(), None);
+
+        let mut second = OwnedPage::new(Rc::clone(&context));
+        second.boot(ONE_BOX).await;
+        assert!(
+            !boot_collection_owed(&context),
+            "a later view boots on QuickJS's schedule"
+        );
+        assert_eq!(context.gc.armed_deadline(), None);
+    });
 }
 
 #[test]

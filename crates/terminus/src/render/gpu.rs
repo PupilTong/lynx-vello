@@ -3,16 +3,22 @@
 //! (the test and screenshot surface; the painter's window stack is
 //! `crate::painter::graphics`).
 //!
-//! Every target in a process draws through one [`SharedGpu`], so the
-//! shaders are compiled once and a bitmap two views draw is uploaded once.
-//! It is held weakly and goes with the last target that holds it; a native
-//! one is process-wide, a wasm32 one per thread, since a WebGPU device
+//! Every target in a process draws through one [`SharedGpu`], so a bitmap
+//! two views draw is uploaded once. A target returns its renderer on drop, one
+//! idle renderer per format is kept, and the next target of that format reuses
+//! it. The stack is held weakly and goes with the last target that holds it; a
+//! native one is process-wide, a wasm32 one per thread, since a WebGPU device
 //! belongs to the Worker that requested it. [`SharedGpu::build`] is the one
 //! place this crate creates a device, so a window and a headless target run
 //! the rasterizer on the same features and limits.
 //!
 //! Where a frame owes both vector textures and filter bakes, the vector
 //! textures come first: a filter bake replays ops that may draw them.
+//!
+//! A release build clears `InstanceFlags::VALIDATION_INDIRECT_CALL`, which
+//! wgpu sets by default and which makes every device request compile two
+//! compute pipelines for checking indirect draws: neither this crate nor
+//! `vello_gpu` makes an indirect call. Debug builds keep wgpu's flags.
 //!
 //! wgpu fails a surface configuration when another thread submits while it
 //! waits for the device to go idle, and submits are not only this crate's
@@ -51,10 +57,19 @@ pub(crate) fn instance() -> wgpu::Instance {
     wgpu::Instance::new(wgpu::InstanceDescriptor {
         display: None,
         backends: wgpu::Backends::from_env().unwrap_or_default(),
-        flags: wgpu::InstanceFlags::from_build_config().with_env(),
+        flags: instance_flags(cfg!(debug_assertions)).with_env(),
         memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
         backend_options: wgpu::BackendOptions::from_env_or_default(),
     })
+}
+
+fn instance_flags(debug: bool) -> wgpu::InstanceFlags {
+    let flags = wgpu::InstanceFlags::from_build_config();
+    if debug {
+        flags
+    } else {
+        flags.difference(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL)
+    }
 }
 
 pub(crate) struct SharedGpu {
@@ -179,14 +194,6 @@ impl SharedGpu {
         instance: wgpu::Instance,
         compatible_surface: Option<&wgpu::Surface<'_>>,
     ) -> Option<Self> {
-        Self::build_with(instance, compatible_surface, SharedRaster::new).await
-    }
-
-    async fn build_with(
-        instance: wgpu::Instance,
-        compatible_surface: Option<&wgpu::Surface<'_>>,
-        raster: impl FnOnce(&wgpu::Device, &wgpu::Queue) -> SharedRaster,
-    ) -> Option<Self> {
         let adapter =
             wgpu::util::initialize_adapter_from_env_or_default(&instance, compatible_surface)
                 .await
@@ -200,13 +207,12 @@ impl SharedGpu {
             })
             .await
             .ok()?;
-        let raster = raster(&device, &queue);
         Some(Self {
             instance,
             adapter,
             device,
             queue,
-            raster,
+            raster: SharedRaster::new(),
             canvases: super::canvas::Textures::default(),
             submits: RwLock::new(()),
         })
@@ -228,6 +234,13 @@ impl SharedGpu {
         self.submitting(|queue| queue.present(texture));
     }
 
+    pub(crate) fn wait_idle(&self) -> Result<(), GpuError> {
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| GpuError::Render(error.to_string()))?;
+        Ok(())
+    }
+
     pub(crate) fn configure(
         &self,
         surface: &wgpu::Surface<'_>,
@@ -238,11 +251,9 @@ impl SharedGpu {
     }
 
     #[cfg(test)]
-    pub(crate) fn private(
-        raster: impl FnOnce(&wgpu::Device, &wgpu::Queue) -> SharedRaster,
-    ) -> Arc<Self> {
+    pub(crate) fn private() -> Arc<Self> {
         Arc::new(
-            pollster::block_on(Self::build_with(instance(), None, raster))
+            pollster::block_on(Self::build(instance(), None))
                 .expect("a usable GPU adapter is mandatory"),
         )
     }
@@ -299,9 +310,11 @@ impl fmt::Display for GpuError {
 impl std::error::Error for GpuError {}
 
 impl Headless {
+    const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
     pub fn new() -> Result<Self, GpuError> {
         let gpu = SharedGpu::offscreen()?;
-        let raster = Raster::new(&gpu);
+        let raster = Raster::new(&gpu, Self::FORMAT);
         Ok(Self {
             gpu,
             raster,
@@ -333,6 +346,7 @@ impl Headless {
         filtered: &[Option<Texture>],
         offset_of: &dyn Fn(&ScrollSlot) -> Option<Vector2D<f32>>,
         animations: &SampledAnimations,
+        now: f64,
     ) -> Result<FragmentPlan<'_>, GpuError> {
         let Self {
             gpu,
@@ -340,7 +354,9 @@ impl Headless {
             fragments,
             ..
         } = self;
-        fragments.prepare(raster, gpu, frame, target, filtered, offset_of, animations)
+        fragments.prepare(
+            raster, gpu, frame, target, filtered, offset_of, animations, now,
+        )
     }
 
     pub fn prepare_vectors(
@@ -401,7 +417,7 @@ impl Headless {
     #[cfg(test)]
     pub(crate) fn on(gpu: Arc<SharedGpu>) -> Self {
         Self {
-            raster: Raster::new(&gpu),
+            raster: Raster::new(&gpu, Self::FORMAT),
             gpu,
             filters: FilterTextures::default(),
             vectors: VectorTextures::default(),
@@ -420,6 +436,11 @@ impl Headless {
     #[cfg(test)]
     pub(crate) fn fragment_textures(&self) -> &FragmentTextures {
         &self.fragments
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fragment_textures_mut(&mut self) -> &mut FragmentTextures {
+        &mut self.fragments
     }
 
     #[cfg(test)]
@@ -459,11 +480,7 @@ impl Headless {
     }
 
     pub fn wait_idle(&self) -> Result<(), GpuError> {
-        self.gpu
-            .device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|error| GpuError::Render(error.to_string()))?;
-        Ok(())
+        self.gpu.wait_idle()
     }
 
     pub fn read_pixels(&mut self) -> Result<Vec<u8>, GpuError> {
@@ -516,10 +533,9 @@ impl Headless {
             slice.map_async(wgpu::MapMode::Read, move |result| {
                 let _ = sender.send(result);
             });
-            let waited = device
-                .poll(wgpu::PollType::wait_indefinitely())
-                .map_err(|error| GpuError::Render(error.to_string()))
-                .and_then(|_| {
+            let waited = gpu
+                .wait_idle()
+                .and_then(|()| {
                     receiver
                         .recv()
                         .map_err(|_| GpuError::Render("readback map callback dropped".to_owned()))?
@@ -568,22 +584,12 @@ impl Headless {
             return;
         }
 
-        let device = &self.gpu.device;
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("dom headless target"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: Raster::TARGET_USAGE.union(wgpu::TextureUsages::COPY_SRC),
-            view_formats: &[],
-        });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let (texture, view) = readback_target(
+            &self.gpu.device,
+            (width, height),
+            Self::FORMAT,
+            "dom headless target",
+        );
         self.target = Some(RenderTarget {
             width,
             height,
@@ -613,6 +619,30 @@ impl Headless {
             buffer,
         });
     }
+}
+
+pub(crate) fn readback_target(
+    device: &wgpu::Device,
+    (width, height): (u32, u32),
+    format: wgpu::TextureFormat,
+    label: &str,
+) -> (wgpu::Texture, wgpu::TextureView) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: Raster::TARGET_USAGE.union(wgpu::TextureUsages::COPY_SRC),
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    (texture, view)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -664,9 +694,7 @@ pub(crate) fn read_texture(
     slice.map_async(wgpu::MapMode::Read, move |result| {
         let _ = sender.send(result);
     });
-    device
-        .poll(wgpu::PollType::wait_indefinitely())
-        .map_err(|error| GpuError::Render(error.to_string()))?;
+    gpu.wait_idle()?;
     receiver
         .recv()
         .map_err(|_| GpuError::Render("readback map callback dropped".to_owned()))?
@@ -679,6 +707,11 @@ pub(crate) fn read_texture(
     for row in mapped.chunks_exact(padded_bytes_per_row as usize) {
         pixels.extend_from_slice(&row[..tight_bytes_per_row as usize]);
     }
+    if texture.format() == wgpu::TextureFormat::Bgra8Unorm {
+        for texel in pixels.as_chunks_mut::<4>().0 {
+            texel.swap(0, 2);
+        }
+    }
     Ok(pixels)
 }
 
@@ -687,11 +720,19 @@ pub(crate) fn read_texture(
 mod tests {
     use std::sync::{Arc, Weak};
 
-    use super::{Headless, SharedGpu, instance, upgrade_or_build};
+    use super::{Headless, SharedGpu, instance, instance_flags, upgrade_or_build};
     use crate::kurbo::{Affine, Rect};
     use crate::paint::display_list::DisplayList;
     use crate::peniko::{Color, Fill};
-    use crate::render::sparse::SharedRaster;
+
+    #[test]
+    fn the_instance_flags_branch_clears_indirect_call_validation_only_for_release() {
+        let indirect = wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL;
+        let built = wgpu::InstanceFlags::from_build_config();
+        assert!(built.contains(indirect), "wgpu sets it by default");
+        assert_eq!(instance_flags(true), built);
+        assert_eq!(instance_flags(false), built.difference(indirect));
+    }
 
     #[test]
     fn a_target_built_while_another_is_live_shares_its_stack() {
@@ -716,7 +757,7 @@ mod tests {
 
     #[test]
     fn the_stack_goes_with_the_last_target() {
-        let gpu = SharedGpu::private(SharedRaster::new);
+        let gpu = SharedGpu::private();
         let held = Arc::downgrade(&gpu);
         let mut targets = [Headless::on(Arc::clone(&gpu)), Headless::on(gpu)];
         let mut scene = DisplayList::new();

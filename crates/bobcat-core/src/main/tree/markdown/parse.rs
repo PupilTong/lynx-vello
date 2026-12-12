@@ -2529,6 +2529,39 @@ mod tests {
             })
             .collect();
         assert_eq!(shown, ["http://bar.com/你%2F", "https://q.com/ x"]);
+        let link = |href: &str, text: &str, range: SourceRange| Inline::Link {
+            href: href.to_owned(),
+            title: None,
+            children: vec![text_node(text, range.clone())],
+            range,
+        };
+        for (content, expected) in [
+            (
+                "see https://example.com[1] for details",
+                vec![
+                    text_node("see ", 0..4),
+                    link("https://example.com", "https://example.com", 4..23),
+                    text_node("[1] for details", 23..38),
+                ],
+            ),
+            (
+                "a@b.com[1]",
+                vec![
+                    link("mailto:a@b.com", "a@b.com", 0..7),
+                    text_node("[1]", 7..10),
+                ],
+            ),
+            (
+                "http://1.2.3.4[5]",
+                vec![
+                    link("http://1.2.3.4", "http://1.2.3.4", 0..14),
+                    text_node("[5]", 14..17),
+                ],
+            ),
+        ] {
+            let tree = parse(content, None);
+            assert_eq!(paragraph(&tree), &expected[..], "{content}");
+        }
     }
 
     #[test]

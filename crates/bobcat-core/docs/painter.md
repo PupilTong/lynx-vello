@@ -27,9 +27,16 @@ resolved pixels, the target's compose key, since commit ids restart at one
 per document — rebases the frame clock onto the view's timeline
 epoch, seeds the frame-post sequence past what has been serviced, and writes
 its metrics into the seat's watch: **the painter owns device metrics**, and
-that write is also what binds the view. Detaching resets the same minus the
-target and leaves the watch alone, so the last frame stays up and capturable
-while the next page loads and no later flush parks.
+that write is also what binds the view. Until then the view runs its realm and
+holds what it commits; the first entry after the write publishes the newest
+commit, at the painter's size, and then the `ScriptFinished` a boot that
+finished meanwhile owes (`docs/realm-boot.md`). Detaching resets the same
+minus the target and leaves the watch alone, so the last frame stays up while
+the next page loads and the view it left goes on publishing. An offscreen
+painter still captures that frame, which its target keeps. A window painter
+renders a capture from its adopted frame, and detaching drops that frame, so a
+detached window painter refuses a capture until it is attached and adopts a
+frame again.
 
 Every entry point first polls the link, adopting the newest `Published` with
 the bitmaps it draws before noticing a view that has gone, so a commit published
@@ -47,9 +54,18 @@ only past a slot's `ScrollSlot::encode_window` or when the committed slot finds
 the offset `recenter_due`. Embedders provide input, device metrics, OS initialization, a draw
 target and IO primitives, and relay OS facts in
 (`Painter::{dispatch_input, resize, set_occluded, refresh, pump, tick, capture}`
-and `LynxView::pump`); they never start or steer the pipeline. Engine events are
+and `LynxView::pump`); they never start or steer the pipeline. An occluded
+window draws nothing, and its `vsync` posts no frame for a held image commit
+(below), so a host whose platform drops a window's contents calls `refresh()`
+to have them drawn again. A window host also calls `refresh()`
+when it learns of an output, adapter, display-mode or HDR change, since the
+painter owns the surface and wgpu drops the present status: a window that has
+presented an unchanged composition twice acquires no swap-chain image, so only
+a refresh makes its next frame acquire, find a swap chain gone out of date and
+present again. Engine events are
 enqueued and wake the host through the group's `EventRequester` for the next
-`LynxView::pump`: `ScriptFinished` (entry-module boot), `StartupFailed`
+`LynxView::pump`: `ScriptFinished` (entry-module boot, reported once a
+painter has bound the view and a frame is published), `StartupFailed`
 (source/configuration/boot failure), `ScriptRunError` (main-thread app code
 that threw, or a host call into the realm that failed — the entry's
 evaluation, a module load, a `Future` settle, a page update, an animation
@@ -127,6 +143,144 @@ event loop, which an engine thread parked in its scheduler never does. A
 draw that fails is the return value of
 `Painter::{pump, tick, capture}`, reported once because there is no recovering
 a lost surface; there is no `RenderFailed` event.
+
+**Image reports commit at the painter's next frame post.** `LynxView::pump`
+sends a turn's image reports as one `ToMain::ImageEvents`, and the page
+applies them in an entry of their own as they arrive. While a painter has
+bound the view, that entry holds the commit it owes for the next frame post,
+so the completions of one display frame are one commit
+(`DocumentSlot::commit_if_dirty`, user ruling 2026-12-11). An entry holds only
+when its caller entered it as one that may (`owner::enter_holding`) — a burst
+whose commands are all `ImageEvents`, and any component-event delivery (an
+image's `load` or `error`, a dialog's, an overlay's, a `<text>` layout, focus,
+a selection change) — and only when no JavaScript ran over it and it applied
+no frame post. JavaScript is a change of the runtime's checkpoint generation
+over the entry: a listener counts, and so does a timer that came due in the
+epilogue. Every other entry commits as before, and its commit carries what was
+held: one of those two that ran JavaScript or applied a frame post, and every
+entry its caller did not mark as one that may hold — the boot entries, a
+burst with any other command, a timer, a worker or BTS message, a module
+load, a future's settle, a `@font-face` load, a garbage collection, a memory
+reading, a devtools call, the resize, intersection and content-visibility
+deliveries, and a `Settle`, which the painter's metrics (its binding, a
+resize) queue and so does a checkpoint of another view's script on the same
+`bobcat-main`. With two views on one thread, then, a held commit seldom waits
+for its frame post: the other view's next script entry commits it. While a
+frame committed before the binding waits to be
+published, an entry commits and publishes rather than holds, and an unbound
+view commits and holds its frame as before. A held commit is in the view's
+`Published` as `commit_held`, which a publication clears and the page's end
+clears too. A view whose painter detached keeps a commit it held until a
+painter attaches, whose binding's entry commits, or until another entry
+commits; what the reports settled is delivered meanwhile.
+
+The page's side of this is one state, `CommitPolicy`
+(`src/main/runtime/commit_policy.rs`, whose header is its transition table):
+the view is `Unbound`, keeping its newest commit for the binding, or `Bound`
+with no hold, a hold, or a hold whose layout the current entry still owes;
+beside it the entry's eligibility, the checkpoint generation an entry that
+may hold began at, which a frame post clears. The binding, an entry's start,
+a layout for script, a frame post, the entry's end, its settle and a commit
+are its events, and what they answer (lay out, hold, commit, publish) is
+done by `DocumentSlot::perform`. It and the page's end (`Page::on_end`),
+which clears the flag, are the only writers of `commit_held`. The end is not
+an event of the policy: a fatal report ends the view from inside an entry
+that holds the realm, and nothing settles after it.
+
+**While a commit is held, script reads the geometry the held commit will
+show.** The read-back members never lay out (ruling 2026-09-16), so the entry
+does, at the hook every entry passes through before its operation
+(`RealmOwner::before_operation`): an entry that cannot hold lays the document
+out (`Document::layout`) before its operation, so a page update, an input
+listener, an animation-frame callback, a timer and a worker or BTS message
+read the box the held reports gave, as each did when every report committed
+in its own entry. An entry that may hold defers that layout until it
+dispatches an event whose name some listener in the document is registered
+for, before the dispatch and before it reads the `<svg>` box a `load` carries,
+or until a timer came due in its epilogue. A burst, and a delivery of events
+no listener in the document is registered for, lay nothing out, which is what
+keeps a burst of reports one layout; the test is the name, not the event's
+path, so one `load` listener anywhere in the page makes every image's delivery
+lay out. An entry that cannot hold commits at its end, so its layout ahead
+repeats work only where its own operation changes the layout again.
+
+While a commit is held the painter wants a frame: `is_animating` is true, and
+so is `owes_frame` on a window. A window posts the frame at its next `vsync`,
+not in a draw, which runs at every wake, so **a window host calls `vsync`
+while `owes_frame` is true**, from its display clock or, when it has none,
+from a turn of its own about once per display period (`bobcat-cli`'s macOS
+host without a display link); an offscreen painter's next `post_frame`
+carries it, and a headless host that asks `is_animating` posts one.
+`awaits_pictures` is true while a commit is held and posts that frame
+itself. Each posts only once the last post the painter sent to the view it
+is attached to has been serviced, so one is outstanding at most; the count
+is the attached view's because each view counts the posts it serviced from
+zero and a painter moves between views (`bobcat-wasm` attaches one painter
+to every page it loads). So a host that takes its turns until
+`awaits_pictures` is false before it captures, as the CLI and
+`bobcat-server` do, neither reads a frame older than the document nor waits
+for a frame it will not post. `capture` itself does not wait for a held
+commit and is not refused for one — it reads the frame the painter adopted —
+because the test harnesses capture right after a frame post of their own
+without asking, and a refusal for a held commit would fail them whenever an
+image report reached main in between. A held
+commit is the attached view's: a painter that lets go of its view, by
+`detach` or because the view is gone, wants no frame and awaits nothing for
+it. The painter keeps these facts as one value, `FramePosts`
+(`src/paint/frame_posts.rs`, whose header is its transition table): the post
+numbering, and for the attached view the last post sent to it and whether it
+holds a commit, or `Released` once the painter has let go of its view.
+**Occlusion defers a held commit**: an occluded window owes no frame and
+its `vsync` does nothing, so the commit, and the work done at commit —
+resize, intersection and `<text>` layout events, exposure,
+`request_wanted_images` — waits until the window is visible again or another
+entry commits; `awaits_pictures` still posts the frame. `bobcat-wasm` occludes its painter
+while the canvas's document is hidden, because a browser gives a hidden
+document's Workers no animation frames.
+
+The `load` and `error` the reports settled are not held with the commit:
+they are delivered by the component-event entry the burst's epilogue posts,
+before the frame that shows the image unless another entry commits in
+between (below). That is the order of the browser and of web-core. In
+HTML's "update the image data" the task that ends the fetch (a DOM
+manipulation task for an image already available) sets the request
+completely available and fires `load`, and "update the rendering" paints at
+the next rendering opportunity; web-core re-dispatches the inner `<img>`'s
+`load` from that task (`lynx-stack/packages/web-platform/web-elements/src/elements/XImage/ImageEvents.ts:45-60`),
+and its capture listener runs the MTS handler there and posts the BTS's
+(`lynx-stack/packages/web-platform/web-core/ts/client/mainthread/elementAPIs/WASMJSBinding.ts:223-258`). A
+listener's changes are committed with the image by its own entry, because
+that entry runs JavaScript, and the listener runs after the deferred layout
+above, so a handler that measures reads the box the held commit will show.
+The resize, intersection and exposure deliveries the reports' boxes owe
+(`layoutchange`, an `IntersectionObserver`'s callback, `uiappear` and
+`uidisappear`) are found by the epilogue of an entry that has laid those
+boxes out — the delivery, when it laid out for a listener, or the entry that
+commits — and run in entries of their own after it, so they come after the
+`load`, as a browser runs its resize and intersection observers in the
+rendering update that follows the `load` task (web-core's `layoutchange` is a
+`ResizeObserver` and its exposure an `IntersectionObserver`). A report whose
+own entry commits instead — a burst that carries another command, or one in
+which script ran — has them posted by that entry's epilogue, ahead of its
+`load`.
+In a third case the image is shown before its `load` runs: any entry that
+cannot hold and is already queued behind the burst, ahead of the delivery
+that dispatches the `load`, runs first, lays the document out and commits
+what was held, and the listener's change follows as a commit of its own. Such
+an entry is, for example, a resize, intersection or content-visibility
+delivery an entry before the burst posted, a `Settle` (the painter's metrics,
+a sibling view's checkpoint), or a timer, a worker message, a module load, a
+future's settle, an `@font-face` load, a deferred garbage collection, a
+memory reading or a devtools call queued behind the burst before it ran. A
+component-event delivery is not one: while one is queued the burst posts
+none, and the queued one dispatches the `load`. The resize,
+intersection and exposure deliveries that entry finds for the boxes it laid
+out are posted behind the `load`'s delivery and run after the `load`, unless
+a delivery of the same kind is already queued between the two: that one is
+not posted again, and it delivers them ahead of the `load`.
+Native Lynx differs: it sets the bitmap on the platform view and then sends
+`load` to the JavaScript thread
+(`lynx/platform/darwin/ios/lynx/ui/image/LynxUIImage.mm:820-878`).
 
 **The draw target is an argument to `Painter::new`, named once and kept for
 that painter's whole life**: `DrawTarget::window(...)` takes anything

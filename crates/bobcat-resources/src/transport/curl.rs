@@ -302,7 +302,7 @@ impl Curl {
             // and are safe to run in any process; nothing here executes
             // untrusted code beyond loading the system library by its
             // well-known name.
-            match unsafe { Library::new(candidate) } {
+            match unsafe { Library::new(*candidate) } {
                 Ok(library) => return Self::from_library(library),
                 Err(error) => failures.push(format!("{candidate}: {error}")),
             }

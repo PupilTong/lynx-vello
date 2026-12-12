@@ -25,21 +25,17 @@
 //! as a presentational hint of `--list-initial-index`, whose UA default of
 //! `-1` stops a list without the hint from inheriting an outer list's.
 //!
-//! Where this deliberately leaves web-core:
-//!
-//! - The span count defaults to `1`, not `0`: `repeat(0, 1fr)` is invalid and would drop the
-//!   declaration, and here the sheet is its only reader.
-//! - A horizontal `flow` or `waterfall` list resets `grid-template-columns`, because `grid-lanes`
-//!   reads the absence of a column template as tracks on the block axis.
-//! - `waterfall` is `display: grid-lanes`, not JavaScript-positioned cells, and keeps the W3C
-//!   placement tie-break (ruling 2026-09-18).
-//! - A cell is a container like a `view`, not `display: none` outside a list: a per-tag exception
-//!   would need `!important`, which this sheet forbids.
-//! - `wrapper` is exempt from the non-cell suppression, because here both rules share one origin
-//!   and the suppression would win, and `ReactLynx` wraps list children routinely.
+//! Where the sheet deliberately leaves web-core (the span-count default, the
+//! horizontal grid reset, `waterfall` on `grid-lanes`, a cell outside a list,
+//! the `wrapper` exemption) is recorded in `docs/tracking/deviations.md` and
+//! `docs/style-assumptions.md`.
 //!
 //! Under `l-lazy-cells` an unbuilt cell is told apart by `l-list-placeholder`
-//! rather than by `:empty`, so an empty built cell keeps its measured size.
+//! rather than by `:empty`, so an empty built cell (`<list-item />`) keeps
+//! its measured size. A placeholder is size-contained at its estimate unless
+//! its list carries `l-list-unanswered`, written once `componentAtIndex` built
+//! no cell: then a revealed placeholder lays out at 0, so the placeholders
+//! after it enter the relevance region.
 //!
 //! Sticky cell attributes match `"true"`, not presence: `__SetAttribute`
 //! stringifies a boolean. Gaps are the author's `row-gap`/`column-gap`;
@@ -117,6 +113,10 @@ list[l-lazy-cells] > list-item[l-list-placeholder],
 list[l-lazy-cells] > wrapper > list-item[l-list-placeholder] {
   overflow-anchor: none;
 }
+list[l-lazy-cells]:not([l-list-unanswered]) > list-item[l-list-placeholder],
+list[l-lazy-cells]:not([l-list-unanswered]) > wrapper > list-item[l-list-placeholder] {
+  contain: size layout paint;
+}
 list[sticky="true"] list-item[sticky-top="true"],
 list[sticky="true"] list-item[sticky-bottom="true"] { position: sticky; z-index: 1; }
 list[sticky="true"] > list-item[sticky-top="true"],
@@ -174,6 +174,10 @@ pub(super) const LIST_TAG: &str = "list";
 
 pub(super) const CELL_TAG: &str = "list-item";
 
+const PLACEHOLDER_ATTRIBUTE: &str = "l-list-placeholder";
+
+const ITEM_KEY: &str = "item-key";
+
 const UPPER_THRESHOLD_ITEM_COUNT: &str = "upper-threshold-item-count";
 
 const LOWER_THRESHOLD_ITEM_COUNT: &str = "lower-threshold-item-count";
@@ -210,6 +214,52 @@ pub(super) fn define(document: &mut LynxDocument, events: ComponentEvents) {
         }),
     );
     document.define(CELL_TAG, Box::new(Cell));
+}
+
+pub(crate) fn insert_placeholders<'a>(
+    document: &mut LynxDocument,
+    list: NodeId,
+    placeholders: impl IntoIterator<Item = (f64, Option<&'a str>)>,
+) -> Vec<NodeId> {
+    let mut children: Vec<NodeId> = element_children(document, list).collect();
+    placeholders
+        .into_iter()
+        .map(|(position, key)| {
+            let placeholder = document.create_element(CELL_TAG, ());
+            document.set_attribute(placeholder, PLACEHOLDER_ATTRIBUTE, "");
+            if let Some(key) = key {
+                document.set_attribute(placeholder, ITEM_KEY, key);
+            }
+            let at = child_position(position, children.len());
+            document.insert_before(list, placeholder, at.map(|at| children[at]));
+            match at {
+                Some(at) => children.insert(at, placeholder),
+                None => children.push(placeholder),
+            }
+            placeholder
+        })
+        .collect()
+}
+
+pub(crate) fn is_empty_placeholder(document: &LynxDocument, node: NodeId) -> bool {
+    document.get(node).is_some_and(|live| {
+        live.tag_name() == Some(CELL_TAG) && live.attribute(PLACEHOLDER_ATTRIBUTE).is_some()
+    }) && element_children(document, node).next().is_none()
+}
+
+fn child_position(position: f64, children: usize) -> Option<usize> {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a child count is far inside f64's integers"
+    )]
+    let within = position >= 0.0 && position.fract() == 0.0 && position < children as f64;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "read only when it is a non-negative integer below the child count"
+    )]
+    let index = position as usize;
+    within.then_some(index)
 }
 
 struct Cell;
@@ -483,7 +533,7 @@ fn target_cell(
         let keyed = element_children(document, list).find(|child| {
             document
                 .get(*child)
-                .and_then(|node| node.attribute("item-key"))
+                .and_then(|node| node.attribute(ITEM_KEY))
                 .as_deref()
                 == Some(key)
         });
@@ -559,7 +609,7 @@ pub(super) fn visible_cells(document: &LynxDocument, list: NodeId) -> Vec<Visibl
                     .map(Cow::into_owned)
                     .unwrap_or_default(),
                 item_key: node
-                    .attribute("item-key")
+                    .attribute(ITEM_KEY)
                     .map(Cow::into_owned)
                     .unwrap_or_default(),
                 index,
@@ -990,6 +1040,130 @@ mod tests {
         assert_eq!(
             value(&document, empty_built_across, "contain-intrinsic-width"),
             "auto none"
+        );
+        for size_contained in [placeholder, wrapped_placeholder] {
+            assert_eq!(
+                value(&document, size_contained, "contain"),
+                "size layout paint"
+            );
+        }
+        for built in [built, empty_built, wrapped_empty_built, card_cell] {
+            assert_eq!(value(&document, built, "contain"), "layout paint");
+        }
+    }
+
+    #[test]
+    fn a_revealed_placeholder_keeps_its_estimate_so_the_region_reveals_no_further() {
+        const ESTIMATE: f32 = 50.0;
+        for horizontal in [false, true] {
+            let (mut document, list) = list_page("width: 200px; height: 200px");
+            document.set_attribute(list, "l-lazy-cells", "");
+            if horizontal {
+                document.set_attribute(list, "scroll-orientation", "horizontal");
+            }
+            let placeholders: Vec<_> = (0..20)
+                .map(|_| {
+                    let placeholder = cell(&mut document, list, "");
+                    document.set_attribute(placeholder, "l-list-placeholder", "");
+                    set_attribute(
+                        &mut document,
+                        placeholder,
+                        "estimated-main-axis-size-px",
+                        Some("50"),
+                    );
+                    placeholder
+                })
+                .collect();
+            assert!(document.render());
+
+            let revealed: Vec<_> = document
+                .take_content_visibility_changes()
+                .into_iter()
+                .map(|change| {
+                    assert!(!change.skipped, "horizontal={horizontal}");
+                    placeholders
+                        .iter()
+                        .position(|&placeholder| placeholder == change.node)
+                        .expect("only placeholders change")
+                })
+                .collect();
+            assert_eq!(
+                revealed,
+                (0..=8).collect::<Vec<_>>(),
+                "horizontal={horizontal}: the scrollport and one more reach 400px, \
+                 and no revealed placeholder lays out at 0, so none after them enter the region",
+            );
+            for (index, &placeholder) in placeholders.iter().enumerate() {
+                #[expect(clippy::cast_precision_loss, reason = "an index below 20")]
+                let start = ESTIMATE * index as f32;
+                let expected = if horizontal {
+                    (start, 0.0, ESTIMATE, 200.0)
+                } else {
+                    (0.0, start, 200.0, ESTIMATE)
+                };
+                assert_eq!(
+                    rect(&document, placeholder),
+                    expected,
+                    "horizontal={horizontal}: placeholder {index}, revealed or not",
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn placeholders_are_size_contained_only_under_a_list_not_marked_unanswered() {
+        let (mut document, unanswered) = list_page("width: 200px; height: 200px");
+        let waiting = child(&mut document, "list", "width: 200px; height: 200px");
+        let placeholder = |document: &mut LynxDocument, parent: NodeId| {
+            let placeholder = cell(document, parent, "");
+            document.set_attribute(placeholder, "l-list-placeholder", "");
+            document.set_attribute(placeholder, "estimated-main-axis-size-px", "50");
+            placeholder
+        };
+        let [unanswered_cells, waiting_cells] = [unanswered, waiting].map(|list| {
+            document.set_attribute(list, "l-lazy-cells", "");
+            let direct = placeholder(&mut document, list);
+            let wrapper = element_under(&mut document, list, "wrapper", "");
+            [direct, placeholder(&mut document, wrapper)]
+        });
+        let placeholders = [unanswered_cells, waiting_cells].concat();
+        assert!(document.render());
+        for &placeholder in &placeholders {
+            assert_eq!(
+                value(&document, placeholder, "contain"),
+                "size layout paint"
+            );
+        }
+        let revealed: Vec<_> = document
+            .take_content_visibility_changes()
+            .into_iter()
+            .filter(|change| !change.skipped)
+            .map(|change| change.node)
+            .collect();
+        assert!(
+            placeholders.iter().all(|p| revealed.contains(p)),
+            "every placeholder is revealed"
+        );
+
+        document.set_attribute(unanswered, "l-list-unanswered", "");
+        assert!(document.render());
+        for (cells, contain) in [
+            (unanswered_cells, "layout paint"),
+            (waiting_cells, "size layout paint"),
+        ] {
+            for placeholder in cells {
+                assert_eq!(value(&document, placeholder, "contain"), contain);
+                assert_eq!(value(&document, placeholder, "overflow-anchor"), "none");
+            }
+        }
+        assert_eq!(
+            [unanswered_cells, waiting_cells].map(|cells| cells.map(|p| rect(&document, p))),
+            [
+                [(0.0, 0.0, 200.0, 0.0), (0.0, 0.0, 200.0, 0.0)],
+                [(0.0, 0.0, 200.0, 50.0), (0.0, 50.0, 200.0, 50.0)],
+            ],
+            "a revealed placeholder collapses under the marked list, direct or wrapped, and \
+             keeps its estimate under the other",
         );
     }
 

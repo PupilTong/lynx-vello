@@ -59,14 +59,14 @@ DOM + CSS engine). We replace that browser-hosted implementation with a native,
 cross-platform engine built on:
 
 - **[stylo](https://github.com/servo/stylo)** — CSS parsing/cascade/computed-style engine (Servo's)
-- **[vello_gpu](https://github.com/linebender/vello)** (0.4) — the rasterizer, from the
+- **[vello_gpu](https://github.com/linebender/vello)** (0.5) — the rasterizer, from the
   linebender Vello project: sparse strips generated on the CPU and composited on wgpu 30.
   The paint walk records terminus's own display list, which each render replays into a
   `vello_gpu::Scene`. Canvas 2D draws (`terminus::link::html::canvas`), made through host
   members by the engine's built-in JavaScript and by an embedder's native-module ES module
   (the engine itself gives cards no canvas API), are recorded into the same display list and
   replayed into a GPU texture per canvas, which an HTML `<canvas>` placeholder shows.
-- **[parley](https://github.com/linebender/parley)** (0.13) — text layout & shaping, including
+- **[parley](https://github.com/linebender/parley)** (0.14) — text layout & shaping, including
   the CSS 2.2 §10.8.1 line boxes both paragraph kinds report
 
 The from-scratch layout engine (successor to the C++ engine's `starlight`) is
@@ -134,7 +134,12 @@ All crates should track the **latest available versions** — **except `rkyv`,
 pinned to `0.7`** (see `[workspace.dependencies]` in the root `Cargo.toml`)
 because the `.web.bundle` `StyleInfo` section is a previously-serialized rkyv
 0.7 wire format produced by existing `web-core` bundles; we must stay able to
-decode those without a forward-compat break. `/Users/akiwah/repos/paws-libs/Paws`'s
+decode those without a forward-compat break. Any other crate whose
+requirement in the root `Cargo.toml`'s `[workspace.dependencies]` excludes its
+newest release carries the reason in a comment at that entry (today
+`bytecheck` 0.6, which goes with `rkyv`, `libloading` 0.8, `linkify` 0.11,
+`parking_lot_core` 0.9 and `wgpu` 30).
+`/Users/akiwah/repos/paws-libs/Paws`'s
 `Cargo.toml` (an actively maintained sibling project on `stylo`/`parley`) is a
 useful signal for currently-compatible versions of those libraries.
 
@@ -279,8 +284,10 @@ section is the only place the absolute paths are spelled out.
   frame cost under it (measured), where the ecosystem's answer lives (`glifo`,
   now in `vello_gpu`, formerly `vello_hybrid`), and why `glyphon` and a
   hand-rolled atlas are both ruled out. Its 2026-11 update records the switch
-  to `vello_gpu` with glifo's glyph atlas cache left off: glyphs still draw as
-  outlines every frame, so the useful contribution is evidence, not a cache.
+  to `vello_gpu`; since its 2026-12 update eligible glyph runs go through
+  glifo's glyph atlas and other runs draw as outlines. Its 2026-12-12 update
+  records the shelf packing of `vello_common` 0.5's atlas pages, the pages it
+  takes, and the cost of a failed allocation at the cap.
 - `docs/still-ahead.md` — what the runtime layer does not implement yet, each
   item with the code that would host it.
 - `docs/testing.md` — see Testing below.

@@ -18,12 +18,27 @@ use parley::fontique::{
 use parley::{FontContext, FontFamily, FontFamilyName, Layout, LayoutContext};
 
 use super::FontBlob;
+use super::inline::edge_font;
 use crate::style::TextBrush;
 
 fn system_font_template() -> &'static FontContext {
     static TEMPLATE: OnceLock<FontContext> = OnceLock::new();
 
-    TEMPLATE.get_or_init(FontContext::new)
+    TEMPLATE.get_or_init(|| {
+        let mut template = FontContext::new();
+        register_edge_font(&mut template.collection);
+        template
+    })
+}
+
+fn register_edge_font(collection: &mut Collection) {
+    collection.register_fonts(
+        edge_font::blob(),
+        Some(FontInfoOverride {
+            family_name: Some(edge_font::FAMILY),
+            ..FontInfoOverride::default()
+        }),
+    );
 }
 
 const FONTIQUE_EVERY_SEGMENT_SCRIPT: Script = Script::from_bytes(*b"Hani");
@@ -130,6 +145,10 @@ fn resolve_families(
     }
 }
 
+fn is_edge_family(family: &FontFamily<'_>) -> bool {
+    matches!(family, FontFamily::Single(FontFamilyName::Named(name)) if name == edge_font::FAMILY)
+}
+
 fn needs_no_glyph(ch: char) -> bool {
     CodePointSetData::new::<WhiteSpace>().contains(ch)
         || CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(ch)
@@ -214,12 +233,14 @@ impl TextContext {
 
     #[must_use]
     pub fn without_system_fonts() -> Self {
+        let mut collection = Collection::new(CollectionOptions {
+            shared: false,
+            system_fonts: false,
+        });
+        register_edge_font(&mut collection);
         Self {
             font: FontContext {
-                collection: Collection::new(CollectionOptions {
-                    shared: false,
-                    system_fonts: false,
-                }),
+                collection,
                 source_cache: SourceCache::default(),
             },
             layout: LayoutContext::new(),
@@ -361,7 +382,7 @@ impl TextContext {
             let Some(span) = text.get(bytes) else {
                 continue;
             };
-            if span.chars().all(needs_no_glyph) {
+            if is_edge_family(family) || span.chars().all(needs_no_glyph) {
                 continue;
             }
             families.clear();
@@ -427,7 +448,10 @@ impl TextContext {
         {
             return None;
         }
-        collection.family_names().next().map(str::to_owned)
+        collection
+            .family_names()
+            .find(|name| *name != edge_font::FAMILY)
+            .map(str::to_owned)
     }
 
     pub(super) fn shaping_parts(
@@ -481,7 +505,13 @@ mod tests {
     #[test]
     fn deterministic_context_registers_embedded_fonts() {
         let mut context = TextContext::without_system_fonts();
-        assert_eq!(context.font.collection.family_names().count(), 0);
+        assert!(
+            context
+                .font
+                .collection
+                .family_names()
+                .eq([edge_font::FAMILY])
+        );
         assert_eq!(
             context.register_fonts(FontBlob::from_static(b"not a font")),
             0

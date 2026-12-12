@@ -361,21 +361,56 @@ interface BobcatNative {
   /** Exchanges two distinct attached elements, in or across parents. */
   swapElement(childA: number, childB: number): void;
   /**
-   * Frees the element of a collected handle, and only it: its element
-   * children are unlinked into detached roots, and what no handle could name
-   * — the text node a `raw-text` reflects — goes with it. A `frame` takes
-   * its shadow tree with it, as every element does. In a child that called
-   * `closeRealm` it does nothing and answers `undefined`.
+   * Creates one placeholder `list-item` per position under `list`, carrying
+   * `l-list-placeholder` and, where its key is a string, `item-key`, and
+   * answers their `NodeId`s as packed native-endian `f64`s, in order.
+   *
+   * `positions` is packed native-endian `f64`s, one per placeholder, each an
+   * index into `list`'s element children as the placeholders before it have
+   * left them: the placeholder goes before the child there, or last when the
+   * position is no such index. `itemKeys` holds one string, `null` or
+   * `undefined` per position. Every argument is validated before the first
+   * placeholder is created.
    */
-  dropElement(nodeId: number): void;
+  createPlaceholders(
+    list: number,
+    positions: ArrayBuffer,
+    ...itemKeys: (string | null | undefined)[]
+  ): ArrayBuffer;
+  /**
+   * Detaches `nodeId` when it is attached and frees it, as `dropElement`
+   * frees a collected handle's element: for an element no handle names, a
+   * list's placeholder that script is done with. Owes no collection. Throws
+   * for any other element: one that is not a `list-item` carrying
+   * `l-list-placeholder`, or one with element children. The check cannot
+   * tell whether a handle names the placeholder, so the caller passes only
+   * one it holds no handle for. In a child that called `closeRealm` it does
+   * nothing.
+   */
+  releaseElement(nodeId: number): void;
+  /**
+   * Frees the element of a collected handle. Outside a shadow tree only it
+   * is freed and its element children are unlinked into detached roots;
+   * inside one its element children are freed with it. What no handle could
+   * name — the text node a
+   * `raw-text` reflects — goes with it. A `frame` takes its shadow tree with
+   * it, as every element does. `placeholders`, packed native-endian `f64`s,
+   * names element children no handle names, a list's placeholders; each has
+   * to be a child of `nodeId`, and each that `nodeId`'s drop left a detached
+   * root is freed after it. In a child that called `closeRealm` it does
+   * nothing and answers `undefined`.
+   */
+  dropElement(nodeId: number, placeholders?: ArrayBuffer): void;
   /**
    * Commits pending mutations through style and layout.
    *
    * The first call waits for every author stylesheet the view listed and
    * mounts them in listed order before anything is styled; a sheet that
    * failed to load throws `loading stylesheet <url>: <reason>`. Before a
-   * painter has bound the view it then waits for the binding. The same in
-   * every realm, a frame's `ShadowRealm` child included.
+   * painter has bound the view the frame it commits is held, not published,
+   * and the call returns; the first entry after the binding publishes the
+   * newest commit. The same in every realm, a frame's `ShadowRealm` child
+   * included.
    *
    * `pipelineId` is the `pipelineOptions.pipelineID` the flush was called
    * with, as a number (`0` for none), and `timingFlag` its
@@ -654,6 +689,8 @@ declare module "bobcat-internal:host" {
   export const replaceElement: BobcatNative["replaceElement"];
   export const replaceElements: BobcatNative["replaceElements"];
   export const swapElement: BobcatNative["swapElement"];
+  export const createPlaceholders: BobcatNative["createPlaceholders"];
+  export const releaseElement: BobcatNative["releaseElement"];
   export const dropElement: BobcatNative["dropElement"];
   export const flushElementTree: BobcatNative["flushElementTree"];
   /**

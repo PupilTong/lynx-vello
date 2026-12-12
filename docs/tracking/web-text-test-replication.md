@@ -474,7 +474,7 @@ that it reports what it reported on 0.12:
 | `Layout::inline_boxes_mut` is gone | `edit_inline_box` per box, which also places its object: constant work per box per break |
 | Empty text shapes no substitute space: one line with no item, the strut's | The second break that aligned the substitute space as a zero-wide line is deleted |
 | `Layout::height` no longer leaves out a last line with no item | Nothing: the line after a final newline still carries an empty run, so it counted on 0.12 too, and the itemless line 0.12 committed after a box overflowed a line's start is gone (`capture_lines` dropped it, and the size was read off the reported lines) |
-| No letter-spacing after a cluster whose first character is default-ignorable (Blink's rule) | Inline box edge clusters, whose advance is their letter-spacing, are made of non-default-ignorable enclosing marks of the variation selectors' classes (`crates/seldon/src/text/inline/edge.rs`); other text takes parley's rule — see below |
+| No letter-spacing after a cluster whose first character is default-ignorable (Blink's rule) | Inline box edge clusters, whose advance was their letter-spacing until the 0.14 upgrade (below) and is now a glyph advance the shaper also withholds from a default-ignorable character, are made of non-default-ignorable enclosing marks of the variation selectors' classes (`crates/seldon/src/text/inline/edge.rs`); other text takes parley's rule — see below |
 
 Not reproduced, as parley's own change:
 
@@ -483,6 +483,113 @@ Not reproduced, as parley's own change:
 - A box is an atom of the text: one too wide for its line at the line's start no longer ends the line at once (a `\n` after it ends the same line; a space after it hangs), and one that overflows can take an earlier emergency opportunity of `overflow-wrap` (`overflow_wrap_anywhere_keeps_the_intrinsic_widths_of_two_breaks`); a line holding nothing but a zero-size box takes the strut.
 - Parley's one-pass content widths now count an empty layout's indent and measure a box as an atom (`a_positive_indent_…`, `a_hanging_indent_…`): the cases where they differ from the two breaks moved, never the two breaks' answer.
 - Shaping moved to HarfRust 0.15; a font whose descender is positive is read as its magnitude; the shaping context across a box is its U+FFFC, so cursive joining no longer runs across an atomic box.
+
+### Parley 0.14 (2026-12-12)
+
+The API port is small: `StyleRunBuilder::push_style` takes a `parent`
+(`None` is what 0.13 did), `LayoutContext::style_run_builder` takes no text,
+and `InlineBox` has no `kind`. `cargo update -p parley` also moves the
+`icu_*` crates from 2.3 to 2.4, and parley, parley_engine, parley_data,
+parley_emoji and fontique 0.14 and parlance 0.1.2 declare
+`rust-version = "1.96"`, which the workspace now declares too. The lockfile
+holds one skrifa (0.50) and one read-fonts (0.47): parley 0.14 depends on no
+skrifa, and its fontique 0.14 and harfrust 0.16 read fonts with read-fonts
+0.47, the version skrifa 0.50 (glifo, terminus) uses; parley 0.13 had needed
+skrifa 0.49 and read-fonts 0.46.
+
+Two `seldon` tests change because 0.14 corrects behaviour:
+
+- `a_box_starting_at_a_regional_indicator_keeps_the_flags_paired`: `🇺` + a
+  box with a 10px start edge around `🇸🇫🇷` at 35px keeps the opportunity
+  between the flags after the box, so it lays out two lines, the box's
+  fragments at 10–30px on the first and 0–20px on the second (the last
+  approximation `crates/seldon/src/text/inline/edge.rs` listed is gone).
+- `an_rtl_container_sets_the_paragraph_level`: trailing white space of
+  left-to-right text in a right-to-left paragraph is reset to the paragraph
+  level and hangs at the end edge (UAX #9 L1): `aa bb` in a 30px
+  right-to-left container hangs the space after `aa` (advance 10) at
+  0–10px, with `aa` at 10–30px (the limit `docs/tracking/deviations.md`
+  recorded is gone).
+
+One change needed a new mechanism. 0.14 applies no letter-spacing inside a
+run of a cursive script (CSS Text 4 §8.2.1; Arabic, Syriac, N'Ko, Mongolian
+and three more; `Spacing::new`, `parley-0.14.0/src/layout/spacing.rs:99`),
+and an inline box edge cluster's mark has the `Inherited` script, so next to
+Arabic text it joins the Arabic run. On 0.13 an edge's advance was
+letter-spacing on that cluster, and on 0.14 it was dropped: on Ahem, `ب` + a
+box with 10px start and end edges around `بب` + `ب` laid out 40px wide where
+60px is right, and with spaces around the box 60px where 80px is right
+(`a_box_s_edges_keep_their_advance_inside_arabic_text` in
+`crates/seldon/tests/inline_boxes.rs` asserts 60px and 80px).
+
+A browser gives an edge no characters: Blink's line breaker sets an open
+tag's item to the margin, border and padding of its inline start and a
+close tag's to those of its inline end, as items of the line beside the
+text items, which are shaped from the text content without them
+(`ComputeOpenTagResult` and `HandleCloseTag` in
+`third_party/blink/renderer/core/layout/inline/line_breaker.cc`). Parley has
+no such item: its only width that is not text is an atomic box, which the
+builder makes a soft wrap opportunity on both sides
+(`parley-0.14.0/src/builder.rs:609-615`).
+
+So the edge keeps its characters and takes its advance from a font instead
+of from spacing: `crates/seldon/src/text/inline/edge_font.rs` builds a font
+that every `TextContext` registers, and an edge cluster is shaped in it at
+the edge's magnitude as its font size, with letter-spacing 0. The three edge
+marks map to an empty glyph one em wide, every other code point (the copy a
+start edge carries) to an empty glyph with no advance (`cmap` format 13,
+which fontique and read-fonts read: `fontique-0.14.0/src/charmap.rs:141`).
+With no `GDEF`, harfrust classes a glyph a mark only for a non-spacing mark
+(`Mn`; `harfrust-0.16.2/src/shape.rs:742-762`), and the edge marks are
+enclosing marks (`Me`) of combining class 0, which fallback mark positioning
+leaves alone (`harfrust-0.16.2/src/fallback.rs:310`), so the one-em advance
+survives shaping. parley scales a glyph advance by font size over units per
+em (`parley_engine-0.14.0/src/shape/shaped_text.rs:323`, `:616`), and the
+font's 1024 units per em make the advance the edge exactly. A negative edge
+turns on the font's `BACK` feature, a `GPOS` single adjustment of −2 em on
+the mark glyph. The ascent, descent and line gap are 0, so the cluster adds
+nothing to its line box at any font size. Every edge style also carries a
+`SIDE` feature the font does not have, valued by the edge's side, because
+parley starts a shaping item where features change but not where the family
+does (`parley-0.14.0/src/shape/mod.rs:151-156`): without it an edge whose
+magnitude equals its content's font size joined its content's cluster and
+was shaped in the content's font, and an end edge followed by a start edge of
+the same advance shared one run, which the fragment walk reads an edge's
+place from. The characters are the ones the paragraph had on 0.13, so bidi,
+segmentation, the line-break override and the joining of the letters around
+the edge see what they saw, and the edge is shaped as before: an item of its
+own, with the raw text around it as context.
+
+The 0.13 widths hold, and these assert the rest:
+`a_negative_edge_takes_its_advance_back_inside_arabic_text` (−5px margins
+take their 10px back inside Arabic), `an_edge_wider_than_the_text_adds_nothing_to_its_line_box`
+(40px edges on 10px Ahem keep a 10px line with its baseline at 8px),
+`an_end_edge_and_the_start_edge_after_it_each_keep_their_own_box` (after
+Latin and Thai content) in `crates/seldon/tests/inline_boxes.rs`, and
+`an_inline_box_s_edges_paint_no_glyph_and_no_decoration` in
+`crates/terminus/tests/scene.rs` (an underlined, padded `span` paints what
+the unpadded one does: the painter skips edge runs).
+
+The font is registered under the family name `seldon inline box edge`; an
+author `font-family` naming it shapes text in it, with no advance and no
+outline.
+
+Three other routes were traced and not taken. A Cyrillic enclosing mark
+(U+0488, U+0489, U+A670 have the edge marks' classes) keeps the
+letter-spacing, but the itemizer gives the Common and Inherited characters
+after it its script (`parley_engine-0.14.0/src/itemize.rs:178-185`), which
+changes their letter-spacing and font fallback (`ب` + a box with 10px edges
+around `بب` + `1ب` at 5px letter-spacing measured 75px where 70px is right),
+and restoring the script needs per-script marks (Phags-pa has none) and
+break answers decided when the paragraph is built, because the break override
+sees two characters back (`parley_engine-0.14.0/src/break_overrides.rs:11-18`).
+U+00A0 between two U+200D keeps the letter-spacing but is bidi CS rather than
+NSM, adds a justification opportunity, has line-break class GL, and gives a
+letter its joined form where the letter across the edge does not join. An
+atomic box (U+FFFC with the edge as its width) is a soft wrap opportunity on
+both sides that the pair override cannot tell from an atom's, and U+FFFC is
+Joining_Type U, so the letters on both sides lose their joined forms
+(`parley_engine-0.14.0/src/shape/shaper.rs:389-390`).
 
 ### D. Paint — closed
 

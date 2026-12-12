@@ -47,9 +47,12 @@ Subsystems:
   `DOMParser`, crate-private. `XmlMarkup::parse(bytes, unqualified)`
   (`tree/xml/markup.rs`) reads
   bytes into an owned `Send + Sync` value (`with_xml`: UTF-8, `roxmltree`;
-  nothing bounds element nesting before `roxmltree`, whose recursion can
-  overflow the parsing thread's stack: `docs/svg-dom-design.md`, "Risk:
-  element nesting is not bounded before the XML parse"). The walk keeps no
+  nothing bounds element nesting before `roxmltree`, which from 0.21.2 parses
+  it without recursing once per level, and nothing bounds the memory the
+  parse takes, since `roxmltree` copies the namespace bindings in scope into
+  each element that declares one and expands an internal entity at every
+  reference: `docs/svg-dom-design.md`, "Element nesting is bounded after the
+  XML parse"). The walk keeps no
   element deeper than `MAX_NESTING`. It keeps the elements of the namespaces the tree
   has elements for that XML builds (`XmlNamespace`: SVG only), an element in
   no namespace read in `unqualified` or dropped when that is `None`, any
@@ -274,7 +277,10 @@ Subsystems:
 - `visual/` — stacking contexts, CSS2 Appendix E paint order, transforms,
   `RenderLayer` group effects, CSS `clip-path` hit-test containment
   (`ClipPathNode` chains indexed alongside overflow `clip` via 4-byte
-  `OptIndex` on `PaintItem`), reverse-paint-order hit testing over spatial AABB
+  `OptIndex` on `PaintItem`; the item's scroll slot and space, an `AutoBox`'s
+  clip, space and layer, and the build's flow contexts and records carry the
+  same 4-byte index, because a frame holds one item and one `AutoBox` per box
+  and is kept for two commits), reverse-paint-order hit testing over spatial AABB
   chunks (`OnceLock<Vec<HitChunk>>`, built lazily on first query) with cached
   space/transform inverses, and
   `content-visibility: auto` relevance determination (`relevance.rs`), which
@@ -414,26 +420,59 @@ Subsystems:
   (`SharedGpu`: one device, one bitmap table, and a per-format checkout pool
   of paired `(vello_gpu::Renderer, vello_gpu::Resources)` instances — each
   active `SparseBackend` holds its own exclusive pair while alive and returns
-  it on drop, so both replay and render run lock-free across concurrent targets),
+  it on drop, so both replay and render run lock-free across concurrent targets;
+  the pool starts empty, a target checks out the pair for its own format when
+  it is built and renders its frames, bakes and captures in that format with
+  it, and the premultiply pass is built at the first straight-alpha upload; a
+  release
+  build clears wgpu's `VALIDATION_INDIRECT_CALL`),
   `render::fragment_textures::FragmentTextures`
   (per-target `2046×510` logical tile cache with 1-px apron — up to `2048×512`
-  physical `Rgba8Unorm` textures — active on `renders_on_commit >= 2` for
+  physical textures in the target's format — active on `renders_on_commit >= 2` for
   non-`blends_at_root` multi-item/text fragments under `0.5×..=1.05×` scale;
   `O(1)` inverse-viewport tile intersection with sparse `BakedTile` plan,
   integer device-pixel quad splits for pure translations and single-tile guard
-  for rotations/scales, capped at 32 MiB native / 16 MiB wasm32, recycled
-  across commits and cleared on `forget`),
+  for rotations/scales, capped at 32 MiB native / 16 MiB wasm32, cleared on
+  `forget`, and recycled by dimension: a commit's textures stay in the free
+  list for the next commit that bakes, which releases the ones it has not
+  taken once no visible tile is left to bake, and a later commit that baked
+  releases them when its own tiles take their place; eviction never takes a
+  tile the render being prepared shows, so visible tiles past the cap draw as
+  vectors rather than being baked again on every render, one GPU submission per
+  bake;
+  bakes draw on an allowance the target carries across renders and commits
+  (`BakeAllowance`), 128 tiles full (`BAKE_ALLOWANCE_TILES`, above the 99 the
+  largest showcase screen bakes), full again for a render that follows 0.1 s
+  without one (`FULL_REFILL_GAP_SECONDS`) and otherwise regaining 2 per 60 Hz
+  frame interval since the previous render (`BAKE_REFILL_PER_FRAME`), at least
+  2 per render, so a navigation, a whole-page change or a scroll after a pause
+  bakes its screen in one render while continuous renders bake 2 a frame once
+  it is spent; it is spent on the first missing tiles the compose program draws
+  while the others draw as vectors until later renders bake them; a render
+  waits for the GPU after every 4 bakes (`BAKES_PER_GPU_WAIT`), because each
+  bake's uploads take a `vello_gpu` staging chunk that is reused only after the
+  GPU finishes that bake and that the renderer keeps, so the footprint grows
+  with the bakes in flight (on WebGPU the wait returns at once and bounds
+  nothing); the painter passes its frame clock's time to `prepare`; a render
+  bakes nothing when the previous commit's render count says it is its
+  commit's last, and bakes again once the commit outlives that count),
   and the rasterizer `render::raster::Raster`,
   which replays a display list into `vello_gpu` (`render::sparse`), drawing
   eligible glyphs through `vello_gpu`'s `glifo` glyph atlas by default
-  (`1024×1024` RGBA8 pages, lazily allocated with `initial_atlas_count: 0`,
-  capped at `MAX_GLYPH_ATLAS_PAGES` — 8 native / 4 wasm32), while routing fonts
+  (`512×512` RGBA8 pages, lazily allocated with `initial_atlas_count: 0`,
+  capped at `MAX_GLYPH_ATLAS_PAGES` — 32 native / 16 wasm32), while routing fonts
   with `sbix`/`CBDT` bitmap strikes (`has_bitmaps`), `ColorGlyphs::Mask` runs
   on `COLR` fonts (`GlyphMask`), `> 128 ppem`/uncacheable fallbacks, and
   device-free replays (`StripScene` and
   `render::sparse::canvas::encode`) to `Glyphs` / `GlyphScene` (`GlyphMask` and
   `GlyphBitmaps` in the bitmap table, since `vello_gpu` draws no pixmap image),
-  with per-font table flags cached in `Replay`. A bitmap paint is an
+  with per-font table flags cached in `Replay`. `vello_common` 0.5 packs the
+  atlas pages in shelves where 0.4 used guillotine packing, and shelf packing
+  takes more pages: one more for complicated-text at DPR 2 and 3, and 19
+  against 18 for a CJK article scrolled 600 px every two frames at DPR 3,
+  past the wasm32 cap of 16 with either packer. Raising the wasm32 cap is an
+  open decision for the user (`docs/text-rendering-research.md`, 2026-12-12
+  update). A bitmap paint is an
   `ImageRef`: the `ImageDescriptor` an upload is keyed on, and pixels that are
   held, lent (a weak blob — what a painter's per-commit table hands a composed
   list and a filter bake, so neither keeps a bitmap alive) or only uploaded;
@@ -458,7 +497,7 @@ Subsystems:
   (`BitmapLeases::write_picture`): one texture and one texture id per
   picture, written in place, reallocated under the same id when the size
   changes or a platform frame needs a usage the texture lacks, never an atlas
-  (`vello_gpu` 0.4's atlas holds glyphs only). A URL picture's platform frame
+  (`vello_gpu` 0.5's atlas holds glyphs only). A URL picture's platform frame
   is uploaded through its writer the moment it is described, keyed on the
   descriptor minted for it (`ImageDescriptor::platform`), leased, and released
   to the store in the same adoption (`BitmapLeases::upload_frame`); without a
@@ -503,29 +542,59 @@ Subsystems:
   scroll intents (`inertia.rs`), the pixels an adopted frame draws
   (`images.rs`) and the window target (`graphics.rs`). `WindowGraphics::from_surface`
   picks the swap chain's first preferred `Rgba8Unorm` or `Bgra8Unorm` format
-  (on macOS `CAMetalLayer`, `Bgra8Unorm`). `WindowGraphics::render_and_present`
-  renders newly composed scenes directly into the swap-chain texture —
+  (on macOS `CAMetalLayer`, `Bgra8Unorm`) and checks out the renderer for that
+  format then. Its filter, vector and fragment bakes are textures of that
+  format and its captures render into one (read back as RGBA), so the one
+  renderer serves them all: no renderer is built in the first draw or in the
+  first frame that bakes, while the first blur builds the blur pipelines and
+  the first straight-alpha upload the premultiply pass. Every frame renders
+  straight into the acquired swap-chain texture (`render_and_present`) —
   during live resize, an acquired image with stale dimensions renders unscaled
-  (cropped or clear-padded) until surface reconfiguration — using
-  `SharedRaster`'s `Rgba8Unorm` renderer or its lazily initialized single
-  non-`Rgba8Unorm` `(TextureFormat, Paired)` renderer alongside the `Rgba8Unorm`
-  offscreen/bake/canvas renderer, avoiding an `11.85 MB` (`1170 × 2532 × 4` @ 3x)
-  `RetainedTarget` texture per window and the per-frame full-screen blit;
-  `RetainedTarget` and its `TextureBlitter` allocate lazily only for cached
-  re-presents or CPU readback. Its compose key is
+  (cropped or clear-padded) until surface reconfiguration — and a redraw for
+  a drawable that may be lost or stale renders the composed list again; a
+  capture renders it into a texture made for its readback and dropped after
+  it, so a window holds no window-sized texture of its own (5,266,560 bytes
+  for 390 × 844 CSS px at scale 2). `set_occluded(false)` asks for a frame
+  only when the window was occluded. Its compose key is
   the commit, the scroll generation and the revision of what the commit's
   image draws resolve to, plus equality of the sampled `SampledAnimations`
   when `animation_now` is active (delay phases, `steps()` plateaus, and
-  clamped scroll timelines: across a plateau of `k` identical vsyncs after a
-  direct present, `k = 2` saves 1 blit and 0 renders while lazily building
-  `RetainedTarget` once, and render savings begin at `k >= 3` while vsync
-  wakeups, sampling, and blits still occur); and a
-  `filter`/`backdrop-filter` bake keys on the
-  bitmaps its own range draws (`FilterGroup::pictures`), so a picture's new
-  frame or a restore recomposes with no commit and re-bakes only the bakes
-  that draw it; each owes one frame, and a picture that names its next
-  change is not counted as animating (its store wakes the host then). It
-  composes each committed frame at its own offsets and posts them back
+  clamped scroll timelines). A window frame whose key and samples equal those
+  the window presented twice in a row (`Shown::Twice`) acquires no swap-chain
+  image, renders nothing and presents nothing: `begin_draw` reads the clock
+  without waiting and samples, unless a fling, glide, bounce or auto-scroll
+  moves during the frame, and a frame that will render acquires first and
+  reads the clock after, as before, except a frame `begin_draw` handed out
+  without an image whose key changed before `finish_draw`, which `finish_draw`
+  acquires and renders at the earlier reading. One present is not enough,
+  because wgpu drops a present's status and Vulkan reports a rejected one only
+  at the next acquire (`Outdated`, `Suboptimal`, `Lost`): a frame that changes
+  the composition leaves `Shown::Once`, so the first unchanged frame after it
+  acquires and presents again, and only that second present lets later frames
+  skip. A plateau (the unchanged frames after a change) shorter than two
+  frames therefore saves nothing: a composition that changes every second
+  vsync renders on every vsync. A running animation never reaches `Twice`, so
+  its frames do not sample for the check. What a capture composes counts as
+  not presented (`Shown::Not`). `refresh` and the end of an occlusion take one
+  present, and so does a resize that keeps the physical size; a resize to a
+  new physical size and lost pixels recompose (a new frame size, a new
+  revision of the commit's bitmaps), so each takes the present of the change
+  and, when a later frame is drawn, its confirming present, as an attach
+  (`forget_target`) does, which drops the composition. A window that owes no
+  further frame (no animation, no pending redraw) presents once and stays at
+  `Shown::Once`, so a present Vulkan rejects then is seen only at the next
+  frame the window draws. `route_input` asks for a frame without changing `Shown`. A
+  window host calls `refresh` when it learns of an output, adapter,
+  display-mode or HDR change, since the painter owns the surface and wgpu
+  drops the present status. A present of an unchanged composition records a
+  `PresentedFrame` only when no present of its commit was recorded yet, so a
+  capture between adoption and the first window draw does not lose the
+  commit's first paint marks. And a `filter`/`backdrop-filter` bake keys on
+  the bitmaps its own range draws (`FilterGroup::pictures`), so a picture's
+  new frame or a restore recomposes with no commit and re-bakes only the bakes
+  that draw it; each owes one frame, and a picture that names its next change
+  is not counted as animating (its store wakes the host then). It composes
+  each committed frame at its own offsets and posts them back
   (`Painter::drain_changed`); `bobcat-core`'s `Painter` facade is its link to
   one view.
 
@@ -673,7 +742,12 @@ Rulings and limits to know before touching it:
   never a Stylo `ElementState`, never a restyle trigger. `seldon` sees it only
   as `CoreStyle::skips_contents`. A relevance flip reveals inside the same
   commit (`crates/terminus/src/visual/relevance.rs`, at most four build passes
-  under one commit id), so no frame is published with a reveal pending.
+  under one commit id), so no frame is published with a reveal pending. A flip
+  of a box skipping cannot change — size-contained by its own style with no
+  remembered size, empty, an unsized flex, linear or relative box, `overflow:
+  clip`, no transform animation (`skipping_moves_nothing`) — queues its event
+  and invalidates nothing, so it costs no pass (`docs/terminus-architecture.md`,
+  "Visual order, paint and the committed frame").
 - Animations and transitions inside **skipped contents** are frozen
   (css-contain-2 §4): the driver carries their start times by each tick's
   interval rather than stepping them, the skipping element's own animations are

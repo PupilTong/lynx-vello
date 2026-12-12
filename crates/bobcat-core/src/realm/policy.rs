@@ -56,6 +56,7 @@ pub(crate) enum Scene {
     Listener,
     Frame,
     HostCall,
+    Collect,
     Connection,
     ShadowRealm,
     #[cfg(feature = "devtools")]
@@ -100,7 +101,9 @@ pub(crate) fn report<O: RealmOwner>(owner: &Rc<O>, scene: Scene, error: ScriptEr
 pub(crate) fn main_thread(scene: Scene) -> Row<EngineEvent> {
     let (event, ends, context): (fn(ScriptError) -> EngineEvent, _, _) = match scene {
         Scene::Open => (|error| EngineEvent::StartupFailed(error.into()), true, None),
-        Scene::Boot | Scene::Frame | Scene::HostCall => (EngineEvent::ScriptRunError, false, None),
+        Scene::Boot | Scene::Frame | Scene::HostCall | Scene::Collect => {
+            (EngineEvent::ScriptRunError, false, None)
+        }
         Scene::ShadowRealm => (EngineEvent::ScriptRunError, false, Some("in a ShadowRealm")),
         Scene::Connection => (
             EngineEvent::ScriptRunError,
@@ -173,6 +176,7 @@ pub(crate) fn worker(scene: Scene) -> Row<WorkerPayload> {
         Scene::Listener => "delivering a message to a worker",
         Scene::Frame => "running animation callbacks",
         Scene::HostCall => "running a native module callback",
+        Scene::Collect => "collecting garbage",
         Scene::Connection => "delivering a network event to a worker",
         Scene::ShadowRealm => "running a ShadowRealm job",
         #[cfg(feature = "devtools")]
@@ -217,7 +221,7 @@ mod tests {
         Option<&'static str>,
     );
 
-    fn main_thread_rows() -> [Expected<EngineEvent>; 12] {
+    fn main_thread_rows() -> [Expected<EngineEvent>; 13] {
         let startup_failed: fn(&EngineEvent) -> bool =
             |event| matches!(event, EngineEvent::StartupFailed(LynxViewError::Script(_)));
         let script_run_error: fn(&EngineEvent) -> bool =
@@ -279,6 +283,13 @@ mod tests {
                 None,
             ),
             (
+                "Collect",
+                main_thread(Scene::Collect),
+                script_run_error,
+                false,
+                None,
+            ),
+            (
                 "Connection",
                 main_thread(Scene::Connection),
                 script_run_error,
@@ -309,7 +320,7 @@ mod tests {
         ]
     }
 
-    fn worker_rows() -> [Expected<WorkerPayload>; 11] {
+    fn worker_rows() -> [Expected<WorkerPayload>; 12] {
         let failed: fn(&WorkerPayload) -> bool = |event| matches!(event, WorkerPayload::Failed(_));
         let errored: fn(&WorkerPayload) -> bool =
             |event| matches!(event, WorkerPayload::Errored(_));
@@ -363,6 +374,13 @@ mod tests {
                 errored,
                 false,
                 Some("running a native module callback"),
+            ),
+            (
+                "Collect",
+                worker(Scene::Collect),
+                errored,
+                false,
+                Some("collecting garbage"),
             ),
             (
                 "Connection",

@@ -770,11 +770,14 @@ impl DocumentLayoutState {
         if self.index.len() < slots {
             self.index.resize(slots, NO_ENTRY);
         }
-        if self.entries.is_empty() {
-            self.entries.reserve_exact(elements);
-        } else {
+        if self.entries.capacity() < elements {
+            let headroom = if self.entries.is_empty() {
+                0
+            } else {
+                elements / 4
+            };
             self.entries
-                .reserve(elements.saturating_sub(self.entries.len()));
+                .reserve_exact(elements + headroom - self.entries.len());
         }
     }
 
@@ -1177,27 +1180,69 @@ mod tests {
     }
 
     #[test]
-    fn a_first_layout_files_its_entries_into_one_reservation() {
+    fn a_reservation_made_before_any_entry_is_filed_is_exact() {
+        let mut layout = DocumentLayoutState::new();
+        layout.ensure_covers(8, 4);
+        assert_eq!(layout.entries.capacity(), 4);
+        layout.ensure_covers(8, 6);
+        assert_eq!(layout.entries.capacity(), 6);
+    }
+
+    #[test]
+    fn a_first_layout_reserves_its_elements_exactly_and_a_growth_adds_a_quarter() {
         let mut document = crate::tree::document::Document::new(
             crate::tree::document::tests::device(),
             "page",
             (),
         );
         let root = document.document_element().id();
-        for _ in 0..100 {
-            let view = document.create_element("view", ());
-            document.append_child(root, view);
-            let text = document.create_element("text", ());
-            document.append_child(view, text);
-            let run = document.create_text_node("run", ());
-            document.append_child(text, run);
-        }
+        let add_views = |document: &mut crate::tree::document::Document<()>, count: usize| {
+            for _ in 0..count {
+                let view = document.create_element("view", ());
+                document.append_child(root, view);
+                let text = document.create_element("text", ());
+                document.append_child(view, text);
+                let run = document.create_text_node("run", ());
+                document.append_child(text, run);
+            }
+        };
+        add_views(&mut document, 100);
         document.layout();
 
         let elements = document.arenas().live_elements();
         let entries = &document.layout_state().entries;
         assert!(entries.len() > 100 && entries.len() <= elements);
+        let filed = entries.len();
         assert_eq!(entries.capacity(), elements, "one exact reservation");
+
+        add_views(&mut document, 10);
+        document.layout();
+        let elements = document.arenas().live_elements();
+        let entries = &document.layout_state().entries;
+        assert!(entries.len() > filed);
+        let reserved = entries.capacity();
+        assert_eq!(
+            reserved,
+            elements + elements / 4,
+            "a growth reserves the elements and a quarter, not double"
+        );
+
+        add_views(&mut document, 10);
+        document.layout();
+        assert_eq!(
+            document.layout_state().entries.capacity(),
+            reserved,
+            "elements within the quarter file into the same reservation"
+        );
+
+        add_views(&mut document, 100);
+        document.layout();
+        let elements = document.arenas().live_elements();
+        assert_eq!(
+            document.layout_state().entries.capacity(),
+            elements + elements / 4,
+            "past the quarter the reservation grows to the elements and a quarter again"
+        );
     }
 
     #[test]

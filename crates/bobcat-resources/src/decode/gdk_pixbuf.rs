@@ -82,7 +82,7 @@ fn load() -> Result<Loaded, DecodeError> {
         for candidate in candidates {
             // SAFETY: loading a system library by its well-known name; its
             // constructors are the ordinary GLib ones.
-            match unsafe { Library::new(candidate) } {
+            match unsafe { Library::new(*candidate) } {
                 Ok(library) => return Ok(library),
                 Err(error) => failures.push(format!("{candidate}: {error}")),
             }

@@ -195,7 +195,7 @@ fn bake(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
+        format: raster.format(),
         usage: Raster::TARGET_USAGE
             .union(Raster::BOUND_USAGE)
             .union(EDGE_USAGE),
@@ -239,7 +239,7 @@ fn repeat_edge(gpu: &SharedGpu, texture: &wgpu::Texture, width: u32, height: u32
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
+            format: texture.format(),
             usage: wgpu::TextureUsages::COPY_SRC.union(wgpu::TextureUsages::COPY_DST),
             view_formats: &[],
         });
@@ -488,6 +488,51 @@ mod tests {
             near(at(64), [255, 128, 128]),
             "half the last column over white: {:?}",
             at(64)
+        );
+    }
+
+    #[test]
+    fn a_bgra8_target_bakes_its_vectors_in_its_own_format_and_draws_what_rgba8_draws() {
+        use super::VectorTextures;
+        use crate::render::gpu::{SharedGpu, read_texture, readback_target};
+        use crate::render::raster::Raster;
+
+        const BGRA: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
+        let gpu = SharedGpu::private();
+        let mut rgba = Headless::on(Arc::clone(&gpu));
+        let mut bgra = Raster::new(&gpu, BGRA);
+        let mut vectors = VectorTextures::default();
+        let (target, view) = readback_target(&gpu.device, (800, 600), BGRA, "bgra8 vector target");
+        let built = gpu.raster.built_renderers();
+
+        let striped = r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">
+              <rect width="64" height="64" fill="#0000ff"/>
+              <rect x="63" width="1" height="64" fill="#ff0000"/></svg>"##;
+        let (mut doc, nodes) = page(&[("app:///striped.svg", striped)]);
+        doc.dom
+            .set_inline_style(nodes[0], "transform: translateX(0.5px)");
+        let frame = doc.dom.commit();
+        let compose = |vectors: &[Option<Texture>]| {
+            let mut scene = DisplayList::new();
+            frame.compose_into(&mut scene, &[], &[], vectors, &|_| None, None);
+            scene
+        };
+        let baked = rgba.prepare_vectors(&frame).expect("bake").to_vec();
+        let expected = rgba
+            .render(&compose(&baked), 800, 600, Color::WHITE)
+            .expect("render the Rgba8Unorm frame");
+        let baked = vectors
+            .prepare(&frame, &mut bgra, &gpu)
+            .expect("bake")
+            .to_vec();
+        bgra.render_to_texture(&compose(&baked), &view, 800, 600, Color::WHITE)
+            .expect("render the Bgra8Unorm frame");
+        let drawn = read_texture(&gpu, &target, 800, 600).expect("read back");
+        assert!(drawn == expected, "the Bgra8Unorm frame differs");
+        assert_eq!(
+            gpu.raster.built_renderers(),
+            built,
+            "its bake built no renderer of another format"
         );
     }
 }

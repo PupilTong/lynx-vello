@@ -10,15 +10,15 @@ version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-only"
 repository = "https://github.com/akiwah/lynx-vello"
-rust-version = "1.95"
+rust-version = "1.96"
 
 [workspace.dependencies]
 async-trait = "0.1.92"
 base64 = "0.23.1"
 crc64fast = "1.1.0"
 hmac = "0.13.0"
-sha2 = "0.11.1"
-uuid = { version = "1.28.0", features = ["v4"] }
+sha2 = "0.11.3"
+uuid = { version = "1.29.3", features = ["v4"] }
 ve-tos-rust-sdk = { version = "2.9.20", features = ["tokio-runtime"] }
 bobcat-core = { path = "crates/bobcat-core" }
 bobcat-resources = { path = "crates/bobcat-resources" }
@@ -38,18 +38,20 @@ selectors = { path = "vendor/stylo/selectors" }
 
 accesskit = "0.25"
 accesskit_consumer = "0.39"
-accesskit_winit = { version = "0.34.2", default-features = false, features = ["rwh_06"] }
+accesskit_winit = { version = "0.34.3", default-features = false, features = ["rwh_06"] }
 app_units = "0.7"
 axum = "0.8.9"
+# The version rkyv 0.7 checks an archive with: held with rkyv (AGENTS.md,
+# Dependency policy).
 bytecheck = "0.6"
 bytes = "1"
 cc = "1"
-chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 cssparser = "0.38"
 divan = { package = "codspeed-divan-compat", version = "6" }
 euclid = "0.22"
 flume = { version = "0.12", default-features = false, features = ["async"] }
-html5ever = "0.39"
+html5ever = "0.40"
 http = "1"
 # Unicode character properties for `seldon`'s inline box edges
 # (`text::inline::edge`): General_Category, Grapheme_Cluster_Break,
@@ -60,23 +62,28 @@ icu_properties = { version = "2.3", default-features = false, features = [
     "compiled_data",
 ] }
 image = { version = "0.25.10", default-features = false }
-getrandom = "0.4.3"
-markup5ever_rcdom = "0.39"
+getrandom = "0.4.4"
+markup5ever_rcdom = "0.40"
 # `<markdown>`'s source parser (`bobcat-core`'s `tree::markdown::parse`):
 # CommonMark plus GFM tables and strikethrough. No default feature: the
 # `html` writer and the `getopts` binary are not used, and `simd` only
 # accelerates that writer's escaping.
 pulldown-cmark = { version = "0.13", default-features = false }
 # Bare URL and email autolinking for `<markdown>`, markdown-it's `linkify`.
+# Held at 0.11: 0.12 takes a bracketed group of IPv6-literal characters (hex
+# digits, `:`, `.`) right after a host into the link (`https://example.com[1]`,
+# `a@b.com[1]`), which linkify-it does not; 0.11 links no IPv6-literal host.
 linkify = "0.11"
-parley = { version = "0.13", default-features = false, features = [
+parley = { version = "0.14", default-features = false, features = [
     "std",
     "system",
 ] }
+# Named only to turn on `nightly` in the copy parking_lot 0.12 uses, so it
+# stays at that copy's 0.9.
 parking_lot_core = { version = "0.9", features = ["nightly"] }
 pollster = "1"
 png = "0.18"
-reqwest = { version = "0.13.4", default-features = false }
+reqwest = { version = "0.13.5", default-features = false }
 rkyv = { version = "0.7", features = ["validation"] }
 # `x-input`/`x-textarea`'s `input-filter`, a pattern web-core hands to
 # `new RegExp`: the small engine, no Unicode tables, for the character
@@ -87,7 +94,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 slab = "0.4"
 smallvec = { version = "1", features = ["const_new", "union"] }
-socket2 = "0.6.5"
+socket2 = "0.6.6"
 thiserror = "2"
 tokio = { version = "1", features = ["rt", "sync"] }
 # `sync` — and with it `CancellationToken` — is compiled unconditionally, so
@@ -109,15 +116,18 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 tower = "0.5.3"
 url = "2"
 percent-encoding = "2"
-zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 js-sys = "0.3"
-libc = "0.2.186"
+libc = "0.2.191"
+# Held at 0.8: wgpu-hal 30 and 31, ash 0.38, khronos-egl 6 and dlib 0.5
+# depend on 0.8, so `bobcat-resources` on 0.9 would compile a second copy on
+# every native target. Revisit when wgpu-hal moves to 0.9.
 libloading = "0.8"
 memmap2 = "0.9"
 rayon = "1"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
-wasm-bindgen-test = "0.3.76"
+wasm-bindgen-test = "0.3.80"
 web-time = "1.1.0"
 # wasm_thread 0.3.3 forwards Worker-originated spawns to its parent through a
 # private control message. Bobcat's explicit OffscreenCanvas embedder Worker
@@ -137,7 +147,7 @@ winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
 # sampled with any extend and filter (`full_image_support`) and
 # `conic-gradient` (`gradient_sweep`). `wgpu_external_texture`, for binding
 # a multi-planar `wgpu::ExternalTexture`, is not used.
-vello_gpu = { version = "0.4", default-features = false, features = [
+vello_gpu = { version = "0.5", default-features = false, features = [
     "wgpu",
     "text",
     "blurred_rounded_rect",
@@ -147,16 +157,17 @@ vello_gpu = { version = "0.4", default-features = false, features = [
 # `png` decodes the PNG bitmap glyphs of `sbix` and `CBDT` color fonts (Apple
 # Color Emoji, Noto Color Emoji). vello_gpu draws no pixmap image, so
 # terminus's `render::sparse` draws each decoded glyph from its bitmap table.
-glifo = { version = "0.5", default-features = false, features = ["png"] }
+glifo = { version = "0.6", default-features = false, features = ["png"] }
 # Glyph outlines for terminus's Canvas 2D `measureText` ink bounds; the version
-# parley and glifo already read fonts with.
-skrifa = { version = "0.49", default-features = false, features = ["std"] }
+# glifo reads fonts with. Its read-fonts (0.47) is the one parley's fontique
+# and harfrust read fonts with; parley itself has no skrifa.
+skrifa = { version = "0.50", default-features = false, features = ["std"] }
 # The `peniko` image data `vant` decodes bitmaps into, without a vello_gpu
 # dependency.
-vello_common = { version = "0.4", default-features = false }
+vello_common = { version = "0.5", default-features = false }
 # The one wgpu in the tree: the major vello_gpu is built against. Default
 # features, so every native backend and WebGPU are compiled in.
-wgpu = "30.0.1"
+wgpu = "30.0.2"
 # `terminus`'s window-path test: a `CAMetalLayer` in no window is a surface
 # the painter's window stack can present to on macOS without an `NSWindow`.
 # Already in the tree through wgpu's Metal backend.
@@ -170,11 +181,11 @@ objc2 = { version = "0.6.5", default-features = false, features = ["std"] }
 # property with `svgtypes`: path data, `points`, `viewBox`,
 # `preserveAspectRatio`, `transform` lists and lengths. Design:
 # docs/svg-dom-design.md.
-roxmltree = "0.21.1"
-svgtypes = "0.16.1"
+roxmltree = "0.21.3"
+svgtypes = "0.16.2"
 # The 128-bit SipHash-1-3 that names an `<svg content>` document by its bytes
 # (terminus's `render/image.rs`, `synthetic_source`); already in the tree through `phf`.
-siphasher = "1.0.4"
+siphasher = "1.0.5"
 
 [workspace.lints.rust]
 unsafe_code = "warn"
@@ -216,15 +227,3 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
-
-# `roxmltree` 0.21.1 parses element nesting by recursion, and nothing bounds
-# the nesting before it parses. Measured on a thread with a 2 MiB stack, the
-# size of the blocking-pool thread a native host parses an SVG image on
-# (plain `<g>` nesting inside an `svg` root, 2026-11-25): unoptimised it takes
-# about 15 KB a level and overflows past 135 levels; at `opt-level = 1` about
-# 1.1 KB and past 1,906; at `opt-level = 3` about 740 bytes and past 2,860;
-# the release profile about 690 bytes and past 3,061. A stack overflow aborts
-# the process: docs/svg-dom-design.md, "Risk: element nesting is not bounded
-# before the XML parse".
-[profile.dev.package.roxmltree]
-opt-level = 3

@@ -144,9 +144,29 @@ resize/input/lifecycle) or a library's Worker bootstrap control plane; it is
 not a DOM/render reconciliation protocol. URL requests are serialized, and a
 lost-wake-safe `EventSignal` Promise wakes script completion independently of
 Worker rAF, so a hidden page may pause drawing without stranding the `load`
-Promise. When `onFrameRate` is configured and Worker rAF is available,
+Promise. The facade relays the canvas's document visibility (the init
+message's `hidden`, then one `bobcat-visibility` per `visibilitychange`).
+A browser gives a hidden document's Workers no animation frames, and a painter
+that owed a frame — an animation, a commit held for the painter's next frame
+post — would keep the loop waiting for one, so the loop would pump no view
+until the page was shown. The Render Worker therefore records the visibility
+as the message arrives (`js/display-frame.ts`): going hidden ends the
+display-frame wait the loop is in, while the document is hidden the loop
+waits for engine events alone, whatever the painter owes, and showing it ends
+that wait. Each such wait keeps its own entry, removed as the wait ends, by
+its event or by the showing, so a page that stays hidden keeps nothing for
+the waits that have ended. This is not done through the request queue,
+because a load queued there waits for the previous page's boot, and that boot
+may be waiting for a frame. The page loops give the painter's occlusion
+(`BobcatRenderer::setOccluded`, kept for a painter rebuilt by a later load)
+each state once (`takeOcclusion`), before a pump, at points where no load
+holds the renderer, so a visibility change reaches the painter at the loop's
+next turn, also while a load waits in the request queue. An occluded painter
+draws nothing and owes no frame, and the held commit waits for the page to be
+shown.
+When `onFrameRate` is configured and Worker rAF is available,
 `js/render-worker.ts` drives `createFrameRateTracker` (`js/frame-rate.ts`)
-directly from the `DOMHighResTimeStamp` values resolved by `nextDisplayFrame()`
+directly from the `DOMHighResTimeStamp` values resolved by `displayFrames.next()`
 on served `vsync` frames: frames are counted over 500 ms windows across short
 idle gaps so sparse updates (e.g. 100 ms timers) report wall-clock frames/sec,
 and `markIdle()` arms a single 600 ms timer that resets the window and emits

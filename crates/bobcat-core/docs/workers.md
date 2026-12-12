@@ -88,7 +88,14 @@ realm's own loader loads a registered name, and refuses any other with a local
 `ReferenceError`, which the worker reports as `WorkerThrew` and keeps running.
 The timer machinery both
 realm kinds run on — the schedule, the two host members, the firing loop — is
-`crate::timers` beside `crate::clock`, owned by neither thread.
+`crate::timers` beside `crate::clock`, owned by neither thread. The one
+collection a BTS's `loadBackgroundEnd` leaves owed on a native build (the
+runtime's boot GC threshold, `docs/runtime-architecture.md`) is the
+thread's: `background/thread.rs`'s `OwedCollection` is armed by any
+worker's settle while a collection is owed and nothing is scheduled, and its
+job runs `DEFERRED_COLLECTION_DELAY` later in the realm of the worker that
+settled last, or on the runtime alone when that worker has ended, so a BTS
+terminated inside the delay leaves no runtime on the boot threshold.
 
 **The main-thread `Worker` class is exported by `bobcat-internal`.** It is an
 explicit ESM import, creates a distinct context on the group's existing
@@ -251,7 +258,8 @@ worker runtime, and so does each `<frame>` card it shows.
 
 MTS boot does not await BTS: `ScriptFinished` means MTS boot finished — the
 entry module evaluated, its top-level await settled, and its first flush
-committed. The BTS Worker's state is no part of it, so a BTS entry whose
+committed — and a frame is published, once a painter has bound the view. The
+BTS Worker's state is no part of it, so a BTS entry whose
 top-level await never settles does not keep the view from becoming ready. A BTS
 entry that throws is reported like any worker script: `reportError` in the
 worker realm surfaces it at the `Worker`'s `error` event and as a nonfatal

@@ -3,10 +3,14 @@
 //! Sync`, so the bytes can be parsed on any thread and the nodes built on
 //! the document's ([`build`]: `Document::append_xml`).
 //!
-//! Nothing bounds element nesting before `roxmltree`, which recurses once per
-//! nested element: a document nested deeper than the parsing thread's stack
-//! holds overflows it, which aborts the process (`docs/svg-dom-design.md`,
-//! "Risk: element nesting is not bounded before the XML parse").
+//! Element nesting is bounded after `roxmltree` parses, not before: from
+//! 0.21.2 it parses nested elements in a loop, so the stack it uses does not
+//! grow with the depth, and the walk keeps no element deeper than
+//! [`MAX_NESTING`]. The memory the parse takes is not bounded by the size of
+//! the bytes: `roxmltree` copies the namespace bindings in scope into each
+//! element that declares one, and expands an internal entity at every
+//! reference (`docs/svg-dom-design.md`, "Element nesting is bounded after the
+//! XML parse").
 //!
 //! The walk keeps only what the tree can represent: elements in a namespace
 //! the tree has elements for, attributes in no namespace (and `xml:` and

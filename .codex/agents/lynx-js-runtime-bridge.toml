@@ -51,7 +51,8 @@ sockets and streams themselves are `crates/bobcat-resources`' and
   `Weak` everything inside a task or a realm holds.
 - `crates/bobcat-core/src/main/` — the Lynx main thread. `page.rs` holds
   the view's `Page`: its tasks and what a page adds to the realm driver (the
-  clock sync before an entry's operation, the commit, `ScriptFinished`, the
+  clock sync and the held commit's layout before an entry's operation, the
+  commit, `ScriptFinished`, the
   frame-post acknowledgement in the epilogue and at the end, the `@font-face`
   loads, the JavaScript disposal); `quickjs.rs` is the crate-private
   `ScriptEngine`; `runtime/` is `MainThreadRuntime` and the host module;
@@ -196,16 +197,43 @@ Landed and not to be regressed:
   with the response URL) before completing it, and a Worker's script URL is
   joined in Rust, by URL rules, to the entry URL JavaScript holds and hands to
   `createWorker` (one that does not resolve starts nothing and throws a
-  synchronous `SyntaxError`). The only two things boot waits on are both
-  inside its first `__FlushElementTree`: every listed author sheet, success or
-  failure, mounted in listed order before the document is styled (a failed
-  one is `StartupFailed(Script)` naming it, also where app code settled it
-  first and caught the error: `DocumentSlot` keeps the first failure and
-  throws it from every later settle), then the painter binding. Until
-  the sheets have settled the epilogue's `commit_if_dirty` skips rather than
-  waits, so no frame is published without them.
+  synchronous `SyntaxError`). The only thing boot waits on is inside its
+  first `__FlushElementTree`: every listed author sheet, success or failure,
+  mounted in listed order before the document is styled (a failed one is
+  `StartupFailed(Script)` naming it, also where app code settled it first and
+  caught the error: `DocumentSlot` keeps the first failure and throws it from
+  every later settle). Before a painter binds the view, the flush holds its
+  frame and returns, and `ScriptFinished` follows the first published frame.
+  Until the sheets have settled the epilogue's `commit_if_dirty` skips rather
+  than waits, so no frame is published without them.
   `consume_messages` on `bobcat-workers` never awaits the deliveries it
   queued, because `Terminate` is in band behind them.
+- **Image reports commit at the painter's next frame post.** While a painter
+  has bound the view, an entry entered through `owner::enter_holding` — a
+  burst whose commands are all `ToMain::ImageEvents`, or any component-event
+  delivery — holds its commit when it ran no JavaScript and applied no frame
+  post (`DocumentSlot::commit_if_dirty`, `Published::commit_held`); the
+  `load`/`error` the reports settled run in that delivery, before the frame
+  that shows the image and before the resize, intersection and exposure
+  deliveries the image's box owes (browser and web-core order), unless any
+  entry that cannot hold (for example a timer, a `Settle`, a future's settle
+  or an `@font-face` load) is already queued ahead of that delivery: it lays
+  the document out and commits first (`crates/bobcat-core/docs/painter.md`).
+  Every other entry commits as before, with what was held: one of those that
+  ran JavaScript or applied a frame post, and every entry its caller did not
+  mark as one that may hold, a `Settle` that a sibling view's checkpoint
+  queues included. While a commit is held, script reads the geometry it will
+  show: an entry that cannot hold lays the document out in
+  `before_operation`, and one that may hold before it dispatches a name some
+  listener in the document is registered for (so before it reads the `<svg>`
+  box a `load` carries) or runs a due timer; read-back members still never
+  lay out. The painter wants a frame: a window posts it at its next `vsync`
+  (a window host calls `vsync` while `owes_frame` is true), an offscreen
+  `post_frame` carries it, and `awaits_pictures` posts it itself (`capture`
+  does not wait for it, so a host asks `awaits_pictures` first), each once
+  the last post sent to the attached view was serviced; a painter that lets
+  go of its view lets go of the held commit. An unbound view commits and
+  holds its frame as before.
 - **Only `StartupFailed` and `Panicked` end a view** (`EngineEvent::is_fatal`,
   which `LynxView::pump` ends a view on). Boot imports the entry inside a
   `try`/`catch` that raises what it caught again as an unhandled rejection, so

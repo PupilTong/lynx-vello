@@ -277,3 +277,31 @@ fn text_decorations_propagate_through_nested_boxes() {
         "decorations must not propagate into out-of-flow boxes"
     );
 }
+
+#[test]
+fn an_inline_box_s_edges_paint_no_glyph_and_no_decoration() {
+    let draws = |decoration: &str, class: &str| {
+        let css = format!(
+            ".para {{ display: block; width: 400px; font-family: Ahem; font-size: 20px;
+                      color: black; text-decoration-line: {decoration}; }}
+               .padded {{ padding: 0 30px; margin: 0 -10px; }}"
+        );
+        let mut h = Harness::new(&css);
+        h.doc
+            .dom
+            .register_fonts(terminus::link::FontBlob::from_static(AHEM));
+        let root = h.doc.root;
+        let para = h.doc.el_tag(root, "div", "para");
+        h.doc.text(para, "\u{628}");
+        let span = h.doc.el_tag(para, "span", class);
+        h.doc.text(span, "\u{628}\u{628}");
+        h.doc.text(para, "a");
+        let (draws, _, open) = h.stats();
+        assert_eq!(open, 0);
+        draws
+    };
+    let underlined = draws("underline", "plain");
+    assert!(underlined > draws("none", "plain"));
+    assert_eq!(draws("underline", "padded"), underlined);
+    assert_eq!(draws("none", "padded"), draws("none", "plain"));
+}

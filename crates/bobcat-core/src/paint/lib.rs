@@ -14,6 +14,20 @@
 //! its host for nothing. It sends only the events some listener in the
 //! document is registered for.
 //!
+//! The view's main thread may hold a commit for the next frame post, so that
+//! the image completions of one display frame are one commit. The painter
+//! wants a frame while one is held and posts it at its next vsync rather than
+//! in a draw: a window draws at every wake, and a vsync comes once per
+//! display frame. `awaits_pictures` is true while a commit is held and asks
+//! for its frame, because the frame a capture would read is older than the
+//! document. `capture` reads what the painter adopted and is not refused for
+//! a held commit: a caller that captures between frame posts of its own,
+//! without asking, would otherwise be refused whenever main held a commit in
+//! between. A post is asked for only once the last post to the attached view
+//! was serviced, counted against that view alone: a view counts the posts it
+//! serviced from zero, and a painter moves between views. A held commit is
+//! the attached view's, so a painter that lets go of its view lets go of it.
+//!
 //! Its scroll physics are fixed in `terminus` rather than passed in, and
 //! they are lynx-ui's `useBounce`, so a page that bounces through
 //! `overscroll-behavior: contain-bounce` and one that bounces through that
@@ -30,6 +44,7 @@ mod animation_tests;
 pub(crate) mod canvas_pictures;
 #[cfg(test)]
 mod event_loop_tests;
+mod frame_posts;
 #[cfg(test)]
 mod tests;
 
@@ -51,6 +66,7 @@ use tokio::sync::watch;
 
 pub(crate) use self::canvas_pictures::CanvasPictures;
 use self::canvas_pictures::ViewImages;
+use self::frame_posts::FramePosts;
 use crate::background::WorkerKey;
 use crate::clock::ClockInstant;
 use crate::link::{
@@ -109,7 +125,7 @@ pub struct Painter<P = std::convert::Infallible> {
     seat: Weak<ViewSeat<P>>,
     frames: Option<watch::Receiver<Published>>,
     published: Published,
-    begin_frames_sent: u64,
+    posts: FramePosts,
     reported: PresentReport,
 }
 
@@ -175,6 +191,7 @@ impl Painter {
         let mut painter = Self::without_output(width, height, 1.0);
         painter.seat = Rc::downgrade(&seat);
         painter.frames = Some(frame_receiver);
+        painter.posts.attach(0);
         let registry = Arc::clone(&seat.registry);
         (
             painter,
@@ -222,7 +239,7 @@ impl<P: FrameWriter + 'static> Painter<P> {
             seat: Weak::new(),
             frames: None,
             published: Published::default(),
-            begin_frames_sent: 0,
+            posts: FramePosts::new(),
             reported: PresentReport::default(),
         }
     }
@@ -247,12 +264,11 @@ impl<P: FrameWriter + 'static> Painter<P> {
             return Err(EngineError::PainterAttached);
         }
         let frames = view.frames();
-        self.begin_frames_sent = self
-            .begin_frames_sent
-            .max(frames.borrow().begin_frame_serviced);
+        let serviced = frames.borrow().begin_frame_serviced;
         self.seat = Rc::downgrade(view.seat());
         self.frames = Some(frames);
         self.forget_view();
+        self.posts.attach(serviced);
         self.core.forget_target();
         self.core.rebase_clock(view.timeline_epoch());
         self.bind_metrics();
@@ -272,6 +288,7 @@ impl<P: FrameWriter + 'static> Painter<P> {
         }
         self.seat = Weak::new();
         self.forget_view();
+        self.posts.release();
     }
 
     #[must_use]
@@ -388,6 +405,7 @@ impl<P: FrameWriter + 'static> Painter<P> {
             return;
         }
         self.published = latest;
+        self.posts.observe(self.published.commit_held);
         if seat.is_none() {
             self.release_seat();
         }
@@ -396,6 +414,8 @@ impl<P: FrameWriter + 'static> Painter<P> {
     fn release_seat(&mut self) {
         self.seat = Weak::new();
         self.frames = None;
+        self.published.commit_held = false;
+        self.posts.release();
     }
 
     fn send(&mut self, now: f64, command: ToMain) {
@@ -424,15 +444,17 @@ impl<P: FrameWriter + 'static> Painter<P> {
         self.core.frame()
     }
 
-    fn frame_demand_pending(&self) -> bool {
-        self.seat
-            .upgrade()
-            .is_some_and(|seat| seat.frame_demand.borrow_mut().is_pending())
+    fn frame_wanted(&self) -> bool {
+        self.posts.commit_held()
+            || self
+                .seat
+                .upgrade()
+                .is_some_and(|seat| seat.frame_demand.borrow_mut().is_pending())
     }
 
     #[must_use]
     pub fn is_animating(&self) -> bool {
-        self.is_attached() && self.core.is_animating(|| self.frame_demand_pending())
+        self.is_attached() && self.core.is_animating(|| self.frame_wanted())
     }
 
     #[allow(
@@ -552,7 +574,18 @@ impl<P: FrameWriter + 'static> Painter<P> {
     pub fn vsync(&mut self) {
         self.poll_link();
         if !self.core.has_failed() && !self.core.is_occluded() {
-            self.deliver_vsync(self.core.now_seconds());
+            let now = self.core.now_seconds();
+            self.deliver_vsync(now);
+            self.post_held_commit(now);
+        }
+    }
+
+    fn post_held_commit(&mut self, now: f64) {
+        if self
+            .posts
+            .held_commit_due(self.published.begin_frame_serviced)
+        {
+            let _ = self.begin_frame(now, true);
         }
     }
 
@@ -574,14 +607,12 @@ impl<P: FrameWriter + 'static> Painter<P> {
             return None;
         }
         let fence = seat.commands.sent();
-        let post = (main_ticks_due || always).then(|| {
-            self.begin_frames_sent += 1;
-            FramePost {
-                now,
-                seq: self.begin_frames_sent,
-                fence,
-            }
-        });
+        let post = if main_ticks_due || always {
+            self.posts.post()
+        } else {
+            None
+        }
+        .map(|seq| FramePost { now, seq, fence });
         self.publish_scroll(now, post);
         post.map(|post| post.seq)
     }
@@ -622,12 +653,16 @@ impl<P: FrameWriter + 'static> Painter<P> {
 
     pub fn awaits_pictures(&mut self) -> bool {
         self.poll_link();
+        if self.posts.commit_held() {
+            self.post_held_commit(self.core.now_seconds());
+            return true;
+        }
         self.core.awaits_pictures()
     }
 
     #[must_use]
     pub fn owes_frame(&self) -> bool {
-        self.is_attached() && self.core.owes_frame(|| self.frame_demand_pending())
+        self.is_attached() && self.core.owes_frame(|| self.frame_wanted())
     }
 
     #[cfg(test)]

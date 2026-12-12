@@ -21,7 +21,8 @@ same `Rc<RefCell<DocumentSlot>>`, `ViewOutbox` and thread, through the same
 `Worker` members over a worker owner of its own, and it has no
 `bobcat-internal:native-modules`. `createPage` and
 `flushElementTree` are the same code in every realm (a child's flush may
-park for the listed sheets and the painter binding as the page's would).
+park for the listed sheets as the page's would, and holds its frame while no
+painter has bound the view).
 Node ids are document-global and each realm's `bobcat:element` has its own
 handle table; a child's `__CreatePage` answers the page root
 `__BobcatUsePageRoot(nodeId)` chose, a handle held by the module and never
@@ -42,9 +43,10 @@ named shadow root (`style::add_*_to_shadow`, no listed sheet settled) or, with
 no second argument, on the document after the listed sheets.
 `closeRealm()` sets the calling child's `retired` (the page realm's throws
 `the page realm cannot close itself`), so the release step frees it whoever
-refers to it; after it, the child's `dropElement` answers `undefined` without
-looking, because its handles' finalizers may still run before the realm goes
-and name nodes `resetFrame` already freed. `dropElement` of a frame host does
+refers to it; after it, the child's `dropElement` and `releaseElement`
+answer `undefined` without looking, because its handles' finalizers and its
+list batches may still run before the realm goes and name nodes `resetFrame`
+already freed. `dropElement` of a frame host does
 nothing frame-specific: its shadow tree goes with it. Nodes a closed child
 created and never attached stay until the view ends. A child's event
 registrations are filed in `terminus`'s listener table under its

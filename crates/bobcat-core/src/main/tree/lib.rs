@@ -71,6 +71,7 @@ pub(crate) use self::frame::{MAX_FRAME_DEPTH, frame_depth, nested_page, reset_fr
 pub(crate) use self::image_sources::{
     ImageOutcome, ImageSources, START_PLAY_EVENT, apply_image_events,
 };
+pub(crate) use self::list::{insert_placeholders, is_empty_placeholder};
 pub(crate) use self::lynx_svg::is_svg;
 pub(crate) use self::scroll_container::relevance_span;
 pub(crate) use self::swiper::Autoplays;

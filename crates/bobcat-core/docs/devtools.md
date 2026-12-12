@@ -254,7 +254,7 @@ they run no script.
 
 | Site | Feature on, nothing attached | Attached |
 | --- | --- | --- |
-| `DocumentSlot::commit_flush`, right after its first `commit()`; `commit_if_dirty`, right after `commit()` in the `needs_render` branch → `devtools_document_changed` → `dom::document_changed` | one `Option` check (`DocumentSlot::devtools`) | the `Weak` upgrade, a `try_borrow_mut` of the DOM state, and the comparison of "Changes" below, which runs only while `DOM` is enabled and a document was sent, and visits only the nodes noted since the last one |
+| `DocumentSlot::commit_frame`, right after its `commit()`, which makes every commit of `commit_flush` and of `commit_if_dirty`'s `needs_render` branch → `devtools_document_changed` → `dom::document_changed` | one `Option` check (`DocumentSlot::devtools`) | the `Weak` upgrade, a `try_borrow_mut` of the DOM state, and the comparison of "Changes" below, which runs only while `DOM` is enabled and a document was sent, and visits only the nodes noted since the last one |
 | start of every page message job → the same function | no job runs | the same |
 | the seven places where `terminus` changes a node's children, attributes, text or shadow root → `TreeArenas::note_touched` (`crates/terminus/src/tree/arena.rs`) | one `Option` check (`TreeArenas::touched`) | the same until `DOM.getDocument`; from then until `DOM.disable` or the detach, the node's id pushed to a list, unless it equals the last id pushed |
 | `MainThreadRuntime::deliver_input_event` entry → `devtools_takes_input` → `overlay::input_event`; `true` returns with no delivery | one `Option` check (`MainThreadRuntime::devtools`) | inspect mode off: the `Option` check, `try_borrow_mut` of the overlay agent and of the document slot, and one `Option` check in `OverlayAgent::input_event`, which answers `false` |
@@ -265,9 +265,6 @@ they run no script.
 | `WorkerOwner::start` (after the `Start` send succeeded, before `live.insert`) → `AutoAttach::worker_started` | one `RefCell` borrow and `Option` check | after `Target.setAutoAttach`: the announcement |
 | `WorkerOwner::terminate`, `WorkerOwner::forget` → `AutoAttach::worker_ended` | one `RefCell` borrow and `Option` check | after `Target.setAutoAttach`: the announcement |
 | the paint walk (`walk_within`, `crates/terminus/src/paint/walker.rs`) | one `Option` check (`Document::node_highlight`) | with a highlight set: the scan for the node's `ElementBox` item and up to four fills |
-
-`commit_flush`'s second `commit()`, made at boot after the painter binding
-while the job is parked on it, is not followed by the DOM hook.
 
 Nothing is added to the Element PAPI, the realm epilogue, `LynxView::pump`,
 `ViewNotice`, `EngineEvent` or the `Painter`; tree mutation gets the `Option`

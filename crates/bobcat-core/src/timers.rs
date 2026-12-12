@@ -205,13 +205,14 @@ pub(crate) fn run_due_timers(
     engine: &ScriptEngine,
     js_runtime: &mut ScriptRuntime,
     timers: &TimerState,
+    now: ClockInstant,
 ) -> Option<Vec<ScriptError>> {
     let due = {
         let mut schedule = timers.schedule.borrow_mut();
         if !schedule.is_armed() {
             return None;
         }
-        schedule.take_due(ClockInstant::now())
+        schedule.take_due(now)
     };
     if due.is_empty() {
         return None;

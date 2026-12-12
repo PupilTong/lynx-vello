@@ -11,7 +11,7 @@ use crate::main::tree::{
     new_document,
 };
 use crate::resource::SourceRequest;
-use crate::test_support::TestViewSpec;
+use crate::test_support::{TestEngine, TestViewSpec};
 use crate::view::{EngineEvent, EventRequester, FrameSize, NoWakeup};
 
 fn document() -> LynxDocument {
@@ -98,6 +98,192 @@ fn worker_frame_demand_notifies_only_that_worker_and_does_not_keep_it_alive() {
         worker.try_recv(),
         Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)
     ));
+}
+
+#[test]
+fn a_held_commit_is_wanted_and_the_next_vsync_posts_its_frame() {
+    let (mut painter, mut main) = detached();
+    painter.vsync();
+    assert!(
+        main.commands.try_recv().is_err(),
+        "with nothing held a vsync posts nothing"
+    );
+
+    main.outbox.set_commit_held(true);
+    painter.pump().unwrap();
+    assert!(painter.is_animating(), "the frame the commit waits for");
+    painter.vsync();
+    assert_eq!(markers(&mut main), 1);
+    let seq = take(&main).1.expect("the vsync posted a frame").seq;
+    painter.vsync();
+    assert_eq!(markers(&mut main), 0, "one post answers one held commit");
+    assert!(take(&main).1.is_none());
+
+    main.outbox.begin_frame_serviced(seq);
+    main.outbox.publish_frame(document().commit());
+    painter.pump().unwrap();
+    assert!(!painter.is_animating(), "the commit was published");
+    painter.vsync();
+    assert_eq!(markers(&mut main), 0);
+    assert!(take(&main).1.is_none());
+}
+
+#[test]
+fn an_occluded_painter_posts_no_frame_for_a_held_commit_until_it_is_shown() {
+    let (mut painter, mut main) = detached();
+    main.outbox.set_commit_held(true);
+    painter.set_occluded(true);
+    painter.vsync();
+    assert_eq!(
+        markers(&mut main),
+        0,
+        "an occluded painter's vsync posts nothing"
+    );
+    assert!(take(&main).1.is_none());
+
+    painter.set_occluded(false);
+    painter.vsync();
+    assert_eq!(markers(&mut main), 1);
+    assert!(
+        take(&main).1.is_some(),
+        "the first vsync once shown posts the frame the held commit waits for"
+    );
+}
+
+#[test]
+fn a_capture_waits_for_a_held_commit_and_asks_for_its_frame() {
+    let (mut painter, mut main) = detached();
+    main.outbox.publish_frame(document().commit());
+    assert!(!painter.awaits_pictures());
+
+    main.outbox.set_commit_held(true);
+    assert!(
+        painter.awaits_pictures(),
+        "the frame a capture would read is older than the document"
+    );
+    assert_eq!(markers(&mut main), 1, "so the painter asks for a frame");
+    let seq = take(&main).1.expect("a frame was posted").seq;
+    assert!(painter.awaits_pictures());
+    assert_eq!(markers(&mut main), 0, "and asks once");
+
+    main.outbox.begin_frame_serviced(seq);
+    main.outbox.publish_frame(document().commit());
+    assert!(!painter.awaits_pictures());
+}
+
+#[test]
+fn a_painter_whose_view_is_gone_awaits_no_held_commit() {
+    let (mut painter, main) = detached();
+    main.outbox.publish_frame(document().commit());
+    main.outbox.set_commit_held(true);
+    assert!(painter.awaits_pictures());
+
+    drop(main);
+    assert!(
+        !painter.awaits_pictures(),
+        "no frame post can commit what a view that is gone held"
+    );
+    assert!(!painter.is_animating());
+}
+
+const STILL_IMAGE_PAGE: &str = r"
+    globalThis.renderPage = function () {
+      const page = __CreatePage('card', 0);
+      const image = __CreateImage(0);
+      __SetAttribute(image, 'auto-size', 'true');
+      __SetAttribute(image, 'src', 'app:///a.png');
+      __AppendElement(page, image);
+    };
+    ";
+
+fn committed(engine: &mut TestEngine) -> u64 {
+    engine
+        .published_frame()
+        .map(|frame| frame.commit_id())
+        .expect("boot published a frame")
+}
+
+fn hold_image_report(engine: &mut TestEngine) {
+    engine.images.loaded("app:///a.png", 40, 20);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !engine.is_animating() {
+        let _ = engine.pump();
+        assert!(Instant::now() < deadline, "the report never reached main");
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn a_still_offscreen_page_commits_held_image_reports_at_its_next_posted_frame() {
+    let mut engine = TestViewSpec::new(STILL_IMAGE_PAGE)
+        .offscreen(320.0, 240.0)
+        .boot();
+    engine.wait_out_boot_entries();
+    let booted = committed(&mut engine);
+    assert!(!engine.is_animating(), "nothing on the page moves");
+
+    hold_image_report(&mut engine);
+    assert_eq!(committed(&mut engine), booted, "held for the next frame");
+
+    engine.tick(false).expect("the frame draws");
+    assert_eq!(committed(&mut engine), booted + 1);
+    let _ = engine.pump();
+    assert!(!engine.is_animating());
+}
+
+#[test]
+fn a_painter_moved_to_another_view_posts_the_frame_a_held_commit_waits_for() {
+    let mut first = TestViewSpec::new(STILL_IMAGE_PAGE)
+        .offscreen(320.0, 240.0)
+        .boot();
+    for _ in 0..3 {
+        first.tick(false).expect("the frame draws");
+    }
+    let mut second = TestViewSpec::new(STILL_IMAGE_PAGE)
+        .offscreen(320.0, 240.0)
+        .boot();
+    second.wait_out_boot_entries();
+    first.painter.detach();
+    second.painter.detach();
+    std::mem::swap(&mut first.painter, &mut second.painter);
+    drop(first);
+    second
+        .painter
+        .resize(300.0, 240.0, 1.0)
+        .expect("the moved painter resizes");
+    second
+        .painter
+        .attach(&second.view)
+        .expect("the painter moves to the second view");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while second
+        .published_frame()
+        .is_none_or(|frame| frame.viewport().width.to_bits() != 300.0_f32.to_bits())
+    {
+        let _ = second.pump();
+        assert!(
+            Instant::now() < deadline,
+            "the binding's entry never committed"
+        );
+        std::thread::yield_now();
+    }
+    let bound = committed(&mut second);
+
+    hold_image_report(&mut second);
+    assert_eq!(committed(&mut second), bound, "held for the next frame");
+    second.painter.vsync();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while committed(&mut second) == bound {
+        let _ = second.pump();
+        assert!(
+            Instant::now() < deadline,
+            "the vsync never posted the frame the held commit waits for"
+        );
+        std::thread::yield_now();
+    }
+    assert_eq!(committed(&mut second), bound + 1);
+    let _ = second.pump();
+    assert!(!second.is_animating());
 }
 
 #[test]

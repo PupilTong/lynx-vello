@@ -115,6 +115,7 @@ mod implementation {
         pub max_stack_size: Option<usize>,
         pub execution_timeout: Option<Duration>,
         pub strip_source: bool,
+        pub gc_threshold: Option<usize>,
     }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1288,6 +1289,9 @@ mod implementation {
                 if options.strip_source {
                     ffi::qjs_runtime_set_strip_info(raw.as_ptr(), JS_STRIP_SOURCE);
                 }
+                if let Some(threshold) = options.gc_threshold {
+                    ffi::qjs_runtime_set_gc_threshold(raw.as_ptr(), threshold);
+                }
                 let interrupt = Rc::new(InterruptState::new(options.execution_timeout));
                 ffi::qjs_runtime_set_interrupt_handler(
                     raw.as_ptr(),
@@ -1462,6 +1466,10 @@ mod implementation {
             unsafe { ffi::qjs_runtime_run_gc(self.inner.rt().as_ptr()) };
             self.inner.reclaim();
             self.inner.hosts.trim_return_bytes();
+        }
+
+        pub fn set_gc_threshold(&mut self, threshold: usize) {
+            unsafe { ffi::qjs_runtime_set_gc_threshold(self.inner.rt().as_ptr(), threshold) };
         }
 
         #[must_use]
@@ -1952,8 +1960,9 @@ mod implementation {
                 };
                 let cached_kind = cached_kind.as_raw();
                 // SAFETY: the out-parameter is the shim's, valid for this
-                // call; the buffers it borrows are parked here until the next
-                // load, which the shim starts only after it has read them.
+                // call; the buffers it borrows stay parked here at least
+                // until the shim's release call (`require_release`), and the
+                // shim reads none of them after it.
                 unsafe {
                     (*source).url = parked.url.as_ptr();
                     (*source).text = body.0;
@@ -1969,12 +1978,29 @@ mod implementation {
             Err(message) => {
                 parked.error = CString::new(format!("cannot load '{url}': {message}"))
                     .unwrap_or_else(|_| c"the require loader failed".to_owned());
-                // SAFETY: as above.
+                // SAFETY: the out-parameter is the shim's, valid for this
+                // call; the message stays parked here until the next failed
+                // load, and the shim copies it before it calls a loader again.
                 unsafe {
                     (*source).error = parked.error.as_ptr();
                 }
                 -1
             }
+        }
+    }
+
+    unsafe extern "C" fn require_release(opaque: *mut c_void) {
+        // SAFETY: the shim calls this on this context's owner thread, once
+        // for each successful answer of `require_load` and never after a
+        // failed one, whose loader may have dropped the last handle, and
+        // before anything of the loaded file runs: no host code has run
+        // since that answer, so the allocation `require_load` found alive on
+        // its success arm is alive still.
+        let context = unsafe { &*opaque.cast::<ContextInner>().cast_const() };
+        if let Ok(mut parked) = context.required.try_borrow_mut() {
+            parked.text = None;
+            parked.module = None;
+            parked.cached = Vec::new();
         }
     }
 
@@ -2460,6 +2486,7 @@ mod implementation {
                     module_name.as_ptr(),
                     export_name.as_ptr(),
                     require_load,
+                    require_release,
                     Rc::as_ptr(&self.inner).cast_mut().cast(),
                 )
             };
@@ -3415,6 +3442,27 @@ mod implementation {
                 after.array_count > before.array_count,
                 "{before:?} {after:?}"
             );
+        }
+
+        #[test]
+        fn the_gc_threshold_is_the_heap_size_an_allocation_collects_at() {
+            let mut runtime = Runtime::with_options(RuntimeOptions {
+                gc_threshold: Some(usize::MAX),
+                ..RuntimeOptions::default()
+            })
+            .expect("runtime should initialize");
+            let realm = runtime.create_context().expect("realm should initialize");
+            let run = |source: &str| {
+                realm
+                    .evaluate(EvalSource::new(source), EvalOptions::default())
+                    .map(drop)
+                    .expect("the script runs");
+            };
+            run("{ const cycle = {}; cycle.self = cycle; globalThis.ref = new WeakRef(cycle); }");
+            run("for (let i = 0; i < 100000; i += 1) ({ i });
+                 if (ref.deref() === undefined) throw Error('collected above the threshold');");
+            runtime.set_gc_threshold(0);
+            run("({}); if (ref.deref() !== undefined) throw Error('not collected');");
         }
 
         fn timed_realm() -> (Runtime, Context) {
@@ -6956,6 +7004,91 @@ mod implementation {
             assert!(realm.take_compiled().is_none());
         }
 
+        fn lent_bytes(context: &ContextInner) -> usize {
+            let parked = context.required.borrow();
+            parked.text.as_ref().map_or(0, |text| text.len())
+                + parked
+                    .module
+                    .as_ref()
+                    .map_or(0, |module| module.payload().len())
+                + parked.cached.capacity()
+        }
+
+        fn lending_realm(host: CodeHost, script: &str) -> (Runtime, Context) {
+            let (mut runtime, mut realm, _host) = code_loader_realm(host);
+            let inner = Rc::downgrade(&realm.inner);
+            realm
+                .define_global_function("lent", 0, move |_| {
+                    let bytes = inner.upgrade().map_or(0, |inner| lent_bytes(&inner));
+                    Ok(HostValue::Number(f64::from(
+                        u32::try_from(bytes).unwrap_or(u32::MAX),
+                    )))
+                })
+                .unwrap();
+            run_code_script(&mut runtime, &mut realm, script).unwrap();
+            (runtime, realm)
+        }
+
+        #[test]
+        fn a_realm_holds_nothing_a_cached_load_lent_once_the_load_has_read_it() {
+            const SCRIPT: &str = "const json = loadModuleSync('app:///data.json', 'exports');\n\
+                 const lib = loadModuleSync('app:///lib.cjs', 'exports, module');\n\
+                 globalThis.lentAfterWrapper = lent();\n\
+                 const module = { exports: {} };\n\
+                 lib.value(module.exports, module);\n\
+                 const main = loadModuleSync('app:///main.mjs', 'exports');\n\
+                 globalThis.report = [json.value.answer, lib.kind, module.exports.answer,\n\
+                   main.kind, main.value.seen, lentAfterWrapper, lentInDep, lentInMain].join('|');";
+            let host = || {
+                CodeHost::capturing()
+                    .file("app:///data.json", "{\"answer\": 42}", RequiredKind::Json)
+                    .file(
+                        "app:///lib.cjs",
+                        "module.exports.answer = 42;",
+                        RequiredKind::CommonJs,
+                    )
+                    .module(
+                        "app:///dep.mjs",
+                        "globalThis.lentInDep = lent();\nexport const dep = 1;",
+                    )
+                    .module(
+                        "app:///main.mjs",
+                        "import { dep } from 'app:///dep.mjs';\n\
+                         globalThis.lentInMain = lent();\nexport const seen = dep;",
+                    )
+            };
+
+            let (_runtime, first) = lending_realm(host(), SCRIPT);
+            assert_eq!(
+                global_text(&first, "globalThis.report"),
+                "42|commonjs|42|module|1|0|0|0"
+            );
+            assert_eq!(lent_bytes(&first.inner), 0);
+            let compiled = take_all_compiled(&first);
+            assert_eq!(compiled.len(), 3);
+
+            let mut cached_host = host();
+            for capture in &compiled {
+                let kind = match capture.kind {
+                    CompiledKind::Module => RequiredKind::Module,
+                    CompiledKind::CommonJs { .. } => RequiredKind::CommonJs,
+                };
+                cached_host
+                    .cached
+                    .insert(capture.name.clone(), (kind, capture.bytecode.clone()));
+            }
+            let (_runtime, second) = lending_realm(cached_host, SCRIPT);
+            assert!(
+                second.take_compiled().is_none(),
+                "every file was read from its bytecode"
+            );
+            assert_eq!(
+                global_text(&second, "globalThis.report"),
+                "42|commonjs|42|module|1|0|0|0"
+            );
+            assert_eq!(lent_bytes(&second.inner), 0);
+        }
+
         #[test]
         fn interned_member_names_serve_every_realm_on_a_runtime() {
             let (runtime, first) = runtime_and_realm();
@@ -9069,3 +9202,5 @@ pub use implementation::{
     StructuredClone, TransferredBytes, TransferredClone, Value, ValueKind, bytecode_engine_id,
     frame_bytecode, is_framed_bytecode,
 };
+
+pub const TOP_LEVEL_FUNCTION_SOURCE_UNUSED: &str = env!("QJS_TOP_LEVEL_FUNCTION_SOURCE_UNUSED");

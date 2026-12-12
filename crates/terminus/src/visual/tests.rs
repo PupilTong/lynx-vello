@@ -146,7 +146,7 @@ fn hoisted_scroll_content_keeps_its_scrollers_clip_and_space() {
         .expect("the content paints");
     let clip = &frame.clips()[item.clip.get().expect("the content is clipped")];
     assert_eq!(clip.node, scroller, "the scroller's scrollport cuts it");
-    let space = item.space.expect("the content rides a space");
+    let space = item.space.get_u32().expect("the content rides a space");
     assert!(
         matches!(
             frame.spaces()[space as usize].kind,
@@ -1868,19 +1868,31 @@ fn a_warm_build_produces_the_paint_order_a_cold_build_produces() {
 }
 
 #[test]
-fn a_frame_held_elsewhere_is_reclaimed_one_retirement_late() {
+fn a_frame_held_elsewhere_is_reclaimed_by_the_next_build() {
     let (mut h, scroller) = reuse_harness();
     h.doc.dom.render();
     let mut published = h.doc.dom.committed_frame();
-    for round in [true, false, true, false] {
+    let mut items = Vec::new();
+    for round in [true, false, true, false, true, false] {
         nudge(&mut h.doc.dom, scroller, round);
         h.doc.dom.render();
         published = h.doc.dom.committed_frame();
+        let frame = published
+            .as_ref()
+            .expect("a rendered document retains its frame");
+        items.push(frame.order.items().as_ptr());
     }
     let _ = published;
-    assert!(
-        h.doc.dom.paint_storage_capacities()[8] > 0,
-        "a frame retired while published must still come back as spare storage",
+    assert_eq!(
+        items[2..],
+        items[..items.len() - 2],
+        "each build must reuse the storage of the frame the previous commit retired, \
+         once its reader let go",
+    );
+    assert_eq!(
+        h.doc.dom.paint_storage_capacities()[8],
+        0,
+        "the build took the reclaimed storage, so none is left spare at rest",
     );
 }
 
@@ -2598,7 +2610,7 @@ fn a_box_and_its_clip_ride_the_box_space_and_its_content_the_content_space() {
             .items()
             .iter()
             .find(|item| item.node == node && item.kind == PaintItemKind::ElementBox)
-            .map(|item| (item.space, item.slot))
+            .map(|item| (item.space.get_u32(), item.slot.get_u32()))
             .expect("the node paints a box")
     };
     assert_eq!(
@@ -3345,7 +3357,7 @@ fn a_top_layer_element_escapes_its_ancestors_group_clip_and_transform() {
     let index = element_index(&paint, dialog);
     let item = &paint.items()[index];
     assert_eq!(item.clip.get(), None, "no ancestor clip chain");
-    assert_eq!(item.space, None, "no ancestor space");
+    assert_eq!(item.space.get_u32(), None, "no ancestor space");
     assert_eq!(
         paint.matrix(item.transform),
         euclid::default::Transform3D::identity(),
@@ -3571,7 +3583,7 @@ fn a_top_layer_element_ignores_its_ancestors_scroll_offset() {
         .scroll_to(scroller, euclid::default::Vector2D::new(0.0, 300.0));
     let paint = h.paint();
     let item = &paint.items()[element_index(&paint, dialog)];
-    assert_eq!(item.space, None);
+    assert_eq!(item.space.get_u32(), None);
     assert_eq!(
         paint.matrix(item.transform),
         euclid::default::Transform3D::translation(300.0, 100.0, 0.0)
@@ -4518,4 +4530,125 @@ fn spatial_chunks_match_naive_scan_across_220_items_and_mixed_spaces() {
             );
         }
     }
+}
+
+fn empty_auto_rows(overflow: &str) -> (Harness, Vec<NodeId>) {
+    let mut h = Harness::new(&format!(
+        "page {{ display: flex; width: 200px; height: 100px; }}
+         .scroller {{ display: flex; flex-direction: column; overflow: scroll;
+                      width: 200px; height: 100px; }}
+         .row {{ display: flex; flex-shrink: 0; overflow: {overflow};
+                 contain: size layout paint; content-visibility: auto;
+                 contain-intrinsic-size: none 50px; background-color: rgb(0, 128, 0); }}"
+    ));
+    let scroller = h.el(h.root(), "view.scroller");
+    let rows = (0..10).map(|_| h.el(scroller, "view.row")).collect();
+    (h, rows)
+}
+
+#[test]
+fn a_flip_skipping_cannot_change_is_queued_without_another_pass() {
+    use crate::render::image::NoImages;
+    use crate::visual::frame_builds_during;
+
+    let (mut kept, rows) = empty_auto_rows("clip");
+    let (mut rebuilt, control) = empty_auto_rows("visible");
+    assert_eq!(
+        frame_builds_during(|| assert!(kept.doc.dom.render())),
+        1,
+        "every flip is of an empty box its own containment sizes, so the first build stands",
+    );
+    assert_eq!(
+        frame_builds_during(|| assert!(rebuilt.doc.dom.render())),
+        2,
+        "a visible overflow could show a content box skipping changes, so its flips cost a pass",
+    );
+
+    let changes = |h: &mut Harness, rows: &[NodeId]| -> Vec<(usize, bool)> {
+        h.doc
+            .dom
+            .take_content_visibility_changes()
+            .into_iter()
+            .map(|change| {
+                let row = rows.iter().position(|&row| row == change.node);
+                (row.expect("only rows change"), change.skipped)
+            })
+            .collect()
+    };
+    let revealed: Vec<_> = (0..=4).map(|row| (row, false)).collect();
+    assert_eq!(changes(&mut kept, &rows), revealed);
+    assert_eq!(changes(&mut rebuilt, &control), revealed);
+
+    let rect = |h: &Harness, id: NodeId| {
+        let layout = h.doc.dom.rounded_layout(id).expect("a live row");
+        (layout.location, layout.size)
+    };
+    for (&row, &other) in rows.iter().zip(&control) {
+        assert_eq!(rect(&kept, row), rect(&rebuilt, other));
+    }
+    let probes: Vec<_> = (0..20_u8)
+        .map(|step| Point2D::new(100.0, 2.5 + 5.0 * f32::from(step)))
+        .collect();
+    let hits = |h: &Harness, rows: &[NodeId]| -> Vec<Vec<Option<usize>>> {
+        probes
+            .iter()
+            .map(|&point| {
+                h.doc
+                    .dom
+                    .elements_from_point(point)
+                    .iter()
+                    .map(|hit| rows.iter().position(|row| row == hit))
+                    .collect()
+            })
+            .collect()
+    };
+    assert_eq!(hits(&kept, &rows), hits(&rebuilt, &control));
+    crate::paint::equivalence::assert_scenes_identical(
+        &kept.doc.dom.scene(&NoImages),
+        &rebuilt.doc.dom.scene(&NoImages),
+    );
+}
+
+#[test]
+fn a_flip_back_to_a_remembered_size_still_costs_a_pass() {
+    let mut h = Harness::new(
+        "page { display: flex; width: 200px; height: 100px; }
+         .scroller { display: flex; flex-direction: column; overflow: scroll;
+                     width: 200px; height: 100px; }
+         .row { display: flex; flex-shrink: 0; overflow: clip;
+                content-visibility: auto; contain-intrinsic-size: none 50px; }
+         .contained { contain: size layout paint; }
+         .tall { display: flex; flex-shrink: 0; height: 500px; }",
+    );
+    let scroller = h.el(h.root(), "view.scroller");
+    let row = h.el(scroller, "view.row");
+    h.el(scroller, "view.tall");
+    let height = |h: &Harness| {
+        h.doc
+            .dom
+            .rounded_layout(row)
+            .expect("a live row")
+            .size
+            .height
+    };
+    assert!(h.doc.dom.render());
+    assert_eq!(
+        height(&h),
+        0.0,
+        "relevant, empty and not size-contained, it remembers a height of 0",
+    );
+
+    h.doc.add_class(row, "contained");
+    assert!(h.doc.dom.render());
+    assert_eq!(height(&h), 50.0, "size-contained and relevant: the length");
+
+    h.doc
+        .dom
+        .scroll_to(scroller, euclid::default::Vector2D::new(0.0, 450.0));
+    assert!(h.doc.dom.render());
+    assert_eq!(
+        height(&h),
+        0.0,
+        "skipping, `auto` takes the remembered 0, so this flip had to lay the row out again",
+    );
 }

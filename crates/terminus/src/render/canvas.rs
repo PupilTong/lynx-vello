@@ -953,7 +953,7 @@ mod tests {
         ImageQuality, ImageSampler,
     };
     use crate::render::gpu::SharedGpu;
-    use crate::render::sparse::{BitmapLeases, SharedRaster};
+    use crate::render::sparse::BitmapLeases;
 
     const RED: [u8; 4] = [255, 0, 0, 255];
     const CLEAR: [u8; 4] = [0; 4];
@@ -1216,7 +1216,7 @@ mod tests {
 
     #[test]
     fn a_bitmap_is_bound_under_its_reserved_id_on_a_miss_and_on_a_hit() {
-        let gpu = SharedGpu::private(SharedRaster::new);
+        let gpu = SharedGpu::private();
         let uploads = BitmapLeases::new(&gpu);
         let mut surface = Surface::on(&gpu, W, H);
         let image = bitmap(2, &[RED, [0, 0, 255, 255], [0, 255, 0, 255], [255; 4]]);

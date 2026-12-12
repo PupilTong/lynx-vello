@@ -7,14 +7,17 @@
 //! the list gets here. A plain clip is intersected into strips with no layer
 //! texture unless the list marked it isolated because a blend opens inside
 //! it. Every [`SparseBackend`] routes eligible glyph runs through `vello_gpu`'s
-//! `glifo` glyph atlas with a mobile-sized [`AtlasConfig`] (`1024×1024` pages,
+//! `glifo` glyph atlas with a mobile-sized [`AtlasConfig`] (`512×512` pages,
 //! lazily allocated with `initial_atlas_count: 0`, capped at
-//! [`MAX_GLYPH_ATLAS_PAGES`]). Fonts with `sbix`/`CBDT` bitmap strikes,
-//! [`ColorGlyphs::Mask`] runs on `COLR` fonts, skewed (including synthetic
-//! oblique), rotated, mirrored, or non-uniformly-scaled transforms, large
-//! (`> 128 ppem`) or uncacheable fallbacks, and device-free replays
-//! (`StripScene` and [`canvas::encode`]) use [`Glyphs`] and [`GlyphScene`]
-//! with `glifo`'s outline cache kept across renders.
+//! [`MAX_GLYPH_ATLAS_PAGES`]). A page is allocated whole at the first glyph
+//! cached on it, so a small page keeps the memory of a target with little text
+//! small; a glyph too large for a page draws as an outline. Fonts with
+//! `sbix`/`CBDT` bitmap strikes, [`ColorGlyphs::Mask`] runs on `COLR` fonts,
+//! skewed (including synthetic oblique), rotated, mirrored, or
+//! non-uniformly-scaled transforms, large (`> 128 ppem`) or uncacheable
+//! fallbacks, and device-free replays (`StripScene` and [`canvas::encode`]) use
+//! [`Glyphs`] and [`GlyphScene`] with `glifo`'s outline cache kept across
+//! renders.
 //!
 //! A PNG bitmap glyph (`sbix`, `CBDT`) is drawn as a bitmap because
 //! `vello_gpu` draws no pixmap image; its pixels are kept across renders
@@ -24,7 +27,13 @@
 //! `(Renderer, Resources)` pair from [`SharedRaster`]'s per-format pool
 //! (returned on drop), so both replay (including glyph-atlas caching) and
 //! render execute lock-free on the target's thread without serializing
-//! concurrent offscreen captures or windows.
+//! concurrent offscreen captures or windows. A pair compiles its shaders for
+//! one target format, so a target renders everything in its own format: its
+//! frames, its bakes and its captures. The pool starts empty and a target
+//! checks out its pair when it is built, so no renderer is built in a window's
+//! first draw, a window builds no second one for its bakes, and no format a
+//! process never draws is compiled. The premultiply pass is built at the first
+//! straight-alpha upload, which premultiplied pixels never need.
 
 #![allow(
     clippy::cast_possible_truncation,
@@ -37,7 +46,7 @@ pub(super) mod canvas;
 
 use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use glifo::{
@@ -52,7 +61,8 @@ use vello_gpu::filter_effects::{EdgeMode, Filter, FilterPrimitive};
 use vello_gpu::{
     AtlasConfig, ClearSettings, Image, ImageSource, LayersConfig, MemorySettings, PaintType,
     Pixmap, RectU16, RenderOptions, RenderSettings, RenderTarget, RenderTargetConfig, Renderer,
-    Resources, Scene, SizeU16, TargetInit, TextureBindings, TextureId, TextureRegion, Tint,
+    ResetOptions, Resources, Scene, SizeU16, TargetInit, TextureBindings, TextureId, TextureRegion,
+    Tint,
 };
 
 use super::gpu::SharedGpu;
@@ -87,8 +97,8 @@ pub(crate) struct SparseBackend {
     generation: u64,
     scene: Scene,
     replay: Replay,
-    rgba: Option<Box<Paired>>,
-    surface: Option<(wgpu::TextureFormat, Box<Paired>)>,
+    format: wgpu::TextureFormat,
+    paired: Option<Box<Paired>>,
     bound: FxHashMap<u64, wgpu::TextureView>,
     textures: Vec<(TextureId, wgpu::TextureView)>,
     pub(crate) last: Stats,
@@ -498,7 +508,7 @@ fn positive_uniform_scale_without_skew(run: &GlyphRun) -> Option<f64> {
         .then_some(d)
 }
 
-/// `glifo` 0.5 probes `atlas_cacher.get(key)` speculatively *before* checking
+/// `glifo` 0.6 probes `atlas_cacher.get(key)` speculatively *before* checking
 /// `supports_atlas_caching`, and `GlyphCacheKey` omits rotation, skew
 /// (including synthetic oblique `glyph_transform`), mirroring, and non-uniform
 /// scale. Route only positive uniform-scale, skew-free runs through the GPU
@@ -519,7 +529,7 @@ fn can_use_gpu_glyph_atlas(
     can_use_gpu_glyph_atlas_for_kind(kind, run)
 }
 
-/// `glifo` 0.5's `render_outline_glyph_from_atlas` bakes horizontal subpixel
+/// `glifo` 0.6's `render_outline_glyph_from_atlas` bakes horizontal subpixel
 /// buckets into the atlas slot (`tx.floor() + subpixel_offset`) but uses no
 /// vertical subpixel buckets and still places the quad at `ty.floor()`,
 /// truncating fractional baselines upward by up to 1 px instead of rounding to
@@ -641,8 +651,7 @@ impl StripScene {
     }
 
     pub fn fill(&mut self, list: &DisplayList) -> u32 {
-        let (width, height) = (self.scene.width(), self.scene.height());
-        self.scene.reset_and_resize(width, height);
+        self.scene.reset();
         let stats = replay(
             &mut self.scene,
             list,
@@ -976,11 +985,11 @@ const MAX_BITMAP_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_BITMAP_BYTES: u64 = 64 * 1024 * 1024;
 
 const MIN_LAYER_SIDE: u16 = 512;
-const GLYPH_ATLAS_SIDE: u16 = 1024;
+const GLYPH_ATLAS_SIDE: u16 = 512;
 #[cfg(not(target_arch = "wasm32"))]
-const MAX_GLYPH_ATLAS_PAGES: usize = 8;
+const MAX_GLYPH_ATLAS_PAGES: usize = 32;
 #[cfg(target_arch = "wasm32")]
-const MAX_GLYPH_ATLAS_PAGES: usize = 4;
+const MAX_GLYPH_ATLAS_PAGES: usize = 16;
 
 fn glyph_atlas_config(max_texture_dimension_2d: u16) -> AtlasConfig {
     let side = GLYPH_ATLAS_SIDE.min(max_texture_dimension_2d);
@@ -1197,9 +1206,11 @@ impl PremultiplyPass {
 
 pub(crate) struct SharedRaster {
     renderers: Mutex<Vec<(wgpu::TextureFormat, Box<Paired>)>>,
-    premultiply: PremultiplyPass,
+    premultiply: OnceLock<PremultiplyPass>,
     bitmaps: Mutex<Bitmaps>,
     uploads: AtomicU64,
+    #[cfg(test)]
+    built: AtomicU64,
 }
 
 impl std::fmt::Debug for SharedRaster {
@@ -1520,14 +1531,7 @@ impl PixelUpload<'_> {
         }
     }
 
-    fn write(
-        &self,
-        gpu: &SharedGpu,
-        premultiply: &PremultiplyPass,
-        texture: &wgpu::Texture,
-        width: u32,
-        height: u32,
-    ) {
+    fn write(&self, gpu: &SharedGpu, texture: &wgpu::Texture, width: u32, height: u32) {
         match self {
             Self::Direct { texels, .. } => write_texels(&gpu.queue, texture, texels, width, height),
             Self::StraightAlpha { texels, src_format } => {
@@ -1535,7 +1539,10 @@ impl PixelUpload<'_> {
                 write_texels(&gpu.queue, &staging, texels, width, height);
                 let src_view = staging.create_view(&wgpu::TextureViewDescriptor::default());
                 let dst_view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-                premultiply.run(gpu, &src_view, &dst_view);
+                gpu.raster
+                    .premultiply
+                    .get_or_init(|| PremultiplyPass::new(&gpu.device))
+                    .run(gpu, &src_view, &dst_view);
             }
         }
     }
@@ -1568,17 +1575,10 @@ impl<W: FrameWriter> Content<'_, W> {
         }
     }
 
-    fn write(
-        &self,
-        gpu: &SharedGpu,
-        premultiply: &PremultiplyPass,
-        texture: &wgpu::Texture,
-        width: u32,
-        height: u32,
-    ) -> bool {
+    fn write(&self, gpu: &SharedGpu, texture: &wgpu::Texture, width: u32, height: u32) -> bool {
         match self {
             Self::Pixels(upload) => {
-                upload.write(gpu, premultiply, texture, width, height);
+                upload.write(gpu, texture, width, height);
                 true
             }
             Self::Frame(frame) => frame.write(&FrameTarget {
@@ -1615,15 +1615,14 @@ fn write_texels(
 }
 
 impl SharedRaster {
-    pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
-            renderers: Mutex::new(vec![(
-                wgpu::TextureFormat::Rgba8Unorm,
-                Box::new(Paired::new(device, queue, wgpu::TextureFormat::Rgba8Unorm)),
-            )]),
-            premultiply: PremultiplyPass::new(device),
+            renderers: Mutex::new(Vec::new()),
+            premultiply: OnceLock::new(),
             bitmaps: Mutex::new(Bitmaps::new(MAX_BITMAP_BYTES)),
             uploads: AtomicU64::new(0),
+            #[cfg(test)]
+            built: AtomicU64::new(0),
         }
     }
 
@@ -1634,55 +1633,68 @@ impl SharedRaster {
         format: wgpu::TextureFormat,
     ) -> Box<Paired> {
         let existing = {
-            let mut pool = self
-                .renderers
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+            let mut pool = self.pool();
             pool.iter()
                 .rposition(|(entry_format, _)| *entry_format == format)
                 .map(|index| pool.swap_remove(index).1)
         };
-        existing.unwrap_or_else(|| Box::new(Paired::new(device, queue, format)))
+        existing.unwrap_or_else(|| self.build(device, queue, format))
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(clippy::unused_self, reason = "only tests count the renderers built")
+    )]
+    fn build(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+    ) -> Box<Paired> {
+        #[cfg(test)]
+        self.built.fetch_add(1, Ordering::Relaxed);
+        Box::new(Paired::new(device, queue, format))
     }
 
     fn checkin(&self, format: wgpu::TextureFormat, mut paired: Box<Paired>) {
-        {
-            let pool = self
-                .renderers
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if pool
-                .iter()
-                .filter(|(entry_format, _)| *entry_format == format)
-                .count()
-                >= MAX_IDLE_RENDERERS_PER_FORMAT
-            {
-                return;
-            }
+        if self.idle(format) >= MAX_IDLE_RENDERERS_PER_FORMAT {
+            return;
         }
         paired.reset_and_shrink();
-        let mut pool = self
-            .renderers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if pool
-            .iter()
-            .filter(|(entry_format, _)| *entry_format == format)
-            .count()
-            < MAX_IDLE_RENDERERS_PER_FORMAT
-        {
+        self.park(format, paired);
+    }
+
+    fn park(&self, format: wgpu::TextureFormat, paired: Box<Paired>) {
+        let mut pool = self.pool();
+        if Self::idle_in(&pool, format) < MAX_IDLE_RENDERERS_PER_FORMAT {
             pool.push((format, paired));
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn idle_renderers(&self, format: wgpu::TextureFormat) -> usize {
+    fn pool(&self) -> MutexGuard<'_, Vec<(wgpu::TextureFormat, Box<Paired>)>> {
         self.renderers
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .iter()
+    }
+
+    fn idle(&self, format: wgpu::TextureFormat) -> usize {
+        Self::idle_in(&self.pool(), format)
+    }
+
+    fn idle_in(pool: &[(wgpu::TextureFormat, Box<Paired>)], format: wgpu::TextureFormat) -> usize {
+        pool.iter()
             .filter(|(entry_format, _)| *entry_format == format)
             .count()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn idle_renderers(&self, format: wgpu::TextureFormat) -> usize {
+        self.idle(format)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn built_renderers(&self) -> u64 {
+        self.built.load(Ordering::Relaxed)
     }
 
     fn bitmaps(&self) -> MutexGuard<'_, Bitmaps> {
@@ -1727,13 +1739,7 @@ impl SharedRaster {
             upload.target_format(),
             upload.usage(),
         );
-        upload.write(
-            gpu,
-            &self.premultiply,
-            &texture,
-            descriptor.width,
-            descriptor.height,
-        );
+        upload.write(gpu, &texture, descriptor.width, descriptor.height);
         let id = TextureId(next_texture_id());
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let bytes = upload.bytes();
@@ -1793,13 +1799,13 @@ impl SharedRaster {
             )
         });
         let replaced = if let Some((_, true, texture)) = &held {
-            if !content.write(gpu, &self.premultiply, texture, width, height) {
+            if !content.write(gpu, texture, width, height) {
                 return false;
             }
             None
         } else {
             let texture = bitmap_texture(&gpu.device, width, height, target_format, usage);
-            if !content.write(gpu, &self.premultiply, &texture, width, height) {
+            if !content.write(gpu, &texture, width, height) {
                 return false;
             }
             let id = held
@@ -1901,7 +1907,7 @@ impl SharedRaster {
             content.target_format(),
             content.usage(),
         );
-        if !content.write(gpu, &self.premultiply, &texture, width, height) {
+        if !content.write(gpu, &texture, width, height) {
             return false;
         }
         let key = BitmapKey::of(descriptor);
@@ -2041,15 +2047,15 @@ fn next_target() -> u64 {
 }
 
 impl SparseBackend {
-    pub(crate) fn new(gpu: &Arc<SharedGpu>) -> Self {
+    pub(crate) fn new(gpu: &Arc<SharedGpu>, format: wgpu::TextureFormat) -> Self {
         Self {
             gpu: Arc::clone(gpu),
             target: next_target(),
             generation: 0,
             scene: Scene::new(1, 1),
             replay: Replay::default(),
-            rgba: None,
-            surface: None,
+            format,
+            paired: Some(gpu.raster.checkout(&gpu.device, &gpu.queue, format)),
             bound: FxHashMap::default(),
             textures: Vec::new(),
             last: Stats::default(),
@@ -2057,18 +2063,17 @@ impl SparseBackend {
         }
     }
 
+    pub(crate) const fn format(&self) -> wgpu::TextureFormat {
+        self.format
+    }
+
     pub(crate) fn lost(&self) -> u64 {
         self.lost
     }
 
     pub(crate) fn forget(&mut self) {
-        if let Some(paired) = self.rgba.take() {
-            self.gpu
-                .raster
-                .checkin(wgpu::TextureFormat::Rgba8Unorm, paired);
-        }
-        if let Some((format, paired)) = self.surface.take() {
-            self.gpu.raster.checkin(format, paired);
+        if let Some(paired) = self.paired.take() {
+            self.gpu.raster.checkin(self.format, paired);
         }
         self.replay = Replay::default();
     }
@@ -2087,32 +2092,6 @@ impl SparseBackend {
         }
     }
 
-    fn paired_for_format<'a>(
-        shared: &SharedRaster,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        rgba: &'a mut Option<Box<Paired>>,
-        surface: &'a mut Option<(wgpu::TextureFormat, Box<Paired>)>,
-        format: wgpu::TextureFormat,
-    ) -> &'a mut Paired {
-        if format == wgpu::TextureFormat::Rgba8Unorm {
-            return rgba
-                .get_or_insert_with(|| shared.checkout(device, queue, format))
-                .as_mut();
-        }
-        if surface
-            .as_ref()
-            .is_some_and(|(existing, _)| *existing != format)
-            && let Some((old_format, old_paired)) = surface.take()
-        {
-            shared.checkin(old_format, old_paired);
-        }
-        surface
-            .get_or_insert_with(|| (format, shared.checkout(device, queue, format)))
-            .1
-            .as_mut()
-    }
-
     pub(crate) fn render(
         &mut self,
         list: &DisplayList,
@@ -2127,15 +2106,21 @@ impl SparseBackend {
             "a target view covers the whole target",
         );
         let (w, h) = (width as u16, height as u16);
-        let format = view.texture().format();
+        if view.texture().format() != self.format {
+            return Err(format!(
+                "a {:?} target cannot render into a {:?} texture",
+                self.format,
+                view.texture().format()
+            ));
+        }
         let Self {
             gpu,
             target,
             generation,
             scene,
             replay: kept,
-            rgba,
-            surface,
+            format,
+            paired,
             bound,
             textures,
             last,
@@ -2148,9 +2133,14 @@ impl SparseBackend {
             ..
         } = &**gpu;
 
-        let paired = Self::paired_for_format(shared, device, queue, rgba, surface, format);
+        let paired = paired
+            .get_or_insert_with(|| shared.checkout(device, queue, *format))
+            .as_mut();
         let started = ClockInstant::now();
-        scene.reset_and_resize(w, h);
+        scene.reset_with(ResetOptions {
+            size: Some((w, h)),
+            shrink: false,
+        });
         let underlay = base_color.components[3] > 0.0 && list.blends_at_root();
         if underlay {
             scene.set_transform(Affine::IDENTITY);
@@ -2214,13 +2204,8 @@ impl SparseBackend {
 
 impl Drop for SparseBackend {
     fn drop(&mut self) {
-        if let Some(paired) = self.rgba.take() {
-            self.gpu
-                .raster
-                .checkin(wgpu::TextureFormat::Rgba8Unorm, paired);
-        }
-        if let Some((format, paired)) = self.surface.take() {
-            self.gpu.raster.checkin(format, paired);
+        if let Some(paired) = self.paired.take() {
+            self.gpu.raster.checkin(self.format, paired);
         }
         self.gpu.raster.bitmaps().targets.remove(&self.target);
     }
@@ -2235,14 +2220,14 @@ mod tests {
 
     use skrifa::{FontRef, MetadataProvider};
 
-    use super::{BitmapLeases, Bitmaps, PINNED_RENDERS, SharedRaster, SparseBackend};
+    use super::{BitmapLeases, Bitmaps, PINNED_RENDERS, SparseBackend};
     use crate::kurbo::{Affine, Rect};
     use crate::paint::display_list::{ColorGlyphs, DisplayList, Glyph};
     use crate::peniko::{
         BlendMode, Blob, BrushRef, Color, Extend, Fill, FontData, Gradient, ImageAlphaType,
         ImageBrush, ImageData, ImageFormat, ImageQuality, ImageSampler,
     };
-    use crate::render::gpu::SharedGpu;
+    use crate::render::gpu::{SharedGpu, readback_target};
     use crate::render::image::ImageDescriptor;
 
     const RED: [u8; 4] = [255, 0, 0, 255];
@@ -2258,12 +2243,12 @@ mod tests {
 
     impl Rig {
         fn new(width: u32, height: u32) -> Self {
-            Self::on(&SharedGpu::private(SharedRaster::new), width, height)
+            Self::on(&SharedGpu::private(), width, height)
         }
 
         fn on(gpu: &Arc<SharedGpu>, width: u32, height: u32) -> Self {
             let gpu = Arc::clone(gpu);
-            let backend = SparseBackend::new(&gpu);
+            let backend = SparseBackend::new(&gpu, wgpu::TextureFormat::Rgba8Unorm);
             let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("sparse test target"),
                 size: wgpu::Extent3d {
@@ -2648,7 +2633,7 @@ mod tests {
 
     #[test]
     fn two_targets_on_two_threads_draw_their_own_bitmaps() {
-        let gpu = SharedGpu::private(SharedRaster::new);
+        let gpu = SharedGpu::private();
         gpu.raster.bitmaps().budget = 12;
         let common = bitmap(1, &[[0, 255, 0, 255]]);
         std::thread::scope(|scope| {
@@ -2686,7 +2671,7 @@ mod tests {
 
     #[test]
     fn a_target_that_goes_away_releases_its_pins_and_nothing_else() {
-        let gpu = SharedGpu::private(SharedRaster::new);
+        let gpu = SharedGpu::private();
         gpu.raster.bitmaps().budget = 0;
         let mut first = Rig::on(&gpu, 8, 4);
         let mut second = Rig::on(&gpu, 8, 4);
@@ -3231,15 +3216,24 @@ mod tests {
     }
 
     #[test]
-    fn glyph_atlas_config_uses_mobile_1024_budget() {
+    fn glyph_atlas_config_uses_512_pages_under_a_32_mib_cap() {
         let config = super::glyph_atlas_config(4096);
         assert_eq!(config.initial_atlas_count, 0);
-        assert_eq!(config.atlas_size, (1024, 1024));
+        assert_eq!(config.atlas_size, (512, 512));
         assert_eq!(config.max_atlases, super::MAX_GLYPH_ATLAS_PAGES);
         assert!(config.auto_grow);
+        let cap = 512 * 512 * 4 * super::MAX_GLYPH_ATLAS_PAGES;
+        assert_eq!(
+            cap,
+            if cfg!(target_arch = "wasm32") {
+                16 << 20
+            } else {
+                32 << 20
+            }
+        );
 
-        let clamped = super::glyph_atlas_config(512);
-        assert_eq!(clamped.atlas_size, (512, 512));
+        let clamped = super::glyph_atlas_config(256);
+        assert_eq!(clamped.atlas_size, (256, 256));
     }
 
     #[test]
@@ -3835,7 +3829,7 @@ mod tests {
 
     #[test]
     fn concurrent_targets_use_independent_resources_without_lock_wait() {
-        let gpu = SharedGpu::private(SharedRaster::new);
+        let gpu = SharedGpu::private();
         let font = FontData::new(Blob::from(AHEM_FONT.to_vec()), 0);
         let mut scene = DisplayList::new();
         scene
@@ -3893,8 +3887,112 @@ mod tests {
     }
 
     #[test]
+    fn a_target_takes_the_renderer_for_its_own_format_when_it_is_built() {
+        let gpu = SharedGpu::private();
+        assert_eq!(gpu.raster.built_renderers(), 0, "a stack builds none");
+        let mut rig = Rig::on(&gpu, 8, 8);
+        assert_eq!(gpu.raster.built_renderers(), 1, "the target's own");
+        let mut scene = DisplayList::new();
+        scene.fill(
+            Fill::NonZero,
+            Affine::IDENTITY,
+            Color::BLACK,
+            None,
+            &Rect::new(0.0, 0.0, 4.0, 4.0),
+        );
+        assert_eq!(rig.render(&scene).at(1, 1), [0, 0, 0, 255]);
+        assert_eq!(
+            gpu.raster.built_renderers(),
+            1,
+            "its first frame builds none"
+        );
+
+        let mut window = SparseBackend::new(&gpu, wgpu::TextureFormat::Bgra8Unorm);
+        assert_eq!(
+            gpu.raster.built_renderers(),
+            2,
+            "another format, another one"
+        );
+        let target = |format| readback_target(&gpu.device, (8, 8), format, "sparse test target").1;
+        window
+            .render(
+                &scene,
+                &target(wgpu::TextureFormat::Bgra8Unorm),
+                8,
+                8,
+                Color::WHITE,
+            )
+            .expect("a Bgra8Unorm target renders into its own format");
+        assert!(
+            window
+                .render(
+                    &scene,
+                    &target(wgpu::TextureFormat::Rgba8Unorm),
+                    8,
+                    8,
+                    Color::WHITE
+                )
+                .is_err(),
+            "and into no other"
+        );
+        assert_eq!(
+            gpu.raster.built_renderers(),
+            2,
+            "a target renders with the one renderer it was built with"
+        );
+        drop(window);
+        assert_eq!(
+            gpu.raster.idle_renderers(wgpu::TextureFormat::Bgra8Unorm),
+            1,
+            "a target returns its renderer when it goes"
+        );
+        drop(rig);
+        assert_eq!(
+            gpu.raster.idle_renderers(wgpu::TextureFormat::Rgba8Unorm),
+            1
+        );
+    }
+
+    #[test]
+    fn only_a_straight_alpha_upload_builds_the_premultiply_pass() {
+        let gpu = SharedGpu::private();
+        let mut rig = Rig::on(&gpu, 8, 8);
+        let image = |alpha_type| ImageData {
+            data: Blob::new(Arc::new([100_u8, 50, 25, 128].repeat(16))),
+            format: ImageFormat::Rgba8,
+            alpha_type,
+            width: 4,
+            height: 4,
+        };
+        let drawing = |image: &ImageData| {
+            let mut scene = DisplayList::new();
+            draw(
+                &mut scene,
+                image,
+                ImageQuality::Low,
+                Extend::Pad,
+                Affine::IDENTITY,
+                Rect::new(0.0, 0.0, 4.0, 4.0),
+            );
+            scene
+        };
+        let premultiplied = image(ImageAlphaType::AlphaPremultiplied);
+        rig.render(&drawing(&premultiplied));
+        assert!(
+            gpu.raster.premultiply.get().is_none(),
+            "premultiplied pixels upload as they are"
+        );
+        let straight = image(ImageAlphaType::Alpha);
+        rig.render(&drawing(&straight));
+        assert!(
+            gpu.raster.premultiply.get().is_some(),
+            "straight-alpha pixels are premultiplied on the device"
+        );
+    }
+
+    #[test]
     fn closing_concurrent_targets_caps_idle_pool_and_shrinks_retained_renderer() {
-        let gpu = SharedGpu::private(SharedRaster::new);
+        let gpu = SharedGpu::private();
         let font = FontData::new(Blob::from(AHEM_FONT.to_vec()), 0);
         let mut scene = DisplayList::new();
         scene

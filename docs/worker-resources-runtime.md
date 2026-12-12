@@ -185,8 +185,12 @@ from `bobcat:bts-runtime`, the rest `undefined`. Then, by name:
 
 - a body whose name does not end in `.json` is a CommonJS file, so it gets a
   `module` object and an `exports` alias of its own and
-  `export default module.exports` after it. Its leading `"use strict"` stops
-  being a directive prologue; a module is strict anyway.
+  `export default module.exports` after it, and runs in a function nested in
+  the module (`bobcat_source::CHUNK_SCOPE_OPEN`). Its leading `"use strict"`
+  is a directive of that function; a module is strict anyway. The text's
+  last line, after the export, is `//# topLevelFunctionSourceUnused`, so
+  that function keeps no copy of the body as its source
+  (`crates/quickjs-rust-bridge/AGENTS.md`).
 - a `.json` body is a value rather than a file, and is registered **verbatim**:
   the loader reads a `.json` response as JSON by its own path, so there is
   nothing a module wrapper around it could be compiled as.

@@ -54,10 +54,28 @@ Glyph atlas update, 2026-12: `glifo`'s glyph atlas is now enabled by default in
 active `SparseBackend` checks out its own exclusive `(Renderer, Resources)` pair
 from `SharedRaster`'s per-format pool (returned on drop), so both replay and
 render run lock-free across concurrent targets. `vello_gpu`'s `AtlasConfig` uses
-a mobile-sized budget: `1024×1024` RGBA8 pages (4 MiB each),
+a mobile-sized budget: `512×512` RGBA8 pages (1 MiB each),
 `initial_atlas_count: 0` (lazy allocation — zero VRAM on pages with no text),
-`auto_grow: true`, and `max_atlases` capped at 8 native (32 MiB) / 4 wasm32
-(16 MiB). Fonts with `sbix`/`CBDT` bitmap strikes (`has_bitmaps`),
+`auto_grow: true`, and `max_atlases` capped at 32 native (32 MiB) / 16 wasm32
+(16 MiB). Until 2026-12-10 the pages were `1024×1024` (4 MiB) under the same
+caps in bytes. A page is allocated whole at the first glyph cached on it, so
+a target that caches a few dozen glyphs (a label, a list of digits) held
+4 MiB for them; at `512×512` it holds 1 MiB. A text-heavy frame spreads its
+glyphs over more pages: `vello_gpu` samples one texture source per strip
+draw, an atlas page being one, so that frame makes more draw calls, and
+`render_to_atlas` submits once per page it touches. Glyphs the atlas caches
+are at most 128 ppem, and a glyph too large for a page draws as an outline.
+Measured on 2026-12-10 (headless `measure` example, release, 390x844 at DPR
+3, six interleaved runs per side, Apple M1 Max under load): the steady
+footprint fell from 55.0 to 51.7 MB on hello-world and from 147.5 to
+136.2 MB on complicated-text, and complicated-text's still frames retired
+8.5 % more instructions (1061 M to 1151 M for 60 frames); cards with less
+text showed no change in frame cost. Glyph
+placement moved inside the pages, and renders of the 27 terminus text
+goldens differed from `1024×1024` renders in 24 anti-aliased edge pixels
+over 5 images, each by one level in each colour channel; every golden still
+passes. Fonts with
+`sbix`/`CBDT` bitmap strikes (`has_bitmaps`),
 `ColorGlyphs::Mask` runs on `COLR` fonts (using per-font table flags cached in
 `Replay`), skewed (including synthetic oblique), rotated, mirrored, or
 non-uniformly-scaled transforms (preventing `glifo` 0.5's speculative cache
@@ -69,6 +87,88 @@ for Canvas 2D) stay on `Glyphs` + `GlyphScene` with `GlyphPrepCache` and
 cached outline quads at `ty.floor()`, `replay_glyphs` pre-biases device Y by
 `+0.5 px` on eligible outline runs so `ty.floor()` becomes `⌊ty + 0.5⌋`
 round-half-up, matching Chromium/Skia's unhinted baseline rounding.
+
+Renderer update, 2026-12-12: `vello_gpu` 0.5, `vello_common` 0.5 and `glifo`
+0.6 (on skrifa 0.50). The routing above, the speculative cache lookup it
+avoids and the `+0.5 px` baseline bias are unchanged: glifo 0.6's
+`renderer.rs` is the same file as 0.5's. `vello_common` 0.5 switches the
+glyph atlas allocator, `MultiAtlasManager`, from guillotiere's guillotine
+packing to etagere's shelf packing (linebender/vello#2107):
+`MultiAtlasManager::create_atlas` makes every page with `AtlasPacking::Shelf`
+(`multi_atlas.rs:260-265`), and `AtlasConfig` has no field that chooses the
+packer. etagere rounds the height of each allocation up to the height of a
+shelf (`etagere` 0.3.1, `allocator.rs:843-861`): to a multiple of 8 px below
+32 px, of 16 px from 32 to 127 px and of 32 px from 128 to 511 px, so a
+glyph whose padded height is 33 to 47 px takes a 48 px shelf.
+
+Pages counted in the engine with an instrumented `vello_common` that selects
+the packer at run time (bobcat-cli's `measure` example, release, headless
+390x844), as pages under guillotine packing → pages under shelf packing:
+complicated-text 3 → 4 at DPR 2 and 6 → 7 at DPR 3; countdown 2 → 2 at DPR 2
+and 4 → 4 at DPR 3 over 60 frames (the `frames 60` of
+`crates/bobcat-cli/scripts/measure-cards.py`), and 2 → 3 and 4 → 5 over 6000
+frames; each of the other 22 benchmark cards the same 0 or 1 page under both.
+A generated Chinese article with 1879 distinct Han characters at 12, 16 and
+20 px: one screen 4 → 5 at DPR 2 and 7 → 8 at DPR 3; scrolled 25 times by
+600 px with two frames after each step, 10 → 14 at DPR 2 and 18 → 19 at
+DPR 3; scrolled the same way with ten frames after each step, 7 → 9 at DPR 2
+and 13 → 13 at DPR 3, under the wasm32 cap of 16 with either packer. No
+benchmark card takes more than 7 pages, against caps of 32 natively and 16
+on wasm32. The wasm32 cap of 16 is already exceeded at DPR 3 under
+guillotine packing (18 pages for the article scrolled with two frames after
+each step), and more allocations fail under shelf packing: with the cap
+forced to 16 at DPR 3, that run has 547 failed allocations under guillotine
+packing and 900 under shelf packing.
+
+A failed allocation at the cap also costs more on 0.5: about 4–15 µs per
+failure on `vello_common` 0.4 and 20–76 µs on 0.5, measured on `ImageCache`
+alone with the glyph sizes of a CJK font (Hiragino Sans GB: ASCII, CJK
+punctuation and the 3755 GB2312 level-1 Han characters), and the cost grows
+with the pages `AtlasSpaceDiagnostics` walks and the allocations on them.
+16 px glyphs at DPR 3 with the cap at 16 pages cost about 4.5 µs on 0.4 and
+20 µs on 0.5. With the cap at 32 pages and about twice the glyphs (every
+glyph allocated twice, or the GB2312 level-2 Han characters added), 16 px
+glyphs at DPR 2 cost 76 µs on 0.5, where 0.4 places every glyph, and 14 px
+glyphs at DPR 3 cost 15 µs on 0.4 and 45–47 µs on 0.5. Almost all of the
+0.5 cost is building the `AtlasSpaceDiagnostics` that the error carries
+(`multi_atlas.rs:297-346`), which for a shelf page collects and sorts every
+allocation on the page (`:174-177`), and glifo discards the error
+(`atlas/cache.rs:223` calls `.ok()?`). glifo keeps no record of a failed
+insert, so every replay of such a glyph tries the allocation again. A render
+that draws baked fragment tiles (`crates/terminus/src/render/fragment_textures.rs`)
+replays no glyph runs for them, so the retries happen on a commit's first
+render, on tile bakes, and on renders that draw a fragment as vectors.
+
+`RenderSettings::with_hint_cache_config`, new in `vello_gpu` 0.5, sets how
+many hinting instances glifo's `GlyphPrepCache` keeps (its `HintCache`; the
+default of 16 is glifo 0.5's fixed value). It does not configure the atlas.
+glifo reads that cache only for a run built with hinting on, and terminus
+builds every run unhinted (`paint/text.rs:688` and `paint/display_list.rs:341`
+call `.hint(false)`), so the setting has no effect here. glifo 0.6 also
+removes `GlyphCaches`, which terminus did not use. The glyph cache's eviction
+(`GlyphCacheConfig`: an entry unused for 64 frames goes, checked every 64
+frames) is still not configurable through `vello_gpu`: `Resources` builds it
+with `GlyphCacheConfig::default()` (a TODO in `vello_gpu`'s `src/text.rs`).
+`Renderer::render` still renders each atlas page it touches with
+`render_to_atlas`, which submits its own command buffer per page
+(`src/render/wgpu/mod.rs` is the same file as 0.4's).
+
+Measured on 2026-12-12 (headless `measure` example, release, 390x844 at DPR
+2, `MallocLargeCache=0`, interleaved runs, medians, Apple M1 Max under load):
+over the 24 showcase benchmark cards the footprint, the heap and the
+instructions to the first frame are unchanged (geometric means within
+±0.5 %). countdown's steady footprint fell from 51.0 to 46.8 MiB (five
+rounds) while its steady heap stayed at 8.06 and 8.00 MiB, and a build with
+only the Vello crates upgraded shows the same drop (50.9 to 46.9 MiB, against
+46.7 MiB with the whole upgrade). Shelf packing does not lower countdown's
+page count, so it is not the cause; the cause has not been identified. The
+screenshot suites were also rendered before and after the upgrade through the
+golden update modes (`PRIME_RADIANT_UPDATE_SNAPSHOTS=1`,
+`CSS_PAINT_UPDATE_NATIVE=1`) into scratch copies: of the 340 renders each
+side wrote, 326 are pixel-identical between the sides and 14 differ in 37
+glyph-edge pixels, each by at most one level per channel (33 of the 37 in
+all three colour channels, 4 in one). No golden in the tree was
+re-recorded.
 
 ## Short answer
 

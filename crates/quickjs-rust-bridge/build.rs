@@ -2,6 +2,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs};
 
+const TOP_LEVEL_FUNCTION_SOURCE_UNUSED: &str = "//# topLevelFunctionSourceUnused";
+
 fn main() {
     println!("cargo:rerun-if-env-changed=CARGO_ENCODED_RUSTFLAGS");
 
@@ -66,6 +68,7 @@ fn main() {
     };
 
     let mut shim_build = configure_quickjs_build();
+    define_top_level_source_comment(&mut shim_build);
     define_shim_features(&mut shim_build)
         .flag("-isystem")
         .flag(&quickjs_dir)
@@ -162,6 +165,16 @@ impl Fnv1a {
     const fn finish(&self) -> u64 {
         self.0
     }
+}
+
+fn define_top_level_source_comment(build: &mut cc::Build) {
+    println!(
+        "cargo:rustc-env=QJS_TOP_LEVEL_FUNCTION_SOURCE_UNUSED={TOP_LEVEL_FUNCTION_SOURCE_UNUSED}"
+    );
+    build.define(
+        "QJS_TOP_LEVEL_FUNCTION_SOURCE_UNUSED",
+        Some(format!("\"{TOP_LEVEL_FUNCTION_SOURCE_UNUSED}\"").as_str()),
+    );
 }
 
 fn define_shim_features(build: &mut cc::Build) -> &mut cc::Build {

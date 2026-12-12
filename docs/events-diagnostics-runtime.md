@@ -60,7 +60,8 @@ A listener throw stops that emission; later Worker messages still run.
 
 `LynxView::is_ready()` becomes true when `pump()` observes `ScriptFinished`,
 which means MTS boot finished: the entry module evaluated, its top-level await
-settled, and its first flush committed. An entry that threw finishes boot too:
+settled, and its first flush committed — and a frame is published, which waits
+for a painter to bind the view. An entry that threw finishes boot too:
 its failure is reported first, as a nonfatal `ScriptRunError`, and boot goes on
 to render and flush. The BTS Worker's state — still
 importing its entry, its entry threw, or it ended — is no part of that, so a

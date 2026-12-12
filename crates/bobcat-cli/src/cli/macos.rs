@@ -1,8 +1,15 @@
 //! The macOS windowed embedder.
 //!
 //! Because this is the thread that built both halves, the frames are drawn
-//! here, and every turn ends in [`MacApplication::about_to_wait`]: the painter
-//! draws the frame it owes, then the view services its host's resources.
+//! here, and every turn ends in [`MacApplication::about_to_wait`]. The view
+//! services its host's resources first, so the image and module requests of
+//! a commit reach the fetcher before that commit is drawn: a page whose first
+//! contentful frame needs pictures starts decoding them before its first
+//! draw. The painter then draws the frame it owes, and the view is serviced
+//! once more for what the draw reported, a present's paint and pipeline
+//! entries. A fatal event from the first service still lets the painter
+//! draw, so the frame a view committed before it reaches the screen on the
+//! turn that reports it.
 //!
 //! The turn ends there and nowhere else. A frame asks `bobcat-main` for the
 //! commit behind the next one, and `bobcat-main` answers through this very
@@ -15,19 +22,42 @@
 //! wait out — the engine waits its own out and wakes this thread. The engine
 //! names no interval for a frame either: an animation runs at the rate the
 //! display actually scans out, and a swap chain that had no image to give is
-//! asked again one refresh later rather than on a guess.
+//! asked again one refresh later rather than on a guess. A window `CoreVideo`
+//! gives no display link still owes its frames, and a held image commit is
+//! posted only from a vsync, so while a frame is owed that loop wakes itself
+//! once per refresh period of the window's monitor and calls vsync there.
+//!
+//! A screenshot waits, as the headless one does, until the painter awaits no
+//! picture and no held commit, ten seconds at most, and the console commands
+//! after it wait behind it (a `quit` drops no shot); that queue reaches the
+//! application through a trait, so its tests need no window.
 //!
 //! Accessibility: an `accesskit_winit` adapter, created while the window is
 //! still hidden, hands the view's tree to `AppKit`. An initial tree request
 //! turns the view's accessibility off and on, which makes the next relevant
 //! update a full tree.
+//!
+//! A measured run's window floats above other applications' windows. Its
+//! first frame is presented only once the window is on screen, and macOS may
+//! decline to activate a process started from a script while someone uses
+//! another application, which leaves a normal window behind theirs.
+//!
+//! `bobcat` builds the resource system, the group, the view and the painter
+//! in the turn that shows the window ([`MacApplication::start_view`]). A
+//! measured run has read its input and opened the resource system before the
+//! event loop runs, and starts the same code only once macOS reports the
+//! window visible: what it times is the page, not the window server. A
+//! locked screen shows no window, so that wait has a limit.
 
-use std::path::Path;
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use bobcat_core::accesskit::{ActionRequest, TreeId, TreeUpdate};
 use bobcat_core::editing::{Command as EditCommand, TextInputState};
 use bobcat_core::input::{InputEvent, KeyPhase, Modifiers, Point2D, PointerKind, PointerPhase};
+use bobcat_core::performance::EntryTypes;
 use bobcat_core::{
     DeviceSize, DrawTarget, EngineEvent, EventRequester, LynxView, Painter, ScreenMetrics,
 };
@@ -41,17 +71,17 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::keyboard::ModifiersState;
 use winit::monitor::MonitorHandle;
 use winit::platform::macos::MonitorHandleExtMacOS;
-use winit::window::{Window, WindowId};
+use winit::window::{Window, WindowId, WindowLevel};
 
-use crate::cli::CliError;
 use crate::cli::accessibility::{AccessibilityTree, PlatformAdapter};
 use crate::cli::args::Options;
 use crate::cli::command::{COMMAND_HELP, Command, Console, describe_text_input};
 use crate::cli::ime::ImeBridge;
-use crate::cli::measure::NO_PROBE_MESSAGE;
-use crate::cli::page::Program;
+use crate::cli::measure::{self, Meter, NO_PROBE_MESSAGE};
+use crate::cli::page::{self, Input, Program};
 use crate::cli::screenshot::save_screenshot;
-use crate::cli::vsync::DisplayLink;
+use crate::cli::vsync::{DisplayLink, TimerVsync, refresh_period};
+use crate::cli::{CliError, Page};
 
 #[derive(Debug)]
 enum UserEvent {
@@ -73,7 +103,134 @@ const TAP_POINTER_ID: u32 = 1;
 
 const WHEEL_LINE_CSS_PX: f32 = 40.0;
 
-pub(crate) fn run(program: Program, options: &Options) -> Result<(), CliError> {
+const VISIBLE_WITHIN: Duration = Duration::from_secs(10);
+
+const PICTURES_WITHIN: Duration = Duration::from_secs(10);
+
+#[derive(Debug, Default)]
+struct ConsoleQueue {
+    screenshots: VecDeque<(PathBuf, Instant)>,
+    held: VecDeque<Command>,
+}
+
+#[derive(Debug)]
+enum ConsoleTurn {
+    Idle,
+    Wait(Instant),
+    Screenshot(PathBuf),
+    Command(Command),
+}
+
+trait ConsoleHost {
+    fn now(&self) -> Instant;
+
+    fn exiting(&self) -> bool;
+
+    fn awaits_pictures(&mut self) -> bool;
+
+    fn take_screenshot(&mut self, path: &Path);
+
+    fn run(&mut self, command: Command) -> Option<PathBuf>;
+}
+
+impl ConsoleQueue {
+    fn accept(&mut self, command: Command) -> Option<Command> {
+        if self.screenshots.is_empty() && self.held.is_empty() {
+            return Some(command);
+        }
+        self.held.push_back(command);
+        None
+    }
+
+    fn queue_screenshot(&mut self, path: PathBuf, deadline: Instant) {
+        self.screenshots.push_back((path, deadline));
+    }
+
+    fn next(&mut self, now: Instant, awaits_pictures: impl FnOnce() -> bool) -> ConsoleTurn {
+        if let Some(&(_, deadline)) = self.screenshots.front() {
+            if now < deadline && awaits_pictures() {
+                return ConsoleTurn::Wait(deadline);
+            }
+            return self
+                .screenshots
+                .pop_front()
+                .map_or(ConsoleTurn::Idle, |(path, _)| ConsoleTurn::Screenshot(path));
+        }
+        self.held
+            .pop_front()
+            .map_or(ConsoleTurn::Idle, ConsoleTurn::Command)
+    }
+
+    fn drain_screenshots(&mut self) -> impl Iterator<Item = PathBuf> + '_ {
+        let held = self.held.drain(..).filter_map(|command| {
+            if let Command::Screenshot(path) = command {
+                Some(path)
+            } else {
+                None
+            }
+        });
+        self.screenshots.drain(..).map(|(path, _)| path).chain(held)
+    }
+
+    fn receive(&mut self, host: &mut impl ConsoleHost, command: Command) {
+        if let Some(command) = self.accept(command) {
+            self.run(host, command);
+        }
+    }
+
+    fn run(&mut self, host: &mut impl ConsoleHost, command: Command) {
+        if let Some(path) = host.run(command) {
+            let deadline = host.now() + PICTURES_WITHIN;
+            self.queue_screenshot(path, deadline);
+        }
+    }
+
+    fn serve(&mut self, host: &mut impl ConsoleHost) -> Option<Instant> {
+        while !host.exiting() {
+            let now = host.now();
+            match self.next(now, || host.awaits_pictures()) {
+                ConsoleTurn::Idle => return None,
+                ConsoleTurn::Wait(deadline) => return Some(deadline),
+                ConsoleTurn::Screenshot(path) => host.take_screenshot(&path),
+                ConsoleTurn::Command(command) => self.run(host, command),
+            }
+        }
+        None
+    }
+}
+
+struct HeadedConsole<'a> {
+    application: &'a mut MacApplication,
+    event_loop: &'a ActiveEventLoop,
+}
+
+impl ConsoleHost for HeadedConsole<'_> {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    fn exiting(&self) -> bool {
+        self.event_loop.exiting()
+    }
+
+    fn awaits_pictures(&mut self) -> bool {
+        self.application
+            .painter
+            .as_mut()
+            .is_some_and(Painter::awaits_pictures)
+    }
+
+    fn take_screenshot(&mut self, path: &Path) {
+        self.application.take_screenshot(path);
+        self.application.console.prompt();
+    }
+
+    fn run(&mut self, command: Command) -> Option<PathBuf> {
+        self.application.command(self.event_loop, command)
+    }
+}
+
+pub(crate) fn run(start: Page, options: &Options, meter: Option<Meter>) -> Result<(), CliError> {
     let event_loop = EventLoop::<UserEvent>::with_user_event()
         .build()
         .map_err(|error| CliError::Window(error.to_string()))?;
@@ -85,7 +242,15 @@ pub(crate) fn run(program: Program, options: &Options) -> Result<(), CliError> {
     println!("bobcat: macOS window starting; enter `help` for commands");
     console.prompt();
 
-    let mut application = MacApplication::new(program, options, console, event_requester);
+    let pending = match start {
+        Page::Decoded(program) => Pending::Decoded(program),
+        Page::Read(input) => {
+            let resources = page::open_resources(input.url(), wakeup(&event_requester));
+            measure::report(meter.as_ref(), "caches");
+            Pending::Read { input, resources }
+        }
+    };
+    let mut application = MacApplication::new(pending, options, console, event_requester, meter);
     event_loop
         .run_app(&mut application)
         .map_err(|error| CliError::Window(error.to_string()))?;
@@ -104,17 +269,36 @@ impl EventRequester for ProxyWakeup {
     }
 }
 
+fn wakeup(requester: &Arc<ProxyWakeup>) -> impl Fn() + Send + Sync + 'static {
+    let requester = Arc::clone(requester);
+    move || requester.request_event()
+}
+
+#[derive(Debug)]
+enum Pending {
+    Decoded(Program),
+    Read {
+        input: Input,
+        resources: bobcat_resources::Resources,
+    },
+}
+
 struct MacApplication {
-    program: Option<Program>,
+    pending: Option<Pending>,
+    visible_by: Option<Instant>,
+    held_adapter_events: Vec<accesskit_winit::WindowEvent>,
     input: String,
     initial_width: f32,
     initial_height: f32,
     locale: String,
     preload_scripts: Vec<String>,
     vsync: Option<DisplayLink>,
+    timer_vsync: TimerVsync,
+    console_queue: ConsoleQueue,
     painter: Option<Painter>,
     view: Option<LynxView<ViewResources>>,
     device: Option<DeviceSize>,
+    monitor: Option<MonitorHandle>,
     event_requester: Arc<ProxyWakeup>,
     adapter: Option<PlatformAdapter>,
     window: Option<Arc<Window>>,
@@ -126,6 +310,8 @@ struct MacApplication {
     text_input: Option<TextInputState>,
     accessibility: AccessibilityTree,
     print_accessibility: bool,
+    meter: Option<Meter>,
+    pipeline_staged: bool,
     error: Option<CliError>,
 }
 
@@ -138,6 +324,7 @@ impl std::fmt::Debug for MacApplication {
             .field("initial_height", &self.initial_height)
             .field("locale", &self.locale)
             .field("preload_scripts", &self.preload_scripts)
+            .field("meter", &self.meter)
             .field("has_error", &self.error.is_some())
             .finish_non_exhaustive()
     }
@@ -145,22 +332,31 @@ impl std::fmt::Debug for MacApplication {
 
 impl MacApplication {
     fn new(
-        program: Program,
+        pending: Pending,
         options: &Options,
         console: Console,
         event_requester: Arc<ProxyWakeup>,
+        meter: Option<Meter>,
     ) -> Self {
         Self {
-            input: program.input.clone(),
-            program: Some(program),
+            input: match &pending {
+                Pending::Decoded(program) => program.input.clone(),
+                Pending::Read { input, .. } => input.url().to_string(),
+            },
+            pending: Some(pending),
+            visible_by: None,
+            held_adapter_events: Vec::new(),
             initial_width: options.viewport_width,
             initial_height: options.viewport_height,
             locale: options.locale.clone(),
             preload_scripts: options.preload_scripts.clone(),
             vsync: None,
+            timer_vsync: TimerVsync::default(),
+            console_queue: ConsoleQueue::default(),
             painter: None,
             view: None,
             device: None,
+            monitor: None,
             event_requester,
             adapter: None,
             window: None,
@@ -172,6 +368,8 @@ impl MacApplication {
             text_input: None,
             accessibility: AccessibilityTree::default(),
             print_accessibility: false,
+            meter,
+            pipeline_staged: false,
             error: None,
         }
     }
@@ -180,13 +378,16 @@ impl MacApplication {
         self.window.as_ref()
     }
 
-    fn initialize(&mut self, event_loop: &ActiveEventLoop) -> Result<(), CliError> {
-        if self.window().is_some() {
-            return Ok(());
-        }
+    fn open_window(&mut self, event_loop: &ActiveEventLoop) -> Result<(), CliError> {
+        let level = if self.meter.is_some() {
+            WindowLevel::AlwaysOnTop
+        } else {
+            WindowLevel::Normal
+        };
         let attributes = Window::default_attributes()
             .with_title("Bobcat")
             .with_visible(false)
+            .with_window_level(level)
             .with_inner_size(LogicalSize::new(
                 f64::from(self.initial_width),
                 f64::from(self.initial_height),
@@ -202,25 +403,41 @@ impl MacApplication {
             self.event_requester.0.clone(),
         ));
         os.set_visible(true);
-        let physical_size = non_empty_size(os.inner_size());
-        let (css_width, css_height, scale_factor) =
-            viewport_metrics(physical_size, os.scale_factor());
-        let window = self.window.insert(os);
-        let program = self
-            .program
-            .take()
-            .expect("the program is consumed by the first window only");
+        self.window = Some(os);
+        measure::report(self.meter.as_ref(), "window");
+        Ok(())
+    }
 
-        let resources = program.resources({
-            let requester = Arc::clone(&self.event_requester);
-            move || requester.request_event()
-        });
+    fn start_view(&mut self, event_loop: &ActiveEventLoop) -> Result<(), CliError> {
+        let Some(pending) = self.pending.take() else {
+            return Ok(());
+        };
+        let window = Arc::clone(
+            self.window()
+                .expect("the window is open before its view starts"),
+        );
+        let (program, resources) = match pending {
+            Pending::Decoded(program) => {
+                let resources = page::open_resources(program.url(), wakeup(&self.event_requester));
+                (program, resources)
+            }
+            Pending::Read { input, resources } => {
+                measure::report(self.meter.as_ref(), "decode-start");
+                (Program::decode(input)?, resources)
+            }
+        };
+        program.register(&resources);
+        measure::report(self.meter.as_ref(), "loaded");
+        let physical_size = non_empty_size(window.inner_size());
+        let (css_width, css_height, scale_factor) =
+            viewport_metrics(physical_size, window.scale_factor());
         let group = super::start_group(
             Arc::clone(&self.event_requester),
             &self.locale,
             &self.preload_scripts,
             &program.input,
         )?;
+        measure::report(self.meter.as_ref(), "group");
         let monitor = window
             .current_monitor()
             .or_else(|| event_loop.primary_monitor())
@@ -240,18 +457,26 @@ impl MacApplication {
                 input: program.input.clone(),
                 source,
             })?;
+        if self.meter.is_some() {
+            view.observe_performance(
+                EntryTypes::PAINT | EntryTypes::LOAD_BUNDLE | EntryTypes::PIPELINE,
+            );
+        }
+        measure::report(self.meter.as_ref(), "view");
         let mut painter = pollster::block_on(Painter::new(
-            DrawTarget::window(Arc::clone(window)),
+            DrawTarget::window(Arc::clone(&window)),
             css_width,
             css_height,
             scale_factor,
         ))
         .map_err(CliError::Engine)?;
         painter.attach(&view).map_err(CliError::Engine)?;
+        measure::report(self.meter.as_ref(), "painter");
 
         self.painter = Some(painter);
         self.view = Some(view);
         self.device = Some(device);
+        self.monitor = Some(monitor);
         self.vsync = window.current_monitor().and_then(|monitor| {
             let requester = Arc::clone(&self.event_requester);
             DisplayLink::new(monitor.native_id(), move || {
@@ -259,7 +484,13 @@ impl MacApplication {
             })
         });
         if self.vsync.is_none() {
-            eprintln!("bobcat: no display link for this window; animations will not be paced");
+            eprintln!(
+                "bobcat: no display link for this window; frames are paced by a timer at the \
+                 monitor's refresh rate"
+            );
+        }
+        for event in std::mem::take(&mut self.held_adapter_events) {
+            self.adapter_event(event);
         }
         Ok(())
     }
@@ -273,20 +504,25 @@ impl MacApplication {
             .expect("resize events arrive only after window creation");
         let (css_width, css_height, scale_factor) =
             viewport_metrics(physical_size, window.scale_factor());
-        self.painter
-            .as_mut()
-            .expect("the painter is installed with the window")
-            .resize(css_width, css_height, scale_factor)?;
+        let Some(painter) = self.painter.as_mut() else {
+            return Ok(());
+        };
+        painter.resize(css_width, css_height, scale_factor)?;
         Ok(())
     }
 
     fn follow_monitor(&mut self) -> Result<(), CliError> {
-        let device = self
-            .window()
-            .and_then(|window| window.current_monitor())
-            .as_ref()
-            .map(device_size);
-        let (Some(device), Some(view)) = (device, &self.view) else {
+        let Some(monitor) = self.window().and_then(|window| window.current_monitor()) else {
+            return Ok(());
+        };
+        let device = device_size(&monitor);
+        if self.monitor.as_ref() != Some(&monitor) {
+            self.monitor = Some(monitor);
+            if let Some(painter) = &self.painter {
+                painter.refresh();
+            }
+        }
+        let Some(view) = &self.view else {
             return Ok(());
         };
         if self.device == Some(device) {
@@ -296,7 +532,7 @@ impl MacApplication {
         view.set_device_size(device).map_err(CliError::Engine)
     }
 
-    fn command(&mut self, event_loop: &ActiveEventLoop, command: Command) {
+    fn command(&mut self, event_loop: &ActiveEventLoop, command: Command) -> Option<PathBuf> {
         match command {
             Command::Continue => {
                 println!("Continuing with display vsync.");
@@ -313,7 +549,12 @@ impl MacApplication {
                 }
                 println!("Rendering one frame.");
             }
-            Command::Screenshot(path) => self.screenshot(&path),
+            Command::Screenshot(path) => {
+                if self.painter.is_some() {
+                    return Some(path);
+                }
+                eprintln!("bobcat: no window yet to capture");
+            }
             Command::SetVsync(_) => {
                 eprintln!(
                     "bobcat: `set vsync` controls the synthetic headless clock; headed mode uses \
@@ -340,7 +581,10 @@ impl MacApplication {
                      display's vsync"
                 );
             }
-            Command::ShowMemory(_) => println!("{NO_PROBE_MESSAGE}"),
+            Command::ShowMemory(label) => match &self.meter {
+                Some(meter) => meter.report(&label),
+                None => println!("{NO_PROBE_MESSAGE}"),
+            },
             Command::Key { key, text } => {
                 let key = Arc::<str>::from(key);
                 for (phase, text) in [(KeyPhase::Down, text), (KeyPhase::Up, None)] {
@@ -371,7 +615,7 @@ impl MacApplication {
                     if let Some(painter) = &self.painter {
                         painter.refresh();
                     }
-                    return;
+                    return None;
                 }
                 println!("{}", self.accessibility.describe());
             }
@@ -388,11 +632,29 @@ impl MacApplication {
             Command::Invalid(message) => eprintln!("bobcat: {message}"),
         }
         self.console.prompt();
+        None
     }
 
-    fn screenshot(&mut self, path: &Path) {
+    fn with_console<T>(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        serve: impl FnOnce(&mut ConsoleQueue, &mut HeadedConsole<'_>) -> T,
+    ) -> T {
+        let mut queue = std::mem::take(&mut self.console_queue);
+        let served = serve(
+            &mut queue,
+            &mut HeadedConsole {
+                application: self,
+                event_loop,
+            },
+        );
+        self.console_queue = queue;
+        served
+    }
+
+    fn take_screenshot(&mut self, path: &Path) {
         let Some(painter) = self.painter.as_mut() else {
-            eprintln!("bobcat: no window yet to capture");
+            eprintln!("bobcat: no window to capture");
             return;
         };
         let saved = painter
@@ -402,6 +664,24 @@ impl MacApplication {
         if let Err(error) = saved {
             eprintln!("bobcat: {error}");
         }
+    }
+
+    fn vsync_from_timer(&mut self) {
+        if self.vsync.is_none()
+            && self.timer_vsync.take_due(Instant::now())
+            && let Some(painter) = self.painter.as_mut()
+        {
+            painter.vsync();
+        }
+    }
+
+    fn next_timer_vsync(&mut self, owed: bool) -> Option<Instant> {
+        let period = refresh_period(
+            self.monitor
+                .as_ref()
+                .and_then(MonitorHandle::refresh_rate_millihertz),
+        );
+        self.timer_vsync.arm(owed, Instant::now(), period)
     }
 
     fn accessibility_action(&self, request: ActionRequest) {
@@ -414,6 +694,7 @@ impl MacApplication {
 
     fn adapter_event(&mut self, event: accesskit_winit::WindowEvent) {
         let (Some(view), Some(adapter)) = (&self.view, self.adapter.as_mut()) else {
+            self.held_adapter_events.push(event);
             return;
         };
         let result = match event {
@@ -569,18 +850,23 @@ impl MacApplication {
     }
 
     fn serve(&mut self, event_loop: &ActiveEventLoop) {
-        let mut fatal = None;
+        let mut fatal = self.pump_view();
         if let Some(painter) = self.painter.as_mut()
             && let Err(error) = painter.pump()
         {
-            fatal = Some(CliError::Engine(error));
+            fatal.get_or_insert(CliError::Engine(error));
         }
-        let Some(view) = self.view.as_mut() else {
-            if let Some(error) = fatal {
-                self.fail(event_loop, error);
-            }
-            return;
-        };
+        if let Some(error) = self.pump_view() {
+            fatal.get_or_insert(error);
+        }
+        if let Some(error) = fatal {
+            self.fail(event_loop, error);
+        }
+    }
+
+    fn pump_view(&mut self) -> Option<CliError> {
+        let view = self.view.as_mut()?;
+        let mut fatal = None;
         let mut text_input = None;
         let mut updates = Vec::new();
         for event in view.pump() {
@@ -617,6 +903,12 @@ impl MacApplication {
                 }
                 EngineEvent::TextInputStateChanged(state) => text_input = Some(*state),
                 EngineEvent::AccessibilityUpdate(update) => updates.push(*update),
+                EngineEvent::Performance(entry) => {
+                    if let Some(meter) = &self.meter {
+                        let origin = view.time_origin();
+                        meter.report_entry(&entry, &origin, &mut self.pipeline_staged);
+                    }
+                }
                 _ => {}
             }
         }
@@ -631,15 +923,24 @@ impl MacApplication {
         if let Some(state) = text_input {
             self.text_input_changed(state);
         }
-        if let Some(error) = fatal {
-            self.fail(event_loop, error);
-        }
+        fatal
     }
 }
 
 impl ApplicationHandler<UserEvent> for MacApplication {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if let Err(error) = self.initialize(event_loop) {
+        if self.window().is_some() {
+            return;
+        }
+        let started = self.open_window(event_loop).and_then(|()| {
+            if self.meter.is_some() {
+                self.visible_by = Some(Instant::now() + VISIBLE_WITHIN);
+                Ok(())
+            } else {
+                self.start_view(event_loop)
+            }
+        });
+        if let Err(error) = started {
             self.fail(event_loop, error);
         }
     }
@@ -674,10 +975,18 @@ impl ApplicationHandler<UserEvent> for MacApplication {
             }
             WindowEvent::Moved(_) => self.follow_monitor(),
             WindowEvent::Occluded(occluded) => {
+                if let Some(meter) = &self.meter {
+                    meter.window_occluded(occluded);
+                }
                 if let Some(painter) = self.painter.as_mut() {
                     painter.set_occluded(occluded);
                 }
-                Ok(())
+                if !occluded && self.visible_by.take().is_some() {
+                    measure::report(self.meter.as_ref(), "visible");
+                    self.start_view(event_loop)
+                } else {
+                    Ok(())
+                }
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.pointer = Some(position);
@@ -732,7 +1041,11 @@ impl ApplicationHandler<UserEvent> for MacApplication {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
-            UserEvent::Command(command) => self.command(event_loop, command),
+            UserEvent::Command(command) => {
+                self.with_console(event_loop, |queue, console| {
+                    queue.receive(console, command);
+                });
+            }
             UserEvent::Pump => {}
             UserEvent::Vsync => {
                 if let Some(painter) = self.painter.as_mut() {
@@ -751,13 +1064,52 @@ impl ApplicationHandler<UserEvent> for MacApplication {
         if event_loop.exiting() {
             return;
         }
-        self.flush_ime();
-        self.serve(event_loop);
-        let owed = self.painter.as_ref().is_some_and(Painter::owes_frame);
-        if let Some(vsync) = self.vsync.as_mut() {
-            vsync.set_running(owed);
+        if let Some(deadline) = self.visible_by {
+            if Instant::now() < deadline {
+                event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
+            } else {
+                self.fail(
+                    event_loop,
+                    CliError::Window(format!(
+                        "macOS did not report the window visible within {} s of showing it, so \
+                         the measured run cannot start; a locked screen shows no window",
+                        VISIBLE_WITHIN.as_secs()
+                    )),
+                );
+            }
+            return;
         }
-        event_loop.set_control_flow(ControlFlow::Wait);
+        self.flush_ime();
+        self.vsync_from_timer();
+        self.serve(event_loop);
+        let screenshot = self.with_console(event_loop, |queue, console| queue.serve(console));
+        if event_loop.exiting() {
+            return;
+        }
+        let owed = self.painter.as_ref().is_some_and(Painter::owes_frame);
+        let vsync = match self.vsync.as_mut() {
+            Some(link) => {
+                link.set_running(owed);
+                None
+            }
+            None => self.next_timer_vsync(owed),
+        };
+        event_loop.set_control_flow(
+            screenshot
+                .into_iter()
+                .chain(vsync)
+                .min()
+                .map_or(ControlFlow::Wait, ControlFlow::WaitUntil),
+        );
+    }
+
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        for path in self.console_queue.drain_screenshots() {
+            eprintln!(
+                "bobcat: exiting before the screenshot to {} was taken",
+                path.display()
+            );
+        }
     }
 }
 
@@ -819,6 +1171,202 @@ fn viewport_metrics(size: PhysicalSize<u32>, scale_factor: f64) -> (f32, f32, f3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn shot(name: &str) -> PathBuf {
+        PathBuf::from(name)
+    }
+
+    #[test]
+    fn a_command_with_nothing_queued_runs_at_once() {
+        let mut queue = ConsoleQueue::default();
+        assert!(matches!(queue.accept(Command::Quit), Some(Command::Quit)));
+        assert!(matches!(
+            queue.next(Instant::now(), || true),
+            ConsoleTurn::Idle
+        ));
+    }
+
+    #[test]
+    fn commands_after_a_screenshot_run_once_it_is_taken() {
+        let start = Instant::now();
+        let mut queue = ConsoleQueue::default();
+        queue.queue_screenshot(shot("a.png"), start + PICTURES_WITHIN);
+        assert!(queue.accept(Command::Tap(1.0, 2.0)).is_none());
+        assert!(queue.accept(Command::Quit).is_none());
+
+        assert!(matches!(
+            queue.next(start, || true),
+            ConsoleTurn::Wait(deadline) if deadline == start + PICTURES_WITHIN
+        ));
+        assert!(matches!(
+            queue.next(start, || false),
+            ConsoleTurn::Screenshot(path) if path == shot("a.png")
+        ));
+        assert!(matches!(
+            queue.next(start, || true),
+            ConsoleTurn::Command(Command::Tap(..))
+        ));
+        assert!(matches!(
+            queue.next(start, || true),
+            ConsoleTurn::Command(Command::Quit)
+        ));
+        assert!(matches!(queue.next(start, || true), ConsoleTurn::Idle));
+    }
+
+    #[test]
+    fn a_screenshot_is_taken_at_its_deadline_whatever_is_awaited() {
+        let start = Instant::now();
+        let mut queue = ConsoleQueue::default();
+        queue.queue_screenshot(shot("a.png"), start + PICTURES_WITHIN);
+        assert!(queue.accept(Command::Quit).is_none());
+        assert!(matches!(
+            queue.next(start + PICTURES_WITHIN, || true),
+            ConsoleTurn::Screenshot(_)
+        ));
+        assert!(matches!(
+            queue.next(start + PICTURES_WITHIN, || true),
+            ConsoleTurn::Command(Command::Quit)
+        ));
+    }
+
+    #[test]
+    fn a_held_screenshot_keeps_the_commands_after_it_waiting() {
+        let start = Instant::now();
+        let mut queue = ConsoleQueue::default();
+        queue.queue_screenshot(shot("a.png"), start + PICTURES_WITHIN);
+        assert!(queue.accept(Command::Screenshot(shot("b.png"))).is_none());
+        assert!(queue.accept(Command::Tap(1.0, 2.0)).is_none());
+        assert!(matches!(
+            queue.next(start, || false),
+            ConsoleTurn::Screenshot(path) if path == shot("a.png")
+        ));
+        let ConsoleTurn::Command(Command::Screenshot(path)) = queue.next(start, || false) else {
+            panic!("the second screenshot command runs next");
+        };
+        queue.queue_screenshot(path, start + PICTURES_WITHIN);
+        assert!(
+            matches!(queue.next(start, || true), ConsoleTurn::Wait(_)),
+            "the tap waits for the second shot too"
+        );
+        assert!(matches!(
+            queue.next(start, || false),
+            ConsoleTurn::Screenshot(path) if path == shot("b.png")
+        ));
+        assert!(matches!(
+            queue.next(start, || false),
+            ConsoleTurn::Command(Command::Tap(..))
+        ));
+    }
+
+    #[test]
+    fn an_exit_hands_over_the_screenshots_not_taken() {
+        let start = Instant::now();
+        let mut queue = ConsoleQueue::default();
+        queue.queue_screenshot(shot("a.png"), start + PICTURES_WITHIN);
+        queue.queue_screenshot(shot("b.png"), start + PICTURES_WITHIN);
+        assert!(queue.accept(Command::Screenshot(shot("c.png"))).is_none());
+        assert!(queue.accept(Command::Tap(1.0, 2.0)).is_none());
+        assert!(queue.accept(Command::Screenshot(shot("d.png"))).is_none());
+        assert_eq!(
+            queue.drain_screenshots().collect::<Vec<_>>(),
+            [shot("a.png"), shot("b.png"), shot("c.png"), shot("d.png")],
+            "the queued shots, then the held screenshot commands, in their order"
+        );
+        assert!(matches!(queue.accept(Command::Quit), Some(Command::Quit)));
+    }
+
+    struct FakeConsole {
+        now: Instant,
+        awaits_pictures: bool,
+        exited: bool,
+        done: Vec<String>,
+    }
+
+    impl FakeConsole {
+        fn new() -> Self {
+            Self {
+                now: Instant::now(),
+                awaits_pictures: false,
+                exited: false,
+                done: Vec::new(),
+            }
+        }
+    }
+
+    impl ConsoleHost for FakeConsole {
+        fn now(&self) -> Instant {
+            self.now
+        }
+
+        fn exiting(&self) -> bool {
+            self.exited
+        }
+
+        fn awaits_pictures(&mut self) -> bool {
+            self.awaits_pictures
+        }
+
+        fn take_screenshot(&mut self, path: &Path) {
+            self.done.push(format!("shot {}", path.display()));
+        }
+
+        fn run(&mut self, command: Command) -> Option<PathBuf> {
+            match command {
+                Command::Screenshot(path) => return Some(path),
+                Command::Quit => self.exited = true,
+                _ => {}
+            }
+            self.done.push(format!("{command:?}"));
+            None
+        }
+    }
+
+    #[test]
+    fn a_quit_after_a_screenshot_exits_once_the_shot_is_taken() {
+        let mut console = FakeConsole::new();
+        let mut queue = ConsoleQueue::default();
+        console.awaits_pictures = true;
+        queue.receive(&mut console, Command::Screenshot(shot("a.png")));
+        queue.receive(&mut console, Command::Quit);
+        queue.receive(&mut console, Command::Tap(1.0, 2.0));
+        assert_eq!(
+            queue.serve(&mut console),
+            Some(console.now + PICTURES_WITHIN)
+        );
+        assert!(console.done.is_empty(), "the quit waits for the shot");
+        assert!(!console.exited);
+
+        console.awaits_pictures = false;
+        assert_eq!(queue.serve(&mut console), None);
+        assert_eq!(
+            console.done,
+            ["shot a.png", "Quit"],
+            "the loop exits after the shot, and the tap after the quit does not run"
+        );
+        assert!(console.exited);
+    }
+
+    #[test]
+    fn a_screenshot_command_held_behind_a_shot_waits_for_its_own_shot() {
+        let mut console = FakeConsole::new();
+        let mut queue = ConsoleQueue::default();
+        console.awaits_pictures = true;
+        queue.receive(&mut console, Command::Screenshot(shot("a.png")));
+        queue.receive(&mut console, Command::Screenshot(shot("b.png")));
+        queue.receive(&mut console, Command::Tap(1.0, 2.0));
+
+        console.now += PICTURES_WITHIN;
+        assert_eq!(
+            queue.serve(&mut console),
+            Some(console.now + PICTURES_WITHIN),
+            "the first shot was taken at its deadline, and the second waits from when it ran"
+        );
+        assert_eq!(console.done, ["shot a.png"]);
+
+        console.awaits_pictures = false;
+        assert_eq!(queue.serve(&mut console), None);
+        assert_eq!(console.done, ["shot a.png", "shot b.png", "Tap(1.0, 2.0)"]);
+    }
 
     #[test]
     fn wheel_deltas_are_normalized_to_css_pixels() {

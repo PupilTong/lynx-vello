@@ -96,7 +96,7 @@ pub use native_module::{
     ModuleCall, ModuleCallback, NativeModule, NativeModuleEsm, compile_native_module_esm,
 };
 pub use paint::{Painter, PostedFrame};
-pub use quickjs_rust_bridge::ModuleBytecode;
+pub use quickjs_rust_bridge::{ModuleBytecode, TOP_LEVEL_FUNCTION_SOURCE_UNUSED};
 pub use style::{PreparsedDeclaration, PreparsedKeyframe, PreparsedRule, PreparsedStyleSheet};
 pub use terminus::link::clock::ClockInstant;
 pub use terminus::link::{

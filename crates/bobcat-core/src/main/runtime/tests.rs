@@ -1,6 +1,7 @@
 use terminus::link::Point2D;
 use tokio::sync::mpsc;
 
+use super::commit_policy::CommitHold;
 use super::*;
 use crate::background::{WorkerCommand, WorkerEvent, WorkerPayload};
 use crate::esm::build_main_runtime;
@@ -6411,6 +6412,55 @@ fn an_image_load_carries_its_intrinsic_size_and_does_not_bubble() {
 }
 
 #[test]
+fn an_svg_load_no_listener_hears_lays_nothing_out_while_its_commit_is_held() {
+    let (mut js_runtime, mut runtime, elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            r"
+                globalThis.renderPage = function () {
+                  const page = __CreatePage('card', 0);
+                  const svg = __CreateElement('svg', 0);
+                  __SetAttribute(svg, 'src', 'app:///a.svg');
+                  __AppendElement(page, svg);
+                  globalThis.held = [page, svg];
+                };
+                ",
+            "app:///unheard-svg.js",
+        )
+        .expect("main-thread script");
+    let _ = runtime.settle_entry(&js_runtime);
+
+    runtime.begin_entry(true, &js_runtime);
+    runtime.apply_image_events(&[terminus::link::ImageEvent::parse_document(
+        Arc::from("app:///a.svg"),
+        br#"<svg xmlns="http://www.w3.org/2000/svg" width="30" height="15"/>"#,
+        terminus::link::DocumentKind::Svg,
+    )]);
+    assert!(
+        runtime
+            .settle_entry(&js_runtime)
+            .contains(Deliveries::COMPONENT_EVENTS)
+    );
+    assert_eq!(
+        elements.slot.borrow().commit_policy.hold(),
+        CommitHold::Held
+    );
+
+    runtime.begin_entry(true, &js_runtime);
+    assert!(
+        runtime
+            .dispatch_component_events(&mut js_runtime)
+            .is_empty()
+    );
+    assert_eq!(
+        elements.slot.borrow().commit_policy.hold(),
+        CommitHold::HeldLayoutOwed,
+        "no listener receives the box a `load` carries, so its delivery laid nothing out"
+    );
+}
+
+#[test]
 fn an_image_error_carries_an_empty_detail() {
     let (mut js_runtime, mut runtime, _elements) = image_page("app:///image-error.js");
     js_set_src(&mut js_runtime, &mut runtime, IMAGE_SOURCE);
@@ -6600,7 +6650,7 @@ fn an_animated_image_plays_its_own_picture_through_the_realm() {
             "app:///animated-image.js",
         )
         .expect("main-thread script");
-    let _ = runtime.settle_entry();
+    let _ = runtime.settle_entry(&js_runtime);
     assert!(
         playback_notices(&mut far.0.notices).is_empty(),
         "nothing loaded"
@@ -6612,7 +6662,7 @@ fn an_animated_image_plays_its_own_picture_through_the_realm() {
         height: IMAGE_PIXELS.1,
         animated: true,
     }]);
-    let _ = runtime.settle_entry();
+    let _ = runtime.settle_entry(&js_runtime);
     let requests = playback_notices(&mut far.0.notices);
     let [
         PlaybackRequest::Play {
@@ -6685,7 +6735,7 @@ fn an_animated_image_plays_its_own_picture_through_the_realm() {
         &mut runtime,
         "0:Animation restarted.|0:Animation paused.|0:Animation resumed.|0:Animation stopped.",
     );
-    let _ = runtime.settle_entry();
+    let _ = runtime.settle_entry(&js_runtime);
     assert_eq!(
         playback_notices(&mut far.0.notices),
         [
@@ -6746,7 +6796,7 @@ fn a_video_opens_reports_and_answers_its_methods_through_the_realm() {
             "app:///video.js",
         )
         .expect("main-thread script");
-    let _ = runtime.settle_entry();
+    let _ = runtime.settle_entry(&js_runtime);
     let requests = playback_notices(&mut far.0.notices);
     let [
         PlaybackRequest::Open {
@@ -6816,7 +6866,7 @@ fn a_video_opens_reports_and_answers_its_methods_through_the_realm() {
         &mut runtime,
         r#"play:0:{"success":true}|pause:0:{"success":true}|stop:3:undefined|empty:8"#,
     );
-    let _ = runtime.settle_entry();
+    let _ = runtime.settle_entry(&js_runtime);
     assert_eq!(
         playback_notices(&mut far.0.notices),
         [MediaCommand::Play, MediaCommand::Pause]
@@ -8109,6 +8159,513 @@ fn empty_hydrated_list_item_keeps_its_own_size_without_snapping_to_estimate() {
     }
 }
 
+fn list_children(elements: &DocumentProbe, id: &str) -> Vec<terminus::link::NodeId> {
+    let tree = elements.tree();
+    tree.document_element()
+        .children()
+        .find(|node| node.attribute("id").as_deref() == Some(id))
+        .expect("the list element")
+        .children()
+        .map(terminus::link::Node::id)
+        .collect()
+}
+
+#[test]
+fn create_placeholders_places_each_at_its_position_with_its_key() {
+    let (mut js_runtime, mut runtime, elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            r"
+                import { createPlaceholders } from 'bobcat-internal:host';
+                globalThis.renderPage = function () {
+                  const page = __CreatePage('card', 0);
+                  const list = __CreateList(0, null, null);
+                  __SetID(list, 'cells');
+                  __AppendElement(page, list);
+                  for (const key of ['a', 'b']) {
+                    const cell = __CreateElement('list-item', 0);
+                    __SetAttribute(cell, 'item-key', key);
+                    __AppendElement(list, cell);
+                  }
+                  const listId = __GetElementUniqueID(list);
+                  const positions = new Float64Array([0, 2, 99, 1.5]).buffer;
+                  for (const refused of [
+                    () => createPlaceholders(listId, positions, 'k0', null, 'k2'),
+                    () => createPlaceholders(listId, positions, 'k0', null, 7, undefined),
+                    () => createPlaceholders(listId, new ArrayBuffer(12), null),
+                  ]) {
+                    try {
+                      refused();
+                    } catch {
+                      continue;
+                    }
+                    throw new Error('a malformed batch was accepted');
+                  }
+                  const ids = new Float64Array(
+                    createPlaceholders(listId, positions, 'k0', null, 'k2', undefined),
+                  );
+                  __SetAttribute(list, 'data-created', Array.from(ids).join(','));
+                };
+                ",
+            "app:///placeholders.js",
+        )
+        .expect("the placeholder batch");
+
+    let children = list_children(&elements, "cells");
+    let tree = elements.tree();
+    let described: Vec<_> = children
+        .iter()
+        .map(|&child| {
+            let node = tree.get(child).expect("a live child");
+            (
+                node.attribute("l-list-placeholder")
+                    .map(std::borrow::Cow::into_owned),
+                node.attribute("item-key").map(std::borrow::Cow::into_owned),
+            )
+        })
+        .collect();
+    let placeholder = |key: Option<&str>| (Some(String::new()), key.map(str::to_owned));
+    let cell = |key: &str| (None, Some(key.to_owned()));
+    assert_eq!(
+        described,
+        vec![
+            placeholder(Some("k0")),
+            cell("a"),
+            placeholder(None),
+            cell("b"),
+            placeholder(Some("k2")),
+            placeholder(None),
+        ],
+        "each position is an index into the children the placeholders before it left, \
+         and one that is no index appends"
+    );
+    let list = tree
+        .document_element()
+        .children()
+        .find(|node| node.attribute("id").as_deref() == Some("cells"))
+        .expect("the list element");
+    let created: Vec<_> = [0, 2, 4, 5]
+        .iter()
+        .map(|&at| packed_node_id(children[at]).to_string())
+        .collect();
+    assert_eq!(
+        list.attribute("data-created").as_deref(),
+        Some(created.join(",").as_str()),
+        "the answer names the placeholders in the batch's order, and the refused batches \
+         created none"
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one batch, two reveals and one removal batch"
+)]
+fn a_list_frees_the_placeholders_no_handle_names_without_owing_a_collection() {
+    const CELLS: usize = 400;
+    let (mut js_runtime, mut runtime, elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            &format!(
+                r"
+                globalThis.renderPage = function () {{
+                  const page = __CreatePage('card', 0);
+                  const list = __CreateList(0, null, null);
+                  __SetID(list, 'cells');
+                  __SetInlineStyles(list, 'width:100px;height:100px');
+                  __AppendElement(page, list);
+                  const file = () => __UpdateListCallbacks(
+                    list,
+                    (element) => {{
+                      const cell = __CreateElement('list-item', 0);
+                      const row = __CreateView(0);
+                      __SetInlineStyles(row, 'height:5px');
+                      __AppendElement(cell, row);
+                      __AppendElement(element, cell);
+                      return __GetElementUniqueID(cell);
+                    }},
+                    () => undefined,
+                    null,
+                  );
+                  __SetAttribute(list, 'update-list-info', {{
+                    insertAction: Array.from({{ length: {CELLS} }}, (_, position) => ({{ position }})),
+                    removeAction: [],
+                  }});
+                  file();
+                  globalThis.clear = () => {{
+                    __SetAttribute(list, 'update-list-info', {{
+                      insertAction: [],
+                      removeAction: Array.from({{ length: {CELLS} }}, (_, position) => position),
+                    }});
+                    file();
+                  }};
+                }};
+                "
+            ),
+            "app:///list.js",
+        )
+        .expect("the list protocol");
+    let placeholders = list_children(&elements, "cells");
+    assert_eq!(placeholders.len(), CELLS);
+    assert_eq!(runtime.slot.borrow().removals, 0);
+
+    let mut round = || {
+        runtime.commit_if_dirty();
+        assert!(
+            runtime
+                .dispatch_content_visibility_changes(&mut js_runtime)
+                .is_empty(),
+            "building the revealed cells throws nothing",
+        );
+        let children = list_children(&elements, "cells");
+        let tree = elements.tree();
+        let (freed, handed): (Vec<_>, Vec<_>) = placeholders
+            .iter()
+            .copied()
+            .filter(|placeholder| !children.contains(placeholder))
+            .partition(|&placeholder| tree.get(placeholder).is_none());
+        (children, freed.len(), handed.len())
+    };
+    let (_, freed, handed) = round();
+    assert!(
+        freed == 0 && handed > 0,
+        "the first delivery builds each revealed placeholder alone, and a dispatch hands \
+         each to script: {freed} freed, {handed} replaced with a handle"
+    );
+    let (children, freed, handed) = round();
+    assert!(
+        freed > handed,
+        "the run built around a revealed placeholder frees the placeholders it replaced \
+         that no handle names: {freed} freed, {handed} replaced with a handle"
+    );
+    assert_eq!(
+        runtime.slot.borrow().removals as usize,
+        handed,
+        "only a placeholder a dispatch was handed is left for a collection"
+    );
+
+    let built = children.len() - children.iter().filter(|c| placeholders.contains(c)).count();
+    let removals = runtime.slot.borrow().removals as usize;
+    runtime
+        .evaluate_module(
+            &mut js_runtime,
+            "globalThis.clear();",
+            "app:///clear.js",
+            "clearing",
+        )
+        .expect("the removal batch");
+    assert_eq!(list_children(&elements, "cells"), Vec::new());
+    {
+        let tree = elements.tree();
+        for placeholder in children.iter().filter(|c| placeholders.contains(c)) {
+            assert!(
+                tree.get(*placeholder).is_none(),
+                "a removed placeholder no handle names is freed at once"
+            );
+        }
+    }
+    assert_eq!(
+        runtime.slot.borrow().removals as usize - removals,
+        built,
+        "the removed cells alone owe a collection"
+    );
+}
+
+#[test]
+fn a_list_whose_component_at_index_answers_no_number_reveals_past_its_first_region() {
+    const CELLS: usize = 400;
+    let (mut js_runtime, mut runtime, elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            &format!(
+                r"
+                globalThis.renderPage = function () {{
+                  const page = __CreatePage('card', 0);
+                  const list = __CreateList(0, null, null);
+                  __SetID(list, 'cells');
+                  __SetInlineStyles(list, 'width:100px;height:100px');
+                  __AppendElement(page, list);
+                  __SetAttribute(list, 'update-list-info', {{
+                    insertAction: Array.from({{ length: {CELLS} }}, (_, position) => ({{ position }})),
+                    removeAction: [],
+                  }});
+                  const asked = [];
+                  __UpdateListCallbacks(list, (element, id, index) => {{
+                    asked.push(index);
+                    __SetAttribute(element, 'data-asked', asked.join(','));
+                  }}, () => undefined, null);
+                }};
+                "
+            ),
+            "app:///unanswered-list.js",
+        )
+        .expect("the list protocol");
+    let placeholders = list_children(&elements, "cells");
+    assert_eq!(placeholders.len(), CELLS);
+    let list_attribute = |name: &str| {
+        elements
+            .tree()
+            .document_element()
+            .children()
+            .find(|node| node.attribute("id").as_deref() == Some("cells"))
+            .expect("the list element")
+            .attribute(name)
+            .map(std::borrow::Cow::into_owned)
+    };
+    assert_eq!(list_attribute("l-list-unanswered"), None);
+
+    runtime.commit_if_dirty();
+    assert!(
+        runtime
+            .dispatch_content_visibility_changes(&mut js_runtime)
+            .is_empty(),
+        "an answer that is no number throws nothing",
+    );
+    let asked: Vec<usize> = list_attribute("data-asked")
+        .expect("componentAtIndex was asked for the revealed placeholders")
+        .split(',')
+        .map(|index| index.parse().expect("an index"))
+        .collect();
+    assert_eq!(
+        asked,
+        (0..asked.len()).collect::<Vec<_>>(),
+        "the first commit reveals the placeholders the region holds at their estimates"
+    );
+    assert_eq!(
+        list_attribute("l-list-unanswered").as_deref(),
+        Some(""),
+        "the list is marked"
+    );
+    assert_eq!(list_children(&elements, "cells"), placeholders);
+
+    runtime.commit_if_dirty();
+    let revealed: Vec<usize> = elements
+        .tree()
+        .take_content_visibility_changes()
+        .into_iter()
+        .filter(|change| !change.skipped)
+        .map(|change| {
+            placeholders
+                .iter()
+                .position(|&placeholder| placeholder == change.node)
+                .expect("only placeholders change")
+        })
+        .collect();
+    assert!(
+        revealed.len() > asked.len(),
+        "under the mark each revealed placeholder lays out at 0, so the placeholders after it \
+         enter the region, pass after pass: {revealed:?} after {asked:?}"
+    );
+    assert_eq!(
+        revealed,
+        (asked.len()..asked.len() + revealed.len()).collect::<Vec<_>>()
+    );
+    let tree = elements.tree();
+    for &index in &asked {
+        assert_eq!(
+            tree.rounded_layout(placeholders[index])
+                .expect("a laid out placeholder")
+                .size
+                .height,
+            0.0,
+            "placeholder {index}, revealed by the first commit, collapses in the next"
+        );
+    }
+}
+
+#[test]
+fn collecting_a_list_s_handle_frees_the_placeholders_no_handle_names() {
+    let (mut js_runtime, mut runtime, elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            r"
+                globalThis.renderPage = function () {
+                  const page = __CreatePage('card', 0);
+                  let list = __CreateList(0, null, null);
+                  __SetID(list, 'cells');
+                  __AppendElement(page, list);
+                  __SetAttribute(list, 'update-list-info', {
+                    insertAction: [{ position: 0 }, { position: 1 }, { position: 2 }],
+                    removeAction: [],
+                  });
+                  __UpdateListCallbacks(list, () => undefined, () => undefined, null);
+                  globalThis.unmount = () => {
+                    __RemoveElement(page, list);
+                    list = undefined;
+                  };
+                };
+                ",
+            "app:///list-drop.js",
+        )
+        .expect("the list protocol");
+    let placeholders = list_children(&elements, "cells");
+    assert_eq!(placeholders.len(), 3);
+    let list = elements
+        .tree()
+        .get(placeholders[0])
+        .and_then(terminus::link::Node::parent_id)
+        .expect("the list");
+
+    runtime
+        .evaluate_module(
+            &mut js_runtime,
+            "globalThis.unmount();",
+            "app:///unmount.js",
+            "unmounting",
+        )
+        .expect("the unmount");
+    runtime
+        .collect_garbage(&mut js_runtime)
+        .expect("collection");
+    runtime
+        .collect_garbage(&mut js_runtime)
+        .expect("collection");
+    let tree = elements.tree();
+    assert!(tree.get(list).is_none(), "the list's handle was collected");
+    for placeholder in placeholders {
+        assert!(
+            tree.get(placeholder).is_none(),
+            "a placeholder no handle names goes with its list"
+        );
+    }
+}
+
+#[test]
+fn drop_element_frees_the_placeholders_it_names_under_a_nested_page() {
+    let (mut js_runtime, mut runtime, _elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            r"
+                import { createElement, dropElement, framePage, insertBefore } from 'bobcat-internal:host';
+                __CreatePage();
+                const frame = createElement('frame');
+                const page = framePage(frame);
+                const placeholder = createElement('list-item');
+                insertBefore(page, placeholder, null);
+                dropElement(page, new Float64Array([placeholder]).buffer);
+                for (const id of [page, placeholder]) {
+                  let refused;
+                  try {
+                    dropElement(id);
+                  } catch (error) {
+                    refused = error.message;
+                  }
+                  if (!refused?.includes('stale element id')) {
+                    throw new Error(`element ${id} is still live: ${refused}`);
+                  }
+                }
+                dropElement(frame);
+                ",
+            "app:///nested-page-drop.js",
+        )
+        .expect("the nested page of a detached frame and its placeholder are freed");
+}
+
+#[test]
+fn release_element_frees_only_a_placeholder_with_no_element_children() {
+    let (mut js_runtime, mut runtime, _elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            r"
+                import {
+                  createElement, dropElement, insertBefore, releaseElement, setAttribute,
+                } from 'bobcat-internal:host';
+                __CreatePage();
+                const placeholder = () => {
+                  const item = createElement('list-item');
+                  setAttribute(item, 'l-list-placeholder', '');
+                  return item;
+                };
+                const holding = placeholder();
+                insertBefore(holding, createElement('view'), null);
+                const cell = createElement('list-item');
+                const view = createElement('view');
+                setAttribute(view, 'l-list-placeholder', '');
+                const outcome = (id) => {
+                  try {
+                    releaseElement(id);
+                    return 'released';
+                  } catch (error) {
+                    return error.message;
+                  }
+                };
+                for (const id of [holding, cell, view]) {
+                  const refused = outcome(id);
+                  if (!refused.includes('with no element children')) {
+                    throw new Error(`element ${id}: ${refused}`);
+                  }
+                  dropElement(id);
+                }
+                const empty = placeholder();
+                if (outcome(empty) !== 'released') throw new Error('an empty placeholder stayed');
+                if (!outcome(empty).includes('stale element id')) {
+                  throw new Error('a released placeholder is still live');
+                }
+                ",
+            "app:///release-element.js",
+        )
+        .expect("releaseElement frees an empty placeholder and refuses every other element");
+}
+
+#[test]
+fn a_unique_id_query_finds_a_placeholder_and_nothing_for_an_id_the_host_refuses() {
+    let (mut js_runtime, mut runtime, _elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            r"
+                globalThis.renderPage = function () {
+                  const page = __CreatePage('card', 0);
+                  globalThis.list = __CreateList(0, null, null);
+                  __AppendElement(page, list);
+                  __SetAttribute(list, 'update-list-info', {
+                    insertAction: [{ position: 0 }],
+                    removeAction: [],
+                  });
+                  __UpdateListCallbacks(list, () => undefined, () => undefined, null);
+                };
+                ",
+            "app:///list.js",
+        )
+        .expect("the list protocol");
+    runtime
+        .evaluate_module(
+            &mut js_runtime,
+            r"
+                import { childElementIds } from 'bobcat-internal:host';
+                import { __BobcatQueryNodes, __GetElementUniqueID } from 'bobcat:element';
+                const query = (identifier) => __BobcatQueryNodes({
+                  bobcat: 'runtime', method: 'nodeQuery', operation: 'invoke',
+                  token: {
+                    type: 2, identifier, component_id: '', first_only: true,
+                    root_unique_id: undefined,
+                  },
+                  params: { method: 'boundingClientRect', params: {} },
+                });
+                for (const identifier of ['-1', String(2 ** 32), String(2 ** 60)]) {
+                  const answer = query(identifier);
+                  if (answer.code !== 2) {
+                    throw new Error(`${identifier}: ${JSON.stringify(answer)}`);
+                  }
+                }
+                const [placeholder] = new Float64Array(
+                  childElementIds(__GetElementUniqueID(globalThis.list)),
+                );
+                const found = query(String(placeholder));
+                if (found.code !== 0) throw new Error(`the placeholder: ${JSON.stringify(found)}`);
+                ",
+            "app:///unique-id-query.js",
+            "querying by unique id",
+        )
+        .expect("a query by unique id answers code 2 for an id that names no node");
+}
+
 #[test]
 fn a_timeout_runs_once_with_the_arguments_it_was_given() {
     let (mut js_runtime, mut runtime, _elements) = runtime();
@@ -8710,7 +9267,7 @@ fn a_frame_realm_declares_the_page_members() {
         .unwrap();
 }
 
-const MTS_HOST_MEMBERS: [&str; 75] = [
+const MTS_HOST_MEMBERS: [&str; 77] = [
     "adoptStyleSheet",
     "animateElement",
     "attributeNames",
@@ -8726,6 +9283,7 @@ const MTS_HOST_MEMBERS: [&str; 75] = [
     "createElement",
     "createIntersectionObserver",
     "createPage",
+    "createPlaceholders",
     "createRawText",
     "createWorker",
     "dispatchEvent",
@@ -8759,6 +9317,7 @@ const MTS_HOST_MEMBERS: [&str; 75] = [
     "preloadStyleSheet",
     "queryElementIds",
     "releaseAnimation",
+    "releaseElement",
     "removeAttribute",
     "removeElement",
     "replaceElement",
@@ -12975,7 +13534,7 @@ fn the_painter_names_route_pointer_state_only_for_a_rule_or_a_boundary_listener(
             "app:///names.js",
         )
         .expect("main-thread script");
-    let _ = runtime.settle_entry();
+    let _ = runtime.settle_entry(&js_runtime);
     let routed = |names: &mut PublishedNames| {
         [crate::link::ACTIVE_ROUTE, crate::link::BOUNDARY_ROUTE].map(|name| names.contains(name))
     };
@@ -12994,7 +13553,7 @@ fn the_painter_names_route_pointer_state_only_for_a_rule_or_a_boundary_listener(
         runtime
             .evaluate_module(&mut js_runtime, &source, "app:///step.mjs", "a step")
             .expect("the step runs");
-        let _ = runtime.settle_entry();
+        let _ = runtime.settle_entry(&js_runtime);
     };
     step("__AddEventListener(page, 'mouseleave', globalThis.listener, {});");
     assert_eq!(routed(&mut names), [false, true]);
@@ -13321,7 +13880,7 @@ fn a_document_created_after_activation_is_observed() {
     assert!(elements.tree().is_observed());
     let (reply, answer) = std::sync::mpsc::channel();
     runtime.observer_sync(reply);
-    let _ = runtime.settle_entry();
+    let _ = runtime.settle_entry(&js);
     assert!(
         answer
             .recv_timeout(std::time::Duration::from_secs(30))

@@ -29,6 +29,7 @@ use terminus::link::event::{
 use terminus::link::{MethodCall, MethodError, MethodOutcome, StylePool};
 use tokio::sync::watch;
 
+use self::commit_policy::CommitPolicy;
 use self::pipelines::{
     CONTAINER_TIMING_ATTRIBUTE, CONTAINER_TIMING_IGNORE_ATTRIBUTE, FlushRequest, RealmTiming,
     TIMING_FLAG_ATTRIBUTE,
@@ -50,8 +51,8 @@ use crate::main::tree::{
     Autoplays, ComponentDetail, ComponentEvent, ComponentEvents, Field, ImageOutcome, ImageSources,
     LynxDocument, MAX_FRAME_DEPTH, PageConfig, SELECTION_CHANGE, START_PLAY_EVENT,
     SelectionReports, Videos, apply_image_events, apply_video_reports, frame_depth,
-    invoke_ui_method, is_svg, is_text, nested_page, new_document, relevance_span,
-    report_selection_changes, reset_frame,
+    insert_placeholders, invoke_ui_method, is_empty_placeholder, is_svg, is_text, nested_page,
+    new_document, relevance_span, report_selection_changes, reset_frame,
 };
 use crate::performance::{Opener, OpenerId};
 use crate::realm::child::{ChildHostModules, ChildHostState, ChildKey};
@@ -642,6 +643,7 @@ const INLINE_DECLARATIONS: usize = 16;
 
 mod accessibility;
 mod animations;
+mod commit_policy;
 #[cfg(feature = "devtools")]
 pub(crate) mod devtools;
 mod editing;
@@ -775,8 +777,7 @@ struct DocumentSlot {
     failed_sheet: Option<String>,
     document: Option<LynxDocument>,
     metrics: watch::Receiver<Option<Viewport>>,
-    bound: bool,
-    held: Option<Arc<terminus::link::CommittedFrame>>,
+    commit_policy: CommitPolicy,
     component_events: ComponentEvents,
     image_sources: ImageSources,
     videos: Videos,
@@ -849,8 +850,7 @@ impl DocumentSlot {
             failed_sheet: None,
             document: None,
             metrics,
-            bound: false,
-            held: None,
+            commit_policy: CommitPolicy::new(),
             component_events: ComponentEvents::default(),
             image_sources: ImageSources::default(),
             videos: Videos::default(),
@@ -912,7 +912,7 @@ impl DocumentSlot {
         } = ingredients;
         let viewport = match *self.metrics.borrow_and_update() {
             Some(metrics) => {
-                self.bound = true;
+                self.commit_policy.bind();
                 metrics
             }
             None => viewport,
@@ -1314,11 +1314,10 @@ impl DocumentSlot {
         )
     }
 
-    fn adopt_metrics(&mut self) {
+    fn adopt_metrics(&mut self) -> bool {
         let Some(metrics) = *self.metrics.borrow_and_update() else {
-            return;
+            return false;
         };
-        self.bound = true;
         let document = self.document_mut();
         let viewport = document.viewport_size();
         if viewport.width.to_bits() != metrics.width.to_bits()
@@ -1329,47 +1328,29 @@ impl DocumentSlot {
         if document.device_pixel_ratio().to_bits() != metrics.device_pixel_ratio.to_bits() {
             document.set_device_pixel_ratio(metrics.device_pixel_ratio);
         }
+        true
     }
 
     fn commit_flush(&mut self, thread: &crate::jobs::JsThreadHandle) -> Result<u64, String> {
         self.settle_sheets(thread)?;
-        self.adopt_metrics();
+        if self.adopt_metrics() {
+            self.commit_policy.bind();
+        }
         self.sync_names();
+        Ok(self.commit_frame())
+    }
+
+    fn commit_frame(&mut self) -> u64 {
         self.sync_content_detection();
         self.sync_container_timing();
         let frame = self.document_mut().commit();
         #[cfg(feature = "devtools")]
         self.devtools_document_changed();
-        let mut commit_id = frame.commit_id();
-        if self.bound {
-            self.held = None;
-            self.outbox.publish_frame(frame);
-            self.request_wanted_images();
-            return Ok(commit_id);
-        }
-        self.held = Some(frame);
+        let commit_id = frame.commit_id();
+        let action = self.commit_policy.committed(frame);
+        self.perform(action);
         self.request_wanted_images();
-        let mut metrics = self.metrics.clone();
-        let token = self.outbox.token().clone();
-        thread.wait(async move {
-            tokio::select! {
-                biased;
-                () = token.cancelled() => Err("view was released".to_owned()),
-                named = metrics.wait_for(Option::is_some) => named
-                    .map(|_| ())
-                    .map_err(|_| "the view's seat is gone".to_owned()),
-            }
-        })?;
-        self.adopt_metrics();
-        if self.document_mut().needs_render() {
-            self.held = Some(self.document_mut().commit());
-        }
-        if let Some(frame) = self.held.take() {
-            commit_id = frame.commit_id();
-            self.outbox.publish_frame(frame);
-        }
-        self.request_wanted_images();
-        Ok(commit_id)
+        commit_id
     }
 
     fn settle_sheets(&mut self, thread: &crate::jobs::JsThreadHandle) -> Result<(), String> {
@@ -1397,30 +1378,45 @@ impl DocumentSlot {
         Ok(())
     }
 
-    fn commit_if_dirty(&mut self) {
+    fn commit_if_dirty(&mut self, eligible: bool) -> bool {
         self.sync_names();
         if !self.sheets.is_empty() || self.failed_sheet.is_some() {
-            return;
+            return false;
         }
-        self.adopt_metrics();
-        if self.document_mut().needs_render() {
-            self.sync_content_detection();
-            self.sync_container_timing();
-            let frame = self.document_mut().commit();
-            #[cfg(feature = "devtools")]
-            self.devtools_document_changed();
-            if self.bound {
-                self.held = None;
-                self.outbox.publish_frame(frame);
-            } else {
-                self.held = Some(frame);
-            }
-            self.request_wanted_images();
-        } else if self.bound
-            && let Some(frame) = self.held.take()
-        {
-            self.outbox.publish_frame(frame);
+        let bound = self.adopt_metrics();
+        let dirty = self.document_mut().needs_render();
+        let action = self.commit_policy.settle(eligible, bound, dirty);
+        let held = matches!(action, commit_policy::CommitAction::Hold);
+        self.perform(action);
+        held
+    }
+
+    fn begin_entry(&mut self, may_hold_since: Option<u64>) {
+        let action = self.commit_policy.begin_entry(may_hold_since);
+        self.perform(action);
+    }
+
+    fn lay_out_owed(&mut self) {
+        let action = self.commit_policy.lay_out();
+        self.perform(action);
+    }
+
+    fn lay_out_for_listeners(&mut self, name: &str) {
+        if self.commit_policy.layout_owed() && self.listens(name) {
+            self.lay_out_owed();
         }
+    }
+
+    fn load_size(&mut self, node: terminus::link::NodeId, width: u32, height: u32) -> (f64, f64) {
+        if !is_svg(self.document_mut(), node) {
+            return (f64::from(width), f64::from(height));
+        }
+        self.lay_out_for_listeners(LOAD_EVENT);
+        self.document_mut()
+            .bounding_client_rect(node)
+            .map_or((0.0, 0.0), |rect| {
+                (f64::from(rect.size.width), f64::from(rect.size.height))
+            })
     }
 
     fn request_wanted_images(&mut self) {
@@ -1791,14 +1787,15 @@ impl MainThreadRuntime {
         called.map(|_| ()).and(finished)
     }
 
-    pub(crate) fn settle_entry(&mut self) -> Deliveries {
+    pub(crate) fn settle_entry(&mut self, js: &ScriptRuntime) -> Deliveries {
         let time = self.timeline_milliseconds();
         let mut slot = self.slot.borrow_mut();
+        let eligible = slot.commit_policy.end_entry(|| js.checkpoint_generation());
         slot.request_documents();
         slot.request_playback();
         slot.sync_editing_routes();
         slot.sync_state_routes();
-        slot.commit_if_dirty();
+        let held = slot.commit_if_dirty(eligible);
         slot.publish_observation();
         #[cfg(test)]
         slot.forward_observer_syncs();
@@ -1815,14 +1812,14 @@ impl MainThreadRuntime {
         if slot.has_pending_content_visibility_changes() {
             owed = owed.with(Deliveries::CONTENT_VISIBILITY);
         }
-        if slot.has_component_events() && !slot.needs_render() {
+        if slot.has_component_events() && (held || !slot.needs_render()) {
             owed = owed.with(Deliveries::COMPONENT_EVENTS);
         }
         owed
     }
 
     pub(crate) fn commit_if_dirty(&mut self) {
-        self.slot.borrow_mut().commit_if_dirty();
+        self.slot.borrow_mut().commit_if_dirty(false);
     }
 
     pub(crate) fn apply_page_update(
@@ -1879,6 +1876,12 @@ impl MainThreadRuntime {
             .sync_animation_clock(now);
     }
 
+    pub(crate) fn begin_entry(&mut self, may_hold: bool, js: &ScriptRuntime) {
+        self.slot
+            .borrow_mut()
+            .begin_entry(may_hold.then(|| js.checkpoint_generation()));
+    }
+
     #[cfg(test)]
     pub(crate) fn animation_clock(&self) -> f64 {
         self.slot
@@ -1895,6 +1898,7 @@ impl MainThreadRuntime {
 
     pub(crate) fn begin_frame(&mut self, now: f64) {
         let mut slot = self.slot.borrow_mut();
+        slot.commit_policy.frame_posted();
         slot.timeline_milliseconds = now * 1000.0;
         let document = slot.document_mut();
         let _ = document.advance_animations(now);
@@ -2107,19 +2111,7 @@ impl MainThreadRuntime {
                     width,
                     height,
                 }) => {
-                    let (width, height) = {
-                        let mut slot = self.slot.borrow_mut();
-                        let document = slot.document_mut();
-                        if is_svg(document, node) {
-                            document
-                                .bounding_client_rect(node)
-                                .map_or((0.0, 0.0), |rect| {
-                                    (f64::from(rect.size.width), f64::from(rect.size.height))
-                                })
-                        } else {
-                            (f64::from(width), f64::from(height))
-                        }
-                    };
+                    let (width, height) = self.slot.borrow_mut().load_size(node, width, height);
                     extras.push(("width", HostArgument::Number(width)));
                     extras.push(("height", HostArgument::Number(height)));
                     (node, LOAD_EVENT, false)
@@ -2355,6 +2347,7 @@ impl MainThreadRuntime {
         failures: &mut Vec<MainThreadError>,
     ) -> bool {
         let before = failures.len();
+        self.slot.borrow_mut().lay_out_for_listeners(name);
         let realms = &*self.core;
         let ran = run_dispatch(
             &self.slot,
@@ -2709,8 +2702,12 @@ impl MainThreadRuntime {
 
     pub(crate) fn run_due_timers(&mut self, js_runtime: &mut ScriptRuntime) -> Vec<ScriptError> {
         self.slot.borrow_mut().run_due_autoplays();
-        let own = run_due_timers(&self.core.engine, js_runtime, &self.core.timers);
-        let children = self.core.children.run_due_timers(js_runtime);
+        let now = ClockInstant::now();
+        if self.slot.borrow().commit_policy.layout_owed() && self.timers_due(now) {
+            self.slot.borrow_mut().lay_out_owed();
+        }
+        let own = run_due_timers(&self.core.engine, js_runtime, &self.core.timers, now);
+        let children = self.core.children.run_due_timers(js_runtime, now);
         if own.is_none() && children.is_none() {
             return Vec::new();
         }
@@ -2719,6 +2716,16 @@ impl MainThreadRuntime {
             failures.push(error.into_script_error());
         }
         failures
+    }
+
+    fn timers_due(&self, now: ClockInstant) -> bool {
+        [
+            self.core.timers.next_deadline(),
+            self.core.children.next_deadline(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|deadline| deadline <= now)
     }
 
     pub(crate) fn next_deadline(&self) -> Option<ClockInstant> {
@@ -3199,32 +3206,14 @@ fn install_host_module(
     }
 
     install_tree_mutation_members(engine, handle)?;
+    install_placeholder_members(engine, handle)?;
     install_document_members(engine, handle)?;
     install_attribute_members(engine, handle)?;
     install_exposure_members(engine, handle)?;
     install_readback_members(engine, handle)?;
     animations::install_animation_members(engine, handle)?;
 
-    let tree = Rc::clone(handle);
-    let closed = retired.clone();
-    install(engine, "dropElement", 1, move |arguments| {
-        const NAME: &str = "bobcat-internal:host.dropElement";
-        if closed.as_ref().is_some_and(|closed| closed.get()) {
-            return Ok(HostValue::Undefined);
-        }
-        let node = node_id_argument(NAME, arguments, 0)?;
-        let mut tree = borrow_slot(NAME, &tree)?;
-        let document = tree.document_mut();
-        validate_removable(document, NAME, node)?;
-        if document.is_connected(node) {
-            return Err(format!(
-                "{NAME} was given a connected element: the element ownership \
-                 graph and the tree disagree"
-            ));
-        }
-        document.drop_element(node);
-        Ok(HostValue::Undefined)
-    })?;
+    install_drop_members(engine, handle, retired.clone())?;
 
     let tree = Rc::clone(handle);
     let realm = Rc::clone(timing);
@@ -3240,6 +3229,119 @@ fn install_host_module(
     })?;
 
     install_nested_page_members(engine, handle, key, retired)
+}
+
+fn install_drop_members(
+    engine: &mut ScriptEngine,
+    handle: &Rc<RefCell<DocumentSlot>>,
+    retired: Option<Rc<Cell<bool>>>,
+) -> Result<(), MainThreadError> {
+    let tree = Rc::clone(handle);
+    let closed = retired.clone();
+    install(engine, "dropElement", 1, move |arguments| {
+        const NAME: &str = "bobcat-internal:host.dropElement";
+        if closed.as_ref().is_some_and(|closed| closed.get()) {
+            return Ok(HostValue::Undefined);
+        }
+        let node = node_id_argument(NAME, arguments, 0)?;
+        let placeholders = match argument(arguments, 1) {
+            HostArgument::Undefined => Vec::new(),
+            _ => node_ids_argument(NAME, arguments, 1)?,
+        };
+        let mut tree = borrow_slot(NAME, &tree)?;
+        let document = tree.document_mut();
+        validate_removable(document, NAME, node)?;
+        if document.is_connected(node) {
+            return Err(format!(
+                "{NAME} was given a connected element: the element ownership \
+                 graph and the tree disagree"
+            ));
+        }
+        let mut seen =
+            FxHashSet::with_capacity_and_hasher(placeholders.len(), rustc_hash::FxBuildHasher);
+        for &placeholder in &placeholders {
+            validate_live_element(document, NAME, placeholder)?;
+            if document
+                .get(placeholder)
+                .and_then(terminus::link::Node::parent_id)
+                != Some(node)
+                || !seen.insert(placeholder)
+            {
+                return Err(format!(
+                    "{NAME} was given a placeholder that is not a child of the element, \
+                     or one twice"
+                ));
+            }
+        }
+        document.drop_element(node);
+        for placeholder in placeholders {
+            if document.get(placeholder).is_some() {
+                document.drop_element(placeholder);
+            }
+        }
+        Ok(HostValue::Undefined)
+    })?;
+
+    let tree = Rc::clone(handle);
+    let closed = retired;
+    install(engine, "releaseElement", 1, move |arguments| {
+        const NAME: &str = "bobcat-internal:host.releaseElement";
+        if closed.as_ref().is_some_and(|closed| closed.get()) {
+            return Ok(HostValue::Undefined);
+        }
+        let node = node_id_argument(NAME, arguments, 0)?;
+        let mut tree = borrow_slot(NAME, &tree)?;
+        let document = tree.document_mut();
+        validate_removable(document, NAME, node)?;
+        validate_live_element(document, NAME, node)?;
+        if !is_empty_placeholder(document, node) {
+            return Err(format!(
+                "{NAME} frees only a list's placeholder: a list-item carrying \
+                 l-list-placeholder with no element children"
+            ));
+        }
+        document.drop_element(node);
+        Ok(HostValue::Undefined)
+    })?;
+
+    Ok(())
+}
+
+fn install_placeholder_members(
+    engine: &mut ScriptEngine,
+    handle: &Rc<RefCell<DocumentSlot>>,
+) -> Result<(), MainThreadError> {
+    let tree = Rc::clone(handle);
+    install(engine, "createPlaceholders", 2, move |arguments| {
+        const NAME: &str = "bobcat-internal:host.createPlaceholders";
+        let list = node_id_argument(NAME, arguments, 0)?;
+        let positions = intersection::numbers(bytes_argument(NAME, arguments, 1)?)
+            .ok_or_else(|| format!("{NAME} expects an ArrayBuffer of 8-byte positions"))?;
+        let keys = arguments.get(2..).unwrap_or_default();
+        if keys.len() != positions.len() {
+            return Err(format!("{NAME} expects one item key per position"));
+        }
+        let keys = keys
+            .iter()
+            .map(|key| match *key {
+                HostArgument::String(key) => Ok(Some(key)),
+                HostArgument::Undefined | HostArgument::Null => Ok(None),
+                _ => Err(format!(
+                    "{NAME} expects each item key to be a string or null"
+                )),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut handle = borrow_slot(NAME, &tree)?;
+        let document = handle.document_mut();
+        validate_live_element(document, NAME, list)?;
+        Ok(node_ids_bytes(insert_placeholders(
+            document,
+            list,
+            positions.into_iter().zip(keys),
+        )))
+    })?;
+
+    Ok(())
 }
 
 fn install_tree_mutation_members(

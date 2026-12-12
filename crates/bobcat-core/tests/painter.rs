@@ -8,10 +8,12 @@
 
 mod support;
 
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use bobcat_core::resource::{ResourceFetcher, SourceCompletion, SourceRequest};
 use bobcat_core::{DrawTarget, LynxGroup, NoWakeup, Painter, StyleThreads, ViewSources};
 use support::{FetcherDouble, tick, wait_for_script};
 
@@ -931,21 +933,69 @@ globalThis.renderPage = function renderPage() {
     .to_vec()
 }
 
+struct HeldSources {
+    double: FetcherDouble,
+    held: RefCell<Vec<(SourceRequest, SourceCompletion)>>,
+    released: Cell<bool>,
+}
+
+impl HeldSources {
+    fn release(&self) {
+        self.released.set(true);
+        for (request, completion) in self.held.take() {
+            completion.complete(self.double.load_source(request));
+        }
+    }
+}
+
+impl bobcat_core::FrameImages for HeldSources {
+    type PlatformFrame = std::convert::Infallible;
+
+    fn describe(
+        &self,
+        _picture: &bobcat_core::PictureKey,
+        _hint: bobcat_core::ImageSizeHint,
+    ) -> Option<bobcat_core::FrameImage> {
+        None
+    }
+
+    fn want(&self, _picture: &bobcat_core::PictureKey, _hint: bobcat_core::ImageSizeHint) {}
+
+    fn retain(&self, _drawn: &[bobcat_core::PictureKey]) {}
+}
+
+impl ResourceFetcher for HeldSources {
+    fn request_source(&self, request: SourceRequest, completion: SourceCompletion) {
+        if self.released.get() {
+            completion.complete(self.double.load_source(request));
+        } else {
+            self.held.borrow_mut().push((request, completion));
+        }
+    }
+}
+
 #[tokio::test]
 async fn wait_for_script_answers_with_what_the_turn_that_ended_boot_reported_after_it() {
     let group = group().await;
+    let sources = Rc::new(HeldSources {
+        double: FetcherDouble::card(after_boot_page()).resolving_to(SCRIPT_URL),
+        held: RefCell::default(),
+        released: Cell::new(false),
+    });
+    let fetcher = Rc::clone(&sources);
     let mut view = group
         .create_lynx_view(
             32.0,
             24.0,
             1.0,
-            |_reports| Rc::new(FetcherDouble::card(after_boot_page()).resolving_to(SCRIPT_URL)),
+            move |_reports| fetcher,
             Vec::new(),
             ViewSources::new("app:///", SCRIPT_URL, SCREEN, DEVICE, "en-US"),
         )
         .expect("the view is built");
     let mut painter = offscreen_painter().await;
     painter.attach(&view).expect("a fresh view takes a painter");
+    sources.release();
 
     let deadline = Instant::now() + Duration::from_secs(30);
     while !(tick(&mut painter, true).expect("a frame the view committed")

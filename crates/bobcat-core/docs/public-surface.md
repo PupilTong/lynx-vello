@@ -78,9 +78,12 @@ on the runtime-wide checkpoint generation; a `Worker` realm on `bobcat-workers`
 has the same shape minus the document. Nothing is spawned per input: one
 consumer reads each ordered stream with `while let Some(x) = rx.recv().await`.
 Every task reaches the realm through one boundary, the realm driver's `enter`
-(`realm/owner.rs`), which a view's page and every worker share: it queues a job
-that runs the owner's `before_operation` hook, where a page syncs the
-document's animation clock to the painter's, then one synchronous operation
+(`realm/owner.rs`, and `enter_holding` for an entry its caller marks as one
+that may hold its commit for the next frame post), which a view's page and
+every worker share: it queues a job that runs the owner's `before_operation`
+hook, where a page syncs the document's animation clock to the painter's and,
+while a commit is held, lays the document out unless the entry may hold
+([Painter](painter.md)), then one synchronous operation
 under the borrows of the shared runtime and the realm, and then that
 operation's epilogue. The epilogue is one function;
 what only one role has is a hook of that owner's `RealmOwner` impl at a fixed
@@ -95,7 +98,9 @@ their own (the resize delivery dispatches each resized element's
 changes — each `uiappear`/`uidisappear`, then each `bobcat:exposure` record
 event, out of which the realm's Lynx layer sends the `exposure` and
 `disexposure` lists — and is posted for them even when no observer crossed a
-threshold, as after `lynx.stopExposure`) — the boot report once, the frame-post acknowledgement, the module requests
+threshold, as after `lynx.stopExposure`) — the boot report once, in the first
+epilogue after boot that finds a frame published, the frame-post
+acknowledgement, the module requests
 the operation left, the future settles, what the realm's `ShadowRealm`
 children left unhandled, the `@font-face` loads, the release of every child
 nothing needs any more, the next timer deadline, and the checkpoint
@@ -123,7 +128,8 @@ page's epilogue after its commit when it changed, which `pump` hands on as
 tree's update as `ViewNotice::AccessibilityUpdate`, which `pump` hands on as
 `EngineEvent::AccessibilityUpdate`, [Accessibility](accessibility.md)); and one
 `watch<Published>` carrying what an observer wants the *latest* of — the newest
-committed frame, the listener-name set, and the newest serviced frame post.
+committed frame, the listener-name set, the newest serviced frame post, and
+whether main holds a commit for the next frame post ([Painter](painter.md)).
 Commands are a FIFO because their arrival order is what they mean; a frame is
 not. `ToMain` carries a `PageUpdate` (the data, global-prop, global-event and
 reload commands a host accepted after observing MTS boot, in host FIFO order),
@@ -141,7 +147,8 @@ which main applies first — and at most one marker is queued per take),
 `ImageEvents`
 (completed or failed host loads, and documents handed over as their bytes —
 no variant can carry pixels, which makes "`ImageData` never crosses a
-channel" a property of the type), and a
+channel" a property of the type; a burst of them alone holds its commit for
+the next frame post, [Painter](painter.md)), and a
 `ModuleCallback` (a native module's answer to one function argument of a call
 the MTS realm made, or its release). The fence counts every command but that
 last one. The seat's `CommandSender` counts what it sends, on the embedder's
@@ -152,8 +159,11 @@ painter reads at a frame post) nor the page's count of commands applied
 (`Page::apply`) includes it, and no frame post waits for one. The
 painter's device metrics are **not** a command: they ride a
 `watch<Option<Viewport>>` on the view's seat, `None` until a painter attaches,
-because an unbound `__FlushElementTree` parks the job it runs in on that very
-watch and no other job would run to read a command.
+because only the newest metrics mean anything and the realm reads them where
+no command is applied: `createDocument` builds the document at them when a
+painter attached before the realm opened, and every entry's commit adopts
+them, so the frame a view held before the binding goes out in the first entry
+after it, whatever that entry is.
 
 `create_lynx_view` sends the far half of that link to the group's thread and
 builds the fetcher in place on the calling thread. It is **synchronous and
@@ -191,8 +201,8 @@ evaluation — and catch the failure, so `DocumentSlot` keeps the first one and
 every later settle throws it again: boot's own flush still fails the boot with
 it, and the epilogue's implicit commit stays off. The realm itself opens
 immediately, before any answer has arrived, so the fetcher's IO,
-the whole of boot and the first frame's encode all overlap the painter the
-embedder builds next, and `LynxView::pump` services every *later* request — imports,
+the whole of boot, the first frame's encode and the entries that follow it all
+overlap the painter the embedder builds next, and `LynxView::pump` services every *later* request — imports,
 `adoptStyleSheet`, worker scripts, fonts, plain fetches — and the view's images
 in ordinary turns. The default family is prepended to the `system-ui`,
 `sans-serif` and `serif` generic maps, so a Wasm embedder can supply its

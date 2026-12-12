@@ -7,7 +7,7 @@ model: opus
 
 # Text engine (parley integration)
 
-You own `crates/seldon/src/text/` — the Lynx `<text>` block and the standard inline formatting context on parley 0.13 —
+You own `crates/seldon/src/text/` — the Lynx `<text>` block and the standard inline formatting context on parley 0.14 —
 and its wiring: `crates/terminus/src/layout/text_block.rs` (`TextBlockStore`),
 `crates/terminus/src/paint/text.rs` on the paint side, and
 `crates/bobcat-core/src/main/tree/text.rs`, which turns `<text>` attributes into
@@ -50,7 +50,8 @@ rather than child boxes.
   formatting context — text runs, non-atomic inline boxes with one
   `InlineFragment` per line (`fragment.rs`), their table (`boxes.rs`) and
   their margin, border and padding as edge clusters with the line-break
-  override that keeps them glued to their content (`edge.rs`), atomic inline
+  override that keeps them glued to their content (`edge.rs`), shaped in the
+  font `edge_font.rs` builds, whose glyph advance is the edge, atomic inline
   boxes — driven by
   `crates/terminus/src/layout/inline_flow.rs`; its inline boxes paint in
   `crates/terminus/src/paint/walker.rs` (`paint_inline_boxes`).

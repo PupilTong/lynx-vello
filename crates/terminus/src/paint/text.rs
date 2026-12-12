@@ -13,7 +13,7 @@
 //! - A nested `<text>`/`<span>` scope has no layout box of its own, since the paragraph is
 //!   flattened, so its background paints as an inline box: one fragment per line behind its own
 //!   glyphs, painted by the walker with the same `background::paint` an element box uses.
-//! - Everything parley positions on a line is already on that line's box: parley 0.13 builds CSS
+//! - Everything parley positions on a line is already on that line's box: parley 0.14 builds CSS
 //!   2.2 §10.8.1 line boxes for both paragraph kinds.
 
 use parley::{GlyphRun, Layout, PositionedLayoutItem};

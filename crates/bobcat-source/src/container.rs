@@ -635,6 +635,8 @@ impl ContainerInstaller<PreparsedStyleSheet, ModuleBytecode> for BytecodeBundles
 
 #[cfg(test)]
 mod tests {
+    use bobcat_core::TOP_LEVEL_FUNCTION_SOURCE_UNUSED;
+
     use super::*;
 
     const BUNDLE: &str = "https://cdn.test/app/card.web.bundle";
@@ -1010,7 +1012,7 @@ mod tests {
         let expected = format!(
             "{MTS_CHUNK_PREAMBLE}const module = {{exports: {{}}}}; \
              const exports = module.exports; (function () {{ {body}\n}})();\n\
-             export default module.exports;"
+             export default module.exports;\n{TOP_LEVEL_FUNCTION_SOURCE_UNUSED}"
         );
         for name in [
             "child__main-thread",
@@ -1032,7 +1034,8 @@ mod tests {
             [
                 "module.exports = second;",
                 "})();",
-                "export default module.exports;"
+                "export default module.exports;",
+                TOP_LEVEL_FUNCTION_SOURCE_UNUSED
             ],
             "every line of the body keeps its number"
         );

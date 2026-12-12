@@ -806,7 +806,7 @@ consequential choice about whether to follow the spec or the quirk.
   which is a change to the vendored submodule and its own review, so it is
   filed here rather than smuggled into an engine-side change.
 - **Paragraph base direction: the inline formatting context follows
-  `direction`; a `<text>` stays first-strong** — parley 0.13 takes a base
+  `direction`; a `<text>` stays first-strong** — parley takes a base
   direction (`StyleRunBuilder::set_base_direction`, `parley::BaseDirection`).
   The CSS block container's inline formatting context (`seldon::text::inline`)
   hands it the block's `direction`, as css-writing-modes-3 takes the bidi
@@ -814,12 +814,11 @@ consequential choice about whether to follow the spec or the quirk.
   content-detected case, is not compiled under `lynx`): `text-align: start`,
   the order of a line mixing directions and the end edge whitespace hangs on
   all follow `direction`. A `<text>` keeps `BaseDirection::Auto`, first-strong
-  detection, as it had before the upgrade; its `text-align: start`/`end` still
-  resolve from `direction`. One limit remains in both: parley does not apply
-  UAX #9 rule L1 to trailing whitespace, so a space that ends a line inside a
-  run of the opposite direction stays at that run's level, inside the line,
-  where L1 would move it to the paragraph level and hang it at the end edge
-  (`an_rtl_container_sets_the_paragraph_level` in
+  detection, as it had before parley 0.13; its `text-align: start`/`end`
+  still resolve from `direction`. Since parley 0.14 both apply UAX #9 rule L1
+  to trailing whitespace: a space that ends a line inside a run of the
+  opposite direction is reset to the paragraph level and hangs at the end
+  edge (`an_rtl_container_sets_the_paragraph_level` in
   `crates/seldon/tests/inline_flow.rs`).
 - **Inline formatting context: one line-break override per paragraph** —
   `word-break` is a per-run value there, and parley honours it per style, but
@@ -929,10 +928,6 @@ consequential choice about whether to follow the spec or the quirk.
     ASCII characters other than the space first): a Brahmic orthographic
     syllable that a box boundary splits before its final virama gains an
     opportunity there (LB28a);
-  - a box that starts between the two regional indicators of one flag keeps
-    no opportunity between the flags after it inside the box: the shaper
-    pairs the indicators of the box's run from its own first one, and the
-    opportunities fall inside those clusters (nothing breaks inside a flag);
   - percentage margins and padding resolve against the block container's
     content width as the layout input implies it (its own width when the
     input fixes one, else its parent's offer), and a box with a percentage
@@ -2054,6 +2049,53 @@ consequential choice about whether to follow the spec or the quirk.
   `mPlaceHolderListener` (`platform/android/.../image/LynxImageManager.java:416-437`)
   sets the drawable on success and does nothing at all on failure, while only
   the source's listener reaches `onImageLoadSuccess`/`onImageLoadError`.
+- **An image's `load` runs before the frame that shows it when no other
+  entry commits in between (2026-12-11).**
+  Image reports a bound view applies alone hold their commit for the
+  painter's next frame post (`crates/bobcat-core/docs/painter.md`), and the
+  `load`/`error` they settled are delivered in an entry of their own before
+  it, so a listener's changes are committed with the image; the delivery
+  lays the document out before it runs a listener, and any other entry that
+  runs script while the commit is held lays it out first, so script that
+  measures reads the box the held commit will show. **Following the
+  browser and web-core**: HTML fires `load` from the task that sets the
+  request completely available (the task that ends the fetch, or a DOM
+  manipulation task for an image already available), and paints at the next
+  rendering opportunity; web-core runs the MTS handler inside the inner `<img>`'s
+  `load` task (`XImage/ImageEvents.ts:45-60`,
+  `web-core/ts/client/mainthread/elementAPIs/WASMJSBinding.ts:223-258`).
+  Native sets the bitmap on the platform view and then sends `load` to the
+  JavaScript thread (`platform/darwin/ios/lynx/ui/image/LynxUIImage.mm:820-878`),
+  so there the image is shown first and the handler's changes follow. Not
+  ruled by the user.
+  The resize, intersection and exposure deliveries the reports' boxes owe
+  (`layoutchange`, an `IntersectionObserver`'s callback,
+  `uiappear`/`uidisappear`) run after the `load`, because only an entry that
+  lays those boxes out finds them. That is web-core's order too: its
+  `layoutchange` is a `ResizeObserver`
+  (`web-elements/src/elements/common/CommonEventsAndMethods.ts`) and its
+  exposure an `IntersectionObserver`
+  (`web-core/ts/client/mainthread/ExposureServices.ts`), which a browser runs
+  in the rendering update after the `load` task. Both orders hold only for
+  reports whose entry holds. A report applied in a burst with another command,
+  or in an entry in which script ran (a timer that came due there), is
+  committed by that entry, whose epilogue posts the resize, intersection and
+  exposure deliveries ahead of the `load`, and the frame that shows the image
+  is published before the `load` runs: the engine's order before 2026-12-11,
+  which differs from web-core's in both. Not ruled by the user.
+  A report whose entry holds is committed ahead of its `load` too when any
+  entry that cannot hold is already queued behind the burst, ahead of the
+  delivery that dispatches the `load`, for example a resize, intersection or
+  content-visibility delivery an earlier entry posted, a `Settle` (the
+  painter's metrics, a sibling view's checkpoint), a timer, a worker message,
+  a module load, a future's settle, an `@font-face` load, a deferred garbage
+  collection, a memory reading or a devtools call. That entry lays the
+  document out and commits, so the image is
+  shown first and the listener's change follows as a commit of its own, the
+  order native has. The resize, intersection and exposure deliveries it finds
+  for the boxes it laid out still run after the `load`, unless a delivery of
+  the same kind is already queued ahead of the `load`'s, which then delivers
+  them before it. Not ruled by the user.
 - **`error` carries `{}`, where native carries a reason.** Native's detail is
   `{errMsg, error_code, lynx_categorized_code}`
   (`ImageErrorCodeUtils.checkImageExceptionCategory`, buckets 1000s/1100s/
@@ -2234,11 +2276,11 @@ consequential choice about whether to follow the spec or the quirk.
   `linear.css`'s common block and in the linear *item* rules, but in neither
   the `--lynx-display-toggle` list `defaultDisplayLinear` drives nor the
   `[lynx-default-overflow-visible="true"] x-view` escape, so a browser gives it
-  a row flex box that always clips whichever way the two switches are set. That
-  is the same shape of divergence `scroll-view` and `list` record above, and
-  for the same reason: a per-tag exception would have to be `!important`, which
-  [docs/style-assumptions.md](../style-assumptions.md) §D.15 forbids in this
-  sheet.
+  a row flex box that always clips whichever way the two switches are set.
+  `scroll-view` and `list` had the same shape of divergence until 2026-12-11,
+  when each took a layout mode of its own from its definition's `UsedDisplay`
+  (their entries below); the two blur-view tags have no such rule and follow
+  both switches as a view does.
 - **Almost every built-in component exposes a bespoke imperative JS method
   surface** (`invoke()`-based RPC: `scrollTo`, `getScrollInfo`,
   `setInputFilter`, `startAnimate`, etc.) instead of standard DOM
@@ -2313,9 +2355,10 @@ consequential choice about whether to follow the spec or the quirk.
 - **A `scroll-view` is a scroll container and an axis, and nothing else** —
   the UA sheet gives the tag the container block (border box, `display:
   linear`), the scrolling axis with its clipped cross axis, the matching main
-  axis in both display modes, and `enable-scroll="false"`. The rest of what
-  `scroll-view.css` carries is absent: fading edges, scrollbar visibility
-  (`enable-scrollbar`/`scroll-bar-enable`), scroll snapping
+  axis (`linear-direction`, which its linear layout reads, with
+  `flex-direction` set to the same value), and `enable-scroll="false"`. The
+  rest of what `scroll-view.css` carries is absent: fading edges, scrollbar
+  visibility (`enable-scrollbar`/`scroll-bar-enable`), scroll snapping
   (`item-snap`/`paging-enabled`), and the threshold-observer parts behind
   `scrolltoupper`/`scrolltolower`, which are not needed: since 2026-10-20 the
   component decides both events from the element's own `scroll` (the Lynx
@@ -2366,6 +2409,12 @@ consequential choice about whether to follow the spec or the quirk.
   answers five UI methods — and cell recycling, which this engine does not
   do at all: a virtualized cell keeps its element and skips its contents,
   which is web-core's model too (`components.md` row 23).
+  A `list-item` is a container like a `view` wherever it is: web-core gives
+  every `list-item` `display: none` and only a list's child, or a child of
+  the list's `lynx-wrapper`, `display: flex` (`x-list.css:63-84`), and that
+  per-tag exception would need `!important` in this sheet, which
+  [style-assumptions.md](../style-assumptions.md) §D.15 forbids. So a stray
+  `list-item` renders, and a cell under any depth of `wrapper` is placed.
   `initial-scroll-index` is built (2026-10-21, next entry).
 - **Scroll anchoring is css-scroll-anchoring-1, not native `list`'s anchor
   manager (2026-10-27).** Ruled: web-core's model, which gets anchoring from
@@ -2504,7 +2553,7 @@ consequential choice about whether to follow the spec or the quirk.
     (accepted by the user, 2026-10-27; the
     `basic-element-list-estimated-main-axis-size-px` frames show it).
   - The list carries an `l-lazy-cells` attribute the card never wrote, which
-    `__GetAttributes` and selectors see.
+    `__GetAttributeNames` and selectors see.
   - A built cell carries no size estimate (`contain-intrinsic-size: none auto
     none`), where web-core's cell keeps `estimated-main-axis-size-px` or
     `100cqh`. It is built because its placeholder was relevant and is laid
@@ -2536,6 +2585,34 @@ consequential choice about whether to follow the spec or the quirk.
   - A removed placeholder is not handed to `enqueueComponent`, since no cell
     was built for it; ReactLynx's `enqueueComponent` returns early for a sign
     it never issued anyway.
+  - A `<list-item defer>` cell does not take its placeholder's place.
+    ReactLynx's `componentAtIndex` answers `undefined` for it (a `Promise`
+    in ReactLynx's test build), throws when asked again while the item is
+    pending, and, once the background thread has rendered the item, appends
+    the cell to the list itself and flushes it with `{operationID,
+    elementID, listID}`
+    (`lynx-stack/packages/react/runtime/src/snapshot/list/list.ts`). That
+    flush is not handled, so the deferred cell is appended at the list's
+    end, as it was before placeholders were size-contained (2026-12-11), and
+    as web-core, whose `__FlushElementTree` reads no `listID`, leaves it
+    too. The placeholder stays where it was. ReactLynx takes that deferred
+    path only for a list with `custom-list-name="list-container"`; on any
+    other list its `componentAtIndex` throws `Unsupported: ...` for every
+    deferred item, so such a list is marked as below and reports one error
+    per deferred item the reveal walk reaches.
+  - A list whose `componentAtIndex` has once answered no number, or thrown,
+    carries `l-list-unanswered` from then on, which `__GetAttributeNames`
+    and selectors see; `buildCell` writes it. Under it the UA sheet sizes
+    every placeholder of the list as before placeholders were
+    size-contained (`crates/bobcat-core/docs/element-papi.md`): a revealed
+    placeholder collapses to 0 and the relevance region goes on to the
+    placeholders after it, so `componentAtIndex` is asked for every item the
+    list can bring into the region, which is web-core's end state. A
+    `componentAtIndex` that throws for every index is therefore called for
+    every placeholder as the reveal walk reaches it, each throw reported on
+    its own, as before the size containment; web-core calls it for the items
+    of a batch in order until the first throw, which ends that batch's loop
+    (`createElementAPI.ts:461-499`).
   - Native's `list` builds cells the same way, from its layout's preload
     window, and also recycles them; recycling (`enqueueComponent` when a cell
     leaves, a reuse pool) is not built here.
@@ -2554,7 +2631,8 @@ consequential choice about whether to follow the spec or the quirk.
   after handing it to `enqueueComponent`
   (`.../web-core/ts/client/mainthread/elementAPIs/createElementAPI.ts:461-499`);
   it keeps no virtualization of its own. This engine services the same batch
-  over the `childElementIds`, `insertBefore` and `removeElement` host members
+  over the `childElementIds`, `createPlaceholders`, `removeElement` and
+  `releaseElement` host members
   (`packages/bobcat-element/src/element-papi.ts`, `updateListInfo`), with
   placeholders standing in for cells not built yet (the entry below), so a
   list's children are real elements under every layout mode and what is left
@@ -2658,17 +2736,23 @@ consequential choice about whether to follow the spec or the quirk.
   2. *How the UA sheet selects it* — **decided (user, 2026-09-21):
      per-attribute UA `display` rules.** `list[list-type="waterfall"] { display: grid-lanes }` and
      `list[list-type="flow"] { display: grid }` are written as ordinary
-     declarations in `crates/bobcat-core/src/main/tree/list.rs`, so an author
-     `display` on the list overrides them — the UA sheet may not use
-     `!important` ([style-assumptions.md](../style-assumptions.md) §D.15),
-     and the one recorded exception to that was granted for a structural
-     invariant rather than for a default. It *is* a per-attribute exception to
-     the 2026-08-21 decision in the entry above, and deliberately so: that
-     decision is about which of `linear`/`flex` a container gets from
+     declarations in `crates/bobcat-core/src/main/tree/list.rs` — the UA
+     sheet may not use `!important`
+     ([style-assumptions.md](../style-assumptions.md) §D.15), whose
+     exceptions are for structural facts, not defaults. They were a
+     per-attribute exception to the 2026-08-21 decision, and deliberately so:
+     that decision was about which of `linear`/`flex` a container gets from
      `defaultDisplayLinear`, and a `list-type` is the author naming a layout
-     mode outright, the way `x-list.css:210-264` does. A list with no
-     `list-type` still takes the page-config display like every other
-     container. Recorded in
+     mode outright, the way `x-list.css:210-264` does. Since 2026-12-11 (user
+     ruling, the `list` entry above) the list's definition gives a
+     `UsedDisplay` that keeps `grid` and `grid-lanes` and lays every other
+     display but `none` and `contents` out linear, and the UA sheet writes
+     `list { display: linear }` outside the `defaultDisplayLinear` switch. An
+     author `display` reaches a list's layout only as `none`, `contents`,
+     `grid` or `grid-lanes`, and the switch does not reach it at all: an
+     author `display: flex` on a flow list gives a linear list, and a list
+     with no `list-type` and no author `display` lays out linear whichever
+     way the switch is set. Recorded in
      [style-assumptions.md](../style-assumptions.md) §19.
 
 - **`<viewpager>` (2026-09-28): the authored pager is the scroll container,
@@ -3902,9 +3986,10 @@ consequential choice about whether to follow the spec or the quirk.
   - *Only a container with a `root` Lepus chunk boots in a frame*: the boot
     loads `<U>/root.js`.
   - *The nested card's first flush is queued a microtask after its
-    `renderPage`*, as the page boot queues its own; until the page's first
-    flush has settled the listed sheets and the painter binding, a child's
-    flush commits nothing and the epilogue's commit catches up.
+    `renderPage`*, as the page boot queues its own; a child's flush is the
+    page's flush code, so it waits for the listed sheets the page's flush has
+    not settled yet, and before a painter binds the view its commit is held as
+    the page's are.
 
 - **`markdown` / `x-markdown` (2026-10-14)** — Lynx-only (bucket 2): native
   registers `markdown`, web-core `x-markdown`; both are defined, on one
@@ -4005,8 +4090,22 @@ consequential choice about whether to follow the spec or the quirk.
     `ftp://` and e-mail addresses are; `javascript:`, `vbscript:`, `file:`
     and non-image `data:` destinations are refused and stay text. Not
     replicated: scheme-relative `//host` autolinks (markdown-it links them),
-    and punycode for non-ASCII hosts (an `href` keeps the host
-    percent-encoded).
+    punycode for non-ASCII hosts (an `href` keeps the host
+    percent-encoded), IPv6-literal hosts (linkify-it links
+    `http://[::1]:8080/x` and `https://[2001:db8::1]/`; the `linkify` crate
+    0.11 finds no link in either), and the end of a link at a non-breaking
+    space: linkify-it ends `https://example.com` + U+00A0 + `more` before
+    the U+00A0, while the `linkify` crate 0.11 takes the U+00A0 and `more`
+    into the link (`href` `https://example.com%C2%A0more`). linkify 0.12
+    ends the link at the U+00A0 too and finds IPv6-literal hosts, whose
+    `href` would still differ from linkify-it's (`normalize_link`, in
+    `crates/bobcat-core/src/main/tree/markdown/parse.rs`, percent-encodes
+    the brackets: `http://%5B::1%5D:8080/x`), but it takes a bracketed
+    group of IPv6-literal characters (hex digits, `:`, `.`) right after a
+    host into the link (`https://example.com[1]`, `a@b.com[1]`) and no
+    longer links `http://1.2.3.4[5]`, where linkify-it links the host and
+    leaves the brackets as text, so the root `Cargo.toml` holds the crate
+    at 0.11.
   - *Deferred* (no reference behavior is approximated): the typewriter
     animation and its attributes, events and the `typewriterCursor` style
     (over the document's component timers, `Autoplays`, PR #408, as a
@@ -4455,7 +4554,9 @@ consequential choice about whether to follow the spec or the quirk.
   paint; they report the last completed pass and the styles it was computed
   from. **Not a deviation from either reference so much as a contract worth
   stating**, because it is observable: a BTS query is always current (the
-  entry that queued it returned and its epilogue committed), while an MTS
+  entry that queued it returned and its epilogue committed, or held its
+  commit for the painter's next frame post, which the entry that serves the
+  query lays out before it runs), while an MTS
   worklet that mutates and measures in one job reads the pre-mutation geometry
   until it calls `__FlushElementTree` — the order ReactLynx's own
   `Element.invoke` uses, since it flushes *after* the PAPI call. An element no
@@ -4541,6 +4642,22 @@ consequential choice about whether to follow the spec or the quirk.
   calls on every call, so its script also runs on every call. **A lazy container's section is a body too**, so
   MTS's `lynx.loadScript(key, {bundleName})` evaluates it once per realm on
   that thread as well.
+- **The functions defined at the top level of a text whose last line is
+  `//# topLevelFunctionSourceUnused` have no source text** (2026-12-12;
+  `crates/quickjs-rust-bridge/AGENTS.md`, `TOP_LEVEL_FUNCTION_SOURCE_UNUSED`;
+  the fork's `JS_StripTopLevelFunctionSource`). `Function.prototype.toString`
+  gives the native-code form for them, where a browser returns their source
+  text, as ECMA-262 requires for a function defined in ECMAScript code; any
+  engine but this one reads the line as a comment. `bobcat-source` ends every
+  card body it wraps in a function with that line
+  (`crates/bobcat-source/src/page.rs`), so the wrapper keeps no second copy
+  of the body; a card body runs inside the wrapper, so the functions it
+  defines keep theirs. A module a card imports that ends with the line loses
+  its own top-level functions' source text. A `CommonJS` file loaded by
+  `require` runs in the bridge's own wrapper, which keeps no source text
+  either, whether or not the file ends with the line:
+  `arguments.callee.toString()` inside it gives the native-code form where
+  Node gives the wrapper's text.
 - **`lynx.fetchBundle` answers native's `{wait, then}` object, not web-core's
   Promise** — native's `ResponsePromise` (`lynx.cc` `FetchBundle`) is a host
   object with exactly `wait(seconds)` and `then(callback)`; `.then` returns

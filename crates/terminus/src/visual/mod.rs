@@ -666,7 +666,7 @@ impl ItemTransform {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[repr(transparent)]
 pub(crate) struct OptIndex(Option<std::num::NonZeroU32>);
 
@@ -692,9 +692,22 @@ impl OptIndex {
     }
 
     #[inline]
+    pub(crate) fn from_u32(index: Option<u32>) -> Self {
+        Self::from_option(index.map(|index| index as usize))
+    }
+
+    #[inline]
     pub(crate) const fn get(self) -> Option<usize> {
         match self.0 {
             Some(value) => Some(value.get() as usize - 1),
+            None => None,
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn get_u32(self) -> Option<u32> {
+        match self.0 {
+            Some(value) => Some(value.get() - 1),
             None => None,
         }
     }
@@ -710,8 +723,8 @@ pub(crate) struct PaintItem {
     pub(crate) size: Size2D<f32>,
     pub(crate) radii: CornerRadii,
     pub(crate) hit_testable: bool,
-    pub(crate) slot: Option<u32>,
-    pub(crate) space: Option<u32>,
+    pub(crate) slot: OptIndex,
+    pub(crate) space: OptIndex,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -771,9 +784,9 @@ pub(crate) struct AutoBox {
     pub(crate) node: NodeId,
     pub(crate) transform: ItemTransform,
     pub(crate) size: Size2D<f32>,
-    pub(crate) clip: Option<usize>,
-    pub(crate) space: Option<u32>,
-    pub(crate) layer: Option<usize>,
+    pub(crate) clip: OptIndex,
+    pub(crate) space: OptIndex,
+    pub(crate) layer: OptIndex,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -798,6 +811,18 @@ impl CornerRadii {
     }
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static FRAME_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn frame_builds_during(pass: impl FnOnce()) -> usize {
+    FRAME_BUILDS.with(|count| count.set(0));
+    pass();
+    FRAME_BUILDS.with(std::cell::Cell::get)
+}
+
 impl<T: Sync> Document<T> {
     #[cfg(test)]
     pub(crate) fn build_paint_order(&mut self) -> PaintOrder {
@@ -808,6 +833,8 @@ impl<T: Sync> Document<T> {
     }
 
     fn build_frame(&mut self) -> PaintOrder {
+        #[cfg(test)]
+        FRAME_BUILDS.with(|count| count.set(count.get() + 1));
         self.record_svg_roots();
         let (scratch, buffers) = {
             let painter = self.painter.get_mut();

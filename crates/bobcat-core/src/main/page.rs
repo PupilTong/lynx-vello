@@ -22,12 +22,16 @@
 //!
 //! Jobs are one FIFO for the whole thread and each is synchronous, so entries
 //! never interleave, and a burst of commands is one entry, one commit and one
-//! acknowledgement. A posted frame is applied only after every command the
-//! seat sent before the post (its [`FramePost::fence`]), so the events a
-//! painter pass dispatched and the host's own updates run before the frame an
-//! acknowledgement implies. A [`ToMain::ModuleCallback`] and a
-//! [`ToMain::CanvasResized`] are not sent through that sender, so a frame
-//! post does not wait for one sent before it.
+//! acknowledgement. A burst of image reports alone and a component-event
+//! delivery hold their commit for the next frame post when they run no
+//! JavaScript, so a display frame's reports are one commit, as a browser
+//! renders them; while one is held, an entry lays the document out before its
+//! first script, so geometry read there is the held commit's. A posted frame
+//! is applied only after every command the seat sent before the post (its
+//! [`FramePost::fence`]), so the events a painter pass dispatched and the
+//! host's own updates run before the frame an acknowledgement implies. A
+//! [`ToMain::ModuleCallback`] and a [`ToMain::CanvasResized`] are not sent
+//! through that sender, so a frame post does not wait for one sent before it.
 //!
 //! What ended a view is not recorded, because nothing reads it. Between an
 //! embedder-side cancel and the owner's turn a task may still queue one
@@ -59,7 +63,8 @@ use terminus::link::html::canvas::update_placeholders;
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
-use super::quickjs::{ScriptRuntime, SharedRuntime};
+use self::boot_report::{BootAction, BootReport};
+use super::quickjs::{DEFERRED_COLLECTION_DELAY, ScriptRuntime, SharedRuntime};
 use super::runtime::{
     Deliveries, DocumentIngredients, MainThreadRuntime, RealmStartup, SOFT_WATERMARK_REMOVALS,
 };
@@ -92,7 +97,7 @@ pub(super) struct Page {
     frame_due: Cell<Option<FramePost>>,
     applied: Cell<u64>,
     pending_begin_frame: Cell<Option<u64>>,
-    boot_reported: Cell<bool>,
+    boot: Cell<BootReport>,
     frame_activity: Cell<bool>,
     content_visibility_posted: Cell<bool>,
     intersections_posted: Cell<bool>,
@@ -125,7 +130,7 @@ impl Page {
             frame_due: Cell::new(None),
             applied: Cell::new(0),
             pending_begin_frame: Cell::new(None),
-            boot_reported: Cell::new(false),
+            boot: Cell::new(BootReport::Running),
             frame_activity: Cell::new(false),
             content_visibility_posted: Cell::new(false),
             intersections_posted: Cell::new(false),
@@ -200,12 +205,17 @@ impl Page {
 
     fn post_component_events(self: &Rc<Self>) {
         let page = Rc::clone(self);
-        owner::queue(self, JobKind::ComponentEvent, move |runtime, js| {
-            page.component_events_posted.set(false);
-            for failure in runtime.dispatch_component_events(js) {
-                policy::report(&page, Scene::Listener, failure.into_script_error());
-            }
-        });
+        drop(owner::enter_holding(
+            self,
+            JobKind::ComponentEvent,
+            true,
+            move |runtime, js| {
+                page.component_events_posted.set(false);
+                for failure in runtime.dispatch_component_events(js) {
+                    policy::report(&page, Scene::Listener, failure.into_script_error());
+                }
+            },
+        ));
     }
 
     async fn apply(self: &Rc<Self>, commands: Vec<ToMain>) {
@@ -223,8 +233,11 @@ impl Page {
             .count() as u64;
         #[cfg(test)]
         let commands = self.take_test_seams(commands);
+        let images_only = commands
+            .iter()
+            .all(|command| matches!(command, ToMain::ImageEvents(_)));
         let page = Rc::clone(self);
-        owner::enter(self, JobKind::Command, move |runtime, js| {
+        owner::enter_holding(self, JobKind::Command, images_only, move |runtime, js| {
             if page.outbox.is_cancelled() {
                 owner::end(&page);
                 return;
@@ -562,8 +575,14 @@ impl RealmOwner for Page {
         policy::main_thread_panic()
     }
 
-    fn before_operation(&self, runtime: &mut MainThreadRuntime) {
+    fn before_operation(
+        &self,
+        runtime: &mut MainThreadRuntime,
+        js: &ScriptRuntime,
+        may_hold: bool,
+    ) {
         runtime.sync_animation_clock(self.scroll.clock());
+        runtime.begin_entry(may_hold, js);
     }
 
     fn run_due_timers(runtime: &mut MainThreadRuntime, js: &mut ScriptRuntime) -> Vec<ScriptError> {
@@ -574,8 +593,8 @@ impl RealmOwner for Page {
         runtime.next_deadline()
     }
 
-    fn after_timers(page: &Rc<Self>, runtime: &mut MainThreadRuntime) {
-        let owed = runtime.settle_entry();
+    fn after_timers(page: &Rc<Self>, runtime: &mut MainThreadRuntime, js: &ScriptRuntime) {
+        let owed = runtime.settle_entry(js);
         if owed.contains(Deliveries::RESIZE) && !page.resizes_posted.replace(true) {
             page.post_resize_notifications();
         }
@@ -595,18 +614,22 @@ impl RealmOwner for Page {
     }
 
     fn booted(&self) -> bool {
-        self.boot_reported.get()
+        self.boot.get().booted()
     }
 
-    fn mark_booted(&self) {
-        self.boot_reported.set(true);
-    }
-
-    fn on_booted(&self) {
-        self.outbox.engine_event(EngineEvent::ScriptFinished);
+    fn mark_booted(&self, fulfilled: bool) {
+        self.boot.set(self.boot.get().settled(fulfilled));
     }
 
     fn after_boot(&self) {
+        let (boot, action) = self
+            .boot
+            .get()
+            .epilogue(|| self.outbox.has_published_frame());
+        self.boot.set(boot);
+        if action == BootAction::ReportFinished {
+            self.outbox.engine_event(EngineEvent::ScriptFinished);
+        }
         if let Some(seq) = self.pending_begin_frame.take() {
             self.outbox.begin_frame_serviced(seq);
         }
@@ -621,7 +644,12 @@ impl RealmOwner for Page {
             owner::spawn(page, load_font_face(Rc::clone(page), request));
         }
         runtime.sync_gc_epoch(js);
-        let pending = runtime.pending_removals();
+        if page.booted() {
+            js.end_boot();
+        }
+        let pending = runtime
+            .pending_removals()
+            .max(u32::from(js.boot_collection_owed()));
         let frame_busy = page.frame_activity.replace(false)
             || page.frame_due.get().is_some()
             || page.pending_begin_frame.get().is_some()
@@ -636,6 +664,7 @@ impl RealmOwner for Page {
     }
 
     fn on_end(&self) {
+        self.outbox.set_commit_held(false);
         self.context.gc.remove_page(self);
         let due = self.frame_due.take().map(|frame| frame.seq);
         if let Some(seq) = self.pending_begin_frame.take().max(due) {
@@ -876,8 +905,7 @@ async fn request_source(
     owner::await_source(outbox.request_source(request)).await
 }
 
-pub(super) const DEFERRED_COLLECTION_DELAY: Duration = Duration::from_millis(32);
-pub(super) const DEFERRED_COLLECTION_MAX_AGE: Duration = Duration::from_millis(250);
+pub(crate) const DEFERRED_COLLECTION_MAX_AGE: Duration = Duration::from_millis(250);
 
 struct PendingPage {
     page: Weak<Page>,
@@ -1061,7 +1089,7 @@ impl DeferredGc {
                 && let Err(error) = runtime.collect_garbage(js)
                 && let Some(page) = report_page.upgrade()
             {
-                policy::report(&page, Scene::HostCall, error.into_script_error());
+                policy::report(&page, Scene::Collect, error.into_script_error());
             }
         });
         drop(page);
@@ -1102,6 +1130,9 @@ impl DeferredGc {
         true
     }
 }
+
+#[path = "boot_report.rs"]
+mod boot_report;
 
 #[cfg(test)]
 #[path = "page_tests.rs"]

@@ -20,6 +20,13 @@ sibling's own next drain and is freed with that realm; a caller that has
 reported one realm's failure can drop what that realm still has queued, since
 one throw rejects a module's evaluation promise and everything awaiting it.
 
+A runtime's collector starts on QuickJS's own schedule: an object allocation
+that would take the heap past a threshold collects, and the threshold, 256
+KiB at first, is set to 1.5 times the heap after each such collection.
+`RuntimeOptions::gc_threshold` sets the first threshold instead and
+`Runtime::set_gc_threshold` sets it at any time (`JS_SetGCThreshold`);
+`Runtime::run_gc` collects and leaves the threshold as it was.
+
 It owns the QuickJS C build and the narrow unsafe FFI shim, realm/value
 lifetime and affinity checks, exact ECMAScript string conversion, exception
 sanitization, pending-job pump, synchronous preloaded source/native-module
@@ -40,15 +47,69 @@ order: the response URL is copied and the text compiled (under that URL, in a
 wrapper of the caller's parameter list), JSON-parsed, or copied into the
 realm's own source table and compiled as a module *before* anything of the
 file is evaluated, which is the first point author code can run and so the
-first point another load can replace the buffers the host lent. A module is
-linked during that compile, so the imports it pulls in are loaded — each
-through the same borrowed-until-the-next-load host callback — before its own
-evaluation starts. A module whose evaluation throws fails the load with that
-throw and leaves no rejection behind: QuickJS runs every module body as an
-async function, so the throw rejects that body's promise, each failing
-module's on the path and the evaluation promise, and the shim forgets every
-rejection the evaluation recorded with the thrown value
-(`qjs_rejections_forget_since`), so a caller that catches it has handled it.
+first point another load can reach the host. What the host callback answers
+is parked on the realm and lent to the shim until the shim releases it
+(`QjsRequireRelease`): a module's text and bytecode once they are copied into
+the source table, a CommonJS or JSON file's once it is compiled or parsed, in
+every case before anything of the file runs. The release drops the parked
+text, module bytecode and cached bytes, so the realm keeps none of them while
+the file runs. A module is linked during that compile, so the imports it
+pulls in are loaded — each through the same host callback, each answer
+released once it is copied — before its own evaluation starts. A module
+whose evaluation throws fails the load with that throw and leaves no
+rejection behind: QuickJS runs every module body as an async function, so
+the throw rejects that body's promise, each failing module's on the path
+and the evaluation promise, and the shim forgets every rejection the
+evaluation recorded with the thrown value (`qjs_rejections_forget_since`),
+so a caller that catches it has handled it.
+A realm keeps its copy of a module's text, whether `complete_module` or a
+synchronous load put it there, only until it has made the module: a realm
+compiles a source once, so the shim frees the text then, and a flag, not the
+text, says the source was answered. The text stays while the compile can
+still fail, a failed read of cached bytecode included, since such a read
+falls back to the text. A source the runtime registered keeps its text for
+every realm that compiles it. Of the text, the compiled module keeps what
+QuickJS keeps per function: each function's own source, which
+`Function.prototype.toString` returns and `JS_WriteObject` writes into the
+bytecode, unless the runtime strips sources (`RuntimeOptions::strip_source`).
+
+**A text whose last line is `TOP_LEVEL_FUNCTION_SOURCE_UNUSED` keeps no
+source for its top-level functions.** A writer that wraps a script in a
+function of its own, to give the script a scope, ends the text with a line
+that is exactly `TOP_LEVEL_FUNCTION_SOURCE_UNUSED`
+(`//# topLevelFunctionSourceUnused`), as `bobcat-source` does for every card
+body it wraps: that function's source would be a second copy of the whole
+script that no script reads. It is a line comment, so it changes nothing for
+any other engine, and neither the JavaScript grammar nor QuickJS's parser is
+touched. The shim reads it
+(`qjs_top_level_source_unused`, `shim.c`) after every compile of host text —
+a module completed or registered as text, whether compiled, captured or the
+text a failed cached read falls back to; a module a synchronous load
+compiles; `compile_module_bytecode`; and `Context::evaluate` — and on a text
+whose last line it is calls the fork's `JS_StripTopLevelFunctionSource`
+(`vendor/quickjs/quickjs.h`) on the result before anything evaluates it,
+captures it or writes it with `JS_WriteObject`. That call frees the source
+text of every function whose bytecode is in the constant pool of the
+compile's top-level function: the functions, arrows and class constructors
+and methods no other function encloses. They read as `JS_STRIP_SOURCE`
+functions do (`Function.prototype.toString` gives the native-code form) and
+every function nested in them keeps its source. A comment elsewhere in the
+text, a last line that differs by one character, and a trailing line end
+after it do nothing. The `CommonJS` wrapper a synchronous load compiles
+(`qjs_require_compile`) is the shim's own, so its top-level functions' source
+— the wrapper's, and any function a file that closes the wrapper early
+defines beside it — is freed always, with no comment in the file.
+Bytecode read back from a cache was written stripped; an embedder's module
+bytecode (`ModuleCode::Bytecode`) is read as it was written. The comment's
+one spelling is `build.rs`'s `TOP_LEVEL_FUNCTION_SOURCE_UNUSED`, which the
+build script passes to the shim's C build as a define and to the crate as the
+environment variable `lib.rs` exports it from; `bobcat-core` re-exports it.
+JavaScript-level `eval`, `Function` and `ShadowRealm.prototype.evaluate` do
+not read it. Nothing ties it to the `devtools` feature: `bobcat-core`'s
+devtools (`crates/bobcat-core/src/devtools`) serves the `Runtime`, `DOM`,
+`CSS`, `Overlay` and `Target` domains, has no `Debugger` domain, and
+describes a function by its `name` (`runtime/remote.rs`), never by its
+source. `tests/top_level_source.rs` covers it.
 
 **Bytecode of host-loaded scripts goes out and comes back in**
 (`docs/resource-cache-design.md`, "PR2"). The bridge compiles in two places

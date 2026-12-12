@@ -57,7 +57,7 @@ module's first statement is what creates the document — so a command that
 arrived earlier is a job queued behind that one. Nothing is buffered, replayed
 or dropped for want of a document.
 
-**The first flush settles the listed sheets, then waits for the binding.**
+**The first flush settles the listed sheets, and waits for nothing else.**
 Before anything is styled, `DocumentSlot::flush` takes the listed sheets off
 the slot one at a time, in listed order, parks the job on each answer that has
 not arrived — `JsThread::wait`, the view's token as the biased first arm — and
@@ -65,28 +65,37 @@ mounts it; an answer already in hand costs no wait. Until the slot's sheets are
 gone the epilogue's `commit_if_dirty` returns without committing: the epilogue
 runs after every entry, so parking there would stop the group on any of them,
 and a commit without the sheets would publish an unstyled frame. Nothing is
-lost, because boot's own flush is what commits the first frame. The sheets come
-before the binding wait, so their IO overlaps the painter's construction and
-the frame held for the binding already carries them. **The only two things
-boot waits on are both inside that flush: the listed sheets, then the
-binding.**
+lost, because boot's own flush is what commits the first frame. **The listed
+sheets are the only thing boot waits on**; their IO overlaps the painter's
+construction, and every frame held for the binding carries them.
 
-**A painter binding the view is what releases its first frame.** The document
-is created at the create-time viewport unless a painter has already written the
-seat's metrics watch, and every epilogue adopts whatever that watch holds. A
-commit made before the first write is *held* rather than published — a painter
-composes at its own size and cannot tell that the frame it adopted predates the
-metrics it just named — and `__FlushElementTree` commits, holds, and then parks
-the job it runs in on that watch, the way `adoptStyleSheet` parks on a
-response, with the view's token as the biased first arm. Waking bound, it
-adopts the painter's metrics and, if they moved the viewport, discards the held
-frame and commits again; either way what goes out is at the painter's size.
-Only the first binding is waited for: `detach` leaves the last metrics behind,
-so a view moved to the background never parks its group again. Boot's last act
-is a flush, so a view no painter ever binds publishes no frame, reports no
-`ScriptFinished` and never becomes ready. One task of the view, `consume_metrics`,
-settles the page once per change, which is what commits a resize with no
-JavaScript behind it.
+**A painter binding the view is what releases its first frame and its
+`ScriptFinished`.** The document is created at the create-time viewport unless
+a painter has already written the seat's metrics watch, and every epilogue
+adopts whatever that watch holds. A commit made before the first write is
+*held* rather than published, newest only — a painter composes at its own size
+and cannot tell that the frame it adopted predates the metrics it just named —
+and `__FlushElementTree` commits, holds and returns, boot's first flush
+included. The realm goes on while the embedder builds its painter: timers
+fire, the deliveries a commit posted run (a content-visibility delivery builds
+list cells), image, worker and command entries are applied, and each entry's
+commit replaces the held frame. A painter's first write changes the watch and
+`consume_metrics` settles the page; the first epilogue after the write — that
+settle's, or that of an entry queued ahead of it — adopts the painter's
+metrics in `commit_if_dirty` and publishes the held frame or, if the metrics
+moved the viewport, a new commit at the painter's size. Boot's report waits for the
+same thing: the page's `BootReport` (`src/main/boot_report.rs`, whose header
+is its transition table) is `Owed` once the boot module is fulfilled
+(`Page::mark_booted(true)`), and `after_boot` sends `ScriptFinished` in the
+first epilogue that finds a frame published, after
+that frame — boot's own epilogue when a painter had bound the view by then —
+so a host that reads a frame on `ScriptFinished` still finds one.
+`detach` leaves the last metrics behind, so a view moved to the background
+goes on publishing. A view no painter ever binds runs its realm — timers,
+posted deliveries, worker messages — and holds up no other view of its group,
+but publishes no frame, reports no `ScriptFinished` and never becomes ready.
+One task of the view, `consume_metrics`, settles the page once per change,
+which is what commits a resize with no JavaScript behind it.
 
 Main opens the realm and evaluates `bobcat:boot` as the view's first job,
 before anything has been fetched: its first statement creates the document,
@@ -182,10 +191,12 @@ A `.web.bundle`'s `lepusCode.root` or raw XML main body becomes a real ESM at
 its resolved entry URL — a container's at `<U>/root.js` — and it is
 `bobcat-source` that gives it named imports
 from both built-ins (`MTS_CHUNK_PREAMBLE`, on the body's first line) when it
-registers it. Core completes the entry with what the fetcher answered and adds
-nothing, so an entry that is not a card's body imports what it uses itself,
-and one naming a binding it did not import fails with a `ReferenceError`, the
-entry's own failure. The
+registers it, and ends the text with `TOP_LEVEL_FUNCTION_SOURCE_UNUSED`, the
+bridge's comment that core re-exports, on a last line of its own
+(`crates/quickjs-rust-bridge/AGENTS.md`). Core completes the entry with what
+the fetcher answered and adds nothing, so an entry that is not a card's body
+imports what it uses itself, and one naming a binding it did not import fails
+with a `ReferenceError`, the entry's own failure. The
 `bobcat:boot` ESM imports its lifecycle helpers from `bobcat:runtime`,
 `Document` and `__FlushElementTree` from `bobcat:element`, and
 `bobcat:timers` for its effect. The runtime parses the view's `init_data` and `global_props`
@@ -208,8 +219,9 @@ job it queued, success or failure (`workers.md`).
 
 Lifecycle hooks and engine listeners run synchronously, with no intervening
 Promise-job checkpoint. Boot awaits a `Promise.resolve().then` flush after
-rendering; that flush's commit completes MTS boot, the whole of public
-readiness, and BTS acknowledges nothing. Boot reads
+rendering; that flush's commit completes MTS boot, which with a painter's
+binding (above) is the whole of public readiness, and BTS acknowledges
+nothing. Boot reads
 `enableJSDataProcessor` off the configuration written into it, and the screen
 `SystemInfo` reports is written in as three number literals from
 `ViewSources::screen` — what the embedder measured: web-core's

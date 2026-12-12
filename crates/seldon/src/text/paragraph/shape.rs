@@ -3,11 +3,11 @@
 //! One shaping per content revision; breaking re-runs per layout call. The
 //! breaker is always dropped before anything reads committed lines — the
 //! committed line storage lives inside the breaker until its `Drop` runs,
-//! and so does the alignment: parley 0.13 aligns every break as the breaker
+//! and so does the alignment: parley 0.14 aligns every break as the breaker
 //! drops, with the alignment set on the layout beforehand
 //! (`Layout::set_alignment`), which building the layout resets to `Start`.
 //!
-//! Parley 0.13 represents an atomic inline box by a U+FFFC in the text it
+//! Parley 0.14 represents an atomic inline box by a U+FFFC in the text it
 //! shapes and indexes every layout by the bytes of that text. The normalized
 //! text the paragraph core keeps has no such character, so building a layout
 //! inserts one before each box's byte, and [`Objects`] maps a layout's bytes
@@ -210,8 +210,7 @@ fn build_into_scratch<S: Copy>(
         .flatten();
     let object_text = ObjectText::new(text, &boxes);
     let (font_context, layout_context, scratch) = context.shaping_parts();
-    let mut builder =
-        layout_context.style_run_builder(font_context, object_text.text(), 1.0, false);
+    let mut builder = layout_context.style_run_builder(font_context, 1.0, false);
     let chromium = spans
         .iter()
         .all(|span| span.breaking.word_break != WordBreak::BreakAll);
@@ -229,18 +228,18 @@ fn build_into_scratch<S: Copy>(
     if let Some((strut, source)) = root.strut {
         let mut style = super::style::parley_style(strut, BreakStyle::default());
         style.locale = locale;
-        let index = builder.push_style(style);
+        let index = builder.push_style(style, None);
         debug_assert_eq!(index, 0, "the strut is parley's style 0");
         sources.push(source);
     } else if spans.is_empty() {
-        builder.push_style(empty_root_style());
+        builder.push_style(empty_root_style(), None);
     }
     let mut runs = Vec::with_capacity(if boxes.is_empty() { 0 } else { spans.len() });
     for (span, mut style) in spans.iter().zip(styles) {
         style.locale = locale;
         style.letter_spacing += span.extra_spacing;
         style.white_space_collapse = span.hanging;
-        let index = builder.push_style(style);
+        let index = builder.push_style(style, None);
         debug_assert_eq!(usize::from(index), sources.len());
         sources.push(span.source);
         if boxes.is_empty() {
@@ -285,23 +284,29 @@ impl<S: Copy> ObjectRoot<'_, S> {
 
     fn push(&self, builder: &mut StyleRunBuilder<'_, TextBrush>, breaking: BreakStyle) -> u16 {
         match (self.strut, self.first) {
-            (Some((strut, _)), _) => builder.push_style(object_style(
-                super::style::parley_style(strut, BreakStyle::default()),
-                self.locale,
-                breaking,
-            )),
-            (None, Some((style, span_breaking, _))) => builder.push_style(object_style(
-                super::style::parley_style(style, span_breaking),
-                self.locale,
-                breaking,
-            )),
+            (Some((strut, _)), _) => builder.push_style(
+                object_style(
+                    super::style::parley_style(strut, BreakStyle::default()),
+                    self.locale,
+                    breaking,
+                ),
+                None,
+            ),
+            (None, Some((style, span_breaking, _))) => builder.push_style(
+                object_style(
+                    super::style::parley_style(style, span_breaking),
+                    self.locale,
+                    breaking,
+                ),
+                None,
+            ),
             (None, None) => {
                 let mut style = empty_root_style();
                 if let Some(family) = &self.family {
                     style.font_family =
                         ParleyFontFamily::Single(FontFamilyName::Named(Cow::Owned(family.clone())));
                 }
-                builder.push_style(object_style(style, self.locale, breaking))
+                builder.push_style(object_style(style, self.locale, breaking), None)
             }
         }
     }

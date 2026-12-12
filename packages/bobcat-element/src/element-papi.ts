@@ -10,6 +10,7 @@ import {
   createDocument,
   createElement,
   createPage,
+  createPlaceholders,
   createRawText,
   dispatchEvent,
   dropElement,
@@ -24,6 +25,7 @@ import {
   pauseAnimation,
   playAnimation,
   releaseAnimation,
+  releaseElement,
   removeAttribute,
   removeElement,
   replaceElement,
@@ -91,7 +93,7 @@ import { frameConnectionChanged, frameDataChanged, frameSourceChanged } from "bo
 // | `__AddInlineStyle(element, property, value)` | native `setInlineStyleProperty`; CSS names, not numeric native IDs |
 // | `__SetDataset` / `__GetDataset` / `__AddDataset` | typed per-element values in this realm, each reflected as a `data-<key>` attribute through native `setAttribute` / `removeAttribute` |
 // | `__SetCSSId(elements, cssId, entryName?)` | native `setCssIds` / `setAttribute` / `removeAttribute` exports (`l-css-id`) |
-// | `__SetAttribute(element, name, value)` | native `setAttribute` / `removeAttribute` exports; `update-list-info` instead drives the list callbacks over `childElementIds` / `insertBefore` / `removeElement` |
+// | `__SetAttribute(element, name, value)` | native `setAttribute` / `removeAttribute` exports; `update-list-info` instead drives the list callbacks over `childElementIds` / `createPlaceholders` / `removeElement` / `releaseElement` |
 // | `__UpdateListCallbacks(list, ...)` | this runtime's own store |
 // | `__AddEvent(element, type, name, handler)` | this runtime's own store |
 // | `__GetEvent(element, name, type)` | this runtime's own store |
@@ -437,11 +439,11 @@ import { frameConnectionChanged, frameDataChanged, frameSourceChanged } from "bo
 // List cell *recycling*. The data protocol itself is here:
 // `__CreateList`/`__UpdateListCallbacks` file the callbacks and
 // `__SetAttribute(element, "update-list-info", …)` services them in a
-// microtask over the host's `childElementIds`, `insertBefore` and
-// `removeElement` (see [`updateListInfo`]). What is absent is the layer
-// above it — a recycling pool, a virtualization window, and the
-// `componentAtIndexes` batch callback, which is filed and never called, as
-// in web-core.
+// microtask over the host's `childElementIds`, `createPlaceholders`,
+// `removeElement` and `releaseElement` (see [`updateListInfo`]). What is
+// absent is the layer above it — a recycling pool, a virtualization window,
+// and the `componentAtIndexes` batch callback, which is filed and never
+// called, as in web-core.
 //
 // There is no `preventDefault`, no `cancelable` and no `defaultPrevented`
 // (the 2026-08-17 ruling, which stands): a Lynx event object has no
@@ -480,12 +482,14 @@ import { frameConnectionChanged, frameDataChanged, frameSourceChanged } from "bo
 // - **A handle is the one thing that holds its element.** Collection is the
 //   only way it lets go, web-core's model: every non-page handle is
 //   registered with a FinalizationRegistry whose cleanup calls the native
-//   `dropElement`, which frees that element and nothing else — its element
-//   children are unlinked and go on as detached roots, each held by its own
-//   handle, while the text node a `raw-text` reflects goes with it, because
-//   no handle could ever name one. Cleanup runs as a pending job at the
-//   host's job checkpoints, and never at realm teardown, so the last
-//   committed tree survives the bootstrap realm.
+//   `dropElement`, which frees that element: outside a shadow tree its
+//   element children are unlinked and go on as detached roots, each held by
+//   its own handle, and inside one (a frame's nested page and what is under
+//   it) they are freed with it, while the text node a `raw-text` reflects
+//   goes with it in both cases, because no handle could ever name one.
+//   Cleanup runs as a pending job at the host's job checkpoints, and never
+//   at realm teardown, so the last committed tree survives the bootstrap
+//   realm.
 // - **A handle holds the handles of its children**, in the set under
 //   [`ownedChildren`], maintained by the six tree mutations. That is what
 //   makes the rule above safe: the page's handle is permanent, so every
@@ -500,6 +504,11 @@ import { frameConnectionChanged, frameDataChanged, frameSourceChanged } from "bo
 //   The set is unordered and holds nothing but membership — the tree's order
 //   is the host's, and asking this side to mirror it would be a second
 //   source of truth for the one thing the native tree already answers.
+// - **A list's placeholders are the one exception: no handle until script
+//   is handed one.** The list keeps their node ids alone
+//   ([`handlelessPlaceholders`]), a handle is minted when `__GetChildren`, a
+//   query or a dispatch hands one out, and one that never got a handle is
+//   freed explicitly, with no collection owed for it.
 // - The link the other way is a **number**, the owner's node id, not a
 //   reference: a child that pointed back at its parent would make every
 //   parent/child pair a cycle, which only a collection can resolve, where
@@ -581,8 +590,12 @@ const BUBBLING_PHASE = 3;
  * registration order, which is firing order.
  *
  * On the handle, not in a map keyed by it — see the header's note on
- * QuickJS's `WeakMap` — so a registration can never be what keeps its
- * element alive: it dies with the handle, and nothing else reaches it.
+ * QuickJS's `WeakMap` — so a registration is not what keeps its element
+ * alive: it dies with the handle, and nothing else reaches it. The exception
+ * is a registration made with a `signal`: the removal it files on that
+ * signal holds the handle, which stays reachable from the signal until the
+ * listener is removed or the signal aborts ([`dropListener`] withdraws the
+ * removal on every path).
  */
 const listenersSymbol = Symbol("listeners");
 interface Registration {
@@ -830,6 +843,7 @@ interface Handle {
   [placeholderSymbol]?: true | undefined;
   [placeholderCountSymbol]?: number;
   [lazyCellsSymbol]?: true | undefined;
+  [unansweredSymbol]?: true | undefined;
 }
 
 function listenersOf(handle: Handle): ListenerLists | undefined {
@@ -853,6 +867,23 @@ function handlersOf(handle: Handle): HandlerMaps | undefined {
 const handlesByNodeId: Map<number, WeakRef<Handle>> = new Map();
 
 /**
+ * The placeholders no handle names yet, by the node id of their list: the
+ * ids of the `list-item`s [`updateListInfo`] had the host create, less the
+ * ones script was handed ([`mintPlaceholder`]) and the ones already freed.
+ *
+ * A placeholder is the engine's, never the card's: the card does not create,
+ * name or hold one, and most are replaced or removed without script ever
+ * seeing them. A handle for each would cost an object, a `WeakRef`, an entry
+ * in [`handlesByNodeId`] and a registry record per row, and a collection to
+ * free it after its replacement; an id here costs a set entry, and the
+ * replacement frees the element at once ([`releasePlaceholder`]). Keyed by
+ * the list's id rather than kept on its handle because the registry's
+ * cleanup, which hands the host the ones left when the list goes, runs after
+ * that handle is gone. A list holding none has no entry.
+ */
+const handlelessPlaceholders: Map<number, Set<number>> = new Map();
+
+/**
  * Frees the element of a handle that is gone, and gives up what that handle
  * had registered.
  *
@@ -860,7 +891,9 @@ const handlesByNodeId: Map<number, WeakRef<Handle>> = new Map();
  * detached roots for their own handles, and only what no handle could name —
  * the text node a `raw-text` reflects — goes with it. The element cannot
  * still be connected, because a connected element's handle is held by its
- * parent's, up to the permanent page handle.
+ * parent's, up to the permanent page handle. A list's placeholders that never
+ * got a handle have none to be held by, so the same call hands the host their
+ * ids, and it frees them with the list.
  *
  * Its registrations died with the handle. The host's listener table drops
  * the element's rows itself when it frees the element, so nothing about them
@@ -984,7 +1017,13 @@ const registry = new FinalizationRegistry(
         }
       }
     }
-    dropElement(nodeId);
+    const placeholders = handlelessPlaceholders.get(nodeId);
+    if (placeholders === undefined) {
+      dropElement(nodeId);
+    } else {
+      handlelessPlaceholders.delete(nodeId);
+      dropElement(nodeId, Float64Array.from(placeholders).buffer);
+    }
   },
 );
 
@@ -1132,12 +1171,32 @@ function elementHandleOf(nodeId: number): Handle | undefined {
 }
 
 /**
+ * [`elementHandleOf`] for a node script is being handed, by an id the
+ * background thread named in a query (`__BobcatQueryNodes`): a list's
+ * placeholder with no handle yet gets one ([`placeholderHandleOf`]). Such
+ * an id may be no node id at all, which the host's `parentNode` refuses
+ * with an error; it names no element either, so the refusal answers
+ * undefined here, as an id no element has does.
+ */
+function elementHandleNaming(nodeId: number): Handle | undefined {
+  if (nodeId === documentNodeId) {
+    return undefined;
+  }
+  try {
+    return handleOf(nodeId) ?? placeholderHandleOf(nodeId);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * The live handle this realm holds for `nodeId`, or undefined: the realm's
  * handle index, read by `bobcat-core`'s tests to name an element a script
- * created, and the document's once the realm constructed it.
+ * created, and the document's once the realm constructed it. A list's
+ * placeholder gets its handle here as it would from a query.
  */
 export function __BobcatHandleOf(nodeId: number): object | undefined {
-  return handleOf(nodeId);
+  return handleOf(nodeId) ?? placeholderHandleOf(nodeId);
 }
 
 function nodeIdOf(handle: unknown): number {
@@ -1482,20 +1541,30 @@ export function __ReplaceElement(
   return undefined;
 }
 
+const hyphenated = new Map<string, string>();
+
 /**
  * For an ordinary React-shaped property name, an uppercase letter becomes
  * `-` plus its lowercase form, so `backgroundColor` reaches CSS as
  * `background-color`. Custom-property names are case-sensitive CSS idents,
  * so an authored `--accentColor` must pass through unchanged.
+ *
+ * A page sets the same few property names on many elements, so each name's
+ * result is computed once and kept for the realm's life.
  */
 function hyphenate(name: string): string {
   if (name.startsWith("--")) {
     return name;
   }
-  return name.replace(
-    /[A-Z]/g,
-    (character) => `-${character.toLowerCase()}`,
-  );
+  let result = hyphenated.get(name);
+  if (result === undefined) {
+    result = name.replace(
+      /[A-Z]/g,
+      (character) => `-${character.toLowerCase()}`,
+    );
+    hyphenated.set(name, result);
+  }
+  return result;
 }
 
 /**
@@ -1595,14 +1664,19 @@ export function __GetAttributeNames(element: unknown): string[] {
  * to hold the parent's handle to make this call. So the throw is a statement
  * about the invariant, not a case a card can reach — and it is a throw rather
  * than a hole because minting a second handle for a node whose first has died
- * would leave the host holding a node no handle names.
+ * would leave the host holding a node no handle names. A list's placeholder
+ * that has no handle yet is the one child that gets its first here.
  */
 export function __GetChildren(element: unknown): object[] {
-  const ids = new Float64Array(childElementIds(nodeIdOf(element)));
+  const parentNodeId = nodeIdOf(element);
+  const ids = new Float64Array(childElementIds(parentNodeId));
+  const placeholders = handlelessPlaceholders.get(parentNodeId);
   const children: object[] = new Array(ids.length);
   for (let i = 0; i < ids.length; i += 1) {
     const nodeId = ids[i]!;
-    const handle = handleOf(nodeId);
+    const handle = handleOf(nodeId) ?? (placeholders?.has(nodeId) === true
+      ? mintPlaceholder(element as Handle, parentNodeId, placeholders, nodeId)
+      : undefined);
     if (handle === undefined) {
       throw new Error(
         `__GetChildren found no live handle for child element ${nodeId}`,
@@ -1980,23 +2054,32 @@ type ListCallback = ((...args: unknown[]) => unknown) | null | undefined;
  * A list's element children right now, by node id.
  *
  * web-core reads `element.children`, a *live* `HTMLCollection`, at every
- * step of the two loops in [`updateListInfo`]. Here one read is a host call
- * that returns packed `f64` ids, so reading it once and keeping that array
- * in step with edits keeps a batch linear in the list's length.
+ * step of its two `update-list-info` loops. Here one read is a host call
+ * that returns packed `f64` ids, so it is read once rather than at every
+ * step, which keeps a batch linear in the list's length. [`updateListInfo`]
+ * reads it for its removals alone and does not keep it in step with them:
+ * `removeAction`'s positions index the list as the batch found it, and the
+ * insertions' positions are the host's to resolve (`createPlaceholders`).
+ * [`fillAround`] reads it once per fill and keeps it in step with the cells
+ * it builds.
  */
 function listChildren(listNodeId: number): number[] {
   return Array.from(new Float64Array(childElementIds(listNodeId)));
 }
 
 /**
- * The one live handle for a list child, which a list child always has.
+ * The one live handle for a list child other than a placeholder that has
+ * none: a cell `componentAtIndex` answered, or a child a batch removes that
+ * [`handlelessPlaceholders`] does not hold.
  *
  * `__GetChildren`'s invariant, in the other place that depends on it: a
  * connected element's handle is held by its parent's, up to the permanent
- * page handle, and these children were appended by a `componentAtIndex` the
- * card is still holding. Undefined therefore means the ownership graph and
- * the tree disagree, and minting a second handle for a node whose first has
- * died would leave the host holding a node no handle names.
+ * page handle, and such a child is either a cell appended by a
+ * `componentAtIndex` the card is still holding or a placeholder whose handle
+ * was minted when script was handed it. Undefined therefore means the
+ * ownership graph and the tree disagree, and minting a second handle for a
+ * node whose first has died would leave the host holding a node no handle
+ * names.
  */
 function listChildHandle(nodeId: number, what: string): Handle {
   const handle = handleOf(nodeId);
@@ -2009,8 +2092,11 @@ function listChildHandle(nodeId: number, what: string): Handle {
 }
 
 /**
- * Set on the handle of a cell's placeholder: a `list-item` this file
- * inserted where `componentAtIndex` has not built the cell yet.
+ * Set on a handle minted for a list's placeholder ([`mintPlaceholder`]): a
+ * `list-item` the host inserted (`createPlaceholders`) where
+ * `componentAtIndex` has not built the cell yet. A placeholder script was
+ * never handed has no handle to carry it; its id is in
+ * [`handlelessPlaceholders`] instead.
  */
 const placeholderSymbol = Symbol("placeholder");
 
@@ -2019,6 +2105,9 @@ const placeholderCountSymbol = Symbol("placeholderCount");
 
 /** On a list's handle: the list carries [`LAZY_CELLS_ATTRIBUTE`]. */
 const lazyCellsSymbol = Symbol("lazyCells");
+
+/** On a list's handle: the list carries [`LIST_UNANSWERED_ATTRIBUTE`]. */
+const unansweredSymbol = Symbol("unanswered");
 
 /**
  * Written onto a list the first time a batch inserts placeholders into it,
@@ -2035,9 +2124,32 @@ const LAZY_CELLS_ATTRIBUTE = "l-lazy-cells";
 /**
  * Attribute placed on unbuilt placeholder `<list-item>` elements so UA CSS
  * distinguishes placeholders from empty built `<list-item />` cells
- * (`crates/bobcat-core/src/main/tree/list.rs`).
+ * (`crates/bobcat-core/src/main/tree/list.rs`). The host's
+ * `createPlaceholders` writes it on each placeholder it creates.
  */
 const LIST_PLACEHOLDER_ATTRIBUTE = "l-list-placeholder";
+
+/**
+ * Written onto a list by [`buildCell`] the first time its `componentAtIndex`
+ * answers no number or throws, and never removed. The UA sheet holds a
+ * placeholder at its estimate with size containment only under a list
+ * without it (`crates/bobcat-core/src/main/tree/list.rs`), so under it a
+ * revealed placeholder collapses to 0, as before placeholders were
+ * size-contained, and the relevance region reaches the placeholders after
+ * it in the same commit: each of them is asked for its cell in turn.
+ * ReactLynx's `<list-item defer>` is such a cell: its `componentAtIndex`
+ * answers `undefined` (a `Promise` in ReactLynx's test build), throws when
+ * asked again while the item is pending, and, once the background thread
+ * has rendered the item, appends the cell to the list itself.
+ *
+ * It is the list's and not the placeholder's: a mark on each placeholder
+ * leaves the ones after it size-contained, so each would be revealed at its
+ * estimate, asked for its cell and marked before it collapsed, and a list
+ * whose items all defer would be revealed one region per commit and
+ * delivery. Under the list's mark a commit reveals one region per relevance
+ * pass, up to the pass limit.
+ */
+const LIST_UNANSWERED_ATTRIBUTE = "l-list-unanswered";
 
 /**
  * css-contain-2 §4.4's event, which tells this file a placeholder stopped
@@ -2053,9 +2165,13 @@ const CONTENT_VISIBILITY_EVENT = "contentvisibilityautostatechange";
  * cell before it is built — `estimated-main-axis-size-px` its
  * `contain-intrinsic-size`, `full-span` and the sticky pair its placement —
  * and `item-key`, which `scrollToPosition` and `getVisibleCells` read.
+ *
+ * `item-key`, which every ReactLynx cell carries, crosses with the
+ * placeholder in `createPlaceholders`; the rest, which few carry, are
+ * written after it, in this order.
  */
+const ITEM_KEY_ATTRIBUTE = "item-key";
 const PLACEHOLDER_ATTRIBUTES = [
-  "item-key",
   "full-span",
   "sticky-top",
   "sticky-bottom",
@@ -2064,22 +2180,196 @@ const PLACEHOLDER_ATTRIBUTES = [
   "estimated-main-axis-size-px",
 ] as const;
 
-/** A new placeholder for the cell one `insertAction` entry describes. */
-function createPlaceholder(action: unknown): Handle {
-  const nodeId = createElement("list-item");
-  const placeholder = createHandle(nodeId);
-  placeholder[placeholderSymbol] = true;
-  setAttribute(nodeId, LIST_PLACEHOLDER_ATTRIBUTE, "");
-  if (typeof action === "object" && action !== null) {
-    const info = action as Record<string, unknown>;
-    for (const key of PLACEHOLDER_ATTRIBUTES) {
-      const value = info[key];
-      if (value !== undefined && value !== null) {
-        setAttribute(nodeId, key, String(value));
+/**
+ * The most placeholders one `createPlaceholders` call creates. Each crosses
+ * as an argument of its own, its item key, and QuickJS refuses a call of
+ * more than 65,534 arguments.
+ */
+const PLACEHOLDER_BATCH = 16384;
+
+/** An `insertAction` entry's fields, or undefined for an entry with none. */
+function platformInfoOf(action: unknown): Record<string, unknown> | undefined {
+  return typeof action === "object" && action !== null
+    ? action as Record<string, unknown>
+    : undefined;
+}
+
+/**
+ * One `createPlaceholders` call's share of a batch's `insertAction`
+ * entries, read out of them ([`readPlaceholders`]) as numbers and strings.
+ * `attributes` holds the platform info besides the key as `at, name, value`
+ * runs, `at` an index into `keys`.
+ */
+interface PlaceholderChunk {
+  positions: Float64Array<ArrayBuffer>;
+  keys: (string | null)[];
+  attributes: (number | string)[];
+}
+
+/**
+ * Reads every field of a batch's `insertAction` entries that a placeholder
+ * takes, converted to what the host is handed, before any placeholder is
+ * created. An entry is the card's object: a read or a conversion can run
+ * card code (a getter, a `Proxy`, a `toString`), and that code may read or
+ * change the list. Run here, it finds the list and
+ * [`handlelessPlaceholders`] agreeing, and a throw from it leaves both as
+ * they were.
+ */
+function readPlaceholders(insertions: unknown[]): PlaceholderChunk[] {
+  const count = insertions.length;
+  const chunks: PlaceholderChunk[] = [];
+  for (let start = 0; start < count; start += PLACEHOLDER_BATCH) {
+    const end = Math.min(start + PLACEHOLDER_BATCH, count);
+    const positions = new Float64Array(end - start);
+    const keys: (string | null)[] = new Array(end - start);
+    const attributes: (number | string)[] = [];
+    for (let at = start; at < end; at += 1) {
+      const action = insertions[at];
+      positions[at - start] = Number((action as { position?: unknown })?.position);
+      const info = platformInfoOf(action);
+      const key = info?.[ITEM_KEY_ATTRIBUTE];
+      keys[at - start] = key === undefined || key === null ? null : String(key);
+      if (info === undefined) {
+        continue;
+      }
+      for (const name of PLACEHOLDER_ATTRIBUTES) {
+        const value = info[name];
+        if (value !== undefined && value !== null) {
+          attributes.push(at - start, name, String(value));
+        }
       }
     }
+    chunks.push({ positions, keys, attributes });
   }
+  return chunks;
+}
+
+/**
+ * Has the host create a placeholder for each entry of `chunk`, at the
+ * entry's position, files every id it answers as the list's
+ * [`handlelessPlaceholders`] (no handle is made for any of them), then
+ * writes the chunk's other platform info, and answers how many it created.
+ * No card code runs here, so no script sees a placeholder the list holds
+ * that is not filed. The host checks every argument before it creates the
+ * first placeholder, so a call that throws created none.
+ *
+ * The host reads the positions as the loop this replaced did, each an index
+ * into the list's element children as the placeholders before it left them,
+ * so it is handed the batch's positions in their order rather than the
+ * children they name.
+ */
+function insertPlaceholders(listNodeId: number, chunk: PlaceholderChunk): number {
+  const ids = new Float64Array(createPlaceholders(listNodeId, chunk.positions.buffer, ...chunk.keys));
+  let placeholders = handlelessPlaceholders.get(listNodeId);
+  if (placeholders === undefined) {
+    placeholders = new Set();
+    handlelessPlaceholders.set(listNodeId, placeholders);
+  }
+  for (let at = 0; at < ids.length; at += 1) {
+    placeholders.add(ids[at]!);
+  }
+  const { attributes } = chunk;
+  for (let at = 0; at < attributes.length; at += 3) {
+    setAttribute(
+      ids[attributes[at] as number]!,
+      attributes[at + 1] as string,
+      attributes[at + 2] as string,
+    );
+  }
+  return ids.length;
+}
+
+/**
+ * Whether `nodeId`, a child of the list `listNodeId`, is one of its
+ * placeholders, with a handle or without.
+ */
+function isPlaceholder(listNodeId: number, nodeId: number): boolean {
+  return handlelessPlaceholders.get(listNodeId)?.has(nodeId) === true ||
+    handleOf(nodeId)?.[placeholderSymbol] === true;
+}
+
+/**
+ * The handle of a list's placeholder that had none, minted as script is
+ * handed it. From here on it is an ordinary handle: filed in the list's child
+ * set while it is the list's child, and freed by a collection, as every
+ * other handle is, once script and the list both let go of it and no
+ * listener registered on it with a `signal` holds it ([`listenersSymbol`]).
+ */
+function mintPlaceholder(
+  list: Handle,
+  listNodeId: number,
+  placeholders: Set<number>,
+  nodeId: number,
+): Handle {
+  forgetPlaceholder(listNodeId, placeholders, nodeId);
+  const placeholder = createHandle(nodeId);
+  placeholder[placeholderSymbol] = true;
+  adopt(list, placeholder);
   return placeholder;
+}
+
+/**
+ * [`mintPlaceholder`] for a node whose list's handle is not at hand:
+ * undefined unless `nodeId` is a placeholder the list `listNodeId` holds
+ * with no handle, and also when that list's handle is gone, since the list
+ * cannot be connected then and neither can the placeholder. Only that
+ * list's set is read: a placeholder without a handle is always its list's
+ * child, so a caller that knows the node's parent names the one list that
+ * can hold it.
+ */
+function placeholderHandle(listNodeId: number, nodeId: number): Handle | undefined {
+  const placeholders = handlelessPlaceholders.get(listNodeId);
+  if (placeholders?.has(nodeId) !== true) {
+    return undefined;
+  }
+  const list = handleOf(listNodeId);
+  return list === undefined
+    ? undefined
+    : mintPlaceholder(list, listNodeId, placeholders, nodeId);
+}
+
+/**
+ * [`placeholderHandle`] under `nodeId`'s parent, which the host is asked
+ * for only while some list holds a placeholder without a handle. The host's
+ * `parentNode` throws for a number that is no node id at all, and that
+ * error goes on: every caller but [`elementHandleNaming`] passes an id the
+ * host answered, and that one, handed ids the background thread names,
+ * catches it.
+ */
+function placeholderHandleOf(nodeId: number): Handle | undefined {
+  if (handlelessPlaceholders.size === 0) {
+    return undefined;
+  }
+  const listNodeId = parentNode(nodeId);
+  return listNodeId === null ? undefined : placeholderHandle(listNodeId, nodeId);
+}
+
+/** Takes `nodeId` out of its list's [`handlelessPlaceholders`]. */
+function forgetPlaceholder(
+  listNodeId: number,
+  placeholders: Set<number>,
+  nodeId: number,
+): undefined {
+  placeholders.delete(nodeId);
+  if (placeholders.size === 0) {
+    handlelessPlaceholders.delete(listNodeId);
+  }
+  return undefined;
+}
+
+/**
+ * Frees a placeholder no handle names, now that its cell replaced it or a
+ * batch removed it: the host detaches and frees it in one call, and owes no
+ * collection for it, since nothing in this realm can refer to it.
+ */
+function releasePlaceholder(
+  listNodeId: number,
+  placeholders: Set<number>,
+  nodeId: number,
+): undefined {
+  forgetPlaceholder(listNodeId, placeholders, nodeId);
+  releaseElement(nodeId);
+  return undefined;
 }
 
 /**
@@ -2126,6 +2416,9 @@ function countPlaceholders(list: Handle, delta: number): undefined {
  * is how most of a commit's reveals end — or moved out of the list is left
  * alone before any host read beyond its parent. A list whose callbacks are
  * cleared keeps its placeholders.
+ *
+ * The revealed placeholder has a handle, minted for the dispatch that
+ * targets it ([`firstHeldIndex`]); the ones [`fillAround`] builds need none.
  */
 function buildRevealedCell(event: DispatchedEvent): undefined {
   if (event.skipped !== false || event.currentTarget === null) {
@@ -2146,7 +2439,7 @@ function buildRevealedCell(event: DispatchedEvent): undefined {
   }
   const span = scrollRelevanceSpan(listNodeId, placeholderNodeId);
   const index = childIndex(placeholderNodeId);
-  const sign = buildCell(list, listNodeId, placeholder, placeholderNodeId, index);
+  const sign = buildCell(list, listNodeId, placeholderNodeId, index);
   if (sign !== undefined) {
     fillAround(list, listNodeId, sign, index, span);
   }
@@ -2157,20 +2450,28 @@ function buildRevealedCell(event: DispatchedEvent): undefined {
  * Builds the cell for the placeholder at `index` of `list`'s children and
  * puts it in the placeholder's place, answering the cell's sign, or
  * undefined when the list has no `componentAtIndex` or it answered no
- * number, in which case the placeholder stays.
+ * number, in which case the placeholder stays. When `componentAtIndex`
+ * answers no number, or throws, the list is marked
+ * [`LIST_UNANSWERED_ATTRIBUTE`] ([`markUnanswered`]) before this returns or
+ * the exception goes on, so none of its placeholders is held at its
+ * estimate any longer.
  *
  * `componentAtIndex` appends a cell it builds (ReactLynx's `list.ts:202`)
- * and answers a reused one detached; `replaceElement` moves either into the
- * placeholder's place and removes the placeholder, which nothing holds once
- * it is disowned here. Either way the list's children keep their positions,
- * with the cell where the placeholder was, so a caller holding the list's
- * children ([`listChildren`]) keeps them in step by writing the sign at
- * `index`.
+ * and answers a reused one detached. A placeholder with a handle is replaced
+ * by it (`replaceElement`) and disowned, so once script lets go nothing holds
+ * it but a listener registered on it with a `signal`, which keeps it
+ * reachable from that signal until the listener is removed or the signal
+ * aborts ([`listenersSymbol`]). One with none — the run [`fillAround`]
+ * builds, unless script was handed it meanwhile, `componentAtIndex`
+ * included — has the cell inserted before it and is freed at once
+ * ([`releasePlaceholder`]). Either way the list's children keep their
+ * positions, with the cell where the placeholder was, so a caller holding
+ * the list's children ([`listChildren`]) keeps them in step by writing the
+ * sign at `index`.
  */
 function buildCell(
   list: Handle,
   listNodeId: number,
-  placeholder: Handle,
   placeholderNodeId: number,
   index: number,
 ): number | undefined {
@@ -2178,28 +2479,58 @@ function buildCell(
   if (typeof componentAtIndex !== "function") {
     return undefined;
   }
-  const sign = componentAtIndex(
-    list,
-    listNodeId,
-    index,
-    // The operation id, which no readback here consumes, and
-    // `enableReuseNotification`, which needs the recycling pool this engine
-    // does not have. web-core passes the same two constants.
-    0,
-    false,
-  );
+  let sign: unknown;
+  try {
+    sign = componentAtIndex(
+      list,
+      listNodeId,
+      index,
+      // The operation id, which no readback here consumes, and
+      // `enableReuseNotification`, which needs the recycling pool this engine
+      // does not have. web-core passes the same two constants.
+      0,
+      false,
+    );
+  } catch (error) {
+    markUnanswered(list, listNodeId);
+    throw error;
+  }
   if (typeof sign !== "number") {
+    markUnanswered(list, listNodeId);
     return undefined;
   }
   const cell = listChildHandle(sign, "componentAtIndex answered");
-  replaceElement(sign, placeholderNodeId);
-  adopt(list, cell);
-  disown(placeholder);
+  const placeholders = handlelessPlaceholders.get(listNodeId);
+  if (placeholders?.has(placeholderNodeId) === true) {
+    insertBefore(listNodeId, sign, placeholderNodeId);
+    adopt(list, cell);
+    releasePlaceholder(listNodeId, placeholders, placeholderNodeId);
+  } else {
+    const placeholder = handleOf(placeholderNodeId);
+    replaceElement(sign, placeholderNodeId);
+    adopt(list, cell);
+    if (placeholder !== undefined) {
+      disown(placeholder);
+      placeholder[placeholderSymbol] = undefined;
+    }
+  }
   removeAttribute(sign, LIST_PLACEHOLDER_ATTRIBUTE);
   cell[placeholderSymbol] = undefined;
-  placeholder[placeholderSymbol] = undefined;
   countPlaceholders(list, -1);
   return sign;
+}
+
+/**
+ * Writes [`LIST_UNANSWERED_ATTRIBUTE`] onto the list the first time it is
+ * called for it; later calls cross nothing, so a `componentAtIndex` that
+ * answers no number for every item restyles the list's children once.
+ */
+function markUnanswered(list: Handle, listNodeId: number): undefined {
+  if (list[unansweredSymbol] !== true) {
+    setAttribute(listNodeId, LIST_UNANSWERED_ATTRIBUTE, "");
+    list[unansweredSymbol] = true;
+  }
+  return undefined;
 }
 
 /**
@@ -2271,7 +2602,7 @@ function fillAround(
   if (at < 0) {
     return undefined;
   }
-  const size = referenceSize(children, at, horizontal);
+  const size = referenceSize(listNodeId, children, at, horizontal);
   if (size === undefined) {
     return undefined;
   }
@@ -2297,14 +2628,19 @@ function runLength(span: number, size: number): number {
  * layout. A placeholder is no reference: it stands at its estimate, not at
  * a cell's size.
  */
-function referenceSize(children: number[], index: number, horizontal: boolean): number | undefined {
+function referenceSize(
+  listNodeId: number,
+  children: number[],
+  index: number,
+  horizontal: boolean,
+): number | undefined {
   for (const step of [-1, 1]) {
     for (let distance = 1; distance <= FILL_REFERENCE_REACH; distance += 1) {
       const nodeId = children[index + step * distance];
       if (nodeId === undefined) {
         break;
       }
-      if (handleOf(nodeId)?.[placeholderSymbol] === true) {
+      if (isPlaceholder(listNodeId, nodeId)) {
         continue;
       }
       const size = laidOutExtent(nodeId, horizontal);
@@ -2350,11 +2686,10 @@ function fillRun(
   for (let at = index + step; remaining > 0 && at >= 0 && at < children.length; at += step) {
     remaining -= 1;
     const nodeId = children[at]!;
-    const child = handleOf(nodeId);
-    if (child === undefined || child[placeholderSymbol] !== true) {
+    if (!isPlaceholder(listNodeId, nodeId)) {
       continue;
     }
-    const sign = buildCell(list, listNodeId, child, nodeId, at);
+    const sign = buildCell(list, listNodeId, nodeId, at);
     if (sign === undefined) {
       return undefined;
     }
@@ -2373,9 +2708,9 @@ function fillRun(
  * afterwards (`ListUpdateInfoRecording.flush`, ReactLynx's
  * `snapshot/list/listUpdateInfo.ts`). This member replays the batch: each
  * insertion is a placeholder `list-item` at its index, carrying the entry's
- * platform info ([`createPlaceholder`]), and each removal hands a built cell
- * to `enqueueComponent` and removes it — the tree edits being ordinary
- * `insertBefore` and `removeElement` calls. A placeholder becomes its cell
+ * platform info ([`insertPlaceholders`]), and each removal hands a built cell
+ * to `enqueueComponent` and removes it, or frees a placeholder no handle
+ * names ([`releasePlaceholder`]). A placeholder becomes its cell
  * only when it, or a placeholder near it, stops skipping
  * ([`buildRevealedCell`], [`fillAround`]), so `componentAtIndex` runs for
  * the cells a scroll reaches, as native's list calls it for the cells its
@@ -2422,11 +2757,19 @@ function fillRun(
  * `insertAction` and `removeAction`, and what an update carries is the
  * platform info of a cell that stayed where it was.
  *
- * The list's children are read once per batch ([`listChildren`]) and kept
- * up to date here rather than read at every step, which keeps a batch
- * linear in the list's length. `removeAction` holds ascending indices into
+ * The list's children are read once per batch with removals
+ * ([`listChildren`]) rather than at every step, which keeps a batch linear
+ * in the list's length. `removeAction` holds ascending indices into
  * the pre-removal list, so the i-th removal's `position - i` in the list as
- * it then stands is `position` in the list the batch started with.
+ * it then stands is `position` in the list the batch started with. The
+ * insertions' positions are the host's to resolve, against the children the
+ * removals left.
+ *
+ * Both arrays are the card's, so reading them, or converting what they hold,
+ * can run card code. All of it is read before the batch changes the tree
+ * ([`readPlaceholders`]): a throw there changes nothing. Afterwards card code
+ * runs only in `enqueueComponent`, between two removals, and the placeholder
+ * count takes what the batch released and created before any throw.
  */
 function updateListInfo(list: unknown, operations: unknown): undefined {
   const handle = list as Handle;
@@ -2448,51 +2791,50 @@ function updateListInfo(list: unknown, operations: unknown): undefined {
     if (removals.length === 0 && insertions.length === 0) {
       return;
     }
-    let children = listChildren(listNodeId);
+    const positions = Float64Array.from(removals, Number);
+    const chunks = readPlaceholders(insertions);
     let placeholders = 0;
-    if (removals.length > 0) {
-      const removed = new Set<number>();
-      for (const position of removals) {
-        const childNodeId = children[Number(position)];
-        if (childNodeId === undefined || removed.has(childNodeId)) {
-          continue;
+    try {
+      if (positions.length > 0) {
+        const children = listChildren(listNodeId);
+        const removed = new Set<number>();
+        for (let at = 0; at < positions.length; at += 1) {
+          const childNodeId = children[positions[at]!];
+          if (childNodeId === undefined || removed.has(childNodeId)) {
+            continue;
+          }
+          removed.add(childNodeId);
+          // A placeholder is no cell the card built, so it has nothing to
+          // enqueue; one no handle names is freed here and now.
+          const handleless = handlelessPlaceholders.get(listNodeId);
+          if (handleless?.has(childNodeId) === true) {
+            releasePlaceholder(listNodeId, handleless, childNodeId);
+            placeholders -= 1;
+            continue;
+          }
+          const child = listChildHandle(childNodeId, "the list holds child");
+          if (child[placeholderSymbol] === true) {
+            child[placeholderSymbol] = undefined;
+            placeholders -= 1;
+          } else {
+            enqueueComponent?.(handle, listNodeId, childNodeId);
+          }
+          removeElement(childNodeId);
+          disown(child);
         }
-        const child = listChildHandle(childNodeId, "the list holds child");
-        // A placeholder is no cell the card built, so it has nothing to
-        // enqueue.
-        if (child[placeholderSymbol] === true) {
-          child[placeholderSymbol] = undefined;
-          placeholders -= 1;
-        } else {
-          enqueueComponent?.(handle, listNodeId, childNodeId);
+      }
+      if (chunks.length > 0) {
+        if (handle[lazyCellsSymbol] !== true) {
+          setAttribute(listNodeId, LAZY_CELLS_ATTRIBUTE, "");
+          handle[lazyCellsSymbol] = true;
         }
-        removeElement(childNodeId);
-        disown(child);
-        removed.add(childNodeId);
+        for (const chunk of chunks) {
+          placeholders += insertPlaceholders(listNodeId, chunk);
+        }
       }
-      children = children.filter((childNodeId) => !removed.has(childNodeId));
+    } finally {
+      countPlaceholders(handle, placeholders);
     }
-    if (insertions.length > 0 && handle[lazyCellsSymbol] !== true) {
-      setAttribute(listNodeId, LAZY_CELLS_ATTRIBUTE, "");
-      handle[lazyCellsSymbol] = true;
-    }
-    // Ascending positions, so each one is an index into the list as the
-    // insertions before it have already left it.
-    for (const action of insertions) {
-      const position = Number((action as { position?: unknown })?.position);
-      const placeholder = createPlaceholder(action);
-      const placeholderNodeId = nodeIdOf(placeholder);
-      const reference = children[position];
-      insertBefore(listNodeId, placeholderNodeId, reference ?? null);
-      adopt(handle, placeholder);
-      if (reference === undefined) {
-        children.push(placeholderNodeId);
-      } else {
-        children.splice(position, 0, placeholderNodeId);
-      }
-      placeholders += 1;
-    }
-    countPlaceholders(handle, placeholders);
   });
   return undefined;
 }
@@ -3207,7 +3549,7 @@ function nodeFields(element: Handle, fields: string[]): QueryNode {
 
 export function __BobcatQueryNodes(request: NodeQueryRequest) {
   const {operation, token, params} = request;
-  const root = token.root_unique_id !== undefined ? elementHandleOf(token.root_unique_id)
+  const root = token.root_unique_id !== undefined ? elementHandleNaming(token.root_unique_id)
     : token.component_id ? undefined : pageHandle;
   let code = 0;
   let elements: Handle[] = [];
@@ -3215,7 +3557,7 @@ export function __BobcatQueryNodes(request: NodeQueryRequest) {
   else if (typeof token.identifier !== "string") throw new TypeError("node identifier must be a string");
   else if (token.type === 2) {
     // Native unique-ID lookup is global once the specified root exists.
-    const selected = /^-?\d+$/.test(token.identifier) ? elementHandleOf(Number(token.identifier)) : undefined;
+    const selected = /^-?\d+$/.test(token.identifier) ? elementHandleNaming(Number(token.identifier)) : undefined;
     if (selected) elements = [selected];
   } else if (token.type === 0 || token.type === 1) {
     if (token.type === 0 && token.identifier === "") elements = [root];
@@ -3239,7 +3581,7 @@ export function __BobcatQueryNodes(request: NodeQueryRequest) {
         );
         elements = new Array(ids.length);
         for (let i = 0; i < ids.length; i += 1) {
-          const element = elementHandleOf(ids[i]!);
+          const element = handleOf(ids[i]!) ?? placeholderHandleOf(ids[i]!);
           if (!element) throw new Error("a queried live node has no handle");
           elements[i] = element;
         }
@@ -5055,8 +5397,21 @@ function dispatchStateOf(event: unknown): DispatchState | undefined {
  * the document element, which is no node of its tree, or a synthetic event
  * whose target a component freed — leaves a global pass to run, or nothing
  * at all.
+ *
+ * A list's placeholder with no handle gets one here when it is the first
+ * step, the only step one can be, having no children: a dispatch hands its
+ * target to whatever listens. The second step is then its list — the path
+ * goes from a node to its assigned slot or else to its parent, and a list
+ * has no shadow root to hold a slot — so only that list's placeholders are
+ * looked in.
  */
 function firstHeldIndex(values: readonly unknown[], steps: number): number {
+  if (steps > 1 && handlelessPlaceholders.size > 0) {
+    const target = Number(values[0]);
+    if (handleOf(target) === undefined) {
+      placeholderHandle(Number(values[2]), target);
+    }
+  }
   let first = 0;
   while (first < steps && handleOf(Number(values[2 * first])) === undefined) {
     first++;
@@ -5570,7 +5925,8 @@ export function __GetPageElement(): object | undefined {
  * A selector the host refuses throws its error, as `querySelector` throws a
  * `SyntaxError` for one. A match with no live handle throws for the reason
  * `__GetChildren` does: no second handle is ever minted for a node whose
- * first has died.
+ * first has died. A list's placeholder that has no handle yet gets its
+ * first.
  */
 function queryHandles(
   element: unknown,
@@ -5588,7 +5944,7 @@ function queryHandles(
   const handles: Handle[] = new Array(ids.length);
   for (let i = 0; i < ids.length; i += 1) {
     const nodeId = ids[i]!;
-    const handle = handleOf(nodeId);
+    const handle = handleOf(nodeId) ?? placeholderHandleOf(nodeId);
     if (handle === undefined) {
       throw new Error(
         `a queried live node has no handle: element ${nodeId}`,

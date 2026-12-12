@@ -246,7 +246,7 @@ impl PaintOrder {
             let idx_u32 = u32::try_from(idx).expect("a frame cannot hold 2^32 items");
             let end_u32 = idx_u32 + 1;
             let can_extend = active.as_ref().is_some_and(|(chunk, count)| {
-                chunk.space == item.space
+                chunk.space == item.space.get_u32()
                     && *count < HIT_CHUNK_ITEMS
                     && idx - chunk.end as usize <= MAX_CHUNK_GAP
             });
@@ -287,7 +287,7 @@ impl PaintOrder {
                     HitChunk {
                         start: idx_u32,
                         end: end_u32,
-                        space: item.space,
+                        space: item.space.get_u32(),
                         min_x,
                         min_y,
                         max_x,
@@ -389,7 +389,7 @@ impl PaintOrder {
         self.for_each_hit(point, &mut ctx, |item, node| {
             hit = Some(HitTarget {
                 node,
-                scroll: item.slot,
+                scroll: item.slot.get_u32(),
             });
             ControlFlow::Break(())
         });
@@ -441,7 +441,7 @@ impl PaintOrder {
                 if let Some(node) = node {
                     return Some(HitTarget {
                         node,
-                        scroll: item.slot,
+                        scroll: item.slot.get_u32(),
                     });
                 }
             }
@@ -482,7 +482,7 @@ impl PaintOrder {
         if !item.hit_testable {
             return None;
         }
-        let space_point = ctx.unmap_space(item.space, point)?;
+        let space_point = ctx.unmap_space(item.space.get_u32(), point)?;
         self.item_hit_in_space(item, point, space_point, ctx)
     }
 
@@ -604,8 +604,8 @@ mod tests {
             size: Size2D::new(20.0, 20.0),
             radii: CornerRadii::ZERO,
             hit_testable,
-            slot: None,
-            space,
+            slot: OptIndex::NONE,
+            space: OptIndex::from_u32(space),
         }
     }
 
@@ -652,8 +652,8 @@ mod tests {
             size: Size2D::new(100.0, 40.0),
             radii: CornerRadii::ZERO,
             hit_testable: true,
-            slot: None,
-            space: None,
+            slot: OptIndex::NONE,
+            space: OptIndex::NONE,
         });
         assert!(order.hit_chunks.get().is_none());
 
@@ -694,8 +694,13 @@ mod tests {
     }
 
     #[test]
-    fn paint_item_size_stays_104_bytes() {
-        assert_eq!(std::mem::size_of::<PaintItem>(), 104);
+    fn paint_item_size_stays_96_bytes() {
+        assert_eq!(std::mem::size_of::<PaintItem>(), 96);
+    }
+
+    #[test]
+    fn auto_box_size_stays_40_bytes() {
+        assert_eq!(std::mem::size_of::<crate::visual::AutoBox>(), 40);
     }
 }
 
@@ -727,6 +732,14 @@ mod clip_path_tests {
         assert_eq!(OptIndex::from_option(None), OptIndex::NONE);
         assert_eq!(OptIndex::from_index(0).get(), Some(0));
         assert_eq!(OptIndex::from_option(Some(42)).get(), Some(42));
+        assert_eq!(OptIndex::NONE.get_u32(), None);
+        assert_eq!(OptIndex::from_u32(None), OptIndex::NONE);
+        assert_eq!(OptIndex::from_u32(Some(0)), OptIndex::from_index(0));
+        assert_eq!(OptIndex::from_u32(Some(42)).get_u32(), Some(42));
+        assert_eq!(
+            OptIndex::from_index(u32::MAX as usize - 1).get_u32(),
+            Some(u32::MAX - 1)
+        );
     }
 
     #[test]
@@ -779,8 +792,8 @@ mod clip_path_tests {
             size: Size2D::new(100.0, 100.0),
             radii: CornerRadii::ZERO,
             hit_testable: true,
-            slot: Some(0),
-            space: Some(0),
+            slot: OptIndex::from_u32(Some(0)),
+            space: OptIndex::from_u32(Some(0)),
         });
 
         let animations = AnimationSamples::default();

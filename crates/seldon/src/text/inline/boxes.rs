@@ -8,7 +8,7 @@ use parley::WhiteSpaceCollapse as ParleyWhiteSpace;
 use super::edge::{EdgeRun, EdgeSide, SpanAt};
 use crate::text::TextContext;
 use crate::text::paragraph::shape::{self, ShapeSpan};
-use crate::text::paragraph::{BreakStyle, Direction, LineHeight, RunStyle};
+use crate::text::paragraph::{BreakStyle, Direction, RunStyle};
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct InlineEdges {
@@ -53,15 +53,6 @@ impl BoxSpec {
             style: style.clone(),
             direction,
             edges,
-        }
-    }
-
-    pub(super) fn edge_style(&self) -> RunStyle {
-        RunStyle {
-            font_size: 0.0,
-            line_height: LineHeight::Px(0.0),
-            letter_spacing: 0.0,
-            ..self.style.clone()
         }
     }
 }

@@ -336,7 +336,7 @@ Public surface:
   layout alone, and focus, commands and the UA rule still read
   `contenteditable`. Either input is a shaping input, so a change to the
   attribute or the bit invalidates the element's layout and rebuilds its
-  paragraph. Parley 0.13 breaks empty text into one line with no item,
+  paragraph. Parley (since 0.13) breaks empty text into one line with no item,
   whose box is style 0's, the strut (parley 0.12 shaped a substitute space
   there, which the core aligned and reported as no content); the line is
   zero wide, so `text-align` puts it and the caret at the start, the exact

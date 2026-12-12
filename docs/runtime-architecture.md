@@ -341,14 +341,28 @@ Every pass also writes its reading into the view's scroll mailbox as the
 painter's clock, which every job on the main thread starts at (below).
 
 **Where the reading is taken.** A window frame is `WindowGraphics::acquire`,
-then `render_to_target`, then `present`. Acquiring first is deliberate: under
+then `render_and_present`. Acquiring first is deliberate: under
 `AutoVsync` the swap chain hands over an image only once one is free, so
 `acquire` is the call that blocks, and every image in flight is another display
 refresh between that wait and scan-out. Sampling the clock after it puts the
 whole frame on the near side of the pipeline — what is sampled is the frame
 being produced for the next refresh, not one produced a pipeline-depth earlier.
 The wait is the embedder's own turn spent waiting for its display, and it
-touches no document and takes no lock. An offscreen painter has no swap chain
+touches no document and takes no lock. A frame whose compose key and
+animation samples equal those the window presented twice in a row takes no
+image at all (`Painter::begin_draw`): its reading is taken without the wait,
+it samples, ticks and posts as any frame does, and it renders and presents
+nothing. The first unchanged frame after a change still acquires and presents
+once more, because a present the swap chain rejected shows only at the next
+acquire (`docs/terminus-architecture.md`), so a plateau (the unchanged frames
+after a change) shorter than two frames saves nothing: a composition that
+changes every second vsync renders on every vsync. One kind of frame renders
+at a reading taken before its acquire: a frame `begin_draw` handed out without
+an image, whose compose key changed before `Painter::finish_draw` (a gesture
+tick that scrolls, for example), is acquired by `finish_draw` and rendered at
+the reading `begin_draw` took, so the acquire's wait falls between its reading
+and its render. An
+offscreen painter has no swap chain
 and samples immediately; the reading its `post_frame` took rides in the
 `PostedFrame` it answers, and `draw_posted` draws at that same instant.
 
@@ -361,7 +375,10 @@ its only home. A window painter's draw posts one frame request,
 `FramePost { now, seq }`, into the view's `ScrollMailbox` per frame while the
 latest committed frame reports an animation it cannot compose alone (see
 "Composite animations compose; the rest tick"); an offscreen `post_frame`
-posts one on every call. Posts coalesce — the latest `now`, the greatest `seq` — and one
+posts one on every call. A window's `vsync` posts one too while main holds a
+commit for it (image reports a bound view applied since its last commit),
+once the last post the painter sent to that view has been serviced.
+Posts coalesce — the latest `now`, the greatest `seq` — and one
 payload-free `ToMain::Posted` marker in the command FIFO stands for all of
 them until main takes them, so a main thread inside a long job accumulates
 nothing. At the marker the page takes the post, and after the last command of
@@ -378,10 +395,12 @@ main thread a tick posts a frame, until a commit reports the timeline idle.
 Starting and cancelling animations belong to the style flush the main thread
 already runs at `__FlushElementTree`.
 
-**Every job starts at the painter's clock.** The realm driver's `enter_now`
-(`realm/owner.rs`) is the body of every job `enter` queues, and
-`Page::open_realm` runs it inline once it has stored the realm. `enter_now`
-runs the page's `before_operation` hook, which reads the clock the painter
+**Every job starts at the painter's clock.** The realm driver's `enter_entry`
+(`realm/owner.rs`) is the body of every job `enter` and `enter_holding`
+queue, told whether the entry may hold its commit for the next frame post
+(an `enter` job may not), and `enter_now`, which `Page::open_realm` runs
+inline once it has stored the realm, calls it for an entry that may not hold.
+`enter_entry` runs the page's `before_operation` hook, which reads the clock the painter
 last wrote into the mailbox — lock-free, an `AtomicU64` of the `f64` bits —
 and calls `Document::sync_animation_clock` before the entry's operation
 runs: the timeline moves to that instant (never back) and every live
@@ -393,7 +412,13 @@ HTML's order — timelines are current before a task's style change events —
 and it is what lets a restyle while an exported curve covers the element (a
 transition retargeted or reversed, `animation-play-state: paused`) compute
 from the instant the painter showed rather than from the last frame main
-ticked, which may be arbitrarily old. JavaScript runs in a view's realm
+ticked, which may be arbitrarily old. While a commit is held for the
+painter's next frame post, the same hook lays the document out ahead of the
+operation of an entry that cannot hold, and an entry that may hold lays it
+out before it dispatches an event whose name a listener in the document is
+registered for (and so before it reads the `<svg>` box a `load` carries) or
+runs a timer that came due (`crates/bobcat-core/docs/painter.md`), so script
+reads the geometry the held commit will show. JavaScript runs in a view's realm
 without the hook in two places: `Page::open_realm` starts the boot module
 before it runs `enter_now`, and the disposal exchange of an ended view runs
 as `after_end` jobs.
@@ -580,13 +605,14 @@ to the entry: the imports a card's MTS body is given, `MTS_CHUNK_PREAMBLE`,
 are `bobcat-source`'s to prepend, which it does to every card body it
 registers, on the body's own first line, so a line of the entry is the line
 its errors report. An entry that is not a card's body imports what it uses
-itself. The only two
-things boot waits on are both inside its first flush: the listed sheets, then
-a painter's binding (see
-[Document and rendering ownership](#document-and-rendering-ownership)). While
-that flush is parked no other job of the group runs, as for any synchronous
+itself. The only
+thing boot waits on is inside its first flush: the listed sheets. While that
+flush is parked on one no other job of the group runs, as for any synchronous
 host member; the sheets were requested inside `create_lynx_view`, so the wait
-is for IO already in flight, and the painter's construction overlaps it.
+is for IO already in flight, and the painter's construction overlaps it. The
+flush does not wait for a painter: before the binding it holds its frame and
+returns, and the realm goes on (see
+[Document and rendering ownership](#document-and-rendering-ownership)).
 
 Failures are reported by where they happen. An entry that fails to load is
 read as such by `load_entry` before any of it runs, and the embedder is told
@@ -707,7 +733,8 @@ one JavaScript execution boundary, which a view's page shares with every worker
 (see [Realm construction and driving](#realm-construction-and-driving)). It
 queues a job and answers with what that job returned. The job runs the owner's
 `before_operation` hook, which on a page moves the document's animation clock
-to the painter's (see "Animation timeline"), then one synchronous operation
+to the painter's (see "Animation timeline") and lays out what a held commit
+owes (see "Every job starts at the painter's clock"), then one synchronous operation
 under the borrows of the shared runtime and the realm, and then the epilogue.
 The epilogue is one function for both kinds of owner: the steps both have are
 written in it once, and what only a page has is a hook of the page's
@@ -716,8 +743,12 @@ due timers first, because whatever just ran may have armed or
 cleared one and its mutation should ride the same frame (the page's hook also
 ends the batch those callbacks ran, which runs the collection their removals
 may have made due); the commit next, so the frame exists before anything
-implying it; then the `<text>` `layout` reports that commit left, drained
-into the component events (`queue_text_layout_events`); then the resize
+implying it — unless the entry was entered as one that may hold (a burst of
+image reports alone, or a component-event delivery) and ran no JavaScript and
+applied no frame post, in which case a bound view holds that commit for the
+painter's next frame post (`crates/bobcat-core/docs/painter.md`); then the
+`<text>` `layout` reports
+that commit left, drained into the component events (`queue_text_layout_events`); then the resize
 observations that commit moved, updated here and, when an entry was queued,
 posted as one fresh entry (`Page::post_resize_notifications`), which runs the
 observers' handlers and then dispatches `layoutchange` at each element the
@@ -740,14 +771,30 @@ and the component events the entry produced (an `<image>`'s `load`/`error`, a
 `<dialog>`'s `cancel`/`close`, an overlay's `showoverlay`/`dismissoverlay`,
 a `<text>`'s `layout`),
 each posted as one fresh entry rather than run here, so a handler's own
-mutation gets a commit of its own — the boot report, the
+mutation gets a commit of its own; component events are posted once the
+commit ran, or while it is held for a frame post, so an image's `load` runs
+before the frame that shows it, measures the box that frame will show (the
+delivery lays the document out before it dispatches a name a listener is
+registered for, or runs a due timer) and has its
+handler's mutation committed with the image, unless an entry that cannot
+hold is already queued ahead of the delivery and commits first (see
+"Ordering guarantees") — the boot report, the
 frame-post acknowledgement, the module requests the operation left other than
 the MTS entry's own, the futures it asked to settle, the `@font-face` loads its
 sheets declared, the next timer deadline republished only when it moved, and
-finally the checkpoint generation as of this entry. The commit, the text
+finally the checkpoint generation as of this entry. The resize, intersection
+and exposure deliveries a held image report's box owes therefore run after
+its `load`: the epilogue that finds them is that of an entry that laid the
+box out — the delivery, when it laid out for a listener, or the entry that
+commits — and they are posted behind the delivery, unless a delivery of the
+same kind already queued ahead of the `load`'s delivers them (see "Ordering
+guarantees"). A report whose own entry commits has them posted by that
+entry's epilogue, ahead of the `load`. The commit, the text
 layout drain, the two observation updates and the four posts are the page's
-`after_timers` hook, `ScriptFinished` its `on_booted`, the
-acknowledgement its `after_boot` and the font loads its `after_settles`.
+`after_timers` hook; its `mark_booted(true)` makes the boot report owed
+(`BootReport`, `main/boot_report.rs`), and
+its `after_boot` sends `ScriptFinished` once a frame is published and then
+the acknowledgement; and the font loads are its `after_settles`.
 `Settles::settle` is the epilogue alone, for a wake that carries no operation
 of its own; `Settles` is one blanket impl over every `RealmOwner`.
 `Page::open_realm` is a job too, and the one before the realm exists that does
@@ -758,7 +805,9 @@ and the release of the realm are `after_end` jobs, which run past the latch and
 the epilogue because the view has already ended. A command opens a burst: the
 rest of what is already queued goes with it, bounded by the length the count
 was taken from, so a host's whole round of input is one entry, one commit and
-one acknowledgement rather than one of each per command. A `ToMain::Posted`
+one acknowledgement rather than one of each per command. A burst of image
+reports alone is one entry whose commit waits for the next frame post, so the
+reports of one display frame are one commit. A `ToMain::Posted`
 marker in the burst adopts the painter's scroll offsets where it stands. The
 frame post it took carries a fence — how many commands the view had been sent
 before the post — and is applied once, after the last command of the first
@@ -1000,7 +1049,7 @@ difference.
 | Entry completed by | `load_entry`, from the answer `create_lynx_view` asked for | the driver's `load_module`, as every import is: the load of the root module in `Worker::boot` raises the request, and that job's epilogue asks the host through the worker's `HostOutbox`. A URL under the engine prefixes never becomes a request: the realm's own loader loads it or refuses it. `bobcat:bts` is such a URL, and it imports the BTS entry the `initialize` message names once that message has arrived, as an ordinary import |
 | Core members on `bobcat-internal:host` | `requestScriptFrame`, `setTimer`/`clearTimer`, `waitFuture`/`takeFuture`/`settleFuture`, `fetchResource`, `resolveUrl`, `resolveModuleUrl`/`loadModuleSync`, `requestModule`, `reportScriptError`/`logScriptMessage`, and the global `ShadowRealm`, whose children get the same members (`requestScriptFrame` a no-op) | the same |
 | Host members of its kind | on `bobcat-internal:host`: the document, tree, attribute, readback, stylesheet (`hasStyleSheet`, `preloadStyleSheet`, `adoptStyleSheet`), event-name, startup-string, nested-page (`framePage`, `resetFrame`, `closeRealm`) and `Worker` members | `bobcat-internal:worker`: `postWorkerMessage`, `closeWorker`, `workerName`, the same members at every URL |
-| `ShadowRealm` children's host members | the page realm's, over the same document and as the same code, the `Worker` members over a worker owner of the child's own (its workers are delivered to it, keep it while they run and end with it); startup strings `undefined`, no `bobcat-internal:native-modules`; `closeRealm` retires the child, after which its `dropElement` is silent | the core alone |
+| `ShadowRealm` children's host members | the page realm's, over the same document and as the same code, the `Worker` members over a worker owner of the child's own (its workers are delivered to it, keep it while they run and end with it); startup strings `undefined`, no `bobcat-internal:native-modules`; `closeRealm` retires the child, after which its `dropElement` and `releaseElement` are silent | the core alone |
 | Startup strings | `initData`, `globalProps`, `initialProcessor` and `nativeModuleTable`, one-shot members `bobcat:runtime` reads as it is evaluated | none. The `initialize` message the MTS realm's `__BobcatConnectBackground` posts to the BTS carries `initData`, `updateData`, `processorName`, `cacheData` and `globalProps` as the MTS realm processed them, the BTS entry's URL, the MTS realm's `SystemInfo` and the view's native module table. A worker at any other URL is posted no `initialize` |
 | `SystemInfo` | `ViewSources::screen`, written into the boot module as three number literals: a `bobcat:runtime` export and `lynx.SystemInfo` | the BTS's is the MTS realm's own, from `initialize`: `bobcat:bts-runtime` builds its export, `lynx.SystemInfo` and a global `SystemInfo` out of it before the BTS entry is imported, so both realms report the numbers boot's literals read as. A worker at any other URL is posted no `initialize`, and a `bobcat:bts-runtime` it imports reports the runtime constants alone |
 | `NativeModules` | `bobcat-internal:native-modules` with `invokeNativeModule` alone; `NativeModules` is `undefined`, and there is no native module API over the transport (see `docs/tracking/deviations.md`). The view's module table is the startup member `nativeModuleTable`, which `bobcat:runtime` posts to the BTS unread | the same host module. The BTS's table is the one `initialize` carries, which `bobcat:bts-runtime` builds `NativeModules` from before the BTS entry is imported; a worker at any other URL is posted none, and its `NativeModules` is empty |
@@ -1045,16 +1094,23 @@ below. The functions in `realm/owner.rs` are the rest, written once:
 
 - `spawn` starts a task of the owner under a guard that ends the owner if the
   task unwinds;
-- `enter` queues one job and answers with what its operation returned, and
-  `enter_now` is that job's body: it returns `None` for an owner that has
-  ended, borrows the shared runtime (`None` for a runtime that was never
-  built), borrows the realm (`None` before it opened or after its release),
-  runs the owner's `before_operation` hook — a page's moves the document's
-  animation clock to the painter's, and a worker has none — then the
-  operation, and then the epilogue;
+- `enter` queues one job and answers with what its operation returned,
+  `enter_holding` queues one its caller marks as one that may hold its commit
+  for the next frame post, and `enter_entry` is that job's body, which
+  `enter_now` runs inline for an entry that may not hold: it returns
+  `None` for an owner that has ended, borrows the shared runtime (`None` for a
+  runtime that was never built), borrows the realm (`None` before it opened
+  or after its release), runs the owner's `before_operation` hook with the
+  runtime and that mark — a page's moves the document's animation clock to
+  the painter's and starts the entry in the realm's commit policy
+  (`CommitPolicy`, `main/runtime/commit_policy.rs`), which records the
+  checkpoint generation of an entry that may hold and, while a commit is
+  held, lays the document out unless the entry may hold; a worker has none —
+  then the operation, and then the epilogue;
 - `end` sets the lifetime's latch once, and the call that set it runs the
-  owner's `on_end` hook: the acknowledgement of a pending frame post for a
-  page, nothing for a worker;
+  owner's `on_end` hook: for a page the end of a held commit (it clears
+  `Published::commit_held`) and the acknowledgement of a pending frame post,
+  nothing for a worker;
 - `terminal` sends an event that ends the owner through the lifetime's
   terminal latch and then ends it, and `trapped` sends the table's Panic row
   through the panic latch and then ends it;
@@ -1081,19 +1137,26 @@ The epilogue's steps and their order are the contract, for both owners:
    there. The callbacks of the batch after that one still run, and what they
    threw is still reported;
 4. `after_timers`: on a page the commit — skipped while a listed sheet is
-   outstanding or has failed — and the posted content-visibility and
-   component-event deliveries; on a worker a `close()`, which ends it with
+   outstanding or has failed, and held for the next frame post by an entry
+   entered as one that may hold that ran no JavaScript and applied no frame
+   post — and the posted content-visibility and component-event
+   deliveries; on a worker a `close()`, which ends it with
    `Closed` through `terminal`;
 5. nothing more, for an owner that step ended;
 6. the boot report, until the root module has settled: a root module that
-   finished is marked and `on_booted` runs, which sends `ScriptFinished` on a
-   page, while a worker's mark releases the posts its consumer held; a root
-   module that rejected is marked, and reported under the page's
-   `BOOT_REJECTION` scene on a page — a worker's `BOOT_REJECTION` names none,
-   because the entry the rejection happened in has already reported it;
+   settled is marked booted in one call that carries whether it was
+   fulfilled (`mark_booted`, which on a page makes the report owed for a
+   module that finished and leaves no report to make for one that
+   rejected), while a worker's mark releases the posts its consumer held; a
+   root module that rejected is also reported under the page's
+   `BOOT_REJECTION` scene on a page — a worker's `BOOT_REJECTION` names
+   none, because the entry the rejection happened in has already reported
+   it;
 7. nothing more, for an owner that report ended;
-8. `after_boot`: on a page the frame-post acknowledgement, after both the
-   commit and the boot report;
+8. `after_boot`: on a page `ScriptFinished`, while the report is owed and a
+   frame is published — this entry's commit or an earlier one's, never a
+   frame held while no painter has bound the view — and then the frame-post
+   acknowledgement, after both the commit and the boot report;
 9. the module requests the operation left, each asked of the host through the
    owner's `HostOutbox` and spawned as a `load_module`, except the one
    `entry_name` names, which is the MTS entry alone, answered by `load_entry`.
@@ -1107,7 +1170,8 @@ The epilogue's steps and their order are the contract, for both owners:
     child, and then what the realm itself left beside them, each reported
     under ShadowRealm; skipped for a realm with no children;
 12. `after_settles`: on a page one `load_font_face` per `@font-face` rule the
-    sheets mounted by the operation declared;
+    sheets mounted by the operation declared; on a worker, the arming of
+    the thread's owed boot collection;
 13. the release of every child nothing needs any more, outside every
     JavaScript call;
 14. the next timer deadline, the earliest of the realm's own and every
@@ -1166,7 +1230,58 @@ a collection reaches its finalizers. That collection covers every realm on the
 runtime, so releasing one view or worker also collects what the other realms
 on that runtime left unreachable. The worker runtime has no removal-driven
 trigger: between two realm releases it is collected only on QuickJS's own
-allocation pressure.
+allocation pressure, and, on a native build, once after its first BTS entry
+has loaded (below).
+
+On a native build neither runtime collects while the group's first view
+boots. QuickJS starts a collection when an object allocation would take its
+heap past a threshold, 256 KiB at first and 1.5 times the heap after each
+collection, so a boot that grows a realm to 20 MB collects the whole heap
+about ten times. Both runtimes are built with the threshold at
+`BOOT_GC_THRESHOLD` (64 MiB, `main/quickjs.rs`) instead, and `ScriptRuntime`
+keeps it there until the boot ends: on `bobcat-main` when an MTS realm has
+booted (in the epilogue that finds its boot module settled,
+`Page::after_settles`: that is after a frame was published only if a painter
+had bound the view by that epilogue, whose `commit_if_dirty` publishes the
+held frame before the boot check, and otherwise the newest commit is still
+held and no frame has been published), on `bobcat-workers`
+when a BTS has marked `loadBackgroundEnd` (its entry evaluated). The boot's
+end owes one collection: the page reports it to `DeferredGc` beside its
+pending removals, so it waits for idle as they do (a page that ends first
+pays it in its `before_release` collection, and any other page's settle
+while it is owed reports it again). On `bobcat-workers` the owed collection
+is the thread's, not the worker's that ended the boot: every worker's settle
+while it is owed arms one `JobKind::GarbageCollect` job
+`DEFERRED_COLLECTION_DELAY` later if none is scheduled (`OwedCollection`, `background/thread.rs`), which
+runs in the realm of the worker that settled last, a failure reported under
+`Scene::Collect`, or, when that worker ended inside the delay, on the
+runtime alone, followed by a bump of the checkpoint generation; the
+`FinalizationRegistry` jobs it queued then wait for the next checkpoint of
+any realm on the runtime. The first collection that goes
+through `ScriptRuntime::run_gc` — the owed one, a removal-driven or safety
+collection, the one a page's `before_release` runs — sets the threshold to
+1.5 times the heap it leaves
+(`malloc_size`, read from `JS_ComputeMemoryUsage`), which is QuickJS's own
+rule after a collection, and from then on the runtime is on QuickJS's
+schedule, a later view's boot included. The collection the bridge makes
+when it releases a realm (`JS_RunGC` in `qjs_context_free`, above) does not
+go through `run_gc`: it neither ends the boot nor moves the threshold. A
+heap that reaches the cap is collected by QuickJS as usual, which sets the
+threshold to 1.5 times what that collection leaves. A BTS whose entry never
+settles never marks `loadBackgroundEnd`, so the worker runtime's boot does
+not end and, with no removal-driven collection on that thread, it keeps the
+cap until that collection of QuickJS's own. 64 MiB is the smallest of 16,
+32 and 64 MiB at which no boot collection is left on the ten-thousand-row
+list, whose BTS heap reaches about 31 MB; the boot's cyclic garbage stays
+until the owed collection (4 to 6.5 MB of heap at that card's first frame,
+as measured 2026-12-11), and the peak heap and footprint do not change.
+
+A `wasm32` build has no boot cap: both runtimes are on QuickJS's schedule
+from their creation and owe no collection (`QuickJsConfig::default` leaves
+`gc_threshold` unset there). Every Worker of an instance runs on one shared
+`WebAssembly.Memory`, which never shrinks (`docs/browser-wasm.md`), so the
+garbage a boot kept until its owed collection would raise the memory's
+high-water mark for the life of the page.
 
 `load_module` waits for its answer outside any job and reads it with
 `module_answer`, the one reading of an answer to a module request, which
@@ -1229,6 +1344,7 @@ The MTS table, whose events go to the view's host:
 | Listener | `ListenerFailed` | no | none | an input event (`ToMain::DispatchEvent`) and its editing default action, an editing command's events (`ToMain::Edit`), a batch of component events, what a worker said (`consume_worker_events`) |
 | Frame | `ScriptRunError` | no | none | `ToMain::Vsync` |
 | HostCall | `ScriptRunError` | no | none | `ToMain::PageUpdate`, `ToMain::ModuleCallback` |
+| Collect | `ScriptRunError` | no | none | `DeferredGc::run_due`: what the checkpoint after the collection ran, a `FinalizationRegistry` callback among it |
 | ShadowRealm | `ScriptRunError` | no | `in a ShadowRealm` | the epilogue: a rejection a `ShadowRealm` child left unhandled, or the realm itself beside its children |
 | Disposal | `ListenerFailed` | no: the view has already ended | none | the page's `before_release`, the JavaScript disposal |
 | Panic | `Panicked`, through `EngineEvent::from_panic` | yes, through the panic latch | `the Lynx main thread panicked` | `trapped`, `finish_view`, the Wasm panic hook |
@@ -1251,6 +1367,7 @@ The worker table, whose events go to the realm that created the worker:
 | Listener | `Errored` | no | `delivering a message to a worker` | a posted message |
 | Frame | `Errored` | no | `running animation callbacks` | a vsync, through `bobcat:animation-frame` |
 | HostCall | `Errored` | no | `running a native module callback` | a native module's answer |
+| Collect | `Errored` | no | `collecting garbage` | the collection owed once a BTS entry has loaded, as on the MTS table |
 | ShadowRealm | `Errored` | no | `running a ShadowRealm job` | the epilogue, as on the MTS table |
 | Panic | `Failed` | yes, through the panic latch | `the worker thread panicked` | `trapped`, `finish_worker_task`, `report_thread_trap`, the Wasm panic hook |
 
@@ -1565,7 +1682,8 @@ and `WorkerThrew` / `WorkerEnded` reporting apply to BTS too, from the
 `ScriptSource::Worker` whose URL is `bobcat:bts`. `ScriptFinished` means MTS
 boot finished: the
 entry module evaluated, its top-level await settled, and its first flush
-committed. The BTS Worker's state — still importing its entry, its
+committed — and a frame is published, once a painter has bound the view. The
+BTS Worker's state — still importing its entry, its
 entry threw, or it ended — is no part of that, so a BTS entry whose top-level
 await never settles does not keep the view from becoming ready.
 A BTS entry that throws is reported like any worker script: the worker
@@ -1786,8 +1904,9 @@ Boot stays pending while top-level await needs resources or timers. A host
 host, because the view's task waits its own realm's deadlines out.
 The boot promise tracks only MTS evaluation, and only the engine's own code
 rejects it: the entry's import is caught inside boot. Its rejection sends
-`StartupFailed`; `ScriptFinished` is published after it fulfills and boot's
-first flush commits.
+`StartupFailed`; `ScriptFinished` is published after it fulfills, boot's
+first flush commits and a frame is published, which waits for a painter's
+binding.
 Imports started after boot use the same loading path. Dropping a view cancels
 its completion handles and releases its suspended continuations.
 
@@ -1923,22 +2042,22 @@ or dropped for want of one. The painter's metrics are not a command at all:
 they are observed state on a watch the document reads for itself, so a
 `Document` is already at the painter's size if one has attached.
 
-**A flush waits for the listed sheets, then for the binding.** Before anything
-is styled, the first `__FlushElementTree` settles the view's listed author
-sheets, as [Startup boundary](#startup-boundary) describes: one park per
+**A flush waits for the listed sheets, and for nothing else.** Before
+anything is styled, the first `__FlushElementTree` settles the view's listed
+author sheets, as [Startup boundary](#startup-boundary) describes: one park per
 sheet whose answer has not arrived, in listed order, and a throw naming the
 sheet if one failed. Until then `commit_if_dirty` skips, so no frame is
-committed without them. The sheets come before the binding wait below, so
-their IO and the painter's construction overlap and the frame held for the
-binding already carries them.
+committed without them. Their IO overlaps the painter's construction, and
+every frame held for the binding below carries them.
 
-**The painter's metrics bind the view, and a flush waits for the binding.**
-`ViewSeat` carries a `watch<Option<Viewport>>`, `None` until a painter writes
-it; `Painter::attach` writes it, an attached `Painter::resize` writes it again,
-and `Painter::detach` leaves it alone. It is a watch rather than a command for
-a structural reason: an unbound `__FlushElementTree` parks the *job* it runs
-in, and while a job is parked no other job runs — so a command carrying the
-metrics could never be applied, and the wait polls the watch directly instead.
+**The painter's metrics bind the view.** `ViewSeat` carries a
+`watch<Option<Viewport>>`, `None` until a painter writes it; `Painter::attach`
+writes it, an attached `Painter::resize` writes it again, and
+`Painter::detach` leaves it alone. It is a watch rather than a command because
+only the newest metrics mean anything and the realm reads them where no
+command is applied: `createDocument` builds at them when a painter attached
+before the realm opened, and every entry's commit adopts them, so the first
+entry after the binding, whatever it is, publishes.
 
 Until the first write the document works at the create-time viewport:
 `createDocument` reads the watch and builds at whichever of the two it finds,
@@ -1949,20 +2068,31 @@ the binding does **not** do is publish: the frame is held in the realm's
 no way to tell that the frame it adopted predates the metrics it just named.
 
 `__FlushElementTree` therefore commits, and then either publishes — if a
-painter has bound — or holds that frame and parks on the watch, exactly as
-`adoptStyleSheet` parks on its response: the engine thread's tasks go on
-running, no other job does, and the view's own cancellation token is the biased
-first arm, so a release ends the wait with a throw rather than a frame. Waking
-bound, it adopts the painter's metrics; if they moved the viewport the held
-frame is discarded and the document is committed again, which is the resize
-path, and the frame that goes out is at the painter's size either way. Only the
-*first* binding is waited for — a painter that detaches leaves the last metrics
-behind, so a view moved to the background never parks its group again.
+painter has bound — or holds that frame and returns, as the epilogue's commit
+does. Boot's first flush is no exception, so the realm goes on while the
+embedder builds its painter: the deliveries boot's epilogue posted after that
+commit (a content-visibility delivery builds list cells), timers, image
+events, worker messages and commands all run, and each entry's commit
+replaces the held frame. A painter's write wakes `consume_metrics`, which settles the page, and
+the first epilogue after the write — that settle's, or that of an entry
+queued ahead of it — adopts the painter's metrics in `commit_if_dirty`: if they
+moved the viewport the held frame is discarded and the document is committed
+again, which is the resize path, and otherwise the held frame goes out, so
+what is published is at the painter's size either way. A painter that detaches
+leaves the last metrics behind, so a view moved to the background goes on
+publishing.
 
-Because boot's last act is a flush, **a view no painter ever binds publishes no
-frame and reports no `ScriptFinished`**, and so never becomes ready. One more
-task of the view consumes the watch, `consume_metrics`, and settles the page
-once per change: that is what commits a resize with no JavaScript behind it.
+`ScriptFinished` keeps its meaning: it is reported once boot has finished
+**and** a frame is published, after that frame. A boot that finishes while the
+view is unbound leaves the report owed (`Page::mark_booted(true)`,
+`BootReport` in `main/boot_report.rs`), and
+`Page::after_boot` makes it in the first epilogue that finds a frame in the
+watch. So **a view no painter ever binds publishes no frame and reports no
+`ScriptFinished`**, and never becomes ready; its realm still runs — its timers
+fire and its posted jobs run, as a page nobody paints still runs in a browser
+— and no other view of its group waits behind it. One more task of the view
+consumes the watch, `consume_metrics`, and settles the page once per change:
+that is what commits a resize with no JavaScript behind it.
 
 `terminus::link::Document<T>` privately owns its style/layout state, retained commit
 builder and display list; that DOM-side painter is distinct from the
@@ -2085,6 +2215,12 @@ culled to the encode window, so a producer whose picture is not in it may
 stop. A capture is refused while a drawn picture is
 wanted and unanswered (`Painter::awaits_pictures`); the hosts that capture
 take their turns until it is not, under a deadline of their own.
+`awaits_pictures` is also true while main holds a commit for the next frame
+post, and posts that frame itself once the last post to the attached view was
+serviced, so a host's capture does not read a frame older than the image
+reports main has applied. `capture` itself does not wait for a held commit: a
+caller that captures between frame posts of its own without asking, as the
+test harnesses do, reads the frame the painter adopted.
 A commit whose bitmaps cannot be described in the same step is not adopted,
 because a frame indexes its store's bitmaps by draw order and a frame over
 another commit's table would draw the wrong images; that is also why a released
@@ -2138,8 +2274,8 @@ no receiver has to defer one.
   `AtomicU64` read lock-free at the start of every job.
 - `watch<Option<Viewport>>` on the same seat, written by the attached painter:
   the device metrics, which are observed state rather than history and are
-  deliberately not a command — an unbound flush parks the job it runs in on
-  this very watch, and no other job would run to read one.
+  deliberately not a command — the realm reads them where no command is
+  applied, as it builds the document and at every entry's commit.
 - `ViewNotice`, an mpsc FIFO back, drained by `LynxView::pump`: `Engine(event)`,
   `RequestImages(sources)`, `RequestSource { request, completion }`, and
   `TextInputState(state)` — the focused editing host's value, selection,
@@ -2153,9 +2289,12 @@ no receiver has to defer one.
   (`crates/bobcat-core/docs/accessibility.md`). Only
   what a host must *act* on rides here.
 - `watch<Published>`, read by any observer and by the painter in particular:
-  the newest committed frame, the listener-name set, and the newest serviced
-  frame post. Observed state rather than history — a painter wants the latest
-  and never the ones it slept through.
+  the newest committed frame, the listener-name set, the newest serviced
+  frame post, and whether main holds a commit for the next frame post
+  (`commit_held`, written by the page's `CommitPolicy` and cleared at the
+  page's end, and read by the painter's `FramePosts`). Observed state rather
+  than history — a painter wants the latest and never the ones it slept
+  through.
 
 One typed wakeup goes back to the embedder alongside them, and a view's worker
 realms report on a fourth channel that belongs to the view rather than to the
@@ -2215,7 +2354,7 @@ the thread that created the LynxGroup (AppKit main, or a Render Worker)
                     the realm owns its document
                     PAPI mutations: plain &mut
                     __FlushElementTree: commit, then publish — or, before
-                      the first binding, hold the frame and park
+                      the first binding, hold the frame and return
                       style → layout → build → encode
 ```
 
@@ -2227,7 +2366,9 @@ attached later, and why a `Painter` is `!Send`. A view whose painter has
 *detached* goes on running — it commits and publishes, and nothing draws — and
 a painter may outlive the view it was watching, going on showing and capturing
 the last frame it drew. A view no painter has bound **yet** is the other case:
-it stops at its first flush until one does. A frame's
+it runs and commits, holds its newest frame, and publishes it in the first
+entry after one binds, followed by the `ScriptFinished` of a boot that has
+finished. A frame's
 vsync wait lands inside the embedder's own turn, which is why the
 embedder draws where a wait for the display is acceptable rather than inside
 every input relay. Nothing about this differs by platform any more: the
@@ -2495,6 +2636,27 @@ without the marker.
   count of applied commands. So an answer applied before a post does not make
   main apply that post's frame one command early, and a frame post never
   waits for an answer.
+- Image reports a burst applied alone are committed by the first frame post
+  applied after them, or earlier by any entry not marked as one that may hold
+  — every entry but such a burst and a component-event delivery, a `Settle`
+  that a sibling view's checkpoint queues on the same `bobcat-main` included —
+  and by one of those two that runs JavaScript; the `load`/`error` they
+  settled run in an entry of their own before that commit, as an image's
+  `load` task runs before the rendering that shows it in a browser, and the
+  resize, intersection and exposure deliveries the reports' boxes owe run
+  after it. The exception is any entry not marked as one that may hold that
+  is already queued behind the burst, ahead of the delivery that dispatches
+  the `load`, for example a resize, intersection or content-visibility
+  delivery an earlier entry posted, a `Settle` (the painter's metrics, a
+  sibling view's checkpoint), a timer, a worker message, a module load, a
+  future's settle, an `@font-face` load, a deferred garbage collection, a
+  memory reading or a devtools call. It lays the document out and commits
+  first, so the image is shown before its `load` runs and the
+  listener's change is a commit of its own; the deliveries it finds for the
+  boxes it laid out are posted behind the `load`'s and run after it, unless
+  one of the same kind is already queued ahead of the `load`'s delivery,
+  which delivers them before it. Script that runs while they are held reads
+  the geometry they gave: the entry it runs in lays the document out first.
 - An offscreen frame stays deterministic: `post_frame` posts and marks, the
   host waits for `begin_frame_serviced(seq)` (`frame_serviced`), which the
   fence makes imply every command the seat's `CommandSender` sent before the
@@ -2914,6 +3076,8 @@ create/append/drop/flush DOM API is exposed to JavaScript.
 4. `__FlushElementTree` commits — style flush, layout, paint-order build,
    scene encode — publishes the `Arc<CommittedFrame>` on the view's
    `watch<Published>`, and wakes the embedder through its `EventRequester`.
+   Before a painter has bound the view the frame is held instead, and the
+   first entry after the binding publishes the newest one.
 5. The host answers with two turns. `Painter::pump` adopts the newest
    `Published` together with the pixels it draws and produces the frame: the
    `FrameClock` is sampled once, gesture deadlines resolve against it, the

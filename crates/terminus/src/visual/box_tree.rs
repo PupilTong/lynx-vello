@@ -457,7 +457,7 @@ impl<'a> BoxRects<'a> {
         let map = self
             .sampled
             .spaces(self.order, self.ratio, &wrapped)
-            .css(item.space);
+            .css(item.space.get_u32());
         let (mut min, mut max) = (
             Point::new(f64::INFINITY, f64::INFINITY),
             Point::new(f64::NEG_INFINITY, f64::NEG_INFINITY),

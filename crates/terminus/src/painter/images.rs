@@ -402,7 +402,7 @@ mod tests {
         FrameImage, FrameImages, ImageDescriptor, ImageEvent, ImageSizeHint,
     };
     use crate::render::picture::{PictureFrame, PictureId, PictureKey, PictureSlot, TakenFrame};
-    use crate::render::sparse::{BitmapLeases, SharedRaster};
+    use crate::render::sparse::BitmapLeases;
     use crate::style::engine::StylesheetOrigin;
     use crate::tree::document::Document;
     use crate::tree::document::tests::device;
@@ -633,7 +633,7 @@ mod tests {
 
     #[test]
     fn a_source_with_neither_pixels_nor_an_upload_draws_nothing_until_the_store_restores_it() {
-        let gpu = SharedGpu::private(SharedRaster::new);
+        let gpu = SharedGpu::private();
         gpu.raster.set_bitmap_budget(0);
         let mut painter = painter_on(&gpu);
         let store = Releasing::new([(SRC, RED), (OTHER, BLUE)]);
@@ -695,7 +695,7 @@ mod tests {
 
     #[test]
     fn a_wanted_source_the_store_cannot_restore_draws_nothing_and_is_not_awaited() {
-        let gpu = SharedGpu::private(SharedRaster::new);
+        let gpu = SharedGpu::private();
         gpu.raster.set_bitmap_budget(0);
         let mut painter = painter_on(&gpu);
         let store = Releasing::new([(SRC, RED), (OTHER, BLUE)]);
@@ -716,7 +716,7 @@ mod tests {
 
     #[test]
     fn a_wanted_source_that_arrives_is_baked_into_its_filter_again() {
-        let gpu = SharedGpu::private(SharedRaster::new);
+        let gpu = SharedGpu::private();
         gpu.raster.set_bitmap_budget(0);
         let mut painter = painter_on(&gpu);
         let store = Releasing::new([(SRC, RED), (OTHER, BLUE)]);
@@ -747,7 +747,7 @@ mod tests {
 
     #[test]
     fn nothing_is_awaited_from_a_store_that_has_gone() {
-        let gpu = SharedGpu::private(SharedRaster::new);
+        let gpu = SharedGpu::private();
         gpu.raster.set_bitmap_budget(0);
         let mut painter = painter_on(&gpu);
         let store = Releasing::new([(SRC, RED), (OTHER, BLUE)]);
@@ -814,7 +814,7 @@ mod tests {
 
     #[test]
     fn a_url_picture_that_changes_bitmap_leases_only_the_one_it_draws() {
-        let gpu = SharedGpu::private(SharedRaster::new);
+        let gpu = SharedGpu::private();
         gpu.raster.set_bitmap_budget(0);
         let mut painter = painter_on(&gpu);
         let colours = [RED, BLUE, RED, BLUE, RED, BLUE];
@@ -949,7 +949,7 @@ mod tests {
 
     #[test]
     fn a_picture_that_changes_with_no_commit_is_recomposed_and_shows_the_new_pixels() {
-        let gpu = SharedGpu::private(SharedRaster::new);
+        let gpu = SharedGpu::private();
         let mut painter = painter_on(&gpu);
         let store = Live::default();
         let picture = PictureId::new();
@@ -985,7 +985,7 @@ mod tests {
 
     #[test]
     fn a_picture_that_changes_under_a_blur_is_baked_again() {
-        let gpu = SharedGpu::private(SharedRaster::new);
+        let gpu = SharedGpu::private();
         let mut painter = painter_on(&gpu);
         let store = Live::default();
         let picture = PictureId::new();
@@ -1008,7 +1008,7 @@ mod tests {
 
     #[test]
     fn a_picture_that_is_not_drawn_is_not_asked_for() {
-        let gpu = SharedGpu::private(SharedRaster::new);
+        let gpu = SharedGpu::private();
         let mut painter = painter_on(&gpu);
         let store = Live::default();
         let (shown, hidden) = (PictureId::new(), PictureId::new());
@@ -1038,7 +1038,7 @@ mod tests {
 
     #[test]
     fn two_draws_of_one_picture_share_one_upload() {
-        let gpu = SharedGpu::private(SharedRaster::new);
+        let gpu = SharedGpu::private();
         let mut painter = painter_on(&gpu);
         let store = Live::default();
         let picture = PictureId::new();
@@ -1061,7 +1061,7 @@ mod tests {
 
     #[test]
     fn a_picture_that_changes_size_keeps_its_texture_id() {
-        let gpu = SharedGpu::private(SharedRaster::new);
+        let gpu = SharedGpu::private();
         let mut painter = painter_on(&gpu);
         let store = Live::default();
         let picture = PictureId::new();
@@ -1092,7 +1092,7 @@ mod tests {
 
     #[test]
     fn frame_demand_fires_once_per_change_and_not_continuously() {
-        let gpu = SharedGpu::private(SharedRaster::new);
+        let gpu = SharedGpu::private();
         let mut painter = painter_on(&gpu);
         let store = Live::default();
         let picture = PictureId::new();
@@ -1131,7 +1131,7 @@ mod tests {
 
     #[test]
     fn a_capture_between_changes_is_deterministic() {
-        let gpu = SharedGpu::private(SharedRaster::new);
+        let gpu = SharedGpu::private();
         let mut painter = painter_on(&gpu);
         let store = Live::default();
         let picture = PictureId::new();
@@ -1271,7 +1271,7 @@ mod tests {
 
     #[test]
     fn a_platform_frame_a_store_lends_is_uploaded_drawn_and_released() {
-        let gpu = SharedGpu::private(SharedRaster::new);
+        let gpu = SharedGpu::private();
         let mut painter = painter_on(&gpu);
         let frame = Solid::new(RED);
         let store = Platform::new(frame.clone());
@@ -1323,7 +1323,7 @@ mod tests {
 
     #[test]
     fn a_platform_frame_published_into_a_slot_is_written_into_the_picture_texture() {
-        let gpu = SharedGpu::private(SharedRaster::new);
+        let gpu = SharedGpu::private();
         let mut painter = painter_on(&gpu);
         let store = Platform::new(Solid::new(RED));
         let picture = PictureId::new();

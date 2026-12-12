@@ -249,6 +249,13 @@ impl ScrollIntents {
             || !self.wheel_steps.is_empty()
     }
 
+    pub(super) fn moves(&self, frame: &CommittedFrame) -> bool {
+        !self.flings.is_empty()
+            || !self.bounce_backs.is_empty()
+            || !self.glides.is_empty()
+            || self.is_auto_scrolling(frame)
+    }
+
     pub(super) fn note_wheel_step(&mut self, node: NodeId, at: f64) {
         match self.wheel_steps.iter_mut().find(|(held, _)| *held == node) {
             Some((_, last)) => *last = at,

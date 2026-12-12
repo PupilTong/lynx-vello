@@ -23,6 +23,12 @@
 //! Scroll-driven animations take no clock; the driver only records which
 //! elements hold one, for [`crate::style::timeline`] to bind.
 //!
+//! Every recascade replaces the animation and transition rule nodes of each
+//! element it restyles. Stylo does not free a rule node nobody references: it
+//! puts the node on the rule tree's free list, which `RuleTree::maybe_gc`
+//! empties once more than 300 nodes are on it. Ticks run with no style flush
+//! between them, so a recascade ends with that call, as the flush does.
+//!
 //! Frozen animations, css-contain-2 §4: animations on an element in skipped
 //! contents do not advance. The skipping box itself is not skipped. Freezing
 //! uses the same start-time shift as anchoring, so progress does not move,
@@ -813,12 +819,11 @@ impl<T: Sync> Document<T> {
         };
         drop(phase);
 
-        let Some(traversed) = traversed else {
-            self.clear_animation_marks();
-            return AnimationTick::default();
-        };
-        let tick = self.harvest_animation_damage(traversed);
+        let tick = traversed.map_or_else(AnimationTick::default, |traversed| {
+            self.harvest_animation_damage(traversed)
+        });
         self.clear_animation_marks();
+        self.style_engine().stylist().rule_tree().maybe_gc();
         tick
     }
 
