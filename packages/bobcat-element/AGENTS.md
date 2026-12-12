@@ -192,6 +192,15 @@ sheet size-contains none of the list's placeholders, so a revealed one
 collapses and the region reaches the placeholders after it (ReactLynx's
 `<list-item defer>`; `crates/bobcat-core/docs/element-papi.md`).
 
+Realm-local `bobcat:event-target` listeners default to passive, including
+boolean capture options. Only an explicit `passive: false` on a cancelable
+`Event` permits cancellation in a listener. That choice stays in JS.
+
+Element listeners are always passive. The segmented dispatch return
+carries propagation and replanning only. A listener that stops and throws
+reports the stop through `listenerErrorStop` before the original exception
+leaves the realm. See `crates/bobcat-core/docs/events.md`.
+
 A placeholder has no handle until script is handed it. A batch's
 placeholders come from one host call, `createPlaceholders(list, positions,
 ...itemKeys)`, which creates each `list-item` with `l-list-placeholder` and

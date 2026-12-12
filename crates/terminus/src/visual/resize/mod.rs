@@ -407,6 +407,19 @@ impl<T> Document<T> {
         self.resizes.observers.remove(index);
     }
 
+    /// Gather sizes changed by an earlier callback in the same rendering
+    /// update. Do not flush layout solely for an empty observer list.
+    pub fn refresh_resize_observations(&mut self) -> bool
+    where
+        T: Sync,
+    {
+        if self.resizes.is_empty() {
+            return false;
+        }
+        self.layout();
+        self.update_resize_observations()
+    }
+
     pub fn update_resize_observations(&mut self) -> bool {
         if self.resizes.observers.is_empty() || !self.resizes.stale || !self.has_laid_out() {
             return false;

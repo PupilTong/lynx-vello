@@ -64,6 +64,7 @@ rstest.mockRequire("bobcat-internal:host", () => {
     flushElementTree: native.flushElementTree,
     listenerOpened: native.listenerOpened,
     listenerClosed: native.listenerClosed,
+    listenerErrorStop: native.listenerErrorStop,
     timelineMilliseconds: native.timelineMilliseconds,
     dispatchEvent: native.dispatchEvent,
     switchExposure: native.switchExposure,
@@ -699,6 +700,9 @@ function createMockBobcat(issuedIds?: number[]): MockBobcat {
     },
     listenerOpened: (node: unknown, eventName: unknown, kinds: unknown) => {
       calls.push(["listenerOpened", nodeId("listenerOpened", node), eventName, kinds]);
+    },
+    listenerErrorStop: (immediate: boolean) => {
+      calls.push(["listenerErrorStop", immediate]);
     },
     listenerClosed: (node: unknown, eventName: unknown) => {
       calls.push(["listenerClosed", nodeId("listenerClosed", node), eventName]);
@@ -2430,6 +2434,22 @@ describe("event listeners", () => {
     expect(second).not.toBe(first);
   });
 
+  it("keeps default actions passive and reports a stop only on exceptional exit", () => {
+    const { inner } = tree();
+    let fail = false;
+    __AddEventListener(inner, "wheel", (event: ListenerEvent) => {
+      expect("preventDefault" in event).toBe(false);
+      expect("defaultPrevented" in event).toBe(false);
+      event.stopImmediatePropagation();
+      if (fail) throw new Error("after stop");
+    }, {});
+    expect(dispatch([inner], "wheel")).toBe(3);
+    expect(mock.named("listenerErrorStop")).toEqual([]);
+    fail = true;
+    expect(() => dispatch([inner], "wheel")).toThrow("after stop");
+    expect(mock.named("listenerErrorStop")).toEqual([["listenerErrorStop", true]]);
+  });
+
   it("ends the dispatch even when a listener throws its way out of it", () => {
     const { outer, inner } = tree();
     let retained!: ListenerEvent;
@@ -2767,6 +2787,20 @@ describe("__AddEvent", () => {
     };
     return { type: "worklet", value: { body } };
   }
+
+  it("snapshots closures before a worklet can add to the same phase", () => {
+    const { inner } = tree();
+    const order: string[] = [];
+    const added = () => order.push("added");
+    __AddEventListener(inner, "tap", () => order.push("first"), {});
+    __AddEvent(inner, "bindEvent", "tap", worklet(() => {
+      __AddEventListener(inner, "tap", added, {});
+    }));
+    dispatch([inner], "tap");
+    expect(order).toEqual(["first"]);
+    dispatch([inner], "tap");
+    expect(order).toEqual(["first", "first", "added"]);
+  });
 
   it("files one handler per name and replaces whatever that name held", () => {
     const { inner } = tree();

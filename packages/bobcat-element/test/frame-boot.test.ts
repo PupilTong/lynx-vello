@@ -208,6 +208,7 @@ rstest.mockRequire("bobcat-internal:host", () => ({
   },
   getAttribute: () => null,
   listenerClosed() {},
+  listenerErrorStop() {},
   listenerOpened() {},
   timelineMilliseconds: () => TIMELINE,
 }));

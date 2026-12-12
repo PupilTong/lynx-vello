@@ -59,6 +59,7 @@ interface EventState {
   stopped: boolean;
   immediate: boolean;
   canceled: boolean;
+  inPassiveListener: boolean;
 }
 
 const eventState = Symbol("eventState");
@@ -111,6 +112,7 @@ export class Event {
       stopped: false,
       immediate: false,
       canceled: false,
+      inPassiveListener: false,
     };
   }
 
@@ -131,7 +133,8 @@ export class Event {
   }
 
   preventDefault(): undefined {
-    if (this.cancelable) this[eventState].canceled = true;
+    const state = this[eventState];
+    if (this.cancelable && !state.inPassiveListener) state.canceled = true;
     return undefined;
   }
 
@@ -236,6 +239,7 @@ interface RuntimeEventListener {
   callback: Function | object;
   capture: boolean;
   once: boolean;
+  passive: boolean;
   /** The signal it was registered with, and the removal filed there. */
   signal?: AbortState;
   abort?: () => void;
@@ -293,6 +297,9 @@ export function dispatchEventListeners(target: EventTarget, event: unknown) {
   const name = String(Reflect.get(event, "type"));
   const state = event instanceof Event ? event[eventState] : undefined;
   if (state !== undefined) {
+    if (state.currentTarget !== null) {
+      throw domError("InvalidStateError", "the event is already being dispatched");
+    }
     state.target = target;
     state.currentTarget = target;
     state.eventPhase = Event.AT_TARGET;
@@ -302,6 +309,7 @@ export function dispatchEventListeners(target: EventTarget, event: unknown) {
   } finally {
     if (state !== undefined) {
       state.currentTarget = null;
+      state.inPassiveListener = false;
       state.eventPhase = Event.NONE;
       state.stopped = false;
       state.immediate = false;
@@ -321,6 +329,10 @@ function runListeners(
     return undefined;
   }
 
+  // Only explicitly cancelable, realm-local Events need to switch modes.
+  // Ordinary messages, lifecycle records and non-cancelable Events skip it.
+  const cancelable = state !== undefined && (event as Event).cancelable ? state : undefined;
+
   // A snapshot prevents a listener added during this dispatch from running
   // in it. Looking each entry up in the live list also honors removals made
   // by an earlier callback.
@@ -333,6 +345,7 @@ function runListeners(
       target.removeEventListener(name, listener.callback, listener.capture);
     }
 
+    if (cancelable !== undefined) cancelable.inPassiveListener = listener.passive;
     // The exception one listener throws is reported, not propagated: the
     // listeners behind it still run, and the caller of dispatchEvent — a host
     // entry, or a script that knows nothing of who listens — sees none of it.
@@ -373,6 +386,9 @@ export class EventTarget {
     ) {
       throw new TypeError("an event listener must be a function or object");
     }
+    const capture = captureOf(options);
+    const once = Boolean(listenerOption(options, "once"));
+    const passive = listenerOption(options, "passive");
     const signal = signalOption(options);
     if (
       callback === null || callback === undefined || signal?.reason !== undefined
@@ -381,7 +397,6 @@ export class EventTarget {
     }
 
     const name = String(eventName);
-    const capture = captureOf(options);
     let listeners = this[eventTargetListeners].get(name);
     if (listeners === undefined) {
       listeners = [];
@@ -398,7 +413,8 @@ export class EventTarget {
     const listener: RuntimeEventListener = {
       callback,
       capture,
-      once: Boolean(listenerOption(options, "once")),
+      once,
+      passive: passive === undefined || Boolean(passive),
     };
     listeners.push(listener);
     if (signal !== undefined) {

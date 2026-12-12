@@ -8,7 +8,8 @@
 //! other case: its callback lives in a realm, and the host must release the
 //! document before it calls one. So the walk is here and the host drives it;
 //! the host's per-step work and the components share one path, one order and
-//! one stop flag, the one a component sets. Script has no channel to set it.
+//! one propagation state. All handlers are passive by default. Neither the
+//! component nor host protocol needs to negotiate or return a default action.
 //!
 //! Whether an element's component hears an event is its definition's answer
 //! alone (`observed_events`, the analogue of `observed_attributes`); a script
@@ -63,8 +64,6 @@ pub struct ElementEvent<'a> {
     target: NodeId,
     current_target: NodeId,
     phase: EventPhase,
-    cancelable: bool,
-    default_prevented: bool,
     stop: ComponentStop,
 }
 
@@ -97,22 +96,6 @@ impl ElementEvent<'_> {
     #[must_use]
     pub fn phase(&self) -> EventPhase {
         self.phase
-    }
-
-    #[must_use]
-    pub fn cancelable(&self) -> bool {
-        self.cancelable
-    }
-
-    #[must_use]
-    pub fn default_prevented(&self) -> bool {
-        self.default_prevented
-    }
-
-    pub fn prevent_default(&mut self) {
-        if self.cancelable {
-            self.default_prevented = true;
-        }
     }
 
     pub fn stop_propagation(&mut self) {
@@ -152,52 +135,36 @@ enum WalkStop {
     Stopped,
 }
 
+enum StepKey {
+    Skip,
+    FlushSegment,
+    Deliver(ListenerKey),
+}
+
 #[derive(Debug)]
 pub struct EventWalk<'a> {
     steps: &'a EventSteps,
     at: usize,
-    key_cursor: usize,
+    // Only a step shared by multiple keys needs a snapshot. Its remaining
+    // keys are in reverse invocation order, independent of live row indices.
+    remaining: SmallVec<[ListenerKey; 2]>,
     component_ran_at: Option<usize>,
     type_name: Option<&'static str>,
     listener_type_name: &'a str,
     detail: &'a EventDetail,
     timestamp: f64,
-    cancelable: bool,
-    default_prevented: bool,
     stop: WalkStop,
 }
 
 impl EventWalk<'_> {
-    #[must_use]
-    pub fn with_cancelable(mut self, cancelable: bool) -> Self {
-        self.cancelable = cancelable;
-        self
-    }
-
-    #[must_use]
-    pub fn cancelable(&self) -> bool {
-        self.cancelable
-    }
-
-    #[must_use]
-    pub fn default_prevented(&self) -> bool {
-        self.default_prevented
-    }
-
-    pub fn prevent_default(&mut self) {
-        if self.cancelable {
-            self.default_prevented = true;
-        }
-    }
-
     pub fn stop_propagation(&mut self) {
         if self.stop == WalkStop::Stopped {
             return;
         }
-        self.stop = if self.key_cursor > 0 {
-            WalkStop::AfterStep
-        } else {
+        self.stop = if self.remaining.is_empty() {
             WalkStop::Stopped
+        } else {
+            WalkStop::AfterStep
         };
     }
 
@@ -216,17 +183,51 @@ impl EventWalk<'_> {
     }
 
     pub fn rewind_after(&mut self, step_index: usize) {
+        // A shared step is always isolated. Replan only *after* its snapshot.
+        if self.at == step_index && !self.remaining.is_empty() {
+            return;
+        }
         self.at = step_index.saturating_add(1);
-        self.key_cursor = 0;
+        self.remaining.clear();
         self.component_ran_at = None;
         if self.stop == WalkStop::AfterStep {
             self.stop = WalkStop::Stopped;
         }
     }
 
+    fn next_key(
+        &mut self,
+        active: Option<ListenerKey>,
+        mut live: impl Iterator<Item = ListenerKey>,
+    ) -> StepKey {
+        // Removing an earlier key (including once) cannot shift the snapshot.
+        if let Some(next) = self.remaining.pop() {
+            return if live.any(|key| key == next) {
+                StepKey::Deliver(next)
+            } else {
+                StepKey::Skip
+            };
+        }
+        let Some(first) = live.next() else {
+            return StepKey::Skip;
+        };
+        let second = live.next();
+        // Do not plan ahead into a shared step. A stop in the preceding
+        // segment would otherwise look like a stop within this step.
+        if active.is_some_and(|key| key != first || second.is_some()) {
+            return StepKey::FlushSegment;
+        }
+        if let Some(second) = second {
+            self.remaining.push(second);
+            self.remaining.extend(live);
+            self.remaining.reverse();
+        }
+        StepKey::Deliver(first)
+    }
+
     fn finish_step(&mut self) {
         self.at += 1;
-        self.key_cursor = 0;
+        self.remaining.clear();
         if self.stop == WalkStop::AfterStep {
             self.stop = WalkStop::Stopped;
         }
@@ -264,26 +265,6 @@ impl<T> Document<T> {
         self.dispatch_element_event_over(&steps, type_name, detail, timestamp);
     }
 
-    pub fn dispatch_cancelable_element_event(
-        &mut self,
-        target: NodeId,
-        type_name: &'static str,
-        detail: &EventDetail,
-        bubbles: bool,
-        composed: bool,
-        timestamp: f64,
-    ) -> bool {
-        if !self.observes_event(type_name) || self.get(target).is_none() {
-            return true;
-        }
-        let steps = self.event_steps(target, bubbles, composed);
-        let mut walk = self
-            .event_walk(&steps, type_name, detail, timestamp)
-            .with_cancelable(true);
-        while self.advance(&mut walk).is_some() {}
-        !walk.default_prevented()
-    }
-
     pub fn dispatch_element_event_over(
         &mut self,
         steps: &EventSteps,
@@ -309,14 +290,12 @@ impl<T> Document<T> {
         EventWalk {
             steps,
             at: 0,
-            key_cursor: 0,
+            remaining: SmallVec::new(),
             component_ran_at: None,
             type_name: self.custom_elements_observed_event(type_name).copied(),
             listener_type_name: type_name,
             detail,
             timestamp,
-            cancelable: false,
-            default_prevented: false,
             stop: WalkStop::None,
         }
     }
@@ -326,7 +305,7 @@ impl<T> Document<T> {
             let step = *walk.steps.steps().get(walk.at)?;
             let step_index = walk.at;
             walk.at += 1;
-            walk.key_cursor = 0;
+            walk.remaining.clear();
             if self.get(step.node).is_none() {
                 continue;
             }
@@ -420,28 +399,31 @@ impl<T> Document<T> {
             {
                 let counts = self.listeners.counts(name_id);
                 if counts.path > 0 && (!step.capture || counts.capture > 0) {
-                    let keys = self
+                    let live = self
                         .listeners
                         .path_keys_for_step(name_id, step.node, step.capture);
-                    if let Some(&key) = keys.get(walk.key_cursor) {
-                        if let Some(active) = segment_key
-                            && active != key
-                        {
-                            break;
+                    let key = match walk.next_key(segment_key, live) {
+                        StepKey::FlushSegment => break,
+                        StepKey::Skip => {
+                            if walk.remaining.is_empty() {
+                                walk.finish_step();
+                            }
+                            continue;
                         }
-                        segment_key = Some(key);
-                        segment_steps.push(HostStep {
-                            node: step.node,
-                            target: step.target,
-                            capture: step.capture,
-                            step_index,
-                        });
-                        walk.key_cursor += 1;
-                        if walk.key_cursor >= keys.len() {
-                            walk.finish_step();
-                        }
-                        continue;
+                        StepKey::Deliver(key) => key,
+                    };
+                    segment_key = Some(key);
+                    segment_steps.push(HostStep {
+                        node: step.node,
+                        target: step.target,
+                        capture: step.capture,
+                        step_index,
+                    });
+                    if !walk.remaining.is_empty() {
+                        break;
                     }
+                    walk.finish_step();
+                    continue;
                 }
             }
 
@@ -512,14 +494,11 @@ impl<T> Document<T> {
             } else {
                 EventPhase::Bubbling
             },
-            cancelable: walk.cancelable,
-            default_prevented: walk.default_prevented,
             stop: ComponentStop::None,
         };
         let base = self.begin_reactions();
         handler.handle_event(self, element, &mut event);
         self.drain_reactions(base);
-        walk.default_prevented |= event.default_prevented;
         event.stop
     }
 }

@@ -9472,7 +9472,7 @@ fn a_frame_realm_declares_the_page_members() {
         .unwrap();
 }
 
-const MTS_HOST_MEMBERS: [&str; 77] = [
+const MTS_HOST_MEMBERS: [&str; 78] = [
     "adoptStyleSheet",
     "animateElement",
     "attributeNames",
@@ -9507,6 +9507,7 @@ const MTS_HOST_MEMBERS: [&str; 77] = [
     "initialProcessor",
     "insertBefore",
     "listenerClosed",
+    "listenerErrorStop",
     "listenerOpened",
     "loadModuleSync",
     "logScriptMessage",
@@ -10215,6 +10216,58 @@ fn box_layout_change(top: u32, width: u32) -> String {
         right = 50 + width,
         bottom = top + 100,
     )
+}
+
+#[test]
+fn component_resize_and_exposure_follow_callback_mutations_in_one_delivery() {
+    let (mut js, mut runtime, elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js,
+            r"
+        globalThis.renderPage = () => {
+          globalThis.seen = [];
+          const page = __CreatePage('card', 0);
+          const trigger = __CreateView(0);
+          const spacer = __CreateView(0);
+          const target = __CreateView(0);
+          __SetInlineStyles(page, 'display:flex;flex-direction:column;width:320px;height:200px');
+          __SetInlineStyles(trigger, 'flex-shrink:0;width:100px;height:20px');
+          __SetInlineStyles(spacer, 'flex-shrink:0;width:100px;height:1000px');
+          __SetInlineStyles(target, 'flex-shrink:0;width:100px;height:40px');
+          for (const node of [trigger, spacer, target]) __AppendElement(page, node);
+          __AddEventListener(trigger, 'change', () => {
+            seen.push('component');
+            __SetInlineStyles(trigger, 'flex-shrink:0;width:140px;height:20px');
+          }, {});
+          __AddEventListener(trigger, 'layoutchange', e => {
+            seen.push('resize:' + e.detail.width);
+            if (e.detail.width === 140) {
+              __SetInlineStyles(spacer, 'flex-shrink:0;width:100px;height:20px');
+            }
+          }, {});
+          __AddEventListener(target, 'uiappear', () => seen.push('appear'), {});
+        };
+    ",
+            "app:///delivery-mutations.js",
+        )
+        .unwrap();
+    let initial = runtime.settle_entry(&js);
+    assert!(runtime.deliver_settled(&mut js, initial).is_empty());
+    assert_eq!(frame_lines(&mut js, &mut runtime), ["resize:100"]);
+    let trigger = first_card_element(&elements);
+    runtime
+        .slot
+        .borrow()
+        .component_events
+        .queue(trigger, "change");
+    let batch = runtime.settle_entry(&js);
+    assert_eq!(batch, Deliveries::COMPONENT_EVENTS);
+    assert!(runtime.deliver_settled(&mut js, batch).is_empty());
+    assert_eq!(
+        frame_lines(&mut js, &mut runtime),
+        ["component", "resize:140", "appear"]
+    );
 }
 
 #[test]
@@ -12587,6 +12640,109 @@ fn a_realm_whose_steps_an_earlier_listener_freed_is_not_called() {
 }
 
 #[test]
+fn a_throw_preserves_stop_and_never_reopens_a_failed_realm() {
+    for stop in [
+        "",
+        "event.stopPropagation()",
+        "event.stopImmediatePropagation()",
+    ] {
+        let (mut js, mut runtime, _elements, frame, inner) = frame_calls();
+        runtime.evaluate_module(&mut js, &format!(
+            r"import {{ __AddEventListener, __AddEvent, __BobcatHandleOf }} from 'bobcat:element';
+            const frame = __BobcatHandleOf({});
+            __AddEventListener(frame, 'tap', event => {{
+              {stop};
+              throw Error('capture failed');
+            }}, {{capture: true}});
+            __AddEventListener(frame, 'tap', () => report('page bubble'), {{}});
+            __AddEvent(frame, 'global-bindEvent', 'tap', {{
+              type: 'worklet', value: {{body: () => report('page global')}}
+            }});", packed_node_id(frame)), "app:///stop-throw.js", "adding listeners").unwrap();
+        let errors = runtime
+            .dispatch_for_test(&mut js, inner, &tap(), Point2D::new(30.0, 40.0))
+            .expect_err("the original exception must still be reported");
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].to_string().contains("capture failed"));
+        let mut expected = vec![format!("page-frame tap {} 30,40", packed_node_id(frame))];
+        if stop.is_empty() {
+            expected.push(format!("card-inner tap {} 30,20", packed_node_id(inner)));
+        }
+        assert_eq!(frame_lines(&mut js, &mut runtime), expected);
+    }
+}
+
+#[test]
+fn a_stop_still_runs_a_newly_registered_global_on_the_same_event() {
+    let (mut js, mut runtime, elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js,
+            r"
+        globalThis.seen = [];
+        globalThis.runWorklet = (value, params) => value.body(params[0]);
+        globalThis.renderPage = () => {
+          const page = __CreatePage('card', 0);
+          const child = __CreateView(0);
+          __AppendElement(page, child);
+          __AddEventListener(child, 'tap', event => {
+            event.stopPropagation();
+            __AddEvent(page, 'global-bindEvent', 'tap', {
+              type: 'worklet', value: {body: e => seen.push(e === event ? 'same' : 'new')}
+            });
+          }, {});
+          __AddEventListener(page, 'tap', () => seen.push('bubble'), {});
+        };
+    ",
+            "app:///stop-open-global.js",
+        )
+        .unwrap();
+    runtime
+        .dispatch_for_test(
+            &mut js,
+            first_card_element(&elements),
+            &tap(),
+            event_point(),
+        )
+        .unwrap();
+    assert_eq!(frame_lines(&mut js, &mut runtime), ["same"]);
+}
+
+#[test]
+fn folded_segment_does_not_run_a_global_from_a_different_tree() {
+    let (mut js, mut runtime, _elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js,
+            r"
+        globalThis.seen = [];
+        globalThis.runWorklet = (value, params) => value.body(params[0]);
+        globalThis.renderPage = () => {
+          const page = __CreatePage('card', 0);
+          globalThis.detached = __CreateView(0);
+          __AddEvent(page, 'global-bindEvent', 'ping', {
+            type: 'worklet', value: {body: () => seen.push('global')}
+          });
+          __AddEventListener(detached, 'ping', () => seen.push('local'), {});
+        };
+    ",
+            "app:///detached-global.js",
+        )
+        .unwrap();
+    runtime
+        .evaluate_module(
+            &mut js,
+            r"
+        import { __CreateEvent, __DispatchEvent } from 'bobcat:element';
+        __DispatchEvent(detached, __CreateEvent(0, 'ping', { bubbles: true }, {}));
+    ",
+            "app:///detached-dispatch.js",
+            "dispatching",
+        )
+        .unwrap();
+    assert_eq!(frame_lines(&mut js, &mut runtime), ["local"]);
+}
+
+#[test]
 fn a_realm_that_throws_does_not_keep_the_next_from_hearing_the_event() {
     let (mut js, mut runtime, _elements, frame, inner) = frame_calls();
     runtime
@@ -12595,8 +12751,6 @@ fn a_realm_that_throws_does_not_keep_the_next_from_hearing_the_event() {
             "import { __AddEventListener, __GetElementUniqueID } from 'bobcat:element';
              import { __BobcatHandleOf } from 'bobcat:element';
              const frame = __BobcatHandleOf(FRAME);
-             // Capturing, beside the `capture-catch` that stops the page's
-             // walk at the frame: the same node's listeners still run.
              __AddEventListener(frame, 'tap', () => { throw Error('page listener'); },
                  { capture: true });"
                 .replace("FRAME", &packed_node_id(frame).to_string())

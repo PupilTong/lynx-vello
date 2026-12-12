@@ -1475,83 +1475,12 @@ mod listener_table {
     }
 
     #[test]
-    fn non_passive_flag_tracks_counts_and_path_reachability() {
-        let (mut document, page, outer, inner) = nested();
-        let sibling = document.create_element("view", ());
-        document.append_child(page, sibling);
-
-        // Passive registration does not mark non-passive.
-        document.add_listener(outer, "wheel", BUBBLE, PAGE);
-        assert!(document.has_listeners_for("wheel"));
-        assert!(!document.has_non_passive_listeners_for("wheel"));
-        assert!(!document.would_reach_non_passive_listener(inner, "wheel", true, true));
-
-        // Promoting to NON_PASSIVE makes it reachable along the path, not on a sibling.
-        document.add_listener(outer, "wheel", BUBBLE | ListenerKinds::NON_PASSIVE, PAGE);
-        assert!(document.has_non_passive_listeners_for("wheel"));
-        assert!(document.would_reach_non_passive_listener(inner, "wheel", true, true));
-        assert!(!document.would_reach_non_passive_listener(sibling, "wheel", true, true));
-
-        // Removing NON_PASSIVE clears it cleanly.
-        document.add_listener(outer, "wheel", BUBBLE, PAGE);
-        assert!(!document.has_non_passive_listeners_for("wheel"));
-        assert!(!document.would_reach_non_passive_listener(inner, "wheel", true, true));
-    }
-
-    #[test]
-    fn cancelable_element_event_tracks_prevent_default() {
-        struct PreventOnBubble {
-            cancel: bool,
-        }
-        impl CustomElement<()> for PreventOnBubble {
-            fn observed_events(&self) -> &'static [&'static str] {
-                &["wheel"]
-            }
-
-            fn handle_event(
-                &self,
-                _document: &mut Document<()>,
-                _element: NodeId,
-                event: &mut ElementEvent<'_>,
-            ) {
-                if self.cancel {
-                    event.prevent_default();
-                }
-            }
-        }
-
-        let (mut document, page, _outer, _inner) = nested();
-        document.define("x-canceller", Box::new(PreventOnBubble { cancel: true }));
-        document.define("x-observer", Box::new(PreventOnBubble { cancel: false }));
-        let canceller = document.create_element("x-canceller", ());
-        let observer = document.create_element("x-observer", ());
-        document.append_child(page, canceller);
-        document.append_child(page, observer);
-
-        // Cancelable dispatch prevented by component returns false.
-        assert!(!document.dispatch_cancelable_element_event(
-            canceller,
-            "wheel",
-            &EventDetail::None,
-            true,
-            true,
-            0.0,
-        ));
-        // Cancelable dispatch not prevented returns true.
-        assert!(document.dispatch_cancelable_element_event(
-            observer,
-            "wheel",
-            &EventDetail::None,
-            true,
-            true,
-            0.0,
-        ));
-        // Non-cancelable walk ignores prevent_default().
-        let steps = document.event_steps(canceller, true, true);
-        let mut walk = document.event_walk(&steps, "wheel", &EventDetail::None, 0.0);
-        assert!(!walk.cancelable());
-        while document.advance(&mut walk).is_some() {}
-        assert!(!walk.default_prevented());
+    fn listener_bits_only_select_delivery_passes() {
+        assert_eq!(
+            ListenerKinds::from_bits(u8::MAX),
+            CAPTURE | BUBBLE | ListenerKinds::GLOBAL
+        );
+        assert!(ListenerKinds::from_bits(8).is_empty());
     }
 }
 
@@ -1755,6 +1684,45 @@ mod segmented_walk {
                 assert_eq!(seg2.steps[0].node, host);
                 assert!(document.advance_segment(&mut walk).is_none());
             }
+        }
+    }
+
+    #[test]
+    fn stop_in_an_earlier_step_never_reaches_a_shared_step() {
+        let (mut document, _page, outer, inner) = nested();
+        document.add_listener(outer, "tap", CAPTURE, PAGE);
+        document.add_listener(inner, "tap", CAPTURE, PAGE);
+        document.add_listener(inner, "tap", CAPTURE, CARD);
+        let steps = document.event_steps(inner, true, true);
+        let mut walk = document.event_walk(&steps, "tap", &EventDetail::None, 0.0);
+        let segment = document.advance_segment(&mut walk).unwrap();
+        assert_eq!(segment.steps[0].node, outer);
+        walk.stop_propagation();
+        assert!(document.advance_segment(&mut walk).is_none());
+    }
+
+    #[test]
+    fn shared_step_survives_once_removal_and_replanning() {
+        for replan in [false, true] {
+            let (mut document, _page, outer, inner) = nested();
+            document.add_listener(inner, "tap", BUBBLE, PAGE);
+            document.add_listener(inner, "tap", BUBBLE, CARD);
+            let steps = document.event_steps(inner, true, true);
+            let mut walk = document.event_walk(&steps, "tap", &EventDetail::None, 0.0);
+            let first = document.advance_segment(&mut walk).unwrap();
+            assert_eq!(first.key, PAGE);
+            document.remove_listener(inner, "tap", PAGE);
+            if replan {
+                document.add_listener(inner, "tap", BUBBLE, ListenerKey(3));
+                document.add_listener(outer, "tap", BUBBLE, PAGE);
+                walk.rewind_after(first.steps[0].step_index);
+            }
+            assert_eq!(document.advance_segment(&mut walk).unwrap().key, CARD);
+            if replan {
+                let last = document.advance_segment(&mut walk).unwrap();
+                assert_eq!((last.key, last.steps[0].node), (PAGE, outer));
+            }
+            assert!(document.advance_segment(&mut walk).is_none());
         }
     }
 

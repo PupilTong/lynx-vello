@@ -2297,19 +2297,17 @@ routes the input and decides the user-agent scroll, and the script thread
 builds the path from the exclusively owned document and delivers it there —
 that order is what lets a listener mutate the tree. Nothing guards the window
 in between: a `NodeId` names one node for the life of the document, so a step
-that outlived its node resolves to no handle and reaches no one. `ElementEvent`
-and `EventWalk` carry W3C `cancelable`, `default_prevented`, and
-`prevent_default()` (`Document::dispatch_cancelable_element_event` for
-cancelable Rust/engine walks); Lynx script event objects remain non-cancelable
-per the 2026-08-17 ruling, so suppressing a user-agent scroll stays gesture
+that outlived its node resolves to no handle and reaches no one. All handlers are
+passive by default (2026-12-12 ruling). Components and script can stop
+propagation. No listener can cancel a default action, so there is no
+cancellation state in the walk or registration table. Scrolling stays gesture
 arbitration's job on the separate `InputEvent::default_prevented` seam.
 
 The module also keeps the standard's event listener lists, minus the
 callbacks, in one side table (`event::listeners`): per node, which registrant
 (`ListenerKey`, an opaque number the host allocates; a realm's `RealmId` to
 `bobcat-core`) listens for which type in which passes
-(`ListenerKinds`: `PATH_BUBBLE`, `PATH_CAPTURE`, Lynx's `GLOBAL`, and W3C
-`NON_PASSIVE`). `NodeFlags` bit 15 (`HAS_LISTENERS`, keeping `NodeFlags` at
+(`ListenerKinds`: `PATH_BUBBLE`, `PATH_CAPTURE`, and Lynx's `GLOBAL`). `NodeFlags` bit 15 (`HAS_LISTENERS`, keeping `NodeFlags` at
 two bytes with zero `Node` stride growth) caches whether a node has any row in
 the table so `has_listener`, `would_reach_listener`, `visit_on_path`, and
 `free_node` skip the hash lookup in O(1) for non-listening nodes.
@@ -2335,9 +2333,7 @@ fires reaches any registration: no registration of the name is one lookup, a
 global one anywhere is `true`, an event that neither bubbles nor is composed,
 of a name no capture registration holds, is the target's own rows — one node
 probe, since only a registration on the target runs on that path — and
-otherwise a path probe), `has_non_passive_listeners_for(name)` and
-`would_reach_non_passive_listener(target, name, bubbles, composed)` (the same
-queries filtered to `ListenerKinds::NON_PASSIVE`), `hears(name)` (any
+otherwise a path probe), `hears(name)` (any
 registration, or a definition that observes the name), `has_listeners_for(name)`
 (any registration alone: the set whose membership `RegistrationChange`
 reports, which a host's router
@@ -2364,17 +2360,18 @@ hearing `CustomElement` into one `HostSegment { key, steps: SmallVec<[HostStep; 
 so the common single-realm path crosses FFI once while cross-realm and
 JS↔Rust `stop_propagation` / `stop_immediate_propagation` (with W3C same-node
 stop semantics) and `EventWalk::rewind_after(step_index)` (for mid-dispatch
-listener additions) stay exact. `Document::advance(&mut walk)` remains for
+listener additions) stay exact. A step shared by multiple keys starts a
+new segment. The walk snapshots only its remaining keys, checking each
+against the live registration table before delivery. A removal cannot
+shift the cursor and replanning preserves the rest of that step. `Document::advance(&mut walk)` remains for
 single-step walks: it calls `CustomElement::handle_event` if the step's node is
 a constructed custom element, then reports `StepOutcome { node, target, capture }`.
 A host checks `hears` / `would_reach_listener` before it builds any of this, so
 a type nothing hears costs that check alone; a walk of a type no definition
 observes looks no component up. `Document::dispatch_element_event_over(&steps,
 type_name, &detail, timestamp)` drives a walk to its end,
-`Document::dispatch_element_event(target, type_name, &detail, bubbles,
-composed, timestamp)` computes the steps itself, and
-`Document::dispatch_cancelable_element_event` runs a cancelable walk and
-returns `!walk.default_prevented()`. The component half of the walk is
+and `Document::dispatch_element_event(target, type_name, &detail, bubbles,
+composed, timestamp)` computes the steps itself. The component half of the walk is
 here because handing the path up so the layer above can call back down per
 step would buy nothing: these handlers are Rust, owned by this document, and
 already called from inside its mutations. The at-target capture step delivers

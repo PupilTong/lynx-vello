@@ -313,6 +313,14 @@ fn live_global_registrants(
     }
 }
 
+fn registered_name(name: &str) -> std::borrow::Cow<'_, str> {
+    if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        std::borrow::Cow::Owned(name.to_ascii_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(name)
+    }
+}
+
 fn hears_dispatch(
     document: &LynxDocument,
     target: terminus::link::NodeId,
@@ -428,9 +436,23 @@ struct DispatchDepthGuard<'a> {
     slot: &'a RefCell<DocumentSlot>,
 }
 
+impl<'a> DispatchDepthGuard<'a> {
+    fn enter(slot: &'a RefCell<DocumentSlot>) -> (Self, u32) {
+        let stops = &mut slot.borrow_mut().dispatch_error_stops;
+        let depth = u32::try_from(stops.len()).expect("dispatch depth fits u32");
+        stops.push(0);
+        (Self { slot }, depth)
+    }
+
+    fn take_error_stop(&self) -> u32 {
+        let stops = &mut self.slot.borrow_mut().dispatch_error_stops;
+        std::mem::take(stops.last_mut().expect("active dispatch"))
+    }
+}
+
 impl Drop for DispatchDepthGuard<'_> {
     fn drop(&mut self) {
-        self.slot.borrow_mut().dispatch_depth -= 1;
+        self.slot.borrow_mut().dispatch_error_stops.pop();
     }
 }
 
@@ -523,18 +545,24 @@ impl<'a> DispatchContext<'a> {
         segment: &terminus::link::event::HostSegment,
         walk_exhausted: bool,
         opened: &[ListenerKey],
-        ran_global: &[ListenerKey],
-    ) -> (Arguments<'a>, bool, bool, bool) {
+    ) -> (Arguments<'a>, bool, bool) {
         let is_begin = !opened.contains(&segment.key);
         let slot = self.slot.borrow();
         let document = slot.document.as_ref().expect(DOCUMENT_EXISTS);
-        let other_globals = self.bubbles
-            && live_global_registrants(document, self.steps, self.registered, true)
-                .iter()
-                .any(|&key| key != segment.key);
-        let can_fold_end =
-            walk_exhausted && opened.iter().all(|&key| key == segment.key) && !other_globals;
-        let folded_global = can_fold_end && self.bubbles && !ran_global.contains(&segment.key);
+        // Only the last segment can fold the post-pass. Use the same live
+        // eligibility as finish_post_realms, including tree boundaries.
+        let (can_fold_end, folded_global) =
+            if walk_exhausted && opened.iter().all(|&key| key == segment.key) {
+                let globals =
+                    live_global_registrants(document, self.steps, self.registered, self.bubbles);
+                match globals.as_slice() {
+                    [] => (true, false),
+                    [only] if *only == segment.key => (true, true),
+                    _ => (false, false),
+                }
+            } else {
+                (false, false)
+            };
         let mut mode = self.depth << 3;
         if is_begin {
             mode |= DISPATCH_BEGIN;
@@ -546,14 +574,13 @@ impl<'a> DispatchContext<'a> {
             mode |= DISPATCH_GLOBAL;
         }
         let arguments = self.encode_for(document, segment.key, mode, is_begin, &segment.steps);
-        (arguments, is_begin, can_fold_end, folded_global)
+        (arguments, is_begin, can_fold_end)
     }
 
     fn finish_post_realms(
         &self,
         realms: &RealmCore,
         opened: &[ListenerKey],
-        ran_global: &[ListenerKey],
         failed_realms: &[ListenerKey],
         call: &mut impl FnMut(ListenerKey, &Arguments<'_>) -> Option<u32>,
     ) -> bool {
@@ -562,11 +589,12 @@ impl<'a> DispatchContext<'a> {
             let document = slot.document.as_ref().expect(DOCUMENT_EXISTS);
             let globals =
                 live_global_registrants(document, self.steps, self.registered, self.bubbles);
+            if opened.is_empty() && globals.is_empty() {
+                return false;
+            }
             let mut list: SmallVec<[(ListenerKey, bool); 4]> = SmallVec::new();
             for key in realms.realm_ids().map(RealmId::listener_key) {
-                let needs_global = globals.contains(&key)
-                    && !ran_global.contains(&key)
-                    && !failed_realms.contains(&key);
+                let needs_global = globals.contains(&key) && !failed_realms.contains(&key);
                 let needs_close = opened.contains(&key);
                 if needs_global || needs_close {
                     list.push((key, needs_global));
@@ -627,29 +655,25 @@ fn run_dispatch(
         composed,
         timestamp,
     } = event;
-    let lowered;
-    let registered = if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
-        lowered = name.to_ascii_lowercase();
-        lowered.as_str()
-    } else {
-        name
-    };
+    let registered = &*registered_name(name);
     let steps = {
         let slot = slot.borrow();
         let document = slot.document.as_ref().expect(DOCUMENT_EXISTS);
-        if !hears_dispatch(document, target, registered, bubbles, composed) {
+        // Keep the target-only rejection for loads and other local events.
+        // On bubbling or composed input the walk already filters listeners,
+        // so avoid building a second path just to probe it.
+        let heard = if bubbles || composed {
+            document.get(target).is_some() && document.hears(registered)
+        } else {
+            hears_dispatch(document, target, registered, false, false)
+        };
+        if !heard {
             return None;
         }
         document.event_steps(target, bubbles, composed)
     };
 
-    let depth = {
-        let mut slot = slot.borrow_mut();
-        let current = slot.dispatch_depth;
-        slot.dispatch_depth += 1;
-        current
-    };
-    let _depth_guard = DispatchDepthGuard { slot };
+    let (guard, depth) = DispatchDepthGuard::enter(slot);
 
     let none = EventDetail::None;
     let (heard, call_detail, own) = match *detail {
@@ -676,7 +700,6 @@ fn run_dispatch(
         .expect(DOCUMENT_EXISTS)
         .event_walk(&steps, registered, heard, timestamp);
     let mut opened: SmallVec<[ListenerKey; 4]> = SmallVec::new();
-    let mut ran_global: SmallVec<[ListenerKey; 4]> = SmallVec::new();
     let mut failed_realms: SmallVec<[ListenerKey; 2]> = SmallVec::new();
     let mut called = false;
 
@@ -685,43 +708,39 @@ fn run_dispatch(
         let Some(segment) = segment else {
             break;
         };
-        let (arguments, is_begin, can_fold_end, folded_global) =
-            ctx.encode_segment(&segment, walk.is_exhausted(), &opened, &ran_global);
-        let Some(bits) = call(segment.key, &arguments) else {
-            if let Some(pos) = opened.iter().position(|&key| key == segment.key) {
-                opened.remove(pos);
-            }
-            if !failed_realms.contains(&segment.key) {
-                failed_realms.push(segment.key);
-            }
+        // A throwing realm has already unwound its JS event. Never reopen
+        // it on a later segment, even when the last call could fold globals.
+        if failed_realms.contains(&segment.key) {
             continue;
-        };
-        called = true;
-        if (bits & OUTCOME_REPLAN) != 0 {
-            if is_begin && !opened.contains(&segment.key) {
+        }
+        let (arguments, is_begin, can_fold_end) =
+            ctx.encode_segment(&segment, walk.is_exhausted(), &opened);
+        let bits = if let Some(bits) = call(segment.key, &arguments) {
+            called = true;
+            if bits & OUTCOME_REPLAN == 0 && can_fold_end {
+                // All steps and the complete post-pass ran in this call.
+                return Some(true);
+            }
+            if is_begin {
                 opened.push(segment.key);
             }
-            walk.rewind_after((bits >> 3) as usize);
+            bits
         } else {
-            if can_fold_end {
-                if let Some(pos) = opened.iter().position(|&key| key == segment.key) {
-                    opened.remove(pos);
-                }
-                if folded_global && !ran_global.contains(&segment.key) {
-                    ran_global.push(segment.key);
-                }
-            } else if is_begin {
-                opened.push(segment.key);
-            }
-            if (bits & OUTCOME_IMMEDIATE) != 0 {
-                walk.stop_immediate_propagation();
-            } else if (bits & OUTCOME_STOPPED) != 0 {
-                walk.stop_propagation();
-            }
+            opened.retain(|&mut key| key != segment.key);
+            failed_realms.push(segment.key);
+            // The original exception still reaches the engine error channel.
+            guard.take_error_stop()
+        };
+        if bits & OUTCOME_IMMEDIATE != 0 {
+            walk.stop_immediate_propagation();
+        } else if bits & OUTCOME_STOPPED != 0 {
+            walk.stop_propagation();
+        } else if bits & OUTCOME_REPLAN != 0 {
+            walk.rewind_after((bits >> 3) as usize);
         }
     }
 
-    called |= ctx.finish_post_realms(realms, &opened, &ran_global, &failed_realms, &mut call);
+    called |= ctx.finish_post_realms(realms, &opened, &failed_realms, &mut call);
     Some(called)
 }
 
@@ -1005,7 +1024,8 @@ struct DocumentSlot {
     document: Option<LynxDocument>,
     metrics: watch::Receiver<Option<Viewport>>,
     commit_policy: CommitPolicy,
-    dispatch_depth: u32,
+    // One entry per nested dispatch. Only a throw after a stop writes it.
+    dispatch_error_stops: SmallVec<[u32; 4]>,
     component_events: ComponentEvents,
     image_sources: ImageSources,
     videos: Videos,
@@ -1079,7 +1099,7 @@ impl DocumentSlot {
             document: None,
             metrics,
             commit_policy: CommitPolicy::new(),
-            dispatch_depth: 0,
+            dispatch_error_stops: SmallVec::new(),
             component_events: ComponentEvents::default(),
             image_sources: ImageSources::default(),
             videos: Videos::default(),
@@ -1640,13 +1660,7 @@ impl DocumentSlot {
         if !self.commit_policy.layout_owed() {
             return;
         }
-        let lowered;
-        let registered = if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
-            lowered = name.to_ascii_lowercase();
-            lowered.as_str()
-        } else {
-            name
-        };
+        let registered = &*registered_name(name);
         if self
             .document
             .as_ref()
@@ -1723,6 +1737,14 @@ impl DocumentSlot {
         self.document
             .as_ref()
             .is_some_and(LynxDocument::has_pending_content_visibility_changes)
+    }
+
+    fn may_refresh_observations(&self, batch: Deliveries) -> bool {
+        (batch != Deliveries::COMPONENT_EVENTS
+            || self.commit_policy.hold() == commit_policy::CommitHold::NotHeld)
+            && self.sheets.is_empty()
+            && self.failed_sheet.is_none()
+            && self.needs_render()
     }
 
     fn update_intersection_observations(&mut self, time: f64) -> bool {
@@ -2083,42 +2105,30 @@ impl MainThreadRuntime {
             slot.commit_policy.require_commit();
             slot.lay_out_owed();
         }
-        let mut ran_earlier = false;
-        if batch.contains(Deliveries::COMPONENT_EVENTS) {
+        // The queued mask is a lower bound. A callback may make another
+        // observer ready even when that channel was empty at commit time.
+        let components = batch.contains(Deliveries::COMPONENT_EVENTS);
+        let mut resize = batch.contains(Deliveries::RESIZE);
+        if components {
             failures.extend(self.dispatch_component_events(js));
-            ran_earlier = true;
-        }
-        if batch.contains(Deliveries::RESIZE) {
-            if ran_earlier {
-                let mut slot = self.slot.borrow_mut();
-                if slot.sheets.is_empty() && slot.failed_sheet.is_none() && slot.needs_render() {
-                    slot.document_mut().layout();
-                    slot.update_resize_observations();
-                }
+            let mut slot = self.slot.borrow_mut();
+            if slot.may_refresh_observations(batch) {
+                resize |= slot.document_mut().refresh_resize_observations();
             }
-            failures.extend(self.notify_resize_observers(js));
-            ran_earlier = true;
         }
-        let run_intersections = if ran_earlier {
+        if resize {
+            failures.extend(self.notify_resize_observers(js));
+        }
+        let mut intersections = batch.contains(Deliveries::INTERSECTION);
+        if components || resize {
             let time = self.timeline_milliseconds();
             let mut slot = self.slot.borrow_mut();
-            let may_refresh = batch != Deliveries::COMPONENT_EVENTS
-                || slot.commit_policy.hold() == commit_policy::CommitHold::NotHeld;
-            let updated = if may_refresh
-                && slot.sheets.is_empty()
-                && slot.failed_sheet.is_none()
-                && slot.needs_render()
-            {
-                slot.document_mut().layout();
-                slot.update_intersection_observations(time)
-            } else {
-                false
-            };
-            batch.contains(Deliveries::INTERSECTION) || updated || slot.has_pending_exposure()
-        } else {
-            batch.contains(Deliveries::INTERSECTION)
-        };
-        if run_intersections {
+            if slot.may_refresh_observations(batch) {
+                intersections |= slot.document_mut().refresh_intersection_observations(time);
+            }
+            intersections |= slot.has_pending_exposure();
+        }
+        if intersections {
             failures.extend(self.notify_intersection_observers(js));
         }
         if batch.contains(Deliveries::CONTENT_VISIBILITY) {
@@ -3877,6 +3887,20 @@ fn install_event_members(
     realms: &SharedRealms,
     outbox: &ViewOutbox,
 ) -> Result<(), MainThreadError> {
+    let tree = Rc::clone(handle);
+    install(engine, "listenerErrorStop", 1, move |arguments| {
+        const NAME: &str = "bobcat-internal:host.listenerErrorStop";
+        let immediate = boolean_argument(NAME, arguments, 0)?;
+        if let Some(stop) = borrow_slot(NAME, &tree)?.dispatch_error_stops.last_mut() {
+            *stop = if immediate {
+                OUTCOME_IMMEDIATE
+            } else {
+                OUTCOME_STOPPED
+            };
+        }
+        Ok(HostValue::Undefined)
+    })?;
+
     let tree = Rc::clone(handle);
     let closed = retired.clone();
     install(engine, "listenerOpened", 3, move |arguments| {

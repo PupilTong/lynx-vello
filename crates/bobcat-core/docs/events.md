@@ -35,20 +35,21 @@ took and whether or not a `catch` ended the walk, so a global delivery has
 
 The kernel drives a W3C phase-interleaved segmented walk (`terminus`'s
 `Document::advance_segment`, user ruling 2026-12-12 superseding the 2026-10-19
-"every realm at the path's top" ruling). The host first gates dispatch with
-target-aware `hears_dispatch` (and `lay_out_for_dispatch` under `CommitHold`),
-computes the event path once (`Document::event_steps`), and loops over
+"every realm at the path's top" ruling). The host checks the name for bubbling and
+composed input. Local events keep the target-aware listener probe, as does
+`lay_out_for_dispatch` under `CommitHold`. The host then loops over
 `Document::advance_segment(&mut walk)` releasing the document before each JS
 segment call to a realm's Element module `__BobcatDispatchEvent` export
 (`call_module_export_number*`):
-- Contiguous steps belonging to a single realm with no intervening hearing
-  `CustomElement` coalesce into **one** `HostSegment`, and when the walk is
-  already exhausted with no other open or global-listening realm, the host
-  folds `DISPATCH_BEGIN | DISPATCH_END | DISPATCH_GLOBAL` into that one FFI
-  call.
+- Consecutive single-realm steps with no intervening hearing component
+  coalesce into one call. A shared step starts a new segment. The walk
+  snapshots the remaining keys of that step and rechecks removals.
+  The final segment can close its own realm in the same call when no
+  other realm is owed a call. It includes `DISPATCH_GLOBAL` only if its
+  own key is eligible for that pass.
 - Multi-segment splits (across an intervening `CustomElement` or `<frame>`
   realm) carry `DISPATCH_BEGIN` on the first call for a realm at
-  `dispatch_depth`, reuse the exact same `DispatchedEvent` stored on
+  the current dispatch depth, reuse the exact same `DispatchedEvent` stored on
   `dispatchStack[depth]` across continuation segments (without re-encoding
   extras or detail), and close it on `DISPATCH_END`.
 - Each `DISPATCH_BEGIN` passes innermost-first unique `(targetId, parentIdOrZero)`
@@ -60,8 +61,11 @@ segment call to a realm's Element module `__BobcatDispatchEvent` export
   `OUTCOME_IMMEDIATE = 2`, `OUTCOME_REPLAN = 4 | (stepIndex << 3)`):
   `stopPropagation` and `stopImmediatePropagation` cross JS↔Rust and `<frame>`
   realm boundaries with W3C same-node stop semantics, while mid-dispatch
-  additions of a new path-phase bit on the active event name trigger
-  `walk.rewind_after(stepIndex)`.
+  additions of a new path or global bit on the active event name trigger
+  `walk.rewind_after(stepIndex)`. If a listener stops and then throws,
+  `listenerErrorStop(immediate)` preserves the stop at the current dispatch
+  depth. The original exception follows the usual listener error path.
+  That realm stays closed for the rest of this dispatch.
 - Post-path Lynx `global-bindEvent` runs for `bubbles == true` in realm order
   (page first, then children) via live `global_registrants_on_path` (or
   `global_registrants` for `DOCUMENT_LEVEL_EVENTS`: `keydown`, `keyup`),
@@ -73,11 +77,13 @@ segment call to a realm's Element module `__BobcatDispatchEvent` export
   them into Lynx's `detail` and event members without JSON formatting on the
   host side (user ruling 2026-10-13; `docs/tracking/dom-events.md`).
 
-The 2026-08-17 Lynx JS non-cancelable ruling stands: Lynx JS event objects
-expose no `preventDefault`, `cancelable`, or `defaultPrevented` (while
-`terminus`'s Rust `ElementEvent` / `EventWalk` / `ListenerKinds::NON_PASSIVE`
-support W3C cancelability internally), and `Painter` keeps zero-wait direct
-scrolling with `InputEvent::default_prevented` as the embedder's claim seam.
+Event handlers default to passive (2026-12-12 ruling). The separate
+realm-local `bobcat:event-target` permits an explicit `passive: false` on
+a cancelable `Event`. This requires no host protocol. For element dispatch, Rust
+components and Lynx JS can stop propagation. Neither can prevent default
+actions. JS exposes no `preventDefault`, `cancelable` or `defaultPrevented`.
+`Painter` keeps zero-wait scrolling and the embedder can claim a gesture
+through `InputEvent::default_prevented`.
 The realm reports per-(element, name) registrations through `listenerOpened(node,
 name, kinds)` (1 bubble, 2 capture, 4 global, or'ed) and `listenerClosed(node,
 name)` from `element-papi.ts`'s `reconcile`; freed nodes drop their rows in
@@ -178,7 +184,11 @@ Post-commit deliveries (`Deliveries`: `COMPONENT_EVENTS`, `RESIZE`,
 HTML §8.1.7.2 Update-the-Rendering delivery barrier (`MainThreadRuntime::deliver_settled`,
 scheduled as `JobKind::RenderingUpdate` when multiple channels coalesce, or the
 channel's specific `JobKind` when only one is owed; `may_hold` stays enabled
-only for `COMPONENT_EVENTS`-only batches). Inside one barrier pass, component
+only for `COMPONENT_EVENTS`-only batches). The initial mask is a lower bound.
+When callbacks dirty layout, `refresh_resize_observations` and
+`refresh_intersection_observations` gather newly ready work before the next
+phase, skipping empty observer lists and respecting held component turns.
+Inside one barrier pass, component
 events run first, then `ResizeObserver` (`layoutchange`), then a layout refresh
 and `IntersectionObserver` / exposure update (so intersection callbacks observe
 layout changes made inside `ResizeObserver` in the same turn), and finally

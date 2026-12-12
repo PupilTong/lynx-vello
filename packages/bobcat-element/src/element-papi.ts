@@ -20,6 +20,7 @@ import {
   getComputedStyleMap,
   insertBefore,
   listenerClosed,
+  listenerErrorStop,
   listenerOpened,
   parentNode,
   pauseAnimation,
@@ -3674,7 +3675,7 @@ function reconcile(handle: Handle, name: string): undefined {
       (handle[kindsSymbol] ??= new Map()).set(name, kinds);
       listenerOpened(nodeIdOf(handle), name, kinds);
       if (
-        (kinds & ~prevKinds & (KIND_BUBBLE | KIND_CAPTURE)) !== 0 &&
+        (kinds & ~prevKinds & (KIND_BUBBLE | KIND_CAPTURE | KIND_GLOBAL)) !== 0 &&
         hasActiveDispatchFor(name)
       ) {
         listenerOpenEpoch = (listenerOpenEpoch + 1) | 0;
@@ -5421,7 +5422,8 @@ function walkSegment(
         ? undefined
         : handlerInPass(staticMaps[WORKLET_HANDLER].get(name), phase);
       const list = handle[listenersSymbol]?.get(name)?.[phase];
-      const closures = list !== undefined && list.length > 0 ? list : undefined;
+      // Snapshot before a worklet can add another closure to this phase.
+      const closures = list !== undefined && list.length > 0 ? list.slice() : undefined;
       if (
         closures === undefined && published === undefined && worklet === undefined
       ) {
@@ -5442,7 +5444,7 @@ function walkSegment(
         runEventHandler(worklet.handler, event);
       }
       if (closures !== undefined && !state.immediate) {
-        for (const registration of closures.slice()) {
+        for (const registration of closures) {
           if (registration.removed) {
             continue;
           }
@@ -5457,7 +5459,9 @@ function walkSegment(
           }
         }
       }
-      if (!state.stopped && listenerOpenEpoch !== epochBefore) {
+      // A stop ends the path, but a newly opened global pass still needs
+      // the host's live scope check before the current session can close.
+      if (listenerOpenEpoch !== epochBefore) {
         replanned = true;
         replanStepIndex = stepIndex;
         break;
@@ -5472,6 +5476,11 @@ function walkSegment(
   } finally {
     event.eventPhase = NONE;
     event.currentTarget = null;
+    // A throw bypasses the numeric return. Preserve propagation without
+    // swallowing the exception or charging normal deliveries a host call.
+    if (!completed && state.stopped) {
+      listenerErrorStop(state.immediate);
+    }
     if (!completed || (isEnd && !replanned)) {
       if (dispatchStack.length > depth) {
         dispatchStack.length = depth;
