@@ -17,6 +17,7 @@ bench = false
 [features]
 devtools = []
 layout-test-utils = ["seldon/layout-test-utils"]
+native-element-render = []
 # The presenting painter's test surface: a painter with no draw target, a
 # pinnable frame clock, and read access to its gesture router and scroll
 # intents, for an owner's own tests (`docs/terminus-link-api.md`).

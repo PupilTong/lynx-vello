@@ -17,6 +17,7 @@ bench = false
 
 [features]
 devtools = ["serde_json/raw_value", "terminus/devtools", "quickjs-rust-bridge/devtools"]
+native-element-render = ["terminus/native-element-render"]
 
 [dependencies]
 # The type a document request's bytes travel in, from the document to the

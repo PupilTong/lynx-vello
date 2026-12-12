@@ -51,10 +51,16 @@ export interface WheelFields {
 /**
  * The first message. It transfers the canvas. Images are fetched and
  * decoded in the Render Worker itself, so nothing else crosses for them.
+ *
+ * With `nativeElementRender` there is no canvas: the engine shows the page
+ * as HTML elements, through `bobcat-native-elements` messages
+ * (`native-elements.ts`). That needs a package built with the
+ * `native-element-render` cargo feature.
  */
 export interface InitMessage {
   type: 'bobcat-init'
-  canvas: OffscreenCanvas
+  canvas?: OffscreenCanvas
+  nativeElementRender?: true
   config: PageConfigFields
   devicePixelRatio: number
   height: number
@@ -448,6 +454,15 @@ export type MediaRequestMessage = { type: 'bobcat-media'; player: number } & (
   | { op: 'loop' | 'muted'; value: boolean }
 )
 
+/**
+ * One painter turn of a view shown as HTML elements: the operations
+ * `native-elements.ts` encodes and applies, in order.
+ */
+export interface NativeElementsMessage {
+  type: 'bobcat-native-elements'
+  ops: (number | string | null)[]
+}
+
 /** The outcome of the request with the same number. */
 export type ResponseMessage =
   | {
@@ -467,6 +482,7 @@ export type RenderWorkerMessage =
   | ErrorMessage
   | ExplorerMessage
   | MediaRequestMessage
+  | NativeElementsMessage
   | PerformanceMessage
   | ReadyMessage
   | ResponseMessage

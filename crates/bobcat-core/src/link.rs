@@ -205,6 +205,8 @@ pub(crate) enum ToMain {
     },
     #[cfg(feature = "devtools")]
     Devtools(Box<crate::devtools::Attach>),
+    #[cfg(feature = "native-element-render")]
+    RecordNativeElements(bool),
     #[cfg(test)]
     Probe(Box<dyn FnOnce(&mut LynxDocument) + Send>),
     #[cfg(test)]

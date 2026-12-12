@@ -41,6 +41,8 @@ mod html;
 mod input;
 mod layout;
 pub mod link;
+#[cfg(feature = "native-element-render")]
+mod native;
 mod observe;
 mod paint;
 mod painter;

@@ -606,8 +606,69 @@ report table, so that worker's creator hears nothing, and if it is the BTS the
 view's release waits for its `disposed` indefinitely.
 
 JavaScript `postMessage` is only the browser host boundary: initial canvas
-transfer, URL-based requests, resize, lifecycle, and result/error delivery. It
-is not a serialized DOM mirror or reconciliation protocol.
+transfer, URL-based requests, resize, lifecycle, and result/error delivery. On
+the canvas path it is not a serialized DOM mirror or reconciliation protocol.
+The native element mode below adds one message that is: the element
+operations the painter sends its host.
+
+### Native element mode (`native-element-render`)
+
+The cargo feature `native-element-render` (off in the default package) lets a
+page be shown as HTML elements instead of a canvas. The engine still styles,
+lays out, hit-tests, routes gestures and scrolls on its Workers; the Render
+Worker's painter is built over `DrawTarget::native_elements` and creates no
+GPU device (`crates/terminus`'s `native` module, `docs/terminus-architecture.md`,
+"Native element output").
+
+- Build: `node scripts/build.ts --native-element-render` in
+  `crates/bobcat-wasm` passes `explorer-module,native-element-render` to the
+  one wasm-pack call. The default build passes `explorer-module` alone.
+- Facade: `BobcatCanvas.create(element, { nativeElementRender: true })` takes
+  any `HTMLElement` that is not a canvas. The init message then has no
+  canvas and carries `nativeElementRender: true`; the canvas path's init
+  message is unchanged. `BobcatRenderer::create` takes
+  `canvas: Option<OffscreenCanvas>` and a trailing
+  `native_elements: Option<Object>`, so its signature is the same with and
+  without the feature; a build without the feature refuses a sink with an
+  error that names the feature, and passing both or neither is an error.
+- Worker side: `BrowserElements` (`src/native_elements.rs`) implements the
+  host by calling one method of the sink `createNativeElementSink`
+  (`js/native-elements.ts`) per host call, with primitive arguments only: an
+  element is its `NodeId` bits as a number (exact below 2^53; `0` is none), a
+  kind is `0` Box, `1` Inline, `2` Text, a style is `Style::write_css`'s text.
+  The sink collects one turn's operations in one flat array and posts it as
+  one `bobcat-native-elements` message at `flush`; an empty turn posts
+  nothing, and `clear` is posted at once, dropping operations still waiting.
+- Page side: the facade's `NativeElementTree` applies each message inside an
+  open shadow root of the element, in a container sized to the viewport that
+  takes no pointer events, so input still reaches the element the facade
+  listens on. A Box is a `<div>` with `position: absolute; box-sizing:
+  border-box` at `left = rect.x - parent_border.x`, `top = rect.y -
+  parent_border.y` and the engine's width and height, styled by the
+  engine's CSS text; an Inline is a `<span>`; a Text is a Text node. Every
+  Box being positioned, `z-index` applies to each and siblings paint in the
+  positioned order; the UA sheet gives Lynx elements `position: relative`
+  (`crates/bobcat-core/src/main/tree/ua_sheet.rs`), so this matches the
+  engine for them, but a box the engine treats as non-positioned (an author
+  `position: static`) paints in the engine before its positioned siblings
+  and ignores `z-index` outside flex and grid items, while the browser
+  paints it with them in tree order and applies its `z-index`. A
+  replaced image element gets an `<img>` as its first child, its source
+  resolved against the URL of the latest load (`document.baseURI` before
+  any). A computed `overflow-x`/`overflow-y` of `scroll` or `auto` is
+  written as `hidden`, and the engine's scroll offsets are written to
+  `scrollLeft`/`scrollTop`, so the page never scrolls an element itself.
+
+Not working in this mode: image sources the engine serves from its own
+registry (a ZIP's members, registered blobs) do not load in an `<img>`; the
+browser lays out the text inside each box, so line breaks can differ from
+parley's; transform and opacity animations sampled on the painter do not reach
+the elements between commits; `position: fixed` / `sticky` re-anchoring under
+scroll, canvas placeholders, video frames, and filters or masks HTML cannot
+express are not handled. The shadow root stays on the element after
+`dispose` (a shadow root cannot be removed), only the container is removed.
+`scripts/native-elements.test.ts` tests the sink and the tree over a fake
+DOM; nothing has run this mode in a browser yet.
 
 The workspace pins `wasm_thread` to the upstream `spawn_from_worker` change.
 The crates.io release forwards nested spawns to a parent protocol handler that

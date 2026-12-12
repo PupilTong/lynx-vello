@@ -11,5 +11,5 @@
     "rootDir": ".",
     "outDir": "../dist"
   },
-  "files": ["render-worker.ts", "dom-worker.ts", "protocol.d.ts"]
+  "files": ["render-worker.ts", "dom-worker.ts", "native-elements.ts", "protocol.d.ts"]
 }

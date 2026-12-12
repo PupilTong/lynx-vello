@@ -61,7 +61,7 @@ impl ScrollOffsets<'_> {
     }
 }
 
-pub(super) fn wrapped_offsets(
+pub(crate) fn wrapped_offsets(
     offset_of: &dyn Fn(&ScrollSlot) -> Option<Vector2D<f32>>,
 ) -> impl Fn(&ScrollSlot) -> Option<Vector2D<f32>> + '_ {
     move |slot: &ScrollSlot| offset_of(slot).map(|offset| slot.wrap(offset))
@@ -296,6 +296,8 @@ pub struct CommittedFrame {
     pub(crate) device_pixel_ratio: f32,
     pub(crate) paints_content: bool,
     pub(crate) container_rects: Vec<crate::visual::container_timing::ContainerRect>,
+    #[cfg(feature = "native-element-render")]
+    pub(crate) native: Option<crate::native::NativeElements>,
 }
 
 pub(crate) struct Presentation {
@@ -804,6 +806,11 @@ impl CommittedFrame {
             })
             .collect();
         self.order.first_raw_hit_with_seams(point, &samples, &seams)
+    }
+
+    #[cfg(feature = "native-element-render")]
+    pub(crate) const fn native_elements(&self) -> Option<&crate::native::NativeElements> {
+        self.native.as_ref()
     }
 
     #[must_use]

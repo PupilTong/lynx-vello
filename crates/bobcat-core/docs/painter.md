@@ -132,7 +132,10 @@ a lost surface; there is no `RenderFailed` event.
 that painter's whole life**: `DrawTarget::window(...)` takes anything
 convertible into `WindowTarget` — a `'static` surface target, so a windowing
 embedder passes a shared handle (`Arc<winit::Window>`) and a browser an owned
-canvas — and `DrawTarget::Offscreen` asks for a windowless GPU target. Either
+canvas — and `DrawTarget::Offscreen` asks for a windowless GPU target. With
+the `native-element-render` feature a third target,
+`DrawTarget::native_elements(host)`, has no GPU at all ("Native element
+output" below). Each
 is built inside `Painter::new`, on the thread that will draw into it, the only
 thread macOS lets a surface be created from. No target is attached later and no
 painter has none; what a painter points at later is a view. An offscreen target
@@ -222,6 +225,49 @@ trait's default does nothing, so on a host without document support an
 target, and `bobcat-core` has no SVG parser dependency of its own. The
 `JsThread` runtime runs no blocking work and is dropped plainly at group
 teardown (`DetachingRuntime` went with the engine-side parse).
+
+## Native element output (feature `native-element-render`)
+
+With the cargo feature `native-element-render` (forwarded to `terminus`), an
+embedder may build a painter over `DrawTarget::native_elements(host)`, where
+`host` implements `bobcat_core::native::NativeElementHost`
+(`terminus::link::native`, re-exported with `ElementKind`, `Frame`, `Style`,
+`NodeId`, `Rect`, `Vector2D` and stylo's `ComputedValues`). No GPU device is
+created for it. The engine still styles, lays out, hit-tests, routes gestures
+and scrolls; the host receives a retained tree of platform elements, one per
+box of the committed frame, and paints them itself.
+
+`Painter::attach` sends `bobcat-main` one `ToMain::RecordNativeElements`
+carrying whether the painter presents native elements, with the feature on
+whatever the output. `MainThreadRuntime::record_native_elements` keeps the
+value in the document slot and passes it to
+`Document::set_native_elements_recorded`, now or when boot creates the
+document; turning it on notes a visual mutation, so the epilogue of that
+command entry (or boot's first flush) commits a frame that carries the record.
+A window or offscreen painter attached later turns the switch off.
+
+`Painter::pump`'s draw step for this output mirrors the window branch without
+a window frame: it returns while occluded, draws only for a pending redraw or
+while animating, then ticks gestures, rebases scroll, posts `begin_frame`,
+and calls `terminus`'s `Painter::present_native`, which compares the adopted
+frame's record with what the host was last sent. Presentation timing goes
+through the same `sync_presentation_timing` / `report_presentation` /
+`report_untimed_present` steps as the window branch. `present_native`
+notes a presented frame in `terminus` on a present that sent a new commit's
+record, with the comparison as its compose span, so this output reports first
+paint, first contentful paint and presented frames as a window does. `capture`, `post_frame` and `draw_posted` are not this output's:
+`terminus` returns `PainterError::Render` for a capture or an offscreen draw.
+`attach` calls `forget_target`, which sends the host `clear` and `flush`, so
+the next present rebuilds every element; `detach` keeps what the host shows.
+The test is `src/paint/native_element_tests.rs`: a recording host attached to
+a booted view.
+
+Not built: text is laid out by the platform inside the box the engine sized,
+so its line breaks can differ from parley's; transform and opacity curves the
+painter samples do not reach the host between commits; `position: fixed` /
+`sticky` re-anchoring, canvas placeholders, video frames, and filters or masks
+the platform cannot express are not forwarded; the paint walk still records
+its display list.
 
 ## Placeholder canvases (`paint/canvas_pictures.rs`)
 

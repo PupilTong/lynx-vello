@@ -138,12 +138,20 @@ impl FrameSize {
 pub enum DrawTarget {
     Window(WindowTarget),
     Offscreen,
+    #[cfg(feature = "native-element-render")]
+    NativeElements(Box<dyn crate::native::NativeElementHost>),
 }
 
 impl DrawTarget {
     #[must_use]
     pub fn window(target: impl Into<WindowTarget>) -> Self {
         Self::Window(target.into())
+    }
+
+    #[cfg(feature = "native-element-render")]
+    #[must_use]
+    pub fn native_elements(host: impl crate::native::NativeElementHost + 'static) -> Self {
+        Self::NativeElements(Box::new(host))
     }
 }
 
@@ -152,6 +160,8 @@ impl fmt::Debug for DrawTarget {
         formatter.write_str(match self {
             Self::Window(_) => "DrawTarget::Window",
             Self::Offscreen => "DrawTarget::Offscreen",
+            #[cfg(feature = "native-element-render")]
+            Self::NativeElements(_) => "DrawTarget::NativeElements",
         })
     }
 }
@@ -309,6 +319,14 @@ enum Output {
     )]
     Offscreen(Box<Headless>),
     Window(Box<WindowGraphics>),
+    #[cfg(feature = "native-element-render")]
+    Native(Box<NativeOutput>),
+}
+
+#[cfg(feature = "native-element-render")]
+struct NativeOutput {
+    host: Box<dyn crate::native::NativeElementHost>,
+    shown: crate::native::Shown,
 }
 
 impl Output {
@@ -318,6 +336,11 @@ impl Output {
                 WindowGraphics::new(target, frame_size).await?,
             ))),
             DrawTarget::Offscreen => Self::offscreen(),
+            #[cfg(feature = "native-element-render")]
+            DrawTarget::NativeElements(host) => Ok(Self::Native(Box::new(NativeOutput {
+                host,
+                shown: crate::native::Shown::default(),
+            }))),
         }
     }
 
@@ -327,6 +350,12 @@ impl Output {
             Self::None => {}
             Self::Offscreen(gpu) => gpu.forget(),
             Self::Window(graphics) => graphics.forget_target(),
+            #[cfg(feature = "native-element-render")]
+            Self::Native(native) => {
+                native.shown.clear();
+                native.host.clear();
+                native.host.flush();
+            }
         }
     }
 
@@ -336,14 +365,16 @@ impl Output {
             Self::None => {}
             Self::Offscreen(gpu) => gpu.forget_filters(),
             Self::Window(graphics) => graphics.forget_filters(),
+            #[cfg(feature = "native-element-render")]
+            Self::Native(_) => {}
         }
     }
 
     #[cfg_attr(
-        not(feature = "painter-test-utils"),
+        not(any(feature = "painter-test-utils", feature = "native-element-render")),
         expect(
             clippy::unnecessary_wraps,
-            reason = "only the test-only target has no stack"
+            reason = "only the test-only and native element targets have no stack"
         )
     )]
     fn gpu(&self) -> Option<&Arc<SharedGpu>> {
@@ -352,6 +383,8 @@ impl Output {
             Self::None => None,
             Self::Offscreen(gpu) => Some(gpu.gpu()),
             Self::Window(graphics) => Some(graphics.gpu()),
+            #[cfg(feature = "native-element-render")]
+            Self::Native(_) => None,
         }
     }
 
@@ -361,6 +394,8 @@ impl Output {
             Self::None => 0,
             Self::Offscreen(gpu) => gpu.lost_pixels(),
             Self::Window(graphics) => graphics.lost_pixels(),
+            #[cfg(feature = "native-element-render")]
+            Self::Native(_) => 0,
         }
     }
 
@@ -377,6 +412,8 @@ impl Output {
                 .prepare_vectors(frame)
                 .map_err(|error| PainterError::Gpu(error.to_string()))?,
             Self::Window(graphics) => graphics.prepare_vectors(frame)?,
+            #[cfg(feature = "native-element-render")]
+            Self::Native(_) => return Ok(()),
         };
         out.extend(baked.iter().copied());
         Ok(())
@@ -420,6 +457,8 @@ impl Output {
                 scroll_generation,
                 animation_now,
             )?,
+            #[cfg(feature = "native-element-render")]
+            Self::Native(_) => return Ok(()),
         };
         out.extend(baked.iter().copied());
         Ok(())
@@ -444,6 +483,8 @@ impl Output {
             Self::Window(graphics) => {
                 graphics.prepare_fragments(frame, target, filtered, offset_of, animations)?
             }
+            #[cfg(feature = "native-element-render")]
+            Self::Native(_) => return Ok(()),
         };
         out.copy_from(baked);
         Ok(())
@@ -457,6 +498,8 @@ impl Output {
                 .render_frame(scene, size.width, size.height, CANVAS)
                 .map_err(|error| PainterError::Gpu(error.to_string())),
             Self::Window(graphics) => graphics.render_to_target(scene, size),
+            #[cfg(feature = "native-element-render")]
+            Self::Native(_) => Err(native_has_no_pixels()),
         }
     }
 
@@ -473,6 +516,14 @@ impl Output {
             Ok(Self::Offscreen(Box::new(gpu)))
         }
     }
+}
+
+#[cfg(feature = "native-element-render")]
+fn native_has_no_pixels() -> PainterError {
+    PainterError::Render(
+        "a native element painter draws no pixels; its host's platform paints the elements"
+            .to_owned(),
+    )
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1364,9 +1415,64 @@ impl Painter {
         matches!(self.output, Output::Window(_))
     }
 
+    const fn presents_frames(&self) -> bool {
+        match self.output {
+            Output::Window(_) => true,
+            #[cfg(feature = "native-element-render")]
+            Output::Native(_) => true,
+            _ => false,
+        }
+    }
+
     #[must_use]
     pub const fn is_offscreen(&self) -> bool {
         matches!(self.output, Output::Offscreen(_))
+    }
+
+    #[cfg(feature = "native-element-render")]
+    #[must_use]
+    pub const fn presents_native_elements(&self) -> bool {
+        matches!(self.output, Output::Native(_))
+    }
+
+    #[cfg(feature = "native-element-render")]
+    pub fn present_native(&mut self) -> bool {
+        let Output::Native(native) = &mut self.output else {
+            return false;
+        };
+        if self.occluded {
+            return false;
+        }
+        let Some(frame) = self.frame.clone() else {
+            return false;
+        };
+        let Some(record) = frame.native_elements() else {
+            return false;
+        };
+        let fresh = !native.shown.shows(frame.commit_id());
+        let start = self.paint_timing.enabled.then(ClockInstant::now);
+        let sent = {
+            let intents = &self.scroll_intents;
+            let offset_of = |slot: &crate::visual::ScrollSlot| intents.offset_for(slot.node);
+            let wrapped = crate::visual::frame::wrapped_offsets(&offset_of);
+            let offsets = crate::visual::ScrollOffsets {
+                slots: frame.scroll_slots(),
+                offset_of: &wrapped,
+            };
+            native
+                .shown
+                .present(native.host.as_mut(), frame.commit_id(), record, &|slot| {
+                    Some(offsets.of(slot))
+                })
+        };
+        if fresh {
+            let span = start.map(|start| ComposeSpan {
+                start,
+                end: ClockInstant::now(),
+            });
+            self.note_presented(&frame, Rendered { span });
+        }
+        sent
     }
 
     #[must_use]
@@ -1397,8 +1503,19 @@ impl Painter {
     where
         S: FrameImages + ?Sized,
     {
-        self.images.bind(self.output.gpu());
         let commit = frame.as_ref().map(|frame| frame.commit_id());
+        #[cfg(feature = "native-element-render")]
+        if matches!(self.output, Output::Native(_)) {
+            if commit != self.frame.as_ref().map(|frame| frame.commit_id()) {
+                if let Some(outgoing) = self.frame.as_deref() {
+                    self.scroll_intents.leave(outgoing);
+                }
+                self.redraw_pending.set(true);
+            }
+            self.frame = frame;
+            return true;
+        }
+        self.images.bind(self.output.gpu());
         let mut described = false;
         if commit != self.frame.as_ref().map(|frame| frame.commit_id()) {
             if let Some(incoming) = frame.as_deref()
@@ -1500,7 +1617,7 @@ impl Painter {
 
     #[must_use]
     pub fn owes_frame(&self, frame_demand: impl FnOnce() -> bool) -> bool {
-        if self.render_failed || self.occluded || !self.presents_to_window() {
+        if self.render_failed || self.occluded || !self.presents_frames() {
             return false;
         }
         self.is_animating(frame_demand) || self.redraw_pending.get()
@@ -1829,6 +1946,10 @@ impl Painter {
     }
 
     pub fn draw_offscreen(&mut self, now: f64, force: bool) -> Result<bool, PainterError> {
+        #[cfg(feature = "native-element-render")]
+        if self.presents_native_elements() {
+            return Err(native_has_no_pixels());
+        }
         if !self.is_offscreen() {
             return Ok(false);
         }
@@ -1873,6 +1994,10 @@ impl Painter {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub fn capture(&mut self, now: f64) -> Result<Screenshot, PainterError> {
+        #[cfg(feature = "native-element-render")]
+        if self.presents_native_elements() {
+            return Err(native_has_no_pixels());
+        }
         #[cfg(feature = "painter-test-utils")]
         if matches!(self.output, Output::None) {
             return Err(PainterError::Render(
@@ -1921,6 +2046,8 @@ impl Painter {
                 .read_pixels()
                 .map_err(|error| PainterError::Gpu(error.to_string()))?,
             Output::Window(graphics) => graphics.capture_frame(size)?,
+            #[cfg(feature = "native-element-render")]
+            Output::Native(_) => unreachable!("a native element painter was refused above"),
         };
         Ok(Screenshot { size, pixels })
     }

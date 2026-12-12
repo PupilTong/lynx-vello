@@ -7,6 +7,13 @@
 //! the JSON object Lynx native's `onPerformanceEvent` hands a host
 //! ([`PerformanceEntry::write_lynx_json`]) and crosses as one string that the
 //! facade parses.
+//!
+//! The renderer draws on one surface for its whole life: the
+//! `OffscreenCanvas` it was created with, or, with the `native-element-render`
+//! cargo feature, the JavaScript sink of a view shown as HTML elements
+//! (`crate::native_elements`). `create`'s signature, and so the generated
+//! TypeScript, is the same with and without the feature: the sink arrives as
+//! an `Object`, and a build without the feature refuses one by name.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -35,6 +42,8 @@ use web_time::SystemTime;
 
 #[cfg(feature = "explorer-module")]
 use crate::explorer::{ExplorerModule, ExplorerNotice, ExplorerPage, LogLevel};
+#[cfg(feature = "native-element-render")]
+use crate::native_elements::{BrowserElements, NativeElementSink};
 use crate::platform::{BrowserFrame, BrowserMedia, BrowserPlatform, CodeCacheConfig};
 use crate::text_input::{edit_command, enter_key_hint_name, input_mode_name, input_type_name};
 
@@ -125,6 +134,53 @@ impl Future for EventWait {
     }
 }
 
+enum Surface {
+    Canvas(OffscreenCanvas),
+    #[cfg(feature = "native-element-render")]
+    Elements(NativeElementSink),
+}
+
+impl Surface {
+    fn new(canvas: Option<OffscreenCanvas>, sink: Option<Object>) -> Result<Self, JsValue> {
+        match (canvas, sink) {
+            (Some(canvas), None) => Ok(Self::Canvas(canvas)),
+            #[cfg(feature = "native-element-render")]
+            (None, Some(sink)) => Ok(Self::Elements(sink.unchecked_into())),
+            #[cfg(not(feature = "native-element-render"))]
+            (None, Some(_)) => Err(js_error(
+                "this bobcat-wasm build cannot show a page as HTML elements; build it with the `native-element-render` cargo feature",
+            )),
+            (Some(_), Some(_)) => Err(js_error(
+                "the Bobcat renderer takes a canvas or a native element sink, not both",
+            )),
+            (None, None) => Err(js_error(
+                "the Bobcat renderer needs a canvas or a native element sink",
+            )),
+        }
+    }
+
+    fn draw_target(&self) -> DrawTarget {
+        match self {
+            Self::Canvas(canvas) => {
+                DrawTarget::window(WindowTarget::OffscreenCanvas(canvas.clone()))
+            }
+            #[cfg(feature = "native-element-render")]
+            Self::Elements(sink) => DrawTarget::native_elements(BrowserElements::new(sink.clone())),
+        }
+    }
+
+    fn set_size(&self, size: FrameSize) {
+        match self {
+            Self::Canvas(canvas) => {
+                canvas.set_width(size.width);
+                canvas.set_height(size.height);
+            }
+            #[cfg(feature = "native-element-render")]
+            Self::Elements(_) => {}
+        }
+    }
+}
+
 #[wasm_bindgen]
 pub struct BobcatRenderer {
     painter: Option<Painter<BrowserFrame>>,
@@ -132,7 +188,7 @@ pub struct BobcatRenderer {
     resources: Resources<BrowserPlatform>,
     page_resources: Option<Resources<BrowserPlatform>>,
     boot_urls: Vec<String>,
-    canvas: OffscreenCanvas,
+    surface: Surface,
     events: Arc<EventSignal>,
     config: PageConfig,
     width: f32,
@@ -176,7 +232,7 @@ impl BobcatRenderer {
         reason = "the internal wasm-bindgen seam carries the whole init message flat"
     )]
     pub async fn create(
-        canvas: OffscreenCanvas,
+        canvas: Option<OffscreenCanvas>,
         width: f32,
         height: f32,
         device_pixel_ratio: f32,
@@ -193,7 +249,9 @@ impl BobcatRenderer {
         on_text_input: js_sys::Function,
         on_performance: Option<js_sys::Function>,
         on_media: js_sys::Function,
+        native_elements: Option<Object>,
     ) -> Result<BobcatRenderer, JsValue> {
+        let surface = Surface::new(canvas, native_elements)?;
         FrameSize::for_viewport(width, height, device_pixel_ratio).map_err(js_error)?;
         if worker_url.is_empty() {
             return Err(js_error("the Bobcat worker URL must not be empty"));
@@ -220,9 +278,9 @@ impl BobcatRenderer {
             let events = Arc::new(EventSignal::default());
             let frame_size =
                 FrameSize::for_viewport(width, height, device_pixel_ratio).map_err(js_error)?;
-            set_canvas_size(&canvas, frame_size);
+            surface.set_size(frame_size);
             let painter = Painter::with_platform_frames(
-                DrawTarget::window(WindowTarget::OffscreenCanvas(canvas.clone())),
+                surface.draw_target(),
                 width,
                 height,
                 device_pixel_ratio,
@@ -261,7 +319,7 @@ impl BobcatRenderer {
                 resources,
                 page_resources: None,
                 boot_urls: Vec::new(),
-                canvas,
+                surface,
                 events,
                 config,
                 width,
@@ -721,7 +779,7 @@ impl BobcatRenderer {
             painter
                 .resize(width, height, device_pixel_ratio)
                 .map_err(js_error)?;
-            set_canvas_size(&self.canvas, painter.frame_size());
+            self.surface.set_size(painter.frame_size());
             self.events.request_event();
         }
         Ok(())
@@ -779,7 +837,7 @@ impl BobcatRenderer {
             drop(self.painter.take());
             self.painter = Some(
                 Painter::with_platform_frames(
-                    DrawTarget::window(WindowTarget::OffscreenCanvas(self.canvas.clone())),
+                    self.surface.draw_target(),
                     self.width,
                     self.height,
                     self.device_pixel_ratio,
@@ -961,11 +1019,6 @@ fn measured_device(width: f32, height: f32) -> Result<DeviceSize, JsValue> {
     (width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0)
         .then_some(DeviceSize::new(width, height))
         .ok_or_else(|| js_error("the device size must be a positive, finite CSS pixel size"))
-}
-
-fn set_canvas_size(canvas: &OffscreenCanvas, size: FrameSize) {
-    canvas.set_width(size.width);
-    canvas.set_height(size.height);
 }
 
 fn js_error(error: impl fmt::Display) -> JsValue {

@@ -4,6 +4,7 @@ import initWasm, {
   deliverMediaFrame,
 } from '../pkg/bobcat_wasm.js'
 import { createFrameRateTracker, type FrameRateTracker } from './frame-rate.ts'
+import { createNativeElementSink } from './native-elements.ts'
 import type {
   EditCommand,
   ExplorerMessage,
@@ -186,6 +187,14 @@ async function initialize(message: InitMessage): Promise<void> {
   }
   initialized = true
   await initWasm()
+  // A view shown as HTML elements has no canvas: the engine hands each
+  // painter turn to this sink, which posts it to the facade's element tree.
+  const nativeElements =
+    message.nativeElementRender === true
+      ? createNativeElementSink((elements) => {
+          self.postMessage(elements satisfies RenderWorkerMessage)
+        })
+      : undefined
   renderer = await BobcatRenderer.create(
     message.canvas,
     message.width,
@@ -204,6 +213,7 @@ async function initialize(message: InitMessage): Promise<void> {
     postTextInputState,
     message.observePerformance ? postPerformanceEntry : undefined,
     postMediaRequest,
+    nativeElements,
   )
   observePerformance = message.observePerformance
   running = true

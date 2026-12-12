@@ -336,6 +336,8 @@ impl Page {
                 let outlet = runtime.devtools_attach(attachment);
                 owner::spawn(self, serve_devtools(Rc::clone(self), messages, outlet));
             }
+            #[cfg(feature = "native-element-render")]
+            ToMain::RecordNativeElements(recorded) => runtime.record_native_elements(recorded),
             ToMain::StartMonitorTask(task) => {
                 let page = Rc::clone(self);
                 owner::spawn(

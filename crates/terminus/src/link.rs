@@ -189,6 +189,11 @@ pub mod html {
     }
 }
 
+#[cfg(feature = "native-element-render")]
+pub mod native {
+    pub use crate::native::{ElementKind, Frame, NativeElementHost, Style};
+}
+
 pub mod observe {
     pub use crate::observe::{Interest, Mirror, MirrorError, MirrorNode, NodeKind, Operations};
 }

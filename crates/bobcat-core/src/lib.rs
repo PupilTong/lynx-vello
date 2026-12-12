@@ -84,6 +84,13 @@ pub mod editing {
     }
 }
 
+#[cfg(feature = "native-element-render")]
+pub mod native {
+    pub use terminus::link::native::{ElementKind, Frame, NativeElementHost, Style};
+    pub use terminus::link::stylo::properties::ComputedValues;
+    pub use terminus::link::{NodeId, Rect, Vector2D};
+}
+
 pub use code_cache::{MIN_CACHED_SOURCE_BYTES, script_engine_id};
 #[cfg(feature = "devtools")]
 pub use devtools::{DevtoolsSession, DevtoolsSink};

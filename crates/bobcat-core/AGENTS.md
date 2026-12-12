@@ -68,7 +68,8 @@ the messages it receives and its loop (`docs/accessibility.md`).
 - [Realm, document and boot](docs/realm-boot.md) — the realm (`open_realm`), the
   document, boot and the code cache (`code_cache.rs`).
 - [Painter, frames, pacing and images](docs/painter.md) — the `Painter`, frames,
-  pacing and images, and the placeholder canvases' presenter
+  pacing and images, the native element output (feature
+  `native-element-render`), and the placeholder canvases' presenter
   (`paint/canvas_pictures.rs`).
 - [Workers, the BTS and cross-thread messages](docs/workers.md) — Workers
   (`main/workers.rs`), the BTS and cross-thread messages.

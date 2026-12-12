@@ -273,6 +273,46 @@ would host it:
     their parent's `ConsoleTap` (`crates/bobcat-core/src/realm/child.rs`).
   - The Network, Performance, Memory and Application panels: further domain
     files under `crates/bobcat-core/src/devtools/`.
+- **The rest of native element output.** A painter can present to a
+  `NativeElementHost` behind the `native-element-render` features of
+  `crates/terminus`, `crates/bobcat-core` and `crates/bobcat-wasm`
+  (`docs/terminus-architecture.md`, "Native element output";
+  `docs/browser-wasm.md`, "Native element mode"). Not built yet:
+  - A host on another platform (UIKit or Android views): an embedder's,
+    implementing `bobcat_core::native::NativeElementHost`. The browser's
+    HTML host is the only one.
+  - Text laid out by the engine: the platform lays out the text inside the
+    box the engine sized, so its line breaks can differ from parley's.
+    Sending parley's lines would go in `crates/terminus/src/native/record.rs`
+    and a new host call in `crates/terminus/src/native/mod.rs`.
+  - Transform and opacity curves and scroll-driven animations the painter
+    samples, which reach the host only at the next commit:
+    `Painter::present_native` in `crates/terminus/src/painter/mod.rs`.
+  - `position: fixed` and `sticky` re-anchoring under scroll: a fixed box
+    inside a scroll container scrolls with it on the host
+    (`crates/terminus/src/native/record.rs`, `native/present.rs`).
+  - An atomic box whose box parent is an Inline entry is placed relative to
+    an element that has no frame (`crates/terminus/src/native/record.rs`).
+  - `PictureKey::Id` pictures (frame-written pictures, video frames) and
+    canvas placeholders are sent no source
+    (`crates/terminus/src/native/record.rs`); in the browser, image sources
+    the engine serves from its own registry (a ZIP's members, registered
+    blobs) do not load in an `<img>` (`crates/bobcat-wasm/js/native-elements.ts`).
+  - Filters, masks and other paint the platform cannot express from the
+    longhands `crates/terminus/src/native/css.rs` sends; the fork's `lynx`
+    property set (`vendor/stylo/style/properties/lynx_properties.txt`) has
+    no `perspective-origin`, `backface-visibility`,
+    `outline-offset` or `overflow-wrap` longhand, so none is sent.
+  - The face text is drawn with: the engine shapes text with the face its
+    default family resolves to (the fonts an embedder registered), while the
+    CSS text sent carries the computed `font-family`, so the browser can
+    draw another face and break lines differently
+    (`crates/terminus/src/native/css.rs`).
+  - Work a native painter does not need: the paint walk still records its
+    display list and compose program, the record is rebuilt in full at every
+    commit, and a DOM text node's data is copied into an `Arc<str>` per
+    commit because `Node` stores a `Box<str>` (`crates/terminus/src/paint/`,
+    `crates/terminus/src/native/record.rs`).
 
 See `docs/tracking/` for the behavior surface each of these is scoped against,
 and `.claude/agents/` for the subsystem-scoped agent personas set up for this
