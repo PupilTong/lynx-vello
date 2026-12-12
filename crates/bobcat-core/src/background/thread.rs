@@ -121,12 +121,11 @@ async fn serve_workers(
 ) {
     let mut workers = JoinSet::new();
     let mut idle_waiters: Vec<oneshot::Sender<bool>> = Vec::new();
-    let owed = OwedCollection::new();
-    let mut collecting = pin!(serve_owed_collection(
-        Rc::clone(&owed),
-        Rc::clone(&js),
-        thread.clone(),
-    ));
+    let runtime = WorkerRuntime {
+        js: Rc::clone(&js),
+        owed: OwedCollection::new(),
+    };
+    let mut collecting = pin!(serve_owed_collection(runtime.clone(), thread.clone()));
     loop {
         tokio::select! {
             command = commands.recv() => match command {
@@ -136,11 +135,8 @@ async fn serve_workers(
                         events: start.events.clone(),
                         token: start.token.clone(),
                     };
-                    let handle = workers.spawn_local(serve_worker(
-                        (Rc::clone(&js), Rc::clone(&owed)),
-                        start,
-                        thread.clone(),
-                    ));
+                    let handle =
+                        workers.spawn_local(serve_worker(runtime.clone(), start, thread.clone()));
                     reporters.borrow_mut().insert(handle.id(), reporter);
                 }
                 Some(WorkerCommand::WaitIdle(reply)) => {
@@ -246,7 +242,7 @@ struct Worker {
 
 impl Worker {
     fn new(
-        runtime: (SharedRuntime, Rc<OwedCollection>),
+        runtime: WorkerRuntime,
         key: WorkerKey,
         url: String,
         channels: (
@@ -257,11 +253,11 @@ impl Worker {
         host: HostOutbox,
         thread: JsThreadHandle,
     ) -> Rc<Self> {
-        let (js, owed_collection) = runtime;
+        let WorkerRuntime { js, owed } = runtime;
         let (events, inbox) = channels;
         Rc::new(Self {
             js,
-            owed_collection,
+            owed_collection: owed,
             key,
             url,
             events,
@@ -482,6 +478,12 @@ impl RealmOwner for Worker {
     }
 }
 
+#[derive(Clone)]
+struct WorkerRuntime {
+    js: SharedRuntime,
+    owed: Rc<OwedCollection>,
+}
+
 struct OwedCollection {
     due: watch::Sender<Option<ClockInstant>>,
     by: RefCell<Weak<Worker>>,
@@ -507,11 +509,8 @@ impl OwedCollection {
     }
 }
 
-async fn serve_owed_collection(
-    owed: Rc<OwedCollection>,
-    js: SharedRuntime,
-    thread: JsThreadHandle,
-) {
+async fn serve_owed_collection(runtime: WorkerRuntime, thread: JsThreadHandle) {
+    let WorkerRuntime { js, owed } = runtime;
     let mut due = owed.due.subscribe();
     loop {
         let Some(deadline) = *due.borrow_and_update() else {
@@ -556,11 +555,7 @@ fn collect_on_runtime(js: &SharedRuntime) {
     }
 }
 
-async fn serve_worker(
-    runtime: (SharedRuntime, Rc<OwedCollection>),
-    start: WorkerStart,
-    thread: JsThreadHandle,
-) {
+async fn serve_worker(runtime: WorkerRuntime, start: WorkerStart, thread: JsThreadHandle) {
     let WorkerStart {
         key,
         name,
@@ -837,7 +832,10 @@ mod tests {
         let token = CancellationToken::new();
         let (sources, mut sources_rx) = mpsc::unbounded_channel();
         let worker = Worker::new(
-            (Rc::clone(js), owed),
+            WorkerRuntime {
+                js: Rc::clone(js),
+                owed,
+            },
             key,
             url.clone(),
             (events, messages.downgrade()),
@@ -884,8 +882,10 @@ mod tests {
     fn served_owed_collection(js: &SharedRuntime, thread: &JsThreadHandle) -> Rc<OwedCollection> {
         let owed = OwedCollection::new();
         task::spawn_local(serve_owed_collection(
-            Rc::clone(&owed),
-            Rc::clone(js),
+            WorkerRuntime {
+                js: Rc::clone(js),
+                owed: Rc::clone(&owed),
+            },
             thread.clone(),
         ));
         owed
