@@ -47,8 +47,13 @@ toolchain and testing. Read this file before reading or changing code under
 - `packages/explorer-homepage`, `packages/explorer-showcase` and
   `packages/explorer-lib` — the Lynx Explorer home screen and showcase menu in
   ReactLynx, over the navigation, launch-command, history and theme helpers the
-  `lib` package shares between them. The showcase's build also runs
-  `rsbuild.examples.config.ts`, which compiles web bundles for the
+  `lib` package shares between them. The showcase's `rsbuild.config.ts` passes
+  `enableRemoveCSSScope: true` and `enableCSSSelector: true` to
+  `pluginReactLynx`: its benchmark cards (`benchmark/catalog.ts`, measured as
+  `crates/bobcat-cli/AGENTS.md` describes) are the standard W3C CSS mode that
+  performance work targets. Both are the plugin's defaults, so writing them
+  out leaves the emitted bundles byte for byte the same. The showcase's build
+  also runs `rsbuild.examples.config.ts`, which compiles web bundles for the
   `@lynx-example` demos whose packages ship none (`animation/animate`,
   `layout/relative`, `lazy-bundle`) from those packages' sources into
   `dist-examples/`, for
