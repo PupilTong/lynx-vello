@@ -1689,10 +1689,12 @@ mod registered_text {
             fast_answer(&warm, &script_url, SourceKind::Script),
             Some(FastAnswer::Immediate(Ok(LoadedSource::Module { .. })))
         ));
-        assert_eq!(
-            Artifacts::global().get(engine, key).as_deref(),
-            Some(&b"compiled-text"[..])
-        );
+        for _ in 0..2 {
+            assert_eq!(
+                Artifacts::global().get(engine, key).as_deref(),
+                Some(&b"compiled-text"[..])
+            );
+        }
         let read_again = fast_answer(&warm, &script_url, SourceKind::Script);
         assert!(matches!(read_again, Some(FastAnswer::Preload { .. })));
 
