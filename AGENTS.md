@@ -134,11 +134,12 @@ All crates should track the **latest available versions** — **except `rkyv`,
 pinned to `0.7`** (see `[workspace.dependencies]` in the root `Cargo.toml`)
 because the `.web.bundle` `StyleInfo` section is a previously-serialized rkyv
 0.7 wire format produced by existing `web-core` bundles; we must stay able to
-decode those without a forward-compat break. Any other crate held below its
-newest release carries the reason in a comment at its entry in the root
-`Cargo.toml`'s `[workspace.dependencies]` (today `bytecheck` 0.6, which goes
-with `rkyv`, `codspeed-divan-compat` 5, `linkify` 0.11, `parking_lot_core`
-0.9, `parley` 0.13 and `wgpu` 30). `/Users/akiwah/repos/paws-libs/Paws`'s
+decode those without a forward-compat break. Any other crate whose
+requirement in the root `Cargo.toml`'s `[workspace.dependencies]` excludes its
+newest release carries the reason in a comment at that entry (today
+`bytecheck` 0.6, which goes with `rkyv`, `codspeed-divan-compat` 5, `linkify`
+0.11, `parking_lot_core` 0.9, `parley` 0.13 and `wgpu` 30).
+`/Users/akiwah/repos/paws-libs/Paws`'s
 `Cargo.toml` (an actively maintained sibling project on `stylo`/`parley`) is a
 useful signal for currently-compatible versions of those libraries.
 

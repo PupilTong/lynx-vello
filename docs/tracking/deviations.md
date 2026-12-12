@@ -4106,10 +4106,11 @@ consequential choice about whether to follow the spec or the quirk.
     `href` would still differ from linkify-it's (`normalize_link`, in
     `crates/bobcat-core/src/main/tree/markdown/parse.rs`, percent-encodes
     the brackets: `http://%5B::1%5D:8080/x`), but it takes a bracketed
-    group right after a host into the link (`https://example.com[1]`,
-    `a@b.com[1]`) and no longer links `http://1.2.3.4[5]`, where
-    linkify-it links the host and leaves the brackets as text, so the root
-    `Cargo.toml` holds the crate at 0.11.
+    group of IPv6-literal characters (hex digits, `:`, `.`) right after a
+    host into the link (`https://example.com[1]`, `a@b.com[1]`) and no
+    longer links `http://1.2.3.4[5]`, where linkify-it links the host and
+    leaves the brackets as text, so the root `Cargo.toml` holds the crate
+    at 0.11.
   - *Deferred* (no reference behavior is approximated): the typewriter
     animation and its attributes, events and the `typewriterCursor` style
     (over the document's component timers, `Autoplays`, PR #408, as a

@@ -73,9 +73,9 @@ markup5ever_rcdom = "0.40"
 # accelerates that writer's escaping.
 pulldown-cmark = { version = "0.13", default-features = false }
 # Bare URL and email autolinking for `<markdown>`, markdown-it's `linkify`.
-# Held at 0.11: 0.12 takes a bracketed group right after a host into the link
-# (`https://example.com[1]`, `a@b.com[1]`), which linkify-it does not; 0.11
-# links no IPv6-literal host.
+# Held at 0.11: 0.12 takes a bracketed group of IPv6-literal characters (hex
+# digits, `:`, `.`) right after a host into the link (`https://example.com[1]`,
+# `a@b.com[1]`), which linkify-it does not; 0.11 links no IPv6-literal host.
 linkify = "0.11"
 # Held at 0.13: docs/tracking/web-text-test-replication.md, "Parley 0.14, not taken".
 parley = { version = "0.13", default-features = false, features = [
