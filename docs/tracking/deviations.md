@@ -495,6 +495,42 @@ consequential choice about whether to follow the spec or the quirk.
     `MAX_FILTER_AREA`), consumed in program order; an element past it draws no backdrop at all, so
     what shows is the **unfiltered** backdrop underneath. The same fallback covers a consumer with
     no GPU.
+  - **A projective plane is a Backdrop Root.** A stacking context whose transform is projective
+    relative to the plane around it (a 3D rotation under `perspective`, a `matrix3d` with
+    perspective terms; a constant depth such as `translateZ` under `perspective` is no plane and
+    no Backdrop Root) is painted in its own coordinates and drawn through its homography
+    (`crates/terminus/src/paint/plane.rs`), so a backward range may not reach past it: a
+    `backdrop-filter` element inside such a plane reads only what the plane painted before it,
+    where filter-effects-2, which does not list `transform`, lets it read through the plane to the
+    content behind. The plane root's own `backdrop-filter` reads its backdrop outside the plane,
+    cropped and drawn through the affine map that agrees with the homography at three border-box
+    corners, so the plane root's `opacity` applies to it and its `clip-path`, `mask` and `filter`
+    do not. Pinned by `crates/terminus/src/paint/walker.rs`'s
+    `a_plane_opens_inside_its_output_clips_and_effect_layer_and_holds_its_own_effects`.
+- **A perspective-projected stacking context with moving content inside is
+  not projected exactly** — CSS Transforms 2 maps every point of a flattened
+  3D-transformed element through its full projective matrix. The painter
+  does that by baking the element's content flat and warping the texture
+  through the homography (`crates/terminus/src/paint/plane.rs`,
+  `crates/terminus/src/render/warp.rs`), but only for a plane whose content
+  cannot move relative to it after the commit. A plane with a sticky box, an
+  anchor-positioned box, or a scroll container that can move inside it (the
+  plane root itself included) is painted as before this mechanism existed:
+  each item under its own affine map that
+  agrees with the projection at three of its border-box corners, in viewport
+  space, so its edges are not the true trapezoid and nested boxes can drift
+  from their parent's projected outline. The reason is that those nodes move
+  content by viewport-space vectors, which are not displacements in the
+  plane's own coordinates under a homography. A scroll container can move
+  when its content overflows it, when it has a bounce axis or
+  `overscroll-behavior: circular`, or when it carries a non-zero offset, a
+  pending scroll request or a scroll-anchoring shift. One whose content fits
+  and that has none of these (`ScrollSlot::is_fixed_at_zero`), such as a
+  rounded `overflow: hidden` card, does not stop the plane from being
+  projected exactly. The same per-plane fallback,
+  with one three-corner map for the whole plane rather than one per item, is
+  what a consumer with no GPU, `Document::scene()`, and a plane past the
+  shared filter area budget draw.
 - **`background-clip: border-area`** — a genuine Lynx-only value with no CSS
   equivalent (distinct from `border-box`); needs its own behavioral
   spec-mining rather than mapping to any standard box.

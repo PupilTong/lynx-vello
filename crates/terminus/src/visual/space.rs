@@ -343,8 +343,15 @@ impl<'a> SpaceSamples<'a> {
         &self,
         entry: Option<u32>,
         origin: (f64, f64),
+        zoom: f64,
     ) -> impl Fn(Option<u32>) -> Affine + '_ {
-        let out = Affine::translate((-origin.0, -origin.1)) * self.device(entry).inverse();
+        let unmoved = self.device(entry).inverse();
+        let zoomed = if zoom.to_bits() == 1.0_f64.to_bits() {
+            unmoved
+        } else {
+            Affine::scale(zoom) * unmoved
+        };
+        let out = Affine::translate((-origin.0, -origin.1)) * zoomed;
         let device = self.device_cached();
         move |space| out * device(space)
     }
@@ -534,7 +541,7 @@ mod tests {
         let samples = samples(&slots, &animations, &stickies);
         let origin = (7.0, 11.0);
         let entry = Some(0);
-        let bake = samples.bake_map(entry, origin);
+        let bake = samples.bake_map(entry, origin, 1.0);
         let placement = samples.device(entry) * Affine::translate(origin);
 
         for space in [None, entry, Some(1), Some(2)] {

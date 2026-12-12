@@ -6,7 +6,8 @@
 //! lists into pixels.
 //!
 //! [`blur`] and [`vector_textures`] are the two narrow exceptions: a
-//! `filter: blur()` bake has to replay part of a committed frame's compose
+//! `filter: blur()` bake, and a projective plane's bake that [`warp`] draws
+//! through its homography, have to replay part of a committed frame's compose
 //! program, and a vector image's bake reads the frame's vector-draw table.
 //! Both still receive only device-pixel geometry and an opaque op range or
 //! scene.
@@ -20,3 +21,4 @@ pub(crate) mod picture;
 pub(crate) mod raster;
 pub(crate) mod sparse;
 pub(crate) mod vector_textures;
+pub(crate) mod warp;

@@ -552,6 +552,135 @@ fn perspective_projects_children_about_the_parent_center() {
     let _ = p;
 }
 
+const PLANE_PAGE: &str = "page { display: flex; position: relative; width: 800px; height: 600px; }
+     .stage { display: flex; position: absolute; left: 100px; top: 100px;
+              width: 200px; height: 200px; perspective: 300px; }
+     .card { display: flex; position: absolute; left: 50px; top: 50px;
+             width: 100px; height: 100px; background-color: teal; }";
+
+fn planes(order: &PaintOrder) -> Vec<(NodeId, Option<usize>, bool)> {
+    order
+        .layers()
+        .iter()
+        .filter_map(|layer| match layer.kind {
+            crate::visual::LayerKind::Plane { group } => Some((layer.node, layer.parent, group)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_projective_child_under_perspective_roots_a_plane() {
+    let mut h = Harness::new(PLANE_PAGE);
+    let root = h.root();
+    let stage = h.el(root, "view.stage");
+    let card = h.el(stage, "view.card");
+    h.doc.set_inline(card, "transform: rotateY(40deg)");
+    let order = h.paint();
+    assert_eq!(
+        planes(&order),
+        [(card, None, false)],
+        "one plane, no group effect"
+    );
+    let layer = &order.layers()[0];
+    let item = order
+        .items()
+        .iter()
+        .position(|item| item.node == card)
+        .expect("the card paints");
+    assert!(
+        layer.items.contains(&item),
+        "the card's own box is inside its plane"
+    );
+
+    h.doc
+        .set_inline(card, "transform: rotateY(40deg); opacity: 0.5");
+    assert_eq!(
+        planes(&h.paint()),
+        [(card, None, true)],
+        "an effect makes the plane a group too",
+    );
+}
+
+#[test]
+fn a_projective_context_inside_a_plane_roots_a_nested_plane() {
+    let mut h = Harness::new(&format!(
+        "{PLANE_PAGE}
+         .inner {{ display: flex; position: absolute; left: 10px; top: 10px;
+                   width: 40px; height: 40px; perspective: 100px; }}
+         .leaf {{ display: flex; width: 20px; height: 20px; background-color: red; }}"
+    ));
+    let root = h.root();
+    let stage = h.el(root, "view.stage");
+    let card = h.el(stage, "view.card");
+    h.doc.set_inline(card, "transform: rotateY(40deg)");
+    let inner = h.el(card, "view.inner");
+    h.doc.set_inline(inner, "transform: rotate(10deg)");
+    let leaf = h.el(inner, "view.leaf");
+    h.doc.set_inline(leaf, "transform: rotateX(30deg)");
+    let order = h.paint();
+    assert_eq!(
+        planes(&order),
+        [(card, None, false), (leaf, Some(0), false)],
+        "an affine context inside a plane is no plane; a projective one nests",
+    );
+}
+
+#[test]
+fn a_translate_z_under_perspective_roots_no_plane_and_scales_exactly() {
+    let mut h = Harness::new(PLANE_PAGE);
+    let root = h.root();
+    let stage = h.el(root, "view.stage");
+    let card = h.el(stage, "view.card");
+    h.doc.set_inline(card, "transform: translateZ(60px)");
+    let order = h.paint();
+    assert!(planes(&order).is_empty(), "a constant depth is no plane");
+    assert!(order.layers().is_empty(), "and opens no layer");
+    let item = order
+        .items()
+        .iter()
+        .find(|item| item.node == card && item.kind == PaintItemKind::ElementBox)
+        .expect("the card paints");
+    let affine = crate::paint::convert::item_affine(&order.matrix(item.transform), item.size)
+        .expect("in front of the eye");
+    let expected = [1.25, 0.0, 0.0, 1.25, 137.5, 137.5];
+    for (actual, wanted) in affine.as_coeffs().into_iter().zip(expected) {
+        assert!(
+            (actual - wanted).abs() < 1e-3,
+            "300 / (300 - 60) about the stage's centre: {affine:?}",
+        );
+    }
+}
+
+#[test]
+fn affine_and_singular_transforms_root_no_plane() {
+    let page = PLANE_PAGE.replace("perspective: 300px;", "");
+    for (stage, card) in [
+        ("", "transform: rotateX(60deg)"),
+        ("", "transform: rotate(30deg) scale(2)"),
+        ("perspective: 300px", "z-index: 1"),
+        ("perspective: 300px", "transform: rotateZ(30deg)"),
+        (
+            "",
+            "transform: matrix3d(1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,0)",
+        ),
+    ] {
+        let mut h = Harness::new(&page);
+        let root = h.root();
+        let holder = h.el(root, "view.stage");
+        h.doc.set_inline(holder, stage);
+        let child = h.el(holder, "view.card");
+        h.doc.set_inline(child, card);
+        let order = h.paint();
+        assert!(
+            planes(&order).is_empty(),
+            "{stage} / {card}: no plane ({:?})",
+            planes(&order),
+        );
+        assert!(order.layers().is_empty(), "{stage} / {card}: and no layer");
+    }
+}
+
 #[test]
 fn pointer_events_none_falls_through_and_descendants_reenable() {
     let mut h = Harness::new(&format!(

@@ -752,7 +752,14 @@ pub(crate) struct RenderLayer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LayerKind {
     Element,
+    Plane { group: bool },
     Svg { root: NodeId, index: u32 },
+}
+
+impl LayerKind {
+    pub(crate) const fn is_element(self) -> bool {
+        matches!(self, Self::Element | Self::Plane { .. })
+    }
 }
 
 #[derive(Debug, Clone)]

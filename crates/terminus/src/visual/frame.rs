@@ -104,6 +104,16 @@ impl ScrollSlot {
         }
     }
 
+    #[must_use]
+    pub(crate) fn is_fixed_at_zero(&self) -> bool {
+        self.offset == Vector2D::zero()
+            && self.max_offset == Vector2D::zero()
+            && self.bounce == ScrollAxes::NONE
+            && self.circular == ScrollAxes::NONE
+            && self.anchor_shift == Vector2D::zero()
+            && self.request.is_none()
+    }
+
     pub(crate) fn viewport_translation(&self, offset: Vector2D<f32>) -> Vector2D<f32> {
         self.viewport_axes[0] * offset.x + self.viewport_axes[1] * offset.y
     }
@@ -574,6 +584,21 @@ impl CommittedFrame {
         if samples.device(group.space).determinant().abs() < f64::EPSILON {
             return;
         }
+        let (origin, zoom, size) = match group.plane() {
+            Some(plane) => {
+                scene.push_clip_layer(
+                    crate::peniko::Fill::NonZero,
+                    Affine::IDENTITY,
+                    &plane.interior(),
+                );
+                (
+                    (plane.texels.x0, plane.texels.y0),
+                    plane.zoom,
+                    plane.bake_size(),
+                )
+            }
+            None => ((group.rect.x0, group.rect.y0), 1.0, group.size()),
+        };
         compose::replay_seams(
             scene,
             compose::Tables {
@@ -594,11 +619,16 @@ impl CommittedFrame {
             &samples.seam_passes_with(self.order.animations(), animation_now),
             compose::ReplayTarget::Bake {
                 entry: group.space,
-                origin: (group.rect.x0, group.rect.y0),
-                size: group.size(),
+                origin,
+                zoom,
+                size,
             },
         );
-        let Some(backdrop) = group.backdrop.as_ref() else {
+        if group.plane().is_some() {
+            scene.pop_layer();
+            return;
+        }
+        let Some(backdrop) = group.backdrop() else {
             return;
         };
         for _ in 0..backdrop.open_pushes {

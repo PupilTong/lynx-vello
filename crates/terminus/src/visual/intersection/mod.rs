@@ -41,7 +41,7 @@
 //! Freeing a node drops queued entries naming it, so every entry handed out
 //! names a live node.
 
-mod geometry;
+pub(crate) mod geometry;
 
 use std::num::NonZeroU32;
 

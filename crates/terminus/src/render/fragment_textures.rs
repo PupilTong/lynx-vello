@@ -17,6 +17,9 @@
 //!
 //! Frame 1 of every commit allocates zero fragment textures and performs zero
 //! extra passes, keeping static pages and one-shot screenshot captures free.
+//! A projective plane's ops take no tiles: with its texture they are not
+//! drawn, and without it they draw under the plane's fit, which the tile
+//! plan does not model.
 //! Tiles are capped per render target (`32 MiB` native / `16 MiB` wasm32),
 //! recycled across commits by dimension, and released on `forget`.
 
@@ -692,7 +695,8 @@ fn collect_visible_tiles(
                     }
                 }
                 ComposeOp::PushFilter { index: group }
-                    if matches!(filtered.get(*group as usize), Some(Some(_))) =>
+                    if matches!(filtered.get(*group as usize), Some(Some(_)))
+                        || filter_groups[*group as usize].is_plane() =>
                 {
                     index = filter_groups[*group as usize].ops.end as usize;
                     continue;

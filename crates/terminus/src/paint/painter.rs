@@ -17,9 +17,15 @@
 //! - `backdrop-filter` does not honor `will-change` Backdrop Roots (ruled). Its mirror edge mode
 //!   applies at the element's axis-aligned device bounding box, which is what Chromium does, and
 //!   items the walk culled are absent from the crop of an element straddling the viewport.
-//! - Perspective-projected items use the affine map agreeing with the true projection at three
-//!   border-box corners, because display-list transforms are affine; hit testing remains
-//!   projectively exact.
+//! - A perspective-projected stacking context is baked flat and warped through its homography
+//!   (`paint/plane.rs`, `render/warp.rs`), at most 4× the device pixel ratio and with no mip chain.
+//!   A constant depth (`translateZ` under `perspective`) only scales and is painted as vectors.
+//!   Without a texture (no GPU, past the shared filter area budget) it draws under one affine map
+//!   agreeing with the projection at three border-box corners of its root; with a sticky or
+//!   anchored box, or a scroll container that can move (its content overflows, it bounces or wraps,
+//!   or it carries an offset, a request or an anchoring shift), inside it, each item draws under
+//!   its own such map in viewport space. A plane is a Backdrop Root, and its root's own
+//!   `backdrop-filter` draws through that three-corner map. Hit testing remains projectively exact.
 //! - `background-clip: text` excludes decorations and descendant transforms.
 //! - `text-shadow` paints no blur.
 //! - `outline` paints a flush ring with its element, where CSS2 Appendix E would batch outlines

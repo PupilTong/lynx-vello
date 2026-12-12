@@ -123,7 +123,14 @@
 //! over: a `filter: blur()` group's ops replay raw and that group renders
 //! **unblurred** rather than not at all, and a `backdrop-filter` element
 //! draws no backdrop of its own, leaving the **unfiltered** backdrop it
-//! already sits on showing. One admitted group costs three RGBA8 textures of its own area — the
+//! already sits on showing. A projective plane ([`crate::paint::plane`]) is
+//! scheduled with them: its bake is the same partial replay, at the plane's
+//! own scale, and the pass after it is [`super::warp`] instead of the chain
+//! below, so it costs its bake and its output texture, and a plane whose range
+//! holds a sticky or anchored node or a scroll node that can move
+//! (`PlaneWarp::inner_motion`) is never admitted. A scroll node fixed at zero
+//! is admitted and still keys the re-bake on the scroll generation. One
+//! admitted blur group costs three RGBA8 textures of its own area — the
 //! bake target, the full-res level 0, and the output — plus, when it
 //! decimates, the under-⅓-area pyramid and one plane at the deepest level; see
 //! `Bank`. At four bytes a pixel and at most four full-res planes' worth per
@@ -427,6 +434,28 @@ struct Plane {
     bind_groups: [Option<wgpu::BindGroup>; 2],
 }
 
+pub(super) fn rgba8_texture(
+    device: &wgpu::Device,
+    label: &str,
+    (width, height): (u32, u32),
+    usage: wgpu::TextureUsages,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: width.max(1),
+            height: height.max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage,
+        view_formats: &[],
+    })
+}
+
 impl Plane {
     fn new(
         device: &wgpu::Device,
@@ -435,20 +464,7 @@ impl Plane {
         height: u32,
         usage: wgpu::TextureUsages,
     ) -> Self {
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some(label),
-            size: wgpu::Extent3d {
-                width: width.max(1),
-                height: height.max(1),
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage,
-            view_formats: &[],
-        });
+        let texture = rgba8_texture(device, label, (width, height), usage);
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         Self {
             width: width.max(1),
@@ -483,12 +499,12 @@ struct Bank {
     handle: Texture,
 }
 
-const BAKE_USAGE: wgpu::TextureUsages = Raster::TARGET_USAGE
+pub(super) const BAKE_USAGE: wgpu::TextureUsages = Raster::TARGET_USAGE
     .union(wgpu::TextureUsages::TEXTURE_BINDING)
     .union(wgpu::TextureUsages::RENDER_ATTACHMENT);
 const LEVEL_USAGE: wgpu::TextureUsages =
     wgpu::TextureUsages::RENDER_ATTACHMENT.union(wgpu::TextureUsages::TEXTURE_BINDING);
-const OUTPUT_USAGE: wgpu::TextureUsages = wgpu::TextureUsages::RENDER_ATTACHMENT
+pub(super) const OUTPUT_USAGE: wgpu::TextureUsages = wgpu::TextureUsages::RENDER_ATTACHMENT
     .union(wgpu::TextureUsages::TEXTURE_BINDING)
     .union(Raster::BOUND_USAGE);
 
@@ -784,10 +800,32 @@ fn submit_chain(ctx: &mut ChainContext<'_>, bank: &mut Bank, plan: &Decimation, 
     gpu.submit([encoder.finish()]);
 }
 
+enum Baked {
+    Blur(Box<Bank>),
+    Warp(Box<super::warp::Bank>),
+}
+
+impl Baked {
+    fn handle(&self) -> &Texture {
+        match self {
+            Self::Blur(bank) => &bank.handle,
+            Self::Warp(bank) => &bank.handle,
+        }
+    }
+
+    fn release_scratch(&mut self) {
+        match self {
+            Self::Blur(bank) => bank.release_scratch(),
+            Self::Warp(bank) => bank.release_scratch(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct FilterTextures {
     pipelines: Option<Pipelines>,
-    banks: Vec<Option<Bank>>,
+    warp: Option<super::warp::Warp>,
+    banks: Vec<Option<Baked>>,
     uniforms: DynamicUniforms,
     planned: Vec<PlannedPass>,
     bake: DisplayList,
@@ -852,7 +890,7 @@ impl FilterTextures {
             {
                 if !admitted {
                     if let Some(bank) = slot.take() {
-                        raster.bind_texture(&bank.handle, None);
+                        raster.bind_texture(bank.handle(), None);
                     }
                 } else if !due && let Some(bank) = slot.as_mut() {
                     bank.release_scratch();
@@ -869,7 +907,7 @@ impl FilterTextures {
         } else {
             while self.banks.len() > groups.len() {
                 if let Some(bank) = self.banks.pop().flatten() {
-                    raster.bind_texture(&bank.handle, None);
+                    raster.bind_texture(bank.handle(), None);
                 }
             }
             self.banks.resize_with(groups.len(), || None);
@@ -878,7 +916,7 @@ impl FilterTextures {
             self.plan(groups);
             for (slot, &admitted) in self.banks.iter_mut().zip(&self.admitted) {
                 if !admitted && let Some(bank) = slot.take() {
-                    raster.bind_texture(&bank.handle, None);
+                    raster.bind_texture(bank.handle(), None);
                 }
             }
         }
@@ -887,9 +925,6 @@ impl FilterTextures {
         self.readings
             .extend(groups.iter().map(|group| reading(group, readings)));
         self.pictures.clone_from(&self.pictures_now);
-        if self.pipelines.is_none() {
-            self.pipelines = Some(Pipelines::new(&gpu.device));
-        }
         self.bake_all(
             raster,
             gpu,
@@ -910,7 +945,7 @@ impl FilterTextures {
 
     fn clear(&mut self, raster: &mut Raster) {
         for bank in self.banks.drain(..).flatten() {
-            raster.bind_texture(&bank.handle, None);
+            raster.bind_texture(bank.handle(), None);
         }
         self.images.clear();
         self.admitted.clear();
@@ -960,13 +995,18 @@ impl FilterTextures {
         let mut budget = MAX_FILTER_AREA;
         self.admitted.clear();
         for group in groups {
-            let (width, height) = group.size();
-            let area = u64::from(width) * u64::from(height);
-            let fits = width > 0
-                && height > 0
-                && width <= MAX_FILTER_DIMENSION
-                && height <= MAX_FILTER_DIMENSION
-                && area <= budget;
+            let output = group.size();
+            let (sides, area) = match group.plane() {
+                Some(plane) => {
+                    let bake = plane.bake_size();
+                    (
+                        !plane.inner_motion && fits_sides(bake) && fits_sides(output),
+                        area(bake) + area(output),
+                    )
+                }
+                None => (fits_sides(output), area(output)),
+            };
+            let fits = sides && area <= budget;
             if fits {
                 budget -= area;
             }
@@ -999,6 +1039,7 @@ impl FilterTextures {
         let device = &gpu.device;
         let Self {
             pipelines,
+            warp,
             banks,
             uniforms,
             planned,
@@ -1009,9 +1050,6 @@ impl FilterTextures {
             due,
             ..
         } = self;
-        let pipelines = pipelines
-            .as_ref()
-            .expect("the pipelines are built before the first bake");
         let groups = frame.filter_groups();
         for &index in order.iter() {
             let index = index as usize;
@@ -1019,6 +1057,34 @@ impl FilterTextures {
                 continue;
             }
             let group = &groups[index];
+            if let Some(plane) = group.plane() {
+                bake.reset();
+                frame.bake_filter(
+                    index,
+                    bake,
+                    images,
+                    filtered,
+                    vectors,
+                    offset_of,
+                    animation_now,
+                );
+                let warp = warp.get_or_insert_with(|| super::warp::Warp::new(device));
+                let size = plane.bake_size();
+                let bank = ensure_warp_bank(&mut banks[index], raster, device, size, group.size());
+                raster.render_to_texture(
+                    bake,
+                    bank.bake_view(device),
+                    size.0,
+                    size.1,
+                    Color::TRANSPARENT,
+                )?;
+                if let Some(matrix) = plane.warp(group.rect) {
+                    warp.run(gpu, bank, &matrix);
+                    filtered[index] = Some(bank.handle);
+                }
+                continue;
+            }
+            let pipelines = pipelines.get_or_insert_with(|| Pipelines::new(device));
             let (width, height) = group.size();
             let bank = ensure_bank(&mut banks[index], raster, device, width, height);
 
@@ -1179,23 +1245,54 @@ fn plan_chain(width: u32, height: u32, plan: &Decimation, out: &mut Vec<PlannedP
     }
 }
 
+fn fits_sides((width, height): (u32, u32)) -> bool {
+    width > 0 && height > 0 && width <= MAX_FILTER_DIMENSION && height <= MAX_FILTER_DIMENSION
+}
+
+fn area((width, height): (u32, u32)) -> u64 {
+    u64::from(width) * u64::from(height)
+}
+
 fn ensure_bank<'bank>(
-    slot: &'bank mut Option<Bank>,
+    slot: &'bank mut Option<Baked>,
     raster: &mut Raster,
     device: &wgpu::Device,
     width: u32,
     height: u32,
 ) -> &'bank mut Bank {
-    if !slot
-        .as_ref()
-        .is_some_and(|bank| bank.width == width && bank.height == height)
-    {
+    if !matches!(slot, Some(Baked::Blur(bank)) if bank.width == width && bank.height == height) {
         if let Some(stale) = slot.take() {
-            raster.bind_texture(&stale.handle, None);
+            raster.bind_texture(stale.handle(), None);
         }
-        *slot = Some(Bank::new(raster, device, width, height));
+        *slot = Some(Baked::Blur(Box::new(Bank::new(
+            raster, device, width, height,
+        ))));
     }
-    slot.as_mut().expect("the bank was just ensured")
+    let Some(Baked::Blur(bank)) = slot else {
+        unreachable!("the blur bank was just ensured");
+    };
+    bank
+}
+
+fn ensure_warp_bank<'bank>(
+    slot: &'bank mut Option<Baked>,
+    raster: &mut Raster,
+    device: &wgpu::Device,
+    bake: (u32, u32),
+    output: (u32, u32),
+) -> &'bank mut super::warp::Bank {
+    if !matches!(slot, Some(Baked::Warp(bank)) if bank.fits(bake, output)) {
+        if let Some(stale) = slot.take() {
+            raster.bind_texture(stale.handle(), None);
+        }
+        *slot = Some(Baked::Warp(Box::new(super::warp::Bank::new(
+            raster, device, bake, output,
+        ))));
+    }
+    let Some(Baked::Warp(bank)) = slot else {
+        unreachable!("the warp bank was just ensured");
+    };
+    bank
 }
 
 #[cfg(test)]
@@ -1207,6 +1304,13 @@ mod tests {
         aligned_uniform_stride, decimate, kernel, level_size, plan_chain, reading,
     };
     use crate::render::image::ImageDescriptor;
+
+    fn blur_bank<'bank>(slot: Option<&'bank super::Baked>, what: &str) -> &'bank super::Bank {
+        match slot {
+            Some(super::Baked::Blur(bank)) => bank,
+            _ => panic!("{what}"),
+        }
+    }
 
     const fn at(scroll_generation: u64, animation_now: Option<f64>) -> Readings {
         Readings {
@@ -1400,6 +1504,52 @@ mod tests {
             reading(&plain, scrolled(9)),
             reading(&plain, scrolled(10)),
             "which a range no curve moves does not read",
+        );
+    }
+
+    #[test]
+    fn a_plane_with_inner_motion_is_never_admitted_and_pays_for_both_textures() {
+        use crate::kurbo::Rect;
+        use crate::paint::compose::FilterGroup;
+        use crate::paint::plane::PlaneWarp;
+
+        let plane = |inner_motion: bool, side: f64| {
+            let mut group = FilterGroup::with_plane(
+                Rect::new(0.0, 0.0, side, side),
+                None,
+                PlaneWarp {
+                    map: euclid::default::Transform3D::identity(),
+                    fit: None,
+                    zoom: 1.0,
+                    texels: Rect::new(0.0, 0.0, side, side),
+                    inner_motion,
+                },
+            );
+            group.inner_chains = true;
+            group
+        };
+        let mut textures = FilterTextures::default();
+        textures.plan(&[plane(true, 64.0), plane(false, 64.0)]);
+        assert_eq!(
+            textures.admitted,
+            [false, true],
+            "a scroll node fixed at zero keeps inner_chains and is admitted; a movable one is not",
+        );
+        let fixed = plane(false, 64.0);
+        assert_ne!(
+            reading(&fixed, at(9, None)),
+            reading(&fixed, at(10, None)),
+            "and the admitted one still re-bakes on the scroll generation",
+        );
+
+        let half = f64::from(MAX_FILTER_DIMENSION) / 2.0;
+        textures.plan(&[FilterGroup::new(1.0, Rect::new(0.0, 0.0, half, half), None)]);
+        assert_eq!(textures.admitted, [true], "one texture of this size fits");
+        textures.plan(&[plane(false, half)]);
+        assert_eq!(
+            textures.admitted,
+            [false],
+            "a plane pays for its bake and its output",
         );
     }
 
@@ -1767,7 +1917,7 @@ mod tests {
             .expect("prepare big blur")[0]
             .expect("baked handle");
         assert_eq!(filters.banks.len(), 1);
-        let bank = filters.banks[0].as_ref().expect("bank allocated");
+        let bank = blur_bank(filters.banks[0].as_ref(), "bank allocated");
         assert!(bank.target.is_some());
         assert!(bank.levels.len() > 1);
         assert!(bank.pong.is_some());
@@ -1788,7 +1938,7 @@ mod tests {
             .expect("cache hit")[0]
             .expect("cached output handle stays valid");
         assert_eq!(cached_handle, handle);
-        let bank = filters.banks[0].as_ref().expect("bank stays resident");
+        let bank = blur_bank(filters.banks[0].as_ref(), "bank stays resident");
         assert!(bank.target.is_none());
         assert_eq!(bank.levels.len(), 0);
         assert!(bank.pong.is_none());
@@ -1808,7 +1958,7 @@ mod tests {
                 Color::WHITE,
             )
             .expect("prepare small blur");
-        let bank = filters.banks[0].as_ref().expect("bank stays resident");
+        let bank = blur_bank(filters.banks[0].as_ref(), "bank stays resident");
         assert_eq!(bank.levels.len(), 1);
         assert!(bank.pong.is_none());
     }
@@ -1872,8 +2022,8 @@ mod tests {
                 Color::WHITE,
             )
             .expect("partial re-bake");
-        let static_bank = filters.banks[0].as_ref().expect("static bank kept");
-        let animating_bank = filters.banks[1].as_ref().expect("animating bank kept");
+        let static_bank = blur_bank(filters.banks[0].as_ref(), "static bank kept");
+        let animating_bank = blur_bank(filters.banks[1].as_ref(), "animating bank kept");
         assert!(static_bank.target.is_none());
         assert_eq!(static_bank.levels.len(), 0);
         assert!(static_bank.pong.is_none());

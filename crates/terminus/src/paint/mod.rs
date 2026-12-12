@@ -21,6 +21,7 @@ pub(crate) mod filters;
 pub(crate) mod highlight;
 pub(crate) mod mask;
 pub(crate) mod painter;
+pub(crate) mod plane;
 mod shadow;
 pub(crate) mod shape;
 pub(crate) mod svg;

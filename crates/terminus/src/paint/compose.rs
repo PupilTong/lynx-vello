@@ -30,6 +30,13 @@
 //! fallback and the backdrop once, after the filter, and never lies inside
 //! a range.
 //!
+//! A projective plane ([`crate::paint::plane`]) is a third kind of the same
+//! bracket. Its ops are recorded in the plane's own coordinates, so they are
+//! never drawn under their op's map alone: with a texture the warped texture
+//! replaces them, and without one they replay under the op's map times the
+//! plane's three-corner affine fit, composed with the fit of every plane
+//! around it. A plane whose fit does not exist draws nothing.
+//!
 //! A scroll container with `overscroll-behavior: circular` shows the end of
 //! its scrolling area followed by its start while its scrollport straddles
 //! the seam, but the fragments hold the content once. So the ops riding the
@@ -46,6 +53,7 @@ use smallvec::SmallVec;
 
 use crate::kurbo::{Affine, BezPath, Point, Rect, Shape, Size};
 use crate::paint::display_list::{DisplayList, ImagePaint, ImageRef, Paint, Texture, may_reach};
+use crate::paint::plane::PlaneWarp;
 use crate::paint::shape::{BoxShape, with_shape};
 use crate::peniko::{BlendMode, Extend, Fill, ImageQuality, ImageSampler};
 use crate::render::fragment_textures::{
@@ -57,7 +65,7 @@ use crate::render::image::{
 use crate::render::picture::PictureKey;
 use crate::visual::anchored::AnchoredSlot;
 use crate::visual::space::{self, SeamPass, Space, SpaceSamples};
-use crate::visual::{AnimationSamples, AnimationSlot};
+use crate::visual::{AnimationSamples, AnimationSlot, ScrollSlot};
 
 #[derive(Debug)]
 pub(crate) enum CapturedShape {
@@ -354,6 +362,7 @@ fn encode_textured(
 
 struct RangeScan {
     scrolls: bool,
+    unheld: bool,
     animations: bool,
     pictures: Range<u32>,
     open_pushes: u32,
@@ -423,6 +432,24 @@ impl ComposeOp {
     }
 }
 
+fn unheld_by_plane(
+    spaces: &[Space],
+    scroll_slots: &[ScrollSlot],
+    op: Option<u32>,
+    own: Option<u32>,
+) -> bool {
+    let unheld = |node: Space| match node.kind {
+        space::SpaceKind::Scroll(slot) => !scroll_slots[slot as usize].is_fixed_at_zero(),
+        space::SpaceKind::Sticky(_)
+        | space::SpaceKind::Anchored(_)
+        | space::SpaceKind::AnchoredVisibility(_) => true,
+        space::SpaceKind::Animation(_) => false,
+    };
+    let common = space::common_ancestor(spaces, op, own);
+    space::path_below(spaces, op, common).any(unheld)
+        || space::path_below(spaces, own, common).any(unheld)
+}
+
 fn differs(
     spaces: &[Space],
     a: Option<u32>,
@@ -458,6 +485,13 @@ pub(crate) struct Backdrop {
 }
 
 #[derive(Debug)]
+pub(crate) enum GroupKind {
+    Blur,
+    Backdrop(Backdrop),
+    Plane(PlaneWarp),
+}
+
+#[derive(Debug)]
 pub struct FilterGroup {
     pub sigma: f32,
     pub rect: Rect,
@@ -467,7 +501,7 @@ pub struct FilterGroup {
     pub(crate) inner_animations: bool,
     pub(crate) pictures: Range<u32>,
     pub(crate) parent: Option<u32>,
-    pub(crate) backdrop: Option<Backdrop>,
+    pub(crate) kind: GroupKind,
 }
 
 impl FilterGroup {
@@ -481,7 +515,7 @@ impl FilterGroup {
             inner_animations: false,
             pictures: 0..0,
             parent: None,
-            backdrop: None,
+            kind: GroupKind::Blur,
         }
     }
 
@@ -492,20 +526,45 @@ impl FilterGroup {
         backdrop: Backdrop,
     ) -> Self {
         Self {
-            backdrop: Some(backdrop),
+            kind: GroupKind::Backdrop(backdrop),
             ..Self::new(sigma, rect, space)
+        }
+    }
+
+    pub(crate) fn with_plane(rect: Rect, space: Option<u32>, plane: PlaneWarp) -> Self {
+        Self {
+            kind: GroupKind::Plane(plane),
+            ..Self::new(0.0, rect, space)
+        }
+    }
+
+    pub(crate) fn backdrop(&self) -> Option<&Backdrop> {
+        match &self.kind {
+            GroupKind::Backdrop(backdrop) => Some(backdrop),
+            GroupKind::Blur | GroupKind::Plane(_) => None,
+        }
+    }
+
+    pub(crate) fn plane(&self) -> Option<&PlaneWarp> {
+        match &self.kind {
+            GroupKind::Plane(plane) => Some(plane),
+            GroupKind::Blur | GroupKind::Backdrop(_) => None,
         }
     }
 
     #[must_use]
     pub fn is_backdrop(&self) -> bool {
-        self.backdrop.is_some()
+        self.backdrop().is_some()
+    }
+
+    #[must_use]
+    pub fn is_plane(&self) -> bool {
+        self.plane().is_some()
     }
 
     #[must_use]
     pub fn reads_canvas(&self) -> bool {
-        self.backdrop
-            .as_ref()
+        self.backdrop()
             .is_some_and(|backdrop| backdrop.root == BackdropRoot::Document)
     }
 
@@ -670,7 +729,7 @@ impl ComposeAssembly {
         anchored: &[AnchoredSlot],
     ) -> bool {
         self.seal_fragment();
-        let Some(root) = entry.backdrop.as_ref().map(|backdrop| backdrop.root) else {
+        let Some(root) = entry.backdrop().map(|backdrop| backdrop.root) else {
             debug_assert!(false, "push_backdrop is only called with a backdrop entry");
             return false;
         };
@@ -682,7 +741,7 @@ impl ComposeAssembly {
             ops.end as usize <= self.program.len(),
             "a backdrop's range ends at or before the op that draws it",
         );
-        let scan = self.scan_range(&ops, entry.space, spaces, slots, anchored);
+        let scan = self.scan_range(&ops, entry.space, (spaces, None), slots, anchored);
         let index =
             u32::try_from(self.filter_groups.len()).expect("a frame cannot hold 2^32 filters");
         entry.parent = self.open_filter;
@@ -690,7 +749,7 @@ impl ComposeAssembly {
         entry.inner_chains = scan.scrolls;
         entry.inner_animations = scan.animations;
         entry.pictures = scan.pictures;
-        if let Some(backdrop) = entry.backdrop.as_mut() {
+        if let GroupKind::Backdrop(backdrop) = &mut entry.kind {
             backdrop.open_pushes = scan.open_pushes;
         }
         self.filter_groups.push(entry);
@@ -702,11 +761,12 @@ impl ComposeAssembly {
         &self,
         ops: &Range<u32>,
         own: Option<u32>,
-        spaces: &[Space],
+        (spaces, plane): (&[Space], Option<&[ScrollSlot]>),
         slots: &[AnimationSlot],
         anchored: &[AnchoredSlot],
     ) -> RangeScan {
         let mut scrolls = false;
+        let mut unheld = false;
         let mut animations = false;
         let mut pictures = 0..0;
         let mut depth = 0_i64;
@@ -728,11 +788,17 @@ impl ComposeAssembly {
                     || differs(spaces, op, own, space::nearest_sticky)
                     || differs(spaces, op, own, space::nearest_anchored);
                 animations |= space::sampled_against(spaces, slots, anchored, op, own);
+                if let Some(scroll_slots) = plane
+                    && !unheld
+                {
+                    unheld = unheld_by_plane(spaces, scroll_slots, op, own);
+                }
             }
         }
         debug_assert!(depth >= 0, "a range pops a layer it never pushed");
         RangeScan {
             scrolls,
+            unheld,
             animations,
             pictures,
             open_pushes: u32::try_from(depth.max(0)).expect("a frame cannot nest 2^32 layers"),
@@ -741,7 +807,7 @@ impl ComposeAssembly {
 
     pub(crate) fn pop_filter(
         &mut self,
-        spaces: &[Space],
+        (spaces, scroll_slots): (&[Space], &[ScrollSlot]),
         slots: &[AnimationSlot],
         anchored: &[AnchoredSlot],
     ) {
@@ -751,13 +817,22 @@ impl ComposeAssembly {
             return;
         };
         let end = u32::try_from(self.program.len()).expect("a frame cannot hold 2^32 program ops");
-        let (own, parent, start) = {
+        let (own, parent, start, plane) = {
             let group = &mut self.filter_groups[index as usize];
             group.ops.end = end;
-            (group.space, group.parent, group.ops.start)
+            (group.space, group.parent, group.ops.start, group.is_plane())
         };
-        let scan = self.scan_range(&(start..end), own, spaces, slots, anchored);
+        let scan = self.scan_range(
+            &(start..end),
+            own,
+            (spaces, plane.then_some(scroll_slots)),
+            slots,
+            anchored,
+        );
         let group = &mut self.filter_groups[index as usize];
+        if let GroupKind::Plane(warp) = &mut group.kind {
+            warp.inner_motion = scan.unheld;
+        }
         group.inner_chains = scan.scrolls;
         group.inner_animations = scan.animations;
         group.pictures = scan.pictures;
@@ -851,6 +926,7 @@ pub(crate) enum ReplayTarget {
     Bake {
         entry: Option<u32>,
         origin: (f64, f64),
+        zoom: f64,
         size: (u32, u32),
     },
 }
@@ -863,7 +939,12 @@ impl ReplayTarget {
     ) -> R {
         match self {
             Self::Frame { .. } => body(&samples.device_cached()),
-            Self::Bake { entry, origin, .. } => body(&samples.bake_map(entry, origin)),
+            Self::Bake {
+                entry,
+                origin,
+                zoom,
+                ..
+            } => body(&samples.bake_map(entry, origin, zoom)),
         }
     }
 
@@ -1080,6 +1161,10 @@ pub(crate) struct Tables<'a> {
     pub(crate) samples: &'a AnimationSamples,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one match over the op kinds, each arm the op's whole replay"
+)]
 pub(crate) fn replay_ops(
     scene: &mut DisplayList,
     tables: Tables<'_>,
@@ -1105,31 +1190,36 @@ pub(crate) fn replay_ops(
     let mut index = ops.start.min(end);
     let mut reach: SmallVec<[Rect; 16]> = SmallVec::new();
     reach.push(visible);
+    let mut fits: SmallVec<[(usize, Affine); 2]> = SmallVec::new();
     while index < end {
         let within = *reach
             .last()
             .expect("the target's own rectangle is never popped");
+        let fit = fits.last().map(|&(_, fit)| fit);
+        let map = |space: Option<u32>| match fit {
+            None => device_transform(space),
+            Some(fit) => device_transform(space) * fit,
+        };
         match &program[index] {
             ComposeOp::Fragment {
                 index: fragment,
                 space,
             } if draws(*space) => {
-                replay_fragment(
-                    scene,
-                    tables,
-                    *fragment as usize,
-                    device_transform(*space),
-                    within,
-                );
+                replay_fragment(scene, tables, *fragment as usize, map(*space), within);
             }
-            ComposeOp::Fragment { .. } | ComposeOp::PopFilter => {}
+            ComposeOp::Fragment { .. } => {}
+            ComposeOp::PopFilter => {
+                if fits.last().is_some_and(|&(closes, _)| closes == index) {
+                    fits.pop();
+                }
+            }
             op @ ComposeOp::Push {
                 transform,
                 shape,
                 space,
                 ..
             } => {
-                let transform = device_transform(*space) * *transform;
+                let transform = map(*space) * *transform;
                 let bounds = shape.bounding_box();
                 if !may_reach(bounds, transform, within)
                     && let Some(pop) = matching_pop(program, index, end)
@@ -1141,14 +1231,14 @@ pub(crate) fn replay_ops(
                 encode_push(scene, op, transform, samples);
             }
             ComposeOp::Image { index: draw, space } => {
-                let transform = device_transform(*space);
+                let transform = map(*space);
                 let image = &image_draws[*draw as usize];
                 if draws(*space) && image.area.reaches(transform * image.transform, within) {
                     encode_draw(scene, image_draws, images, *draw, transform);
                 }
             }
             ComposeOp::Vector { index: draw, space } => {
-                let transform = device_transform(*space);
+                let transform = map(*space);
                 let vector = &vector_draws[*draw as usize];
                 if draws(*space) && vector.area.reaches(transform * vector.transform, within) {
                     encode_vector(scene, vector_draws, vectors, *draw, transform);
@@ -1164,24 +1254,30 @@ pub(crate) fn replay_ops(
                 let group_index = *group as usize;
                 let group = &filter_groups[group_index];
                 if let Some(&Some(texture)) = filtered.get(group_index) {
-                    if draws(group.space)
-                        && reaches_filtered(group, texture, device_transform, within)
-                    {
-                        draw_filtered(scene, group, texture, spaces, device_transform);
+                    if draws(group.space) && reaches_filtered(group, texture, &map, within) {
+                        draw_filtered(scene, group, texture, spaces, &map);
                     }
                     index = group.ops.end as usize;
                     continue;
+                }
+                if let Some(plane) = group.plane() {
+                    let Some(own) = plane.fit else {
+                        index = group.ops.end as usize;
+                        continue;
+                    };
+                    let fit = fit.map_or(own, |outer| outer * own);
+                    fits.push((group.ops.end as usize, fit));
                 }
             }
             ComposeOp::PushBackdrop { index: slot } => {
                 let slot = *slot as usize;
                 let entry = &filter_groups[slot];
                 if let (Some(&Some(texture)), Some(backdrop)) =
-                    (filtered.get(slot), &entry.backdrop)
+                    (filtered.get(slot), entry.backdrop())
                     && draws(entry.space)
                 {
                     let animated = space::nearest_animation(spaces, entry.space).is_some();
-                    draw_backdrop(scene, entry, backdrop, texture, animated, device_transform);
+                    draw_backdrop(scene, entry, backdrop, texture, animated, &map);
                 }
             }
         }
@@ -1360,6 +1456,8 @@ fn reaches_filtered(
     )
 }
 
+const UNSCALED_TOLERANCE: f64 = 1e-9;
+
 fn draw_filtered(
     scene: &mut DisplayList,
     group: &FilterGroup,
@@ -1367,7 +1465,12 @@ fn draw_filtered(
     spaces: &[Space],
     device_transform: &dyn Fn(Option<u32>) -> Affine,
 ) {
-    let quality = if space::nearest_animation(spaces, group.space).is_none() {
+    let placed = device_transform(group.space);
+    let [a, b, c, d, _, _] = placed.as_coeffs();
+    let unscaled = [a - 1.0, b, c, d - 1.0]
+        .iter()
+        .all(|entry| entry.abs() <= UNSCALED_TOLERANCE);
+    let quality = if unscaled && space::nearest_animation(spaces, group.space).is_none() {
         ImageQuality::Low
     } else {
         ImageQuality::Medium
@@ -1375,7 +1478,7 @@ fn draw_filtered(
     let (width, height) = texture.size();
     scene.fill_paint(
         Fill::NonZero,
-        device_transform(group.space) * Affine::translate((group.rect.x0, group.rect.y0)),
+        placed * Affine::translate((group.rect.x0, group.rect.y0)),
         Paint::texture(
             texture,
             ImageSampler {
@@ -1515,8 +1618,8 @@ mod tests {
         assembly.push_op(push(None));
         let inner = assembly.push_filter(group(None));
         assembly.push_op(push(None));
-        assembly.pop_filter(&SPACES, &slots(true), &[]);
-        assembly.pop_filter(&SPACES, &slots(true), &[]);
+        assembly.pop_filter((&SPACES, &[]), &slots(true), &[]);
+        assembly.pop_filter((&SPACES, &[]), &slots(true), &[]);
         let finished = assembly.finish();
 
         assert_eq!((outer, inner), (0, 1), "groups are numbered in push order");
@@ -1550,25 +1653,25 @@ mod tests {
         let mut same = assembly();
         same.push_filter(group(SCROLLED));
         same.push_op(push(SCROLLED));
-        same.pop_filter(&SPACES, &slots(true), &[]);
+        same.pop_filter((&SPACES, &[]), &slots(true), &[]);
         assert!(!same.finish().filter_groups[0].inner_chains);
 
         let mut differing = assembly();
         differing.push_filter(group(None));
         differing.push_op(push(SCROLLED));
-        differing.pop_filter(&SPACES, &slots(true), &[]);
+        differing.pop_filter((&SPACES, &[]), &slots(true), &[]);
         assert!(differing.finish().filter_groups[0].inner_chains);
 
         let mut reverse = assembly();
         reverse.push_filter(group(SCROLLED));
         reverse.push_op(push(None));
-        reverse.pop_filter(&SPACES, &slots(true), &[]);
+        reverse.pop_filter((&SPACES, &[]), &slots(true), &[]);
         assert!(reverse.finish().filter_groups[0].inner_chains);
 
         let mut animated = assembly();
         animated.push_filter(group(None));
         animated.push_op(push(ANIMATED));
-        animated.pop_filter(&SPACES, &slots(true), &[]);
+        animated.pop_filter((&SPACES, &[]), &slots(true), &[]);
         assert!(!animated.finish().filter_groups[0].inner_chains);
     }
 
@@ -1830,6 +1933,133 @@ mod tests {
         );
     }
 
+    fn plane_group(fit: Option<Affine>, ops: Range<u32>) -> FilterGroup {
+        let mut group = FilterGroup::with_plane(
+            Rect::new(0.0, 0.0, 8.0, 8.0),
+            None,
+            PlaneWarp {
+                map: euclid::default::Transform3D::identity(),
+                fit,
+                zoom: 1.0,
+                texels: Rect::new(-1.0, -1.0, 9.0, 9.0),
+                inner_motion: false,
+            },
+        );
+        group.ops = ops;
+        group
+    }
+
+    #[test]
+    fn a_plane_counts_a_scroll_node_fixed_at_zero_as_a_chain_but_not_as_motion() {
+        let spaces = [
+            Space {
+                parent: None,
+                kind: crate::visual::SpaceKind::Scroll(0),
+            },
+            Space {
+                parent: None,
+                kind: crate::visual::SpaceKind::Scroll(1),
+            },
+        ];
+        let fixed = crate::visual::ScrollSlot {
+            circular: crate::scroll::ScrollAxes::NONE,
+            max_offset: Vector2D::zero(),
+            ..circular_slot()
+        };
+        let movable = crate::visual::ScrollSlot {
+            circular: crate::scroll::ScrollAxes::NONE,
+            ..circular_slot()
+        };
+        assert!(fixed.is_fixed_at_zero() && !movable.is_fixed_at_zero());
+        let scroll_slots = [fixed, movable];
+        for (inside, moves) in [(Some(0), false), (Some(1), true)] {
+            let mut assembly = assembly();
+            assembly.push_filter(plane_group(Some(Affine::IDENTITY), 0..0));
+            assembly.push_op(push(inside));
+            assembly.pop_filter((&spaces, &scroll_slots), &slots(false), &[]);
+            let mut blur = assembly.finish().filter_groups;
+            let group = blur.remove(0);
+            assert!(
+                group.inner_chains,
+                "{inside:?}: any scroll node re-bakes on the scroll generation",
+            );
+            assert_eq!(
+                group.plane().map(|warp| warp.inner_motion),
+                Some(moves),
+                "{inside:?}: only a movable one keeps the plane from baking",
+            );
+        }
+    }
+
+    #[test]
+    fn a_plane_without_a_texture_replays_under_its_fit_composed_with_the_planes_around_it() {
+        let outer = Affine::new([0.5, 0.1, -0.2, 0.9, 3.0, 4.0]);
+        let inner = Affine::new([1.2, 0.0, 0.3, 0.7, -1.0, 2.0]);
+        let fragment_op = ComposeOp::Fragment {
+            index: 0,
+            space: None,
+        };
+        let one = [
+            ComposeOp::PushFilter { index: 0 },
+            ComposeOp::Fragment {
+                index: 0,
+                space: None,
+            },
+            ComposeOp::PopFilter,
+            fragment_op,
+        ];
+        let groups = [plane_group(Some(outer), 1..2)];
+        let mut expected = DisplayList::default();
+        expected.append_visible(&fragment(), outer, EVERYWHERE);
+        expected.append_visible(&fragment(), Affine::IDENTITY, EVERYWHERE);
+        for filtered in [&[][..], &[None][..]] {
+            let replayed = replay_program(&one, &groups, filtered);
+            crate::paint::equivalence::assert_scenes_identical(&replayed, &expected);
+        }
+
+        let nested = [
+            ComposeOp::PushFilter { index: 0 },
+            ComposeOp::PushFilter { index: 1 },
+            ComposeOp::Fragment {
+                index: 0,
+                space: None,
+            },
+            ComposeOp::PopFilter,
+            ComposeOp::Fragment {
+                index: 0,
+                space: None,
+            },
+            ComposeOp::PopFilter,
+        ];
+        let groups = [
+            plane_group(Some(outer), 1..5),
+            plane_group(Some(inner), 2..3),
+        ];
+        let mut expected = DisplayList::default();
+        expected.append_visible(&fragment(), outer * inner, EVERYWHERE);
+        expected.append_visible(&fragment(), outer, EVERYWHERE);
+        crate::paint::equivalence::assert_scenes_identical(
+            &replay_program(&nested, &groups, &[]),
+            &expected,
+        );
+    }
+
+    #[test]
+    fn a_plane_with_no_fit_draws_nothing_without_a_texture_and_its_warp_with_one() {
+        let program = [
+            ComposeOp::PushFilter { index: 0 },
+            ComposeOp::Fragment {
+                index: 0,
+                space: None,
+            },
+            ComposeOp::PopFilter,
+        ];
+        let groups = [plane_group(None, 1..2)];
+        assert_eq!(replay_program(&program, &groups, &[None]).len(), 0);
+        let warped = replay_program(&program, &groups, &[Some(texture(8, 8))]);
+        assert_eq!(warped.image_draws(), 1, "the warped texture, once");
+    }
+
     fn backdrop_entry(space: Option<u32>) -> FilterGroup {
         backdrop_entry_in(space, BackdropRoot::Document)
     }
@@ -1883,7 +2113,7 @@ mod tests {
             !entry.samples_animations(),
             "and none on another animation node",
         );
-        let backdrop = entry.backdrop.as_ref().expect("a backdrop entry");
+        let backdrop = entry.backdrop().expect("a backdrop entry");
         assert_eq!(
             backdrop.open_pushes, 1,
             "two pushes and one pop leave one layer open",
@@ -1923,7 +2153,7 @@ mod tests {
                 blur.push_filter(FilterGroup::new(2.0, Rect::new(0.0, 0.0, 8.0, 8.0), space));
                 blur.push_op(push(op));
                 blur.push_op(ComposeOp::Pop);
-                blur.pop_filter(&SPACES, &slots, &[]);
+                blur.pop_filter((&SPACES, &[]), &slots, &[]);
                 assert_eq!(
                     blur.finish().filter_groups[0].samples_animations(),
                     expected,
@@ -2018,7 +2248,10 @@ mod tests {
         let with_passes = {
             let mut entry = backdrop_entry(None);
             entry.ops = 0..1;
-            entry.backdrop.as_mut().expect("a backdrop").after = crate::paint::filters::passes(
+            let GroupKind::Backdrop(backdrop) = &mut entry.kind else {
+                panic!("a backdrop");
+            };
+            backdrop.after = crate::paint::filters::passes(
                 &[stylo::values::computed::effects::Filter::Brightness(
                     stylo::values::generics::NonNegative(0.5),
                 )],
@@ -2045,8 +2278,8 @@ mod tests {
         let mut assembly = assembly();
         assembly.push_filter(group(None));
         assembly.push_filter(group(SCROLLED));
-        assembly.pop_filter(&SPACES, &slots(true), &[]);
-        assembly.pop_filter(&SPACES, &slots(true), &[]);
+        assembly.pop_filter((&SPACES, &[]), &slots(true), &[]);
+        assembly.pop_filter((&SPACES, &[]), &slots(true), &[]);
         let finished = assembly.finish();
         assert!(
             finished.filter_groups[0].inner_chains,
@@ -2065,7 +2298,7 @@ mod tests {
             assert!(assembly.push_backdrop(backdrop_entry(None), end, &SPACES, &slots(true), &[]));
             assembly.push_op(push(None));
             assembly.push_op(ComposeOp::Pop);
-            assembly.pop_filter(&SPACES, &slots(true), &[]);
+            assembly.pop_filter((&SPACES, &[]), &slots(true), &[]);
             let finished = assembly.finish();
             let [blur, backdrop] = &finished.filter_groups[..] else {
                 panic!("a blur group and a backdrop");
