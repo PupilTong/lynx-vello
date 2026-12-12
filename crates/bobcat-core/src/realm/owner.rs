@@ -24,6 +24,10 @@
 //! A request for `lynx:<name>` never reaches the host: it is completed from
 //! the bytecode the view's outbox carries.
 //!
+//! A root module that finished is reported fulfilled before it is marked
+//! booted, so a page, which keeps the outcome and the report it owes as one
+//! state, has the outcome when the mark arrives.
+//!
 //! Each report goes through a latch of its own on the lifetime, so one end
 //! is one report and a panic after it is still reported. A panic that
 //! unwinds an owner's own task or a whole engine thread is not reported
@@ -87,7 +91,7 @@ pub(crate) trait RealmOwner: Sized + 'static {
 
     fn mark_booted(&self);
 
-    fn on_booted(&self) {}
+    fn boot_fulfilled(&self) {}
 
     const BOOT_REJECTION: Option<(Scene, Option<&'static str>)>;
 
@@ -224,8 +228,8 @@ fn epilogue<O: RealmOwner>(owner: &Rc<O>, realm: &mut O::Realm, js: &mut ScriptR
         match O::core(realm).engine.module_finished() {
             Ok(false) => {}
             Ok(true) => {
+                owner.boot_fulfilled();
                 owner.mark_booted();
-                owner.on_booted();
             }
             Err(error) => {
                 owner.mark_booted();

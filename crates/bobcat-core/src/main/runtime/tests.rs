@@ -1,6 +1,7 @@
 use terminus::link::Point2D;
 use tokio::sync::mpsc;
 
+use super::commit_policy::CommitHold;
 use super::*;
 use crate::background::{WorkerCommand, WorkerEvent, WorkerPayload};
 use crate::esm::build_main_runtime;
@@ -6428,9 +6429,9 @@ fn an_svg_load_no_listener_hears_lays_nothing_out_while_its_commit_is_held() {
             "app:///unheard-svg.js",
         )
         .expect("main-thread script");
-    let _ = runtime.settle_entry(false);
+    let _ = runtime.settle_entry(&js_runtime);
 
-    runtime.begin_entry(true);
+    runtime.begin_entry(true, &js_runtime);
     runtime.apply_image_events(&[terminus::link::ImageEvent::parse_document(
         Arc::from("app:///a.svg"),
         br#"<svg xmlns="http://www.w3.org/2000/svg" width="30" height="15"/>"#,
@@ -6438,19 +6439,22 @@ fn an_svg_load_no_listener_hears_lays_nothing_out_while_its_commit_is_held() {
     )]);
     assert!(
         runtime
-            .settle_entry(true)
+            .settle_entry(&js_runtime)
             .contains(Deliveries::COMPONENT_EVENTS)
     );
-    assert_eq!(elements.slot.borrow().hold, CommitHold::Held);
+    assert_eq!(
+        elements.slot.borrow().commit_policy.hold(),
+        CommitHold::Held
+    );
 
-    runtime.begin_entry(true);
+    runtime.begin_entry(true, &js_runtime);
     assert!(
         runtime
             .dispatch_component_events(&mut js_runtime)
             .is_empty()
     );
     assert_eq!(
-        elements.slot.borrow().hold,
+        elements.slot.borrow().commit_policy.hold(),
         CommitHold::HeldLayoutOwed,
         "no listener receives the box a `load` carries, so its delivery laid nothing out"
     );
@@ -6646,7 +6650,7 @@ fn an_animated_image_plays_its_own_picture_through_the_realm() {
             "app:///animated-image.js",
         )
         .expect("main-thread script");
-    let _ = runtime.settle_entry(false);
+    let _ = runtime.settle_entry(&js_runtime);
     assert!(
         playback_notices(&mut far.0.notices).is_empty(),
         "nothing loaded"
@@ -6658,7 +6662,7 @@ fn an_animated_image_plays_its_own_picture_through_the_realm() {
         height: IMAGE_PIXELS.1,
         animated: true,
     }]);
-    let _ = runtime.settle_entry(false);
+    let _ = runtime.settle_entry(&js_runtime);
     let requests = playback_notices(&mut far.0.notices);
     let [
         PlaybackRequest::Play {
@@ -6731,7 +6735,7 @@ fn an_animated_image_plays_its_own_picture_through_the_realm() {
         &mut runtime,
         "0:Animation restarted.|0:Animation paused.|0:Animation resumed.|0:Animation stopped.",
     );
-    let _ = runtime.settle_entry(false);
+    let _ = runtime.settle_entry(&js_runtime);
     assert_eq!(
         playback_notices(&mut far.0.notices),
         [
@@ -6792,7 +6796,7 @@ fn a_video_opens_reports_and_answers_its_methods_through_the_realm() {
             "app:///video.js",
         )
         .expect("main-thread script");
-    let _ = runtime.settle_entry(false);
+    let _ = runtime.settle_entry(&js_runtime);
     let requests = playback_notices(&mut far.0.notices);
     let [
         PlaybackRequest::Open {
@@ -6862,7 +6866,7 @@ fn a_video_opens_reports_and_answers_its_methods_through_the_realm() {
         &mut runtime,
         r#"play:0:{"success":true}|pause:0:{"success":true}|stop:3:undefined|empty:8"#,
     );
-    let _ = runtime.settle_entry(false);
+    let _ = runtime.settle_entry(&js_runtime);
     assert_eq!(
         playback_notices(&mut far.0.notices),
         [MediaCommand::Play, MediaCommand::Pause]
@@ -13530,7 +13534,7 @@ fn the_painter_names_route_pointer_state_only_for_a_rule_or_a_boundary_listener(
             "app:///names.js",
         )
         .expect("main-thread script");
-    let _ = runtime.settle_entry(false);
+    let _ = runtime.settle_entry(&js_runtime);
     let routed = |names: &mut PublishedNames| {
         [crate::link::ACTIVE_ROUTE, crate::link::BOUNDARY_ROUTE].map(|name| names.contains(name))
     };
@@ -13549,7 +13553,7 @@ fn the_painter_names_route_pointer_state_only_for_a_rule_or_a_boundary_listener(
         runtime
             .evaluate_module(&mut js_runtime, &source, "app:///step.mjs", "a step")
             .expect("the step runs");
-        let _ = runtime.settle_entry(false);
+        let _ = runtime.settle_entry(&js_runtime);
     };
     step("__AddEventListener(page, 'mouseleave', globalThis.listener, {});");
     assert_eq!(routed(&mut names), [false, true]);
@@ -13876,7 +13880,7 @@ fn a_document_created_after_activation_is_observed() {
     assert!(elements.tree().is_observed());
     let (reply, answer) = std::sync::mpsc::channel();
     runtime.observer_sync(reply);
-    let _ = runtime.settle_entry(false);
+    let _ = runtime.settle_entry(&js);
     assert!(
         answer
             .recv_timeout(std::time::Duration::from_secs(30))

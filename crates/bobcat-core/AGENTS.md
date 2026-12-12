@@ -66,11 +66,12 @@ the messages it receives and its loop (`docs/accessibility.md`).
 - [Resource protocol, stylesheets and ESM loading](docs/resource-protocol.md) —
   the resource protocol, stylesheets and ESM loading (`esm.rs`).
 - [Realm, document and boot](docs/realm-boot.md) — the realm (`open_realm`), the
-  document, boot and the code cache (`code_cache.rs`).
+  document, boot, the boot report (`main/boot_report.rs`) and the code cache
+  (`code_cache.rs`).
 - [Painter, frames, pacing and images](docs/painter.md) — the `Painter`, frames,
   pacing and images, the commit image reports hold for the painter's next
-  frame post, and the placeholder canvases' presenter
-  (`paint/canvas_pictures.rs`).
+  frame post (`main/runtime/commit_policy.rs`, `paint/frame_posts.rs`), and
+  the placeholder canvases' presenter (`paint/canvas_pictures.rs`).
 - [Workers, the BTS and cross-thread messages](docs/workers.md) — Workers
   (`main/workers.rs`), the BTS and cross-thread messages.
 - [The host module, realm construction and ShadowRealm](docs/host-module.md) —

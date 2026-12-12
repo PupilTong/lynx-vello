@@ -29,6 +29,7 @@ use terminus::link::event::{
 use terminus::link::{MethodCall, MethodError, MethodOutcome, StylePool};
 use tokio::sync::watch;
 
+pub(crate) use self::commit_policy::CommitPolicy;
 use self::pipelines::{
     CONTAINER_TIMING_ATTRIBUTE, CONTAINER_TIMING_IGNORE_ATTRIBUTE, FlushRequest, RealmTiming,
     TIMING_FLAG_ATTRIBUTE,
@@ -642,6 +643,7 @@ const INLINE_DECLARATIONS: usize = 16;
 
 mod accessibility;
 mod animations;
+mod commit_policy;
 #[cfg(feature = "devtools")]
 pub(crate) mod devtools;
 mod editing;
@@ -768,13 +770,6 @@ impl Deliveries {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CommitHold {
-    NotHeld,
-    Held,
-    HeldLayoutOwed,
-}
-
 struct DocumentSlot {
     ingredients: Option<DocumentIngredients>,
     device: DeviceSize,
@@ -782,9 +777,7 @@ struct DocumentSlot {
     failed_sheet: Option<String>,
     document: Option<LynxDocument>,
     metrics: watch::Receiver<Option<Viewport>>,
-    bound: bool,
-    held: Option<Arc<terminus::link::CommittedFrame>>,
-    hold: CommitHold,
+    commit_policy: CommitPolicy,
     component_events: ComponentEvents,
     image_sources: ImageSources,
     videos: Videos,
@@ -857,9 +850,7 @@ impl DocumentSlot {
             failed_sheet: None,
             document: None,
             metrics,
-            bound: false,
-            held: None,
-            hold: CommitHold::NotHeld,
+            commit_policy: CommitPolicy::new(),
             component_events: ComponentEvents::default(),
             image_sources: ImageSources::default(),
             videos: Videos::default(),
@@ -921,7 +912,7 @@ impl DocumentSlot {
         } = ingredients;
         let viewport = match *self.metrics.borrow_and_update() {
             Some(metrics) => {
-                self.bound = true;
+                self.commit_policy.bind();
                 metrics
             }
             None => viewport,
@@ -1323,11 +1314,10 @@ impl DocumentSlot {
         )
     }
 
-    fn adopt_metrics(&mut self) {
+    fn adopt_metrics(&mut self) -> bool {
         let Some(metrics) = *self.metrics.borrow_and_update() else {
-            return;
+            return false;
         };
-        self.bound = true;
         let document = self.document_mut();
         let viewport = document.viewport_size();
         if viewport.width.to_bits() != metrics.width.to_bits()
@@ -1338,11 +1328,14 @@ impl DocumentSlot {
         if document.device_pixel_ratio().to_bits() != metrics.device_pixel_ratio.to_bits() {
             document.set_device_pixel_ratio(metrics.device_pixel_ratio);
         }
+        true
     }
 
     fn commit_flush(&mut self, thread: &crate::jobs::JsThreadHandle) -> Result<u64, String> {
         self.settle_sheets(thread)?;
-        self.adopt_metrics();
+        if self.adopt_metrics() {
+            self.commit_policy.bind();
+        }
         self.sync_names();
         Ok(self.commit_frame())
     }
@@ -1354,13 +1347,8 @@ impl DocumentSlot {
         #[cfg(feature = "devtools")]
         self.devtools_document_changed();
         let commit_id = frame.commit_id();
-        self.hold = CommitHold::NotHeld;
-        if self.bound {
-            self.held = None;
-            self.outbox.publish_frame(frame);
-        } else {
-            self.held = Some(frame);
-        }
+        let action = self.commit_policy.committed(frame);
+        self.perform(action);
         self.request_wanted_images();
         commit_id
     }
@@ -1390,46 +1378,31 @@ impl DocumentSlot {
         Ok(())
     }
 
-    fn commit_if_dirty(&mut self, may_hold: bool) -> bool {
+    fn commit_if_dirty(&mut self, eligible: bool) -> bool {
         self.sync_names();
         if !self.sheets.is_empty() || self.failed_sheet.is_some() {
             return false;
         }
-        self.adopt_metrics();
-        if self.document_mut().needs_render() {
-            if may_hold && self.bound && self.held.is_none() {
-                self.hold = CommitHold::Held;
-                self.outbox.set_commit_held(true);
-                return true;
-            }
-            self.commit_frame();
-        } else if self.bound
-            && let Some(frame) = self.held.take()
-        {
-            self.outbox.publish_frame(frame);
-        }
-        false
+        let bound = self.adopt_metrics();
+        let dirty = self.document_mut().needs_render();
+        let action = self.commit_policy.settle(eligible, bound, dirty);
+        let held = matches!(action, commit_policy::CommitAction::Hold);
+        self.perform(action);
+        held
     }
 
-    fn begin_entry(&mut self, may_hold: bool) {
-        if self.hold == CommitHold::NotHeld {
-            return;
-        }
-        self.hold = CommitHold::HeldLayoutOwed;
-        if !may_hold {
-            self.lay_out_owed();
-        }
+    fn begin_entry(&mut self, may_hold_since: Option<u64>) {
+        let action = self.commit_policy.begin_entry(may_hold_since);
+        self.perform(action);
     }
 
     fn lay_out_owed(&mut self) {
-        if self.hold == CommitHold::HeldLayoutOwed {
-            self.hold = CommitHold::Held;
-            self.document_mut().layout();
-        }
+        let action = self.commit_policy.lay_out();
+        self.perform(action);
     }
 
     fn lay_out_for_listeners(&mut self, name: &str) {
-        if self.hold == CommitHold::HeldLayoutOwed && self.listens(name) {
+        if self.commit_policy.layout_owed() && self.listens(name) {
             self.lay_out_owed();
         }
     }
@@ -1814,14 +1787,15 @@ impl MainThreadRuntime {
         called.map(|_| ()).and(finished)
     }
 
-    pub(crate) fn settle_entry(&mut self, may_hold: bool) -> Deliveries {
+    pub(crate) fn settle_entry(&mut self, js: &ScriptRuntime) -> Deliveries {
         let time = self.timeline_milliseconds();
         let mut slot = self.slot.borrow_mut();
+        let eligible = slot.commit_policy.end_entry(|| js.checkpoint_generation());
         slot.request_documents();
         slot.request_playback();
         slot.sync_editing_routes();
         slot.sync_state_routes();
-        let held = slot.commit_if_dirty(may_hold);
+        let held = slot.commit_if_dirty(eligible);
         slot.publish_observation();
         #[cfg(test)]
         slot.forward_observer_syncs();
@@ -1902,8 +1876,10 @@ impl MainThreadRuntime {
             .sync_animation_clock(now);
     }
 
-    pub(crate) fn begin_entry(&mut self, may_hold: bool) {
-        self.slot.borrow_mut().begin_entry(may_hold);
+    pub(crate) fn begin_entry(&mut self, may_hold: bool, js: &ScriptRuntime) {
+        self.slot
+            .borrow_mut()
+            .begin_entry(may_hold.then(|| js.checkpoint_generation()));
     }
 
     #[cfg(test)]
@@ -1922,6 +1898,7 @@ impl MainThreadRuntime {
 
     pub(crate) fn begin_frame(&mut self, now: f64) {
         let mut slot = self.slot.borrow_mut();
+        slot.commit_policy.frame_posted();
         slot.timeline_milliseconds = now * 1000.0;
         let document = slot.document_mut();
         let _ = document.advance_animations(now);
@@ -2726,7 +2703,7 @@ impl MainThreadRuntime {
     pub(crate) fn run_due_timers(&mut self, js_runtime: &mut ScriptRuntime) -> Vec<ScriptError> {
         self.slot.borrow_mut().run_due_autoplays();
         let now = ClockInstant::now();
-        if self.slot.borrow().hold == CommitHold::HeldLayoutOwed && self.timers_due(now) {
+        if self.slot.borrow().commit_policy.layout_owed() && self.timers_due(now) {
             self.slot.borrow_mut().lay_out_owed();
         }
         let own = run_due_timers(&self.core.engine, js_runtime, &self.core.timers, now);

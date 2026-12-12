@@ -791,7 +791,8 @@ same kind already queued ahead of the `load`'s delivers them (see "Ordering
 guarantees"). A report whose own entry commits has them posted by that
 entry's epilogue, ahead of the `load`. The commit, the text
 layout drain, the two observation updates and the four posts are the page's
-`after_timers` hook; its `on_booted` records the boot report as owed, and
+`after_timers` hook; its `boot_fulfilled` makes the boot report owed
+(`BootReport`, `main/boot_report.rs`), and
 its `after_boot` sends `ScriptFinished` once a frame is published and then
 the acknowledgement; and the font loads are its `after_settles`.
 `Settles::settle` is the epilogue alone, for a wake that carries no operation
@@ -1101,12 +1102,15 @@ below. The functions in `realm/owner.rs` are the rest, written once:
   runtime that was never built), borrows the realm (`None` before it opened
   or after its release), runs the owner's `before_operation` hook with the
   runtime and that mark — a page's moves the document's animation clock to
-  the painter's, records the checkpoint generation of an entry that may hold,
-  and while a commit is held lays the document out unless the entry may hold,
-  and a worker has none — then the operation, and then the epilogue;
+  the painter's and starts the entry in the realm's commit policy
+  (`CommitPolicy`, `main/runtime/commit_policy.rs`), which records the
+  checkpoint generation of an entry that may hold and, while a commit is
+  held, lays the document out unless the entry may hold; a worker has none —
+  then the operation, and then the epilogue;
 - `end` sets the lifetime's latch once, and the call that set it runs the
-  owner's `on_end` hook: the acknowledgement of a pending frame post for a
-  page, nothing for a worker;
+  owner's `on_end` hook: for a page the end of a held commit
+  (`CommitPolicy::end`) and the acknowledgement of a pending frame post,
+  nothing for a worker;
 - `terminal` sends an event that ends the owner through the lifetime's
   terminal latch and then ends it, and `trapped` sends the table's Panic row
   through the panic latch and then ends it;
@@ -1140,11 +1144,12 @@ The epilogue's steps and their order are the contract, for both owners:
    `Closed` through `terminal`;
 5. nothing more, for an owner that step ended;
 6. the boot report, until the root module has settled: a root module that
-   finished is marked and `on_booted` runs, which on a page records the
-   report as owed, while a worker's mark releases the posts its consumer
-   held; a root module that rejected is marked, and reported under the page's
-   `BOOT_REJECTION` scene on a page — a worker's `BOOT_REJECTION` names none,
-   because the entry the rejection happened in has already reported it;
+   finished is reported fulfilled (`boot_fulfilled`, which on a page makes
+   the report owed) and then marked, while a worker's mark releases the posts
+   its consumer held; a root module that rejected is marked, and reported
+   under the page's `BOOT_REJECTION` scene on a page — a worker's
+   `BOOT_REJECTION` names none, because the entry the rejection happened in
+   has already reported it;
 7. nothing more, for an owner that report ended;
 8. `after_boot`: on a page `ScriptFinished`, while the report is owed and a
    frame is published — this entry's commit or an earlier one's, never a
@@ -2077,7 +2082,8 @@ publishing.
 
 `ScriptFinished` keeps its meaning: it is reported once boot has finished
 **and** a frame is published, after that frame. A boot that finishes while the
-view is unbound records the report as owed (`Page::on_booted`), and
+view is unbound leaves the report owed (`Page::boot_fulfilled`, `BootReport`
+in `main/boot_report.rs`), and
 `Page::after_boot` makes it in the first epilogue that finds a frame in the
 watch. So **a view no painter ever binds publishes no frame and reports no
 `ScriptFinished`**, and never becomes ready; its realm still runs — its timers
@@ -2283,8 +2289,9 @@ no receiver has to defer one.
 - `watch<Published>`, read by any observer and by the painter in particular:
   the newest committed frame, the listener-name set, the newest serviced
   frame post, and whether main holds a commit for the next frame post
-  (`commit_held`). Observed state rather than history — a painter wants the
-  latest and never the ones it slept through.
+  (`commit_held`, written only by the page's `CommitPolicy` and read by the
+  painter's `FramePosts`). Observed state rather than history — a painter
+  wants the latest and never the ones it slept through.
 
 One typed wakeup goes back to the embedder alongside them, and a view's worker
 realms report on a fourth channel that belongs to the view rather than to the

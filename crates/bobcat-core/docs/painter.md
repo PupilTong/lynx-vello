@@ -174,6 +174,17 @@ clears too. A view whose painter detached keeps a commit it held until a
 painter attaches, whose binding's entry commits, or until another entry
 commits; what the reports settled is delivered meanwhile.
 
+The page's side of this is one state, `CommitPolicy`
+(`src/main/runtime/commit_policy.rs`, whose header is its transition table):
+the view is `Unbound`, keeping its newest commit for the binding, or `Bound`
+with no hold, a hold, or a hold whose layout the current entry still owes;
+beside it the entry's eligibility, the checkpoint generation an entry that
+may hold began at, which a frame post clears. The binding, an entry's start,
+a layout for script, a frame post, the entry's end, its settle and a commit
+are its events, and what they answer (lay out, hold, commit, publish) is
+done by `DocumentSlot::perform`, which with `CommitPolicy::end` (the page's
+end) is the only writer of `commit_held`.
+
 **While a commit is held, script reads the geometry the held commit will
 show.** The read-back members never lay out (ruling 2026-09-16), so the entry
 does, at the hook every entry passes through before its operation
@@ -213,7 +224,11 @@ without asking, and a refusal for a held commit would fail them whenever an
 image report reached main in between. A held
 commit is the attached view's: a painter that lets go of its view, by
 `detach` or because the view is gone, wants no frame and awaits nothing for
-it. **Occlusion defers a held commit**: an occluded window owes no frame and
+it. The painter keeps these facts as one value, `FramePosts`
+(`src/paint/frame_posts.rs`, whose header is its transition table): the post
+numbering, and for the attached view the last post sent to it and whether it
+holds a commit, or `Released` once the painter has let go of its view.
+**Occlusion defers a held commit**: an occluded window owes no frame and
 its `vsync` does nothing, so the commit, and the work done at commit —
 resize, intersection and `<text>` layout events, exposure,
 `request_wanted_images` — waits until the window is visible again or another

@@ -63,9 +63,11 @@ use terminus::link::html::canvas::update_placeholders;
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
+use self::boot_report::{BootAction, BootReport};
 use super::quickjs::{DEFERRED_COLLECTION_DELAY, ScriptRuntime, SharedRuntime};
 use super::runtime::{
-    Deliveries, DocumentIngredients, MainThreadRuntime, RealmStartup, SOFT_WATERMARK_REMOVALS,
+    CommitPolicy, Deliveries, DocumentIngredients, MainThreadRuntime, RealmStartup,
+    SOFT_WATERMARK_REMOVALS,
 };
 use super::{AttachedView, GroupContext};
 use crate::background::WorkerEvent;
@@ -96,9 +98,7 @@ pub(super) struct Page {
     frame_due: Cell<Option<FramePost>>,
     applied: Cell<u64>,
     pending_begin_frame: Cell<Option<u64>>,
-    may_hold: Cell<Option<u64>>,
-    boot_settled: Cell<bool>,
-    boot_report_owed: Cell<bool>,
+    boot: Cell<BootReport>,
     frame_activity: Cell<bool>,
     content_visibility_posted: Cell<bool>,
     intersections_posted: Cell<bool>,
@@ -131,9 +131,7 @@ impl Page {
             frame_due: Cell::new(None),
             applied: Cell::new(0),
             pending_begin_frame: Cell::new(None),
-            may_hold: Cell::new(None),
-            boot_settled: Cell::new(false),
-            boot_report_owed: Cell::new(false),
+            boot: Cell::new(BootReport::Running),
             frame_activity: Cell::new(false),
             content_visibility_posted: Cell::new(false),
             intersections_posted: Cell::new(false),
@@ -257,7 +255,6 @@ impl Page {
                 && !page.ended()
             {
                 page.frame_due.set(None);
-                page.may_hold.set(None);
                 let pending = page.pending_begin_frame.get().unwrap_or(0);
                 page.pending_begin_frame.set(Some(frame.seq.max(pending)));
                 page.frame_activity.set(true);
@@ -586,9 +583,7 @@ impl RealmOwner for Page {
         may_hold: bool,
     ) {
         runtime.sync_animation_clock(self.scroll.clock());
-        self.may_hold
-            .set(may_hold.then(|| js.checkpoint_generation()));
-        runtime.begin_entry(may_hold);
+        runtime.begin_entry(may_hold, js);
     }
 
     fn run_due_timers(runtime: &mut MainThreadRuntime, js: &mut ScriptRuntime) -> Vec<ScriptError> {
@@ -600,11 +595,7 @@ impl RealmOwner for Page {
     }
 
     fn after_timers(page: &Rc<Self>, runtime: &mut MainThreadRuntime, js: &ScriptRuntime) {
-        let may_hold = page
-            .may_hold
-            .take()
-            .is_some_and(|started| started == js.checkpoint_generation());
-        let owed = runtime.settle_entry(may_hold);
+        let owed = runtime.settle_entry(js);
         if owed.contains(Deliveries::RESIZE) && !page.resizes_posted.replace(true) {
             page.post_resize_notifications();
         }
@@ -624,20 +615,24 @@ impl RealmOwner for Page {
     }
 
     fn booted(&self) -> bool {
-        self.boot_settled.get()
+        self.boot.get().booted()
     }
 
     fn mark_booted(&self) {
-        self.boot_settled.set(true);
+        self.boot.set(self.boot.get().settled());
     }
 
-    fn on_booted(&self) {
-        self.boot_report_owed.set(true);
+    fn boot_fulfilled(&self) {
+        self.boot.set(self.boot.get().fulfilled());
     }
 
     fn after_boot(&self) {
-        if self.boot_report_owed.get() && self.outbox.has_published_frame() {
-            self.boot_report_owed.set(false);
+        let (boot, action) = self
+            .boot
+            .get()
+            .epilogue(|| self.outbox.has_published_frame());
+        self.boot.set(boot);
+        if action == BootAction::ReportFinished {
             self.outbox.engine_event(EngineEvent::ScriptFinished);
         }
         if let Some(seq) = self.pending_begin_frame.take() {
@@ -674,7 +669,7 @@ impl RealmOwner for Page {
     }
 
     fn on_end(&self) {
-        self.outbox.set_commit_held(false);
+        CommitPolicy::end(&self.outbox);
         self.context.gc.remove_page(self);
         let due = self.frame_due.take().map(|frame| frame.seq);
         if let Some(seq) = self.pending_begin_frame.take().max(due) {
@@ -1140,6 +1135,9 @@ impl DeferredGc {
         true
     }
 }
+
+#[path = "boot_report.rs"]
+mod boot_report;
 
 #[cfg(test)]
 #[path = "page_tests.rs"]
