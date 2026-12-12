@@ -8,6 +8,8 @@
 
 #[cfg(target_arch = "wasm32")]
 mod browser;
+#[cfg(all(feature = "devtools", any(target_arch = "wasm32", test)))]
+mod devtools;
 #[cfg(any(all(target_arch = "wasm32", feature = "explorer-module"), test))]
 mod explorer;
 #[cfg(any(target_arch = "wasm32", test))]

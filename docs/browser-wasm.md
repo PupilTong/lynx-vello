@@ -547,6 +547,45 @@ receives (`docs/editable-text-design.md`, E4):
 `EditContext` is the recorded follow-up, with the limitations listed in the
 design document.
 
+## Devtools
+
+A page can exchange Chrome DevTools Protocol text with the view a canvas
+shows. The backend is core's (`crates/bobcat-core/docs/devtools.md`); this
+crate only carries the text between the page and the view.
+
+- **Two switches.** The cargo feature `devtools` compiles core's backend into
+  the module; only `pnpm --filter bobcat-wasm build --devtools` turns it on,
+  and the default package (the GitHub Pages demo's) is built without it. The
+  facade option
+  `BobcatCanvasOptions.devtools` (default `false`) crosses in the init
+  message, and every view the renderer builds afterwards gets
+  `ViewSources::devtools`. With the option set, a module built without the
+  feature refuses to start.
+- **Session.** `BobcatCanvas.attachDevtools({ onMessage, onClose })`
+  resolves to an object with `send(text)`, `detach()` and `closed`. The
+  facade allocates a session number and posts `devtoolsAttach`; the Render
+  Worker calls `LynxView::devtools_attach`. `send` posts
+  `bobcat-devtools-send`, queued with pointer input, and the Worker hands the
+  text to `DevtoolsSession::send` unread. `onMessage` receives each text the
+  backend writes, unparsed. The facade rejects the attach on a canvas without
+  the option and while a session of the canvas is open, and the Worker
+  rejects it when no page is loaded. Requests are ordered, so an attach made
+  right after `load()`, without awaiting it, reaches the view that load
+  builds.
+- **Delivery.** The backend writes on `bobcat-main` (or a worker realm's
+  thread), and only the Render Worker can post to the page, so the sink
+  (`src/devtools.rs`) queues each text and wakes the Render Worker through
+  the renderer's `EventSignal`. `BobcatRenderer::pump` reads the sink's
+  closed flag, posts the queued texts as `bobcat-devtools`, and only then, if
+  the flag was set, drops the session and posts `bobcat-devtools-closed`.
+- **End.** A load drops the open session before it drops the view, posts the
+  texts already queued and then the close: the facade calls `onClose`, and the
+  page attaches again to the new view. A view that ends closes it the same
+  way through the sink. `detach()` drops the session without `onClose`.
+  Disposal drops it in the Worker, and the facade calls `onClose` itself, as
+  it does on a fatal Worker error. Texts for a number that is not the open
+  session are dropped on both sides.
+
 ## Synchronization and rendering
 
 The private document lives on the Lynx main Worker outright, owned by the
@@ -735,7 +774,8 @@ requires a separate asynchronous facade API.
 
 ## Rendering check
 
-The one check that draws the browser build in a browser is a local command:
+The check that draws the browser build's pictures in a browser is a local
+command:
 
 ```sh
 pnpm --filter bobcat-wasm build
@@ -826,3 +866,30 @@ the active source panel. **Restore** or Escape returns to the split layout,
 preserving the selected ZIP, entry text and XML edits. Both tabs share the
 expanded state, and the existing ResizeObserver resizes the warm canvas.
 Narrow screens stack the source and preview panels vertically.
+
+## Devtools check
+
+The devtools seam ("Devtools" above) has a second local check, on the same
+harness (`scripts/browser-harness.ts`: the server, the Chrome launch, the
+protocol client and the PNG reader) and with the same options:
+
+```sh
+pnpm --filter bobcat-wasm build --devtools
+node crates/bobcat-wasm/scripts/devtools-check.ts
+```
+
+The page creates a canvas with `devtools: true` and loads a card with one
+absolutely positioned content-box `view` of whole-pixel lengths and one
+`<text>`. It attaches before any load (refused), right after `load()` without
+awaiting it (accepted), and sends `DOM.enable`, `DOM.getDocument`,
+`DOM.getBoxModel`, `DOM.getNodeForLocation`, `CSS.enable`,
+`CSS.getComputedStyleForNode`, `Overlay.enable`, `Overlay.highlightNode`,
+`Overlay.hideHighlight` and the three `disable`s. It asserts on the answers
+(the tree's tags and attributes, the four quads, the hit node, two computed
+values) and on screenshot pixels: an opaque `contentColor` fills the content
+box and nothing else, and `hideHighlight` restores it. Then a second load
+must close the session with one `onClose`, a second attach while one is open
+must be refused, and `detach()` must end a session without `onClose`. A
+`<text>`'s string is the `text` attribute of its `raw-text` element, not a
+DOM text node, and the check reads it there. CI does not run it, for the
+reason the rendering check gives.

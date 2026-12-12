@@ -249,7 +249,9 @@ would host it:
   described in `crates/bobcat-core/docs/devtools.md`). Not built yet:
   - Transports and adapters (Chrome DevTools over WebSocket, Lynx DevTool over
     DebugRouter): the embedders', `crates/bobcat-cli` and `crates/bobcat-wasm`.
-    No embedder enables the feature yet.
+    The browser embedder passes CDP text between a page and a view
+    (`BobcatCanvas.attachDevtools`, `crates/bobcat-wasm` with its `devtools`
+    feature); a WebSocket transport and the frontend adapters are not built.
   - Screenshot, screencast and input injection: they need the `Painter` on
     the embedder thread, which the backend does not reach.
   - Breakpoints: the pinned QuickJS (`vendor/quickjs`) has no debugger API.

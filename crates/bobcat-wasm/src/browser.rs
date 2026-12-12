@@ -24,6 +24,8 @@ use bobcat_core::{
     NativeModule, PageConfig, Painter, ScreenMetrics, SharedStylePool, StyleThreads, ViewSources,
     WindowTarget, configure_wasm_workers,
 };
+#[cfg(feature = "devtools")]
+use bobcat_core::{DevtoolsSession, EngineError};
 use bobcat_resources::{Resources, ResourcesConfig, ViewResources};
 use bobcat_source::{PageSource, ZipSource, register_lynx_xml_response};
 use js_sys::{Array, Object, Promise, Reflect};
@@ -33,6 +35,8 @@ use wasm_bindgen_futures::future_to_promise;
 use web_sys::OffscreenCanvas;
 use web_time::SystemTime;
 
+#[cfg(feature = "devtools")]
+use crate::devtools::{Devtools, DevtoolsQueue};
 #[cfg(feature = "explorer-module")]
 use crate::explorer::{ExplorerModule, ExplorerNotice, ExplorerPage, LogLevel};
 use crate::platform::{BrowserFrame, BrowserMedia, BrowserPlatform, CodeCacheConfig};
@@ -152,6 +156,10 @@ pub struct BobcatRenderer {
     text_input_focused: bool,
     on_performance: Option<js_sys::Function>,
     performance_json: String,
+    #[cfg(feature = "devtools")]
+    on_devtools: js_sys::Function,
+    #[cfg(feature = "devtools")]
+    devtools: Option<Devtools<DevtoolsSession>>,
     group: Option<LynxGroup>,
     script_finished: bool,
     disposed: bool,
@@ -173,6 +181,7 @@ impl BobcatRenderer {
     #[allow(
         clippy::too_many_arguments,
         clippy::too_many_lines,
+        clippy::fn_params_excessive_bools,
         reason = "the internal wasm-bindgen seam carries the whole init message flat"
     )]
     pub async fn create(
@@ -193,6 +202,8 @@ impl BobcatRenderer {
         on_text_input: js_sys::Function,
         on_performance: Option<js_sys::Function>,
         on_media: js_sys::Function,
+        devtools: bool,
+        on_devtools: js_sys::Function,
     ) -> Result<BobcatRenderer, JsValue> {
         FrameSize::for_viewport(width, height, device_pixel_ratio).map_err(js_error)?;
         if worker_url.is_empty() {
@@ -205,6 +216,13 @@ impl BobcatRenderer {
             js_error("the screen size must be a positive, finite pixel count")
         })?;
         let device = measured_device(device_width, device_height)?;
+        #[cfg(not(feature = "devtools"))]
+        {
+            if devtools {
+                return Err(no_devtools());
+            }
+            drop(on_devtools);
+        }
         if RENDERER_CREATED.swap(true, Ordering::AcqRel) {
             return Err(js_error(
                 "one Bobcat Wasm instance supports exactly one renderer; load another page into the existing renderer to replace its native view",
@@ -281,6 +299,10 @@ impl BobcatRenderer {
                 text_input_focused: false,
                 on_performance,
                 performance_json: String::new(),
+                #[cfg(feature = "devtools")]
+                on_devtools,
+                #[cfg(feature = "devtools")]
+                devtools: devtools.then(Devtools::default),
                 script_finished: false,
                 disposed: false,
             })
@@ -480,6 +502,10 @@ impl BobcatRenderer {
             && let Err(error) = painter.pump()
         {
             fatal = Some(js_error(error));
+        }
+        #[cfg(feature = "devtools")]
+        if let Some(devtools) = &mut self.devtools {
+            devtools.pump(|session, message| post_devtools(&self.on_devtools, session, message));
         }
         let Some(view) = self.view.as_mut() else {
             return fatal.map_or(Ok(self.script_finished), Err);
@@ -727,12 +753,89 @@ impl BobcatRenderer {
         Ok(())
     }
 
+    #[wasm_bindgen(js_name = devtoolsAttach)]
+    pub fn devtools_attach(&mut self, session: u32) -> Result<(), JsValue> {
+        #[cfg(feature = "devtools")]
+        {
+            self.ensure_running()?;
+            let Some(devtools) = &mut self.devtools else {
+                return Err(js_error(
+                    "devtools cannot attach: this canvas was created without `devtools: true`",
+                ));
+            };
+            let Some(view) = self.view.as_ref() else {
+                return Err(js_error("devtools cannot attach: no page is loaded"));
+            };
+            if devtools.is_open() {
+                return Err(js_error(
+                    "devtools cannot attach: a session of this canvas is open",
+                ));
+            }
+            let queue = Arc::new(DevtoolsQueue::new(self.events.clone()));
+            let attached = view
+                .devtools_attach(queue.clone())
+                .map_err(|error| match error {
+                    EngineError::NotReady => {
+                        js_error("devtools cannot attach: the page's view has ended")
+                    }
+                    error => js_error(format!("devtools cannot attach: {error}")),
+                })?;
+            devtools.open(session, attached, queue);
+            Ok(())
+        }
+        #[cfg(not(feature = "devtools"))]
+        {
+            let _ = session;
+            Err(no_devtools())
+        }
+    }
+
+    #[wasm_bindgen(js_name = devtoolsSend)]
+    pub fn devtools_send(&self, session: u32, message: String) -> Result<(), JsValue> {
+        #[cfg(feature = "devtools")]
+        {
+            if let Some(open) = self
+                .devtools
+                .as_ref()
+                .and_then(|devtools| devtools.session(session))
+            {
+                open.send(message);
+            }
+            Ok(())
+        }
+        #[cfg(not(feature = "devtools"))]
+        {
+            let _ = (session, message);
+            Err(no_devtools())
+        }
+    }
+
+    #[wasm_bindgen(js_name = devtoolsDetach)]
+    pub fn devtools_detach(&mut self, session: u32) -> Result<(), JsValue> {
+        #[cfg(feature = "devtools")]
+        {
+            if let Some(devtools) = &mut self.devtools {
+                devtools.detach(session);
+            }
+            Ok(())
+        }
+        #[cfg(not(feature = "devtools"))]
+        {
+            let _ = session;
+            Err(no_devtools())
+        }
+    }
+
     #[wasm_bindgen(js_name = dispose)]
     pub fn dispose(&mut self) {
         self.disposed = true;
         self.events.request_event();
         if let Some(painter) = self.painter.as_mut() {
             painter.detach();
+        }
+        #[cfg(feature = "devtools")]
+        if let Some(devtools) = &mut self.devtools {
+            devtools.drop_session();
         }
         drop(self.view.take());
         drop(self.group.take());
@@ -754,6 +857,10 @@ impl BobcatRenderer {
         if let Some(painter) = self.painter.as_mut() {
             painter.detach();
         }
+        #[cfg(feature = "devtools")]
+        if let Some(devtools) = &mut self.devtools {
+            devtools.close(|session, message| post_devtools(&self.on_devtools, session, message));
+        }
         drop(self.view.take());
         drop(self.group.take());
         self.page_resources = None;
@@ -771,6 +878,10 @@ impl BobcatRenderer {
         sources.locale.clone_from(&self.locale);
         sources.init_data = init_data;
         sources.global_props = global_props;
+        #[cfg(feature = "devtools")]
+        {
+            sources.devtools = self.devtools.is_some();
+        }
         if self
             .painter
             .as_ref()
@@ -932,6 +1043,21 @@ fn post_performance(
     if let Err(error) = callback.call1(&JsValue::NULL, &JsValue::from_str(json)) {
         console_error(&error);
     }
+}
+
+#[cfg(feature = "devtools")]
+fn post_devtools(callback: &js_sys::Function, session: u32, message: Option<String>) {
+    let message = message.map_or(JsValue::UNDEFINED, JsValue::from);
+    if let Err(error) = callback.call2(&JsValue::NULL, &JsValue::from(session), &message) {
+        console_error(&error);
+    }
+}
+
+#[cfg(not(feature = "devtools"))]
+fn no_devtools() -> JsValue {
+    js_error(
+        "this bobcat-wasm build has no devtools: it was built without the `devtools` cargo feature",
+    )
 }
 
 fn wall_clock(unix_millis: f64) -> Option<SystemTime> {

@@ -484,8 +484,8 @@ Not ruled:
 
 Not verified:
 
-- No embedder enables the feature and none has a transport, so no real
-  frontend has been attached to this backend. Which CDP methods each frontend
+- No embedder has a transport, so no real frontend has been attached to this
+  backend; `bobcat-wasm` passes CDP text to a page and stops there. Which CDP methods each frontend
   requires at startup, and whether it tolerates "method not found" for the
   rest, is not verified.
 - How the Chrome frontend treats node ids above 2^31.
@@ -495,5 +495,5 @@ Not verified:
   `highlightConfig` (here the mode turns on with every colour transparent and
   no error); and `DOM.getDocument`'s default depth, which is 1 here where
   Chromium's code uses 2.
-- wasm32: `cargo check -p bobcat-core --features devtools --target wasm32-unknown-unknown` passes (2026-11-27). Nothing of the backend has run on wasm32, and `bobcat-wasm` does not enable the feature.
+- wasm32: the backend runs in `bobcat-wasm` built with its `devtools` feature; `crates/bobcat-wasm/scripts/devtools-check.ts` drives `DOM`, `CSS` and `Overlay` methods through it in headless Chrome. `Runtime` and worker sessions have not been run there.
 - The CodSpeed instruction-count comparison of §6 has not been run.

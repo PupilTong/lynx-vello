@@ -87,14 +87,17 @@ jobs:
           cargo clippy --locked -p bobcat-cli --no-default-features --features server --all-targets --no-deps -- -D warnings
 
       - name: Clippy (devtools feature)
-        # No workspace member enables `devtools`, so the step above and the
-        # coverage build never compile it; `test` runs the feature's tests.
-        # The three crates are named with their own feature each;
-        # bobcat-core's implies the other two.
+        # No workspace member turns `devtools` on by default, so the step
+        # above and the coverage build never compile it; `test` runs the
+        # feature's tests. The four crates are named with their own feature
+        # each; bobcat-core's implies terminus's and quickjs-rust-bridge's.
+        # bobcat-wasm's (`bobcat-core/devtools`) is here for the native build
+        # of `src/devtools.rs`, which only its tests have; the `browser` job
+        # lints its wasm32 build.
         # quickjs-rust-bridge's `bytecode-abi` is not enabled by any member
         # either, and is linted here beside them.
         if: ${{ !cancelled() }}
-        run: cargo clippy -p bobcat-core -p terminus -p quickjs-rust-bridge --features bobcat-core/devtools,terminus/devtools,quickjs-rust-bridge/devtools,quickjs-rust-bridge/bytecode-abi --all-targets --no-deps -- -D warnings
+        run: cargo clippy -p bobcat-core -p terminus -p quickjs-rust-bridge -p bobcat-wasm --features bobcat-core/devtools,terminus/devtools,quickjs-rust-bridge/devtools,quickjs-rust-bridge/bytecode-abi,bobcat-wasm/devtools --all-targets --no-deps -- -D warnings
 
       - name: Benchmarks measure the shipped feature set
         # Cargo unifies dev-dependency features into the library itself, so
@@ -242,14 +245,15 @@ jobs:
         # tests whose path contains `devtools`, `highlight` or `bytecode_abi`
         # (bobcat-core's `devtools::` modules and the devtools row test in
         # `realm::policy`, terminus's `devtools` and `paint::highlight` tests,
-        # quickjs-rust-bridge's `bytecode_abi::tests`) and the highlight case of
+        # quickjs-rust-bridge's `bytecode_abi::tests`, bobcat-wasm's
+        # `devtools::tests`) and the highlight case of
         # terminus's `tests/gpu_pixels.rs`; the second runs
         # quickjs-rust-bridge's `tests/devtools.rs` and terminus's
         # `tests/matched_styles.rs` in full. No coverage: the coverage run
         # above already measures these crates without the feature.
         if: ${{ !cancelled() }}
         run: |
-          select="-p bobcat-core -p terminus -p quickjs-rust-bridge --features bobcat-core/devtools,terminus/devtools,quickjs-rust-bridge/devtools,quickjs-rust-bridge/bytecode-abi"
+          select="-p bobcat-core -p terminus -p quickjs-rust-bridge -p bobcat-wasm --features bobcat-core/devtools,terminus/devtools,quickjs-rust-bridge/devtools,quickjs-rust-bridge/bytecode-abi,bobcat-wasm/devtools"
           cargo test $select --lib --test gpu_pixels -- devtools highlight bytecode_abi
           cargo test $select --test devtools --test matched_styles
 
@@ -322,6 +326,15 @@ jobs:
         run: >-
           cargo clippy --target wasm32-unknown-unknown --lib
           -p bobcat-wasm --features explorer-module
+          -- -D warnings
+
+      - name: Clippy (wasm32, bobcat-wasm with explorer-module and devtools)
+        # The features of `pnpm --filter bobcat-wasm build --devtools`:
+        # `devtools` compiles core's CDP backend and `src/devtools.rs` into
+        # the module. The package build below leaves it off.
+        run: >-
+          cargo clippy --target wasm32-unknown-unknown --lib
+          -p bobcat-wasm --features explorer-module,devtools
           -- -D warnings
 
       - name: Install wasm-pack

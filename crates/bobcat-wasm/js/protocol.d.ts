@@ -56,6 +56,13 @@ export interface InitMessage {
   type: 'bobcat-init'
   canvas: OffscreenCanvas
   config: PageConfigFields
+  /**
+   * `BobcatCanvasOptions.devtools`: every view the renderer builds gets
+   * `ViewSources::devtools`, so `devtoolsAttach` can reach its CDP backend.
+   * A Wasm build without the `devtools` cargo feature refuses to start with
+   * it set.
+   */
+  devtools: boolean
   devicePixelRatio: number
   height: number
   hardwareConcurrency: number
@@ -239,6 +246,21 @@ export interface RequestFields {
     width: number
   }
   dispose: Record<never, never>
+  /**
+   * Attach a devtools session to the current view under `session`, a number
+   * the facade allocated. Refused when no page is loaded, when a session is
+   * open, and on a canvas created without `devtools`.
+   */
+  devtoolsAttach: {
+    session: number
+  }
+  /**
+   * Drop the session `session` names, if it is the open one. No
+   * `bobcat-devtools-closed` follows.
+   */
+  devtoolsDetach: {
+    session: number
+  }
 }
 
 export type Operation = keyof RequestFields
@@ -282,8 +304,22 @@ export type MediaEventFields =
 
 export type MediaEventMessage = { type: 'bobcat-media-event'; player: number } & MediaEventFields
 
+/**
+ * One CDP request for the session `session` names, as JSON text the Render
+ * Worker passes to the backend unread. Queued with pointer and key input,
+ * which keeps it from reaching the Wasm wrapper while a load holds the
+ * renderer. The Worker answers nothing, and drops a message for a number that
+ * is not the open session.
+ */
+export interface DevtoolsSendMessage {
+  type: 'bobcat-devtools-send'
+  session: number
+  message: string
+}
+
 export type FacadeMessage =
   | InitMessage
+  | DevtoolsSendMessage
   | EditMessage
   | KeyMessage
   | MediaEventMessage
@@ -448,6 +484,27 @@ export type MediaRequestMessage = { type: 'bobcat-media'; player: number } & (
   | { op: 'loop' | 'muted'; value: boolean }
 )
 
+/**
+ * One CDP response, error or event the view's devtools backend wrote for the
+ * session `session` names, in the order it wrote them. The facade drops one
+ * for a number that is not its open session.
+ */
+export interface DevtoolsMessage {
+  type: 'bobcat-devtools'
+  session: number
+  message: string
+}
+
+/**
+ * The session `session` names ended without a `devtoolsDetach`: a load
+ * replaced its view, or the view ended. Posted after every `bobcat-devtools`
+ * of the session.
+ */
+export interface DevtoolsClosedMessage {
+  type: 'bobcat-devtools-closed'
+  session: number
+}
+
 /** The outcome of the request with the same number. */
 export type ResponseMessage =
   | {
@@ -464,6 +521,8 @@ export type ResponseMessage =
 
 export type RenderWorkerMessage =
   | { type: 'bobcat-frame-rate'; fps: number | null }
+  | DevtoolsClosedMessage
+  | DevtoolsMessage
   | ErrorMessage
   | ExplorerMessage
   | MediaRequestMessage
