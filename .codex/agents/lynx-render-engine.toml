@@ -41,6 +41,7 @@ into the display list, are yours too.
   its area budget, the five `backdrop-filter` narrowings beside it, the
   projective-plane bake (at most 4× the device pixel ratio, no mip chain, an
   affine three-corner fit when there is no texture or content moves inside),
+  unsplit intersecting planes of a 3D rendering context,
   `background-clip` narrowings, `text-shadow`
   without blur, flush `outline`, first-image-only `mask-*`, no
   `image-orientation`). Read it before "fixing" any of them.

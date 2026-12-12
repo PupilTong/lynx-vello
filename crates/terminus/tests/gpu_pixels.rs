@@ -2608,3 +2608,182 @@ fn a_rounded_overflow_hidden_card_under_perspective_cuts_its_child_at_the_projec
         "the column at the corner is shorter than the square card's",
     );
 }
+
+const CUBE_CSS: &str = "page { display: flex; position: relative; width: 200px; height: 200px; }
+     .stage { display: flex; position: absolute; left: 0px; top: 0px;
+              width: 200px; height: 200px; perspective: 400px; }
+     .cube { display: flex; position: absolute; left: 50px; top: 50px;
+             width: 100px; height: 100px; transform-style: preserve-3d; }
+     .face { display: flex; position: absolute; left: 0px; top: 0px;
+             width: 100px; height: 100px; }";
+
+const CUBE_SPIN: &str = "rotateX(-25deg) rotateY(-35deg)";
+
+const CUBE_FACES: [(&str, [u8; 4], bool); 6] = [
+    ("translateZ(50px)", [255, 0, 0, 255], true),
+    ("rotateY(180deg) translateZ(50px)", [0, 255, 0, 255], false),
+    ("rotateY(90deg) translateZ(50px)", [0, 0, 255, 255], true),
+    (
+        "rotateY(-90deg) translateZ(50px)",
+        [255, 255, 0, 255],
+        false,
+    ),
+    ("rotateX(90deg) translateZ(50px)", [255, 0, 255, 255], true),
+    (
+        "rotateX(-90deg) translateZ(50px)",
+        [0, 255, 255, 255],
+        false,
+    ),
+];
+
+fn css_color([r, g, b, _]: [u8; 4]) -> String {
+    format!("rgb({r}, {g}, {b})")
+}
+
+fn interior(pixels: &[u8], x: u32, y: u32, color: [u8; 4]) -> bool {
+    (x.saturating_sub(1)..=(x + 1).min(199)).all(|x| {
+        (y.saturating_sub(1)..=(y + 1).min(199)).all(|y| pixel(pixels, 200, x, y) == color)
+    })
+}
+
+#[test]
+fn a_preserve_3d_cube_shows_its_front_faces_each_on_its_true_quad() {
+    let mut gpu = headless("a_preserve_3d_cube_shows_its_front_faces_each_on_its_true_quad");
+    let mut doc = Doc::with_css_sized(CUBE_CSS, 200.0, 200.0);
+    let root = doc.root;
+    let stage = doc.el(root, "stage");
+    let cube = doc.el(stage, "cube");
+    doc.dom
+        .set_inline_style(cube, &format!("transform: {CUBE_SPIN}"));
+    for (turn, color, _) in CUBE_FACES {
+        let face = doc.el(cube, "face");
+        doc.dom.set_inline_style(
+            face,
+            &format!("transform: {turn}; background-color: {}", css_color(color)),
+        );
+    }
+    let pixels = render_filtered(&mut gpu, &mut doc, 200);
+    assert!(has_plane(&doc), "the turned faces are planes");
+
+    for (turn, color, front) in CUBE_FACES {
+        if front {
+            continue;
+        }
+        let shown = (0..200)
+            .flat_map(|y| (0..200).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                pixel(&pixels, 200, x, y)
+                    .iter()
+                    .zip(color)
+                    .all(|(a, b)| a.abs_diff(b) <= 8)
+            })
+            .count();
+        assert_eq!(
+            shown, 0,
+            "{turn}: a face turned away from the eye shows nowhere"
+        );
+    }
+    for (turn, color, front) in CUBE_FACES {
+        if !front {
+            continue;
+        }
+        let mut solo = Doc::with_css_sized(CUBE_CSS, 200.0, 200.0);
+        let root = solo.root;
+        let stage = solo.el(root, "stage");
+        let face = solo.el(stage, "cube");
+        solo.dom.set_inline_style(
+            face,
+            &format!(
+                "transform-style: flat; transform: {CUBE_SPIN} {turn}; background-color: {}",
+                css_color(color)
+            ),
+        );
+        let alone = render_filtered(&mut gpu, &mut solo, 200);
+        let mut checked = 0;
+        for y in 0..200 {
+            for x in 0..200 {
+                if interior(&alone, x, y, color) {
+                    checked += 1;
+                    assert!(
+                        pixel(&pixels, 200, x, y)
+                            .iter()
+                            .zip(color)
+                            .all(|(a, b)| a.abs_diff(b) <= 8),
+                        "{turn}: ({x}, {y}) is inside the face's own projection but shows {:?}",
+                        pixel(&pixels, 200, x, y),
+                    );
+                }
+            }
+        }
+        assert!(checked > 500, "{turn}: the face covers {checked} pixels");
+    }
+}
+
+#[test]
+fn translate_z_children_sort_against_their_preserve_3d_parents_background() {
+    let css = "page { display: flex; position: relative; width: 200px; height: 200px; }
+         .parent { display: flex; position: absolute; left: 50px; top: 50px;
+                   width: 100px; height: 100px; background-color: #ff0000; }
+         .behind { display: flex; position: absolute; left: 0px; top: 0px; width: 50px;
+                   height: 100px; background-color: #0000ff; transform: translateZ(-30px); }
+         .ahead { display: flex; position: absolute; left: 50px; top: 0px; width: 50px;
+                  height: 100px; background-color: #00ff00; transform: translateZ(30px); }";
+    let mut gpu =
+        headless("translate_z_children_sort_against_their_preserve_3d_parents_background");
+    for style in ["preserve-3d", "flat"] {
+        let mut doc = Doc::with_css_sized(css, 200.0, 200.0);
+        let root = doc.root;
+        let parent = doc.el(root, "parent");
+        doc.dom
+            .set_inline_style(parent, &format!("transform-style: {style}"));
+        doc.el(parent, "behind");
+        doc.el(parent, "ahead");
+        let pixels = render_filtered(&mut gpu, &mut doc, 200);
+        let (left, right) = (pixel(&pixels, 200, 75, 100), pixel(&pixels, 200, 125, 100));
+        assert_eq!(right, [0, 255, 0, 255], "{style}: the child in front shows");
+        assert_eq!(
+            left,
+            if style == "flat" { BLUE } else { RED },
+            "{style}: the child behind is covered only in a 3D rendering context",
+        );
+    }
+}
+
+#[test]
+fn a_flipped_card_shows_only_the_face_turned_toward_the_eye() {
+    let css = format!(
+        "{CUBE_CSS} .front, .back {{ display: flex; position: absolute; left: 0px; top: 0px;
+                                     width: 100px; height: 100px;
+                                     backface-visibility: hidden; }}
+         .front {{ background-color: #ff0000; }}
+         .back {{ background-color: #0000ff; transform: rotateY(180deg); }}"
+    );
+    let mut gpu = headless("a_flipped_card_shows_only_the_face_turned_toward_the_eye");
+    for (turn, shown, hidden) in [("0deg", RED, BLUE), ("180deg", BLUE, RED)] {
+        let mut doc = Doc::with_css_sized(&css, 200.0, 200.0);
+        let root = doc.root;
+        let stage = doc.el(root, "stage");
+        let card = doc.el(stage, "cube");
+        doc.dom
+            .set_inline_style(card, &format!("transform: rotateY({turn})"));
+        doc.el(card, "front");
+        doc.el(card, "back");
+        let pixels = render_filtered(&mut gpu, &mut doc, 200);
+        assert_eq!(pixel(&pixels, 200, 100, 100), shown, "turned {turn}");
+        let leaked = (0..200)
+            .flat_map(|y| (0..200).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let [r, _, b, _] = pixel(&pixels, 200, x, y);
+                if hidden == RED {
+                    r > 128 && b < 128
+                } else {
+                    b > 128 && r < 128
+                }
+            })
+            .count();
+        assert_eq!(
+            leaked, 0,
+            "turned {turn}: the face turned away paints nothing"
+        );
+    }
+}

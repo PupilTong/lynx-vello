@@ -26,6 +26,11 @@
 //!   or it carries an offset, a request or an anchoring shift), inside it, each item draws under
 //!   its own such map in viewport space. A plane is a Backdrop Root, and its root's own
 //!   `backdrop-filter` draws through that three-corner map. Hit testing remains projectively exact.
+//! - The planes of a 3D rendering context are ordered by depth without splitting
+//!   (`visual/depth.rs`): the node of a range is a plane nothing crosses when one of the first
+//!   eight is, so only planes that cross each other through their interiors are guessed, one
+//!   painting entirely over the other by the side of the node's plane its centroid is on. A
+//!   transform animation inside such a context ticks on the main thread.
 //! - `background-clip: text` excludes decorations and descendant transforms.
 //! - `text-shadow` paints no blur.
 //! - `outline` paints a flush ring with its element, where CSS2 Appendix E would batch outlines
@@ -207,6 +212,11 @@ impl FramePainter {
     #[cfg(test)]
     pub(crate) fn hit_storage_capacities(&self) -> usize {
         self.spare.hit_capacities()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn plane_buffers(&self) -> usize {
+        self.build_scratch.plane_buffers()
     }
 
     pub(crate) const fn records_box_tree(&self) -> bool {

@@ -19,12 +19,30 @@
 //! are only clipped by, and only scroll with, ancestors in their
 //! containing-block chain. Both escapes are the same rule, which is why one
 //! struct carries both.
+//!
+//! A 3D rendering context (CSS Transforms 2) is built as planes. An element
+//! with a used `transform-style: preserve-3d` establishes one, or extends its
+//! box parent's; its box children participate and compose their unflattened
+//! matrices onto its accumulated matrix, which is flattened once, into the
+//! plane the establisher was entered in. The establisher and every participant
+//! whose matrix leaves its parent's plane own a plane: each owner's items are
+//! collected into a buffer of their own (an owner is reached in the middle of
+//! its parent's emission, so a parent's plane has gaps where its child planes
+//! were), with the enclosing group layer and clip-path the establisher was
+//! entered under, and when the establisher closes, the buffers that hold items
+//! are appended in depth order ([`super::depth`]), an empty one taking no part
+//! in the ordering, and every layer index and range the context recorded is
+//! remapped. A page with no computed `preserve-3d` takes
+//! none of this; its cost is one keyword compare per stacking context, and
+//! one more for `backface-visibility`, which culls outside a context too.
 
 use euclid::default::{Point2D, Rect, Size2D, Transform3D, Vector2D};
 use seldon::style::containment::effective_containment;
 use seldon::style::{Contain, ContentVisibility, Overflow, PositionProperty, visibility};
 use seldon::tree::{Layout, LayoutTree};
+use stylo::computed_values::backface_visibility::T as BackfaceVisibility;
 use stylo::computed_values::scroll_initial_target;
+use stylo::computed_values::transform_style::T as TransformStyle;
 use stylo::properties::ComputedValues;
 use stylo::values::computed::PointerEvents;
 use stylo::values::computed::transform::Transform as ComputedTransform;
@@ -32,10 +50,12 @@ use stylo::values::computed::transform::Transform as ComputedTransform;
 use super::anchored::AnchoredSlot;
 use super::box_tree::{BoxVisits, Visits};
 use super::curves::TransformTrack;
+use super::depth::{self, DepthPlane, DepthScratch};
 use super::frame::MAX_MOVING_EXTENT_VIEWPORTS;
 use super::geometry::{inner_radii, resolve_corner_radii};
 use super::transform::{
-    ContextMatrix, ParentPerspective, as_translation, is_projective, same_bits,
+    ContextMatrix, ParentPerspective, as_translation, flatten, is_projective, leaves_plane,
+    same_bits,
 };
 use super::{
     AnimationSlot, AutoBox, ClipNode, ClipPathNode, CornerRadii, FrameBuffers, ItemTransform,
@@ -99,6 +119,8 @@ fn build_with<T: Sync, R: BoxVisits>(
         initial_targets: Vec::new(),
         current_layer: None,
         current_clip_path: OptIndex::NONE,
+        context: None,
+        active_plane: 0,
         scratch,
         visits,
     };
@@ -118,6 +140,7 @@ fn build_with<T: Sync, R: BoxVisits>(
             &Transform3D::identity(),
             None,
             ClipContexts::default(),
+            None,
         );
     }
     let inert_floor = if tree.top_layer().is_empty() {
@@ -130,6 +153,10 @@ fn build_with<T: Sync, R: BoxVisits>(
     debug_assert!(
         builder.current_clip_path == OptIndex::NONE,
         "the root context closed its clip-path"
+    );
+    debug_assert!(
+        builder.context.is_none(),
+        "every 3D rendering context closed"
     );
 
     let mut slot_index = buffers.slot_index;
@@ -182,6 +209,18 @@ pub(crate) struct BuildScratch {
     pseudo_pool: Vec<Vec<ItemRecord>>,
     pseudo_free: Vec<u32>,
     scroll_stickies: Vec<Option<u32>>,
+    plane_pool: Vec<Vec<PaintItem>>,
+    plane_free: Vec<u32>,
+    planes: Vec<DepthPlane>,
+    plane_buffers: Vec<u32>,
+    layer_segments: Vec<(usize, u32)>,
+    plane_offsets: Vec<usize>,
+    drawn: Vec<DepthPlane>,
+    drawn_planes: Vec<usize>,
+    layer_tail: Vec<RenderLayer>,
+    layer_order: Vec<usize>,
+    layer_remap: Vec<Option<usize>>,
+    depth: DepthScratch,
 }
 
 impl BuildScratch {
@@ -195,6 +234,11 @@ impl BuildScratch {
         ];
         out.extend(self.pseudo_pool.iter().map(Vec::capacity));
         out
+    }
+
+    #[cfg(test)]
+    pub(crate) fn plane_buffers(&self) -> usize {
+        self.plane_pool.len()
     }
 
     fn assert_settled(&self) {
@@ -216,7 +260,51 @@ impl BuildScratch {
             self.pseudo_pool.len(),
             "every pooled pseudo-context buffer was returned",
         );
+        debug_assert!(
+            self.planes.is_empty() && self.plane_buffers.is_empty(),
+            "every 3D rendering context appended its planes",
+        );
+        debug_assert!(
+            self.layer_segments.is_empty(),
+            "the plane of every layer was resolved"
+        );
+        debug_assert_eq!(
+            self.plane_free.len(),
+            self.plane_pool.len(),
+            "every pooled plane buffer was returned",
+        );
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Participation<'a> {
+    accumulated: &'a Transform3D<f32>,
+    target: &'a Transform3D<f32>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Context3d {
+    entry_layer: Option<usize>,
+    entry_clip_path: OptIndex,
+    layers_base: usize,
+    auto_base: usize,
+    planes_base: usize,
+    segments_base: usize,
+}
+
+#[derive(Debug)]
+enum PlaneEntry {
+    Shared,
+    Establisher {
+        outer: Vec<PaintItem>,
+        context: Option<Context3d>,
+        active: u32,
+    },
+    Member {
+        items: Vec<PaintItem>,
+        layer: Option<usize>,
+        active: u32,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -263,6 +351,7 @@ struct ChildBox<'doc, T> {
 struct Collection<'ctx> {
     world: &'ctx Transform3D<f32>,
     seq: u32,
+    back_facing: Option<NodeId>,
 }
 
 impl Collection<'_> {
@@ -339,6 +428,8 @@ struct Builder<'doc, T, R> {
     initial_targets: Vec<InitialTarget>,
     current_layer: Option<usize>,
     current_clip_path: OptIndex,
+    context: Option<Context3d>,
+    active_plane: u32,
     scratch: BuildScratch,
     visits: R,
 }
@@ -547,6 +638,7 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
                     &Transform3D::identity(),
                     None,
                     ClipContexts::default(),
+                    None,
                 );
                 for item in &mut self.items[first..] {
                     if item.node == entry.backdrop && item.kind == PaintItemKind::ElementBox {
@@ -566,6 +658,7 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
                 &Transform3D::identity(),
                 None,
                 ClipContexts::default(),
+                None,
             );
         }
         floor
@@ -587,6 +680,10 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
         clippy::too_many_lines,
         reason = "one linear pass over a context's own box, then its members"
     )]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a stacking context's inputs from its parent are a flat capture"
+    )]
     fn build_stacking_context(
         &mut self,
         root: NodeId,
@@ -595,8 +692,41 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
         parent_world: &Transform3D<f32>,
         parent_perspective: Option<ParentPerspective>,
         mut seed: ClipContexts,
+        participation: Option<Participation<'_>>,
     ) {
         let values = style.values();
+        let box_style = values.get_box();
+        let preserve = box_style.transform_style == TransformStyle::Preserve3d
+            && stacking::used_preserve_3d(self.node(root), values);
+        let size = {
+            let layout = self.rounded(root);
+            Size2D::new(layout.size.width, layout.size.height)
+        };
+        let context = ContextMatrix::of(values, size, offset_in_parent, parent_perspective);
+        let unflattened = context.with_list_unflattened(&box_style.transform);
+        let accumulated =
+            participation.map_or(unflattened, |parent| unflattened.then(parent.accumulated));
+        if box_style.backface_visibility == BackfaceVisibility::Hidden
+            && accumulated.is_backface_visible()
+        {
+            return;
+        }
+        let local = flatten(unflattened);
+        let (world, target, owner) = match participation {
+            Some(parent) => (
+                flatten(accumulated).then(parent.target),
+                parent.target,
+                leaves_plane(&unflattened),
+            ),
+            None => (local.then(parent_world), parent_world, preserve),
+        };
+        let in_context = preserve || participation.is_some();
+        let plane = if in_context {
+            owner && is_projective(&flatten(accumulated)) && world.is_invertible()
+        } else {
+            is_projective(&local) && world.is_invertible()
+        };
+
         let mut box_space = self.enter_anchored(
             root,
             values,
@@ -608,25 +738,24 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
         if let Some(index) = own_sticky {
             box_space = Some(self.push_space(box_space, SpaceKind::Sticky(index)));
         }
-        let size = {
-            let layout = self.rounded(root);
-            Size2D::new(layout.size.width, layout.size.height)
+        let plane_entry = if !owner {
+            PlaneEntry::Shared
+        } else if participation.is_none() {
+            self.open_context(accumulated, size)
+        } else {
+            self.open_plane(accumulated, size)
         };
-        let context = ContextMatrix::of(values, size, offset_in_parent, parent_perspective);
-        let local = context.with_list(&values.get_box().transform);
-        let world = local.then(parent_world);
-        let plane = is_projective(&local) && world.is_invertible();
         let own_animation = {
             let layout = self.rounded(root);
             allocate_animation_slot(
                 self.document,
                 self.node(root),
                 Mover {
-                    track: Some(TrackInputs {
+                    track: (!in_context).then_some(TrackInputs {
                         context: &context,
                         parent_world,
                         world: &world,
-                        committed: &values.get_box().transform,
+                        committed: &box_style.transform,
                     }),
                     extent: Size2D::new(
                         layout.size.width.max(layout.content_size.width),
@@ -655,7 +784,18 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
             (box_space, seed.current.clip),
             (self.node(root).animates_opacity(), plane),
         );
+        debug_assert!(
+            !preserve
+                || layer.is_none_or(|index| {
+                    self.layers[index].kind == LayerKind::Plane { group: false }
+                }),
+            "a used preserve-3d opens no group layer",
+        );
         let clip_path_state = self.open_clip_path(root, values, &world, size, box_space, layer);
+        debug_assert!(
+            !preserve || clip_path_state.is_none(),
+            "a used preserve-3d opens no clip-path"
+        );
 
         let own_slot = self.allocate_scroll_slot(
             root,
@@ -663,6 +803,10 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
             seed.current.chain,
             self.nearest_sticky(box_space),
             &world,
+        );
+        debug_assert!(
+            !preserve || own_slot.is_none(),
+            "a used preserve-3d is no scroll container"
         );
         let own_scroll =
             own_slot.map(|slot| (slot, self.push_space(box_space, SpaceKind::Scroll(slot))));
@@ -714,11 +858,16 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
         if mode == DisplayMode::Leaf || skips_contents(self.node(root), values) {
             self.close_layer(layer);
             self.close_clip_path(clip_path_state, self.items.len() == items_start);
+            self.close_plane(plane_entry);
             return;
         }
         let mut inner_seed = seed;
         inner_seed.current.space = box_space;
         let ctx = self.enter_element(root, values, &world, inner_seed, own_scroll);
+        debug_assert!(
+            !preserve || ctx.current.clip == inner_seed.current.clip,
+            "a used preserve-3d clips no descendant",
+        );
         if crate::layout::paragraph::establishes_paragraph(mode) && visible {
             self.push_paragraph(root, &world, size, hit_testable, ctx);
         }
@@ -728,6 +877,7 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
         let mut collection = Collection {
             world: &world,
             seq: 0,
+            back_facing: (preserve && accumulated.is_backface_visible()).then_some(root),
         };
         self.collect(
             Cursor {
@@ -743,6 +893,10 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
         let stream_end = self.scratch.stream.len();
 
         let child_perspective = ParentPerspective::of(values, size);
+        let children = preserve.then_some(Participation {
+            accumulated: &accumulated,
+            target,
+        });
         let split = {
             let members = &mut self.scratch.members[member_base..member_end];
             members.sort_unstable_by_key(|member| (member.level, member.seq));
@@ -753,7 +907,7 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
         while index < split {
             let member = self.scratch.members[index];
             index += 1;
-            self.emit_member(member, root, child_perspective, &world);
+            self.emit_member(member, root, (child_perspective, children), &world);
         }
         {
             let Builder {
@@ -790,13 +944,218 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
         while index < member_end {
             let member = self.scratch.members[index];
             index += 1;
-            self.emit_member(member, root, child_perspective, &world);
+            self.emit_member(member, root, (child_perspective, children), &world);
         }
 
         self.scratch.members.truncate(member_base);
         self.scratch.stream.truncate(stream_base);
         self.close_layer(layer);
         self.close_clip_path(clip_path_state, self.items.len() == items_start);
+        self.close_plane(plane_entry);
+    }
+
+    fn open_context(&mut self, accumulated: Transform3D<f32>, size: Size2D<f32>) -> PlaneEntry {
+        let buffer = self.take_plane_buffer();
+        let outer = std::mem::replace(
+            &mut self.items,
+            std::mem::take(&mut self.scratch.plane_pool[buffer as usize]),
+        );
+        let context = self.context.replace(Context3d {
+            entry_layer: self.current_layer,
+            entry_clip_path: self.current_clip_path,
+            layers_base: self.layers.len(),
+            auto_base: self.auto_boxes.len(),
+            planes_base: self.scratch.planes.len(),
+            segments_base: self.scratch.layer_segments.len(),
+        });
+        let active = self.push_plane(accumulated, size, buffer);
+        PlaneEntry::Establisher {
+            outer,
+            context,
+            active,
+        }
+    }
+
+    fn open_plane(&mut self, accumulated: Transform3D<f32>, size: Size2D<f32>) -> PlaneEntry {
+        let context = self
+            .context
+            .expect("a participant is built inside its 3D rendering context");
+        debug_assert!(
+            self.current_clip_path == context.entry_clip_path,
+            "no clip-path opens between an establisher and its planes",
+        );
+        let buffer = self.take_plane_buffer();
+        let items = std::mem::replace(
+            &mut self.items,
+            std::mem::take(&mut self.scratch.plane_pool[buffer as usize]),
+        );
+        let layer = std::mem::replace(&mut self.current_layer, context.entry_layer);
+        let active = self.push_plane(accumulated, size, buffer);
+        PlaneEntry::Member {
+            items,
+            layer,
+            active,
+        }
+    }
+
+    fn push_plane(&mut self, accumulated: Transform3D<f32>, size: Size2D<f32>, buffer: u32) -> u32 {
+        self.scratch.planes.push(DepthPlane { accumulated, size });
+        self.scratch.plane_buffers.push(buffer);
+        let plane =
+            u32::try_from(self.scratch.planes.len() - 1).expect("a frame cannot hold 2^32 planes");
+        self.scratch.layer_segments.push((self.layers.len(), plane));
+        std::mem::replace(&mut self.active_plane, plane)
+    }
+
+    fn take_plane_buffer(&mut self) -> u32 {
+        if let Some(index) = self.scratch.plane_free.pop() {
+            debug_assert!(self.scratch.plane_pool[index as usize].is_empty());
+            return index;
+        }
+        self.scratch.plane_pool.push(Vec::new());
+        u32::try_from(self.scratch.plane_pool.len() - 1)
+            .expect("a frame cannot hold 2^32 plane buffers")
+    }
+
+    fn close_plane(&mut self, entry: PlaneEntry) {
+        match entry {
+            PlaneEntry::Shared => {}
+            PlaneEntry::Member {
+                items,
+                layer,
+                active,
+            } => {
+                let buffer = self.scratch.plane_buffers[self.active_plane as usize];
+                self.scratch.plane_pool[buffer as usize] =
+                    std::mem::replace(&mut self.items, items);
+                self.current_layer = layer;
+                self.active_plane = active;
+                self.scratch
+                    .layer_segments
+                    .push((self.layers.len(), active));
+            }
+            PlaneEntry::Establisher {
+                outer,
+                context,
+                active,
+            } => {
+                let closing = std::mem::replace(&mut self.context, context)
+                    .expect("an establisher closes the context it opened");
+                debug_assert_eq!(
+                    self.current_layer, closing.entry_layer,
+                    "the establisher closed its own layer"
+                );
+                self.append_planes(closing, outer);
+                self.active_plane = active;
+            }
+        }
+    }
+
+    fn append_planes(&mut self, context: Context3d, outer: Vec<PaintItem>) {
+        let planes = context.planes_base..self.scratch.planes.len();
+        let establisher = self.scratch.plane_buffers[planes.start] as usize;
+        self.scratch.plane_pool[establisher] = std::mem::replace(&mut self.items, outer);
+        {
+            let BuildScratch {
+                plane_pool,
+                planes: depth_planes,
+                plane_buffers,
+                plane_offsets,
+                drawn,
+                drawn_planes,
+                depth,
+                ..
+            } = &mut self.scratch;
+            drawn.clear();
+            drawn_planes.clear();
+            for at in planes.clone() {
+                if !plane_pool[plane_buffers[at] as usize].is_empty() {
+                    drawn.push(depth_planes[at]);
+                    drawn_planes.push(at - planes.start);
+                }
+            }
+            plane_offsets.clear();
+            plane_offsets.resize(planes.len(), self.items.len());
+            for &plane in depth::order(drawn, depth) {
+                let local = drawn_planes[plane as usize];
+                let buffer = &mut plane_pool[plane_buffers[planes.start + local] as usize];
+                plane_offsets[local] = self.items.len();
+                self.items.append(buffer);
+            }
+        }
+        self.remap_layers(context);
+        for at in planes.clone() {
+            let buffer = self.scratch.plane_buffers[at];
+            self.scratch.plane_free.push(buffer);
+        }
+        self.scratch.planes.truncate(planes.start);
+        self.scratch.plane_buffers.truncate(planes.start);
+        self.scratch.layer_segments.truncate(context.segments_base);
+    }
+
+    fn remap_layers(&mut self, context: Context3d) {
+        let base = context.layers_base;
+        if base == self.layers.len() {
+            return;
+        }
+        let BuildScratch {
+            layer_segments,
+            plane_offsets,
+            layer_tail,
+            layer_order,
+            layer_remap,
+            ..
+        } = &mut self.scratch;
+        let segments = &layer_segments[context.segments_base..];
+        let mut segment = 0;
+        layer_tail.clear();
+        layer_tail.extend(self.layers.drain(base..));
+        for (at, layer) in layer_tail.iter_mut().enumerate() {
+            while segment + 1 < segments.len() && segments[segment + 1].0 <= base + at {
+                segment += 1;
+            }
+            let plane = segments[segment].1 as usize - context.planes_base;
+            let shift = plane_offsets[plane];
+            layer.items = layer.items.start + shift..layer.items.end + shift;
+        }
+        layer_order.clear();
+        layer_order.extend((0..layer_tail.len()).filter(|&at| !layer_tail[at].items.is_empty()));
+        layer_order.sort_by_key(|&at| layer_tail[at].items.start);
+        layer_remap.clear();
+        layer_remap.resize(layer_tail.len(), None);
+        for (position, &at) in layer_order.iter().enumerate() {
+            layer_remap[at] = Some(base + position);
+        }
+        let resolve = |mut index: usize| loop {
+            if index < base {
+                return Some(index);
+            }
+            let Some(&kept) = layer_remap.get(index - base) else {
+                return Some(index);
+            };
+            if kept.is_some() {
+                return kept;
+            }
+            match layer_tail[index - base].parent {
+                Some(parent) => index = parent,
+                None => return None,
+            }
+        };
+        for &at in layer_order.iter() {
+            let mut layer = layer_tail[at].clone();
+            debug_assert!(
+                layer
+                    .parent
+                    .is_none_or(|parent| parent < base || layer_remap[parent - base].is_some()),
+                "a removed layer encloses no item, so no kept layer nests in it",
+            );
+            layer.parent = layer.parent.and_then(resolve);
+            self.layers.push(layer);
+        }
+        for auto in &mut self.auto_boxes[context.auto_base..] {
+            auto.layer = auto.layer.and_then(resolve);
+        }
+        layer_tail.clear();
     }
 
     fn open_clip_path(
@@ -886,11 +1245,15 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
         let Some(index) = opened else { return };
         self.current_layer = self.layers[index].parent;
         let end = self.items.len();
-        if end == self.layers[index].items.start {
-            debug_assert_eq!(index, self.layers.len() - 1);
+        if end != self.layers[index].items.start {
+            self.layers[index].items.end = end;
+        } else if index == self.layers.len() - 1 {
             self.layers.pop();
         } else {
-            self.layers[index].items.end = end;
+            debug_assert!(
+                self.context.is_some(),
+                "only a plane's layer can close empty behind the layers of later planes",
+            );
         }
     }
 
@@ -1091,6 +1454,13 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
             return;
         };
         self.visits.visit(child_node, Some(cursor.node), sibling);
+        if let Some(root) = collection.back_facing
+            && root == cursor.node
+            && child.level.is_none()
+            && child.view.values().get_box().backface_visibility == BackfaceVisibility::Hidden
+        {
+            return;
+        }
         if let Some(level) = child.level {
             let seq = collection.next_seq();
             self.scratch.members.push(Member {
@@ -1235,7 +1605,10 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
         &mut self,
         member: Member,
         context_root: NodeId,
-        context_perspective: Option<ParentPerspective>,
+        (context_perspective, participation): (
+            Option<ParentPerspective>,
+            Option<Participation<'_>>,
+        ),
         world: &Transform3D<f32>,
     ) {
         match member.payload {
@@ -1247,10 +1620,17 @@ impl<'doc, T: Sync, R: BoxVisits> Builder<'doc, T, R> {
                 let node = self.node(member_node);
                 let style = StyleView::try_of(node)
                     .expect("stacking members keep their style for the whole build");
-                let perspective = (box_parent(node).map(Node::id) == Some(context_root))
-                    .then_some(context_perspective)
-                    .flatten();
-                self.build_stacking_context(member_node, &style, offset, world, perspective, clips);
+                let box_child = box_parent(node).map(Node::id) == Some(context_root);
+                let perspective = box_child.then_some(context_perspective).flatten();
+                self.build_stacking_context(
+                    member_node,
+                    &style,
+                    offset,
+                    world,
+                    perspective,
+                    clips,
+                    participation.filter(|_| box_child),
+                );
             }
             MemberPayload::Pseudo { stream } => {
                 let Builder {

@@ -90,6 +90,7 @@ pub(crate) fn establishes_fixed_containing_block<T>(
             box_style.perspective,
             stylo::values::generics::box_::Perspective::None
         )
+        || box_style.transform_style == stylo::computed_values::transform_style::T::Preserve3d
         || !matches!(box_style.offset_path, OffsetPath::None)
         || box_style.will_change.bits.intersects(
             WillChangeBits::TRANSFORM | WillChangeBits::PERSPECTIVE | WillChangeBits::CONTAIN,

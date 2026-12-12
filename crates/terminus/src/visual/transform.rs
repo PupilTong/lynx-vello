@@ -1,11 +1,16 @@
 //! Matrix construction for stacking-context roots.
 //!
 //! Every matrix here is in euclid's row-vector convention (`a.then(&b)`
-//! applies `a` first), matching how stylo composes transform lists. Because
-//! `transform-style` is always `Flat` in this build, each stacking context's
-//! accumulated matrix is flattened before descendants compose onto it, so
-//! world matrices stay 2D-projective (z fully decoupled) even when 3D
-//! functions (`matrix3d`, `translateZ`, `rotateX`…) appear in a list.
+//! applies `a` first), matching how stylo composes transform lists. A
+//! stacking context's local matrix is composed unflattened
+//! ([`ContextMatrix::with_list_unflattened`]) and flattened once
+//! ([`flatten`]) before descendants compose onto it, so world matrices stay
+//! 2D-projective (z fully decoupled) even when 3D functions (`matrix3d`,
+//! `translateZ`, `rotateX`…) appear in a list. Inside a 3D rendering context
+//! (`transform-style: preserve-3d`) the builder composes the unflattened
+//! matrices of the context's members instead and flattens their product once,
+//! into the plane the context is drawn in. `perspective-origin` places the
+//! vanishing point of a parent's `perspective` in its border box.
 
 use euclid::default::{Point2D, Rect, Size2D, Transform3D};
 use stylo::properties::ComputedValues;
@@ -27,12 +32,25 @@ pub(crate) struct ParentPerspective {
 
 impl ParentPerspective {
     pub(crate) fn of(style: &ComputedValues, border_box: Size2D<f32>) -> Option<Self> {
-        match style.get_box().perspective {
+        let box_style = style.get_box();
+        match box_style.perspective {
             stylo::values::generics::box_::Perspective::None => None,
-            stylo::values::generics::box_::Perspective::Length(ref depth) => Some(Self {
-                depth: depth.0.px(),
-                center: Point2D::new(border_box.width / 2.0, border_box.height / 2.0),
-            }),
+            stylo::values::generics::box_::Perspective::Length(ref depth) => {
+                let origin = &box_style.perspective_origin;
+                Some(Self {
+                    depth: depth.0.px(),
+                    center: Point2D::new(
+                        origin
+                            .horizontal
+                            .resolve(CSSPixelLength::new(border_box.width))
+                            .px(),
+                        origin
+                            .vertical
+                            .resolve(CSSPixelLength::new(border_box.height))
+                            .px(),
+                    ),
+                })
+            }
         }
     }
 
@@ -126,6 +144,10 @@ impl ContextMatrix {
     }
 
     pub(crate) fn with_list(&self, list: &ComputedTransform) -> Transform3D<f32> {
+        flatten(self.with_list_unflattened(list))
+    }
+
+    pub(crate) fn with_list_unflattened(&self, list: &ComputedTransform) -> Transform3D<f32> {
         let mut matrix = Transform3D::translation(-self.origin.x, -self.origin.y, -self.origin_z)
             .then(&self.list_matrix(list).0);
         for factor in &self.after {
@@ -134,7 +156,7 @@ impl ContextMatrix {
         if let Some(perspective) = &self.perspective {
             matrix = matrix.then(perspective);
         }
-        flatten(matrix)
+        matrix
     }
 
     pub(crate) fn list_matrix(&self, list: &ComputedTransform) -> (Transform3D<f32>, bool) {
@@ -193,6 +215,14 @@ pub(crate) fn planar<T: Copy + Into<f64>>(matrix: &Transform3D<T>) -> Affine {
 
 pub(crate) fn is_projective(matrix: &Transform3D<f32>) -> bool {
     matrix.m14 != 0.0 || matrix.m24 != 0.0
+}
+
+pub(crate) fn leaves_plane(matrix: &Transform3D<f32>) -> bool {
+    matrix.m13 != 0.0
+        || matrix.m23 != 0.0
+        || matrix.m43 != 0.0
+        || matrix.m14 != 0.0
+        || matrix.m24 != 0.0
 }
 
 fn individual_translate(translate: &Translate, border_box: Size2D<f32>) -> Transform3D<f32> {

@@ -18,7 +18,11 @@
 //!
 //! Matrices compose, and a rect is projected only where a clip has to read
 //! it, as Chromium's geometry mapper does, so a target under nested rotations
-//! keeps its exact bounding box. Every clip and the root intersect
+//! keeps its exact bounding box. Each local matrix is flattened as the painter
+//! flattens it: inside a 3D rendering context (`transform-style:
+//! preserve-3d`) a participant's matrix composes onto its box parent's
+//! unflattened, and the product is flattened once, at the establisher, into
+//! the plane the context is drawn in. Every clip and the root intersect
 //! inclusively, Chromium's answers; euclid's `Rect::intersection` drops
 //! zero-area overlaps, hence [`intersect_inclusive`].
 //!
@@ -49,8 +53,9 @@ use stylo::values::computed::transform::{Rotate, Scale, Translate};
 use crate::layout::{ChainEnd, ContainingBlockChain, DisplayMode, Layout, StyleView};
 use crate::tree::document::{Document, NodeId};
 use crate::visual::build::{clipped_axes, padding_box, unclipped_axes_unbounded};
+use crate::visual::stacking::used_preserve_3d;
 use crate::visual::sticky;
-use crate::visual::transform::{ContextMatrix, ParentPerspective};
+use crate::visual::transform::{ContextMatrix, ParentPerspective, flatten};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum MarginLength {
@@ -300,7 +305,15 @@ impl<T> Document<T> {
                     )
                 })
                 .flatten();
-            carry.apply(below.local(perspective));
+            if step.on_chain && used_preserve_3d(step.node, values) {
+                carry.apply(below.local(perspective, false));
+                carry.in_context = true;
+            } else if carry.in_context {
+                carry.apply(below.local(perspective, false));
+                carry.flatten();
+            } else {
+                carry.apply(below.local(perspective, true));
+            }
             if step.on_chain && self.is_scroll_container(step.id) {
                 carry.translate(-self.scroll_offset(step.id));
             }
@@ -331,7 +344,12 @@ impl<T> Document<T> {
         if chain.end() != Some(ChainEnd::DocumentElement) {
             return None;
         }
-        carry.apply(below.local(None));
+        if carry.in_context {
+            carry.apply(below.local(None, false));
+            carry.flatten();
+        } else {
+            carry.apply(below.local(None, true));
+        }
         if let Some(root) = clip
             && root.root.is_none()
         {
@@ -387,12 +405,17 @@ impl<'a> Below<'a> {
         }
     }
 
-    fn local(&self, perspective: Option<ParentPerspective>) -> Local {
+    fn local(&self, perspective: Option<ParentPerspective>, flat: bool) -> Local {
         match self.style {
-            Some(style) if perspective.is_some() || has_transform_factors(style) => Local::Matrix(
-                ContextMatrix::of(style, self.size, self.offset, perspective)
-                    .with_list(&style.get_box().transform),
-            ),
+            Some(style) if perspective.is_some() || has_transform_factors(style) => {
+                let context = ContextMatrix::of(style, self.size, self.offset, perspective);
+                let list = &style.get_box().transform;
+                Local::Matrix(if flat {
+                    context.with_list(list)
+                } else {
+                    context.with_list_unflattened(list)
+                })
+            }
             _ => Local::Translate(self.offset.to_vector()),
         }
     }
@@ -419,6 +442,7 @@ struct Carry {
     visible: Visible,
     degenerate: bool,
     descends: bool,
+    in_context: bool,
 }
 
 enum Visible {
@@ -438,7 +462,16 @@ impl Carry {
             visible: Visible::Whole,
             degenerate: false,
             descends: false,
+            in_context: false,
         }
+    }
+
+    fn flatten(&mut self) {
+        self.world = flatten(self.world);
+        if let Visible::Part { since, .. } = &mut self.visible {
+            *since = flatten(*since);
+        }
+        self.in_context = false;
     }
 
     fn apply(&mut self, local: Local) {
@@ -635,6 +668,76 @@ mod tests {
             checked += 1;
         }
         assert_eq!(checked, 19, "every element paints one box");
+    }
+
+    #[test]
+    fn a_face_of_a_turned_cube_is_where_the_painter_paints_it() {
+        let mut doc = Doc::with_css(
+            "page { display: flex; position: relative; width: 800px; height: 600px; }
+             .stage { display: flex; position: absolute; left: 100px; top: 100px;
+                      width: 200px; height: 200px; perspective: 400px;
+                      perspective-origin: 40% 60%; }
+             .cube { display: flex; position: absolute; left: 50px; top: 50px;
+                     width: 100px; height: 100px; transform-style: preserve-3d;
+                     transform: rotateX(-25deg) rotateY(-35deg); }
+             .half { display: flex; position: absolute; left: 0px; top: 0px;
+                     width: 100px; height: 100px; transform-style: preserve-3d;
+                     transform: rotateZ(10deg); }
+             .face { display: flex; position: absolute; left: 0px; top: 0px;
+                     width: 100px; height: 100px; }
+             .chip { display: flex; position: absolute; left: 10px; top: 20px;
+                     width: 30px; height: 40px; transform: rotateX(40deg); }
+             .mid { display: flex; margin-left: 7px; margin-top: 5px;
+                    width: 60px; height: 60px; }
+             .loose { display: flex; position: absolute; left: 10px; top: 15px;
+                      width: 30px; height: 20px;
+                      transform: rotateY(50deg) translateZ(20px); }",
+        );
+        let root = doc.root;
+        let stage = doc.el(root, "view.stage");
+        let cube = doc.el(stage, "view.cube");
+        let half = doc.el(cube, "view.half");
+        let mut faces = Vec::new();
+        for turn in [
+            "translateZ(50px)",
+            "rotateY(180deg) translateZ(50px)",
+            "rotateY(90deg) translateZ(50px)",
+            "rotateX(90deg) translateZ(50px)",
+        ] {
+            let face = doc.el(half, "view.face");
+            doc.set_inline(face, &format!("transform: {turn}"));
+            faces.push(face);
+        }
+        let chip = doc.el(faces[2], "view.chip");
+        let mid = doc.el(cube, "view.mid");
+        let loose = doc.el(mid, "view.loose");
+        let order = doc.dom.build_paint_order();
+        for node in faces.iter().copied().chain([half, chip, mid, loose]) {
+            let item = order
+                .items()
+                .iter()
+                .find(|item| item.node == node && item.kind == PaintItemKind::ElementBox)
+                .expect("every face paints");
+            let painted = map_rect(&order.matrix(item.transform), &Rect::from_size(item.size))
+                .expect("in front of the eye");
+            let actual = doc
+                .dom
+                .intersection_geometry(
+                    node,
+                    None,
+                    &IntersectionMargin::ZERO,
+                    &IntersectionMargin::ZERO,
+                )
+                .target_rect;
+            let close = |a: f32, b: f32| (a - b).abs() <= 1e-2;
+            assert!(
+                close(actual.origin.x, painted.origin.x)
+                    && close(actual.origin.y, painted.origin.y)
+                    && close(actual.size.width, painted.size.width)
+                    && close(actual.size.height, painted.size.height),
+                "{node:?}: the geometry says {actual:?}, the painter {painted:?}",
+            );
+        }
     }
 
     #[test]

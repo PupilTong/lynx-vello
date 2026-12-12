@@ -881,8 +881,9 @@ Its `visual` module owns the post-layout visual order: the full W3C
 stacking-context predicate, CSS2 Appendix E paint order (a private flat
 back-to-front `PaintOrder` of items with viewport-space transform matrices and
 overflow/`contain: paint` clip chains that honor containing-block escape),
-transform resolution (transform + transform-origin + parent perspective, always
-flattened — the fork has no authorable `preserve-3d`; a stacking context whose
+transform resolution (transform + transform-origin + the parent's
+`perspective` about its `perspective-origin`, flattened once per stacking
+context outside a 3D rendering context, see below; a stacking context whose
 own flattened matrix makes the depth vary over it (`m14` or `m24` non-zero),
 and whose world matrix is invertible, is a *plane root* and opens a
 `LayerKind::Plane` render layer, painted as described under the filter groups
@@ -907,6 +908,55 @@ along its layer chain (`ClipPathNode`), while `opacity`, `filter`,
 `backdrop-filter`, and `mask` still do not affect hit testing (recorded limit). Lynx-specific hit-test policy (hit-slop,
 `user-interaction-enabled`, event-through) belongs to the future runtime-policy
 layer, never here.
+
+**3D rendering contexts** (CSS Transforms 2, `transform-style: preserve-3d`)
+are built as planes by the same walk (`visual/build.rs`). The used value is
+`flat` wherever the specification lists a grouping property value
+(`opacity`, `filter`, `clip-path`, `mask-image`, `isolation`,
+`mix-blend-mode`, paint containment), under `backdrop-filter` and the
+builder's forced group for an animated `opacity`, and, following Chromium and
+WebKit rather than the specification text, wherever `overflow` is not
+`visible` on either axis, `clip` included
+(`visual::stacking::used_preserve_3d`); an inline box is
+never `preserve-3d`. So an element with a used `preserve-3d` opens no group
+layer, clip-path, scroll slot or clip, which the builder asserts. The computed
+value alone makes the element a stacking context and a containing block for
+fixed and absolutely positioned descendants. An element with a used
+`preserve-3d` establishes a context, or extends its box parent's; its box
+children *participate*: a participant's accumulated matrix is its own
+unflattened local matrix (with its parent's `perspective`) composed onto its
+parent's, and its world matrix is that product flattened once and composed
+onto the world matrix the establisher was entered with. The establisher, and
+every participant whose matrix takes it out of its parent's plane (`m13`,
+`m23`, `m43`, `m14` or `m24` non-zero), *owns a plane*: everything painted
+under it that is no other plane of the same context, with an owner that is
+`flat` flattening its whole subtree into its plane, nested contexts included.
+A planar participant paints in the plane it sits in, at its Appendix E place.
+Each plane's items are collected into a buffer of their own while its owner is
+built, under the group layer and clip-path the establisher was entered under,
+and when the establisher closes the buffers that hold items are appended in
+depth order (`visual/depth.rs`: Chromium's `viz::BspTree` order without
+polygon splitting; an empty buffer takes no part in the ordering; the node of
+a range is the first plane in painting order that no other plane crosses,
+trying at most eight; a polygon that crosses the node's plane is classed by
+its centroid, on the side toward the eye when the centroid lies on the
+plane, never as coplanar), after which every layer range, layer parent and `AutoBox::layer` the context
+recorded is remapped, layers are re-sorted by their first item, and a plane
+layer left empty behind later ones is removed. So `PaintOrder` keeps its
+invariants (contiguous, nested layer ranges in preorder) and the walker, the
+compose program and hit testing, which reads the order in reverse, are
+unchanged. A plane owner whose flattened accumulated matrix is projective
+opens the `LayerKind::Plane` described under the filter groups below.
+`backface-visibility: hidden` removes an element and everything painted under
+it from paint and hit testing when the matrix that decides (the accumulated
+one inside a context, the unflattened local one otherwise) shows its back
+face; a box that is no stacking context can only turn away as a box child of
+a `preserve-3d` element. An element inside a context exports no transform
+curve, so its transform animations tick on the main thread. Intersection
+geometry (`visual/intersection/geometry.rs`) composes the same matrices with
+the same single flatten. A page with no computed `preserve-3d` pays one
+keyword compare per stacking context for it, and one more for
+`backface-visibility`.
 
 **`content-visibility: auto` relevance is decided here**, not in layout and not
 by a host. `render` claims one commit id, builds the paint order, and asks
