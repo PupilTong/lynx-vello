@@ -238,6 +238,14 @@ down.
   stays the whole workspace, so every unit is built with the features it has in
   an unsharded `cargo codspeed build`. CodSpeed merges the jobs of one workflow
   run into one report and requires that each benchmark run exactly once.
+  `cargo codspeed build -m memory` compiles the benches with `--cfg codspeed`,
+  under which `codspeed-divan-compat` 6 runs every benchmark in a child
+  process of its own (`CODSPEED_PROCESS_ISOLATION` set to `false` or `0` turns
+  this off). An allocation made to initialize a lazy static inside a
+  benchmark's measured closure is therefore counted in that benchmark,
+  whichever benchmark the binary ran before it. The walltime build and a local
+  `cargo bench` do not set the cfg and run every benchmark of a binary in one
+  process.
 - `ci-shards.py check` runs in the `checks` job and compares Cargo's unit
   graphs: every unit a shard builds must exist with the same features in the
   unsharded build, and the shards together must cover every bench target
