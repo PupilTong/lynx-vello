@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1185" viewBox="0 0 1000 1185" role="img" aria-label="Before the review fixes (50470165b): items 21 to 23">
+<title>Before the review fixes (50470165b): items 21 to 23</title>
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker>
+<marker id="ah-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c00000"/></marker>
+<pattern id="hatch" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="12" stroke="#f6d2d2" stroke-width="4"/></pattern>
+</defs>
+<rect x="0" y="0" width="1000" height="1185" fill="#ffffff"/>
+<text x="16.0" y="34.0" font-family="sans-serif" font-size="20" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve">Before the review fixes (50470165b): items 21 to 23</text>
+<text x="16.0" y="55.1" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#475569" text-anchor="start" xml:space="preserve">Red dashed: what the review fixes of 2026-12-12 change. Grey: unchanged. White, dashed grey: notes. Numbers in red circles match Review</text>
+<text x="16.0" y="72.6" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#475569" text-anchor="start" xml:space="preserve">focus.</text>
+<rect x="16.0" y="93.1" width="968.0" height="307.0" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<rect x="16.0" y="93.1" width="968.0" height="30.0" rx="8" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<rect x="16.0" y="115.1" width="968.0" height="8.0" rx="0" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<text x="28.0" y="145.8" font-family="sans-serif" font-size="13" font-weight="normal" fill="#475569" text-anchor="start" xml:space="preserve">The state the first flush (1) and the image commits (14) added, kept as ten fields in four files. The legal combinations and the transitions were</text>
+<text x="28.0" y="162.7" font-family="sans-serif" font-size="13" font-weight="normal" fill="#475569" text-anchor="start" xml:space="preserve">written nowhere.</text>
+<rect x="28.0" y="178.9" width="227.0" height="115.5" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="37.0" y="198.6" font-family="sans-serif" font-size="13" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="11.96">Page</tspan>, <tspan font-family="monospace" font-size="11.96">main/page.rs</tspan></text>
+<text x="37.0" y="215.5" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="11.96">boot_settled</tspan></text>
+<text x="37.0" y="232.4" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="11.96">boot_report_owed</tspan></text>
+<text x="37.0" y="249.3" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="11.96">may_hold</tspan>: the checkpoint</text>
+<text x="37.0" y="266.2" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">generation of an entry that may</text>
+<text x="37.0" y="283.1" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">hold</text>
+<rect x="267.0" y="178.9" width="227.0" height="115.5" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="276.0" y="198.6" font-family="sans-serif" font-size="13" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="11.96">DocumentSlot</tspan>,</text>
+<text x="276.0" y="215.5" font-family="sans-serif" font-size="13" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="11.96">main/runtime/lib.rs</tspan></text>
+<text x="276.0" y="232.4" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="11.96">bound</tspan>: a painter's metrics</text>
+<text x="276.0" y="249.3" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">bound the view</text>
+<text x="276.0" y="266.2" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="11.96">held</tspan>: the frame kept until then</text>
+<text x="276.0" y="283.1" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="11.96">hold</tspan>: <tspan font-family="monospace" font-size="11.96">CommitHold</tspan></text>
+<rect x="506.0" y="178.9" width="227.0" height="115.5" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="515.0" y="198.6" font-family="sans-serif" font-size="13" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="11.96">Published</tspan>, <tspan font-family="monospace" font-size="11.96">link.rs</tspan></text>
+<text x="515.0" y="215.5" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="11.96">commit_held</tspan>: a commit is held</text>
+<text x="515.0" y="232.4" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">for the painter's next frame post</text>
+<rect x="745.0" y="178.9" width="227.0" height="115.5" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="754.0" y="198.6" font-family="sans-serif" font-size="13" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="11.96">Painter</tspan>, <tspan font-family="monospace" font-size="11.96">paint/lib.rs</tspan></text>
+<text x="754.0" y="215.5" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">its copy of <tspan font-family="monospace" font-size="11.96">commit_held</tspan></text>
+<text x="754.0" y="232.4" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="11.96">last_post</tspan></text>
+<text x="754.0" y="249.3" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="11.96">begin_frames_sent</tspan></text>
+<rect x="28.0" y="306.4" width="944.0" height="81.7" rx="6" fill="#ffffff" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="3 3"/>
+<text x="37.0" y="326.1" font-family="sans-serif" font-size="13" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve">Combinations no type ruled out, for example:</text>
+<text x="37.0" y="343.0" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="11.96">boot_report_owed</tspan> true while <tspan font-family="monospace" font-size="11.96">boot_settled</tspan> is false: a report owed by a boot that has not settled</text>
+<text x="37.0" y="359.9" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="11.96">hold</tspan> at <tspan font-family="monospace" font-size="11.96">Held</tspan> while <tspan font-family="monospace" font-size="11.96">bound</tspan> is false: a commit held for a view no painter has bound</text>
+<text x="37.0" y="376.8" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">the painter's <tspan font-family="monospace" font-size="11.96">commit_held</tspan> true after its view was released, unless <tspan font-family="monospace" font-size="11.96">release_seat</tspan> cleared it by hand</text>
+<circle cx="36.0" cy="108.1" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="36.0" y="112.6" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">21</text>
+<text x="56.0" y="113.1" font-family="sans-serif" font-size="14.5" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve">Three state machines in <tspan font-family="monospace" font-size="13.34">bobcat-core</tspan></text>
+<rect x="16.0" y="414.1" width="968.0" height="359.5" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<rect x="16.0" y="414.1" width="968.0" height="30.0" rx="8" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<rect x="16.0" y="436.1" width="968.0" height="8.0" rx="0" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<text x="28.0" y="466.8" font-family="sans-serif" font-size="13" font-weight="normal" fill="#475569" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="11.96">updateListInfo</tspan> (<tspan font-family="monospace" font-size="11.96">element-papi.ts</tspan>) runs a batch of <tspan font-family="monospace" font-size="11.96">removeAction</tspan> and <tspan font-family="monospace" font-size="11.96">insertAction</tspan> entries in a microtask. The entries are the card's</text>
+<text x="28.0" y="483.7" font-family="sans-serif" font-size="13" font-weight="normal" fill="#475569" text-anchor="start" xml:space="preserve">objects: reading a field, or converting it with <tspan font-family="monospace" font-size="11.96">String</tspan> or <tspan font-family="monospace" font-size="11.96">Number</tspan>, can run card code (a getter, a <tspan font-family="monospace" font-size="11.96">Proxy</tspan>, a <tspan font-family="monospace" font-size="11.96">toString</tspan>).</text>
+<rect x="28.0" y="499.9" width="560.0" height="47.9" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="37.0" y="519.6" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">1. removals: each position converted with <tspan font-family="monospace" font-size="11.96">Number</tspan> inside the loop; the child</text>
+<text x="37.0" y="536.5" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">released or removed, <tspan font-family="monospace" font-size="11.96">enqueueComponent</tspan> for a cell the card built</text>
+<path d="M308.0,547.8 L308.0,560.8" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#ah)"/>
+<rect x="28.0" y="561.8" width="560.0" height="31.0" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="37.0" y="581.5" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">2. per chunk of at most 16384 entries: read each entry's position and <tspan font-family="monospace" font-size="11.96">item-key</tspan></text>
+<path d="M308.0,592.8 L308.0,605.8" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#ah)"/>
+<rect x="28.0" y="606.8" width="560.0" height="31.0" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="37.0" y="626.5" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">3. <tspan font-family="monospace" font-size="11.96">createPlaceholders</tspan>: every placeholder of the chunk enters the list</text>
+<path d="M308.0,637.8 L308.0,650.8" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#ah)"/>
+<rect x="28.0" y="651.8" width="560.0" height="64.8" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="37.0" y="671.5" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">4. per placeholder: file its id in <tspan font-family="monospace" font-size="11.96">handlelessPlaceholders</tspan>, then read the entry's</text>
+<text x="37.0" y="688.4" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">platform info (<tspan font-family="monospace" font-size="11.96">full-span</tspan>, the sticky pair, the estimates), convert it with <tspan font-family="monospace" font-size="11.96">String</tspan>,</text>
+<text x="37.0" y="705.3" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">then <tspan font-family="monospace" font-size="11.96">setAttribute</tspan></text>
+<path d="M308.0,716.6 L308.0,729.6" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#ah)"/>
+<rect x="28.0" y="730.6" width="560.0" height="31.0" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="37.0" y="750.3" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">5. <tspan font-family="monospace" font-size="11.96">countPlaceholders</tspan>: skipped when anything above threw</text>
+<rect x="612.0" y="618.0" width="360.0" height="132.4" rx="6" fill="#ffffff" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="3 3"/>
+<text x="621.0" y="637.7" font-family="sans-serif" font-size="13" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve">A <tspan font-family="monospace" font-size="11.96">full-span</tspan> getter that calls</text>
+<text x="621.0" y="654.6" font-family="sans-serif" font-size="13" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="11.96">__GetChildren(list)</tspan></text>
+<text x="621.0" y="671.5" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">runs in step 4 while the list holds placeholders of the</text>
+<text x="621.0" y="688.4" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">chunk that are not filed yet, and throws "found no</text>
+<text x="621.0" y="705.3" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">live handle for child element". The ids after it are</text>
+<text x="621.0" y="722.2" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">never filed, so every later <tspan font-family="monospace" font-size="11.96">__GetChildren(list)</tspan></text>
+<text x="621.0" y="739.1" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">throws as well.</text>
+<path d="M610.0,684.2 L591.0,684.2" fill="none" stroke="#c00000" stroke-width="1.6" marker-end="url(#ah-red)"/>
+<circle cx="36.0" cy="429.1" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="36.0" y="433.6" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">22</text>
+<text x="56.0" y="434.1" font-family="sans-serif" font-size="14.5" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve">A list's <tspan font-family="monospace" font-size="13.34">update-list-info</tspan> batch</text>
+<rect x="16.0" y="787.6" width="968.0" height="379.6" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<rect x="16.0" y="787.6" width="968.0" height="30.0" rx="8" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<rect x="16.0" y="809.6" width="968.0" height="8.0" rx="0" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<text x="28.0" y="840.3" font-family="sans-serif" font-size="13" font-weight="normal" fill="#475569" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="11.96">crates/vant/src/artifact.rs</tspan>, a flag <tspan font-family="monospace" font-size="11.96">once: bool</tspan>. Two loads of one text whose preloads both run before load A's realm reads the artifact.</text>
+<path d="M169.0,876.5 L169.0,1155.2" fill="none" stroke="#cbd5e1" stroke-width="1.4" stroke-dasharray="4 4"/>
+<path d="M471.0,876.5 L471.0,1155.2" fill="none" stroke="#cbd5e1" stroke-width="1.4" stroke-dasharray="4 4"/>
+<path d="M810.0,876.5 L810.0,1155.2" fill="none" stroke="#cbd5e1" stroke-width="1.4" stroke-dasharray="4 4"/>
+<rect x="28.0" y="856.5" width="282.0" height="31.0" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="37.0" y="876.2" font-family="sans-serif" font-size="13" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve">load A (one view)</text>
+<rect x="330.0" y="856.5" width="282.0" height="47.9" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="339.0" y="876.2" font-family="sans-serif" font-size="13" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve">load B (another view or frame, the</text>
+<text x="339.0" y="893.1" font-family="sans-serif" font-size="13" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve">same text)</text>
+<rect x="648.0" y="856.5" width="324.0" height="31.0" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="657.0" y="876.2" font-family="sans-serif" font-size="13" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve">memory tier (<tspan font-family="monospace" font-size="11.96">Artifacts</tspan>, process-wide)</text>
+<rect x="28.0" y="901.5" width="282.0" height="47.9" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="37.0" y="921.2" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">preload: the store holds the artifact; A</text>
+<text x="37.0" y="938.1" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">plans a read and <tspan font-family="monospace" font-size="11.96">admit</tspan>s it</text>
+<rect x="648.0" y="901.5" width="324.0" height="47.9" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="657.0" y="921.2" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">resident, <tspan font-family="monospace" font-size="11.96">once: true</tspan></text>
+<path d="M312.0,925.4 L645.0,925.4" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#ah)"/>
+<rect x="330.0" y="961.4" width="282.0" height="47.9" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="339.0" y="981.1" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">preload: <tspan font-family="monospace" font-size="11.96">contains</tspan> finds it resident, so B</text>
+<text x="339.0" y="998.0" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">plans no read</text>
+<rect x="648.0" y="961.4" width="324.0" height="47.9" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="657.0" y="981.1" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">unchanged</text>
+<path d="M614.0,985.3 L645.0,985.3" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#ah)"/>
+<rect x="28.0" y="1021.3" width="282.0" height="31.0" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="37.0" y="1041.0" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">A's realm <tspan font-family="monospace" font-size="11.96">get</tspan>s it</text>
+<rect x="648.0" y="1021.3" width="324.0" height="31.0" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="657.0" y="1041.0" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">answered; <tspan font-family="monospace" font-size="11.96">once</tspan>, so it is removed</text>
+<path d="M312.0,1036.8 L645.0,1036.8" fill="none" stroke="#c00000" stroke-width="1.6" marker-end="url(#ah-red)"/>
+<rect x="330.0" y="1064.3" width="282.0" height="31.0" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="339.0" y="1084.0" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">B's realm <tspan font-family="monospace" font-size="11.96">get</tspan>s it</text>
+<rect x="648.0" y="1064.3" width="324.0" height="31.0" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="657.0" y="1084.0" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">miss</text>
+<path d="M614.0,1079.8 L645.0,1079.8" fill="none" stroke="#c00000" stroke-width="1.6" marker-end="url(#ah-red)"/>
+<rect x="330.0" y="1107.3" width="282.0" height="47.9" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="339.0" y="1127.0" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">B compiles the text again and <tspan font-family="monospace" font-size="11.96">insert</tspan>s</text>
+<text x="339.0" y="1143.9" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">the result</text>
+<rect x="648.0" y="1107.3" width="324.0" height="47.9" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="657.0" y="1127.0" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">resident with no count until the 32 MiB budget</text>
+<text x="657.0" y="1143.9" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">trims it, and queued for write-back</text>
+<path d="M614.0,1131.2 L645.0,1131.2" fill="none" stroke="#c00000" stroke-width="1.6" marker-end="url(#ah-red)"/>
+<circle cx="36.0" cy="802.6" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="36.0" y="807.1" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">23</text>
+<text x="56.0" y="807.6" font-family="sans-serif" font-size="14.5" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve">Preloaded bytecode: two loads of one text</text>
+</svg>

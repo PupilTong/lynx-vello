@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1010" viewBox="0 0 1000 1010" role="img" aria-label="Before the review fixes (50470165b): items 24 to 26">
+<title>Before the review fixes (50470165b): items 24 to 26</title>
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker>
+<marker id="ah-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c00000"/></marker>
+<pattern id="hatch" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="12" stroke="#f6d2d2" stroke-width="4"/></pattern>
+</defs>
+<rect x="0" y="0" width="1000" height="1010" fill="#ffffff"/>
+<text x="16.0" y="34.0" font-family="sans-serif" font-size="20" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve">Before the review fixes (50470165b): items 24 to 26</text>
+<text x="16.0" y="55.1" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#475569" text-anchor="start" xml:space="preserve">Red dashed: what the review fixes of 2026-12-12 change. Grey: unchanged. White, dashed grey: notes. Numbers in red circles match Review</text>
+<text x="16.0" y="72.6" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#475569" text-anchor="start" xml:space="preserve">focus.</text>
+<rect x="16.0" y="93.1" width="968.0" height="302.4" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<rect x="16.0" y="93.1" width="968.0" height="30.0" rx="8" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<rect x="16.0" y="115.1" width="968.0" height="8.0" rx="0" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<text x="28.0" y="145.8" font-family="sans-serif" font-size="13" font-weight="normal" fill="#475569" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="11.96">bobcat-workers</tspan> runs every worker realm of a group on one QuickJS runtime, built on a native build with the 64 MiB boot GC threshold. The first</text>
+<text x="28.0" y="162.7" font-family="sans-serif" font-size="13" font-weight="normal" fill="#475569" text-anchor="start" xml:space="preserve">BTS that marks <tspan font-family="monospace" font-size="11.96">loadBackgroundEnd</tspan> ends the boot and leaves one collection owed.</text>
+<rect x="28.0" y="178.9" width="460.0" height="64.8" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="37.0" y="198.6" font-family="sans-serif" font-size="13" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve">worker 1: its BTS ended the boot</text>
+<text x="37.0" y="215.5" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">its own task: wait 32 ms, then run the owed collection in its realm</text>
+<text x="37.0" y="232.4" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">(<tspan font-family="monospace" font-size="11.96">owner::spawn</tspan> and <tspan font-family="monospace" font-size="11.96">owner::queue</tspan> on the <tspan font-family="monospace" font-size="11.96">Worker</tspan>)</text>
+<rect x="512.0" y="178.9" width="460.0" height="64.8" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="521.0" y="198.6" font-family="sans-serif" font-size="13" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve">worker 2</text>
+<text x="521.0" y="215.5" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">a plain Worker, or a card that never marks <tspan font-family="monospace" font-size="11.96">loadBackgroundEnd</tspan></text>
+<path d="M258.0,243.7 L258.0,264.7" fill="none" stroke="#c00000" stroke-width="1.6" marker-end="url(#ah-red)"/>
+<rect x="28.0" y="265.7" width="460.0" height="47.9" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="37.0" y="285.4" font-family="sans-serif" font-size="13" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve">worker 1 ends inside the 32 ms</text>
+<text x="37.0" y="302.3" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">its tasks end with it, the delayed collection included</text>
+<path d="M258.0,313.6 L258.0,334.6" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#ah)"/>
+<rect x="28.0" y="335.6" width="944.0" height="47.9" rx="6" fill="#ffffff" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="3 3"/>
+<text x="37.0" y="355.3" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">No collection runs. With only plain Workers, or cards that never mark <tspan font-family="monospace" font-size="11.96">loadBackgroundEnd</tspan>, nothing calls <tspan font-family="monospace" font-size="11.96">run_gc</tspan> again, and the shared</text>
+<text x="37.0" y="372.2" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">runtime keeps the 64 MiB threshold.</text>
+<circle cx="36.0" cy="108.1" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="36.0" y="112.6" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">24</text>
+<text x="56.0" y="113.1" font-family="sans-serif" font-size="14.5" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve">The worker thread's owed boot collection</text>
+<rect x="16.0" y="409.5" width="968.0" height="287.5" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<rect x="16.0" y="409.5" width="968.0" height="30.0" rx="8" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<rect x="16.0" y="431.5" width="968.0" height="8.0" rx="0" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<text x="28.0" y="462.2" font-family="sans-serif" font-size="13" font-weight="normal" fill="#475569" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="11.96">waitForEngine(event)</tspan> in the Render Worker (<tspan font-family="monospace" font-size="11.96">crates/bobcat-wasm/js/display-frame.ts</tspan>). While the page is hidden the loop waits for the</text>
+<text x="28.0" y="479.1" font-family="sans-serif" font-size="13" font-weight="normal" fill="#475569" text-anchor="start" xml:space="preserve">engine alone, and showing the page ends such a wait.</text>
+<text x="353.0" y="505.3" font-family="sans-serif" font-size="12" font-weight="normal" fill="#475569" text-anchor="middle" xml:space="preserve"><tspan font-family="monospace" font-size="11.04">Promise.race([event, shown])</tspan></text>
+<rect x="28.0" y="517.3" width="250.0" height="47.9" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="37.0" y="537.0" font-family="sans-serif" font-size="13" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve">wait 1</text>
+<text x="37.0" y="553.9" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">its event resolved</text>
+<rect x="28.0" y="577.2" width="250.0" height="47.9" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="37.0" y="596.9" font-family="sans-serif" font-size="13" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve">wait 2</text>
+<text x="37.0" y="613.8" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">its event rejected</text>
+<rect x="28.0" y="637.1" width="250.0" height="47.9" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="37.0" y="656.8" font-family="sans-serif" font-size="13" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve">wait 3</text>
+<text x="37.0" y="673.7" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">its event pending</text>
+<rect x="428.0" y="568.7" width="230.0" height="64.8" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="437.0" y="588.4" font-family="sans-serif" font-size="13" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="11.96">shown</tspan></text>
+<text x="437.0" y="605.3" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">one promise, pending until</text>
+<text x="437.0" y="622.2" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="11.96">setHidden(false)</tspan></text>
+<path d="M280.0,539.3 L425.0,585.7" fill="none" stroke="#c00000" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#ah-red)"/>
+<path d="M280.0,599.2 L425.0,600.7" fill="none" stroke="#c00000" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#ah-red)"/>
+<path d="M280.0,659.1 L425.0,615.6" fill="none" stroke="#c00000" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#ah-red)"/>
+<rect x="682.0" y="551.8" width="290.0" height="98.6" rx="6" fill="#ffffff" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="3 3"/>
+<text x="691.0" y="571.5" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">Each race adds a reaction to <tspan font-family="monospace" font-size="11.96">shown</tspan>, and</text>
+<text x="691.0" y="588.4" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">a reaction holds its race's promise. Every</text>
+<text x="691.0" y="605.3" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">engine wakeup of a hidden page leaves</text>
+<text x="691.0" y="622.2" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">one behind, also after its event has</text>
+<text x="691.0" y="639.1" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">ended the wait, until the page is shown.</text>
+<circle cx="36.0" cy="424.5" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="36.0" y="429.0" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">25</text>
+<text x="56.0" y="429.5" font-family="sans-serif" font-size="14.5" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve">A wait for the engine while the page is hidden</text>
+<rect x="16.0" y="711.0" width="968.0" height="281.4" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<rect x="16.0" y="711.0" width="968.0" height="30.0" rx="8" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<rect x="16.0" y="733.0" width="968.0" height="8.0" rx="0" fill="#e2e8f0" stroke="none" stroke-width="1"/>
+<text x="28.0" y="763.7" font-family="sans-serif" font-size="13" font-weight="normal" fill="#475569" text-anchor="start" xml:space="preserve">Since #659 a card body runs in a function nested in its preamble module. QuickJS keeps each function's source for</text>
+<text x="28.0" y="780.6" font-family="sans-serif" font-size="13" font-weight="normal" fill="#475569" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="11.96">Function.prototype.toString</tspan> and writes it into the bytecode, so that function's source is a second copy of the whole body.</text>
+<text x="28.0" y="806.6" font-family="sans-serif" font-size="12" font-weight="normal" fill="#475569" text-anchor="start" xml:space="preserve">the module text <tspan font-family="monospace" font-size="11.04">bobcat-source</tspan> writes</text>
+<rect x="28.0" y="816.4" width="400.0" height="64.2" rx="6" fill="#ffffff" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="37.0" y="835.6" font-family="sans-serif" font-size="13.586956521739129" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.50">… (function () { "strip own source"; &lt;card body&gt;</tspan></text>
+<text x="37.0" y="852.5" font-family="sans-serif" font-size="13.586956521739129" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.50">})();</tspan></text>
+<text x="37.0" y="869.4" font-family="sans-serif" font-size="13.586956521739129" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.50">…</tspan></text>
+<rect x="468.0" y="796.8" width="504.0" height="98.6" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="477.0" y="816.5" font-family="sans-serif" font-size="13" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve">QuickJS fork with #9 (<tspan font-family="monospace" font-size="11.96">vendor/quickjs</tspan> at <tspan font-family="monospace" font-size="11.96">59eb988</tspan>)</text>
+<text x="477.0" y="833.4" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">its parser reads <tspan font-family="monospace" font-size="11.96">"strip own source"</tspan> in a function's directive prologue</text>
+<text x="477.0" y="850.3" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">and keeps no source for that function; the functions the body defines keep</text>
+<text x="477.0" y="867.2" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">theirs. A directive the fork added to the language: its JavaScript differs</text>
+<text x="477.0" y="884.1" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">from upstream QuickJS and from every other engine.</text>
+<path d="M430.0,846.7 L465.0,846.7" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="28.0" y="923.2" font-family="sans-serif" font-size="12" font-weight="normal" fill="#475569" text-anchor="start" xml:space="preserve">shim.c's CommonJS <tspan font-family="monospace" font-size="11.04">require</tspan> wrapper (<tspan font-family="monospace" font-size="11.04">qjs_require_compile</tspan>)</text>
+<rect x="28.0" y="933.0" width="400.0" height="47.4" rx="6" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="37.0" y="952.2" font-family="sans-serif" font-size="13.586956521739129" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.50">(function (&lt;parameters&gt;) {&lt;file&gt;</tspan></text>
+<text x="37.0" y="969.1" font-family="sans-serif" font-size="13.586956521739129" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve"><tspan font-family="monospace" font-size="12.50">})</tspan></text>
+<rect x="468.0" y="933.0" width="504.0" height="47.4" rx="6" fill="#fff0f0" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+<text x="477.0" y="952.7" font-family="sans-serif" font-size="13" font-weight="normal" fill="#0f172a" text-anchor="start" xml:space="preserve">keeps its source, as QuickJS does for every function</text>
+<path d="M430.0,956.7 L465.0,956.7" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#ah)"/>
+<circle cx="36.0" cy="726.0" r="12" fill="#c00000" stroke="#ffffff" stroke-width="1.5"/>
+<text x="36.0" y="730.5" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">26</text>
+<text x="56.0" y="731.0" font-family="sans-serif" font-size="14.5" font-weight="bold" fill="#0f172a" text-anchor="start" xml:space="preserve">The source of the function a card body runs in</text>
+</svg>
