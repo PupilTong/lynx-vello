@@ -442,15 +442,14 @@ async fn boot_tap_host() -> Host {
 }
 
 #[tokio::test]
-async fn a_tap_inside_a_frame_runs_the_cards_handler_and_the_pages() {
-    let host_line = format!("{TAP_HOST_LINE}target:150");
+async fn a_tap_inside_a_frame_runs_the_cards_catchtap_and_stops_the_page() {
     let card_line = format!("{TAP_CARD_LINE}50,50");
     let counted = format!("{TAP_COUNT}1");
     let mut host = boot_tap_host().await;
 
     host.tap(f32::from(TAP_ME_PROBE.0), f32::from(TAP_ME_PROBE.1));
     host.settle(
-        |logged, _| count(logged, &counted) > 0 && count(logged, &host_line) > 0,
+        |logged, _| count(logged, &counted) > 0 && count(logged, &card_line) > 0,
         &[
             (TAP_ME_PROBE.0, TAP_ME_PROBE.1, GREEN),
             (
@@ -466,14 +465,9 @@ async fn a_tap_inside_a_frame_runs_the_cards_handler_and_the_pages() {
     assert_eq!(host.reported, Vec::<String>::new());
     let logged = &host.logged;
     assert_eq!(
-        count(logged, &host_line),
-        1,
-        "the page's handler: {logged:?}"
-    );
-    assert_eq!(
         count_starting(logged, TAP_HOST_LINE),
-        1,
-        "nothing else reached the page's handler: {logged:?}"
+        0,
+        "the card's catchtap stopped propagation before the page's bindtap: {logged:?}"
     );
     assert_eq!(
         count(logged, &card_line),

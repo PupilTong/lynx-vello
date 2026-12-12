@@ -817,12 +817,12 @@ impl<T> Document<T> {
         if !self.resizes.is_empty() {
             self.resizes.forget_node(id);
         }
-        if !self.listeners.is_empty() {
-            self.listeners.forget_node(id);
-        }
         self.forget_anonymous_boxes(id);
         self.forget_svg_root(id);
         let node = self.tree.remove_node(id);
+        if node.has_listeners() {
+            self.listeners.forget_node(id);
+        }
         if let Some(crate::render::picture::PictureKey::Url(source)) = node.picture() {
             self.images.unbind(source);
             self.forget_animated_image(source);

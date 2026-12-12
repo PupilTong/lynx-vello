@@ -2868,8 +2868,40 @@ impl terminus::link::CustomElement<()> for StoppingComponent {
     }
 }
 
+struct ObservingComponent {
+    log: Rc<RefCell<Vec<String>>>,
+    stop_on_bubble: bool,
+    immediate_on_bubble: bool,
+}
+
+impl terminus::link::CustomElement<()> for ObservingComponent {
+    fn observed_events(&self) -> &'static [&'static str] {
+        &["tap"]
+    }
+
+    fn handle_event(
+        &self,
+        document: &mut LynxDocument,
+        _element: terminus::link::NodeId,
+        event: &mut terminus::link::event::ElementEvent<'_>,
+    ) {
+        let phase = format!("{:?}", event.phase());
+        self.log
+            .borrow_mut()
+            .push(format!("{}:{phase}", event.type_name()));
+        document.set_attribute(event.target(), "data-rust", &phase);
+        if event.phase() == terminus::link::event::EventPhase::Bubbling {
+            if self.immediate_on_bubble {
+                event.stop_immediate_propagation();
+            } else if self.stop_on_bubble {
+                event.stop_propagation();
+            }
+        }
+    }
+}
+
 #[test]
-fn the_page_realm_runs_at_the_paths_top_before_the_components_on_the_path() {
+fn component_and_script_interleave_in_w3c_phase_order_with_shared_stop() {
     let (mut js_runtime, mut runtime, elements) = runtime();
     runtime
         .run_main_thread_script(
@@ -2878,8 +2910,6 @@ fn the_page_realm_runs_at_the_paths_top_before_the_components_on_the_path() {
                 globalThis.seen = [];
                 globalThis.renderPage = function () {
                   const page = __CreatePage('card', 0);
-                  // Built later, once the test has defined the tag: a
-                  // definition never reaches an element created before it.
                   globalThis.build = function () {
                     const outer = __CreateElement('x-probe', 0);
                     const inner = __CreateView(0);
@@ -2919,23 +2949,194 @@ fn the_page_realm_runs_at_the_paths_top_before_the_components_on_the_path() {
     assert_eq!(
         *log.borrow(),
         ["tap:Capturing:12"],
-        "the component hears the capture step with the dispatch's detail, and its stop ends \
-         its own walk before the bubble step"
+        "the component hears the capture step with the dispatch's detail and stops propagation"
     );
     runtime
         .evaluate_module(
             &mut js_runtime,
             r"
-                // Both script listeners ran, before the component marked the
-                // target.
-                if (seen.join('|') !== 'inner:null|outer:null') {
-                  throw new Error('unexpected deliveries: ' + seen.join('|'));
+                // Capture-phase stopPropagation on outer stops inner and outer bubble listeners.
+                if (seen.length !== 0) {
+                  throw new Error('unexpected deliveries after capture stop: ' + seen.join('|'));
                 }
                 ",
             "app:///verify.js",
             "verifying",
         )
         .expect("verification");
+}
+
+#[test]
+fn component_interleaves_with_script_reusing_event_and_honors_same_node_stop() {
+    for immediate in [false, true] {
+        let (mut js_runtime, mut runtime, elements) = runtime();
+        runtime
+            .run_main_thread_script(
+                &mut js_runtime,
+                r"
+                    globalThis.seen = [];
+                    globalThis.events = [];
+                    globalThis.renderPage = function () {
+                      const page = __CreatePage('card', 0);
+                      globalThis.build = function () {
+                        const outer = __CreateElement('x-interleave', 0);
+                        const inner = __CreateView(0);
+                        __AppendElement(page, outer);
+                        __AppendElement(outer, inner);
+                        globalThis.held = [page, outer, inner];
+                        const note = (label) => (event) => {
+                          events.push(event);
+                          if (label === 'page-cap') event.marker = 'carried';
+                          seen.push(
+                            label + ':' + __GetAttributeByName(inner, 'data-rust') + ':' + event.marker
+                          );
+                        };
+                        __AddEventListener(page, 'tap', note('page-cap'), { capture: true });
+                        __AddEventListener(inner, 'tap', note('inner'), {});
+                        __AddEventListener(outer, 'tap', note('outer-bub'), {});
+                        __AddEventListener(page, 'tap', note('page-bub'), {});
+                      };
+                    };
+                    ",
+                "app:///interleave.js",
+            )
+            .expect("main-thread script");
+        let log = Rc::new(RefCell::new(Vec::new()));
+        elements.tree().define(
+            "x-interleave",
+            Box::new(ObservingComponent {
+                log: Rc::clone(&log),
+                stop_on_bubble: true,
+                immediate_on_bubble: immediate,
+            }),
+        );
+        runtime
+            .evaluate_module(
+                &mut js_runtime,
+                "globalThis.build();",
+                "app:///interleave-tree.js",
+                "building",
+            )
+            .expect("the tree");
+        runtime
+            .dispatch_for_test(&mut js_runtime, node_id(4), &tap(), event_point())
+            .expect("dispatch");
+        assert_eq!(*log.borrow(), ["tap:Capturing", "tap:Bubbling"]);
+        let expected = if immediate {
+            "page-cap:null:carried|inner:Capturing:carried"
+        } else {
+            "page-cap:null:carried|inner:Capturing:carried|outer-bub:Bubbling:carried"
+        };
+        runtime
+            .evaluate_module(
+                &mut js_runtime,
+                &format!(
+                    r"
+                        if (seen.join('|') !== '{expected}') {{
+                          throw new Error('unexpected deliveries: ' + seen.join('|'));
+                        }}
+                        for (let i = 1; i < events.length; i += 1) {{
+                          if (events[i] !== events[0]) {{
+                            throw new Error('multi-segment split minted a second event object');
+                          }}
+                        }}
+                        "
+                ),
+                "app:///interleave-verify.js",
+                "verifying",
+            )
+            .expect("verification");
+    }
+}
+
+#[test]
+fn js_capture_stop_stops_descendant_component_and_mid_dispatch_add_replans() {
+    let (mut js_runtime, mut runtime, elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js_runtime,
+            r"
+                globalThis.seen = [];
+                globalThis.stopAtPage = true;
+                globalThis.renderPage = function () {
+                  const page = __CreatePage('card', 0);
+                  globalThis.build = function () {
+                    const outer = __CreateElement('x-desc', 0);
+                    const inner = __CreateView(0);
+                    __AppendElement(page, outer);
+                    __AppendElement(outer, inner);
+                    globalThis.held = [page, outer, inner];
+                    __AddEventListener(page, 'tap', (event) => {
+                      seen.push('page-cap');
+                      if (stopAtPage) {
+                        event.stopPropagation();
+                      } else {
+                        __AddEventListener(page, 'tap', (e) => seen.push('page-added:' + (e === event)), {});
+                      }
+                    }, { capture: true });
+                    __AddEventListener(inner, 'tap', () => seen.push('inner'), {});
+                  };
+                };
+                ",
+            "app:///js-stop-replan.js",
+        )
+        .expect("main-thread script");
+    let log = Rc::new(RefCell::new(Vec::new()));
+    elements.tree().define(
+        "x-desc",
+        Box::new(ObservingComponent {
+            log: Rc::clone(&log),
+            stop_on_bubble: false,
+            immediate_on_bubble: false,
+        }),
+    );
+    runtime
+        .evaluate_module(
+            &mut js_runtime,
+            "globalThis.build();",
+            "app:///js-stop-replan-tree.js",
+            "building",
+        )
+        .expect("the tree");
+
+    // 1. JS capture stopPropagation prevents descendant component and inner listener.
+    runtime
+        .dispatch_for_test(&mut js_runtime, node_id(4), &tap(), event_point())
+        .expect("first dispatch");
+    assert!(log.borrow().is_empty(), "descendant component must not run");
+    runtime
+        .evaluate_module(
+            &mut js_runtime,
+            r"
+                if (seen.join('|') !== 'page-cap') {
+                  throw new Error('unexpected first dispatch: ' + seen.join('|'));
+                }
+                seen.length = 0;
+                stopAtPage = false;
+                ",
+            "app:///js-stop-verify.js",
+            "verifying first",
+        )
+        .expect("first verify");
+
+    // 2. Mid-dispatch __AddEventListener on ancestor triggers OUTCOME_REPLAN and runs on same
+    //    event.
+    runtime
+        .dispatch_for_test(&mut js_runtime, node_id(4), &tap(), event_point())
+        .expect("second dispatch");
+    assert_eq!(*log.borrow(), ["tap:Capturing", "tap:Bubbling"]);
+    runtime
+        .evaluate_module(
+            &mut js_runtime,
+            r"
+                if (seen.join('|') !== 'page-cap|inner|page-added:true') {
+                  throw new Error('unexpected second dispatch: ' + seen.join('|'));
+                }
+                ",
+            "app:///js-replan-verify.js",
+            "verifying second",
+        )
+        .expect("second verify");
 }
 
 #[test]
@@ -8189,8 +8390,12 @@ fn create_placeholders_places_each_at_its_position_with_its_key() {
                     __AppendElement(list, cell);
                   }
                   const listId = __GetElementUniqueID(list);
+                  const nonList = __CreateView(0);
+                  __AppendElement(page, nonList);
+                  const nonListId = __GetElementUniqueID(nonList);
                   const positions = new Float64Array([0, 2, 99, 1.5]).buffer;
                   for (const refused of [
+                    () => createPlaceholders(nonListId, new Float64Array([0]).buffer, 'k0'),
                     () => createPlaceholders(listId, positions, 'k0', null, 'k2'),
                     () => createPlaceholders(listId, positions, 'k0', null, 7, undefined),
                     () => createPlaceholders(listId, new ArrayBuffer(12), null),
@@ -9267,7 +9472,7 @@ fn a_frame_realm_declares_the_page_members() {
         .unwrap();
 }
 
-const MTS_HOST_MEMBERS: [&str; 77] = [
+const MTS_HOST_MEMBERS: [&str; 78] = [
     "adoptStyleSheet",
     "animateElement",
     "attributeNames",
@@ -9302,6 +9507,7 @@ const MTS_HOST_MEMBERS: [&str; 77] = [
     "initialProcessor",
     "insertBefore",
     "listenerClosed",
+    "listenerErrorStop",
     "listenerOpened",
     "loadModuleSync",
     "logScriptMessage",
@@ -10010,6 +10216,58 @@ fn box_layout_change(top: u32, width: u32) -> String {
         right = 50 + width,
         bottom = top + 100,
     )
+}
+
+#[test]
+fn component_resize_and_exposure_follow_callback_mutations_in_one_delivery() {
+    let (mut js, mut runtime, elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js,
+            r"
+        globalThis.renderPage = () => {
+          globalThis.seen = [];
+          const page = __CreatePage('card', 0);
+          const trigger = __CreateView(0);
+          const spacer = __CreateView(0);
+          const target = __CreateView(0);
+          __SetInlineStyles(page, 'display:flex;flex-direction:column;width:320px;height:200px');
+          __SetInlineStyles(trigger, 'flex-shrink:0;width:100px;height:20px');
+          __SetInlineStyles(spacer, 'flex-shrink:0;width:100px;height:1000px');
+          __SetInlineStyles(target, 'flex-shrink:0;width:100px;height:40px');
+          for (const node of [trigger, spacer, target]) __AppendElement(page, node);
+          __AddEventListener(trigger, 'change', () => {
+            seen.push('component');
+            __SetInlineStyles(trigger, 'flex-shrink:0;width:140px;height:20px');
+          }, {});
+          __AddEventListener(trigger, 'layoutchange', e => {
+            seen.push('resize:' + e.detail.width);
+            if (e.detail.width === 140) {
+              __SetInlineStyles(spacer, 'flex-shrink:0;width:100px;height:20px');
+            }
+          }, {});
+          __AddEventListener(target, 'uiappear', () => seen.push('appear'), {});
+        };
+    ",
+            "app:///delivery-mutations.js",
+        )
+        .unwrap();
+    let initial = runtime.settle_entry(&js);
+    assert!(runtime.deliver_settled(&mut js, initial).is_empty());
+    assert_eq!(frame_lines(&mut js, &mut runtime), ["resize:100"]);
+    let trigger = first_card_element(&elements);
+    runtime
+        .slot
+        .borrow()
+        .component_events
+        .queue(trigger, "change");
+    let batch = runtime.settle_entry(&js);
+    assert_eq!(batch, Deliveries::COMPONENT_EVENTS);
+    assert!(runtime.deliver_settled(&mut js, batch).is_empty());
+    assert_eq!(
+        frame_lines(&mut js, &mut runtime),
+        ["component", "resize:140", "appear"]
+    );
 }
 
 #[test]
@@ -11272,58 +11530,14 @@ fn a_frame_realm_closes_only_its_own_listener_names() {
     );
 }
 
-fn whole_path_encoding(
-    document: &LynxDocument,
-    steps: &terminus::link::event::EventSteps,
-) -> Vec<(terminus::link::NodeId, terminus::link::NodeId)> {
-    steps
-        .steps()
-        .iter()
-        .rev()
-        .filter(|step| step.capture && document.shadow_root_of(step.node).is_none())
-        .map(|step| (step.node, step.target))
-        .collect()
-}
-
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_precision_loss,
-    clippy::cast_sign_loss,
-    clippy::float_cmp,
-    reason = "packed ids and a step count, exact in an f64"
-)]
-fn encoded_path(
-    document: &LynxDocument,
-    steps: &terminus::link::event::EventSteps,
-) -> Vec<(terminus::link::NodeId, terminus::link::NodeId)> {
-    let mut arguments = Arguments::new();
-    encode_path(document, steps, &mut arguments);
-    let numbers: Vec<f64> = arguments
-        .iter()
-        .map(|argument| match argument {
-            HostArgument::Number(number) => *number,
-            other => panic!("the path crosses as numbers: {other:?}"),
-        })
-        .collect();
-    assert_eq!(
-        numbers[0],
-        ((numbers.len() - 1) / 2) as f64,
-        "the step count"
-    );
-    numbers[1..]
-        .chunks(2)
-        .map(|pair| (node_id(pair[0] as u64), node_id(pair[1] as u64)))
-        .collect()
-}
-
 #[test]
-fn the_page_realms_call_carries_exactly_the_path_it_always_did() {
+fn segmented_walk_emits_only_listening_steps_and_innermost_target_pairs() {
     let page_realm = RealmId::Page.listener_key();
     let (mut js, mut runtime, elements) = runtime();
     runtime
         .run_main_thread_script(&mut js, "__CreatePage();", "app:///path-encoding.js")
         .unwrap();
-    let (inner, shadowed, detached) = {
+    let (outer, inner, host, shadowed, loose, detached) = {
         let mut document = elements.tree();
         let page = document.document_element().id();
         let outer = document.create_element("view", ());
@@ -11341,63 +11555,44 @@ fn the_page_realms_call_carries_exactly_the_path_it_always_did() {
         for node in [outer, loose] {
             document.add_listener(node, "tap", ListenerKinds::PATH_CAPTURE, page_realm);
         }
-        (inner, shadowed, detached)
+        (outer, inner, host, shadowed, loose, detached)
     };
-    let slot = elements.slot.borrow();
-    let document = slot.document.as_ref().unwrap();
-    let encoded = |steps: &terminus::link::event::EventSteps| encoded_path(document, steps);
-    for target in [inner, detached] {
+    let mut slot = elements.slot.borrow_mut();
+    let document = slot.document.as_mut().unwrap();
+    for (target, expected_node, expected_target) in [
+        (inner, outer, inner),
+        (detached, loose, detached),
+        (shadowed, outer, host),
+    ] {
+        assert!(hears_dispatch(document, target, "tap", true, true));
         let steps = document.event_steps(target, true, true);
-        let (calls, _) = realm_calls(document, &steps, "tap", std::iter::once(page_realm));
-        assert_eq!(calls.as_slice(), [page_realm], "{target:?}");
-        assert_eq!(
-            encoded(&steps),
-            whole_path_encoding(document, &steps),
-            "{target:?}"
+        let targets = collect_target_pairs(document, &steps);
+        assert_eq!(targets[0].0, target, "innermost target comes first");
+        assert!(
+            steps
+                .steps()
+                .iter()
+                .filter(|step| document.get(step.node).unwrap().is_shadow_root())
+                .all(|step| !targets.iter().any(|&(id, _)| id == step.node)),
+            "no shadow root in target pairs"
         );
+        let mut walk = document.event_walk(&steps, "tap", &EventDetail::None, 0.0);
+        let seg = document.advance_segment(&mut walk).expect("one segment");
+        assert_eq!(seg.key, page_realm);
+        assert_eq!(
+            seg.steps
+                .iter()
+                .map(|s| (s.node, s.target, s.capture))
+                .collect::<Vec<_>>(),
+            [(expected_node, expected_target, true)]
+        );
+        assert!(document.advance_segment(&mut walk).is_none());
     }
-    let steps = document.event_steps(shadowed, true, true);
-    assert_eq!(
-        realm_calls(document, &steps, "tap", std::iter::once(page_realm))
-            .0
-            .len(),
-        1
-    );
-    let path = encoded(&steps);
-    let outside: Vec<_> = path
-        .iter()
-        .copied()
-        .filter(|&(node, _)| document.shadow_root_of(node).is_none())
-        .collect();
-    let old = whole_path_encoding(document, &steps);
-    assert_eq!(
-        outside, old,
-        "less the shadow content, the steps the old call carried"
-    );
-    assert_eq!(
-        path.first().map(|&(node, _)| node),
-        Some(shadowed),
-        "the shadow content first, which the page realm skips"
-    );
+    let non_composed = document.event_steps(shadowed, true, false);
+    let mut non_composed_walk = document.event_walk(&non_composed, "tap", &EventDetail::None, 0.0);
     assert!(
-        steps
-            .steps()
-            .iter()
-            .filter(|step| document.get(step.node).unwrap().is_shadow_root())
-            .all(|step| !path.iter().any(|&(node, _)| node == step.node)),
-        "no shadow root"
-    );
-    assert!(
-        old.iter()
-            .any(|&(node, _)| node == terminus::link::NodeId::DOCUMENT_ELEMENT),
-        "the document element is on it, with the document node above it"
-    );
-    let steps = document.event_steps(shadowed, true, false);
-    assert!(
-        realm_calls(document, &steps, "tap", std::iter::once(page_realm))
-            .0
-            .is_empty(),
-        "a non-composed path inside a shadow tree invites no realm with nothing there"
+        document.advance_segment(&mut non_composed_walk).is_none(),
+        "a non-composed path inside a shadow tree emits no segment for outer realms"
     );
 }
 
@@ -11507,7 +11702,7 @@ __AppendElement(page, spacer);
 const frame = __CreateElement('frame', 0);
 __SetInlineStyles(frame, 'width:100px;height:50px');
 __AppendElement(page, frame);
-__AddEvent(frame, 'capture-catch', 'tap', log('page-frame'));
+__AddEvent(frame, 'capture-bind', 'tap', log('page-frame'));
 __AddEvent(page, 'bindEvent', 'keydown', log('page-key'));
 __FlushElementTree();
 globalThis.realm = await frameRealm();
@@ -11677,7 +11872,7 @@ fn listener_failures(far: &mut PublishedNames) -> Vec<String> {
 }
 
 #[test]
-fn a_cards_composed_synthetic_event_reaches_the_page_realm_first() {
+fn a_cards_composed_synthetic_event_bubbles_from_card_to_page() {
     let (mut js, mut runtime, _elements, mut far, frame, inner) = frame_calls_watching();
     file_ping_listeners(&mut js, &mut runtime, frame, inner, "", "");
     card_pings(&mut js, &mut runtime, inner, true, "plain");
@@ -11685,9 +11880,9 @@ fn a_cards_composed_synthetic_event_reaches_the_page_realm_first() {
     assert_eq!(
         frame_lines(&mut js, &mut runtime),
         [
+            format!("card-inner ping {} {detail}", packed_node_id(inner)),
             format!("page-frame ping {} {detail}", packed_node_id(frame)),
             format!("page-global ping {} {detail}", packed_node_id(frame)),
-            format!("card-inner ping {} {detail}", packed_node_id(inner)),
             "card-answer true".to_owned(),
         ]
     );
@@ -11761,8 +11956,8 @@ fn a_throwing_listener_of_another_realm_is_reported_and_the_dispatch_goes_on() {
     assert_eq!(
         frame_lines(&mut js, &mut runtime),
         [
-            format!("page-frame ping {} {detail}", packed_node_id(frame)),
             format!("card-inner ping {} {detail}", packed_node_id(inner)),
+            format!("page-frame ping {} {detail}", packed_node_id(frame)),
             "card-answer true".to_owned(),
         ]
     );
@@ -11810,12 +12005,12 @@ fn a_listener_of_another_realm_dispatches_into_the_dispatching_realm_again() {
     assert_eq!(
         frame_lines(&mut js, &mut runtime),
         [
+            format!("card-inner ping {} {detail}", packed_node_id(inner)),
             format!("page-frame ping {} {detail}", packed_node_id(frame)),
             format!("card-keyup keyup {} {{\"k\":1}}", packed_node_id(inner)),
             format!("card-pong pong {} {detail}", packed_node_id(inner)),
             "card-pong-answer true".to_owned(),
             format!("page-global ping {} {detail}", packed_node_id(frame)),
-            format!("card-inner ping {} {detail}", packed_node_id(inner)),
             "card-answer true".to_owned(),
         ]
     );
@@ -11911,9 +12106,9 @@ fn a_throwing_listener_of_the_dispatching_realm_is_reported_and_the_dispatch_ans
     assert_eq!(
         frame_lines(&mut js, &mut runtime),
         [
+            format!("card-inner ping {} {detail}", packed_node_id(inner)),
             format!("page-frame ping {} {detail}", packed_node_id(frame)),
             format!("page-global ping {} {detail}", packed_node_id(frame)),
-            format!("card-inner ping {} {detail}", packed_node_id(inner)),
             "card-answer true".to_owned(),
         ]
     );
@@ -11958,10 +12153,10 @@ fn a_dispatch_reaches_a_card_whose_timer_callback_is_running() {
     assert_eq!(
         frame_lines(&mut js, &mut runtime),
         [
+            format!("card-inner ping {} {detail}", packed_node_id(inner)),
             format!("page-frame ping {} {detail}", packed_node_id(frame)),
             format!("card-keyup keyup {} {{\"k\":1}}", packed_node_id(inner)),
             format!("page-global ping {} {detail}", packed_node_id(frame)),
-            format!("card-inner ping {} {detail}", packed_node_id(inner)),
             "card-answer true".to_owned(),
         ]
     );
@@ -12219,8 +12414,8 @@ fn a_page_global_registration_hears_a_tap_inside_a_card() {
         frame_lines(&mut js, &mut runtime),
         [
             format!("page-frame tap {} 30,40", packed_node_id(frame)),
-            format!("page-global tap {}", packed_node_id(frame)),
             format!("card-inner tap {} 30,20", packed_node_id(inner)),
+            format!("page-global tap {}", packed_node_id(frame)),
         ]
     );
 }
@@ -12445,6 +12640,109 @@ fn a_realm_whose_steps_an_earlier_listener_freed_is_not_called() {
 }
 
 #[test]
+fn a_throw_preserves_stop_and_never_reopens_a_failed_realm() {
+    for stop in [
+        "",
+        "event.stopPropagation()",
+        "event.stopImmediatePropagation()",
+    ] {
+        let (mut js, mut runtime, _elements, frame, inner) = frame_calls();
+        runtime.evaluate_module(&mut js, &format!(
+            r"import {{ __AddEventListener, __AddEvent, __BobcatHandleOf }} from 'bobcat:element';
+            const frame = __BobcatHandleOf({});
+            __AddEventListener(frame, 'tap', event => {{
+              {stop};
+              throw Error('capture failed');
+            }}, {{capture: true}});
+            __AddEventListener(frame, 'tap', () => report('page bubble'), {{}});
+            __AddEvent(frame, 'global-bindEvent', 'tap', {{
+              type: 'worklet', value: {{body: () => report('page global')}}
+            }});", packed_node_id(frame)), "app:///stop-throw.js", "adding listeners").unwrap();
+        let errors = runtime
+            .dispatch_for_test(&mut js, inner, &tap(), Point2D::new(30.0, 40.0))
+            .expect_err("the original exception must still be reported");
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].to_string().contains("capture failed"));
+        let mut expected = vec![format!("page-frame tap {} 30,40", packed_node_id(frame))];
+        if stop.is_empty() {
+            expected.push(format!("card-inner tap {} 30,20", packed_node_id(inner)));
+        }
+        assert_eq!(frame_lines(&mut js, &mut runtime), expected);
+    }
+}
+
+#[test]
+fn a_stop_still_runs_a_newly_registered_global_on_the_same_event() {
+    let (mut js, mut runtime, elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js,
+            r"
+        globalThis.seen = [];
+        globalThis.runWorklet = (value, params) => value.body(params[0]);
+        globalThis.renderPage = () => {
+          const page = __CreatePage('card', 0);
+          const child = __CreateView(0);
+          __AppendElement(page, child);
+          __AddEventListener(child, 'tap', event => {
+            event.stopPropagation();
+            __AddEvent(page, 'global-bindEvent', 'tap', {
+              type: 'worklet', value: {body: e => seen.push(e === event ? 'same' : 'new')}
+            });
+          }, {});
+          __AddEventListener(page, 'tap', () => seen.push('bubble'), {});
+        };
+    ",
+            "app:///stop-open-global.js",
+        )
+        .unwrap();
+    runtime
+        .dispatch_for_test(
+            &mut js,
+            first_card_element(&elements),
+            &tap(),
+            event_point(),
+        )
+        .unwrap();
+    assert_eq!(frame_lines(&mut js, &mut runtime), ["same"]);
+}
+
+#[test]
+fn folded_segment_does_not_run_a_global_from_a_different_tree() {
+    let (mut js, mut runtime, _elements) = runtime();
+    runtime
+        .run_main_thread_script(
+            &mut js,
+            r"
+        globalThis.seen = [];
+        globalThis.runWorklet = (value, params) => value.body(params[0]);
+        globalThis.renderPage = () => {
+          const page = __CreatePage('card', 0);
+          globalThis.detached = __CreateView(0);
+          __AddEvent(page, 'global-bindEvent', 'ping', {
+            type: 'worklet', value: {body: () => seen.push('global')}
+          });
+          __AddEventListener(detached, 'ping', () => seen.push('local'), {});
+        };
+    ",
+            "app:///detached-global.js",
+        )
+        .unwrap();
+    runtime
+        .evaluate_module(
+            &mut js,
+            r"
+        import { __CreateEvent, __DispatchEvent } from 'bobcat:element';
+        __DispatchEvent(detached, __CreateEvent(0, 'ping', { bubbles: true }, {}));
+    ",
+            "app:///detached-dispatch.js",
+            "dispatching",
+        )
+        .unwrap();
+    assert_eq!(frame_lines(&mut js, &mut runtime), ["local"]);
+}
+
+#[test]
 fn a_realm_that_throws_does_not_keep_the_next_from_hearing_the_event() {
     let (mut js, mut runtime, _elements, frame, inner) = frame_calls();
     runtime
@@ -12453,8 +12751,6 @@ fn a_realm_that_throws_does_not_keep_the_next_from_hearing_the_event() {
             "import { __AddEventListener, __GetElementUniqueID } from 'bobcat:element';
              import { __BobcatHandleOf } from 'bobcat:element';
              const frame = __BobcatHandleOf(FRAME);
-             // Capturing, beside the `capture-catch` that stops the page's
-             // walk at the frame: the same node's listeners still run.
              __AddEventListener(frame, 'tap', () => { throw Error('page listener'); },
                  { capture: true });"
                 .replace("FRAME", &packed_node_id(frame).to_string())
@@ -12804,7 +13100,7 @@ impl terminus::link::CustomElement<()> for SyntheticEventProbe {
 }
 
 #[test]
-fn a_synthetic_event_reaches_the_realms_at_the_paths_top_before_the_components_below() {
+fn a_synthetic_event_interleaves_components_and_script_in_w3c_order() {
     let (mut js_runtime, mut runtime, elements) = runtime();
     runtime
         .run_main_thread_script(
@@ -12871,8 +13167,8 @@ fn a_synthetic_event_reaches_the_realms_at_the_paths_top_before_the_components_b
     assert_eq!(
         *log.borrow(),
         ["custom:Capturing:inner:true"],
-        "the component hears the capture step with no detail, and its stop ends its own walk \
-         before the bubble step"
+        "the component hears the capture step with no detail, and its stop ends propagation \
+         before inner or outer bubble listeners run"
     );
     assert!(
         runtime.has_component_events(),
@@ -12884,10 +13180,9 @@ fn a_synthetic_event_reaches_the_realms_at_the_paths_top_before_the_components_b
         .evaluate_module(
             &mut js_runtime,
             r"
-                // Both listeners ran before the component marked the target,
-                // which it did once they were done, and the queued event
-                // reached the realm afterwards.
-                const expected = 'inner:2:null:7|outer:3:null:7|queued';
+                // Capture-phase stop_propagation on outer stopped inner and outer bubble;
+                // only the queued event reached the realm afterwards.
+                const expected = 'queued';
                 if (seen.join('|') !== expected) {
                   throw new Error('unexpected deliveries: ' + seen.join('|'));
                 }
@@ -12901,10 +13196,7 @@ fn a_synthetic_event_reaches_the_realms_at_the_paths_top_before_the_components_b
             .children()
             .any(|inner| inner.attribute("data-rust").as_deref() == Some("seen"))
     });
-    assert!(
-        marked,
-        "the component marked the target after the listeners ran"
-    );
+    assert!(marked, "the component marked the target during capture");
 }
 
 #[test]

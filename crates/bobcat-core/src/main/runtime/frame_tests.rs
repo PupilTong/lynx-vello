@@ -432,11 +432,11 @@ fn load_root(after: &str) -> String {
 fn load_lines(src: &str) -> [String; 5] {
     let detail = format!(r#"{{"statusCode":0,"statusMessage":"success","url":"{src}"}}"#);
     [
+        format!("load card {detail} true 2"),
         format!("load bind {detail} true 2"),
         format!("load frame {detail} true 2"),
         format!("load page {detail} true 3"),
         format!("load global {detail} true 0"),
-        format!("load card {detail} true 2"),
     ]
 }
 
@@ -1362,7 +1362,7 @@ const GV: (f32, f32) = (120.0, 180.0);
 const PADDING: (f32, f32) = (5.0, 5.0);
 
 #[test]
-fn a_tap_in_a_frames_card_runs_the_pages_handlers_then_the_cards() {
+fn a_tap_in_a_frames_card_interleaves_capture_and_stops_bubble_on_catch() {
     let mut engine = booted_event_view();
     tap(&mut engine, CV);
     let mut events = Vec::new();
@@ -1377,10 +1377,9 @@ fn a_tap_in_a_frames_card_runs_the_pages_handlers_then_the_cards() {
         event_lines(&events),
         [
             "page-capture tap frame 120,60",
-            "wrapper tap frame 120,60",
-            "page-global tap frame 120,60",
             "card-capture tap cv 100,30",
             "card-view tap cv 100,30",
+            "page-global tap frame 120,60",
             "card-global tap cv 100,30",
         ]
     );
@@ -1388,7 +1387,7 @@ fn a_tap_in_a_frames_card_runs_the_pages_handlers_then_the_cards() {
 }
 
 #[test]
-fn a_pages_catch_does_not_stop_the_frames_card() {
+fn a_pages_capture_catch_stops_the_frames_card_path_and_keeps_global_binds() {
     let mut engine = booted_event_view();
     event_op(&mut engine, "catch");
     tap(&mut engine, CV);
@@ -1399,8 +1398,6 @@ fn a_pages_catch_does_not_stop_the_frames_card() {
             "page-capture tap frame 120,60",
             "wrapper-catch tap frame 120,60",
             "page-global tap frame 120,60",
-            "card-capture tap cv 100,30",
-            "card-view tap cv 100,30",
             "card-global tap cv 100,30",
         ]
     );
@@ -1468,32 +1465,32 @@ fn a_ua_component_inside_a_card_is_retargeted_to_its_host() {
         lines,
         [
             "page-capture tap frame 120,120",
-            "wrapper tap frame 120,120",
-            "page-global tap frame 120,120",
             "card-capture tap swiper 100,90",
             "card-swiper tap swiper 100,90",
             "card-page tap swiper 100,90",
+            "wrapper tap frame 120,120",
+            "page-global tap frame 120,120",
             "card-global tap swiper 100,90",
         ]
     );
 }
 
 #[test]
-fn a_grand_cards_steps_follow_the_cards() {
+fn a_grand_cards_steps_interleave_in_w3c_order() {
     let mut engine = booted_event_view();
     tap(&mut engine, GV);
-    let lines = lines_until(&mut engine, "grand-view tap gv 100,30");
+    let lines = lines_until(&mut engine, "card-global tap inner 100,150");
     assert_eq!(
         lines,
         [
             "page-capture tap frame 120,180",
-            "wrapper tap frame 120,180",
-            "page-global tap frame 120,180",
             "card-capture tap inner 100,150",
-            "card-page tap inner 100,150",
-            "card-global tap inner 100,150",
             "grand-capture tap gv 100,30",
             "grand-view tap gv 100,30",
+            "card-page tap inner 100,150",
+            "wrapper tap frame 120,180",
+            "page-global tap frame 120,180",
+            "card-global tap inner 100,150",
         ]
     );
 }
@@ -1562,14 +1559,14 @@ fn a_frames_events_follow_its_card() {
     });
     assert_eq!(reported(&events), Vec::<&str>::new());
     tap(&mut engine, CV);
-    let lines = lines_until(&mut engine, "second-view tap sv 100,30");
+    let lines = lines_until(&mut engine, "page-global tap frame 120,60");
     assert_eq!(
         lines,
         [
             "page-capture tap frame 120,60",
+            "second-view tap sv 100,30",
             "wrapper tap frame 120,60",
             "page-global tap frame 120,60",
-            "second-view tap sv 100,30",
         ]
     );
 
@@ -1599,10 +1596,9 @@ fn a_frame_an_earlier_listener_removed_still_has_its_card_called() {
         lines,
         [
             "page-capture tap frame 120,60",
-            "wrapper tap frame 120,60",
-            "page-global tap frame 120,60",
             "card-capture tap cv 120,60",
             "card-view tap cv 120,60",
+            "page-global tap frame 120,60",
             "card-global tap cv 120,60",
         ]
     );

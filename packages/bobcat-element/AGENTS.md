@@ -192,6 +192,15 @@ sheet size-contains none of the list's placeholders, so a revealed one
 collapses and the region reaches the placeholders after it (ReactLynx's
 `<list-item defer>`; `crates/bobcat-core/docs/element-papi.md`).
 
+Realm-local `bobcat:event-target` listeners default to passive, including
+boolean capture options. Only an explicit `passive: false` on a cancelable
+`Event` permits cancellation in a listener. That choice stays in JS.
+
+Element listeners are always passive. The segmented dispatch return
+carries propagation and replanning only. A listener that stops and throws
+reports the stop through `listenerErrorStop` before the original exception
+leaves the realm. See `crates/bobcat-core/docs/events.md`.
+
 A placeholder has no handle until script is handed it. A batch's
 placeholders come from one host call, `createPlaceholders(list, positions,
 ...itemKeys)`, which creates each `list-item` with `l-list-placeholder` and
@@ -213,14 +222,16 @@ moved in a `finally`, by what the batch released and created before any
 throw. A handle is minted (`mintPlaceholder`, adopted into the list's child
 set) when `__GetChildren`, `__QuerySelector`/`__QuerySelectorAll`,
 `__BobcatQueryNodes` or `__BobcatHandleOf` answers the placeholder, or when
-a dispatch targets it (`firstHeldIndex`, which is how a reveal reaches the
-list's listener); from then on it is an ordinary handle, released by
-collection. Each looks in one list's set, the node's parent's:
-`__GetChildren` reads the set of the element it was called on, a dispatch
-the set of its path's second step, and the queries
-(`__QuerySelector`/`__QuerySelectorAll`, `__BobcatQueryNodes`,
-`__BobcatHandleOf`) ask the host's `parentNode`, only while some list holds
-a placeholder without a handle. `parentNode` throws for a number that is no
+a dispatch targets it (`resolveFirstTarget`, reading the host-supplied
+`(candidateId, parentId)` pairs directly from `Node::parent_id` so shadow
+`<slot>` steps on the event path never break placeholder minting); from then
+on it is an ordinary handle, released by collection. Each looks in one list's
+set, the node's parent's: `__GetChildren` reads the set of the element it was
+called on, a dispatch reads the DOM `parentId` paired with each target
+candidate, and the queries (`__QuerySelector`/`__QuerySelectorAll`,
+`__BobcatQueryNodes`, `__BobcatHandleOf`) ask the host's `parentNode`, only
+while some list holds a placeholder without a handle. `createPlaceholders`
+rejects any target whose tag is not `"list"`. `parentNode` throws for a number that is no
 node id; only `__BobcatQueryNodes`'s root and unique-id lookups, whose ids
 the background thread names, take that error as no element
 (`elementHandleNaming`). A placeholder without a handle that its cell

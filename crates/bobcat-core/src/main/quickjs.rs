@@ -696,12 +696,51 @@ impl ScriptEngine {
         Ok(call_resolved(&self.realm, object, member, arguments))
     }
 
-    pub(crate) fn call_module_export_nested(
+    pub(crate) fn call_module_export_number(
+        &self,
+        runtime: &mut ScriptRuntime,
+        export: Export,
+        arguments: &[quickjs::HostArgument<'_>],
+    ) -> Result<Option<f64>, ScriptError> {
+        let result = self.invoke_module_export_number(export, arguments)?;
+        self.finish_operation(runtime, result, ScriptErrorPhase::CallModuleExport)
+    }
+
+    pub(crate) fn call_module_export_number_before_operation(
+        &self,
+        runtime: &mut ScriptRuntime,
+        export: Export,
+        arguments: &[quickjs::HostArgument<'_>],
+    ) -> Result<Option<f64>, ScriptError> {
+        let result = self.invoke_module_export_number(export, arguments)?;
+        match result {
+            Ok(called) => Ok(called),
+            failed @ Err(_) => {
+                self.finish_operation(runtime, failed, ScriptErrorPhase::CallModuleExport)
+            }
+        }
+    }
+
+    pub(crate) fn call_module_export_number_nested(
         &self,
         export: Export,
         arguments: &[quickjs::HostArgument<'_>],
-    ) -> Result<bool, ScriptError> {
-        self.invoke_module_export(export, arguments)?
+    ) -> Result<Option<f64>, ScriptError> {
+        self.invoke_module_export_number(export, arguments)?
+    }
+
+    fn invoke_module_export_number(
+        &self,
+        export: Export,
+        arguments: &[quickjs::HostArgument<'_>],
+    ) -> Result<Result<Option<f64>, ScriptError>, ScriptError> {
+        let slot = &self.exports[export as usize];
+        if slot.get().is_none() {
+            let resolved = resolve_export(&self.realm, export.specifier(), export.name())?;
+            let _ = slot.set(resolved);
+        }
+        let (object, member) = slot.get().expect("the export was just resolved");
+        Ok(call_resolved_number(&self.realm, object, member, arguments))
     }
 }
 
@@ -765,6 +804,21 @@ fn call_resolved(
         .map(|outcome| match outcome {
             quickjs::CallOutcome::MemberAbsent => false,
             quickjs::CallOutcome::Called(_) => true,
+        })
+        .map_err(|error| map_quickjs_error(error, ScriptErrorPhase::CallModuleExport))
+}
+
+fn call_resolved_number(
+    realm: &quickjs::Context,
+    object: &quickjs::Value,
+    member: &quickjs::Member,
+    arguments: &[quickjs::HostArgument<'_>],
+) -> Result<Option<f64>, ScriptError> {
+    realm
+        .call_member(object, member, arguments)
+        .map(|outcome| match outcome {
+            quickjs::CallOutcome::MemberAbsent => None,
+            quickjs::CallOutcome::Called(value) => Some(value.as_number().unwrap_or(0.0)),
         })
         .map_err(|error| map_quickjs_error(error, ScriptErrorPhase::CallModuleExport))
 }

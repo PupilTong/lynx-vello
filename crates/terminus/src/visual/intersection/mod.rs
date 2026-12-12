@@ -397,6 +397,20 @@ impl<T> Document<T> {
         self.intersections.stale = true;
     }
 
+    /// Gather again after a callback can have changed layout or transforms
+    /// between observer phases, before another frame has been committed.
+    pub fn refresh_intersection_observations(&mut self, time: f64) -> bool
+    where
+        T: Sync,
+    {
+        if self.intersections.is_empty() {
+            return false;
+        }
+        self.layout();
+        self.note_intersections_stale();
+        self.update_intersection_observations(time)
+    }
+
     pub fn update_intersection_observations(&mut self, time: f64) -> bool {
         if self.intersections.observers.is_empty()
             || !self.intersections.stale

@@ -183,7 +183,24 @@ rstest.mockRequire("bobcat-internal:host", () => ({
     otherRealms();
     if (!invited) return undefined;
     try {
-      papi.__BobcatDispatchEvent(name, bubbles, timestamp, 1, node, node, 0, DETAIL_DISPATCHED);
+      papi.__BobcatDispatchEvent(
+        7,
+        name,
+        bubbles,
+        timestamp,
+        1,
+        node,
+        0,
+        2,
+        node,
+        node,
+        1,
+        node,
+        node,
+        2,
+        0,
+        DETAIL_DISPATCHED,
+      );
     } catch (error) {
       calls.push(["listenerFailed", error instanceof Error ? error.message : String(error)]);
     }
@@ -191,6 +208,7 @@ rstest.mockRequire("bobcat-internal:host", () => ({
   },
   getAttribute: () => null,
   listenerClosed() {},
+  listenerErrorStop() {},
   listenerOpened() {},
   timelineMilliseconds: () => TIMELINE,
 }));

@@ -9,6 +9,45 @@ beforeAll(async () => {
 });
 
 describe("EventTarget listener isolation", () => {
+  it("defaults every event type to passive while preserving explicit opt-out and identity", () => {
+    const target = new eventTarget.EventTarget();
+    const cancel = (event: eventTarget.Event) => event.preventDefault();
+    for (const options of [undefined, false, true, {}, { passive: true }, { passive: undefined }]) {
+      const event = new eventTarget.Event("change", { cancelable: true });
+      target.addEventListener("change", cancel, options);
+      target.addEventListener("change", cancel, { capture: options === true, passive: false });
+      expect(target.dispatchEvent(event)).toBe(true);
+      expect(event.defaultPrevented).toBe(false);
+      target.removeEventListener("change", cancel, options);
+      event.preventDefault();
+      expect(event.defaultPrevented).toBe(true);
+    }
+    target.addEventListener("change", { handleEvent: cancel }, { passive: false });
+    expect(target.dispatchEvent(new eventTarget.Event("change"))).toBe(true);
+    expect(target.dispatchEvent(new eventTarget.Event("change", { cancelable: true }))).toBe(false);
+  });
+
+  it("isolates passive state across throwing, nested and once listeners", () => {
+    const reports: unknown[] = [];
+    eventTarget.installExceptionReporter(error => { reports.push(error); });
+    const target = new eventTarget.EventTarget();
+    const seen: boolean[] = [];
+    target.addEventListener("inner", (e: eventTarget.Event) => e.preventDefault(), { passive: false });
+    target.addEventListener("outer", (e: eventTarget.Event) => {
+      seen.push(target.dispatchEvent(new eventTarget.Event("inner", { cancelable: true })));
+      e.preventDefault();
+      seen.push(e.defaultPrevented);
+      target.dispatchEvent(e);
+    }, { once: true });
+    target.addEventListener("outer", (e: eventTarget.Event) => e.preventDefault(), { passive: false, once: true });
+    target.addEventListener("outer", (e: eventTarget.Event) => e.preventDefault());
+    expect(target.dispatchEvent(new eventTarget.Event("outer", { cancelable: true }))).toBe(false);
+    expect(seen).toEqual([false, false]);
+    expect(reports).toHaveLength(1);
+    expect((reports[0] as Error).name).toBe("InvalidStateError");
+    expect(target.dispatchEvent(new eventTarget.Event("outer", { cancelable: true }))).toBe(true);
+  });
+
   it("keeps listener order, once removal and the dispatch result when one throws", () => {
     // The reporter is one binding per realm; this suite's realm installs the
     // recorder below and nothing else here dispatches through it.

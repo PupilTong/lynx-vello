@@ -137,6 +137,7 @@ impl NodeFlags {
     const SELF_OR_ANCESTOR_HAS_CONTAINER_TIMING: u16 = 1 << 10;
     const SVG_NAMESPACE: u16 = 1 << 13;
     const USED_DISPLAY: u16 = 1 << 14;
+    const HAS_LISTENERS: u16 = 1 << 15;
     const CUSTOM_STATE: u16 = 0b11 << Self::CUSTOM_STATE_SHIFT;
     const CUSTOM_STATE_SHIFT: u16 = 11;
 
@@ -413,6 +414,17 @@ impl<T> Node<T> {
 
     pub(crate) fn set_has_line_if_empty(&mut self, on: bool) -> bool {
         self.flags.set(NodeFlags::LINE_IF_EMPTY, on)
+    }
+
+    #[must_use]
+    #[inline]
+    pub(crate) const fn has_listeners(&self) -> bool {
+        self.flags.get(NodeFlags::HAS_LISTENERS)
+    }
+
+    #[inline]
+    pub(crate) fn set_has_listeners(&mut self, on: bool) {
+        self.flags.set(NodeFlags::HAS_LISTENERS, on);
     }
 
     #[must_use]

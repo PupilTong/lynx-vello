@@ -140,14 +140,13 @@ shadow root — when `hasStyleSheet` holds it,
 root is reported and boot still renders), then the frame's `load` — a
 bubbling, composed `__CreateEvent(8, "load", …, {statusCode: 0,
 statusMessage: "success", url: src})` dispatched at the nested page, whose
-path crosses the frame's shadow root, so the realm holding the frame's
-handle hears it retargeted to the frame (`bindload`, an ancestor's listener,
-a `global-bindEvent`) before the card's own listeners do, both called
-inside the host's `dispatchEvent` in the routed realm order (user rulings
-2026-10-21 and 2026-10-23; a listener's throw is its realm's failure, which
-the host reports, and boot goes on, unless a listener of the parent's let
-go of the card during it, a new `src` written in `bindload`, which stops
-boot there and answers `false`) —,
+path crosses the frame's shadow root in W3C phase order (the card's at-target
+`load` listener on its nested page runs first, then it bubbles out through the
+frame host to the parent realm's `bindload`, ancestor listeners, and post-path
+`global-bindEvent`, user ruling 2026-12-12 superseding the 2026-10-19 realm-at-top
+order; a listener's throw is its realm's failure, which the host reports, and
+boot goes on, unless a listener of the parent's let go of the card during it,
+a new `src` written in `bindload`, which stops boot there and answers `false`) —,
 `__BobcatProcessInitData`,
 `__BobcatConnectBackground(new Worker("bobcat:bts", {name: "lynx-bg"}),
 data, backgroundThreadURL(U))` — the card's own BTS, which the child creates
@@ -202,20 +201,21 @@ an object when a worker's `import("bobcat:element")` fails to link, which
 aborts the runtime's release.) No
 `load` event and no frame methods beyond the shared base set (native's
 surface; user ruling 2026-10-15). **Events reach the card in its own realm**
-(user rulings 2026-10-16, web-core's catch and keyboard; 2026-10-18, scheme
-D; every realm at the path's top, 2026-10-19): nothing forwards between
-realms, and a frame is a plain shadow tree to the dispatch. The kernel's walk
-calls every realm the listener table invites, each once, at the path's top,
-the page realm first (see the event paragraphs in
-`crates/bobcat-core/docs/events.md`), and each walks the
-steps it holds handles for, so the page's handlers on the frame hear a tap
-inside the card first, with the frame as the target, retargeted, and the
-card's own handlers after, at the card's node. A catch or a stop ends one
-realm's walk alone, as each web-core `lynx-view` walks its own shadow root
-(native's single propagation across both pages is not adopted), and a
-listener that throws in either realm is that dispatch's `ListenerFailed`
-after the other realm still heard the event. The card's `detail.x/y` and
-pointer, wheel and touch `x/y` are relative to the frame's border box (its
+(user ruling 2026-12-12 superseding the 2026-10-19 "every realm at the path's
+top" ruling): nothing forwards between realms, and a frame is a plain shadow
+tree to the dispatch. `terminus`'s `Document::advance_segment` interleaves the
+page realm, each frame card realm, and Rust `CustomElement`s in exact W3C
+Capture → AtTarget → Bubble order (followed by Lynx `global-bindEvent` in
+realm order when `bubbles == true`), coalescing contiguous single-realm steps
+into one `__BobcatDispatchEvent` call and keeping one `DispatchedEvent` per
+realm across splits (`dispatchStack[depth]`; see
+`crates/bobcat-core/docs/events.md`). Capture listeners on the page run before
+the card's capture and target listeners, which run before bubble listeners on
+the page; `catch` / `stopPropagation` / `stopImmediatePropagation` cross realm
+boundaries along the path (while leaving Lynx `global-bindEvent` intact), and
+a listener that throws in one realm is reported as `ListenerFailed` while
+other realms still hear the event. The card's `detail.x/y` and pointer, wheel
+and touch `x/y` are relative to the frame's border box (its
 `boundingClientRect`, read once per position dispatch, so no transforms; a
 frame with no box answers the viewport's origin), while `clientX/Y` and
 `pageX/Y` stay the viewport's. A card's `global-bind*` is reached by the

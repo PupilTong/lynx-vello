@@ -440,6 +440,9 @@ interface BobcatNative {
    * collection calls nothing.
    */
   listenerClosed(nodeId: number, eventName: string): void;
+
+  /** Preserve a stop when a throwing listener bypasses the normal return. */
+  listenerErrorStop(immediate: boolean): void;
   /**
    * The newest reading of the view's timeline the host was handed — the
    * last frame's or vsync's — in milliseconds since the view was built, `0`
@@ -777,6 +780,7 @@ declare module "bobcat-internal:host" {
   export function closeRealm(): void;
   export const listenerOpened: BobcatNative["listenerOpened"];
   export const listenerClosed: BobcatNative["listenerClosed"];
+  export const listenerErrorStop: BobcatNative["listenerErrorStop"];
   export const timelineMilliseconds: BobcatNative["timelineMilliseconds"];
   export const dispatchEvent: BobcatNative["dispatchEvent"];
   export const switchExposure: BobcatNative["switchExposure"];

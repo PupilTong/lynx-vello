@@ -750,6 +750,7 @@ const fn lynx_task_type(kind: JobKind, thread: JsThreadName) -> Option<&'static 
         | JobKind::Intersection
         | JobKind::ResizeObserver
         | JobKind::ComponentEvent
+        | JobKind::RenderingUpdate
         | JobKind::Post
         | JobKind::ModuleCallback
         | JobKind::Connection

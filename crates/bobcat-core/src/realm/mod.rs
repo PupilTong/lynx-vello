@@ -80,19 +80,6 @@ impl RealmCore {
         std::iter::once(RealmId::Page).chain(self.children.keys().into_iter().map(RealmId::Child))
     }
 
-    pub(crate) fn call_module_export(
-        &self,
-        js: &mut ScriptRuntime,
-        id: RealmId,
-        export: Export,
-        arguments: &[HostArgument<'_>],
-    ) -> Option<Result<bool, ScriptError>> {
-        match id {
-            RealmId::Page => Some(self.engine.call_module_export(js, export, arguments)),
-            RealmId::Child(key) => self.children.call_module_export(js, key, export, arguments),
-        }
-    }
-
     pub(crate) fn call_module_export_before_operation(
         &self,
         js: &mut ScriptRuntime,
@@ -111,17 +98,53 @@ impl RealmCore {
         }
     }
 
-    pub(crate) fn call_module_export_nested(
+    pub(crate) fn call_module_export_number(
+        &self,
+        js: &mut ScriptRuntime,
+        id: RealmId,
+        export: Export,
+        arguments: &[HostArgument<'_>],
+    ) -> Option<Result<Option<f64>, ScriptError>> {
+        match id {
+            RealmId::Page => Some(self.engine.call_module_export_number(js, export, arguments)),
+            RealmId::Child(key) => self
+                .children
+                .call_module_export_number(js, key, export, arguments),
+        }
+    }
+
+    pub(crate) fn call_module_export_number_before_operation(
+        &self,
+        js: &mut ScriptRuntime,
+        id: RealmId,
+        export: Export,
+        arguments: &[HostArgument<'_>],
+    ) -> Option<Result<Option<f64>, ScriptError>> {
+        match id {
+            RealmId::Page => Some(
+                self.engine
+                    .call_module_export_number_before_operation(js, export, arguments),
+            ),
+            RealmId::Child(key) => self
+                .children
+                .call_module_export_number_before_operation(js, key, export, arguments),
+        }
+    }
+
+    pub(crate) fn call_module_export_number_nested(
         &self,
         id: RealmId,
         export: Export,
         arguments: &[HostArgument<'_>],
-    ) -> Option<Result<bool, ScriptError>> {
+    ) -> Option<Result<Option<f64>, ScriptError>> {
         match id {
-            RealmId::Page => Some(self.engine.call_module_export_nested(export, arguments)),
+            RealmId::Page => Some(
+                self.engine
+                    .call_module_export_number_nested(export, arguments),
+            ),
             RealmId::Child(key) => self
                 .children
-                .call_module_export_nested(key, export, arguments),
+                .call_module_export_number_nested(key, export, arguments),
         }
     }
 

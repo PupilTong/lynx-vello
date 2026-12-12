@@ -1443,4 +1443,315 @@ mod listener_table {
             reaches_by_path(&document, inner, "scroll", true, false)
         );
     }
+
+    #[test]
+    fn node_has_listeners_flag_tracks_registrations_and_cleanup() {
+        let (mut document, _page, outer, inner) = nested();
+        assert!(!document.get(outer).unwrap().has_listeners());
+        assert!(!document.get(inner).unwrap().has_listeners());
+
+        document.add_listener(outer, "tap", BUBBLE, PAGE);
+        assert!(document.get(outer).unwrap().has_listeners());
+
+        document.add_listener(outer, "tap", CAPTURE, CARD);
+        assert!(document.get(outer).unwrap().has_listeners());
+
+        document.remove_listener(outer, "tap", PAGE);
+        assert!(
+            document.get(outer).unwrap().has_listeners(),
+            "flag stays set while another registration remains"
+        );
+
+        document.remove_listeners_of(CARD);
+        assert!(
+            !document.get(outer).unwrap().has_listeners(),
+            "flag clears once the last registration on the node is removed"
+        );
+
+        document.add_listener(inner, "tap", BUBBLE, PAGE);
+        assert!(document.get(inner).unwrap().has_listeners());
+        document.drop_subtree(inner);
+        assert!(!document.has_listeners_for("tap"));
+    }
+
+    #[test]
+    fn listener_bits_only_select_delivery_passes() {
+        assert_eq!(
+            ListenerKinds::from_bits(u8::MAX),
+            CAPTURE | BUBBLE | ListenerKinds::GLOBAL
+        );
+        assert!(ListenerKinds::from_bits(8).is_empty());
+    }
+}
+
+mod segmented_walk {
+    use std::sync::{Arc, Mutex};
+
+    use super::{nested, shadow_tree};
+    use crate::event::{ElementEvent, EventDetail, EventPhase, ListenerKey, ListenerKinds};
+    use crate::tree::custom::CustomElement;
+    use crate::tree::document::{Document, NodeId};
+    use crate::tree::shadow::ShadowRootMode;
+
+    const PAGE: ListenerKey = ListenerKey(1);
+    const CARD: ListenerKey = ListenerKey(2);
+    const BUBBLE: ListenerKinds = ListenerKinds::PATH_BUBBLE;
+    const CAPTURE: ListenerKinds = ListenerKinds::PATH_CAPTURE;
+
+    struct Probe {
+        log: Arc<Mutex<Vec<String>>>,
+        stop_on_capture: Option<bool>,
+    }
+
+    impl CustomElement<()> for Probe {
+        fn observed_events(&self) -> &'static [&'static str] {
+            &["tap"]
+        }
+
+        fn handle_event(
+            &self,
+            _document: &mut Document<()>,
+            _element: NodeId,
+            event: &mut ElementEvent<'_>,
+        ) {
+            self.log
+                .lock()
+                .unwrap()
+                .push(format!("rust:{:?}", event.phase()));
+            if event.phase() == EventPhase::Capturing {
+                match self.stop_on_capture {
+                    Some(false) => event.stop_propagation(),
+                    Some(true) => event.stop_immediate_propagation(),
+                    None => {}
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn coalesces_single_key_steps_across_capture_and_bubble() {
+        let (mut document, page, outer, inner) = nested();
+        document.add_listener(page, "tap", CAPTURE, PAGE);
+        document.add_listener(inner, "tap", BUBBLE, PAGE);
+        document.add_listener(outer, "tap", BUBBLE, PAGE);
+
+        let steps = document.event_steps(inner, true, true);
+        let mut walk = document.event_walk(&steps, "tap", &EventDetail::None, 0.0);
+        let seg = document.advance_segment(&mut walk).expect("one segment");
+        assert_eq!(seg.key, PAGE);
+        let got: Vec<_> = seg.steps.iter().map(|s| (s.node, s.capture)).collect();
+        assert_eq!(got, [(page, true), (inner, false), (outer, false)]);
+        assert!(walk.is_exhausted());
+        assert!(document.advance_segment(&mut walk).is_none());
+    }
+
+    #[test]
+    fn splits_across_intervening_component_and_second_realm() {
+        let (mut document, page, _outer, _inner) = nested();
+        let log = Arc::new(Mutex::new(Vec::new()));
+        document.define(
+            "x-probe",
+            Box::new(Probe {
+                log: Arc::clone(&log),
+                stop_on_capture: None,
+            }),
+        );
+        let wrapper = document.create_element("x-probe", ());
+        let host = document.create_element("view", ());
+        document.append_child(page, wrapper);
+        document.append_child(wrapper, host);
+        let shadow = document.attach_shadow(host, ShadowRootMode::Open);
+        let card = document.create_element("view", ());
+        document.append_child(shadow, card);
+
+        document.add_listener(page, "tap", CAPTURE | BUBBLE, PAGE);
+        document.add_listener(card, "tap", CAPTURE | BUBBLE, CARD);
+
+        let steps = document.event_steps(card, true, true);
+        let mut walk = document.event_walk(&steps, "tap", &EventDetail::None, 0.0);
+
+        let seg1 = document.advance_segment(&mut walk).expect("page capture");
+        assert_eq!(seg1.key, PAGE);
+        assert_eq!(
+            seg1.steps
+                .iter()
+                .map(|s| (s.node, s.capture))
+                .collect::<Vec<_>>(),
+            [(page, true)]
+        );
+        assert!(log.lock().unwrap().is_empty());
+
+        let seg2 = document.advance_segment(&mut walk).expect("card target");
+        assert_eq!(
+            *log.lock().unwrap(),
+            ["rust:Capturing"],
+            "component ran between page capture and card capture"
+        );
+        assert_eq!(seg2.key, CARD);
+        assert_eq!(
+            seg2.steps
+                .iter()
+                .map(|s| (s.node, s.capture))
+                .collect::<Vec<_>>(),
+            [(card, true), (card, false)]
+        );
+
+        let seg3 = document.advance_segment(&mut walk).expect("page bubble");
+        assert_eq!(*log.lock().unwrap(), ["rust:Capturing", "rust:Bubbling"]);
+        assert_eq!(seg3.key, PAGE);
+        assert_eq!(
+            seg3.steps
+                .iter()
+                .map(|s| (s.node, s.capture))
+                .collect::<Vec<_>>(),
+            [(page, false)]
+        );
+        assert!(document.advance_segment(&mut walk).is_none());
+    }
+
+    #[test]
+    fn component_stop_propagation_vs_immediate_on_same_node() {
+        for immediate in [false, true] {
+            let (mut document, page, _outer, _inner) = nested();
+            let log = Arc::new(Mutex::new(Vec::new()));
+            document.define(
+                "x-stop",
+                Box::new(Probe {
+                    log: Arc::clone(&log),
+                    stop_on_capture: Some(immediate),
+                }),
+            );
+            let stopper = document.create_element("x-stop", ());
+            let leaf = document.create_element("view", ());
+            document.append_child(page, stopper);
+            document.append_child(stopper, leaf);
+
+            document.add_listener(stopper, "tap", CAPTURE, PAGE);
+            document.add_listener(leaf, "tap", BUBBLE, PAGE);
+
+            let steps = document.event_steps(leaf, true, true);
+            let mut walk = document.event_walk(&steps, "tap", &EventDetail::None, 0.0);
+
+            if immediate {
+                assert!(
+                    document.advance_segment(&mut walk).is_none(),
+                    "immediate stop suppresses JS listeners on the same node"
+                );
+            } else {
+                let seg = document
+                    .advance_segment(&mut walk)
+                    .expect("same-node JS capture still runs after stop_propagation");
+                assert_eq!(
+                    seg.steps
+                        .iter()
+                        .map(|s| (s.node, s.capture))
+                        .collect::<Vec<_>>(),
+                    [(stopper, true)]
+                );
+                assert!(
+                    document.advance_segment(&mut walk).is_none(),
+                    "subsequent nodes do not run"
+                );
+            }
+            assert_eq!(*log.lock().unwrap(), ["rust:Capturing"]);
+        }
+    }
+
+    #[test]
+    fn same_node_multi_key_stop_propagation_vs_immediate() {
+        for immediate in [false, true] {
+            let (mut document, host, _root, leaf) = shadow_tree(ShadowRootMode::Open);
+            document.add_listener(host, "tap", CAPTURE, PAGE);
+            document.add_listener(host, "tap", CAPTURE, CARD);
+            document.add_listener(leaf, "tap", BUBBLE, CARD);
+
+            let steps = document.event_steps(leaf, true, true);
+            let mut walk = document.event_walk(&steps, "tap", &EventDetail::None, 0.0);
+
+            let seg1 = document.advance_segment(&mut walk).expect("first key");
+            assert_eq!(seg1.key, PAGE);
+            assert_eq!(seg1.steps.len(), 1);
+            if immediate {
+                walk.stop_immediate_propagation();
+                assert!(document.advance_segment(&mut walk).is_none());
+            } else {
+                walk.stop_propagation();
+                let seg2 = document
+                    .advance_segment(&mut walk)
+                    .expect("second key on the same node still runs");
+                assert_eq!(seg2.key, CARD);
+                assert_eq!(seg2.steps.len(), 1);
+                assert_eq!(seg2.steps[0].node, host);
+                assert!(document.advance_segment(&mut walk).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn stop_in_an_earlier_step_never_reaches_a_shared_step() {
+        let (mut document, _page, outer, inner) = nested();
+        document.add_listener(outer, "tap", CAPTURE, PAGE);
+        document.add_listener(inner, "tap", CAPTURE, PAGE);
+        document.add_listener(inner, "tap", CAPTURE, CARD);
+        let steps = document.event_steps(inner, true, true);
+        let mut walk = document.event_walk(&steps, "tap", &EventDetail::None, 0.0);
+        let segment = document.advance_segment(&mut walk).unwrap();
+        assert_eq!(segment.steps[0].node, outer);
+        walk.stop_propagation();
+        assert!(document.advance_segment(&mut walk).is_none());
+    }
+
+    #[test]
+    fn shared_step_survives_once_removal_and_replanning() {
+        for replan in [false, true] {
+            let (mut document, _page, outer, inner) = nested();
+            document.add_listener(inner, "tap", BUBBLE, PAGE);
+            document.add_listener(inner, "tap", BUBBLE, CARD);
+            let steps = document.event_steps(inner, true, true);
+            let mut walk = document.event_walk(&steps, "tap", &EventDetail::None, 0.0);
+            let first = document.advance_segment(&mut walk).unwrap();
+            assert_eq!(first.key, PAGE);
+            document.remove_listener(inner, "tap", PAGE);
+            if replan {
+                document.add_listener(inner, "tap", BUBBLE, ListenerKey(3));
+                document.add_listener(outer, "tap", BUBBLE, PAGE);
+                walk.rewind_after(first.steps[0].step_index);
+            }
+            assert_eq!(document.advance_segment(&mut walk).unwrap().key, CARD);
+            if replan {
+                let last = document.advance_segment(&mut walk).unwrap();
+                assert_eq!((last.key, last.steps[0].node), (PAGE, outer));
+            }
+            assert!(document.advance_segment(&mut walk).is_none());
+        }
+    }
+
+    #[test]
+    fn rewind_after_discovers_mid_dispatch_listener_addition() {
+        let (mut document, _page, outer, inner) = nested();
+        document.add_listener(inner, "tap", BUBBLE, PAGE);
+
+        let steps = document.event_steps(inner, true, true);
+        let mut walk = document.event_walk(&steps, "tap", &EventDetail::None, 0.0);
+        let seg1 = document.advance_segment(&mut walk).expect("inner bubble");
+        assert_eq!(seg1.steps.len(), 1);
+        let step_index = seg1.steps[0].step_index;
+        assert!(walk.is_exhausted());
+
+        // Mid-dispatch addition on ancestor `outer`.
+        document.add_listener(outer, "tap", BUBBLE, PAGE);
+        walk.rewind_after(step_index);
+
+        let seg2 = document
+            .advance_segment(&mut walk)
+            .expect("newly added outer bubble");
+        assert_eq!(
+            seg2.steps
+                .iter()
+                .map(|s| (s.node, s.capture))
+                .collect::<Vec<_>>(),
+            [(outer, false)]
+        );
+        assert!(document.advance_segment(&mut walk).is_none());
+    }
 }

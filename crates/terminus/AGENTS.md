@@ -409,12 +409,22 @@ Subsystems:
   Anonymous boxes and backdrops record nothing. Detail in
   `docs/terminus-architecture.md`, "DOM observation".
 - `input/` and `event/` — the `InputEvent` host seam, `Document::event_steps`,
-  which computes a path for a *script* dispatch above,
-  `Document::dispatch_element_event_over`, which walks those same steps here
-  first, delivering to defined `CustomElement`s through `handle_event`, and
-  `Document::dispatch_element_event`, the same walk for an event only the
-  engine hears. `event::EventDetail` is the one description of an event's
-  payload; `CustomElement::observed_events` gates the walk.
+  which computes a path for a dispatch, `Document::advance_segment`
+  (`HostSegment`, `HostStep`), which drives a W3C phase-interleaved walk over
+  both defined `CustomElement`s (`handle_event`) and registered host listener
+  keys (2026-12-12 ruling superseding the 2026-10-19 realm-at-top walk:
+  contiguous single-key runs with no intervening hearing component coalesce
+  into one segment, `stop_propagation` and `stop_immediate_propagation` cross
+  JS↔Rust and cross-realm boundaries with W3C same-node stop semantics, and
+  `EventWalk::rewind_after` re-plans after mid-dispatch listener additions),
+  `Document::dispatch_element_event_over` and `Document::dispatch_element_event`.
+  All component and script listeners are passive by default (2026-12-12
+  ruling). The walk carries propagation only. A step shared by multiple keys
+  starts a fresh segment and snapshots the pending keys before calling out.
+  `NodeFlags` bit 15 (`HAS_LISTENERS`, zero `Node` stride growth) prunes
+  `Listeners::by_target` probes in O(1). `event::EventDetail` is the one
+  description of an event's payload; `CustomElement::observed_events` gates
+  component delivery.
 - `render/` — the DOM-free floor absorbed from the former `pulsar` crate
   (2026-08-04): `FrameImages`, the `render::gpu` wgpu backend
   (`SharedGpu`: one device, one bitmap table, and a per-format checkout pool
@@ -882,6 +892,9 @@ Rulings and limits to know before touching it:
   so a margin reaches an element a clipping ancestor cut, as native
   exposure's grown element rect does; the spec's `scrollMargin` dilates
   scroll containers' clips only and stays out.
+  Between delivery phases, `refresh_intersection_observations(time)`
+  flushes layout and invalidates the prior geometry, including transforms.
+  Like `refresh_resize_observations()`, it skips layout for an empty observer list.
   `update_intersection_observations(time)` is §3.2.10 over the last layout
   and the live scroll offsets — run by the host after each
   commit or adopted scroll, gated by a stale bit `render`, a moved
