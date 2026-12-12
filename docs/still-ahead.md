@@ -181,6 +181,30 @@ would host it:
   (`packages/bobcat-element/src/lynx-modules.ts`). `nativeApp.readScript`
   stays absent by design, because source text never becomes a JavaScript
   value here.
+- **The background `lynx.getCustomSectionSync(key, bundleName?)`.** Native
+  declares it on the background `lynx`
+  (`lynx/js_libraries/lynx-core/src/lynx/interface.ts:46`) and answers the
+  custom section `key` of the bundle named `bundleName`, the card's own when
+  it is omitted (`lynx/core/runtime/js/bindings/lynx.cc:426`,
+  `lynx/core/runtime/js/bindings/js_app.cc:3679`). web-core's reads `key`
+  alone and answers the card's own section (`@lynx-js/web-core` 0.28.0,
+  `dist/client/background/background-apis/createBackgroundLynx.js:33`). The
+  BTS `lynx` object (`packages/bobcat-element/src/background-thread-runtime.ts`)
+  has no such member, and `ContainerSources` registers a JSON custom section
+  only when its `content` is a string, as a script body
+  (`crates/bobcat-source/src/container.rs:196`). The missing member blocks
+  `@lynx-js/external-bundle-rsbuild-plugin` 0.6.1 and later, so the catalog
+  in `pnpm-workspace.yaml` holds the plugin at 0.6.0: their loader,
+  `@lynx-js/externals-loading-webpack-plugin` 0.5.0 and later
+  (lynx-stack#4409), calls `lynx.getCustomSectionSync("__sectionMap", url)`
+  on the background thread and keeps the section name when the answer is
+  `undefined`
+  (`packages/webpack/externals-loading-webpack-plugin/src/index.ts:497-501`
+  at lynx-stack d385d8c). A web bundle carries no `__sectionMap`:
+  `@lynx-js/lynx-bundle-rslib-config` hashes section names for the `lynx`
+  target only
+  (`packages/rspeedy/lynx-bundle-rslib-config/src/externalBundleRslibConfig.ts:832`
+  at the same commit).
 - **`AbortSignal.any`'s weak dependent set.** A dependent signal is held
   strongly by each of its sources until that source aborts
   (`packages/bobcat-element/src/abort.ts`). The standard's weak set, with

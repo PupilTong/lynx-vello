@@ -11,7 +11,7 @@
     "test:type": "tsc -b"
   },
   "devDependencies": {
-    "@rstest/core": "0.11.8",
+    "@rstest/core": "0.12.6",
     "@types/node": "catalog:",
     "typescript": "catalog:"
   }

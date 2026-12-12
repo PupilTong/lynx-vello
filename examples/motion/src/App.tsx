@@ -1,4 +1,5 @@
 import { useState } from '@lynx-js/react';
+import type { JSX } from '@lynx-js/react';
 
 import Basic from './Basic/index.js';
 import BasicPercent from './BasicPercent/index.js';
