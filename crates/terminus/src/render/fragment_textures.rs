@@ -27,27 +27,27 @@
 //! of its own, and re-baking tiles on every render of an unchanged frame
 //! would submit one command buffer per tile and frame.
 //!
-//! Each bake is a `vello_gpu` render with a command buffer of its own, and the
-//! driver memory those buffers take grows with how many are in flight, so bakes
-//! draw on an allowance of eight tiles, the most one render bakes, that regains
-//! two tiles per 60 Hz frame interval since the last render and at least two a
-//! render: a pause refills it, since only the last few frames' buffers are in
-//! flight. A screen shows tens of tiles, one per clipping element's fragment
-//! (Lynx's UA sheet clips most elements), so a scroll, a fling or a composited
-//! animation bakes up to eight on its first render that bakes and two a frame
-//! after it, in draw order, and draws the rest as vectors. Against eight per
-//! render that took complicated-text 20 renders to bake instead of 6 and left
-//! the footprint 9 to 11 MB lower on the three cards measured (2026-12-12).
+//! Each bake is a `vello_gpu` render submitted on its own. Its uploads take a
+//! staging chunk that is reused only once the GPU has finished the render and
+//! that the renderer keeps, so the footprint grows with the bakes in flight: a
+//! render waits for the GPU after every fourth bake, which kept long-list at
+//! ratio 3, its 51 tiles baked in one render, at 75 MB, as at eight a render,
+//! against 105 MB without the wait (2026-12-13). Bakes draw on an allowance of
+//! 128 tiles, above the 99 the largest showcase screen bakes (a tile per
+//! clipping element's fragment; Lynx's UA sheet clips most elements). A render
+//! that follows 0.1 s without one, three 30 Hz frame intervals, starts with it
+//! full, and any other regains two tiles per 60 Hz frame interval since the
+//! last render, at least two. A navigation or a whole-page change, or a scroll
+//! resumed after a pause, bakes its screen on its first render that bakes; a
+//! scroll, a fling or a composited animation that keeps rendering bakes what
+//! that render left and then two a frame, in draw order, the rest as vectors.
 //!
-//! A tile lives as long as its commit, so one baked on the last render of its
-//! commit costs a bake and saves nothing. The previous commit's render count
-//! predicts this one's: the render that count says is the last bakes nothing,
-//! and a commit that outlives it bakes again, a misprediction costing one
-//! render's delay. A static page renders each commit once and bakes nothing; a
-//! tap or a navigation commits once and its animation then bakes as above. JS
-//! animation or a lazy list committing every second render bakes nothing; every
-//! third, it bakes on the second render at most the six tiles three frames
-//! regain.
+//! A tile lives as long as its commit, so the render the previous commit's
+//! render count predicts as this commit's last bakes nothing, and a commit that
+//! outlives the count bakes again. A static page renders each commit once and
+//! bakes nothing. JS animation or a lazy list committing every second render
+//! bakes nothing; every third, it bakes on each second render from the
+//! allowance, which once spent gives the six tiles three frames regain.
 
 #![allow(
     clippy::cast_possible_truncation,
@@ -85,9 +85,11 @@ const MIN_SCALE: f64 = 0.5;
 const MAX_MAGNIFICATION: f64 = 1.05;
 const MIN_DETERMINANT: f64 = 1e-6;
 const MAX_VISIBLE_TILES_PER_OP: u64 = 64;
-const BAKE_ALLOWANCE_TILES: u32 = 8;
+const BAKE_ALLOWANCE_TILES: u32 = 128;
 const BAKE_REFILL_PER_FRAME: u32 = 2;
 const REFILL_FRAMES_PER_SECOND: f64 = 60.0;
+const FULL_REFILL_GAP_SECONDS: f64 = 0.1;
+const BAKES_PER_GPU_WAIT: u32 = 4;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BakedTile {
@@ -337,17 +339,16 @@ impl BakeAllowance {
         } else {
             self.renders_on_commit += 1;
         }
-        let frames = self
-            .last_render
-            .map_or(u32::MAX, |last| {
-                ((now - last) * REFILL_FRAMES_PER_SECOND) as u32
-            })
-            .max(1);
+        let gap = self.last_render.map_or(f64::INFINITY, |last| now - last);
         self.last_render = Some(now);
-        self.tiles = self
-            .tiles
-            .saturating_add(frames.saturating_mul(BAKE_REFILL_PER_FRAME))
-            .min(BAKE_ALLOWANCE_TILES);
+        self.tiles = if gap >= FULL_REFILL_GAP_SECONDS {
+            BAKE_ALLOWANCE_TILES
+        } else {
+            let frames = ((gap * REFILL_FRAMES_PER_SECOND) as u32).max(1);
+            self.tiles
+                .saturating_add(frames.saturating_mul(BAKE_REFILL_PER_FRAME))
+                .min(BAKE_ALLOWANCE_TILES)
+        };
     }
 
     fn renders_again(&self) -> bool {
@@ -382,6 +383,8 @@ pub(crate) struct FragmentTextures {
     plan_tiles: Vec<BakedTile>,
     #[cfg(test)]
     bakes: u64,
+    #[cfg(test)]
+    gpu_waits: u64,
 }
 
 impl Default for FragmentTextures {
@@ -418,6 +421,8 @@ impl FragmentTextures {
             plan_tiles: Vec::new(),
             #[cfg(test)]
             bakes: 0,
+            #[cfg(test)]
+            gpu_waits: 0,
         }
     }
 
@@ -507,6 +512,7 @@ impl FragmentTextures {
         if !self.allowance.renders_again() {
             return Ok(());
         }
+        let mut baked = 0_u32;
         for tile in visible_tiles {
             if self.allowance.tiles == 0 {
                 break;
@@ -559,6 +565,16 @@ impl FragmentTextures {
             #[cfg(test)]
             {
                 self.bakes += 1;
+            }
+            baked += 1;
+            if baked.is_multiple_of(BAKES_PER_GPU_WAIT) {
+                gpu.device
+                    .poll(wgpu::PollType::wait_indefinitely())
+                    .map_err(|error| GpuError::Render(error.to_string()))?;
+                #[cfg(test)]
+                {
+                    self.gpu_waits += 1;
+                }
             }
         }
         Ok(())
@@ -688,6 +704,12 @@ impl FragmentTextures {
     #[must_use]
     pub(crate) fn bakes(&self) -> u64 {
         self.bakes
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn gpu_waits(&self) -> u64 {
+        self.gpu_waits
     }
 }
 
@@ -1122,40 +1144,73 @@ mod tests {
             .collect()
     }
 
+    fn set_allowance(gpu: &mut Headless, tiles: u32) {
+        gpu.fragment_textures_mut().allowance.tiles = tiles;
+    }
+
     #[test]
-    fn the_allowance_regains_two_tiles_a_frame_interval_and_at_least_two_a_render() {
-        fn regained(allowance: &mut super::BakeAllowance, now: f64) -> u32 {
-            allowance.tiles = 0;
-            allowance.begin_render(false, now);
-            allowance.tiles
-        }
+    fn the_allowance_refills_after_a_gap_without_renders_and_otherwise_regains_two_a_frame_interval()
+     {
         let mut allowance = super::BakeAllowance::new();
-        assert_eq!(allowance.tiles, 8, "the allowance starts full");
+        assert_eq!(
+            allowance.tiles,
+            super::BAKE_ALLOWANCE_TILES,
+            "the allowance starts full"
+        );
         allowance.begin_render(true, 0.0);
+        allowance.tiles = 0;
+        let regained: Vec<u32> = [0.0, 0.016, 0.032, 0.072, 0.171]
+            .into_iter()
+            .map(|now| {
+                allowance.begin_render(false, now);
+                allowance.tiles
+            })
+            .collect();
         assert_eq!(
-            regained(&mut allowance, 0.0),
-            2,
-            "a render regains two when the clock has not moved"
+            regained,
+            [2, 4, 6, 10, 20],
+            "consecutive renders regain two each when the clock has not moved or moved one 60 Hz \
+             frame, four over two frame intervals and ten over a gap of 99 ms"
         );
+        allowance.begin_render(false, 0.171 + super::FULL_REFILL_GAP_SECONDS);
         assert_eq!(
-            regained(&mut allowance, 0.016),
-            2,
-            "two after one 60 Hz frame"
+            allowance.tiles,
+            super::BAKE_ALLOWANCE_TILES,
+            "a render 0.1 s after the previous one starts with the full allowance"
         );
+        allowance.tiles -= 1;
+        allowance.begin_render(false, 0.3);
         assert_eq!(
-            regained(&mut allowance, 0.056),
-            4,
-            "four after two frame intervals"
-        );
-        assert_eq!(
-            regained(&mut allowance, 1.056),
-            8,
-            "eight and no more after a pause"
+            allowance.tiles,
+            super::BAKE_ALLOWANCE_TILES,
+            "regaining stops at the full allowance"
         );
     }
 
     #[test]
-    fn a_burst_of_eight_bakes_then_two_a_render_in_draw_order() {
+    fn the_first_render_that_bakes_after_a_gap_without_renders_bakes_the_whole_screen() {
+        let mut gpu = Headless::new().expect("a usable GPU adapter is mandatory");
+        let mut doc = clipped_pairs(&["dot"; 26]);
+        let frame = doc.dom.commit();
+        let sampled = frame.sample_composed_animations(&|_| None, None);
+        let visible =
+            super::collect_visible_tiles(&frame, (400, 400), &[], &|_| None, &sampled, 8192);
+        assert_eq!(visible.len(), 26, "each clipped pair is one tile");
+        let mut clock = 0.0;
+        assert_eq!(
+            bakes_on_each_render(&mut gpu, &frame, &mut clock, 3),
+            [0, 26, 0],
+            "the second render bakes every tile the screen shows"
+        );
+        assert_eq!(
+            gpu.fragment_textures().gpu_waits(),
+            6,
+            "it waits for the GPU after every fourth bake"
+        );
+    }
+
+    #[test]
+    fn an_empty_allowance_bakes_two_a_render_in_draw_order() {
         let mut gpu = Headless::new().expect("a usable GPU adapter is mandatory");
         let mut doc = eighteen_pairs();
         let frame = doc.dom.commit();
@@ -1168,7 +1223,10 @@ mod tests {
         let mut textured = Vec::new();
         let mut pixels = Vec::new();
         let mut clock = 0.0;
-        for render in 1..=8 {
+        for render in 1..=11 {
+            if render == 2 {
+                set_allowance(&mut gpu, 0);
+            }
             clock += FRAME;
             let plan = gpu
                 .prepare_fragments(&frame, (400, 400), &[], &|_| None, &sampled, clock)
@@ -1207,13 +1265,12 @@ mod tests {
         }
         assert_eq!(
             bakes,
-            [0, 8, 10, 12, 14, 16, 18, 18],
-            "the second render spends the allowance of eight and each later one the two a frame \
-             regains, on the next tiles in draw order"
+            [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 18],
+            "each render spends the two tiles a frame regains on the next tiles in draw order"
         );
-        assert_eq!(textured, [0, 8, 10, 12, 14, 16, 18, 18]);
-        let every_tile_baked = pixels.last().expect("eight renders ran");
-        for (render, drawn) in pixels.iter().enumerate().take(7) {
+        assert_eq!(textured, [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 18]);
+        let every_tile_baked = pixels.last().expect("eleven renders ran");
+        for (render, drawn) in pixels.iter().enumerate().take(10) {
             assert_within_one(
                 drawn,
                 every_tile_baked,
@@ -1227,40 +1284,32 @@ mod tests {
     }
 
     #[test]
-    fn a_burst_leaves_the_next_commit_only_what_its_frames_regain() {
+    fn a_commit_every_third_render_bakes_two_tiles_a_frame_once_the_full_allowance_is_spent() {
         let mut gpu = Headless::new().expect("a usable GPU adapter is mandatory");
         let mut doc = eighteen_pairs();
         let mut clock = 0.0;
         let first = doc.dom.commit();
         assert_eq!(
-            bakes_on_each_render(&mut gpu, &first, &mut clock, 7),
-            [0, 8, 2, 2, 2, 2, 2]
+            bakes_on_each_render(&mut gpu, &first, &mut clock, 3),
+            [0, 18, 0]
         );
-        let second = recommit(&mut doc);
-        assert_ne!(second.commit_id(), first.commit_id());
+        let second_renders: Vec<u64> = (0..13)
+            .map(|_| {
+                let next = recommit(&mut doc);
+                let bakes = bakes_on_each_render(&mut gpu, &next, &mut clock, 3);
+                assert_eq!(
+                    bakes[0] + bakes[2],
+                    0,
+                    "a commit predicted to render three times bakes on its second render only"
+                );
+                bakes[1]
+            })
+            .collect();
         assert_eq!(
-            bakes_on_each_render(&mut gpu, &second, &mut clock, 5),
-            [0, 4, 2, 2, 2],
-            "the new commit's second render bakes the four tiles two frames regained"
-        );
-    }
-
-    #[test]
-    fn renders_with_nothing_to_bake_refill_the_allowance_up_to_eight() {
-        let mut gpu = Headless::new().expect("a usable GPU adapter is mandatory");
-        let mut doc = eighteen_pairs();
-        let mut clock = 0.0;
-        let first = doc.dom.commit();
-        assert_eq!(
-            bakes_on_each_render(&mut gpu, &first, &mut clock, 12),
-            [0, 8, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0]
-        );
-        let second = recommit(&mut doc);
-        assert_eq!(
-            bakes_on_each_render(&mut gpu, &second, &mut clock, 3),
-            [0, 8, 2],
-            "five renders with every tile resident and the new commit's first render refill \
-             the allowance to eight and no further"
+            second_renders,
+            [18, 18, 18, 18, 18, 18, 18, 18, 18, 8, 6, 6, 6],
+            "commits every third render bake the whole screen until the allowance the first \
+             render filled is spent, then the six tiles three frames regain"
         );
     }
 
@@ -1270,15 +1319,17 @@ mod tests {
         let mut doc = clipped_pairs(&["dot"; 26]);
         let mut clock = 0.0;
         let frame = doc.dom.commit();
+        assert_eq!(bakes_on_each_render(&mut gpu, &frame, &mut clock, 1), [0]);
+        set_allowance(&mut gpu, 0);
         assert_eq!(
-            bakes_on_each_render(&mut gpu, &frame, &mut clock, 4),
-            [0, 8, 2, 2]
+            bakes_on_each_render(&mut gpu, &frame, &mut clock, 3),
+            [2, 2, 2]
         );
         clock += PAUSE;
         assert_eq!(
             bakes_on_each_render(&mut gpu, &frame, &mut clock, 2),
-            [8, 2],
-            "the first render after a pause bakes eight"
+            [20, 0],
+            "the first render after a pause bakes the 20 tiles left"
         );
 
         let mut gpu = Headless::new().expect("a usable GPU adapter is mandatory");
@@ -1287,14 +1338,15 @@ mod tests {
         let first = doc.dom.commit();
         assert_eq!(
             bakes_on_each_render(&mut gpu, &first, &mut clock, 3),
-            [0, 8, 2]
+            [0, 18, 0]
         );
+        set_allowance(&mut gpu, 0);
         clock += PAUSE;
         let second = recommit(&mut doc);
         assert_eq!(
             bakes_on_each_render(&mut gpu, &second, &mut clock, 2),
-            [0, 8],
-            "a commit made after a pause bakes eight on its second render"
+            [0, 18],
+            "a commit made after a pause bakes the whole screen on its second render"
         );
     }
 
@@ -1306,7 +1358,7 @@ mod tests {
         let first = doc.dom.commit();
         assert_eq!(
             bakes_on_each_render(&mut gpu, &first, &mut clock, 2),
-            [0, 8]
+            [0, 18]
         );
         for _ in 0..3 {
             let next = recommit(&mut doc);
@@ -1327,8 +1379,9 @@ mod tests {
         let first = doc.dom.commit();
         assert_eq!(
             bakes_on_each_render(&mut gpu, &first, &mut clock, 2),
-            [0, 8]
+            [0, 18]
         );
+        set_allowance(&mut gpu, 0);
         let second = recommit(&mut doc);
         assert_eq!(
             bakes_on_each_render(&mut gpu, &second, &mut clock, 5),
@@ -1346,8 +1399,9 @@ mod tests {
         let first = doc.dom.commit();
         assert_eq!(
             bakes_on_each_render(&mut gpu, &first, &mut clock, 3),
-            [0, 8, 2]
+            [0, 18, 0]
         );
+        set_allowance(&mut gpu, 0);
         let second = recommit(&mut doc);
         assert_eq!(
             bakes_on_each_render(&mut gpu, &second, &mut clock, 2),
@@ -1361,7 +1415,7 @@ mod tests {
             .to_owned_plan();
         assert_eq!(
             gpu.fragment_textures().bakes(),
-            14,
+            22,
             "the third render, predicted to be the commit's last, bakes nothing"
         );
         assert_eq!(
@@ -1441,7 +1495,10 @@ mod tests {
         let mut in_plan = Vec::new();
         let mut pixels = Vec::new();
         let mut clock = 0.0;
-        for _ in 0..4 {
+        for render in 1..=4 {
+            if render == 2 {
+                set_allowance(&mut gpu, 6);
+            }
             clock += FRAME;
             let plan = gpu
                 .prepare_fragments(&frame, (400, 400), &[], &offset, &sampled, clock)
@@ -1476,7 +1533,7 @@ mod tests {
         assert_eq!(
             bakes,
             [0, 8, 9, 9],
-            "the second render spends the allowance of eight, the third bakes the last tile from \
+            "the second render spends an allowance of eight, the third bakes the last tile from \
              the two a frame regains, the fourth none"
         );
         let mut split = [true; 9];

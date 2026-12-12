@@ -437,13 +437,19 @@ Subsystems:
   render being prepared shows, so visible tiles past the cap draw as vectors
   rather than being baked again on every render, one GPU submission per bake;
   bakes draw on an allowance the target carries across renders and commits
-  (`BakeAllowance`), 8 tiles full (`BAKE_ALLOWANCE_TILES`, so no render bakes
-  more) and regaining 2 per 60 Hz frame interval since the previous render
-  (`BAKE_REFILL_PER_FRAME`), at least 2 per render, so a pause refills it; it
-  is spent on the first missing tiles the compose program draws while the
-  others draw as vectors until later renders bake them, because each bake is a
-  command buffer of its own and their driver memory grows with how many are in
-  flight; the painter passes its frame clock's time to `prepare`; a render
+  (`BakeAllowance`), 128 tiles full (`BAKE_ALLOWANCE_TILES`, above the 99 the
+  largest showcase screen bakes), full again for a render that follows 0.1 s
+  without one (`FULL_REFILL_GAP_SECONDS`) and otherwise regaining 2 per 60 Hz
+  frame interval since the previous render (`BAKE_REFILL_PER_FRAME`), at least
+  2 per render, so a navigation, a whole-page change or a scroll after a pause
+  bakes its screen in one render while continuous renders bake 2 a frame once
+  it is spent; it is spent on the first missing tiles the compose program draws
+  while the others draw as vectors until later renders bake them; a render
+  waits for the GPU after every 4 bakes (`BAKES_PER_GPU_WAIT`), because each
+  bake's uploads take a `vello_gpu` staging chunk that is reused only after the
+  GPU finishes that bake and that the renderer keeps, so the footprint grows
+  with the bakes in flight (on WebGPU the wait returns at once and bounds
+  nothing); the painter passes its frame clock's time to `prepare`; a render
   bakes nothing when the previous commit's render count says it is its
   commit's last, and bakes again once the commit outlives that count),
   and the rasterizer `render::raster::Raster`,

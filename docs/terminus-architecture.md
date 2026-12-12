@@ -1450,42 +1450,70 @@ and fragment tile cache stay per target.
 From a commit's second render on, the fragment tile cache
 (`render::fragment_textures::FragmentTextures`) bakes the visible tiles of
 eligible fragments into textures that the composition draws in place of the
-tiles' items. Each bake is a `vello_gpu` render with a command buffer of its
-own, and the driver memory those buffers take grows with how many are in
-flight: the countdown card, whose commits come every few renders, peaked at
-about 230 MB under forced redraws when a render baked every missing tile, and
-at about 104 MB with eight per render. Bakes therefore draw on an allowance the
-target carries across renders and commits. It holds eight tiles, so no render
-bakes more, and regains two per 60 Hz frame interval since the previous render
-and at least two per render, so a page that commits every few renders bakes
-about two per render, and a pause refills it, since only the last few frames'
-command buffers are in flight. The missing tiles past it draw as vectors, as
-the tiles past the cache's byte cap do, and later renders bake the next ones in
-the compose program's order. Tiles live as long as their commit, so a render
-that the previous commit's render count predicts to be its commit's last bakes
+tiles' items. Each bake is a `vello_gpu` render submitted on its own. Its
+uploads go through the renderer's staging belt: a chunk is reused only after
+the GPU has finished the bake that wrote it, and the belt keeps every chunk it
+has allocated, so the footprint grows with how many bakes are in flight. A
+render therefore waits for the GPU after every fourth bake
+(`BAKES_PER_GPU_WAIT`). Measured on 2026-12-13 with the release `measure`
+example at 390x844 and device-pixel ratio 3 (medians of five interleaved runs,
+footprint in MiB after 40 forced frames), long-list baked its 51 visible tiles
+in one render and ended at 75.4 MB with the wait and at 105.2 MB without it,
+where eight a render had ended at 75.2 MB. A wait after every 8 or 16 bakes
+ended at 82.6 and 85.8 MB; one after every bake or every second bake ended
+about 3 MB lower but took the render's bakes from 14 to 17 ms to about 26 and
+20 ms. On WebGPU the wait returns at once, so there it bounds nothing.
+
+Bakes also draw on an allowance the target carries across renders and commits,
+which limits the work spent on tiles whose commit may soon be replaced. A screen
+often shows tens of tiles, because what a clipping element paints is a fragment
+of its own and the Lynx UA sheet clips most elements: at 390x844 the showcase
+benchmark cards showed up to 100 tiles (countdown), 136 (complicated-text, of
+which the 32 MiB cap holds 46 at ratio 3 and 99 at ratio 2), 51 (the long-list
+cards), 46 (user-info-list), 20 (image-text-waterfall) and 11
+(image-text-list). The allowance holds 128 tiles, above the 99 that are the
+most one screen baked. A render that follows 0.1 s without a render
+(`FULL_REFILL_GAP_SECONDS`, three frame intervals of a 30 Hz animation) starts
+with it full; any other regains two tiles per 60 Hz frame interval since the
+previous render and at least two per render. A navigation, a whole-page change
+or a scroll after a pause therefore bakes its whole screen on its first render
+that bakes, and a scroll, a fling or a composited animation that keeps
+rendering bakes what that render left and then two a frame, in the compose
+program's order; the missing tiles past it draw as vectors, as the tiles past
+the cache's byte cap do. Tiles live as long as their commit, so a render that
+the previous commit's render count predicts to be its commit's last bakes
 nothing, and a commit that outlives that count bakes again: a page that commits
 every second render (JS animation, a lazy list filling cells while it scrolls)
-bakes no tile that would be drawn once.
+bakes no tile that would be drawn once, and one that commits every third render
+bakes on each second render from the allowance, which once spent gives the six
+tiles three frames regain.
 
-A screen often shows tens of tiles, because what a clipping element paints is a
-fragment of its own and the Lynx UA sheet clips most elements: on 2026-12-12,
-at 390x844 and device-pixel ratio 3, a render of the showcase benchmark cards
-showed up to 100 tiles (countdown), 136 (complicated-text, of which the 32 MiB
-cap holds 46), 51 (long-list), 47 (user-info-list), 34 (image-text-waterfall)
-and 11 (image-text-list). A scroll or an animation over one commit therefore
-bakes up to eight tiles on its first render that bakes and two a frame after
-it, and draws the rest as vectors until then. Against eight per render,
-measured the same day with the release `measure` example at 390x844 (medians of
-interleaved runs, footprint after the last frame; its forced frames come faster
-than 60 Hz, so the allowance regains two per render there): complicated-text,
-scrolled at device-pixel ratio 3, baked its 46 tiles over 20 renders instead of
-6 and ended at 107.6 MB instead of 116.6 MB; long-list, scrolled at ratio 2,
-baked its 102 tiles over 46 renders instead of 14, at 63.8 MB instead of 74.7
-MB; the countdown card, over 300 forced frames at ratio 2, baked 587 tiles
-instead of 1596, at 95.8 MB instead of 107.1 MB. A variant that refilled eight
-per render once a commit had rendered more than twice its predecessor's renders
-or lived 0.1 s brought back the eight-per-render bake counts and footprints on
-all three cards.
+Against the earlier allowance of eight tiles that regained two a frame, measured
+the same day (forced frames, which come faster than 60 Hz, so the allowance
+regains two per render there; medians of three interleaved runs): after a second
+without renders, every showcase card whose screen stays one commit baked that
+screen in its first render that baked, at ratios 2 and 3, where the long-list
+cards had taken 23 renders, user-info-list 20, image-text-waterfall 7 and
+complicated-text 20 at ratio 3 and more than 40 at ratio 2. After 40 frames the
+footprints were within 6 MB of the earlier ones except on three cards that had
+baked more by then: complicated-text at ratio 2 (102.5 against 93.1 MB, and 97.4
+against 100.8 MB after 200 frames, once the earlier allowance had baked the same
+99 tiles), clear-long-list at ratio 3 (75.5 against 65.4 MB; it baked its 51
+list tiles before the card cleared the list, against 18 to 28) and countdown
+(99.6 against 70.5 MB at ratio 2; it commits every few renders, baked 95 tiles
+on its first render after that second and 206 over the 40 frames against 86, and
+so held 30.7 MiB of tile textures, the cache's cap, most of them recycled
+textures waiting in its free list, against 4 to 8 MiB). Scrolled,
+complicated-text at ratio 3 baked its 46 tiles in one render instead of 20 and
+ended at 109.9 MB instead of 110.7 MB; long-list at ratio 2 baked its 102 tiles
+over 2 renders instead of 46, at 60.9 MB instead of 65.0 MB. Scrolled again 0.17
+s after earlier scrolls had left 13 tiles of the allowance, long-list baked its
+51 tiles in one render, where the same build without the refill after 0.1 s
+baked 35 and needed 9 renders and the earlier allowance 23. The countdown card,
+over 300 forced frames from load at ratio 2, baked 723 tiles instead of 571, at
+90.5 MB instead of 94.2 MB. Under the 60 Hz headless clock, renders of an
+animating card came 16.7 ms apart (median) and at most 50 ms apart once it had
+loaded, so no render of a running animation reached the 0.1 s gap.
 
 `render::blur` is the third seam, and one of the render modules that read a
 `CommittedFrame`: `FilterTextures::prepare` reads the frame's filter side table

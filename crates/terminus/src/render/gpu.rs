@@ -432,6 +432,11 @@ impl Headless {
     }
 
     #[cfg(test)]
+    pub(crate) fn fragment_textures_mut(&mut self) -> &mut FragmentTextures {
+        &mut self.fragments
+    }
+
+    #[cfg(test)]
     pub(crate) fn set_vector_budget(&mut self, bytes: u64) {
         self.vectors = VectorTextures::with_budget(bytes);
     }
