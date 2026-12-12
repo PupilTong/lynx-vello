@@ -1108,8 +1108,8 @@ below. The functions in `realm/owner.rs` are the rest, written once:
   held, lays the document out unless the entry may hold; a worker has none —
   then the operation, and then the epilogue;
 - `end` sets the lifetime's latch once, and the call that set it runs the
-  owner's `on_end` hook: for a page the end of a held commit
-  (`CommitPolicy::end`) and the acknowledgement of a pending frame post,
+  owner's `on_end` hook: for a page the end of a held commit (it clears
+  `Published::commit_held`) and the acknowledgement of a pending frame post,
   nothing for a worker;
 - `terminal` sends an event that ends the owner through the lifetime's
   terminal latch and then ends it, and `trapped` sends the table's Panic row
@@ -2289,9 +2289,10 @@ no receiver has to defer one.
 - `watch<Published>`, read by any observer and by the painter in particular:
   the newest committed frame, the listener-name set, the newest serviced
   frame post, and whether main holds a commit for the next frame post
-  (`commit_held`, written only by the page's `CommitPolicy` and read by the
-  painter's `FramePosts`). Observed state rather than history — a painter
-  wants the latest and never the ones it slept through.
+  (`commit_held`, written by the page's `CommitPolicy` and cleared at the
+  page's end, and read by the painter's `FramePosts`). Observed state rather
+  than history — a painter wants the latest and never the ones it slept
+  through.
 
 One typed wakeup goes back to the embedder alongside them, and a view's worker
 realms report on a fourth channel that belongs to the view rather than to the

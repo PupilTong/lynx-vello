@@ -39,19 +39,19 @@
 //! drops `k`. A bound view holds over no frame kept while unbound, because
 //! that frame was never shown. `HeldLayoutOwed` is an entry's state, ended by
 //! the settle that commits or holds again; a held document stays dirty until
-//! it commits, so the last settle row never meets it. `begin_entry(g)`
-//! records `g`, `frame_posted` clears it and `end_entry` answers whether it is
-//! still the runtime's generation, clearing it. `Commit` makes the caller
-//! commit, which delivers `committed`. `Published` says a commit is held from
-//! `Hold` until the next `Publish` or the view's end; [`DocumentSlot::perform`]
-//! and [`CommitPolicy::end`] are its only writers.
+//! it commits, so the last settle row never meets it. `Commit` makes the
+//! caller commit, which delivers `committed`. `Published` says a commit is
+//! held from `Hold` until the next `Publish` or the view's end. Its writers
+//! are [`DocumentSlot::perform`] and the page's end, which clears it. The end
+//! is not an event of this policy: a fatal report can end the view from the
+//! epilogue, which has the realm, and so this policy, borrowed; and nothing
+//! settles after the end, so a `Held` the policy keeps then is never read.
 
 use std::sync::Arc;
 
 use terminus::link::CommittedFrame;
 
 use super::DocumentSlot;
-use crate::link::ViewOutbox;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CommitHold {
@@ -67,12 +67,13 @@ enum Publication {
 }
 
 #[derive(Debug)]
-pub(crate) struct CommitPolicy {
+pub(super) struct CommitPolicy {
     publication: Publication,
     entry: Option<u64>,
 }
 
 #[derive(Debug)]
+#[must_use]
 pub(super) enum CommitAction {
     None,
     LayOut,
@@ -87,10 +88,6 @@ impl CommitPolicy {
             publication: Publication::Unbound(None),
             entry: None,
         }
-    }
-
-    pub(crate) fn end(outbox: &ViewOutbox) {
-        outbox.set_commit_held(false);
     }
 
     #[cfg(test)]
@@ -221,21 +218,10 @@ mod tests {
     use terminus::link::CommittedFrame;
 
     use super::{CommitAction, CommitHold, CommitPolicy, Publication};
-    use crate::main::tree::{
-        Autoplays, ComponentEvents, ImageSources, PageConfig, Videos, Viewport, new_document,
-    };
+    use crate::main::tree::test_support::document;
 
     fn frame() -> Arc<CommittedFrame> {
-        new_document(
-            Viewport::new(10.0, 10.0),
-            crate::view::DeviceSize::new(10.0, 10.0),
-            PageConfig::default(),
-            ComponentEvents::default(),
-            Autoplays::default(),
-            ImageSources::default(),
-            Videos::default(),
-        )
-        .commit()
+        document().commit()
     }
 
     fn unbound(kept: bool) -> CommitPolicy {

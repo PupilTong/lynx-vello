@@ -414,6 +414,7 @@ impl<P: FrameWriter + 'static> Painter<P> {
     fn release_seat(&mut self) {
         self.seat = Weak::new();
         self.frames = None;
+        self.published.commit_held = false;
         self.posts.release();
     }
 

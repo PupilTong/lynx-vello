@@ -6,10 +6,11 @@
 //! a post to the attached view is outstanding is that view's serviced count
 //! against the last post sent to it. A commit held by main wants a frame and
 //! is answered by one post at a time. These facts were two counters of the
-//! painter and its copy of `Published::commit_held`, which `release_seat`
-//! cleared by hand so that a painter with no view wanted no frame. Here a
-//! painter with no view is [`ViewPosts::Released`], which has neither a last
-//! post nor a held commit.
+//! painter and its copy of `Published::commit_held`. A painter with no view
+//! wants no frame; here it is [`ViewPosts::Released`], which has neither a
+//! last post nor a held commit. This value is the painter's only reader of
+//! the flag. The painter's copy of `Published` still carries it, and every
+//! release clears that copy as well, so the two never disagree.
 //!
 //! | view                    | event           | next                       | answer       |
 //! |-------------------------|-----------------|----------------------------|--------------|
@@ -22,9 +23,7 @@
 //!
 //! `attach(s)` also raises `sent` to `s`, the new view's serviced count, so a
 //! post to it is numbered after every post it has already serviced, from any
-//! painter. Queries: `commit_held` is `Attached { commit_held: true }`, and
-//! `held_commit_due(s)` is that with `last <= s`, so a held commit is asked
-//! for once per serviced post.
+//! painter.
 //!
 //! The painter releases when it detaches and when its view is gone or the
 //! view's frame cannot be adopted; in both it drops the seat, and a painter
@@ -76,6 +75,7 @@ impl FramePosts {
         }
     }
 
+    #[must_use]
     pub(super) const fn post(&mut self) -> Option<u64> {
         let ViewPosts::Attached { commit_held, .. } = self.view else {
             return None;

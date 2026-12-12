@@ -182,8 +182,10 @@ beside it the entry's eligibility, the checkpoint generation an entry that
 may hold began at, which a frame post clears. The binding, an entry's start,
 a layout for script, a frame post, the entry's end, its settle and a commit
 are its events, and what they answer (lay out, hold, commit, publish) is
-done by `DocumentSlot::perform`, which with `CommitPolicy::end` (the page's
-end) is the only writer of `commit_held`.
+done by `DocumentSlot::perform`. It and the page's end (`Page::on_end`),
+which clears the flag, are the only writers of `commit_held`. The end is not
+an event of the policy: a fatal report ends the view from inside an entry
+that holds the realm, and nothing settles after it.
 
 **While a commit is held, script reads the geometry the held commit will
 show.** The read-back members never lay out (ruling 2026-09-16), so the entry

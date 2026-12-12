@@ -29,7 +29,7 @@ use terminus::link::event::{
 use terminus::link::{MethodCall, MethodError, MethodOutcome, StylePool};
 use tokio::sync::watch;
 
-pub(crate) use self::commit_policy::CommitPolicy;
+use self::commit_policy::CommitPolicy;
 use self::pipelines::{
     CONTAINER_TIMING_ATTRIBUTE, CONTAINER_TIMING_IGNORE_ATTRIBUTE, FlushRequest, RealmTiming,
     TIMING_FLAG_ATTRIBUTE,

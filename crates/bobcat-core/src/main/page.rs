@@ -66,8 +66,7 @@ use tokio_util::sync::CancellationToken;
 use self::boot_report::{BootAction, BootReport};
 use super::quickjs::{DEFERRED_COLLECTION_DELAY, ScriptRuntime, SharedRuntime};
 use super::runtime::{
-    CommitPolicy, Deliveries, DocumentIngredients, MainThreadRuntime, RealmStartup,
-    SOFT_WATERMARK_REMOVALS,
+    Deliveries, DocumentIngredients, MainThreadRuntime, RealmStartup, SOFT_WATERMARK_REMOVALS,
 };
 use super::{AttachedView, GroupContext};
 use crate::background::WorkerEvent;
@@ -669,7 +668,7 @@ impl RealmOwner for Page {
     }
 
     fn on_end(&self) {
-        CommitPolicy::end(&self.outbox);
+        self.outbox.set_commit_held(false);
         self.context.gc.remove_page(self);
         let due = self.frame_due.take().map(|frame| frame.seq);
         if let Some(seq) = self.pending_begin_frame.take().max(due) {

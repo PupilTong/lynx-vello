@@ -33,6 +33,7 @@
 //! because the question reads the view's publication watch.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use]
 pub(super) enum BootReport {
     Running,
     Owed,
@@ -40,6 +41,7 @@ pub(super) enum BootReport {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use]
 pub(super) enum BootAction {
     None,
     ReportFinished,
