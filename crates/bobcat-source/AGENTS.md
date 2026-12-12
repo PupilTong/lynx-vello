@@ -63,15 +63,21 @@ function nested in the module, between `CHUNK_SCOPE_OPEN` and
 `CHUNK_SCOPE_CLOSE`, so a body may declare a name its preamble binds, as it
 may under web-core's function wrappers; the `main-thread` expression shape
 declares nothing at the top level and has no such function.
-`CHUNK_SCOPE_OPEN` is `(function () { "strip own source"; `: that string is
-a directive of the pinned QuickJS fork (`vendor/quickjs`, `quickjs.h`), first
-in the function's directive prologue, with a body's own leading
-`"use strict"` after it. QuickJS then keeps no copy of that function's source
-text, which would be the whole body again, in the realm or in the module's
-bytecode a code cache stores; every function the body defines keeps its own
-source for `Function.prototype.toString`. A test compiles both shapes and
-checks that a comment in the body does not grow the bytecode
-(`page.rs`, `the_function_a_card_body_runs_in_keeps_no_copy_of_the_body`).
+`CHUNK_SCOPE_OPEN` is `(function () { `, and each text with that function
+ends with one more line, after `CHUNK_SCOPE_CLOSE` (and after a `CommonJS`
+shape's `export default module.exports;`), that is exactly
+`bobcat_core::TOP_LEVEL_FUNCTION_SOURCE_UNUSED`
+(`//# topLevelFunctionSourceUnused`, defined by `quickjs-rust-bridge`, which
+reads it). It is a line comment to any other engine; on it the bridge frees
+the source text of the functions at the module's top level once the text has
+compiled, so QuickJS keeps no copy of the wrapper function's source, which
+would be the whole body again, in the realm or in the module's bytecode a
+code cache stores, while every function the body defines keeps its own for
+`Function.prototype.toString`. No line of the body moves. The `main-thread`
+expression shape has no such line: the function at its top level is the
+card's. A test compiles both shapes and checks that a comment in the body
+does not grow the bytecode, and does without the last line (`page.rs`,
+`the_function_a_card_body_runs_in_keeps_no_copy_of_the_body`).
 
 **One `ContainerSources` for every container.** A `.web.bundle` is
 registered by one path whoever asked for it: a page (`PageSource` holds one),

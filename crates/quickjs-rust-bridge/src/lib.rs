@@ -9202,3 +9202,5 @@ pub use implementation::{
     StructuredClone, TransferredBytes, TransferredClone, Value, ValueKind, bytecode_engine_id,
     frame_bytecode, is_framed_bytecode,
 };
+
+pub const TOP_LEVEL_FUNCTION_SOURCE_UNUSED: &str = env!("QJS_TOP_LEVEL_FUNCTION_SOURCE_UNUSED");

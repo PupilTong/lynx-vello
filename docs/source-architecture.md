@@ -75,7 +75,11 @@ reports the line it has in the container, and on any line after the first
 the column too. On the body's first line the column is offset by the
 prefix's length, which for a minified body written on one line is every
 column it has. A `CommonJS` body is followed by one more line, its
-`export default module.exports`, which moves none of the body's lines.
+`export default module.exports`, which moves none of the body's lines. A
+text that runs its body in a function nested in the module (every shape but
+`main-thread`'s) ends with a last line of its own,
+`//# topLevelFunctionSourceUnused`, on which the bridge keeps no source text
+for that function (`crates/quickjs-rust-bridge/AGENTS.md`).
 
 This XML path carries no binary template, so it has no `manifest` scripts. A
 binary template's are registered as ES modules *under* the container URL —

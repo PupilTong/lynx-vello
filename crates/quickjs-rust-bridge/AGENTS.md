@@ -71,10 +71,44 @@ falls back to the text. A source the runtime registered keeps its text for
 every realm that compiles it. Of the text, the compiled module keeps what
 QuickJS keeps per function: each function's own source, which
 `Function.prototype.toString` returns and `JS_WriteObject` writes into the
-bytecode, unless the runtime strips sources (`RuntimeOptions::strip_source`)
-or the function's directive prologue holds the pinned fork's
-`"strip own source"`, which drops that one function's source and no other's
-(`bobcat-source`'s `CHUNK_SCOPE_OPEN` holds it).
+bytecode, unless the runtime strips sources (`RuntimeOptions::strip_source`).
+
+**A text can say its top-level functions' source is never read.** A writer
+that wraps a script in a function of its own, to give the script a scope,
+ends the text with a line that is exactly
+`TOP_LEVEL_FUNCTION_SOURCE_UNUSED` (`//# topLevelFunctionSourceUnused`), as
+`bobcat-source` does for every card body it wraps: that function's source
+would be a second copy of the whole script that no script reads. It is a
+line comment, so it changes nothing for any other engine, and neither the
+JavaScript grammar nor QuickJS's parser is touched. The shim reads it
+(`qjs_top_level_source_unused`, `shim.c`) after every compile of host text —
+a module completed or registered as text, whether compiled, captured or the
+text a failed cached read falls back to; a module a synchronous load
+compiles; `compile_module_bytecode`; and `Context::evaluate` — and on a text
+whose last line it is calls the fork's `JS_StripTopLevelFunctionSource`
+(`vendor/quickjs/quickjs.h`) on the result before anything evaluates it,
+captures it or writes it with `JS_WriteObject`. That call frees the source
+text of every function whose bytecode is in the constant pool of the
+compile's top-level function: the functions, arrows and class constructors
+and methods no other function encloses. They read as `JS_STRIP_SOURCE`
+functions do (`Function.prototype.toString` gives the native-code form) and
+every function nested in them keeps its source. A comment elsewhere in the
+text, a last line that differs by one character, and a trailing line end
+after it do nothing. The `CommonJS` wrapper a synchronous load compiles
+(`qjs_require_compile`) is the shim's own, so its top-level functions' source
+— the wrapper's, and any function a file that closes the wrapper early
+defines beside it — is freed always, with no comment asked of the file.
+Bytecode read back from a cache was written stripped; an embedder's module
+bytecode (`ModuleCode::Bytecode`) is read as it was written. The comment's
+one spelling is `build.rs`'s `TOP_LEVEL_FUNCTION_SOURCE_UNUSED`, which the
+build script passes to the shim's C build as a define and to the crate as the
+environment variable `lib.rs` exports it from; `bobcat-core` re-exports it.
+JavaScript-level `eval`, `Function` and `ShadowRealm.prototype.evaluate` do
+not read it. Nothing ties it to the `devtools` feature: `bobcat-core`'s
+devtools (`crates/bobcat-core/src/devtools`) serves the `Runtime`, `DOM`,
+`CSS`, `Overlay` and `Target` domains, has no `Debugger` domain, and
+describes a function by its `name` (`runtime/remote.rs`), never by its
+source. `tests/top_level_source.rs` covers it.
 
 **Bytecode of host-loaded scripts goes out and comes back in**
 (`docs/resource-cache-design.md`, "PR2"). The bridge compiles in two places

@@ -189,10 +189,12 @@ A `.web.bundle`'s `lepusCode.root` or raw XML main body becomes a real ESM at
 its resolved entry URL — a container's at `<U>/root.js` — and it is
 `bobcat-source` that gives it named imports
 from both built-ins (`MTS_CHUNK_PREAMBLE`, on the body's first line) when it
-registers it. Core completes the entry with what the fetcher answered and adds
-nothing, so an entry that is not a card's body imports what it uses itself,
-and one naming a binding it did not import fails with a `ReferenceError`, the
-entry's own failure. The
+registers it, and ends the text with `TOP_LEVEL_FUNCTION_SOURCE_UNUSED`, the
+bridge's comment that core re-exports, on a last line of its own
+(`crates/quickjs-rust-bridge/AGENTS.md`). Core completes the entry with what
+the fetcher answered and adds nothing, so an entry that is not a card's body
+imports what it uses itself, and one naming a binding it did not import fails
+with a `ReferenceError`, the entry's own failure. The
 `bobcat:boot` ESM imports its lifecycle helpers from `bobcat:runtime`,
 `Document` and `__FlushElementTree` from `bobcat:element`, and
 `bobcat:timers` for its effect. The runtime parses the view's `init_data` and `global_props`

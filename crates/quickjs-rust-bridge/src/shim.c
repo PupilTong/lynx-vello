@@ -948,6 +948,38 @@ static void qjs_discard_pending(JSContext *raw) {
         JS_FreeValue(raw, JS_GetException(raw));
 }
 
+/* Does the text end with a line that is exactly
+   `QJS_TOP_LEVEL_FUNCTION_SOURCE_UNUSED`, the comment the build script
+   defines and the crate exports as `TOP_LEVEL_FUNCTION_SOURCE_UNUSED`?
+
+   A writer that wraps a script in a function of its own appends it, because
+   that function's source would be a second copy of the script which no
+   script reads. It is a comment to every other engine. On the last line of
+   a text that compiles, the line cannot be inside a string, a template or a
+   block comment, since none of them would be closed. */
+static int qjs_top_level_source_unused(const uint8_t *text, size_t length) {
+    static const char comment[] = QJS_TOP_LEVEL_FUNCTION_SOURCE_UNUSED;
+    size_t comment_length = sizeof(comment) - 1;
+    size_t start;
+
+    if (length < comment_length)
+        return 0;
+    start = length - comment_length;
+    if (memcmp(text + start, comment, comment_length) != 0)
+        return 0;
+    return start == 0 || text[start - 1] == '\n';
+}
+
+/* Frees the source code of the functions defined at the top level of what
+   `text` has just compiled to, when its last line is the comment above.
+   Called before anything runs the result or writes its bytecode, so neither
+   the realm nor a capture keeps that source. */
+static void qjs_strip_unused_source(JSContext *raw, JSValueConst compiled,
+                                    const uint8_t *text, size_t length) {
+    if (qjs_top_level_source_unused(text, length))
+        JS_StripTopLevelFunctionSource(raw, compiled);
+}
+
 /* Keeps one compile's bytecode in this realm's compiled queue: what
    `JS_WriteObject` writes of `compiled`, a module or a CommonJS wrapper
    script, before anything of it has run. A write or an allocation that fails
@@ -1194,6 +1226,10 @@ static JSModuleDef *qjs_compile_module_source(QjsContext *context,
                                source->source_length, source->name,
                                JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY |
                                (linked ? 0 : JS_EVAL_FLAG_COMPILE_UNLINKED));
+            if (!JS_IsException(compiled)) {
+                qjs_strip_unused_source(raw_context, compiled, source->source,
+                                        source->source_length);
+            }
             if (!JS_IsException(compiled) && capture) {
                 qjs_capture(context, QJS_COMPILED_MODULE, source->name, NULL,
                             compiled);
@@ -1722,7 +1758,8 @@ void qjs_runtime_set_strip_info(QjsRuntime *runtime, int flags) {
 /* Compiles module source text to the bytecode a runtime registers through
    `qjs_runtime_add_module_bytecode`, or a realm reads for itself: the
    module is compiled unlinked, as a deferred import's is, and written with
-   `JS_WriteObject`. The module stays loaded in this realm under `name`, so
+   `JS_WriteObject`, after `qjs_strip_unused_source` as every compile from
+   text is. The module stays loaded in this realm under `name`, so
    a realm compiles a name once. The bytes are `js_malloc`'d: free them with
    `qjs_bytecode_free`. NULL leaves the failure as this realm's pending
    exception. */
@@ -1740,6 +1777,7 @@ uint8_t *qjs_context_compile_module_bytecode(QjsContext *context,
     if (JS_IsException(compiled)) {
         return NULL;
     }
+    qjs_strip_unused_source(context->raw, compiled, source, source_length);
     bytes = JS_WriteObject(context->raw, out_length, compiled,
                            JS_WRITE_OBJ_BYTECODE);
     JS_FreeValue(context->raw, compiled);
@@ -2222,7 +2260,13 @@ static JSValue qjs_throw_require_error(JSContext *raw, const char *url,
    Compilation only: the *script* this parses is author text, which can leave
    statements of its own outside the wrapper, and running those is
    `JS_EvalFunction`'s — which the caller reaches only once it has finished
-   with everything the host lent it. */
+   with everything the host lent it.
+
+   The wrapper is this file's own, and its source would be the whole file
+   again, which no script reads: the source code of the script's top-level
+   functions — the wrapper, and any function a text that closes the wrapper
+   early defines beside it — is freed before anything captures or runs it,
+   with no comment asked of the text. */
 static JSValue qjs_require_compile(JSContext *raw, const char *url,
                                    const char *parameters,
                                    const uint8_t *text, size_t text_length) {
@@ -2258,6 +2302,8 @@ static JSValue qjs_require_compile(JSContext *raw, const char *url,
     compiled = JS_Eval(raw, wrapped, length, url,
                        JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY);
     free(wrapped);
+    if (!JS_IsException(compiled))
+        JS_StripTopLevelFunctionSource(raw, compiled);
     return compiled;
 }
 
@@ -3184,6 +3230,7 @@ QjsValue *qjs_eval(QjsContext *context, const uint8_t *source,
         *failure_stage = QJS_EVAL_FAILURE_COMPILE;
         return NULL;
     }
+    qjs_strip_unused_source(context->raw, compiled, source, source_length);
     /* A module evaluated directly is known by the source name it was given,
        which is the only name this realm has for it. */
     if (is_module &&
