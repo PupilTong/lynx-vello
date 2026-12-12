@@ -202,7 +202,15 @@ replaced read) and answers the ids; the rarer platform info
 heights) is written after it with `setAttribute`. The ids are kept per list
 in `handlelessPlaceholders`, a module map keyed by the list's node id, so
 that the registry's cleanup still finds them once the list's handle is
-gone. A handle is minted (`mintPlaceholder`, adopted into the list's child
+gone. Everything of the batch that can run card code — reading an entry's
+fields (a getter, a `Proxy`) and converting them (`Number`, `String`), and
+the removal positions likewise — is read before the batch removes or
+creates anything (`readPlaceholders`), and every id `createPlaceholders`
+answers is filed before the first `setAttribute`: a card's code never sees
+a list child that is neither held by a handle nor filed, and a throw while
+reading changes nothing. The placeholder count (`countPlaceholders`) is
+moved in a `finally`, by what the batch released and created before any
+throw. A handle is minted (`mintPlaceholder`, adopted into the list's child
 set) when `__GetChildren`, `__QuerySelector`/`__QuerySelectorAll`,
 `__BobcatQueryNodes` or `__BobcatHandleOf` answers the placeholder, or when
 a dispatch targets it (`firstHeldIndex`, which is how a reveal reaches the

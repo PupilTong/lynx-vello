@@ -2195,48 +2195,88 @@ function platformInfoOf(action: unknown): Record<string, unknown> | undefined {
 }
 
 /**
- * Has the host create a placeholder for each `insertAction` entry of a
- * batch, at the entry's position, and files the ids as the list's
- * [`handlelessPlaceholders`]: no handle is made for any of them.
- *
- * The host reads the positions as the loop this replaced did, each an index
- * into the list's element children as the placeholders before it left them,
- * so it is handed the batch's positions in their order rather than the
- * children they name.
+ * One `createPlaceholders` call's share of a batch's `insertAction`
+ * entries, read out of them ([`readPlaceholders`]) as numbers and strings.
+ * `attributes` holds the platform info besides the key as `at, name, value`
+ * runs, `at` an index into `keys`.
  */
-function insertPlaceholders(listNodeId: number, insertions: unknown[]): undefined {
-  for (let start = 0; start < insertions.length; start += PLACEHOLDER_BATCH) {
-    const end = Math.min(start + PLACEHOLDER_BATCH, insertions.length);
+interface PlaceholderChunk {
+  positions: Float64Array<ArrayBuffer>;
+  keys: (string | null)[];
+  attributes: (number | string)[];
+}
+
+/**
+ * Reads every field of a batch's `insertAction` entries that a placeholder
+ * takes, converted to what the host is handed, before any placeholder is
+ * created. An entry is the card's object: a read or a conversion can run
+ * card code (a getter, a `Proxy`, a `toString`), and that code may read or
+ * change the list. Run here, it finds the list and
+ * [`handlelessPlaceholders`] agreeing, and a throw from it leaves both as
+ * they were.
+ */
+function readPlaceholders(insertions: unknown[]): PlaceholderChunk[] {
+  const count = insertions.length;
+  const chunks: PlaceholderChunk[] = [];
+  for (let start = 0; start < count; start += PLACEHOLDER_BATCH) {
+    const end = Math.min(start + PLACEHOLDER_BATCH, count);
     const positions = new Float64Array(end - start);
     const keys: (string | null)[] = new Array(end - start);
+    const attributes: (number | string)[] = [];
     for (let at = start; at < end; at += 1) {
       const action = insertions[at];
       positions[at - start] = Number((action as { position?: unknown })?.position);
-      const key = platformInfoOf(action)?.[ITEM_KEY_ATTRIBUTE];
+      const info = platformInfoOf(action);
+      const key = info?.[ITEM_KEY_ATTRIBUTE];
       keys[at - start] = key === undefined || key === null ? null : String(key);
-    }
-    const ids = new Float64Array(createPlaceholders(listNodeId, positions.buffer, ...keys));
-    let placeholders = handlelessPlaceholders.get(listNodeId);
-    if (placeholders === undefined) {
-      placeholders = new Set();
-      handlelessPlaceholders.set(listNodeId, placeholders);
-    }
-    for (let at = start; at < end; at += 1) {
-      const nodeId = ids[at - start]!;
-      placeholders.add(nodeId);
-      const info = platformInfoOf(insertions[at]);
       if (info === undefined) {
         continue;
       }
       for (const name of PLACEHOLDER_ATTRIBUTES) {
         const value = info[name];
         if (value !== undefined && value !== null) {
-          setAttribute(nodeId, name, String(value));
+          attributes.push(at - start, name, String(value));
         }
       }
     }
+    chunks.push({ positions, keys, attributes });
   }
-  return undefined;
+  return chunks;
+}
+
+/**
+ * Has the host create a placeholder for each entry of `chunk`, at the
+ * entry's position, files every id it answers as the list's
+ * [`handlelessPlaceholders`] (no handle is made for any of them), then
+ * writes the chunk's other platform info, and answers how many it created.
+ * No card code runs here, so no script sees a placeholder the list holds
+ * that is not filed. The host checks every argument before it creates the
+ * first placeholder, so a call that throws created none.
+ *
+ * The host reads the positions as the loop this replaced did, each an index
+ * into the list's element children as the placeholders before it left them,
+ * so it is handed the batch's positions in their order rather than the
+ * children they name.
+ */
+function insertPlaceholders(listNodeId: number, chunk: PlaceholderChunk): number {
+  const ids = new Float64Array(createPlaceholders(listNodeId, chunk.positions.buffer, ...chunk.keys));
+  let placeholders = handlelessPlaceholders.get(listNodeId);
+  if (placeholders === undefined) {
+    placeholders = new Set();
+    handlelessPlaceholders.set(listNodeId, placeholders);
+  }
+  for (let at = 0; at < ids.length; at += 1) {
+    placeholders.add(ids[at]!);
+  }
+  const { attributes } = chunk;
+  for (let at = 0; at < attributes.length; at += 3) {
+    setAttribute(
+      ids[attributes[at] as number]!,
+      attributes[at + 1] as string,
+      attributes[at + 2] as string,
+    );
+  }
+  return ids.length;
 }
 
 /**
@@ -2724,6 +2764,12 @@ function fillRun(
  * it then stands is `position` in the list the batch started with. The
  * insertions' positions are the host's to resolve, against the children the
  * removals left.
+ *
+ * Both arrays are the card's, so reading them, or converting what they hold,
+ * can run card code. All of it is read before the batch changes the tree
+ * ([`readPlaceholders`]): a throw there changes nothing. Afterwards card code
+ * runs only in `enqueueComponent`, between two removals, and the placeholder
+ * count takes what the batch released and created before any throw.
  */
 function updateListInfo(list: unknown, operations: unknown): undefined {
   const handle = list as Handle;
@@ -2745,44 +2791,50 @@ function updateListInfo(list: unknown, operations: unknown): undefined {
     if (removals.length === 0 && insertions.length === 0) {
       return;
     }
+    const positions = Float64Array.from(removals, Number);
+    const chunks = readPlaceholders(insertions);
     let placeholders = 0;
-    if (removals.length > 0) {
-      const children = listChildren(listNodeId);
-      const removed = new Set<number>();
-      for (const position of removals) {
-        const childNodeId = children[Number(position)];
-        if (childNodeId === undefined || removed.has(childNodeId)) {
-          continue;
+    try {
+      if (positions.length > 0) {
+        const children = listChildren(listNodeId);
+        const removed = new Set<number>();
+        for (let at = 0; at < positions.length; at += 1) {
+          const childNodeId = children[positions[at]!];
+          if (childNodeId === undefined || removed.has(childNodeId)) {
+            continue;
+          }
+          removed.add(childNodeId);
+          // A placeholder is no cell the card built, so it has nothing to
+          // enqueue; one no handle names is freed here and now.
+          const handleless = handlelessPlaceholders.get(listNodeId);
+          if (handleless?.has(childNodeId) === true) {
+            releasePlaceholder(listNodeId, handleless, childNodeId);
+            placeholders -= 1;
+            continue;
+          }
+          const child = listChildHandle(childNodeId, "the list holds child");
+          if (child[placeholderSymbol] === true) {
+            child[placeholderSymbol] = undefined;
+            placeholders -= 1;
+          } else {
+            enqueueComponent?.(handle, listNodeId, childNodeId);
+          }
+          removeElement(childNodeId);
+          disown(child);
         }
-        removed.add(childNodeId);
-        // A placeholder is no cell the card built, so it has nothing to
-        // enqueue; one no handle names is freed here and now.
-        const handleless = handlelessPlaceholders.get(listNodeId);
-        if (handleless?.has(childNodeId) === true) {
-          releasePlaceholder(listNodeId, handleless, childNodeId);
-          placeholders -= 1;
-          continue;
-        }
-        const child = listChildHandle(childNodeId, "the list holds child");
-        if (child[placeholderSymbol] === true) {
-          child[placeholderSymbol] = undefined;
-          placeholders -= 1;
-        } else {
-          enqueueComponent?.(handle, listNodeId, childNodeId);
-        }
-        removeElement(childNodeId);
-        disown(child);
       }
-    }
-    if (insertions.length > 0) {
-      if (handle[lazyCellsSymbol] !== true) {
-        setAttribute(listNodeId, LAZY_CELLS_ATTRIBUTE, "");
-        handle[lazyCellsSymbol] = true;
+      if (chunks.length > 0) {
+        if (handle[lazyCellsSymbol] !== true) {
+          setAttribute(listNodeId, LAZY_CELLS_ATTRIBUTE, "");
+          handle[lazyCellsSymbol] = true;
+        }
+        for (const chunk of chunks) {
+          placeholders += insertPlaceholders(listNodeId, chunk);
+        }
       }
-      insertPlaceholders(listNodeId, insertions);
-      placeholders += insertions.length;
+    } finally {
+      countPlaceholders(handle, placeholders);
     }
-    countPlaceholders(handle, placeholders);
   });
   return undefined;
 }
