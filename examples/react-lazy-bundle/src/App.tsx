@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect } from '@lynx-js/react';
+import type { JSX } from '@lynx-js/react';
 
 import './App.css';
 

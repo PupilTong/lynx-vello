@@ -48,12 +48,7 @@ bytes = "1"
 cc = "1"
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 cssparser = "0.38"
-# Held at 5, the major of the cargo-codspeed CI installs. 6 runs each
-# benchmark of a simulation or memory build in its own process, which moves
-# those values against every baseline. Cargo.lock keeps 5.0.1: with 5.0.3 the
-# timed sample loop of `frame_idle` reloads the bench closure from the stack on
-# every iteration (+4.4% on an M1), which moves nanosecond walltime figures.
-divan = { package = "codspeed-divan-compat", version = "5" }
+divan = { package = "codspeed-divan-compat", version = "6" }
 euclid = "0.22"
 flume = { version = "0.12", default-features = false, features = ["async"] }
 html5ever = "0.40"

@@ -7,6 +7,7 @@ import './index.scss';
 import ForwardDarkIcon from '@assets/images/forward-dark.png?inline';
 import ForwardIcon from '@assets/images/forward.png?inline';
 import { useTheme } from '@explorer/lib';
+import type { JSX } from '@lynx-js/react';
 
 interface ListRowProps {
   className?: string;
