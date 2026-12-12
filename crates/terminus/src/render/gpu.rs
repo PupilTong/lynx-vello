@@ -234,6 +234,13 @@ impl SharedGpu {
         self.submitting(|queue| queue.present(texture));
     }
 
+    pub(crate) fn wait_idle(&self) -> Result<(), GpuError> {
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| GpuError::Render(error.to_string()))?;
+        Ok(())
+    }
+
     pub(crate) fn configure(
         &self,
         surface: &wgpu::Surface<'_>,
@@ -473,11 +480,7 @@ impl Headless {
     }
 
     pub fn wait_idle(&self) -> Result<(), GpuError> {
-        self.gpu
-            .device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|error| GpuError::Render(error.to_string()))?;
-        Ok(())
+        self.gpu.wait_idle()
     }
 
     pub fn read_pixels(&mut self) -> Result<Vec<u8>, GpuError> {
@@ -530,10 +533,9 @@ impl Headless {
             slice.map_async(wgpu::MapMode::Read, move |result| {
                 let _ = sender.send(result);
             });
-            let waited = device
-                .poll(wgpu::PollType::wait_indefinitely())
-                .map_err(|error| GpuError::Render(error.to_string()))
-                .and_then(|_| {
+            let waited = gpu
+                .wait_idle()
+                .and_then(|()| {
                     receiver
                         .recv()
                         .map_err(|_| GpuError::Render("readback map callback dropped".to_owned()))?
@@ -692,9 +694,7 @@ pub(crate) fn read_texture(
     slice.map_async(wgpu::MapMode::Read, move |result| {
         let _ = sender.send(result);
     });
-    device
-        .poll(wgpu::PollType::wait_indefinitely())
-        .map_err(|error| GpuError::Render(error.to_string()))?;
+    gpu.wait_idle()?;
     receiver
         .recv()
         .map_err(|_| GpuError::Render("readback map callback dropped".to_owned()))?

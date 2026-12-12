@@ -568,9 +568,7 @@ impl FragmentTextures {
             }
             baked += 1;
             if baked.is_multiple_of(BAKES_PER_GPU_WAIT) {
-                gpu.device
-                    .poll(wgpu::PollType::wait_indefinitely())
-                    .map_err(|error| GpuError::Render(error.to_string()))?;
+                gpu.wait_idle()?;
                 #[cfg(test)]
                 {
                     self.gpu_waits += 1;
