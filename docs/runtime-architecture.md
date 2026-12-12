@@ -1242,10 +1242,10 @@ when a BTS has marked `loadBackgroundEnd` (its entry evaluated). The boot's
 end owes one collection: the page reports it to `DeferredGc` beside its
 pending removals, so it waits for idle as they do (a page that ends first
 pays it in its `before_release` collection, and any other page's settle
-while it is owed reports it again). On `bobcat-workers` the debt is the
-thread's, not the worker's that ended the boot: every worker's settle while
-it is owed arms one `JobKind::GarbageCollect` job `DEFERRED_COLLECTION_DELAY`
-later if none is scheduled (`OwedCollection`, `background/thread.rs`), which
+while it is owed reports it again). On `bobcat-workers` the owed collection
+is the thread's, not the worker's that ended the boot: every worker's settle
+while it is owed arms one `JobKind::GarbageCollect` job
+`DEFERRED_COLLECTION_DELAY` later if none is scheduled (`OwedCollection`, `background/thread.rs`), which
 runs in the realm of the worker that settled last, a failure reported under
 `Scene::Collect`, or, when that worker ended inside the delay, on the
 runtime alone, followed by a bump of the checkpoint generation; the

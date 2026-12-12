@@ -92,8 +92,8 @@ realm kinds run on — the schedule, the two host members, the firing loop — i
 collection a BTS's `loadBackgroundEnd` leaves owed on a native build (the
 runtime's boot GC threshold, `docs/runtime-architecture.md`) is the
 thread's: `background/thread.rs`'s `OwedCollection` is armed by any
-worker's settle while the debt is owed and nothing is scheduled, and its job
-runs `DEFERRED_COLLECTION_DELAY` later in the realm of the worker that
+worker's settle while a collection is owed and nothing is scheduled, and its
+job runs `DEFERRED_COLLECTION_DELAY` later in the realm of the worker that
 settled last, or on the runtime alone when that worker has ended, so a BTS
 terminated inside the delay leaves no runtime on the boot threshold.
 

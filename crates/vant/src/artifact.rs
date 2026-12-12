@@ -25,7 +25,7 @@
 //! view that loads the same text before the first view's realm reads it
 //! still finds it. A load that never makes the read it planned, a view ended
 //! before its script ran, leaves the artifact until the budget trims it, as
-//! every resident artifact was before admitted ones left on a read.
+//! it does an artifact a compile inserted.
 //!
 //! Both key hashes use fixed keys, since they name content across processes
 //! and runs. An engine typically reads its artifacts with a reader that
