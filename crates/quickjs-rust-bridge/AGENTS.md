@@ -73,14 +73,15 @@ QuickJS keeps per function: each function's own source, which
 `Function.prototype.toString` returns and `JS_WriteObject` writes into the
 bytecode, unless the runtime strips sources (`RuntimeOptions::strip_source`).
 
-**A text can say its top-level functions' source is never read.** A writer
-that wraps a script in a function of its own, to give the script a scope,
-ends the text with a line that is exactly
-`TOP_LEVEL_FUNCTION_SOURCE_UNUSED` (`//# topLevelFunctionSourceUnused`), as
-`bobcat-source` does for every card body it wraps: that function's source
-would be a second copy of the whole script that no script reads. It is a
-line comment, so it changes nothing for any other engine, and neither the
-JavaScript grammar nor QuickJS's parser is touched. The shim reads it
+**A text whose last line is `TOP_LEVEL_FUNCTION_SOURCE_UNUSED` keeps no
+source for its top-level functions.** A writer that wraps a script in a
+function of its own, to give the script a scope, ends the text with a line
+that is exactly `TOP_LEVEL_FUNCTION_SOURCE_UNUSED`
+(`//# topLevelFunctionSourceUnused`), as `bobcat-source` does for every card
+body it wraps: that function's source would be a second copy of the whole
+script that no script reads. It is a line comment, so it changes nothing for
+any other engine, and neither the JavaScript grammar nor QuickJS's parser is
+touched. The shim reads it
 (`qjs_top_level_source_unused`, `shim.c`) after every compile of host text —
 a module completed or registered as text, whether compiled, captured or the
 text a failed cached read falls back to; a module a synchronous load
@@ -97,7 +98,7 @@ text, a last line that differs by one character, and a trailing line end
 after it do nothing. The `CommonJS` wrapper a synchronous load compiles
 (`qjs_require_compile`) is the shim's own, so its top-level functions' source
 — the wrapper's, and any function a file that closes the wrapper early
-defines beside it — is freed always, with no comment asked of the file.
+defines beside it — is freed always, with no comment in the file.
 Bytecode read back from a cache was written stripped; an embedder's module
 bytecode (`ModuleCode::Bytecode`) is read as it was written. The comment's
 one spelling is `build.rs`'s `TOP_LEVEL_FUNCTION_SOURCE_UNUSED`, which the

@@ -3,7 +3,7 @@
 //! A text whose last line is `TOP_LEVEL_FUNCTION_SOURCE_UNUSED` keeps none for
 //! the functions defined at its top level, and every function nested in them
 //! keeps its own; the `CommonJS` wrapper a synchronous load compiles keeps none
-//! with no comment asked of the file. What a realm keeps is read through
+//! without the comment. What a realm keeps is read through
 //! `Function.prototype.toString`, and what a compile writes as the number of
 //! times a comment inside one nested function occurs in its bytecode: once
 //! for that function's own source, and once more for a wrapper that kept its

@@ -4652,7 +4652,7 @@ consequential choice about whether to follow the spec or the quirk.
   `crates/quickjs-rust-bridge/AGENTS.md`, `TOP_LEVEL_FUNCTION_SOURCE_UNUSED`;
   the fork's `JS_StripTopLevelFunctionSource`). `Function.prototype.toString`
   gives the native-code form for them, where a browser returns their source
-  text, as ECMA-262 asks for a function defined in ECMAScript code; any
+  text, as ECMA-262 requires for a function defined in ECMAScript code; any
   engine but this one reads the line as a comment. `bobcat-source` ends every
   card body it wraps in a function with that line
   (`crates/bobcat-source/src/page.rs`), so the wrapper keeps no second copy
@@ -4660,8 +4660,9 @@ consequential choice about whether to follow the spec or the quirk.
   defines keep theirs. A module a card imports that ends with the line loses
   its own top-level functions' source text. A `CommonJS` file loaded by
   `require` runs in the bridge's own wrapper, which keeps no source text
-  either, with no line asked of the file: `arguments.callee.toString()`
-  inside it gives the native-code form where Node gives the wrapper's text.
+  either, whether or not the file ends with the line:
+  `arguments.callee.toString()` inside it gives the native-code form where
+  Node gives the wrapper's text.
 - **`lynx.fetchBundle` answers native's `{wait, then}` object, not web-core's
   Promise** — native's `ResponsePromise` (`lynx.cc` `FetchBundle`) is a host
   object with exactly `wait(seconds)` and `then(callback)`; `.then` returns

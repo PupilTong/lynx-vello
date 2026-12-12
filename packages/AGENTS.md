@@ -50,14 +50,14 @@ toolchain and testing. Read this file before reading or changing code under
   `lib` package shares between them. The showcase's `rsbuild.config.ts` passes
   `enableRemoveCSSScope: true` and `enableCSSSelector: true` to
   `pluginReactLynx`: its benchmark cards (`benchmark/catalog.ts`, measured as
-  `crates/bobcat-cli/AGENTS.md` describes) are the standard W3C CSS mode that
-  performance work targets. Both are the plugin's defaults, so writing them
-  out leaves the emitted bundles byte for byte the same. The showcase's build
-  also runs `rsbuild.examples.config.ts`, which compiles web bundles for the
-  `@lynx-example` demos whose packages ship none (`animation/animate`,
-  `layout/relative`, `lazy-bundle`) from those packages' sources into
-  `dist-examples/`, for
-  `packages/github-pages` to publish.
+  `crates/bobcat-cli/AGENTS.md` describes) are compiled in the standard W3C
+  CSS mode, the mode performance work is measured in. Both are the plugin's
+  defaults, so writing them out leaves the emitted bundles byte for byte the
+  same. The showcase's build also runs `rsbuild.examples.config.ts`, which
+  compiles web bundles for the `@lynx-example` demos whose packages ship none
+  (`animation/animate`, `layout/relative`, `lazy-bundle`) from those
+  packages' sources into `dist-examples/`, for `packages/github-pages` to
+  publish.
 - `packages/github-pages` — the rsbuild site published to GitHub Pages, built
   by `pnpm build:github-pages`, which builds `bobcat-wasm` and the Explorer
   homepage first and then this package over both. Its source panel edits the

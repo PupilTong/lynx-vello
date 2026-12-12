@@ -29,9 +29,9 @@ export default defineConfig({
       '@assets': './assets',
     },
   },
-  // The benchmark cards measure ReactLynx with global CSS and the W3C
-  // selector engine. Both switches are the plugin's defaults; they are
-  // written out so that a change of default upstream cannot change the mode.
+  // The benchmark cards are compiled with global CSS and the W3C selector
+  // engine. Both switches are the plugin's defaults; they are written out so
+  // that a change of default upstream cannot change the mode.
   plugins: [
     pluginReactLynx({ enableRemoveCSSScope: true, enableCSSSelector: true }),
     pluginSass({}),
