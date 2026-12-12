@@ -617,12 +617,8 @@ impl RealmOwner for Page {
         self.boot.get().booted()
     }
 
-    fn mark_booted(&self) {
-        self.boot.set(self.boot.get().settled());
-    }
-
-    fn boot_fulfilled(&self) {
-        self.boot.set(self.boot.get().fulfilled());
+    fn mark_booted(&self, fulfilled: bool) {
+        self.boot.set(self.boot.get().settled(fulfilled));
     }
 
     fn after_boot(&self) {

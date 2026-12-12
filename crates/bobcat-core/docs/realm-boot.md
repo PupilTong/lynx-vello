@@ -86,7 +86,7 @@ metrics in `commit_if_dirty` and publishes the held frame or, if the metrics
 moved the viewport, a new commit at the painter's size. Boot's report waits for the
 same thing: the page's `BootReport` (`src/main/boot_report.rs`, whose header
 is its transition table) is `Owed` once the boot module is fulfilled
-(`Page::boot_fulfilled`), and `after_boot` sends `ScriptFinished` in the
+(`Page::mark_booted(true)`), and `after_boot` sends `ScriptFinished` in the
 first epilogue that finds a frame published, after
 that frame — boot's own epilogue when a painter had bound the view by then —
 so a host that reads a frame on `ScriptFinished` still finds one.

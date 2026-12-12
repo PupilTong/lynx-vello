@@ -9,22 +9,22 @@
 //!
 //! | state     | event                   | next      | action           |
 //! |-----------|-------------------------|-----------|------------------|
-//! | `Running` | `fulfilled`             | `Owed`    |                  |
-//! | `Running` | `settled`               | `Done`    |                  |
+//! | `Running` | `settled(true)`         | `Owed`    |                  |
+//! | `Running` | `settled(false)`        | `Done`    |                  |
 //! | `Running` | `epilogue(_)`           | `Running` |                  |
-//! | `Owed`    | `settled`               | `Owed`    |                  |
 //! | `Owed`    | `epilogue(false)`       | `Owed`    |                  |
 //! | `Owed`    | `epilogue(true)`        | `Done`    | `ReportFinished` |
-//! | `Owed`    | `fulfilled` (illegal)   | `Owed`    |                  |
+//! | `Owed`    | `settled(_)` (illegal)  | `Owed`    |                  |
 //! | `Done`    | `epilogue(_)`           | `Done`    |                  |
-//! | `Done`    | `fulfilled` (illegal)   | `Done`    |                  |
-//! | `Done`    | `settled` (illegal)     | `Done`    |                  |
+//! | `Done`    | `settled(_)` (illegal)  | `Done`    |                  |
 //!
-//! The realm driver's epilogue delivers the boot module's outcome only while
-//! `booted` is false: `fulfilled` and then `settled` for a module that
-//! finished, `settled` alone for one that rejected. So `settled` from `Owed`
-//! is the fulfilled module's own, and the rows marked illegal are never
-//! delivered; they leave the state as it is, so no event can make a second
+//! The realm driver's epilogue delivers the boot module's outcome once, while
+//! `booted` is false: `settled(true)` for a module that finished,
+//! `settled(false)` for one that rejected. The outcome is an argument of the
+//! settle, not an event of its own: as two events, a settle delivered before
+//! the outcome would go to `Done`, and the report would never be made. The
+//! rows marked illegal are never delivered, because every state but `Running`
+//! is booted; they leave the state as it is, so no event can make a second
 //! report. `Done` is final: a report is made at most once, and a rejected boot
 //! never makes one. The view's end is not an event: an owner that has ended
 //! runs no epilogue, so a report still owed then is never made.
@@ -52,15 +52,9 @@ impl BootReport {
         !matches!(self, Self::Running)
     }
 
-    pub(super) const fn fulfilled(self) -> Self {
+    pub(super) const fn settled(self, fulfilled: bool) -> Self {
         match self {
-            Self::Running => Self::Owed,
-            Self::Owed | Self::Done => self,
-        }
-    }
-
-    pub(super) const fn settled(self) -> Self {
-        match self {
+            Self::Running if fulfilled => Self::Owed,
             Self::Running => Self::Done,
             Self::Owed | Self::Done => self,
         }
@@ -82,7 +76,7 @@ mod tests {
 
     #[test]
     fn a_fulfilled_boot_owes_its_report_until_a_frame_is_published() {
-        let owed = BootReport::Running.fulfilled().settled();
+        let owed = BootReport::Running.settled(true);
         assert_eq!(owed, BootReport::Owed);
         assert!(owed.booted());
         assert_eq!(
@@ -97,7 +91,7 @@ mod tests {
 
     #[test]
     fn a_rejected_boot_never_reports() {
-        let rejected = BootReport::Running.settled();
+        let rejected = BootReport::Running.settled(false);
         assert_eq!(rejected, BootReport::Done);
         assert!(rejected.booted());
         assert_eq!(
@@ -125,16 +119,17 @@ mod tests {
 
     #[test]
     fn the_illegal_events_change_nothing() {
-        assert_eq!(BootReport::Owed.fulfilled(), BootReport::Owed);
-        assert_eq!(BootReport::Done.fulfilled(), BootReport::Done);
-        assert_eq!(BootReport::Done.settled(), BootReport::Done);
+        for fulfilled in [true, false] {
+            assert_eq!(BootReport::Owed.settled(fulfilled), BootReport::Owed);
+            assert_eq!(BootReport::Done.settled(fulfilled), BootReport::Done);
+        }
     }
 
     #[test]
     fn every_state_reports_at_most_once_whatever_the_events() {
         let events: [fn(BootReport) -> (BootReport, BootAction); 4] = [
-            |state| (state.fulfilled(), BootAction::None),
-            |state| (state.settled(), BootAction::None),
+            |state| (state.settled(true), BootAction::None),
+            |state| (state.settled(false), BootAction::None),
             |state| state.epilogue(|| false),
             |state| state.epilogue(|| true),
         ];

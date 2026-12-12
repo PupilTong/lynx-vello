@@ -464,7 +464,7 @@ impl RealmOwner for Worker {
         *self.boot_finished.borrow()
     }
 
-    fn mark_booted(&self) {
+    fn mark_booted(&self, _fulfilled: bool) {
         self.boot_finished.send_replace(true);
     }
 

@@ -791,7 +791,7 @@ same kind already queued ahead of the `load`'s delivers them (see "Ordering
 guarantees"). A report whose own entry commits has them posted by that
 entry's epilogue, ahead of the `load`. The commit, the text
 layout drain, the two observation updates and the four posts are the page's
-`after_timers` hook; its `boot_fulfilled` makes the boot report owed
+`after_timers` hook; its `mark_booted(true)` makes the boot report owed
 (`BootReport`, `main/boot_report.rs`), and
 its `after_boot` sends `ScriptFinished` once a frame is published and then
 the acknowledgement; and the font loads are its `after_settles`.
@@ -1144,12 +1144,14 @@ The epilogue's steps and their order are the contract, for both owners:
    `Closed` through `terminal`;
 5. nothing more, for an owner that step ended;
 6. the boot report, until the root module has settled: a root module that
-   finished is reported fulfilled (`boot_fulfilled`, which on a page makes
-   the report owed) and then marked, while a worker's mark releases the posts
-   its consumer held; a root module that rejected is marked, and reported
-   under the page's `BOOT_REJECTION` scene on a page — a worker's
-   `BOOT_REJECTION` names none, because the entry the rejection happened in
-   has already reported it;
+   settled is marked booted in one call that carries whether it was
+   fulfilled (`mark_booted`, which on a page makes the report owed for a
+   module that finished and leaves no report to make for one that
+   rejected), while a worker's mark releases the posts its consumer held; a
+   root module that rejected is also reported under the page's
+   `BOOT_REJECTION` scene on a page — a worker's `BOOT_REJECTION` names
+   none, because the entry the rejection happened in has already reported
+   it;
 7. nothing more, for an owner that report ended;
 8. `after_boot`: on a page `ScriptFinished`, while the report is owed and a
    frame is published — this entry's commit or an earlier one's, never a
@@ -2082,8 +2084,8 @@ publishing.
 
 `ScriptFinished` keeps its meaning: it is reported once boot has finished
 **and** a frame is published, after that frame. A boot that finishes while the
-view is unbound leaves the report owed (`Page::boot_fulfilled`, `BootReport`
-in `main/boot_report.rs`), and
+view is unbound leaves the report owed (`Page::mark_booted(true)`,
+`BootReport` in `main/boot_report.rs`), and
 `Page::after_boot` makes it in the first epilogue that finds a frame in the
 watch. So **a view no painter ever binds publishes no frame and reports no
 `ScriptFinished`**, and never becomes ready; its realm still runs — its timers

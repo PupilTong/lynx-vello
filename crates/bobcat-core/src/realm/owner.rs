@@ -24,9 +24,10 @@
 //! A request for `lynx:<name>` never reaches the host: it is completed from
 //! the bytecode the view's outbox carries.
 //!
-//! A root module that finished is reported fulfilled before it is marked
-//! booted, so a page, which keeps the outcome and the report it owes as one
-//! state, has the outcome when the mark arrives.
+//! A root module that settled is marked booted in one call that carries
+//! whether it was fulfilled: a page keeps the outcome and the report it owes
+//! as one state, and with the outcome in a call of its own, a mark made before
+//! it would leave that state with no report owed.
 //!
 //! Each report goes through a latch of its own on the lifetime, so one end
 //! is one report and a panic after it is still reported. A panic that
@@ -89,9 +90,7 @@ pub(crate) trait RealmOwner: Sized + 'static {
 
     fn booted(&self) -> bool;
 
-    fn mark_booted(&self);
-
-    fn boot_fulfilled(&self) {}
+    fn mark_booted(&self, fulfilled: bool);
 
     const BOOT_REJECTION: Option<(Scene, Option<&'static str>)>;
 
@@ -227,12 +226,9 @@ fn epilogue<O: RealmOwner>(owner: &Rc<O>, realm: &mut O::Realm, js: &mut ScriptR
     if !owner.booted() {
         match O::core(realm).engine.module_finished() {
             Ok(false) => {}
-            Ok(true) => {
-                owner.boot_fulfilled();
-                owner.mark_booted();
-            }
+            Ok(true) => owner.mark_booted(true),
             Err(error) => {
-                owner.mark_booted();
+                owner.mark_booted(false);
                 if let Some((scene, context)) = O::BOOT_REJECTION {
                     let error = match context {
                         Some(context) => policy::context_of(context, error),
