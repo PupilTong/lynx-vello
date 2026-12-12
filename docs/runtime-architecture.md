@@ -1163,7 +1163,8 @@ The epilogue's steps and their order are the contract, for both owners:
     child, and then what the realm itself left beside them, each reported
     under ShadowRealm; skipped for a realm with no children;
 12. `after_settles`: on a page one `load_font_face` per `@font-face` rule the
-    sheets mounted by the operation declared;
+    sheets mounted by the operation declared; on a worker, the arming of
+    the thread's owed boot collection;
 13. the release of every child nothing needs any more, outside every
     JavaScript call;
 14. the next timer deadline, the earliest of the realm's own and every
@@ -1239,9 +1240,17 @@ held frame before the boot check, and otherwise the newest commit is still
 held and no frame has been published), on `bobcat-workers`
 when a BTS has marked `loadBackgroundEnd` (its entry evaluated). The boot's
 end owes one collection: the page reports it to `DeferredGc` beside its
-pending removals, so it waits for idle as they do, and the worker queues a
-`JobKind::GarbageCollect` job `DEFERRED_COLLECTION_DELAY` later, which a
-failure reports under `Scene::Collect`. The first collection that goes
+pending removals, so it waits for idle as they do (a page that ends first
+pays it in its `before_release` collection, and any other page's settle
+while it is owed reports it again). On `bobcat-workers` the debt is the
+thread's, not the worker's that ended the boot: every worker's settle while
+it is owed arms one `JobKind::GarbageCollect` job `DEFERRED_COLLECTION_DELAY`
+later if none is scheduled (`OwedCollection`, `background/thread.rs`), which
+runs in the realm of the worker that settled last, a failure reported under
+`Scene::Collect`, or, when that worker ended inside the delay, on the
+runtime alone, followed by a bump of the checkpoint generation; the
+`FinalizationRegistry` jobs it queued then wait for the next checkpoint of
+any realm on the runtime. The first collection that goes
 through `ScriptRuntime::run_gc` — the owed one, a removal-driven or safety
 collection, the one a page's `before_release` runs — sets the threshold to
 1.5 times the heap it leaves

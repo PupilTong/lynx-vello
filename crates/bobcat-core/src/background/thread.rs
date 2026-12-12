@@ -21,10 +21,21 @@
 //! object's termination or collection sends `Terminate`, and releasing the
 //! MTS realm closes the worker's channel. None of the `select!`s on this
 //! thread dispatches anything.
+//!
+//! The collection a BTS's load leaves owed is the runtime's, not that
+//! worker's: every worker of the group shares the runtime and its boot GC
+//! threshold, and the worker that ended the boot may end before the delay
+//! does. So the thread schedules it ([`OwedCollection`]), every settle while
+//! it is owed arms it if nothing is scheduled, and it runs as a job in the
+//! realm of the worker that settled last, whose checkpoint runs the
+//! `FinalizationRegistry` jobs the collection queued. When that worker has
+//! ended, it runs on the runtime alone and bumps the checkpoint generation,
+//! and those jobs wait for the next checkpoint of any realm on the runtime.
 
 use std::cell::{Cell, RefCell};
 use std::panic::AssertUnwindSafe;
-use std::rc::Rc;
+use std::pin::pin;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -110,6 +121,12 @@ async fn serve_workers(
 ) {
     let mut workers = JoinSet::new();
     let mut idle_waiters: Vec<oneshot::Sender<bool>> = Vec::new();
+    let owed = OwedCollection::new();
+    let mut collecting = pin!(serve_owed_collection(
+        Rc::clone(&owed),
+        Rc::clone(&js),
+        thread.clone(),
+    ));
     loop {
         tokio::select! {
             command = commands.recv() => match command {
@@ -119,9 +136,11 @@ async fn serve_workers(
                         events: start.events.clone(),
                         token: start.token.clone(),
                     };
-                    let handle = workers.spawn_local(
-                        serve_worker(Rc::clone(&js), start, thread.clone()),
-                    );
+                    let handle = workers.spawn_local(serve_worker(
+                        (Rc::clone(&js), Rc::clone(&owed)),
+                        start,
+                        thread.clone(),
+                    ));
                     reporters.borrow_mut().insert(handle.id(), reporter);
                 }
                 Some(WorkerCommand::WaitIdle(reply)) => {
@@ -144,6 +163,7 @@ async fn serve_workers(
                     }
                 }
             }
+            () = &mut collecting => {}
         }
     }
     while let Some(finished) = workers.join_next_with_id().await {
@@ -211,6 +231,7 @@ struct WorkerRealm {
 
 struct Worker {
     js: SharedRuntime,
+    owed_collection: Rc<OwedCollection>,
     key: WorkerKey,
     url: String,
     events: mpsc::UnboundedSender<WorkerEvent>,
@@ -225,7 +246,7 @@ struct Worker {
 
 impl Worker {
     fn new(
-        js: SharedRuntime,
+        runtime: (SharedRuntime, Rc<OwedCollection>),
         key: WorkerKey,
         url: String,
         channels: (
@@ -236,9 +257,11 @@ impl Worker {
         host: HostOutbox,
         thread: JsThreadHandle,
     ) -> Rc<Self> {
+        let (js, owed_collection) = runtime;
         let (events, inbox) = channels;
         Rc::new(Self {
             js,
+            owed_collection,
             key,
             url,
             events,
@@ -450,25 +473,94 @@ impl RealmOwner for Worker {
     }
 
     fn after_settles(worker: &Rc<Self>, realm: &mut WorkerRealm, js: &ScriptRuntime) {
-        if realm.background_loaded.take() && js.end_boot() {
-            owner::spawn(worker, collect_after_boot(Rc::clone(worker)));
+        if realm.background_loaded.take() {
+            js.end_boot();
+        }
+        if js.boot_collection_owed() {
+            worker.owed_collection.arm(worker);
         }
     }
 }
 
-async fn collect_after_boot(worker: Rc<Worker>) {
-    crate::clock::sleep_until(ClockInstant::now() + DEFERRED_COLLECTION_DELAY).await;
-    let reporting = Rc::clone(&worker);
-    owner::queue(&worker, JobKind::GarbageCollect, move |realm, js| {
-        if js.boot_collection_owed()
-            && let Err(error) = realm.core.engine.collect_garbage(js)
-        {
-            policy::report(&reporting, Scene::Collect, error);
-        }
-    });
+struct OwedCollection {
+    due: watch::Sender<Option<ClockInstant>>,
+    by: RefCell<Weak<Worker>>,
 }
 
-async fn serve_worker(js: SharedRuntime, start: WorkerStart, thread: JsThreadHandle) {
+impl OwedCollection {
+    fn new() -> Rc<Self> {
+        Rc::new(Self {
+            due: watch::channel(None).0,
+            by: RefCell::new(Weak::new()),
+        })
+    }
+
+    fn arm(&self, worker: &Rc<Worker>) {
+        *self.by.borrow_mut() = Rc::downgrade(worker);
+        self.due.send_if_modified(|due| {
+            let unscheduled = due.is_none();
+            if unscheduled {
+                *due = Some(ClockInstant::now() + DEFERRED_COLLECTION_DELAY);
+            }
+            unscheduled
+        });
+    }
+}
+
+async fn serve_owed_collection(
+    owed: Rc<OwedCollection>,
+    js: SharedRuntime,
+    thread: JsThreadHandle,
+) {
+    let mut due = owed.due.subscribe();
+    loop {
+        let Some(deadline) = *due.borrow_and_update() else {
+            if due.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+            continue;
+        };
+        crate::clock::sleep_until(deadline).await;
+        owed.due.send_replace(None);
+        collect_owed(&owed, &js, &thread);
+    }
+}
+
+fn collect_owed(owed: &OwedCollection, js: &SharedRuntime, thread: &JsThreadHandle) {
+    let Some(worker) = owed.by.take().upgrade() else {
+        let js = Rc::clone(js);
+        drop(thread.run(move || collect_on_runtime(&js)));
+        return;
+    };
+    drop(run_job(&worker, JobKind::GarbageCollect, |worker| {
+        let entered = owner::enter_now(worker, |realm, js| {
+            if js.boot_collection_owed()
+                && let Err(error) = realm.core.engine.collect_garbage(js)
+            {
+                policy::report(worker, Scene::Collect, error);
+            }
+        });
+        if entered.is_none() {
+            collect_on_runtime(&worker.js);
+        }
+        Some(())
+    }));
+}
+
+fn collect_on_runtime(js: &SharedRuntime) {
+    if let Ok(js) = &mut *js.borrow_mut()
+        && js.boot_collection_owed()
+    {
+        js.run_gc();
+        js.mark_checkpoint();
+    }
+}
+
+async fn serve_worker(
+    runtime: (SharedRuntime, Rc<OwedCollection>),
+    start: WorkerStart,
+    thread: JsThreadHandle,
+) {
     let WorkerStart {
         key,
         name,
@@ -480,7 +572,7 @@ async fn serve_worker(js: SharedRuntime, start: WorkerStart, thread: JsThreadHan
         sources,
     } = start;
     let registry = Arc::clone(sources.registry());
-    let worker = Worker::new(js, key, url, (events, inbox), token, sources, thread);
+    let worker = Worker::new(runtime, key, url, (events, inbox), token, sources, thread);
     owner::spawn(&worker, boot_worker(Rc::clone(&worker), name, messages));
     owner::run_owner(&worker).await;
     registry.forget_worker(key);
@@ -728,6 +820,16 @@ mod tests {
         key: u64,
         source: String,
     ) -> Started {
+        start_owing(js, thread, key, source, OwedCollection::new()).await
+    }
+
+    async fn start_owing(
+        js: &SharedRuntime,
+        thread: &JsThreadHandle,
+        key: u64,
+        source: String,
+        owed: Rc<OwedCollection>,
+    ) -> Started {
         let (events, events_rx) = mpsc::unbounded_channel();
         let (messages, messages_rx) = mpsc::unbounded_channel();
         let url = format!("app:///worker{key}.js");
@@ -735,7 +837,7 @@ mod tests {
         let token = CancellationToken::new();
         let (sources, mut sources_rx) = mpsc::unbounded_channel();
         let worker = Worker::new(
-            Rc::clone(js),
+            (Rc::clone(js), owed),
             key,
             url.clone(),
             (events, messages.downgrade()),
@@ -778,6 +880,26 @@ mod tests {
         let js = build_runtime().expect("the worker runtime builds");
         Rc::new(RefCell::new(Ok(js)))
     }
+
+    fn served_owed_collection(js: &SharedRuntime, thread: &JsThreadHandle) -> Rc<OwedCollection> {
+        let owed = OwedCollection::new();
+        task::spawn_local(serve_owed_collection(
+            Rc::clone(&owed),
+            Rc::clone(js),
+            thread.clone(),
+        ));
+        owed
+    }
+
+    fn read_runtime<T>(js: &SharedRuntime, read: impl FnOnce(&ScriptRuntime) -> T) -> T {
+        js.borrow()
+            .as_ref()
+            .map(read)
+            .expect("the runtime was built")
+    }
+
+    const MARK_BACKGROUND_LOADED: &str = "import { markLoadTiming } from 'bobcat-internal:host';
+         markLoadTiming('loadBackgroundEnd');";
 
     #[test]
     fn a_sibling_workers_entry_settles_this_worker() {
@@ -1031,35 +1153,99 @@ mod tests {
     fn a_worker_that_marks_its_entry_loaded_collects_once_a_moment_later() {
         on_a_js_thread(|thread| async move {
             let js = worker_runtime();
-            let first = start(&js, &thread, 1).await;
+            let owed = served_owed_collection(&js, &thread);
+            let first = start_owing(&js, &thread, 1, GLOBAL_SCOPE.to_owned(), owed).await;
             assert!(until(|| first.worker.is_booted()).await);
-            let runtime = |read: fn(&ScriptRuntime) -> u64| {
-                js.borrow()
-                    .as_ref()
-                    .map(read)
-                    .expect("the runtime was built")
-            };
-            let owed = |js: &ScriptRuntime| u64::from(js.boot_collection_owed());
-            let epoch = runtime(ScriptRuntime::gc_epoch);
-            assert_eq!(runtime(owed), 0);
+            let epoch = read_runtime(&js, ScriptRuntime::gc_epoch);
+            assert!(!read_runtime(&js, ScriptRuntime::boot_collection_owed));
 
-            first.execute(
-                "import { markLoadTiming } from 'bobcat-internal:host';
-                 markLoadTiming('loadBackgroundEnd');",
-            );
-            assert_eq!(
-                runtime(owed),
-                1,
+            first.execute(MARK_BACKGROUND_LOADED);
+            assert!(
+                read_runtime(&js, ScriptRuntime::boot_collection_owed),
                 "the entry's load leaves one collection owed"
             );
-            assert_eq!(runtime(ScriptRuntime::gc_epoch), epoch, "not at once");
+            assert_eq!(
+                read_runtime(&js, ScriptRuntime::gc_epoch),
+                epoch,
+                "not at once"
+            );
 
             tokio::time::sleep(DEFERRED_COLLECTION_DELAY).await;
             assert!(
-                until(|| runtime(ScriptRuntime::gc_epoch) == epoch + 1).await,
+                until(|| read_runtime(&js, ScriptRuntime::gc_epoch) == epoch + 1).await,
                 "the owed collection runs once the delay is over"
             );
-            assert_eq!(runtime(owed), 0);
+            assert!(!read_runtime(&js, ScriptRuntime::boot_collection_owed));
+        });
+    }
+
+    #[test]
+    fn a_collection_owed_by_a_worker_terminated_inside_the_delay_still_runs() {
+        on_a_js_thread(|thread| async move {
+            let js = worker_runtime();
+            let owed = served_owed_collection(&js, &thread);
+            let first = start_owing(&js, &thread, 1, GLOBAL_SCOPE.to_owned(), owed).await;
+            assert!(until(|| first.worker.is_booted()).await);
+            let epoch = read_runtime(&js, ScriptRuntime::gc_epoch);
+
+            first.execute(MARK_BACKGROUND_LOADED);
+            assert!(read_runtime(&js, ScriptRuntime::boot_collection_owed));
+            first
+                .messages
+                .send(WorkerMessage::Terminate)
+                .expect("the worker is serving");
+            assert!(until(|| first.worker.ended()).await);
+
+            tokio::time::sleep(DEFERRED_COLLECTION_DELAY).await;
+            assert!(
+                until(|| read_runtime(&js, ScriptRuntime::gc_epoch) == epoch + 1).await,
+                "the thread collects although the worker that owed it has ended"
+            );
+            assert!(!read_runtime(&js, ScriptRuntime::boot_collection_owed));
+            assert!(
+                !read_runtime(&js, ScriptRuntime::end_boot),
+                "the boot is over and the threshold follows QuickJS's own rule"
+            );
+        });
+    }
+
+    #[test]
+    fn an_owed_collection_runs_in_an_ended_worker_or_with_none_on_the_runtime_alone() {
+        on_a_js_thread(|thread| async move {
+            let js = worker_runtime();
+            let owed = OwedCollection::new();
+            let first =
+                start_owing(&js, &thread, 1, GLOBAL_SCOPE.to_owned(), Rc::clone(&owed)).await;
+            assert!(until(|| first.worker.is_booted()).await);
+            let epoch = read_runtime(&js, ScriptRuntime::gc_epoch);
+
+            first.execute(MARK_BACKGROUND_LOADED);
+            assert!(owed.due.borrow().is_some(), "the settle armed it");
+            assert!(Rc::ptr_eq(
+                &owed.by.borrow().upgrade().unwrap(),
+                &first.worker
+            ));
+            first
+                .messages
+                .send(WorkerMessage::Terminate)
+                .expect("the worker is serving");
+            assert!(until(|| first.worker.ended()).await);
+            let checkpoint = read_runtime(&js, ScriptRuntime::checkpoint_generation);
+            collect_owed(&owed, &js, &thread);
+            assert!(until(|| read_runtime(&js, ScriptRuntime::gc_epoch) == epoch + 1).await);
+            assert!(!read_runtime(&js, ScriptRuntime::boot_collection_owed));
+            assert_ne!(
+                read_runtime(&js, ScriptRuntime::checkpoint_generation),
+                checkpoint,
+                "the realms on the runtime reach a checkpoint after it"
+            );
+
+            let alone = worker_runtime();
+            let epoch = read_runtime(&alone, ScriptRuntime::gc_epoch);
+            assert!(read_runtime(&alone, ScriptRuntime::end_boot));
+            collect_owed(&OwedCollection::new(), &alone, &thread);
+            assert!(until(|| read_runtime(&alone, ScriptRuntime::gc_epoch) == epoch + 1).await);
+            assert!(!read_runtime(&alone, ScriptRuntime::boot_collection_owed));
         });
     }
 
