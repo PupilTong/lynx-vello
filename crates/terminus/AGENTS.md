@@ -432,10 +432,14 @@ Subsystems:
   non-`blends_at_root` multi-item/text fragments under `0.5×..=1.05×` scale;
   `O(1)` inverse-viewport tile intersection with sparse `BakedTile` plan,
   integer device-pixel quad splits for pure translations and single-tile guard
-  for rotations/scales, capped at 32 MiB native / 16 MiB wasm32, recycled
-  across commits and cleared on `forget`; eviction never takes a tile the
-  render being prepared shows, so visible tiles past the cap draw as vectors
-  rather than being baked again on every render, one GPU submission per bake;
+  for rotations/scales, capped at 32 MiB native / 16 MiB wasm32, cleared on
+  `forget`, and recycled by dimension: a commit's textures stay in the free
+  list for the next commit that bakes, which releases the ones it has not
+  taken once no visible tile is left to bake, and a later commit that baked
+  releases them when its own tiles take their place; eviction never takes a
+  tile the render being prepared shows, so visible tiles past the cap draw as
+  vectors rather than being baked again on every render, one GPU submission per
+  bake;
   bakes draw on an allowance the target carries across renders and commits
   (`BakeAllowance`), 128 tiles full (`BAKE_ALLOWANCE_TILES`, above the 99 the
   largest showcase screen bakes), full again for a render that follows 0.1 s

@@ -18,36 +18,36 @@
 //!
 //! Frame 1 of every commit allocates zero fragment textures and performs zero
 //! extra passes, keeping static pages and one-shot screenshot captures free.
-//! Tiles are capped per render target (`32 MiB` native / `16 MiB` wasm32),
-//! recycled across commits by dimension, and released on `forget`.
+//! Tiles are capped per render target (`32 MiB` native / `16 MiB` wasm32) and
+//! released on `forget`. A commit's textures wait in a free list for the next
+//! commit that bakes to reuse by dimension, until it has nothing left to bake
+//! or a later commit that baked replaces them, so textures of other tile sizes
+//! do not fill the cap.
 //!
-//! Making room never evicts a tile the render being prepared shows. When the
-//! visible tiles do not fit the cap, the ones left out draw as vectors on
-//! every render instead of evicting each other: each bake is a GPU submission
-//! of its own, and re-baking tiles on every render of an unchanged frame
-//! would submit one command buffer per tile and frame.
+//! Making room never evicts a tile the render being prepared shows: visible
+//! tiles past the cap draw as vectors, as baking them in turn would submit a
+//! command buffer per tile on every render of an unchanged frame.
 //!
 //! Each bake is a `vello_gpu` render submitted on its own. Its uploads take a
 //! staging chunk that is reused only once the GPU has finished the render and
 //! that the renderer keeps, so the footprint grows with the bakes in flight: a
-//! render waits for the GPU after every fourth bake, which kept long-list at
-//! ratio 3, its 51 tiles baked in one render, at 75 MB, as at eight a render,
-//! against 105 MB without the wait (2026-12-13). Bakes draw on an allowance of
-//! 128 tiles, above the 99 the largest showcase screen bakes (a tile per
-//! clipping element's fragment; Lynx's UA sheet clips most elements). A render
-//! that follows 0.1 s without one, three 30 Hz frame intervals, starts with it
-//! full, and any other regains two tiles per 60 Hz frame interval since the
-//! last render, at least two. A navigation or a whole-page change, or a scroll
-//! resumed after a pause, bakes its screen on its first render that bakes; a
-//! scroll, a fling or a composited animation that keeps rendering bakes what
-//! that render left and then two a frame, in draw order, the rest as vectors.
+//! render waits for the GPU after every fourth bake (long-list at ratio 3 baked
+//! its 51 tiles in one render and ended at 75 MB, 105 MB without the wait).
+//! Bakes draw on an allowance of 128 tiles, above the 99 the largest showcase
+//! screen bakes (a tile per clipping element's fragment; Lynx's UA sheet clips
+//! most elements). A render that follows 0.1 s without one, three 30 Hz frame
+//! intervals, starts with it full; any other regains two tiles per 60 Hz frame
+//! interval since the last render, at least two. A navigation, a whole-page
+//! change or a scroll resumed after a pause bakes its screen on its first
+//! render that bakes; renders that keep coming (scroll, fling, composited
+//! animation) bake what it left, then two a frame, the rest drawn as vectors.
 //!
 //! A tile lives as long as its commit, so the render the previous commit's
-//! render count predicts as this commit's last bakes nothing, and a commit that
-//! outlives the count bakes again. A static page renders each commit once and
-//! bakes nothing. JS animation or a lazy list committing every second render
-//! bakes nothing; every third, it bakes on each second render from the
-//! allowance, which once spent gives the six tiles three frames regain.
+//! render count predicts as this commit's last bakes nothing, and one past it
+//! bakes again. A static page renders each commit once and bakes nothing; JS
+//! animation or a lazy list committing every second render bakes nothing, and
+//! every third bakes on each second render from the allowance, which once
+//! spent gives the six tiles three frames regain.
 
 #![allow(
     clippy::cast_possible_truncation,
@@ -440,6 +440,9 @@ impl FragmentTextures {
     }
 
     fn recycle_commit(&mut self, raster: &mut Raster) {
+        if !self.entries.is_empty() {
+            self.release_free();
+        }
         for (_, entry) in self.entries.drain() {
             raster.bind_texture(&entry.handle, None);
             self.free.push(FreeTexture {
@@ -451,6 +454,12 @@ impl FragmentTextures {
         }
         self.plan_fragments.clear();
         self.plan_tiles.clear();
+    }
+
+    fn release_free(&mut self) {
+        for free in self.free.drain(..) {
+            self.bytes -= free.bytes;
+        }
     }
 
     #[expect(
@@ -514,12 +523,12 @@ impl FragmentTextures {
         }
         let mut baked = 0_u32;
         for tile in visible_tiles {
-            if self.allowance.tiles == 0 {
-                break;
-            }
             let key = (tile.fragment, tile.col, tile.row);
             if self.entries.contains_key(&key) {
                 continue;
+            }
+            if self.allowance.tiles == 0 {
+                return Ok(());
             }
             let tex_width = tile.width + 2 * TILE_APRON_PX;
             let tex_height = tile.height + 2 * TILE_APRON_PX;
@@ -575,6 +584,7 @@ impl FragmentTextures {
                 }
             }
         }
+        self.release_free();
         Ok(())
     }
 
@@ -696,6 +706,12 @@ impl FragmentTextures {
     #[must_use]
     pub(crate) fn resident_tiles(&self) -> usize {
         self.entries.len()
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn free_tiles(&self) -> usize {
+        self.free.len()
     }
 
     #[cfg(test)]
@@ -1308,6 +1324,125 @@ mod tests {
             [18, 18, 18, 18, 18, 18, 18, 18, 18, 8, 6, 6, 6],
             "commits every third render bake the whole screen until the allowance the first \
              render filled is spent, then the six tiles three frames regain"
+        );
+    }
+
+    fn visible_tile_bytes(frame: &crate::visual::CommittedFrame) -> u64 {
+        let sampled = frame.sample_composed_animations(&|_| None, None);
+        super::collect_visible_tiles(frame, (400, 400), &[], &|_| None, &sampled, 8192)
+            .iter()
+            .map(|tile| {
+                u64::from(tile.width + 2 * super::TILE_APRON_PX)
+                    * u64::from(tile.height + 2 * super::TILE_APRON_PX)
+                    * super::BYTES_PER_TEXEL
+            })
+            .sum()
+    }
+
+    #[test]
+    fn the_free_list_holds_only_textures_the_next_commit_that_bakes_can_take() {
+        let mut gpu = Headless::new().expect("a usable GPU adapter is mandatory");
+        let mut doc = clipped_pairs(&["dot"; 6]);
+        doc.add_css(
+            "page.next { background: #f1f5f9; }
+             page.wide .dot { width: 30px; }
+             page.empty .clip { display: none; }",
+        );
+        doc.dom.render();
+        let root = doc.root;
+        let held = |gpu: &Headless| {
+            (
+                gpu.fragment_textures().free_tiles(),
+                gpu.fragment_textures().resident_bytes(),
+            )
+        };
+        let mut clock = 0.0;
+
+        let narrow = doc.dom.commit();
+        let narrow_bytes = visible_tile_bytes(&narrow);
+        assert_eq!(
+            bakes_on_each_render(&mut gpu, &narrow, &mut clock, 3),
+            [0, 6, 0]
+        );
+        let same_sizes = recommit(&mut doc);
+        assert_eq!(
+            bakes_on_each_render(&mut gpu, &same_sizes, &mut clock, 1),
+            [0]
+        );
+        assert_eq!(held(&gpu), (6, narrow_bytes), "the six tiles are recycled");
+        assert_eq!(
+            bakes_on_each_render(&mut gpu, &same_sizes, &mut clock, 2),
+            [6, 0]
+        );
+        assert_eq!(
+            held(&gpu),
+            (0, narrow_bytes),
+            "a commit with the same tile sizes bakes into the recycled textures"
+        );
+
+        doc.dom.add_class(root, "wide");
+        let wide = doc.dom.commit();
+        let wide_bytes = visible_tile_bytes(&wide);
+        assert!(wide_bytes > narrow_bytes, "the wide tiles are larger");
+        assert_eq!(bakes_on_each_render(&mut gpu, &wide, &mut clock, 1), [0]);
+        set_allowance(&mut gpu, 0);
+        assert_eq!(bakes_on_each_render(&mut gpu, &wide, &mut clock, 1), [2]);
+        assert_eq!(
+            held(&gpu),
+            (6, narrow_bytes + wide_bytes / 3),
+            "a commit with tiles still to bake keeps the textures it might take"
+        );
+        let wide_again = recommit(&mut doc);
+        assert_eq!(
+            bakes_on_each_render(&mut gpu, &wide_again, &mut clock, 1),
+            [0]
+        );
+        assert_eq!(
+            held(&gpu),
+            (2, wide_bytes / 3),
+            "a commit change releases the textures the commit that baked did not take"
+        );
+        assert_eq!(
+            bakes_on_each_render(&mut gpu, &wide_again, &mut clock, 2),
+            [0, 6]
+        );
+        assert_eq!(
+            held(&gpu),
+            (0, wide_bytes),
+            "it takes the two recycled textures and allocates four"
+        );
+
+        let rendered_once = recommit(&mut doc);
+        assert_eq!(
+            bakes_on_each_render(&mut gpu, &rendered_once, &mut clock, 1),
+            [0]
+        );
+        let after_it = recommit(&mut doc);
+        assert_eq!(
+            bakes_on_each_render(&mut gpu, &after_it, &mut clock, 1),
+            [0]
+        );
+        assert_eq!(
+            held(&gpu),
+            (6, wide_bytes),
+            "a commit that baked nothing leaves the free list to the next"
+        );
+        assert_eq!(
+            bakes_on_each_render(&mut gpu, &after_it, &mut clock, 1),
+            [6]
+        );
+        assert_eq!(held(&gpu), (0, wide_bytes));
+
+        doc.dom.add_class(root, "empty");
+        let empty = doc.dom.commit();
+        assert_eq!(
+            bakes_on_each_render(&mut gpu, &empty, &mut clock, 3),
+            [0, 0, 0]
+        );
+        assert_eq!(
+            held(&gpu),
+            (0, 0),
+            "a commit with nothing left to bake releases the free list"
         );
     }
 

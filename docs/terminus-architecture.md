@@ -1515,6 +1515,26 @@ over 300 forced frames from load at ratio 2, baked 723 tiles instead of 571, at
 animating card came 16.7 ms apart (median) and at most 50 ms apart once it had
 loaded, so no render of a running animation reached the 0.1 s gap.
 
+The footprint those three cards gained came from recycled textures. A commit's
+tile textures go to a free list at the next commit, where a later bake of the
+same dimensions takes them (`recycle_commit`, `acquire_texture`), and the list
+used to keep them until room was needed, so after countdown's first full-screen
+bake the textures of commits whose tile sizes differ filled the 32 MiB cap. The
+free list now holds only what the next commit that bakes can take: that commit
+releases the textures it has not taken once a render leaves no visible tile to
+bake, and a later commit that baked releases them when its own tiles take their
+place, while a commit that baked nothing leaves the list to the next one.
+Measured the same day (one-time refresh, three runs), countdown ended at 74.0 MB
+at ratio 2 and 85.5 MB at ratio 3 against 105.7 and 103.8 MB without the rule
+(69.2 and 89.5 MB with the earlier allowance), holding 5.9 and 11.4 MiB of tile
+textures instead of 30.7 and 29.8; clear-long-list ended at 51.5 and 66.3 MB
+against 57.4 and 72.5; remove-long-list at 61.7 and 77.6 MB against 67.8 and
+89.8. Over 300 forced frames countdown ended at 68.4 MB against 99.4 MB,
+creating 266 textures instead of 99. The other cards measured did not change,
+long-list scrolled so that it commits created the same 62 and 113 textures with
+and without the rule, and the render that bakes the screen took 19.4 ms against
+19.2 ms (median of 66 runs).
+
 `render::blur` is the third seam, and one of the render modules that read a
 `CommittedFrame`: `FilterTextures::prepare` reads the frame's filter side table
 and calls the frame's own `bake_filter`, because a bake *is* a partial replay
