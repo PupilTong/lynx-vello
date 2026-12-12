@@ -84,9 +84,7 @@ fn load() -> Result<Loaded, DecodeError> {
             // constructors are the ordinary GLib ones.
             match unsafe { Library::new(*candidate) } {
                 Ok(library) => return Ok(library),
-                Err(error) => {
-                    failures.push(format!("{candidate}: {}", crate::library_error(&error)));
-                }
+                Err(error) => failures.push(format!("{candidate}: {error}")),
             }
         }
         Err(DecodeError::Unavailable(failures.join("; ")))
@@ -102,9 +100,8 @@ fn load() -> Result<Loaded, DecodeError> {
             let looked_up = unsafe { $library.get::<super::gdk_pixbuf::Raw<_>>($name) };
             let symbol = looked_up.map_err(|error| {
                 DecodeError::Unavailable(format!(
-                    "{} is missing: {}",
-                    String::from_utf8_lossy(&$name[..$name.len() - 1]),
-                    crate::library_error(&error)
+                    "{} is missing: {error}",
+                    String::from_utf8_lossy(&$name[..$name.len() - 1])
                 ))
             })?;
             *symbol

@@ -119,10 +119,9 @@ percent-encoding = "2"
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 js-sys = "0.3"
 libc = "0.2.191"
-# Held at 0.8: wgpu-hal 30 (and 31.0.1, its newest release), ash 0.38,
-# khronos-egl 6 and dlib 0.5 depend on 0.8, so `bobcat-resources` on 0.9
-# would compile a second copy on every native target. Revisit when wgpu-hal
-# moves to 0.9.
+# Held at 0.8: wgpu-hal 30 and 31, ash 0.38, khronos-egl 6 and dlib 0.5
+# depend on 0.8, so `bobcat-resources` on 0.9 would compile a second copy on
+# every native target. Revisit when wgpu-hal moves to 0.9.
 libloading = "0.8"
 memmap2 = "0.9"
 rayon = "1"

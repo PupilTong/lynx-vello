@@ -304,9 +304,7 @@ impl Curl {
             // well-known name.
             match unsafe { Library::new(*candidate) } {
                 Ok(library) => return Self::from_library(library),
-                Err(error) => {
-                    failures.push(format!("{candidate}: {}", crate::library_error(&error)));
-                }
+                Err(error) => failures.push(format!("{candidate}: {error}")),
             }
         }
         Err(TransportError::Unavailable(if failures.is_empty() {
@@ -326,9 +324,8 @@ impl Curl {
                 let symbol = unsafe { library.get::<$crate::transport::curl::Raw<_>>($name) }
                     .map_err(|error| {
                         TransportError::Unavailable(format!(
-                            "{} is missing: {}",
-                            String::from_utf8_lossy(&$name[..$name.len() - 1]),
-                            crate::library_error(&error)
+                            "{} is missing: {error}",
+                            String::from_utf8_lossy(&$name[..$name.len() - 1])
                         ))
                     })?;
                 *symbol
