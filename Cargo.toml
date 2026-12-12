@@ -10,7 +10,7 @@ version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-only"
 repository = "https://github.com/akiwah/lynx-vello"
-rust-version = "1.95"
+rust-version = "1.96"
 
 [workspace.dependencies]
 async-trait = "0.1.92"
@@ -74,8 +74,7 @@ pulldown-cmark = { version = "0.13", default-features = false }
 # digits, `:`, `.`) right after a host into the link (`https://example.com[1]`,
 # `a@b.com[1]`), which linkify-it does not; 0.11 links no IPv6-literal host.
 linkify = "0.11"
-# Held at 0.13: docs/tracking/web-text-test-replication.md, "Parley 0.14, not taken".
-parley = { version = "0.13", default-features = false, features = [
+parley = { version = "0.14", default-features = false, features = [
     "std",
     "system",
 ] }
@@ -161,8 +160,8 @@ vello_gpu = { version = "0.5", default-features = false, features = [
 # terminus's `render::sparse` draws each decoded glyph from its bitmap table.
 glifo = { version = "0.6", default-features = false, features = ["png"] }
 # Glyph outlines for terminus's Canvas 2D `measureText` ink bounds; the version
-# glifo reads fonts with. parley 0.13 still reads them with skrifa 0.49 (and
-# read-fonts 0.46), so the tree carries both versions until parley moves to 0.14.
+# glifo reads fonts with. Its read-fonts (0.47) is the one parley's fontique
+# and harfrust read fonts with; parley itself has no skrifa.
 skrifa = { version = "0.50", default-features = false, features = ["std"] }
 # The `peniko` image data `vant` decodes bitmaps into, without a vello_gpu
 # dependency.

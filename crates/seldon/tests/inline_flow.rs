@@ -723,8 +723,9 @@ fn an_rtl_container_sets_the_paragraph_level() {
     assert_eq!(run_at(&flow, 0), (0.0, 30.0));
     let flow = committed(rtl(TextAlign::Start), &[run(&style, "aa bb")], Some(30.0));
     let first = flow.display().get(0).expect("a first line");
-    assert_close(first.metrics().hanging_advance, 0.0);
-    assert_eq!(run_at(&flow, 0), (0.0, 30.0));
+    assert_close(first.metrics().hanging_advance, 10.0);
+    assert_eq!(run_at(&flow, 0), (10.0, 20.0));
+    assert_eq!(run_at(&flow, 2), (0.0, 10.0));
     let flow = committed(
         InlineFlowStyle {
             text_align: TextAlign::Right,

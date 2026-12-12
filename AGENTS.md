@@ -66,7 +66,7 @@ cross-platform engine built on:
   members by the engine's built-in JavaScript and by an embedder's native-module ES module
   (the engine itself gives cards no canvas API), are recorded into the same display list and
   replayed into a GPU texture per canvas, which an HTML `<canvas>` placeholder shows.
-- **[parley](https://github.com/linebender/parley)** (0.13) — text layout & shaping, including
+- **[parley](https://github.com/linebender/parley)** (0.14) — text layout & shaping, including
   the CSS 2.2 §10.8.1 line boxes both paragraph kinds report
 
 The from-scratch layout engine (successor to the C++ engine's `starlight`) is
@@ -138,7 +138,7 @@ decode those without a forward-compat break. Any other crate whose
 requirement in the root `Cargo.toml`'s `[workspace.dependencies]` excludes its
 newest release carries the reason in a comment at that entry (today
 `bytecheck` 0.6, which goes with `rkyv`, `libloading` 0.8, `linkify` 0.11,
-`parking_lot_core` 0.9, `parley` 0.13 and `wgpu` 30).
+`parking_lot_core` 0.9 and `wgpu` 30).
 `/Users/akiwah/repos/paws-libs/Paws`'s
 `Cargo.toml` (an actively maintained sibling project on `stylo`/`parley`) is a
 useful signal for currently-compatible versions of those libraries.

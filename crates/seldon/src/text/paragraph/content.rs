@@ -90,7 +90,6 @@ pub(in crate::text) struct Insertion {
     pub(in crate::text) atoms_before: u32,
     pub(in crate::text) text: String,
     pub(in crate::text) style: RunStyle,
-    pub(in crate::text) extra_spacing: f32,
     pub(in crate::text) item: u32,
 }
 
@@ -98,7 +97,6 @@ pub(in crate::text) struct Insertion {
 pub(in crate::text) struct InsertedSegment {
     pub(in crate::text) bytes: Range<u32>,
     pub(in crate::text) style: RunStyle,
-    pub(in crate::text) extra_spacing: f32,
     pub(in crate::text) item: u32,
 }
 
@@ -774,7 +772,6 @@ impl NormalizedBlock {
             inserted.push(InsertedSegment {
                 bytes: start..start + length,
                 style: insertion.style,
-                extra_spacing: insertion.extra_spacing,
                 item: insertion.item,
             });
         }
@@ -1492,7 +1489,6 @@ mod tests {
                         atoms_before,
                         text: "\u{200B}x".to_owned(),
                         style: RunStyle::default(),
-                        extra_spacing: 0.0,
                         item: 0,
                     })
                     .collect(),
@@ -1696,7 +1692,6 @@ mod tests {
                 atoms_before: 0,
                 text: "x".to_owned(),
                 style: style.clone(),
-                extra_spacing: 0.0,
                 item: 0,
             },
             Insertion {
@@ -1704,7 +1699,6 @@ mod tests {
                 atoms_before: 0,
                 text: "yz".to_owned(),
                 style: style.clone(),
-                extra_spacing: 0.0,
                 item: 0,
             },
         ]);

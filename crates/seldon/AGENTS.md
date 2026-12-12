@@ -71,7 +71,7 @@ both kinds answer through (`query.rs`), the read-only bridge between a
 committed paragraph's layout bytes and its source units that an editor
 addresses either kind through (`offsets.rs`, `OffsetMap`, from
 `TextBlock::offset_map` and `InlineFlow::offset_map`), `LineGeometry` — where each laid-out
-line sits, parley 0.13's own CSS 2.2 §10.8.1 line box — and `Paragraph`, which
+line sits, parley 0.14's own CSS 2.2 §10.8.1 line box — and `Paragraph`, which
 owns one shaped natural layout and re-breaks it in place, starting every line
 with its root inline box (`ParagraphRoot`: the strut, which is parley's style
 0, the base direction, and whether content with no text and no box still
@@ -101,12 +101,16 @@ formatting context (`InlineFlow`, CSS-only `InlineFlowStyle`, items
 `InlineFragment` per line each, and atomic inline boxes placed by margin box
 and `vertical-align`. `inline/edge.rs` lays an inline box's inline-axis
 margin, border and padding into the core's text as edge clusters — a copy of
-the next character and a default-ignorable mark, shaped at size 0 with the
-edge as its advance, no source unit, and a line-break override that keeps them
-glued to the content beside them, because parley's own atomic boxes would be
-a soft wrap opportunity on both sides — and adds an edge next to an atom to
-the atom's advance; `inline/boxes.rs` is the box table (`InlineEdges`, each
-box's place and content area). It also has css-text-3 §4.1 white space in
+the next character and an enclosing mark, no source unit, and a line-break
+override that keeps them glued to the content beside them, because parley's
+own atomic boxes would be a soft wrap opportunity on both sides — and adds an
+edge next to an atom to the atom's advance. An edge cluster is shaped in the
+font `inline/edge_font.rs` builds and every `TextContext` registers, at the
+edge's magnitude as its font size: the mark's glyph is one em wide and every
+other character's has no advance, so the edge is a glyph advance, which
+parley's spacing rules (no letter-spacing in a cursive run) do not touch.
+`inline/boxes.rs` is the box table (`InlineEdges`, each box's place and
+content area). It also has css-text-3 §4.1 white space in
 full (`break-spaces` included, collapsing across inline box boundaries),
 per-run `text-wrap-mode`/`word-break`/`overflow-wrap`, the `text-indent`
 keywords counted in the intrinsic widths, the container's `direction` as the

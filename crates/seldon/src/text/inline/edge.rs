@@ -11,22 +11,22 @@
 //! Parley has no inline box with edges, and its atomic boxes cannot stand in
 //! for one: the breaker marks an opportunity on both sides of every box. Each
 //! edge is therefore an *edge cluster* of text inserted into the paragraph
-//! core's normalized text, shaped at font size 0 and line height 0 so it adds
-//! no glyph extent and no line box contribution, and whose advance is the
-//! edge, written in as letter-spacing.
+//! core's normalized text, shaped at line height 0 in the font
+//! `super::edge_font` builds, whose glyphs have no extent and whose metrics
+//! give the line box nothing, and whose advance is the edge: a glyph advance,
+//! because parley gives no letter-spacing inside a cursive run.
 //!
 //! The marks are combining enclosing marks chosen for their Unicode classes
 //! (CM, grapheme `Extend`, bidi NSM, script `Inherited`, joining type T),
 //! which are what the breaker, segmenter, bidi resolver and shaper read; none
-//! is default-ignorable, since parley, as Blink does, adds no letter-spacing
-//! after a cluster that starts with one. An end mark attaches to the character
-//! before it (UAX #14 LB9, bidi W1). A start edge is a copy of the content
-//! character after it plus a mark, so UAX #14 and bidi see that character at
-//! the boundary. Where a copy would join or change what is around it (white
-//! space, marks, cursively joining scripts, dictionary-segmented scripts,
-//! atoms, the end of the text) a third mark stands alone with WORD JOINER's
-//! opportunities. A paragraph without edges inserts nothing and is shaped
-//! with the core's line-break override alone.
+//! is default-ignorable, which the shaper gives no advance. An end mark
+//! attaches to the character before it (UAX #14 LB9, bidi W1). A start edge
+//! is a copy of the content character after it plus a mark, so UAX #14 and
+//! bidi see that character at the boundary. Where a copy would join or
+//! change what is around it (white space, marks, cursively joining scripts,
+//! dictionary-segmented scripts, atoms, the end of the text) a third mark
+//! stands alone with WORD JOINER's opportunities. A paragraph without edges
+//! inserts nothing and is shaped with the core's line-break override alone.
 //!
 //! An edge next to an atomic box is added to the atom's advance instead,
 //! because a cluster beside an atom would be separable from it. A box whose
@@ -44,8 +44,6 @@
 //!   pair table settles printable ASCII first.
 //! - In joining and dictionary scripts the only opportunity kept at a box's start is the one after
 //!   a space, so a dictionary script's break at a box boundary inside unspaced text is lost.
-//! - A box that starts between the two regional indicators of one flag keeps no opportunity between
-//!   the flags after it.
 
 use core::ops::Range;
 
@@ -56,8 +54,8 @@ use icu_properties::props::{
 };
 use parley::{CHROMIUM_LINE_BREAK_OVERRIDE, LineBreakContext};
 
-use super::InlineFlowItem;
 use super::boxes::{self, BoxSpec, InlineBoxes};
+use super::{InlineFlowItem, edge_font};
 use crate::text::paragraph::Additions;
 use crate::text::paragraph::content::{
     InsertedSegment, Insertion, MarkerAt, MarkerPlaces, NormalizedBlock,
@@ -391,8 +389,7 @@ impl Placer<'_> {
             at: group.at,
             atoms_before: self.atoms_passed,
             text,
-            style: self.specs[style_span as usize].edge_style(),
-            extra_spacing: boxes::edge_advance(self.specs, &edge),
+            style: edge_font::style(boxes::edge_advance(self.specs, &edge), done.side),
             item: self.records[style_span as usize].item,
         });
         self.edges.push(edge);
@@ -1248,9 +1245,9 @@ mod tests {
         *SEEN.lock().expect("not poisoned") = None;
         let mut context = crate::text::TextContext::without_system_fonts();
         let (fonts, layouts, _) = context.shaping_parts();
-        let mut builder = layouts.style_run_builder(fonts, "ab", 1.0, false);
+        let mut builder = layouts.style_run_builder(fonts, 1.0, false);
         builder.set_line_break_override(Some(RECORD));
-        let index = builder.push_style(parley::TextStyle::default());
+        let index = builder.push_style(parley::TextStyle::default(), None);
         builder.push_style_run(index, 0..2);
         let _ = builder.build("ab");
         let mut context = SEEN

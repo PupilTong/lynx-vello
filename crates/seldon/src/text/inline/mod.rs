@@ -30,6 +30,7 @@
 
 mod boxes;
 mod edge;
+pub(in crate::text) mod edge_font;
 mod fragment;
 
 use core::fmt;
@@ -205,7 +206,7 @@ impl InlineFlow {
             root,
         );
         boxes.areas = boxes::content_areas(context, &boxes.specs);
-        let one_pass = one_pass_content(&paragraph.content, &breaking, style.direction);
+        let one_pass = one_pass_content(&paragraph.content, &boxes, &breaking, style.direction);
         Self {
             style,
             paragraph,
@@ -771,6 +772,7 @@ fn lay_in(items: &[InlineFlowItem<'_>]) -> (Flow<EdgeAdditions>, InlineBoxes) {
 
 fn one_pass_content(
     flow: &Flow<EdgeAdditions>,
+    boxes: &InlineBoxes,
     breaking: &[BreakStyle],
     direction: Direction,
 ) -> bool {
@@ -787,11 +789,10 @@ fn one_pass_content(
             OwnedItem::Run { style, .. } => style.letter_spacing >= 0.0,
             OwnedItem::Box(_) | OwnedItem::Marker => true,
         })
-        && flow
-            .additions
-            .inserted()
+        && boxes
+            .edges
             .iter()
-            .all(|segment| segment.style.letter_spacing + segment.extra_spacing >= 0.0)
+            .all(|edge| boxes::edge_advance(&boxes.specs, edge) >= 0.0)
         && !flow.block.text.chars().any(|character| {
             matches!(
                 bidi.get(character),

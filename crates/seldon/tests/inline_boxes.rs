@@ -375,6 +375,73 @@ fn a_box_s_edges_keep_their_advance_inside_arabic_text() {
 }
 
 #[test]
+fn a_negative_edge_takes_its_advance_back_inside_arabic_text() {
+    let style = ahem();
+    let items = [
+        run(&style, "\u{628}"),
+        open_in(
+            &style,
+            Direction::Ltr,
+            InlineEdges {
+                start_margin: -5.0,
+                end_margin: -5.0,
+                ..InlineEdges::default()
+            },
+        ),
+        run(&style, "\u{628}\u{628}"),
+        CLOSE,
+        run(&style, "\u{628}"),
+    ];
+    let flow = committed(&items, None);
+    assert_eq!(flow.size().width, 30.0);
+    let mut context = text_context();
+    let mut fresh = InlineFlow::new(&mut context, container(Direction::Ltr), &items);
+    assert_eq!(fresh.max_content_width(&mut context, 0.0), 30.0);
+}
+
+#[test]
+fn an_edge_wider_than_the_text_adds_nothing_to_its_line_box() {
+    let style = ahem();
+    let flow = committed(
+        &[
+            run(&style, "a"),
+            open(&style, 40.0, 40.0),
+            run(&style, "b"),
+            CLOSE,
+            run(&style, "\u{628}"),
+        ],
+        None,
+    );
+    assert_eq!(flow.size().width, 110.0);
+    let [line] = flow.line_geometry()[..] else {
+        panic!("one line expected")
+    };
+    assert_eq!((line.top, line.height, line.baseline), (0.0, 10.0, 8.0));
+}
+
+#[test]
+fn an_end_edge_and_the_start_edge_after_it_each_keep_their_own_box() {
+    let style = ahem();
+    for next in ["c", "\u{e01}"] {
+        let flow = committed(
+            &[
+                run(&style, "a"),
+                open(&style, 0.0, 10.0),
+                run(&style, "b"),
+                CLOSE,
+                open(&style, 10.0, 0.0),
+                run(&style, next),
+                CLOSE,
+            ],
+            None,
+        );
+        assert_eq!(flow.size().width, 50.0, "{next:?}");
+        assert_eq!(span(&fragments_of(&flow, 1)[0]), (10.0, 30.0), "{next:?}");
+        assert_eq!(span(&fragments_of(&flow, 4)[0]), (30.0, 50.0), "{next:?}");
+    }
+}
+
+#[test]
 fn an_edge_is_never_a_soft_wrap_opportunity() {
     let style = ahem();
     let glued = committed(
@@ -456,8 +523,12 @@ fn a_box_starting_at_a_regional_indicator_keeps_the_flags_paired() {
         ],
         Some(35.0),
     );
-    assert_eq!(inside.line_geometry().len(), 1);
-    assert_eq!(runs_of(&inside, 2), [(0, 20.0, 30.0)]);
+    assert_eq!(inside.line_geometry().len(), 2);
+    let spans: Vec<_> = fragments_of(&inside, 1)
+        .iter()
+        .map(|fragment| (fragment.line, span(fragment)))
+        .collect();
+    assert_eq!(spans, [(0, (10.0, 30.0)), (1, (0.0, 20.0))]);
 }
 
 #[test]

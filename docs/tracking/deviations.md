@@ -806,7 +806,7 @@ consequential choice about whether to follow the spec or the quirk.
   which is a change to the vendored submodule and its own review, so it is
   filed here rather than smuggled into an engine-side change.
 - **Paragraph base direction: the inline formatting context follows
-  `direction`; a `<text>` stays first-strong** — parley 0.13 takes a base
+  `direction`; a `<text>` stays first-strong** — parley takes a base
   direction (`StyleRunBuilder::set_base_direction`, `parley::BaseDirection`).
   The CSS block container's inline formatting context (`seldon::text::inline`)
   hands it the block's `direction`, as css-writing-modes-3 takes the bidi
@@ -814,12 +814,11 @@ consequential choice about whether to follow the spec or the quirk.
   content-detected case, is not compiled under `lynx`): `text-align: start`,
   the order of a line mixing directions and the end edge whitespace hangs on
   all follow `direction`. A `<text>` keeps `BaseDirection::Auto`, first-strong
-  detection, as it had before the upgrade; its `text-align: start`/`end` still
-  resolve from `direction`. One limit remains in both: parley does not apply
-  UAX #9 rule L1 to trailing whitespace, so a space that ends a line inside a
-  run of the opposite direction stays at that run's level, inside the line,
-  where L1 would move it to the paragraph level and hang it at the end edge
-  (`an_rtl_container_sets_the_paragraph_level` in
+  detection, as it had before parley 0.13; its `text-align: start`/`end`
+  still resolve from `direction`. Since parley 0.14 both apply UAX #9 rule L1
+  to trailing whitespace: a space that ends a line inside a run of the
+  opposite direction is reset to the paragraph level and hangs at the end
+  edge (`an_rtl_container_sets_the_paragraph_level` in
   `crates/seldon/tests/inline_flow.rs`).
 - **Inline formatting context: one line-break override per paragraph** —
   `word-break` is a per-run value there, and parley honours it per style, but
@@ -929,10 +928,6 @@ consequential choice about whether to follow the spec or the quirk.
     ASCII characters other than the space first): a Brahmic orthographic
     syllable that a box boundary splits before its final virama gains an
     opportunity there (LB28a);
-  - a box that starts between the two regional indicators of one flag keeps
-    no opportunity between the flags after it inside the box: the shaper
-    pairs the indicators of the box's run from its own first one, and the
-    opportunities fall inside those clusters (nothing breaks inside a flag);
   - percentage margins and padding resolve against the block container's
     content width as the layout input implies it (its own width when the
     input fixes one, else its parent's offer), and a box with a percentage
