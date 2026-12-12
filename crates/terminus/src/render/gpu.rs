@@ -339,6 +339,7 @@ impl Headless {
         filtered: &[Option<Texture>],
         offset_of: &dyn Fn(&ScrollSlot) -> Option<Vector2D<f32>>,
         animations: &SampledAnimations,
+        now: f64,
     ) -> Result<FragmentPlan<'_>, GpuError> {
         let Self {
             gpu,
@@ -346,7 +347,9 @@ impl Headless {
             fragments,
             ..
         } = self;
-        fragments.prepare(raster, gpu, frame, target, filtered, offset_of, animations)
+        fragments.prepare(
+            raster, gpu, frame, target, filtered, offset_of, animations, now,
+        )
     }
 
     pub fn prepare_vectors(

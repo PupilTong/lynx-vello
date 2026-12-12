@@ -280,6 +280,7 @@ impl WindowGraphics {
         filtered: &[Option<Texture>],
         offset_of: &dyn Fn(&ScrollSlot) -> Option<Vector2D<f32>>,
         animations: &SampledAnimations,
+        now: f64,
     ) -> Result<FragmentPlan<'_>, PainterError> {
         let Self {
             gpu,
@@ -288,7 +289,9 @@ impl WindowGraphics {
             ..
         } = self;
         fragments
-            .prepare(raster, gpu, frame, target, filtered, offset_of, animations)
+            .prepare(
+                raster, gpu, frame, target, filtered, offset_of, animations, now,
+            )
             .map_err(|error| PainterError::Gpu(error.to_string()))
     }
 

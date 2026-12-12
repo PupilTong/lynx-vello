@@ -463,6 +463,11 @@ impl Output {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the fragment bake's full inputs: the frame, the target size, the filter table, \
+                  the two compose readings, the frame time, and the plan it fills"
+    )]
     fn prepare_fragments(
         &mut self,
         frame: &CommittedFrame,
@@ -470,6 +475,7 @@ impl Output {
         filtered: &[Option<Texture>],
         offset_of: &dyn Fn(&crate::visual::ScrollSlot) -> Option<Vector2D<f32>>,
         animations: &SampledAnimations,
+        now: f64,
         out: &mut crate::render::fragment_textures::OwnedFragmentPlan,
     ) -> Result<(), PainterError> {
         out.clear();
@@ -477,10 +483,10 @@ impl Output {
             #[cfg(feature = "painter-test-utils")]
             Self::None => return Ok(()),
             Self::Offscreen(gpu) => gpu
-                .prepare_fragments(frame, target, filtered, offset_of, animations)
+                .prepare_fragments(frame, target, filtered, offset_of, animations, now)
                 .map_err(|error| PainterError::Gpu(error.to_string()))?,
             Self::Window(graphics) => {
-                graphics.prepare_fragments(frame, target, filtered, offset_of, animations)?
+                graphics.prepare_fragments(frame, target, filtered, offset_of, animations, now)?
             }
         };
         out.copy_from(baked);
@@ -1259,6 +1265,7 @@ fn prepare_and_compose(
     frame: &CommittedFrame,
     images: &[Option<ImageRef>],
     size: FrameSize,
+    now: f64,
     animation_now: Option<f64>,
     sampled: Option<&SampledAnimations>,
 ) -> Result<bool, PainterError> {
@@ -1294,6 +1301,7 @@ fn prepare_and_compose(
             filtered,
             &offset_of,
             sampled,
+            now,
             fragments,
         )?;
         buffer.reset();
@@ -1720,21 +1728,22 @@ impl Painter {
         &mut self,
         frame: &CommittedFrame,
         key: ComposeKey,
-        animation_now: Option<f64>,
+        now: f64,
         force: bool,
     ) -> Result<Option<Rendered>, PainterError> {
-        self.render_frame_with(frame, key, animation_now, force, None)
+        self.render_frame_with(frame, key, now, force, None)
     }
 
     fn render_frame_with(
         &mut self,
         frame: &CommittedFrame,
         key: ComposeKey,
-        animation_now: Option<f64>,
+        now: f64,
         force: bool,
         acquired: Option<AcquiredFrame>,
     ) -> Result<Option<Rendered>, PainterError> {
         let size = self.frame_size;
+        let animation_now = frame.has_live_curves().then_some(now);
         let cache_hit = self.composed == Some((key, size)) && !force;
         let sampled = animation_now.map(|now| {
             frame.sample_composed_animations(
@@ -1774,6 +1783,7 @@ impl Painter {
             frame,
             images.resolved(),
             size,
+            now,
             animation_now,
             sampled.as_ref(),
         );
@@ -1934,15 +1944,13 @@ impl Painter {
                 None => return Ok(()),
             },
         };
-        let animation_now = frame.has_live_curves().then_some(now);
-        let rendered =
-            match self.render_frame_with(&frame, key, animation_now, false, Some(acquired)) {
-                Ok(rendered) => rendered,
-                Err(error) => {
-                    self.render_failed = true;
-                    return Err(error);
-                }
-            };
+        let rendered = match self.render_frame_with(&frame, key, now, false, Some(acquired)) {
+            Ok(rendered) => rendered,
+            Err(error) => {
+                self.render_failed = true;
+                return Err(error);
+            }
+        };
         if let Some(rendered) = rendered {
             self.note_presented(&frame, rendered);
         }
@@ -1957,8 +1965,7 @@ impl Painter {
             return Ok(false);
         };
         let key = self.key_of(&frame);
-        let animation_now = frame.has_live_curves().then_some(now);
-        let Some(rendered) = self.render_frame(&frame, key, animation_now, force)? else {
+        let Some(rendered) = self.render_frame(&frame, key, now, force)? else {
             return Ok(false);
         };
         let Output::Offscreen(gpu) = &self.output else {
@@ -2009,8 +2016,7 @@ impl Painter {
         }
         if let Some(frame) = self.frame.clone() {
             let key = self.key_of(&frame);
-            let animation_now = frame.has_live_curves().then_some(now);
-            self.render_frame(&frame, key, animation_now, false)?;
+            self.render_frame(&frame, key, now, false)?;
         }
         if self.images.awaits() {
             return Err(awaited());
@@ -2309,14 +2315,14 @@ mod painter_tests {
 
         assert!(
             painter
-                .render_frame(&frame, key, Some(0.1), false)
+                .render_frame(&frame, key, 0.1, false)
                 .expect("first delay frame renders")
                 .is_some(),
             "initial compose renders"
         );
         assert!(
             painter
-                .render_frame(&frame, key, Some(0.8), false)
+                .render_frame(&frame, key, 0.8, false)
                 .expect("second delay frame succeeds")
                 .is_none(),
             "delay plateau with identical samples skips re-compose and render"
@@ -2324,14 +2330,14 @@ mod painter_tests {
 
         assert!(
             painter
-                .render_frame(&frame, key, Some(1.1), false)
+                .render_frame(&frame, key, 1.1, false)
                 .expect("step 0 renders")
                 .is_some(),
             "entering step 0 produces a new sample and renders"
         );
         assert!(
             painter
-                .render_frame(&frame, key, Some(1.8), false)
+                .render_frame(&frame, key, 1.8, false)
                 .expect("step 0 hold succeeds")
                 .is_none(),
             "step 0 plateau skips re-compose and render"
@@ -2339,21 +2345,21 @@ mod painter_tests {
 
         assert!(
             painter
-                .render_frame(&frame, key, Some(2.1), false)
+                .render_frame(&frame, key, 2.1, false)
                 .expect("step 1 renders")
                 .is_some(),
             "step 1 transition renders"
         );
         assert!(
             painter
-                .render_frame(&frame, key, Some(2.8), false)
+                .render_frame(&frame, key, 2.8, false)
                 .expect("step 1 hold succeeds")
                 .is_none(),
             "step 1 plateau skips re-compose and render"
         );
         assert!(
             painter
-                .render_frame(&frame, key, Some(2.8), true)
+                .render_frame(&frame, key, 2.8, true)
                 .expect("forced render succeeds")
                 .is_some(),
             "force = true still renders"
@@ -2413,13 +2419,13 @@ mod painter_tests {
 
         assert!(
             painter
-                .render_frame(&frame, key(&painter), Some(0.1), false)
+                .render_frame(&frame, key(&painter), 0.1, false)
                 .expect("initial render")
                 .is_some()
         );
         assert!(
             painter
-                .render_frame(&frame, key(&painter), Some(0.8), false)
+                .render_frame(&frame, key(&painter), 0.8, false)
                 .expect("plateau render")
                 .is_none(),
             "clamped scroll timeline + step hold skips redundant render"
@@ -2431,7 +2437,7 @@ mod painter_tests {
         painter.scroll_intents.generation += 1;
         assert!(
             painter
-                .render_frame(&frame, key(&painter), Some(0.9), false)
+                .render_frame(&frame, key(&painter), 0.9, false)
                 .expect("scroll update renders")
                 .is_some(),
             "changing scroll generation invalidates compose key and renders"

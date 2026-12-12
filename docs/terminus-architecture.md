@@ -1444,60 +1444,72 @@ rectangle, or the area glifo clips a `COLR` glyph to at the outermost level of
 its own pushes — and fills the run's paint over that area under a `SrcIn`
 blend layer before the layer closes; `vello_gpu` takes a destructive blend
 only as a layer's blend mode, not as the scene's. Outline glyphs draw the same
-in both. The render target, readback
-buffer, filter bakes, vector raster cache and fragment tile cache stay per
-target. From a commit's second render on, the fragment tile cache
+in both. The render target, readback buffer, filter bakes, vector raster cache
+and fragment tile cache stay per target.
+
+From a commit's second render on, the fragment tile cache
 (`render::fragment_textures::FragmentTextures`) bakes the visible tiles of
 eligible fragments into textures that the composition draws in place of the
 tiles' items. Each bake is a `vello_gpu` render with a command buffer of its
 own, and the driver memory those buffers take grows with how many are in
 flight: the countdown card, whose commits come every few renders, peaked at
 about 230 MB under forced redraws when a render baked every missing tile, and
-at about 104 MB with eight per render. Bakes therefore draw on an allowance
-the target carries across renders and commits: it holds eight tiles, so no
-render bakes more, and it regains two per render, so a page that commits every
-few renders bakes at most two per render on average. The missing tiles past it draw as
-vectors, as the tiles past the cache's byte cap do, and the renders after it
-bake the next ones in the compose program's order. A screen often shows tens
-of tiles, because what a clipping element paints is a fragment of its own and
-the Lynx UA sheet clips its elements: on 2026-12-12, at 390x844 and
-device-pixel ratio 3, a render of the showcase benchmark cards showed up to 100
-tiles (countdown), 136 (complicated-text, of which the 32 MiB cap holds 46), 51
-(long-list), 47 (user-info-list), 34 (image-text-waterfall) and 11
-(image-text-list). A scroll or an animation over one commit therefore bakes
-eight tiles on its second render and two on each render after it, drawing the
-rest as vectors as its first render does: complicated-text's 46 tiles took 20
-renders to bake, where eight per render took 6. Tiles live as long as their
-commit, so a render that the previous commit's render count predicts to be its
-commit's last bakes nothing, and a commit that outlives that count bakes again:
-a page that commits every second render (JS animation, a lazy list filling
-cells while it scrolls) bakes no tile that would be drawn once. Over 300 forced
-frames of the countdown card at device-pixel ratio 2 (release, seven
-interleaved runs, medians; a commit came every 1.4 to 5.6 renders), the bakes
-fell from 1327 to 568 and the footprint after the last frame from 102.8 to
-91.6 MB, with the runs of both builds spread over 78 to 109 MB. `render::blur`
-is the third seam, and one
-of the render modules that read a `CommittedFrame`: `FilterTextures::prepare`
-reads the frame's filter side table and calls the frame's own
-`bake_filter`, because a bake *is* a partial replay of that frame's compose
-program. It binds one of two samplers per entry — clamp-to-edge for a
-`filter: blur()` group's transparent margin, `MirrorRepeat` for a backdrop's
-marginless crop — renders an entry that `reads_canvas` over the canvas colour
-`prepare` is given and every other over transparent black, and skips the
-whole gaussian at σ = 0, which only a colour-only `backdrop-filter` reaches. It still knows nothing about nodes, computed styles, layout or paint
-order — the frame hands it device-pixel geometry and an opaque op range. The
-fragment tile cache reads a frame's fragments and compose program,
-`render::vector_textures` its vector draws, and `render::gpu` hands the frame
-to all three. `FilterTextures` caches each internal plane's `@group(0)` `(texture, sampler)`
-bind groups (`clamp` and `mirror`) and packs every pass's `Params` into one
-dynamic-offset `@group(1)` buffer upload per baked group; each baked blur group
-submits its own command encoder before the next group writes uniform staging at
-offset 0. It immediately releases all banks and the uniform buffer on frames
-with zero filter groups, releases surplus banks when the active group count
-shrinks, and drops intermediate scratch planes (`target`, `levels`, `pong`) while
-keeping the cached `output` texture for any active bank that did not re-bake on
-the current frame. `Headless::new` reports `NoAdapter`; every GPU-backed test
-treats that as a hard failure, including in CI.
+at about 104 MB with eight per render. Bakes therefore draw on an allowance the
+target carries across renders and commits. It holds eight tiles, so no render
+bakes more, and regains two per 60 Hz frame interval since the previous render
+and at least two per render, so a page that commits every few renders bakes
+about two per render, and a pause refills it, since only the last few frames'
+command buffers are in flight. The missing tiles past it draw as vectors, as
+the tiles past the cache's byte cap do, and later renders bake the next ones in
+the compose program's order. Tiles live as long as their commit, so a render
+that the previous commit's render count predicts to be its commit's last bakes
+nothing, and a commit that outlives that count bakes again: a page that commits
+every second render (JS animation, a lazy list filling cells while it scrolls)
+bakes no tile that would be drawn once.
+
+A screen often shows tens of tiles, because what a clipping element paints is a
+fragment of its own and the Lynx UA sheet clips most elements: on 2026-12-12,
+at 390x844 and device-pixel ratio 3, a render of the showcase benchmark cards
+showed up to 100 tiles (countdown), 136 (complicated-text, of which the 32 MiB
+cap holds 46), 51 (long-list), 47 (user-info-list), 34 (image-text-waterfall)
+and 11 (image-text-list). A scroll or an animation over one commit therefore
+bakes up to eight tiles on its first render that bakes and two a frame after
+it, and draws the rest as vectors until then. Against eight per render,
+measured the same day with the release `measure` example at 390x844 (medians of
+interleaved runs, footprint after the last frame; its forced frames come faster
+than 60 Hz, so the allowance regains two per render there): complicated-text,
+scrolled at device-pixel ratio 3, baked its 46 tiles over 20 renders instead of
+6 and ended at 107.6 MB instead of 116.6 MB; long-list, scrolled at ratio 2,
+baked its 102 tiles over 46 renders instead of 14, at 63.8 MB instead of 74.7
+MB; the countdown card, over 300 forced frames at ratio 2, baked 587 tiles
+instead of 1596, at 95.8 MB instead of 107.1 MB. A variant that refilled eight
+per render once a commit had rendered more than twice its predecessor's renders
+or lived 0.1 s brought back the eight-per-render bake counts and footprints on
+all three cards.
+
+`render::blur` is the third seam, and one of the render modules that read a
+`CommittedFrame`: `FilterTextures::prepare` reads the frame's filter side table
+and calls the frame's own `bake_filter`, because a bake *is* a partial replay
+of that frame's compose program. It binds one of two samplers per entry —
+clamp-to-edge for a `filter: blur()` group's transparent margin, `MirrorRepeat`
+for a backdrop's marginless crop — renders an entry that `reads_canvas` over
+the canvas colour `prepare` is given and every other over transparent black,
+and skips the whole gaussian at σ = 0, which only a colour-only
+`backdrop-filter` reaches. It still knows nothing about nodes, computed styles,
+layout or paint order — the frame hands it device-pixel geometry and an opaque
+op range. The fragment tile cache reads a frame's fragments and compose
+program, `render::vector_textures` its vector draws, and `render::gpu` hands
+the frame to all three. `FilterTextures` caches each internal plane's
+`@group(0)` `(texture, sampler)` bind groups (`clamp` and `mirror`) and packs
+every pass's `Params` into one dynamic-offset `@group(1)` buffer upload per
+baked group; each baked blur group submits its own command encoder before the
+next group writes uniform staging at offset 0. It immediately releases all
+banks and the uniform buffer on frames with zero filter groups, releases
+surplus banks when the active group count shrinks, and drops intermediate
+scratch planes (`target`, `levels`, `pong`) while keeping the cached `output`
+texture for any active bank that did not re-bake on the current frame.
+`Headless::new` reports `NoAdapter`; every GPU-backed test treats that as a
+hard failure, including in CI.
 
 ## Top layer and `::backdrop`
 
