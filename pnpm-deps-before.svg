@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1530" height="1211" viewBox="0 0 1530 1211">
+<defs>
+<marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#374151"/></marker>
+<marker id="head-held" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#e65100"/></marker>
+</defs>
+<rect x="0" y="0" width="1530" height="1211" fill="#ffffff"/>
+<text x="20" y="34" font-family="sans-serif" font-size="22" text-anchor="start" fill="#111827" font-weight="bold">Before: the pnpm build path on main (95efcddb9)</text>
+<text x="20" y="58" font-family="sans-serif" font-size="14" text-anchor="start" fill="#374151">Dashed red: what this PR moves. Grey: what it leaves, the engine and its goldens included.</text>
+<text x="20" y="92" font-family="sans-serif" font-size="14" text-anchor="start" fill="#4b5563" font-weight="bold">pnpm dependencies (catalog, manifests, lockfile)</text>
+<text x="535" y="92" font-family="sans-serif" font-size="14" text-anchor="start" fill="#4b5563" font-weight="bold">pnpm packages and what they emit</text>
+<text x="1050" y="92" font-family="sans-serif" font-size="14" text-anchor="start" fill="#4b5563" font-weight="bold">consumers (Rust tests, measurements, site)</text>
+<rect x="20" y="108" width="460" height="131" rx="8" ry="8" fill="#fde8e8" stroke="#c62828" stroke-width="3" stroke-dasharray="9 6"/>
+<text x="32" y="131" font-family="sans-serif" font-size="15" font-weight="bold" fill="#111827">Build and test tooling</text>
+<text x="32" y="152" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">@rsbuild/core 2.2.4    @rspack/core 2.2.4</text>
+<text x="32" y="171" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">@rslib/core 1.0.1      webpack 5.109.0</text>
+<text x="32" y="190" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">@rstest/core 0.11.8, 0.11.2   tslib 2.8.1</text>
+<text x="32" y="209" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">@types/node 24.13.2    source-map 0.7.6</text>
+<text x="32" y="228" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">tailwind-merge 3.6.0   @rsbuild/plugin-sass 2.0.1</text>
+<rect x="20" y="255" width="460" height="150" rx="8" ry="8" fill="#fde8e8" stroke="#c62828" stroke-width="3" stroke-dasharray="9 6"/>
+<text x="32" y="278" font-family="sans-serif" font-size="15" font-weight="bold" fill="#111827">Package manager and lockfile</text>
+<text x="32" y="299" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">packageManager: pnpm 11.16.0</text>
+<text x="32" y="318" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">ignorePatchFailures: false, a setting</text>
+<text x="32" y="337" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">  pnpm 11.0.0 removed</text>
+<text x="32" y="356" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">pnpm dedupe --check lists 2 entries:</text>
+<text x="32" y="375" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">  dompurify 3.4.15 -&gt; 3.4.16 (web-elements)</text>
+<text x="32" y="394" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">  @rsbuild/core 2.1.9 -&gt; 2.1.13 (@rstest/core)</text>
+<rect x="20" y="421" width="460" height="112" rx="8" ry="8" fill="#fde8e8" stroke="#c62828" stroke-width="3" stroke-dasharray="9 6"/>
+<text x="32" y="444" font-family="sans-serif" font-size="15" font-weight="bold" fill="#111827">Transitive versions in pnpm-lock.yaml</text>
+<text x="32" y="465" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">sass, sass-embedded 1.104.1   @babel/* 7.29.7</text>
+<text x="32" y="484" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">browserslist 4.28.7   caniuse-lite 1.0.30001806</text>
+<text x="32" y="503" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">svgo 4.0.2   serialize-javascript 7.0.7</text>
+<text x="32" y="522" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">wasm-feature-detect 1.8.0   jest-* 30.4</text>
+<rect x="20" y="549" width="460" height="150" rx="8" ry="8" fill="#fde8e8" stroke="#c62828" stroke-width="3" stroke-dasharray="9 6"/>
+<text x="32" y="572" font-family="sans-serif" font-size="15" font-weight="bold" fill="#111827">ReactLynx: canary builds of lynx-stack 02b6e1d2</text>
+<text x="32" y="593" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">main of 2026-10-14, named until a release</text>
+<text x="32" y="612" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">carries lynx-stack #4138, #4142 and #4066</text>
+<text x="32" y="631" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">@lynx-js/react 0.128.0-canary</text>
+<text x="32" y="650" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">@lynx-js/react-rsbuild-plugin 0.21.0-canary</text>
+<text x="32" y="669" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">@lynx-js/template-webpack-plugin 0.16.4-canary</text>
+<text x="32" y="688" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">@lynx-js/web-core 0.26.4-canary (the encoder)</text>
+<rect x="20" y="715" width="460" height="112" rx="8" ry="8" fill="#fde8e8" stroke="#c62828" stroke-width="3" stroke-dasharray="9 6"/>
+<text x="32" y="738" font-family="sans-serif" font-size="15" font-weight="bold" fill="#111827">Other @lynx-js packages</text>
+<text x="32" y="759" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">external-bundle-rsbuild-plugin 0.4.2</text>
+<text x="32" y="778" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">lynx-bundle-rslib-config 0.8.1</text>
+<text x="32" y="797" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">react-umd 0.126.1     rsbuild-plugin 0.1.2</text>
+<text x="32" y="816" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">types 4.2.1   web-elements 0.12.11   ...</text>
+<rect x="20" y="843" width="460" height="93" rx="8" ry="8" fill="#fde8e8" stroke="#c62828" stroke-width="3" stroke-dasharray="9 6"/>
+<text x="32" y="866" font-family="sans-serif" font-size="15" font-weight="bold" fill="#111827">@lynx-example/*: pkg.pr.new previews</text>
+<text x="32" y="887" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">lynx-examples#440 at 74e8136 (0.6.10-0.6.12),</text>
+<text x="32" y="906" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">named until a release carries #440;</text>
+<text x="32" y="925" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">they pull in @lynx-js/react 0.126.1</text>
+<rect x="20" y="952" width="460" height="74" rx="8" ry="8" fill="#fde8e8" stroke="#c62828" stroke-width="3" stroke-dasharray="9 6"/>
+<text x="32" y="975" font-family="sans-serif" font-size="15" font-weight="bold" fill="#111827">Majors the examples and Explorer use</text>
+<text x="32" y="996" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">@types/react 18.3.28   vitest 3.2.6</text>
+<text x="32" y="1015" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">@rsbuild/plugin-babel 1.1.2</text>
+<rect x="20" y="1042" width="460" height="93" rx="8" ry="8" fill="#f1f3f5" stroke="#6b7280" stroke-width="1.5"/>
+<text x="32" y="1065" font-family="sans-serif" font-size="15" font-weight="bold" fill="#111827">Left as they are</text>
+<text x="32" y="1086" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">typescript 7.0.2, the newest release</text>
+<text x="32" y="1105" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">tailwindcss 3.4.19 (examples/tailwindcss)</text>
+<text x="32" y="1124" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">vite 7.3.6 (installed for vitest)</text>
+<rect x="535" y="108" width="460" height="93" rx="8" ry="8" fill="#ffffff" stroke="#374151" stroke-width="1.5"/>
+<text x="547" y="131" font-family="sans-serif" font-size="15" font-weight="bold" fill="#111827">packages/reactlynx-test-fixtures</text>
+<text x="547" y="152" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">rsbuild build, production and development</text>
+<text x="547" y="171" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">-&gt; dist/&lt;fixture&gt;/*.web.bundle</text>
+<text x="547" y="190" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">-&gt; dist/index.rs: 42 fixtures, 50 bundles</text>
+<rect x="535" y="251" width="460" height="93" rx="8" ry="8" fill="#ffffff" stroke="#374151" stroke-width="1.5"/>
+<text x="547" y="274" font-family="sans-serif" font-size="15" font-weight="bold" fill="#111827">packages/web-core-e2e-fixtures</text>
+<text x="547" y="295" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">external-libs/greeting via rslib build</text>
+<text x="547" y="314" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">one rsbuild run per upstream config group</text>
+<text x="547" y="333" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">-&gt; dist/*.web.bundle: 313 cards</text>
+<rect x="535" y="394" width="460" height="74" rx="8" ry="8" fill="#fde8e8" stroke="#c62828" stroke-width="3" stroke-dasharray="9 6"/>
+<text x="547" y="417" font-family="sans-serif" font-size="15" font-weight="bold" fill="#111827">packages/bobcat-element</text>
+<text x="547" y="438" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">TypeScript 7.0.2 -&gt; the realm runtime ESMs</text>
+<text x="547" y="457" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">Rstest suite over a native mock: 575 tests</text>
+<rect x="535" y="518" width="460" height="93" rx="8" ry="8" fill="#fde8e8" stroke="#c62828" stroke-width="3" stroke-dasharray="9 6"/>
+<text x="547" y="541" font-family="sans-serif" font-size="15" font-weight="bold" fill="#111827">packages/explorer-homepage, -showcase</text>
+<text x="547" y="562" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">the showcase copies @lynx-example/*/dist and</text>
+<text x="547" y="581" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">compiles 4 demos (rsbuild.examples.config.ts)</text>
+<text x="547" y="600" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">-&gt; packages/github-pages (with bobcat-wasm)</text>
+<rect x="535" y="661" width="460" height="74" rx="8" ry="8" fill="#ffffff" stroke="#374151" stroke-width="1.5"/>
+<text x="547" y="684" font-family="sans-serif" font-size="15" font-weight="bold" fill="#111827">examples/*: 14 lynx-stack examples</text>
+<text x="547" y="705" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">pnpm build:examples, pnpm test:type,</text>
+<text x="547" y="724" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">react-debug-metadata Rstest: 42 tests</text>
+<rect x="1050" y="108" width="460" height="131" rx="8" ry="8" fill="#f1f3f5" stroke="#6b7280" stroke-width="1.5"/>
+<text x="1062" y="131" font-family="sans-serif" font-size="15" font-weight="bold" fill="#111827">include_bytes! of dist/index.rs</text>
+<text x="1062" y="152" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">bobcat-source tests: decode_web_bundle,</text>
+<text x="1062" y="171" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">  frame, lazy_bundle, reactlynx_*,</text>
+<text x="1062" y="190" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">  code_cache, zip_source; benches/decode.rs</text>
+<text x="1062" y="209" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">bobcat-core: tests/web_bundle.rs, lib tests</text>
+<text x="1062" y="228" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">bobcat-cli: server capture tests</text>
+<rect x="1050" y="255" width="460" height="74" rx="8" ry="8" fill="#f1f3f5" stroke="#6b7280" stroke-width="1.5"/>
+<text x="1062" y="278" font-family="sans-serif" font-size="15" font-weight="bold" fill="#111827">bobcat-source tests/web_core_e2e.rs</text>
+<text x="1062" y="299" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">reads the corpus dist/ at run time;</text>
+<text x="1062" y="318" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">goldens in tests/screenshots/web-core-e2e</text>
+<rect x="1050" y="345" width="460" height="74" rx="8" ry="8" fill="#f1f3f5" stroke="#6b7280" stroke-width="1.5"/>
+<text x="1062" y="368" font-family="sans-serif" font-size="15" font-weight="bold" fill="#111827">bobcat-core build.rs</text>
+<text x="1062" y="389" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">runs the TypeScript emit, then writes</text>
+<text x="1062" y="408" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">QuickJS bytecode of the realm runtime</text>
+<rect x="1050" y="435" width="460" height="74" rx="8" ry="8" fill="#f1f3f5" stroke="#6b7280" stroke-width="1.5"/>
+<text x="1062" y="458" font-family="sans-serif" font-size="15" font-weight="bold" fill="#111827">measure-cards.py, GitHub Pages</text>
+<text x="1062" y="479" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">reads explorer-showcase/dist/benchmark;</text>
+<text x="1062" y="498" font-family="monospace" font-size="13" fill="#1f2937" xml:space="preserve">the site publishes the Explorer builds</text>
+<line x1="995" y1="154.5" x2="1046" y2="173.5" stroke="#374151" stroke-width="2" marker-end="url(#head)"/>
+<line x1="995" y1="297.5" x2="1046" y2="292.0" stroke="#374151" stroke-width="2" marker-end="url(#head)"/>
+<line x1="995" y1="431.0" x2="1046" y2="382.0" stroke="#374151" stroke-width="2" marker-end="url(#head)"/>
+<line x1="995" y1="564.5" x2="1046" y2="472.0" stroke="#374151" stroke-width="2" marker-end="url(#head)"/>
+<line x1="480" y1="300" x2="531" y2="300" stroke="#374151" stroke-width="2" marker-end="url(#head)"/>
+<text x="507" y="292" font-family="sans-serif" font-size="13" text-anchor="middle" fill="#374151">build</text>
+<rect x="20" y="1177" width="28" height="17" rx="3" fill="#fde8e8" stroke="#c62828" stroke-width="2.5" stroke-dasharray="9 6"/>
+<text x="56" y="1190" font-family="sans-serif" font-size="13" text-anchor="start" fill="#111827">moved by this PR</text>
+<rect x="192" y="1177" width="28" height="17" rx="3" fill="#f1f3f5" stroke="#6b7280" stroke-width="2.5"/>
+<text x="228" y="1190" font-family="sans-serif" font-size="13" text-anchor="start" fill="#111827">unchanged</text>
+</svg>
