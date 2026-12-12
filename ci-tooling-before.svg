@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1526" height="814" viewBox="0 0 1526 814" font-family="sans-serif">
+<title>Before: .github/workflows/ci.yml on main (95efcddb9)</title>
+<rect x="0" y="0" width="1526" height="814" fill="#ffffff"/>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#57606a"/></marker><marker id="arrowFocus" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#bc4c00"/></marker></defs>
+<text x="30" y="36" font-size="20" fill="#1f2328" font-weight="bold" text-anchor="start">Before: .github/workflows/ci.yml on main (95efcddb9)</text>
+<text x="30" y="58" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start">Red dashed: pinned version this PR moves. “node20”: the action, or an action it calls, targets Node 20; runner 2.338.2 runs it on Node 24 and logs a deprecation warning.</text>
+<rect x="30" y="76" width="1466" height="62" rx="8" fill="#eef2f7" stroke="#8c959f" stroke-width="1.2"/>
+<text x="42" y="98" font-size="14" fill="#1f2328" font-weight="bold" text-anchor="start">.github/actions/setup-javascript (composite), used by checks, test, browser, typescript and both benchmark jobs</text>
+<text x="42" y="123" font-size="12.5"><tspan fill="#6e7781" font-weight="normal">pnpm/action-setup@v6</tspan><tspan fill="#6e7781" font-weight="normal">  unchanged</tspan></text>
+<rect x="360" y="108" width="300" height="21" rx="4" fill="#ffebe9" stroke="#cf222e" stroke-width="1" stroke-dasharray="4 2"/>
+<text x="366" y="123" font-size="12.5"><tspan fill="#1f2328" font-weight="normal">actions/setup-node</tspan><tspan fill="#cf222e" font-weight="bold">@v6</tspan></text>
+<rect x="684" y="108" width="300" height="21" rx="4" fill="#ffebe9" stroke="#cf222e" stroke-width="1" stroke-dasharray="4 2"/>
+<text x="690" y="123" font-size="12.5"><tspan fill="#1f2328" font-weight="normal">node-version</tspan><tspan fill="#cf222e" font-weight="bold"> 24.15.0</tspan></text>
+<rect x="30" y="162" width="350" height="146" rx="8" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.2"/>
+<text x="42" y="184" font-size="15" fill="#1f2328" font-weight="bold" text-anchor="start">checks</text>
+<text x="42" y="202" font-size="12" fill="#57606a" font-weight="normal" text-anchor="start">fmt + clippy + doctests</text>
+<text x="42" y="219" font-size="12" fill="#57606a" font-weight="normal" text-anchor="start">runs on: ubuntu-26.04 (hosted)</text>
+<rect x="36" y="233" width="338" height="20" rx="4" fill="#ffebe9" stroke="#cf222e" stroke-width="1" stroke-dasharray="4 2"/>
+<text x="42" y="247" font-size="12.5"><tspan fill="#1f2328" font-weight="normal">actions/checkout</tspan><tspan fill="#cf222e" font-weight="bold">@v4</tspan><tspan fill="#cf222e" font-weight="normal">  node20</tspan></text>
+<text x="42" y="269" font-size="12.5"><tspan fill="#57606a" font-weight="normal">uses </tspan><tspan fill="#1f2328" font-weight="bold">setup-javascript</tspan><tspan fill="#57606a" font-weight="normal"> (shared, top)</tspan></text>
+<text x="42" y="291" font-size="12.5"><tspan fill="#6e7781" font-weight="normal">Swatinem/rust-cache</tspan><tspan fill="#6e7781" font-weight="normal">@v2</tspan><tspan fill="#6e7781" font-weight="normal">  unchanged</tspan></text>
+<rect x="402" y="162" width="350" height="190" rx="8" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.2"/>
+<text x="414" y="184" font-size="15" fill="#1f2328" font-weight="bold" text-anchor="start">test</text>
+<text x="414" y="202" font-size="12" fill="#57606a" font-weight="normal" text-anchor="start">tests + coverage + macOS clippy</text>
+<text x="414" y="219" font-size="12" fill="#57606a" font-weight="normal" text-anchor="start">runs on: self-hosted Mac; fork PR: macos-latest</text>
+<rect x="408" y="233" width="338" height="20" rx="4" fill="#ffebe9" stroke="#cf222e" stroke-width="1" stroke-dasharray="4 2"/>
+<text x="414" y="247" font-size="12.5"><tspan fill="#1f2328" font-weight="normal">actions/checkout</tspan><tspan fill="#cf222e" font-weight="bold">@v4</tspan><tspan fill="#cf222e" font-weight="normal">  node20</tspan></text>
+<text x="414" y="269" font-size="12.5"><tspan fill="#57606a" font-weight="normal">uses </tspan><tspan fill="#1f2328" font-weight="bold">setup-javascript</tspan><tspan fill="#57606a" font-weight="normal"> (shared, top)</tspan></text>
+<text x="414" y="291" font-size="12.5"><tspan fill="#6e7781" font-weight="normal">install-action: cargo-llvm-cov</tspan><tspan fill="#6e7781" font-weight="normal"> v2</tspan><tspan fill="#6e7781" font-weight="normal">  unchanged</tspan></text>
+<rect x="408" y="299" width="338" height="20" rx="4" fill="#ffebe9" stroke="#cf222e" stroke-width="1" stroke-dasharray="4 2"/>
+<text x="414" y="313" font-size="12.5"><tspan fill="#1f2328" font-weight="normal">actions/upload-artifact</tspan><tspan fill="#cf222e" font-weight="bold">@v4</tspan><tspan fill="#cf222e" font-weight="normal">  node20</tspan></text>
+<rect x="408" y="321" width="338" height="20" rx="4" fill="#ffebe9" stroke="#cf222e" stroke-width="1" stroke-dasharray="4 2"/>
+<text x="414" y="335" font-size="12.5"><tspan fill="#1f2328" font-weight="normal">codecov/codecov-action</tspan><tspan fill="#cf222e" font-weight="bold">@v5</tspan><tspan fill="#cf222e" font-weight="normal">  node20</tspan></text>
+<rect x="774" y="162" width="350" height="212" rx="8" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.2"/>
+<text x="786" y="184" font-size="15" fill="#1f2328" font-weight="bold" text-anchor="start">browser</text>
+<text x="786" y="202" font-size="12" fill="#57606a" font-weight="normal" text-anchor="start">threaded Wasm + Pages build</text>
+<text x="786" y="219" font-size="12" fill="#57606a" font-weight="normal" text-anchor="start">runs on: ubuntu-26.04 (hosted)</text>
+<rect x="780" y="233" width="338" height="20" rx="4" fill="#ffebe9" stroke="#cf222e" stroke-width="1" stroke-dasharray="4 2"/>
+<text x="786" y="247" font-size="12.5"><tspan fill="#1f2328" font-weight="normal">actions/checkout</tspan><tspan fill="#cf222e" font-weight="bold">@v6</tspan></text>
+<text x="786" y="269" font-size="12.5"><tspan fill="#57606a" font-weight="normal">uses </tspan><tspan fill="#1f2328" font-weight="bold">setup-javascript</tspan><tspan fill="#57606a" font-weight="normal"> (shared, top)</tspan></text>
+<text x="786" y="291" font-size="12.5"><tspan fill="#6e7781" font-weight="normal">Swatinem/rust-cache</tspan><tspan fill="#6e7781" font-weight="normal">@v2</tspan><tspan fill="#6e7781" font-weight="normal">  unchanged</tspan></text>
+<rect x="780" y="299" width="338" height="20" rx="4" fill="#ffebe9" stroke="#cf222e" stroke-width="1" stroke-dasharray="4 2"/>
+<text x="786" y="313" font-size="12.5"><tspan fill="#1f2328" font-weight="normal">install-action: wasm-pack</tspan><tspan fill="#cf222e" font-weight="bold"> 0.13.1</tspan></text>
+<rect x="780" y="321" width="338" height="20" rx="4" fill="#ffebe9" stroke="#cf222e" stroke-width="1" stroke-dasharray="4 2"/>
+<text x="786" y="335" font-size="12.5"><tspan fill="#1f2328" font-weight="normal">actions/configure-pages</tspan><tspan fill="#cf222e" font-weight="bold">@v5</tspan><tspan fill="#cf222e" font-weight="normal">  node20</tspan></text>
+<rect x="780" y="343" width="338" height="20" rx="4" fill="#ffebe9" stroke="#cf222e" stroke-width="1" stroke-dasharray="4 2"/>
+<text x="786" y="357" font-size="12.5"><tspan fill="#1f2328" font-weight="normal">actions/upload-pages-artifact</tspan><tspan fill="#cf222e" font-weight="bold">@v4</tspan><tspan fill="#cf222e" font-weight="normal">  node20</tspan></text>
+<rect x="1146" y="162" width="350" height="124" rx="8" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.2"/>
+<text x="1158" y="184" font-size="15" fill="#1f2328" font-weight="bold" text-anchor="start">deploy-pages</text>
+<text x="1158" y="202" font-size="12" fill="#57606a" font-weight="normal" text-anchor="start">needs: browser; push to main</text>
+<text x="1158" y="219" font-size="12" fill="#57606a" font-weight="normal" text-anchor="start">runs on: ubuntu-latest</text>
+<text x="1158" y="247" font-size="12.5"><tspan fill="#6e7781" font-weight="normal">actions/deploy-pages</tspan><tspan fill="#6e7781" font-weight="normal">@v5</tspan><tspan fill="#6e7781" font-weight="normal">  unchanged</tspan></text>
+<text x="1158" y="269" font-size="12.5"><tspan fill="#6e7781" font-weight="normal">pages: write, id-token: write</tspan><tspan fill="#6e7781" font-weight="normal"></tspan><tspan fill="#6e7781" font-weight="normal">  unchanged</tspan></text>
+<rect x="30" y="404" width="350" height="124" rx="8" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.2"/>
+<text x="42" y="426" font-size="15" fill="#1f2328" font-weight="bold" text-anchor="start">typescript</text>
+<text x="42" y="444" font-size="12" fill="#57606a" font-weight="normal" text-anchor="start">type-check + emit + PAPI tests</text>
+<text x="42" y="461" font-size="12" fill="#57606a" font-weight="normal" text-anchor="start">runs on: ubuntu-latest</text>
+<rect x="36" y="475" width="338" height="20" rx="4" fill="#ffebe9" stroke="#cf222e" stroke-width="1" stroke-dasharray="4 2"/>
+<text x="42" y="489" font-size="12.5"><tspan fill="#1f2328" font-weight="normal">actions/checkout</tspan><tspan fill="#cf222e" font-weight="bold">@v6</tspan></text>
+<text x="42" y="511" font-size="12.5"><tspan fill="#57606a" font-weight="normal">uses </tspan><tspan fill="#1f2328" font-weight="bold">setup-javascript</tspan><tspan fill="#57606a" font-weight="normal"> (shared, top)</tspan></text>
+<rect x="402" y="404" width="350" height="168" rx="8" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.2"/>
+<text x="414" y="426" font-size="15" fill="#1f2328" font-weight="bold" text-anchor="start">walltime-benchmarks</text>
+<text x="414" y="444" font-size="12" fill="#57606a" font-weight="normal" text-anchor="start">CodSpeed walltime</text>
+<text x="414" y="461" font-size="12" fill="#57606a" font-weight="normal" text-anchor="start">runs on: self-hosted Linux (lynx-vello-linux-gpu)</text>
+<rect x="408" y="475" width="338" height="20" rx="4" fill="#ffebe9" stroke="#cf222e" stroke-width="1" stroke-dasharray="4 2"/>
+<text x="414" y="489" font-size="12.5"><tspan fill="#1f2328" font-weight="normal">actions/checkout</tspan><tspan fill="#cf222e" font-weight="bold">@v4</tspan><tspan fill="#cf222e" font-weight="normal">  node20</tspan></text>
+<text x="414" y="511" font-size="12.5"><tspan fill="#57606a" font-weight="normal">uses </tspan><tspan fill="#1f2328" font-weight="bold">setup-javascript</tspan><tspan fill="#57606a" font-weight="normal"> (shared, top)</tspan></text>
+<rect x="408" y="519" width="338" height="20" rx="4" fill="#ffebe9" stroke="#cf222e" stroke-width="1" stroke-dasharray="4 2"/>
+<text x="414" y="533" font-size="12.5"><tspan fill="#1f2328" font-weight="normal">install-action: cargo-codspeed</tspan><tspan fill="#cf222e" font-weight="bold"> 5</tspan></text>
+<rect x="408" y="541" width="338" height="20" rx="4" fill="#ffebe9" stroke="#cf222e" stroke-width="1" stroke-dasharray="4 2"/>
+<text x="414" y="555" font-size="12.5"><tspan fill="#1f2328" font-weight="normal">CodSpeedHQ/action</tspan><tspan fill="#cf222e" font-weight="bold">@v4</tspan></text>
+<rect x="774" y="404" width="350" height="212" rx="8" fill="#f6f8fa" stroke="#8c959f" stroke-width="1.2"/>
+<text x="786" y="426" font-size="15" fill="#1f2328" font-weight="bold" text-anchor="start">memory-benchmarks</text>
+<text x="786" y="444" font-size="12" fill="#57606a" font-weight="normal" text-anchor="start">CodSpeed memory, matrix shard [1, 2, 3]</text>
+<text x="786" y="461" font-size="12" fill="#57606a" font-weight="normal" text-anchor="start">runs on: ubuntu-26.04 (hosted)</text>
+<rect x="780" y="475" width="338" height="20" rx="4" fill="#ffebe9" stroke="#cf222e" stroke-width="1" stroke-dasharray="4 2"/>
+<text x="786" y="489" font-size="12.5"><tspan fill="#1f2328" font-weight="normal">actions/checkout</tspan><tspan fill="#cf222e" font-weight="bold">@v4</tspan><tspan fill="#cf222e" font-weight="normal">  node20</tspan></text>
+<text x="786" y="511" font-size="12.5"><tspan fill="#57606a" font-weight="normal">uses </tspan><tspan fill="#1f2328" font-weight="bold">setup-javascript</tspan><tspan fill="#57606a" font-weight="normal"> (shared, top)</tspan></text>
+<text x="786" y="533" font-size="12.5"><tspan fill="#6e7781" font-weight="normal">Swatinem/rust-cache</tspan><tspan fill="#6e7781" font-weight="normal">@v2</tspan><tspan fill="#6e7781" font-weight="normal">  unchanged</tspan></text>
+<rect x="780" y="541" width="338" height="20" rx="4" fill="#ffebe9" stroke="#cf222e" stroke-width="1" stroke-dasharray="4 2"/>
+<text x="786" y="555" font-size="12.5"><tspan fill="#1f2328" font-weight="normal">install-action: cargo-codspeed</tspan><tspan fill="#cf222e" font-weight="bold"> 5</tspan></text>
+<rect x="780" y="563" width="338" height="20" rx="4" fill="#ffebe9" stroke="#cf222e" stroke-width="1" stroke-dasharray="4 2"/>
+<text x="786" y="577" font-size="12.5"><tspan fill="#1f2328" font-weight="normal">sccache-action: sccache</tspan><tspan fill="#cf222e" font-weight="bold"> v0.18.0</tspan></text>
+<rect x="780" y="585" width="338" height="20" rx="4" fill="#ffebe9" stroke="#cf222e" stroke-width="1" stroke-dasharray="4 2"/>
+<text x="786" y="599" font-size="12.5"><tspan fill="#1f2328" font-weight="normal">CodSpeedHQ/action</tspan><tspan fill="#cf222e" font-weight="bold">@v4</tspan></text>
+<line x1="1124" y1="262" x2="1144" y2="262" stroke="#57606a" stroke-width="1.4" marker-end="url(#arrow)"/>
+<rect x="1146" y="404" width="350" height="248" rx="8" fill="#ffffff" stroke="#6e7781" stroke-width="1.2" stroke-dasharray="6 4"/>
+<text x="1158" y="428" font-size="15" fill="#6e7781" font-weight="bold" text-anchor="start">Unchanged by this PR</text>
+<text x="1158" y="450" font-size="12.5" fill="#6e7781" font-weight="normal" text-anchor="start">the seven jobs, their names and needs</text>
+<text x="1158" y="468" font-size="12.5" fill="#6e7781" font-weight="normal" text-anchor="start">runs-on of every job (both self-hosted labels)</text>
+<text x="1158" y="486" font-size="12.5" fill="#6e7781" font-weight="normal" text-anchor="start">memory matrix shard: [1, 2, 3], fail-fast false</text>
+<text x="1158" y="504" font-size="12.5" fill="#6e7781" font-weight="normal" text-anchor="start">concurrency groups and cancel-in-progress</text>
+<text x="1158" y="522" font-size="12.5" fill="#6e7781" font-weight="normal" text-anchor="start">rust-cache save-if, sccache GHA read/write mode</text>
+<text x="1158" y="540" font-size="12.5" fill="#6e7781" font-weight="normal" text-anchor="start">permissions: browser contents+pages read,</text>
+<text x="1158" y="558" font-size="12.5" fill="#6e7781" font-weight="normal" text-anchor="start">   deploy-pages pages+id-token write</text>
+<text x="1158" y="576" font-size="12.5" fill="#6e7781" font-weight="normal" text-anchor="start">every step&#x27;s run command and its order</text>
+<text x="1158" y="594" font-size="12.5" fill="#6e7781" font-weight="normal" text-anchor="start">already latest: rust-cache v2, install-action v2,</text>
+<text x="1158" y="612" font-size="12.5" fill="#6e7781" font-weight="normal" text-anchor="start">   sccache-action v0.0.11, pnpm/action-setup v6,</text>
+<text x="1158" y="630" font-size="12.5" fill="#6e7781" font-weight="normal" text-anchor="start">   deploy-pages v5</text>
+<text x="30" y="686" font-size="15" fill="#1f2328" font-weight="bold" text-anchor="start">CodSpeed harness the two benchmark jobs build and run</text>
+<rect x="30" y="700" width="336.5" height="88" rx="8" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+<text x="40" y="720" font-size="12.5" fill="#1f2328" font-weight="bold" text-anchor="start">Cargo.toml [workspace.dependencies]</text>
+<text x="40" y="740" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start">divan = codspeed-divan-compat</text>
+<rect x="36" y="750" width="324.5" height="28" rx="4" fill="#ffebe9" stroke="#cf222e" stroke-width="1" stroke-dasharray="4 2"/>
+<text x="42" y="769" font-size="12.5"><tspan fill="#cf222e" font-weight="bold">5 (lock 5.0.1)</tspan></text>
+<line x1="368.5" y1="744" x2="404.5" y2="744" stroke="#57606a" stroke-width="1.4" marker-end="url(#arrow)"/>
+<rect x="406.5" y="700" width="336.5" height="88" rx="8" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+<text x="416.5" y="720" font-size="12.5" fill="#1f2328" font-weight="bold" text-anchor="start" font-family="monospace">cargo codspeed build -m walltime|memory</text>
+<text x="416.5" y="740" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start">cargo-codspeed (cargo-binstall)</text>
+<rect x="412.5" y="750" width="324.5" height="28" rx="4" fill="#ffebe9" stroke="#cf222e" stroke-width="1" stroke-dasharray="4 2"/>
+<text x="418.5" y="769" font-size="12.5"><tspan fill="#cf222e" font-weight="bold">5.0.3</tspan></text>
+<line x1="745.0" y1="744" x2="781.0" y2="744" stroke="#57606a" stroke-width="1.4" marker-end="url(#arrow)"/>
+<rect x="783.0" y="700" width="336.5" height="88" rx="8" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+<text x="793.0" y="720" font-size="12.5" fill="#1f2328" font-weight="bold" text-anchor="start">bench binaries (5 targets)</text>
+<text x="793.0" y="740" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start">memory build: --cfg codspeed</text>
+<rect x="789.0" y="750" width="324.5" height="28" rx="4" fill="#ffebe9" stroke="#cf222e" stroke-width="1" stroke-dasharray="4 2"/>
+<text x="795.0" y="769" font-size="12.5"><tspan fill="#cf222e" font-weight="bold">one process per binary</tspan></text>
+<line x1="1121.5" y1="744" x2="1157.5" y2="744" stroke="#57606a" stroke-width="1.4" marker-end="url(#arrow)"/>
+<rect x="1159.5" y="700" width="336.5" height="88" rx="8" fill="#ffffff" stroke="#8c959f" stroke-width="1.2"/>
+<text x="1169.5" y="720" font-size="12.5" fill="#1f2328" font-weight="bold" text-anchor="start">CodSpeedHQ/action run step</text>
+<text x="1169.5" y="740" font-size="12.5" fill="#57606a" font-weight="normal" text-anchor="start">codspeed runner</text>
+<rect x="1165.5" y="750" width="324.5" height="28" rx="4" fill="#ffebe9" stroke="#cf222e" stroke-width="1" stroke-dasharray="4 2"/>
+<text x="1171.5" y="769" font-size="12.5"><tspan fill="#cf222e" font-weight="bold">4.19.1, walltime profiler perf</tspan></text>
+</svg>
