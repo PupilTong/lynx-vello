@@ -145,6 +145,10 @@ fn resolve_families(
     }
 }
 
+fn is_edge_family(family: &FontFamily<'_>) -> bool {
+    matches!(family, FontFamily::Single(FontFamilyName::Named(name)) if name == edge_font::FAMILY)
+}
+
 fn needs_no_glyph(ch: char) -> bool {
     CodePointSetData::new::<WhiteSpace>().contains(ch)
         || CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(ch)
@@ -378,7 +382,7 @@ impl TextContext {
             let Some(span) = text.get(bytes) else {
                 continue;
             };
-            if span.chars().all(needs_no_glyph) {
+            if is_edge_family(family) || span.chars().all(needs_no_glyph) {
                 continue;
             }
             families.clear();

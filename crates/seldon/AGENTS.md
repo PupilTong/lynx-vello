@@ -109,6 +109,9 @@ font `inline/edge_font.rs` builds and every `TextContext` registers, at the
 edge's magnitude as its font size: the mark's glyph is one em wide and every
 other character's has no advance, so the edge is a glyph advance, which
 parley's spacing rules (no letter-spacing in a cursive run) do not touch.
+Because that font maps every code point, `TextContext::cover`, which asks the
+platform for fallback families when a run's own fonts miss a character,
+skips a span in its family without resolving or querying it.
 `inline/boxes.rs` is the box table (`InlineEdges`, each box's place and
 content area). It also has css-text-3 §4.1 white space in
 full (`break-spaces` included, collapsing across inline box boundaries),
